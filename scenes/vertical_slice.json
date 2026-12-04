@@ -1,0 +1,437 @@
+{
+  "engine": "autbot",
+  "entities": [
+    {
+      "collider": true,
+      "color": [
+        0.12,
+        0.08,
+        0.05
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 1,
+      "mesh": "cube",
+      "name": "cabin_floor",
+      "position": [
+        30.0,
+        0.15000000596046448,
+        -40.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        7.0,
+        0.30000001192092896,
+        5.0
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 2,
+      "mesh": "cube",
+      "name": "cabin_wall",
+      "position": [
+        30.0,
+        1.5,
+        -42.400001525878906
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        7.0,
+        3.0,
+        0.30000001192092896
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": [
+        "cabin"
+      ]
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 3,
+      "mesh": "cube",
+      "name": "cabin_wall",
+      "position": [
+        30.0,
+        1.5,
+        -37.599998474121094
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        7.0,
+        3.0,
+        0.30000001192092896
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": [
+        "cabin"
+      ]
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 4,
+      "mesh": "cube",
+      "name": "cabin_wall",
+      "position": [
+        26.600000381469727,
+        1.5,
+        -40.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.30000001192092896,
+        3.0,
+        5.0
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": [
+        "cabin"
+      ]
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 5,
+      "mesh": "cube",
+      "name": "cabin_wall",
+      "position": [
+        33.400001525878906,
+        1.5,
+        -40.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.30000001192092896,
+        3.0,
+        5.0
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": [
+        "cabin"
+      ]
+    },
+    {
+      "collider": false,
+      "color": [
+        0.16,
+        0.08,
+        0.05
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 6,
+      "mesh": "cone",
+      "name": "cabin_roof",
+      "position": [
+        30.0,
+        4.300000190734863,
+        -40.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        9.0,
+        2.5999999046325684,
+        7.0
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": [
+        "cabin"
+      ]
+    },
+    {
+      "collider": false,
+      "color": [
+        0.15000000596046448,
+        0.09000000357627869,
+        0.05000000074505806
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 7,
+      "mesh": "cube",
+      "name": "door",
+      "position": [
+        30.0,
+        1.100000023841858,
+        -37.439998626708984
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.100000023841858,
+        2.200000047683716,
+        0.07999999821186066
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 8,
+      "mesh": "cylinder",
+      "name": "watchtower",
+      "position": [
+        39.0,
+        4.0,
+        -46.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.2000000476837158,
+        8.0,
+        1.2000000476837158
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": true,
+      "color": [
+        0.2,
+        0.13,
+        0.08
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 9,
+      "mesh": "cube",
+      "name": "watchtower_top",
+      "position": [
+        39.0,
+        8.300000190734863,
+        -46.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        0.4000000059604645,
+        3.0
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": false,
+      "color": [
+        1.0,
+        0.699999988079071,
+        0.30000001192092896
+      ],
+      "data": null,
+      "emissive": 6.0,
+      "id": 10,
+      "mesh": "sphere",
+      "name": "lantern",
+      "position": [
+        32.0,
+        1.9434959888458252,
+        -35.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "script": "fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], 2.0 + sin(time() * 1.7) * 0.25, p[2]); }",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": false,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 11,
+      "mesh": "tree:rock",
+      "name": "campfire_stones",
+      "position": [
+        26.0,
+        0.0,
+        -34.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.5,
+        0.4000000059604645,
+        0.5
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    },
+    {
+      "collider": true,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "data": null,
+      "emissive": 0.0,
+      "id": 12,
+      "mesh": "tree:oak",
+      "name": "old_oak",
+      "position": [
+        19.0,
+        0.0,
+        -44.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "script": "",
+      "snap_to_ground": true,
+      "tags": []
+    }
+  ],
+  "player": {
+    "mode": "walk",
+    "pitch": 0.9865900874137878,
+    "position": [
+      28.0,
+      80.11183166503906,
+      -24.0
+    ],
+    "yaw": 7.125016689300537
+  },
+  "scripts": [],
+  "settings": {
+    "canopy_height": 1.0,
+    "exposure": 0.6000000238418579,
+    "fog_density": 4.999999873689376e-05,
+    "fog_falloff": 0.0017999999690800905,
+    "fov": 70.0,
+    "grass_distance": 40.0,
+    "ground_distance": 160.0,
+    "hud": true,
+    "lod0": 35.0,
+    "lod1": 130.0,
+    "lod2": 450.0,
+    "msaa": 4,
+    "saturation": 1.0499999523162842,
+    "seed": 1337,
+    "shadow_distance": 500.0,
+    "shadow_resolution": 2048,
+    "shadow_strength": 1.0,
+    "time_of_day": 8.199999809265137,
+    "time_scale": 0.0,
+    "tree_distance": 2000.0,
+    "vsync": false,
+    "water_level": 40.0,
+    "wind": 1.0,
+    "world_size": 80000.0
+  },
+  "terrain_edits": [
+    {
+      "_pad0": 0.0,
+      "_pad1": 0.0,
+      "falloff": 10.0,
+      "height": 80.10951232910156,
+      "kind": 0.0,
+      "radius": 16.0,
+      "x": 30.0,
+      "z": -40.0
+    }
+  ],
+  "version": "0.1.0"
+}
