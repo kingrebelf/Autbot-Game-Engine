@@ -215,6 +215,7 @@ pub struct Renderer {
     pub stats: RenderStats,
     pub perf: crate::perf::Perf,
     args_peek: crate::perf::BufferPeek,
+    pub hiz: crate::hiz::HiZ,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize)]
@@ -633,7 +634,9 @@ impl Renderer {
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
         };
-        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull)]);
+        let targets = Self::make_targets(&device, width, height, msaa, &bgl_post, &lin_sampler, &post_buf);
+        let hiz = crate::hiz::HiZ::new(&device, &targets.depth, width, height, msaa);
+        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
@@ -700,13 +703,12 @@ impl Renderer {
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1);
 
-        let targets = Self::make_targets(&device, width, height, msaa, &bgl_post, &lin_sampler, &post_buf);
-
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
         let mut r = Renderer {
             perf,
             args_peek,
+            hiz,
             device,
             queue,
             adapter_name,
@@ -863,7 +865,7 @@ impl Renderer {
         let ra = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let hdr = tex("hdr", HDR_FORMAT, 1, ra | wgpu::TextureUsages::TEXTURE_BINDING);
         let hdr_msaa = if msaa > 1 { Some(tex("hdr msaa", HDR_FORMAT, msaa, ra)) } else { None };
-        let depth = tex("depth", DEPTH_FORMAT, msaa, ra);
+        let depth = tex("depth", DEPTH_FORMAT, msaa, ra | wgpu::TextureUsages::TEXTURE_BINDING);
         let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post bg"),
             layout: bgl_post,
@@ -884,6 +886,7 @@ impl Renderer {
         self.height = h;
         let (rw, rh) = self.internal_size();
         self.targets = Self::make_targets(&self.device, rw, rh, self.msaa, &self.bgl_post, &self.lin_sampler, &self.post_buf);
+        self.hiz.resize(&self.device, &self.targets.depth, rw, rh);
     }
 
     /// Size of the scene render targets: the output size times `render_scale`.
@@ -1051,6 +1054,7 @@ impl Renderer {
             }
         }
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
+        self.hiz.write_params(q, Vec3::from_slice(&f.globals.cam_pos[..3]), f.cull.occlusion);
         let n_nodes = f.nodes.len().min(MAX_NODES);
         q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
@@ -1086,6 +1090,7 @@ impl Renderer {
             cpass.set_pipeline(&self.p_cull);
             cpass.set_bind_group(0, &self.bg_shadow, &[]);
             cpass.set_bind_group(1, &self.bg_cull, &[]);
+            cpass.set_bind_group(2, &self.hiz.bg_cull, &[]);
             cpass.dispatch_workgroups(gx, gy, 1);
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
@@ -1171,7 +1176,7 @@ impl Renderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.targets.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -1226,6 +1231,13 @@ impl Renderer {
             pass.draw(0..64 * 32 * 6, 0..1);
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
+        }
+        // depth pyramid for next frame's occlusion culling
+        if f.cull.occlusion {
+            self.perf.gpu_mark(&mut enc, "hi-z");
+            self.hiz.build(&mut enc, f.main_vp, Vec3::from_slice(&f.globals.cam_pos[..3]), 0.1);
+        } else {
+            self.hiz.invalidate();
         }
         // post
         self.perf.gpu_mark(&mut enc, "post");

@@ -450,6 +450,11 @@ impl Engine {
         }
         self.shadow_force = true; // stills never reuse a stale cascade
         let f = self.build_frame(w, h, hud);
+        if f.cull.occlusion {
+            // occlusion culling tests against the previous frame: give a still its own previous frame
+            self.renderer.hiz.invalidate();
+            let _ = self.renderer.render_to_image(&f.as_frame());
+        }
         let img = self.renderer.render_to_image(&f.as_frame());
         if (w, h) != (ow, oh) {
             self.renderer.resize(ow, oh);

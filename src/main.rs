@@ -11,6 +11,7 @@ mod api;
 mod culling;
 mod engine;
 mod forest;
+mod hiz;
 mod mcp;
 mod noise;
 mod perf;
