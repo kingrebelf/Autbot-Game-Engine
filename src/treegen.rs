@@ -469,7 +469,7 @@ pub fn species_catalog() -> Vec<Species> {
         },
         // a fig: a short, fluted trunk and a crown far wider than it is high
         Species {
-            height: 19.0, trunk_radius: 0.85, bark: SURF_BEECH, bark_tile: 1.0, leaf: LEAF_SHRUB, card: 1.0, crown_start: 0.16, trunk_frac: 0.30, taper: 0.7, plank: 1.3,
+            height: 19.0, trunk_radius: 0.85, bark: SURF_FIG, bark_tile: 1.0, leaf: LEAF_SHRUB, card: 1.0, crown_start: 0.16, trunk_frac: 0.30, taper: 0.7, plank: 1.3,
             limbs: 10, limb_angle: 1.45, limb_len: 0.78, branch_n: 6, twig_n: 6, cards: 8, gnarl: 0.24, up: 0.32, droop: 0.20, leaf_droop: 0.3, flare: 0.6, relief: 0.004, seed: 5724,
             ..b("fig", Broadleaf)
         },

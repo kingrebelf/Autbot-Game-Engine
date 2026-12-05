@@ -31,7 +31,8 @@ pub const SURF_CACTUS: u32 = 13; // waxy green skin, two ribs per repeat with th
 pub const SURF_BAMBOO: u32 = 14; // green culm, one node per repeat
 pub const SURF_BAOBAB: u32 = 15; // smooth folded pink-grey skin
 pub const SURF_KAPOK: u32 = 16; // smooth grey-green skin with thorn bosses
-pub const SURF_COUNT: u32 = 17;
+pub const SURF_FIG: u32 = 17; // smooth grey, wrinkled, lenticel rows
+pub const SURF_COUNT: u32 = 18;
 
 /// The relief rule: how deep each surface really is, in metres, from the highest point of its height
 /// map (alpha of the first texture, 1 = top) down to the lowest (0). Up close the shader traces the
@@ -52,6 +53,7 @@ pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
     0.0,   // bamboo
     0.014, // baobab: folds and pits
     0.018, // kapok: thorn bosses
+    0.009, // fig: wrinkles and lenticels
 ];
 
 /// Normal-map strength that matches a relief depth on a surface that repeats every `tile` metres.
@@ -431,7 +433,7 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     let lam = top * 2.6 + flake * 0.55 + id * 3.0;
     let lip = smoothstep(0.0, 0.25, lam.fract()) * (1.0 - smoothstep(0.25, 1.0, lam.fract()));
     let h = (top * (0.60 + 0.22 * id + 0.10 * big) + lip * 0.09 * smoothstep(0.15, 0.6, top) - crack * 0.20 * top + (fib * 0.075 + flake * 0.06 + fine * 0.025) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
-    let mut c = mix3(p.deep * 1.35, p.ridge * (0.82 + 0.36 * id), smoothstep(0.0, 0.34, h));
+    let mut c = mix3(p.deep * 1.05, p.ridge * (0.82 + 0.36 * id), smoothstep(0.0, 0.34, h));
     // weathered, paler plate tops; the shoulders keep the warmer inner bark
     c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
     c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.12);
@@ -659,6 +661,22 @@ fn kapok_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     (c, h, 0.66 + 0.2 * boss)
 }
 
+/// Fig: smooth pale grey skin with fine vertical wrinkles and rows of raised lenticels.
+fn fig_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let wr = pfbm(u + pfbm(u, v, 3, 3, 2, 341) * 0.02, v, 46, 3, 3, 342);
+    let wrinkle = 1.0 - smoothstep(0.0, 0.22, wr.abs());
+    let fold = pfbm(u, v, 9, 2, 3, 343);
+    let (l1, _, lid) = pworley(u, v, 10, 44, 344);
+    let lent = (1.0 - smoothstep(0.10, 0.32, l1)) * smoothstep(0.35, 0.5, lid);
+    let fine = pfbm(u, v, 120, 120, 2, 345);
+    let h = (0.60 + fold * 0.22 - wrinkle * 0.30 + lent * 0.22 + fine * 0.03).clamp(0.0, 1.0);
+    let mott = pfbm(u, v, 4, 4, 4, 346) * 0.5 + 0.5;
+    let mut c = mix3(Vec3::new(0.210, 0.205, 0.190), Vec3::new(0.300, 0.290, 0.270), mott);
+    c = mix3(c, Vec3::new(0.24, 0.20, 0.16), lent * 0.5);
+    c *= (0.92 + 0.10 * fine) * (1.0 - wrinkle * 0.12);
+    (c, h, 0.70)
+}
+
 /// Cactus skin for ribbed stems and for pads. Two ribs to a repeat (crests at u = 0.25 and 0.75), the
 /// areoles of neighbouring ribs staggered; each areole a felted cushion with a star of spines.
 fn cactus_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
@@ -823,6 +841,7 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || surface(n, 3.0, bamboo_texel)),
         Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_BAOBAB as usize], 1.2), baobab_texel)),
         Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_KAPOK as usize], 1.1), kapok_texel)),
+        Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_FIG as usize], 1.0), fig_texel)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
@@ -1919,7 +1938,7 @@ mod relief_tests {
     #[test]
     fn shader_relief_table_matches() {
         let src = include_str!("../shaders/veg.wgsl");
-        let a = src.find("var d = array<f32, 17>(").expect("relief table in veg.wgsl") + 23;
+        let a = src.find("var d = array<f32, 18>(").expect("relief table in veg.wgsl") + 23;
         let b = a + src[a..].find(")").unwrap();
         let vals: Vec<f32> = src[a..b].split(",").map(|x| x.trim().parse().unwrap()).collect();
         assert_eq!(vals.as_slice(), &super::SURF_RELIEF_M[..]);
