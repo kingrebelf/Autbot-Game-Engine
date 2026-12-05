@@ -26,7 +26,10 @@ pub const SURF_ROCK: u32 = 8;
 pub const SURF_MOSS: u32 = 9;
 pub const SURF_BEDROCK: u32 = 10; // (ground agent) the terrain's bedded rock, for outcrops
 pub const SURF_LITTER: u32 = 11; // (ground agent) the terrain's leaf litter, for drifted heaps
-pub const SURF_COUNT: u32 = 12;
+pub const SURF_PALM: u32 = 12; // ringed palm stem (also the fibrous trunk of a tree fern)
+pub const SURF_CACTUS: u32 = 13; // waxy green skin, two ribs per repeat with their areoles and spines
+pub const SURF_BAMBOO: u32 = 14; // green culm, one node per repeat
+pub const SURF_COUNT: u32 = 15;
 
 pub const LEAF_OAK: u32 = 0;
 pub const LEAF_BIRCH: u32 = 1;
@@ -48,7 +51,25 @@ pub const LEAF_BEECH1: u32 = 15;
 pub const LEAF_MAPLE1: u32 = 16;
 pub const LEAF_SHRUB1: u32 = 17;
 pub const LEAF_SPRUCE1: u32 = 18;
-pub const LEAF_COUNT: u32 = 19;
+pub const LEAF_FIR: u32 = 19;
+pub const LEAF_LARCH: u32 = 20;
+/// a feather-palm frond for a strip `PALM_FROND_ASPECT` times as wide as long
+pub const LEAF_PALM: u32 = 21;
+pub const LEAF_FAN: u32 = 22;
+pub const LEAF_ACACIA: u32 = 23;
+pub const LEAF_BAMBOO: u32 = 24;
+pub const LEAF_HEATHER: u32 = 25;
+pub const LEAF_WILLOW: u32 = 26;
+pub const LEAF_YUCCA: u32 = 27;
+/// a banana blade for a strip `BANANA_ASPECT` times as wide as long
+pub const LEAF_BANANA: u32 = 28;
+pub const LEAF_COUNT: u32 = 29;
+pub const BANANA_ASPECT: f32 = 0.30;
+pub const PALM_FROND_ASPECT: f32 = 0.36;
+/// Needle foliage: no roll on the cards, a firmer cut-out and little light through (the same list is in veg.wgsl).
+pub fn is_needle(layer: u32) -> bool {
+    matches!(layer, LEAF_PINE | LEAF_SPRUCE | LEAF_SPRUCE1 | LEAF_FIR | LEAF_LARCH)
+}
 
 /// The single-leaf layer that belongs to a twig-cluster layer, with the length of one
 /// leaf (blade and petiole) as a fraction of the cluster card.
@@ -533,6 +554,75 @@ pub fn bark_texel(layer: u32, u: f32, v: f32) -> (Vec3, f32, f32) {
     }
 }
 
+/// Palm stem: the ring scars of fallen fronds, each ring standing a little proud of the one above,
+/// split by fine vertical cracks.
+fn palm_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let wob = pfbm(u, v, 3, 7, 2, 201) * 0.22 + pfbm(u, v, 11, 7, 2, 205) * 0.06;
+    let rv = v * 7.0 + wob;
+    let fr = rv.rem_euclid(1.0);
+    let scar = 1.0 - smoothstep(0.0, 0.10, fr.min(1.0 - fr));
+    let grain = pfbm(u, v, 70, 4, 3, 202);
+    let crack = (1.0 - smoothstep(0.0, 0.10, pfbm(u, v, 13, 2, 3, 203).abs())) * smoothstep(-0.2, 0.3, pfbm(u, v, 4, 5, 2, 204));
+    let blot = pfbm(u, v, 4, 4, 3, 206) * 0.5 + 0.5;
+    let mut c = mix3(Vec3::new(0.150, 0.128, 0.105), Vec3::new(0.265, 0.245, 0.215), (0.35 + 0.5 * fr + 0.3 * grain).clamp(0.0, 1.0));
+    c = mix3(c, Vec3::new(0.21, 0.16, 0.11), smoothstep(0.45, 0.8, blot) * 0.4);
+    c = mix3(c, Vec3::new(0.060, 0.048, 0.038), (scar * 0.75 + crack * 0.6).min(1.0));
+    let h = (0.42 + 0.26 * fr + grain * 0.07 - scar * 0.30 - crack * 0.22).clamp(0.0, 1.0);
+    (c, h, 0.86)
+}
+
+/// Cactus skin for ribbed stems and for pads. Two ribs to a repeat (crests at u = 0.25 and 0.75), the
+/// areoles of neighbouring ribs staggered; each areole a felted cushion with a star of spines.
+fn cactus_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let ru = u * 2.0;
+    let k = ru.floor();
+    let fu = ru - k;
+    let crest = 1.0 - (fu - 0.5).abs() * 2.0;
+    let vv = v * 4.0 + k * 0.5;
+    let row = vv.floor();
+    let fv = vv - row;
+    let (du, dv) = ((fu - 0.5) / 2.0, (fv - 0.5) / 4.0);
+    let d = (du * du + dv * dv).sqrt();
+    let areole = 1.0 - smoothstep(0.012, 0.022, d);
+    let ang = dv.atan2(du);
+    let turn = hashf(k as i32, row.rem_euclid(4.0) as i32, 311) * 6.28;
+    let star = (ang * 3.5 + turn).cos().abs().powf(30.0) * (1.0 - smoothstep(0.055, 0.105, d)) * smoothstep(0.008, 0.02, d);
+    let central = (1.0 - smoothstep(0.0, 0.004, (du - dv * 0.3).abs())) * (1.0 - smoothstep(0.0, 0.07, d)) * if dv < 0.0 { 1.0 } else { 0.0 };
+    let spine = star.max(central);
+    let big = pfbm(u, v, 3, 3, 3, 301) * 0.5 + 0.5;
+    let fine = pfbm(u, v, 90, 90, 2, 302);
+    let streak = pfbm(u, v, 40, 3, 2, 303);
+    let mut c = mix3(Vec3::new(0.060, 0.105, 0.048), Vec3::new(0.095, 0.150, 0.062), (0.25 + 0.55 * crest + 0.3 * big).clamp(0.0, 1.0));
+    c *= 0.92 + 0.10 * fine + 0.08 * streak;
+    // old skin corks over in brown patches
+    let cork = smoothstep(0.66, 0.84, big + 0.25 * pfbm(u, v, 17, 17, 2, 304));
+    c = mix3(c, Vec3::new(0.17, 0.135, 0.085) * (0.85 + 0.3 * fine), cork * 0.55);
+    c = mix3(c, Vec3::new(0.40, 0.36, 0.27), areole * 0.9);
+    c = mix3(c, Vec3::new(0.50, 0.45, 0.34), spine * 0.85);
+    let h = (0.40 + 0.22 * crest + areole * 0.30 + spine * 0.22 + fine * 0.03 - cork * 0.04).clamp(0.0, 1.0);
+    (c, h, (0.46 + 0.4 * areole + 0.3 * cork + 0.25 * spine).min(0.95))
+}
+
+/// Bamboo culm: one node per repeat (near v = 0.05) with its sheath scar, a ring of pale wax bloom
+/// below it, and long faint streaks.
+fn bamboo_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let wob = pfbm(u, v, 3, 1, 2, 401) * 0.006;
+    let dn = v - 0.05 + wob;
+    let ring = 1.0 - smoothstep(0.0, 0.007, dn.abs());
+    let swell = (-(dn / 0.022) * (dn / 0.022)).exp();
+    let bloom = smoothstep(-0.075, -0.012, dn) * (1.0 - smoothstep(-0.012, -0.004, dn));
+    let streak = pfbm(u, v, 64, 1, 3, 402);
+    let tone = pfbm(u, v, 2, 2, 3, 403) * 0.5 + 0.5;
+    let spot = smoothstep(0.62, 0.80, pfbm(u, v, 9, 6, 3, 404) * 0.5 + 0.5 + 0.2 * swell);
+    let mut c = mix3(Vec3::new(0.070, 0.135, 0.030), Vec3::new(0.150, 0.185, 0.045), (tone * 0.8 + 0.25 * (v - 0.5)).clamp(0.0, 1.0));
+    c *= 0.92 + 0.10 * streak;
+    c = mix3(c, Vec3::new(0.25, 0.29, 0.21), bloom * 0.6);
+    c = mix3(c, Vec3::new(0.10, 0.085, 0.045), spot * 0.45);
+    c = mix3(c, Vec3::new(0.045, 0.038, 0.022), ring * 0.85);
+    let h = (0.45 + 0.45 * swell - ring * 0.30 + streak * 0.03).clamp(0.0, 1.0);
+    (c, h, (0.34 + 0.4 * bloom + 0.3 * spot + 0.3 * ring).min(0.9))
+}
+
 fn bark_dead(n: usize) -> Layer {
     surface(n, 5.0, |u, v| {
         let warp = pfbm(u, v, 3, 2, 3, 81) * 0.025;
@@ -640,6 +730,9 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || moss_surface(n, 20, 900)),
         Box::new(move || crate::groundtex::rock(n)), // (ground agent) SURF_BEDROCK
         Box::new(move || crate::groundtex::leaf_litter(n)), // (ground agent) SURF_LITTER
+        Box::new(move || surface(n, 7.0, palm_texel)),
+        Box::new(move || surface(n, 6.0, cactus_texel)),
+        Box::new(move || surface(n, 3.0, bamboo_texel)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
@@ -1275,6 +1368,342 @@ fn dead_twigs(n: usize, seed: u64) -> Layer {
     cv.into_cutout()
 }
 
+/// Needles standing off both sides of the twig `a`..`b` (layer units, y up), drawn through `m`.
+/// `lean` is their angle from the twig, `around` 0 for a flat two-ranked comb and 1 for a brush.
+#[allow(clippy::too_many_arguments)]
+fn needle_comb(cv: &mut Canvas, rng: &Rng, m: &dyn Fn(Vec2) -> Vec2, a: Vec2, b: Vec2, step: f32, len: (f32, f32), lean: (f32, f32), around: f32, w: f32, col: &dyn Fn(f32, f32) -> Vec3) {
+    let d = (b - a).normalize_or_zero();
+    let side = Vec2::new(d.y, -d.x);
+    let l = (b - a).length();
+    let count = (l / step) as u32;
+    for i in 0..=count {
+        let f = i as f32 / count.max(1) as f32;
+        let base = a + d * (l * f);
+        let turn = if around > 0.5 { let t = rng.range(-1.0f32, 1.0); t.signum() * t.abs().sqrt() } else if i % 2 == 0 { 1.0 } else { -1.0 };
+        let le = rng.range(lean.0, lean.1);
+        let nl = rng.range(len.0, len.1) * (0.35 + 0.65 * turn.abs()) * (1.0 - 0.35 * smoothstep(0.85, 1.0, f));
+        let tip = base + (d * le.cos() + side * turn * le.sin()) * nl;
+        if tip.x < 0.006 || tip.x > 0.994 || tip.y < 0.004 || tip.y > 0.996 {
+            continue;
+        }
+        let c = col(f, rng.next());
+        cv.seg(m(base), m(tip), w, w * 0.5, c * 0.85, c * 1.2, 0.4, 0.0);
+    }
+}
+
+/// A fir bough end: flat, the side twigs in one plane and forking forwards, the needles combed out to
+/// both sides of every twig.
+fn fir_spray(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let m = |w: Vec2| w * nf;
+    let twig = Vec3::new(0.10, 0.07, 0.045);
+    let dir = |a: f32| Vec2::new(a.cos(), a.sin());
+    let up = std::f32::consts::FRAC_PI_2;
+    let a0 = Vec2::new(0.5, 0.0);
+    let b0 = Vec2::new(0.5 + rng.range(-0.02, 0.02), 0.965);
+    let mut twigs: Vec<(Vec2, Vec2, f32)> = vec![(a0, b0, 1.0)];
+    let rows = 9;
+    for k in 0..rows {
+        for sgn in [-1.0f32, 1.0] {
+            let t = 0.05 + 0.82 * (k as f32 + rng.range(0.0, 0.5)) / rows as f32;
+            let p = a0.lerp(b0, t);
+            let ang = up - sgn * (1.0 - 0.3 * t + rng.range(-0.08, 0.08));
+            let len = (0.50 * (1.0 - t).powf(0.75) + 0.05) * rng.range(0.85, 1.05);
+            let mut e = p + dir(ang) * len;
+            e.x = e.x.clamp(0.03, 0.97);
+            e.y = e.y.min(0.97);
+            twigs.push((p, e, 0.7));
+            let len = (e - p).length();
+            let subs = (len / 0.10) as u32;
+            for j in 1..subs {
+                for s2 in [-1.0f32, 1.0] {
+                    let q = p.lerp(e, j as f32 / subs as f32);
+                    let e2 = q + dir(ang + s2 * rng.range(0.6, 0.85)) * len * 0.34 * (1.0 - 0.55 * j as f32 / subs as f32);
+                    if e2.x > 0.03 && e2.x < 0.97 && e2.y > 0.02 && e2.y < 0.97 {
+                        twigs.push((q, e2, 0.45));
+                    }
+                }
+            }
+        }
+    }
+    for (a, b, w) in &twigs {
+        cv.seg(m(*a), m(*b), nf * 0.0055 * w, nf * 0.003 * w, twig, twig * 1.2, 0.0, 0.0);
+    }
+    for coat in 0..2 {
+        let shade = if coat == 0 { 0.5 } else { 1.0 };
+        for (a, b, _) in &twigs {
+            let col = |f: f32, r: f32| Vec3::new(0.011, 0.031, 0.017).lerp(Vec3::new(0.021, 0.050, 0.024), r).lerp(Vec3::new(0.040, 0.078, 0.030), smoothstep(0.75, 1.0, f) * 0.6) * shade * (0.8 + 0.4 * r);
+            needle_comb(&mut cv, &rng, &m, *a, *b, if coat == 0 { 0.0042 } else { 0.0034 }, (0.020, 0.030), (1.0, 1.35), 0.0, nf * 0.0030, &col);
+        }
+    }
+    cv.into_cutout()
+}
+
+/// A larch twig as it hangs: long shoots with a rosette of soft pale needles on every short spur.
+fn larch_spray(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let twig = Vec3::new(0.17, 0.12, 0.07);
+    let dir = |a: f32| Vec2::new(a.cos(), a.sin());
+    let up = std::f32::consts::FRAC_PI_2;
+    let mut twigs: Vec<(Vec2, Vec2)> = vec![(Vec2::new(0.5, 0.0), Vec2::new(0.5 + rng.range(-0.04, 0.04), 0.93))];
+    for k in 0..11 {
+        let sgn = if k % 2 == 0 { 1.0f32 } else { -1.0 };
+        let t = 0.04 + 0.75 * (k as f32 + rng.range(0.0, 0.6)) / 11.0;
+        let p = twigs[0].0.lerp(twigs[0].1, t);
+        let len = rng.range(0.30, 0.52) * (1.0 - 0.4 * t);
+        let mut e = p + dir(up - sgn * rng.range(0.35, 0.7)) * len;
+        e.x = e.x.clamp(0.06, 0.94);
+        e.y = e.y.min(0.94);
+        twigs.push((p, e));
+    }
+    let mut spurs: Vec<Vec2> = vec![];
+    for (a, b) in &twigs {
+        cv.seg(*a * nf, *b * nf, nf * 0.0045, nf * 0.0025, twig, twig * 1.15, 0.0, 0.0);
+        let l = (*b - *a).length();
+        let cnt = (l / 0.034) as u32;
+        let d = (*b - *a) / l.max(1e-4);
+        let side = Vec2::new(d.y, -d.x);
+        for i in 1..=cnt {
+            spurs.push(a.lerp(*b, i as f32 / cnt as f32) + side * rng.range(-0.012, 0.012));
+        }
+    }
+    for coat in 0..2 {
+        for s in &spurs {
+            let r0 = rng.next();
+            let cnt = if coat == 0 { 9 } else { 12 };
+            for k in 0..cnt {
+                let a = k as f32 / cnt as f32 * std::f32::consts::TAU + rng.range(-0.3, 0.3);
+                let nl = rng.range(0.024, 0.040);
+                let tip = *s + dir(a) * nl;
+                if tip.x < 0.006 || tip.x > 0.994 || tip.y < 0.004 || tip.y > 0.996 {
+                    continue;
+                }
+                let c = Vec3::new(0.040, 0.092, 0.024).lerp(Vec3::new(0.078, 0.140, 0.034), r0 * 0.6 + 0.4 * rng.next()) * if coat == 0 { 0.6 } else { 1.0 };
+                cv.seg(*s * nf, tip * nf, nf * 0.0026, nf * 0.0012, c * 0.9, c * 1.2, 0.6, 0.0);
+            }
+        }
+    }
+    cv.into_cutout()
+}
+
+/// A feather-palm frond for a strip `PALM_FROND_ASPECT` times as wide as long: the rachis up the
+/// middle, long narrow leaflets to both sides.
+fn palm_frond(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let m = |w: Vec2| Vec2::new(nf * (0.5 + w.x / PALM_FROND_ASPECT), nf * w.y);
+    let rachis = Vec3::new(0.15, 0.15, 0.055);
+    let pairs = 54;
+    let mut leaflets = vec![];
+    for k in 0..pairs {
+        let t = 0.10 + 0.885 * (k as f32 + rng.range(0.0, 0.5)) / pairs as f32;
+        let prof = (smoothstep(0.06, 0.30, t) * 0.75 + 0.25) * (1.0 - smoothstep(0.55, 1.05, t) * 0.72);
+        for sgn in [-1.0f32, 1.0] {
+            if rng.next() < 0.04 {
+                continue; // torn off
+            }
+            let a = (1.15 - 0.7 * t) * rng.range(0.9, 1.1);
+            let len = 0.172 * prof * rng.range(0.88, 1.0);
+            leaflets.push((Vec2::new(0.0, t), Vec2::new(sgn * a.sin(), a.cos()) * len, rng.next()));
+        }
+    }
+    for (p, d, r) in &leaflets {
+        let tip = *p + *d;
+        if tip.y > 0.995 || tip.x.abs() > PALM_FROND_ASPECT * 0.49 {
+            continue;
+        }
+        let c = Vec3::new(0.040, 0.092, 0.020).lerp(Vec3::new(0.070, 0.130, 0.028), *r);
+        let mid = *p + *d * 0.45;
+        cv.seg(m(*p), m(mid), nf * 0.0030, nf * 0.0042, c * 0.9, c, 0.6, 0.0);
+        cv.seg(m(mid), m(tip), nf * 0.0042, nf * 0.0010, c, c * 1.15 + Vec3::new(0.01, 0.008, 0.0), 0.6, 0.0);
+    }
+    cv.seg(m(Vec2::new(0.0, 0.0)), m(Vec2::new(0.0, 0.99)), nf * 0.016, nf * 0.003, rachis * 0.8, rachis * 1.2, 0.15, 0.0);
+    cv.into_cutout()
+}
+
+/// A fan-palm leaf: the petiole up to the hub, and the pleated blade radiating from it, its segments
+/// joined for the inner half and free, narrowing to points, beyond.
+fn fan_leaf(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let hub = Vec2::new(0.5, 0.30);
+    let rays = 46;
+    let span = 2.15f32;
+    for k in 0..rays {
+        let f = k as f32 / (rays - 1) as f32;
+        let a = (f * 2.0 - 1.0) * span;
+        let len = (0.64 - 0.17 * (a / span).abs().powf(1.5)) * rng.range(0.93, 1.0);
+        let d = Vec2::new(a.sin(), a.cos());
+        let tone = if k % 2 == 0 { 0.82 } else { 1.08 } * rng.range(0.92, 1.08);
+        let c = Vec3::new(0.050, 0.098, 0.034) * tone;
+        let mid = hub + d * len * 0.52;
+        let tip = hub + d * len;
+        let w = len * 0.52 * span / rays as f32 * 1.15;
+        cv.seg(hub * nf, mid * nf, nf * 0.006, nf * w, c * 0.9, c, 0.55, 0.0);
+        cv.seg(mid * nf, tip * nf, nf * w, nf * 0.0015, c, c * 1.12, 0.55, 0.0);
+    }
+    let pet = Vec3::new(0.13, 0.14, 0.05);
+    cv.seg(Vec2::new(0.5, 0.0) * nf, hub * nf, nf * 0.014, nf * 0.011, pet * 0.8, pet, 0.1, 0.0);
+    cv.into_cutout()
+}
+
+/// An acacia twig: twice-pinnate leaves of tiny leaflets, a pair of pale thorns at every node.
+fn acacia_spray(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.062, 0.120, 0.030), vein: Vec3::new(0.11, 0.16, 0.05), fold: 0.15, veins: 0.0 };
+    let twig = Vec3::new(0.11, 0.08, 0.055);
+    let dir = |a: f32| Vec2::new(a.cos(), a.sin());
+    let up = std::f32::consts::FRAC_PI_2;
+    let mut stems: Vec<(Vec2, f32, f32)> = vec![(Vec2::new(0.5, 0.0), up + rng.range(-0.05, 0.05), 0.80)];
+    stems.push((Vec2::new(0.5, 0.16), up + 0.75, 0.36));
+    stems.push((Vec2::new(0.5, 0.30), up - 0.8, 0.34));
+    let mut k0 = 0u32;
+    for (start, ang0, length) in stems {
+        let nodes = (length / 0.058) as u32;
+        let mut p = start;
+        let mut ang = ang0;
+        for i in 0..nodes {
+            ang += rng.range(-0.16, 0.16) + if i % 2 == 0 { 0.10 } else { -0.10 };
+            let q = p + dir(ang) * (length / nodes as f32);
+            cv.seg(p * nf, q * nf, nf * 0.0050, nf * 0.0040, twig, twig * 1.1, 0.0, 0.0);
+            p = q;
+            let sgn = if i % 2 == 0 { 1.0f32 } else { -1.0 };
+            for th in [-1.0f32, 1.0] {
+                let e = p + dir(ang + th * 1.1) * 0.022;
+                cv.seg(p * nf, e * nf, nf * 0.0022, nf * 0.0008, Vec3::new(0.36, 0.33, 0.27), Vec3::new(0.45, 0.42, 0.35), 0.0, 0.0);
+            }
+            // one twice-pinnate leaf
+            let la = ang + sgn * rng.range(0.7, 1.15);
+            let ll = rng.range(0.17, 0.25);
+            let le = p + dir(la) * ll;
+            if le.x < 0.08 || le.x > 0.92 || le.y < 0.06 || le.y > 0.93 {
+                continue;
+            }
+            cv.seg(p * nf, le * nf, nf * 0.0022, nf * 0.0014, st.vein * 0.8, st.vein, 0.3, 0.0);
+            let tint = Vec3::splat(rng.range(0.82, 1.12));
+            for j in 0..8 {
+                let b = p.lerp(le, 0.15 + 0.85 * j as f32 / 7.0);
+                for s2 in [-1.0f32, 1.0] {
+                    k0 += 1;
+                    cv.leaf(b * nf, la + s2 * rng.range(0.85, 1.15), nf * rng.range(0.050, 0.070), &st, tint * rng.range(0.9, 1.1), 0.0, seed as u32 * 57 + k0);
+                }
+            }
+        }
+    }
+    cv.into_cutout()
+}
+
+/// A sprig of heather: wiry upright shoots clothed in scale leaves, the upper part of each strung with bells.
+fn heather_sprig(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let stem = Vec3::new(0.085, 0.062, 0.045);
+    let mut shoots: Vec<Vec<Vec2>> = vec![];
+    for i in 0..15 {
+        let x0 = 0.5 + rng.range(-0.06, 0.06);
+        let top = Vec2::new(0.07 + 0.86 * (i as f32 + rng.range(0.1, 0.9)) / 15.0, rng.range(0.55, 0.95));
+        let pts: Vec<Vec2> = (0..=9).map(|s| { let t = s as f32 / 9.0; Vec2::new(x0 + (top.x - x0) * t.powf(1.4), top.y * t) }).collect();
+        shoots.push(pts);
+    }
+    for pts in &shoots {
+        for w in pts.windows(2) {
+            cv.seg(w[0] * nf, w[1] * nf, nf * 0.0030, nf * 0.0026, stem, stem * 1.1, 0.0, 0.0);
+        }
+    }
+    for pts in &shoots {
+        let flowering = rng.next() < 0.8;
+        let total = 150;
+        for i in 0..total {
+            let f = 0.22 + 0.78 * i as f32 / total as f32;
+            let g = f * 9.0;
+            let k = (g as usize).min(8);
+            let p = pts[k].lerp(pts[k + 1], g - k as f32);
+            let d = (pts[k + 1] - pts[k]).normalize_or_zero();
+            let side = Vec2::new(d.y, -d.x) * if i % 2 == 0 { 1.0 } else { -1.0 };
+            let tip = p + (d * 0.75 + side * rng.range(0.5, 1.0)) * rng.range(0.010, 0.017);
+            let c = Vec3::new(0.030, 0.062, 0.022).lerp(Vec3::new(0.055, 0.095, 0.030), rng.next());
+            cv.seg(p * nf, tip * nf, nf * 0.0030, nf * 0.0015, c * 0.9, c * 1.15, 0.3, 0.0);
+            if flowering && f > 0.52 && i % 3 == 0 {
+                let b = p + side * rng.range(0.008, 0.016) + d * rng.range(-0.004, 0.004);
+                let pc = Vec3::new(0.36, 0.13, 0.30).lerp(Vec3::new(0.50, 0.24, 0.42), rng.next());
+                cv.seg(b * nf, (b - Vec2::new(0.0, 0.007)) * nf, nf * 0.0052, nf * 0.0040, pc, pc * 0.85, 0.7, 0.0);
+            }
+        }
+    }
+    cv.into_cutout()
+}
+
+/// A rosette of stiff sword leaves seen from the side (yucca, the tufts of a Joshua tree).
+fn sword_rosette(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let hub = Vec2::new(0.5, 0.14);
+    let mut blades: Vec<(f32, f32, f32)> = (0..64).map(|_| (rng.range(-1.0f32, 1.0), rng.range(0.55, 0.82), rng.next())).collect();
+    // the ones pointing at the viewer are drawn last and shortest
+    blades.sort_by(|a, b| b.0.abs().partial_cmp(&a.0.abs()).unwrap());
+    for (i, (s, len, r)) in blades.iter().enumerate() {
+        let a = s.signum() * s.abs().powf(0.7) * 1.9;
+        let fore = 1.0 - 0.45 * (i as f32 / 64.0).powf(2.0);
+        let len = len * fore * if a.abs() > 1.45 { 0.72 } else { 1.0 };
+        let d = Vec2::new(a.sin(), a.cos());
+        let tip = hub + d * len * 0.80;
+        if tip.x < 0.02 || tip.x > 0.98 || tip.y < 0.01 || tip.y > 0.985 {
+            continue;
+        }
+        let dead = a.abs() > 1.5 && *r > 0.35;
+        let c = if dead { Vec3::new(0.20, 0.165, 0.10) * (0.8 + 0.4 * r) } else { Vec3::new(0.050, 0.092, 0.045).lerp(Vec3::new(0.085, 0.130, 0.060), *r) * (0.72 + 0.28 * i as f32 / 64.0) };
+        let mid = hub + d * len * 0.22;
+        cv.seg(hub * nf, mid * nf, nf * 0.010, nf * 0.014, c * 0.75, c, 0.35, 0.0);
+        cv.seg(mid * nf, tip * nf, nf * 0.014, nf * 0.0012, c, c * 1.15 + Vec3::new(0.02, 0.015, 0.0), 0.35, 0.0);
+    }
+    cv.seg(Vec2::new(0.5, 0.0) * nf, hub * nf, nf * 0.03, nf * 0.03, Vec3::new(0.14, 0.11, 0.07), Vec3::new(0.16, 0.13, 0.08), 0.0, 0.0);
+    cv.into_cutout()
+}
+
+/// A banana leaf for a strip `BANANA_ASPECT` times as wide as long: a broad oblong blade on a stout
+/// midrib, its veins running straight out to the margin, torn along them here and there by the wind.
+fn banana_blade(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let m = |w: Vec2| Vec2::new(nf * (0.5 + w.x / BANANA_ASPECT), nf * w.y);
+    let strips = 150;
+    let mut tear = [0.0f32; 2];
+    for k in 0..strips {
+        let t = 0.13 + 0.86 * k as f32 / strips as f32;
+        let u = (t - 0.13) / 0.86;
+        let hw = 0.142 * (u.powf(0.45) * (1.0 - u).powf(0.33) / 0.70).min(1.0);
+        for (si, sgn) in [-1.0f32, 1.0].into_iter().enumerate() {
+            // a tear runs from the margin in to the midrib and leaves a gap a strip or two wide
+            if rng.next() < 0.055 {
+                tear[si] = rng.range(1.0, 2.6);
+            }
+            if tear[si] > 0.0 {
+                tear[si] -= 1.0;
+                continue;
+            }
+            let r = rng.next();
+            let c = Vec3::new(0.060, 0.135, 0.026).lerp(Vec3::new(0.090, 0.170, 0.034), r) * if k % 2 == 0 { 0.94 } else { 1.04 };
+            let tip = Vec2::new(sgn * hw * rng.range(0.95, 1.0), t + 0.012);
+            let rad = nf * 0.86 / strips as f32 * 0.72;
+            cv.seg(m(Vec2::new(0.0, t)), m(tip), rad, rad * 0.9, c * 0.95, c * 1.05, 0.7, 0.0);
+        }
+    }
+    let rib = Vec3::new(0.16, 0.20, 0.07);
+    cv.seg(m(Vec2::new(0.0, 0.0)), m(Vec2::new(0.0, 0.985)), nf * 0.020, nf * 0.004, rib * 0.85, rib * 1.1, 0.25, 0.0);
+    cv.into_cutout()
+}
+
 pub fn build_leaves(n: usize) -> Vec<Layer> {
     let twig = Vec3::new(0.075, 0.055, 0.04);
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
@@ -1322,6 +1751,26 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 }, 0.74, 0.02, 34)),
         Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.066, 0.14, 0.032), vein: Vec3::new(0.13, 0.20, 0.07), fold: 0.2, veins: 7.0 }, 0.86, 0.10, 35)),
         Box::new(move || needle_shoot(n, 31)),
+        Box::new(move || fir_spray(n, 41)),
+        Box::new(move || larch_spray(n, 42)),
+        Box::new(move || palm_frond(n, 43)),
+        Box::new(move || fan_leaf(n, 44)),
+        Box::new(move || acacia_spray(n, 45)),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0 },
+                leaf_len: (0.20, 0.29), spacing: 0.075, spread: (0.35, 0.75), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
+            }, 46)
+        }),
+        Box::new(move || heather_sprig(n, 47)),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.072, 0.142, 0.042), vein: Vec3::new(0.15, 0.21, 0.08), fold: 0.2, veins: 0.0 },
+                leaf_len: (0.13, 0.18), spacing: 0.034, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.35, twig_col: Vec3::new(0.15, 0.13, 0.05), hue_var: 0.10,
+            }, 48)
+        }),
+        Box::new(move || sword_rosette(n, 49)),
+        Box::new(move || banana_blade(n, 50)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Needles are darker and bluer than broad leaves; this is what makes a
