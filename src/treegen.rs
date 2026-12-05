@@ -1307,6 +1307,11 @@ fn impostor_mesh(info: &ImpostorInfo, with_top: bool, lod: u32) -> Mesh {
         m.vert_ex(Vec3::new(-r, info.y1, 0.0), Vec3::Y, c, 0.5, [0.0, 1.0], MAT_IMPOSTOR, 1.0, lod, info.layer),
     ];
     m.quad(v[0], v[1], v[2], v[3]);
+    // the card has no use for a normal: it carries the crown's middle height and its radius over its
+    // half-height instead, for the shadow card (veg.wgsl)
+    for vtx in &mut m.vertices {
+        vtx.normal = pack_snorm(Vec3::new(info.crown[0] / 64.0, 1.0, info.crown[2] / info.crown[1] / 4.0));
+    }
     if with_top {
         let y = info.top_y;
         let t = [
@@ -1993,6 +1998,23 @@ pub struct ImpostorInfo {
     pub y0: f32,
     pub y1: f32,
     pub top_y: f32,
+    /// the crown as an ellipsoid: height of its middle, half-height, radius (the shadow card is fitted to it)
+    pub crown: [f32; 3],
+}
+
+/// Middle height, half-height and radius of the foliage of a skeleton (of the whole mesh when it has none).
+fn crown_shape(cards: &[LeafCard], lo: Vec3, hi: Vec3, radius: f32) -> [f32; 3] {
+    if cards.len() < 8 {
+        return [(lo.y.max(0.0) + hi.y) * 0.5, (hi.y - lo.y.max(0.0)) * 0.5, radius * 0.5];
+    }
+    let mut ys: Vec<f32> = cards.iter().map(|c| c.base.y + c.along.y * c.len * 0.5).collect();
+    let mut rs: Vec<f32> = cards.iter().map(|c| { let p = c.base + c.along * c.len * 0.5; (p.x * p.x + p.z * p.z).sqrt() }).collect();
+    ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    rs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let q = |v: &[f32], f: f32| v[((v.len() - 1) as f32 * f) as usize];
+    let pad = cards.iter().map(|c| c.len).sum::<f32>() / cards.len() as f32 * 0.5;
+    let (y0, y1) = (q(&ys, 0.04) - pad, q(&ys, 0.96) + pad);
+    [(y0 + y1) * 0.5, ((y1 - y0) * 0.5).max(0.3), q(&rs, 0.9) + pad]
 }
 
 pub struct Archetype {
@@ -2042,7 +2064,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         radius = radius.max((v.pos[0] * v.pos[0] + v.pos[2] * v.pos[2]).sqrt());
                     }
                     let top_y = if g.sk.cards.is_empty() { hi.y * 0.5 } else { ysum / g.sk.cards.len() as f32 };
-                    let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y };
+                    let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y, crown: crown_shape(&g.sk.cards, lo, hi, radius) };
                     impostor = Some(info);
                     (vec![l0, l1], 1.0, true)
                 }
@@ -2087,7 +2109,10 @@ pub fn build_archetypes() -> Vec<Archetype> {
             info.layer = layer;
             layer += 1;
             let i2 = impostor_mesh(info, true, 2);
-            let i3 = impostor_mesh(info, false, 3);
+            // The far impostor needs the cap as well: from a high-flying camera every tree below is seen from
+            // above, where the upright card thins out to nothing. (veg.wgsl collapses whichever of the two
+            // quads the view has no use for, so the cap costs nothing seen from the ground.)
+            let i3 = impostor_mesh(info, true, 3);
             a.lods.push(i2);
             a.lods.push(i3);
         }

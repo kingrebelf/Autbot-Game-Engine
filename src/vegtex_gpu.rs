@@ -52,7 +52,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         dump(&dir, "ground", &ground_layers);
         dump(&dir, "impostor", &imp_layers);
     }
-    let ((surf, leaf), (ground, (imp, impc))) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || rayon::join(|| vegtex::pack(&imp_layers, 6), || vegtex::pack(&imp_depth, 6))));
+    let ((surf, leaf), (ground, (imp, impc))) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || rayon::join(|| vegtex::pack_impostor(&imp_layers, 6), || vegtex::pack(&imp_depth, 6))));
     log::info!(
         "procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
         surf.layers,

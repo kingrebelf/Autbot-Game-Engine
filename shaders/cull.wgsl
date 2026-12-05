@@ -84,6 +84,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         if (vi.w < 0.5) { continue; }
         let mpp = dist * vi.x + vi.y;
         var l = main_lod;
+        var pair = false;
         if (v > 0u) {
             if (a.bound.w < 0.5) { continue; }
             // Shadows never need more detail than the camera sees, and less when texels are coarse.
@@ -91,9 +92,13 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
             // trees (meshes with impostor LODs) cast their shadow from the reduced mesh: a shadow never shows
             // single leaves, and the full mesh is the most expensive thing drawn into the cascades
             if (nl >= 3u) { l = max(l, 1u); }
-            // in the two far cascades a texel is wider than a bough: the crown card facing the sun casts the
-            // same shadow there as ten thousand triangles
-            if (nl >= 4u && v >= 3u) { l = max(l, 2u); }
+            // beyond the near cascades the crown card facing the sun casts the same shadow as ten thousand
+            // triangles; near and far are told apart per tree, with a band in which both are drawn
+            // (veg_shadow_card in common.wgsl)
+            if (nl >= 4u) {
+                let ts = veg_shadow_card(dist, veg_seed(inst.pos, inst.packed));
+                if (ts >= 1.0 || main_lod >= 2u) { l = max(l, 2u); } else { l = 1u; pair = ts > 0.0; }
+            }
             if (v >= 3u && a.bound.w < 0.75) { continue; } // no ground cover in far cascades
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view
@@ -109,6 +114,14 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         let k = atomicAdd(&args[slot * 5u + 1u], 1u);
         if (k < s.capacity) {
             visible[s.offset + k] = id;
+        }
+        // Shadow views: the card twin of a tree whose shadow is changing from mesh to card.
+        if (pair && l == 1u && slots[slot + 1u].capacity > 0u) {
+            let s2 = slots[slot + 1u];
+            let k2 = atomicAdd(&args[(slot + 1u) * 5u + 1u], 1u);
+            if (k2 < s2.capacity) {
+                visible[s2.offset + k2] = id;
+            }
         }
         // Main view: inside the cross-fade band the next LOD is drawn as well
         // (veg.wgsl dithers between the two).

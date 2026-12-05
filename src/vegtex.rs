@@ -129,7 +129,19 @@ pub fn pack_cutout(layers: &[Layer], max_mips: u32) -> TexArray {
     pack_impl(layers, max_mips, true)
 }
 
+/// As `pack`, for impostor atlases: a crown is lace at arm's length and a solid mass from a kilometre, because
+/// its depth closes the gaps the eye can no longer tell apart. Each mip therefore takes its alpha half from
+/// the mean and half from the fullest of the four texels it replaces: the first level is the mesh as it is,
+/// and by the time a tree is a dozen pixels tall its crown is closed (seen from the side or from above).
+pub fn pack_impostor(layers: &[Layer], max_mips: u32) -> TexArray {
+    pack_mode(layers, max_mips, false, true)
+}
+
 fn pack_impl(layers: &[Layer], max_mips: u32, cutout: bool) -> TexArray {
+    pack_mode(layers, max_mips, cutout, false)
+}
+
+fn pack_mode(layers: &[Layer], max_mips: u32, cutout: bool, close: bool) -> TexArray {
     let n = layers[0].n;
     let full = (n as f32).log2() as u32 + 1;
     let mips = full.min(max_mips).max(1);
@@ -154,27 +166,32 @@ fn pack_impl(layers: &[Layer], max_mips: u32, cutout: bool) -> TexArray {
                 }
                 if level + 1 < mips {
                     let h = m / 2;
-                    let down = |src: &Vec<[f32; 4]>| -> Vec<[f32; 4]> {
+                    let down = |src: &Vec<[f32; 4]>, close: bool| -> Vec<[f32; 4]> {
                         let mut out = vec![[0.0; 4]; h * h];
                         for y in 0..h {
                             for x in 0..h {
                                 let mut s = [0.0f32; 4];
+                                let mut top = 0.0f32;
                                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                                     let p = src[(y * 2 + dy) * m + x * 2 + dx];
                                     for c in 0..4 {
                                         s[c] += p[c] * 0.25;
                                     }
+                                    top = top.max(p[3]);
+                                }
+                                if close {
+                                    s[3] = 0.5 * (s[3] + top);
                                 }
                                 out[y * h + x] = s;
                             }
                         }
                         out
                     };
-                    a = down(&a);
+                    a = down(&a, close);
                     if cutout {
                         preserve_coverage(&mut a, cov);
                     }
-                    b = down(&b);
+                    b = down(&b, false);
                     m = h;
                 }
             }
