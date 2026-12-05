@@ -158,7 +158,21 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
 
 // (terrain_height at p0, at p1, at p2), all with the same `up`.
 fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
+    // shape field sums (see terrain_layers in planet.wgsl), one component per point
+    var s_mtn = vec3f(0.0);
+    var s_rug = vec3f(0.0);
+    var s_carve = vec3f(0.0);
+    var s_mtn_r = vec3f(0.0);
+    var s_rug_r = vec3f(0.0);
+    var s_carve_r = vec3f(0.0);
+    var s_tc = vec3f(0.0);
+    var s_pm = vec3f(0.0);
+    var s_pr = vec3f(0.0);
+    var s_pbw = vec3f(0.0);
+    var s_pbt = vec3f(0.0);
+    var s_pc = vec3f(0.0);
     var h = vec3f(PL.bodies[b].cam_f.w);
+    var s_hr = h;
     let sea = body_sea(b);
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
@@ -168,7 +182,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
         let noise = l.u.x & 0xffu;
         let remap = (l.u.x >> 8u) & 0xffu;
         let op = (l.u.x >> 16u) & 0xffu;
-        let mask = l.u.x >> 24u;
+        let mask = (l.u.x >> 24u) & 0xfu;
+        let lclass = l.u.x >> 28u;
         var mf = vec3f(1.0);
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
         // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
@@ -191,13 +206,47 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
             reg[i] = v * mf;
         } else if (op == 2u) {
             reg[i] = select(vec3f(0.0), v, live);
-            var t = v * mf;
+            var t = v * mf * l.v.x;
             if (l.x.y > l.x.x) { t *= smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h); }
-            h = select(h, mix(h, vec3f(sea + l.w.w), clamp(t, vec3f(0.0), vec3f(1.0))), live);
+            t = select(vec3f(0.0), clamp(t, vec3f(0.0), vec3f(1.0)), live);
+            let reach = t / max(v, vec3f(0.000001)) * l.x.w;
+            let tgt = sea + l.w.w;
+            h = select(h, mix(h, vec3f(sea + l.w.w), t), live);
+            let keep = 1.0 - t;
+            s_mtn *= keep;
+            s_rug *= keep;
+            s_carve *= keep;
+            s_tc = s_tc * keep + t * tgt;
+            s_pbw += reach;
+            s_pbt += reach * tgt;
         } else {
             reg[i] = select(vec3f(0.0), v, live);
+            let d = select(vec3f(0.0), l.v.x * (v + l.w.x) * mf, live);
             h = select(h, h + l.v.x * (v + l.w.x) * mf, live);
+            s_hr += d;
+            if (lclass == 1u) {
+                s_mtn += d;
+                s_mtn_r += d;
+                s_pm += abs(l.v.x * mf) * l.x.w;
+            } else if (lclass == 2u) {
+                s_rug += d;
+                s_rug_r += d;
+                s_pr += abs(l.v.x * mf) * l.x.w;
+            } else if (lclass == 3u) {
+                s_carve += d;
+                s_carve_r += d;
+                s_pc += abs(l.v.x * mf) * l.x.w;
+            }
         }
+    }
+    if (shape_on(b)) {
+        // The multipliers of a place change over kilometres: the two neighbours one cell away use
+        // the vertex's own (which also keeps the climate lookup to one per vertex).
+        let q = shape_q(b, p0, up, s_hr.x - s_mtn_r.x - s_rug_r.x - s_carve_r.x);
+        h = vec3f(
+            shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
+            shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
+            shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
     }
     return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
 }
