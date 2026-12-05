@@ -384,10 +384,21 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
         if (soft <= 1.0) { far_avg = textureSampleLevel(ground_a, ground_samp, ruv, layer, 5.0); }
         let near_avg = textureSampleLevel(ground_a, ground_samp, uvf * TILE_FAR_MUL, layer, 9.0);
         let tinted = vec4f(na.rgb * clamp(far_avg.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.6), vec3f(1.6)), na.a);
-        t.a = mix(fa, tinted, near_w);
-        t.b = mix(t.b, nb, near_w);
-        // near bumps ride on the far relief instead of replacing it
-        nn2 = fn2 * (1.0 - 0.5 * near_w) + (nb.xy * 2.0 - 1.0) * near_w;
+        if (soft <= 1.0) {
+            // Layers with structure (rock beds): one scale in world units at every distance. The
+            // large tile always draws the beds; the small tile only adds grain to it up close, as
+            // contrast that fades in and out. (Cross-fading the two scales made the beds of a cliff
+            // shrink ninefold as the player walked up to it.)
+            let grain = clamp(na.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.55), vec3f(1.7));
+            t.a = vec4f(fa.rgb * mix(vec3f(1.0), grain, near_w), fa.a + (na.a - 0.5) * (0.2 * near_w));
+            t.b = vec4f(t.b.xy, mix(t.b.z, nb.z, 0.5 * near_w), t.b.w * mix(1.0, nb.w, near_w));
+            nn2 = fn2 + (nb.xy * 2.0 - 1.0) * (0.8 * near_w);
+        } else {
+            t.a = mix(fa, tinted, near_w);
+            t.b = mix(t.b, nb, near_w);
+            // near bumps ride on the far relief instead of replacing it
+            nn2 = fn2 * (1.0 - 0.5 * near_w) + (nb.xy * 2.0 - 1.0) * near_w;
+        }
     }
     t.b = vec4f(nn2 * 0.5 + 0.5, t.b.zw);
     t.w = vec3f(nn2.x, 0.0, nn2.y);
@@ -514,10 +525,15 @@ fn terrain_material(i: VOut) -> GroundMat {
 
     // Low-frequency lumps (2.3 m and 0.5 m): the floor is not a billiard table. The same
     // field says where hollows are (damp: moss, deeper litter) and where crowns are (drier, worn).
-    let lump_fade = 1.0 - smoothstep(45.0, 140.0, dist);
+    // (how much ground one pixel covers decides what can still be drawn, not the distance alone:
+    // the tussocks stay for as long as they are wider than a couple of pixels, from above as well)
+    let fpx = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
+    let lump_fade = 1.0 - smoothstep(0.5, 1.25, fpx);
     var lump_g = vec3f(0.0);
     var hollow = 0.0;
     var crown_w = 0.0;
+    var tuss = 0.0;
+    var sward_g = vec3f(0.0);
     if (lump_fade > 0.0) {
         let l1 = vnoise3(wp, 7, 4u, 17u);
         lump_g = l1.yzw * 0.18;
@@ -525,6 +541,16 @@ fn terrain_material(i: VOut) -> GroundMat {
         if (dist < 40.0) { lump_g += vnoise3(wp, 2, 0u, 18u).yzw * (0.05 * (1.0 - smoothstep(25.0, 40.0, dist))); }
         hollow = smoothstep(0.05, 0.6, -l1.x) * lump_fade;
         crown_w = smoothstep(0.25, 0.75, l1.x) * lump_fade;
+        tuss = l1.x * lump_fade;
+    }
+    // Tufts of the sward (0.76 m): beyond the real blades the ground itself has to read as grass,
+    // tuft by tuft, until a tuft is smaller than two pixels.
+    let sward_w = (1.0 - smoothstep(0.16, 0.42, fpx)) * smoothstep(10.0, 28.0, dist);
+    var sward = 0.0;
+    if (sward_w > 0.0) {
+        let t = vnoise3(wp, 21, 4u, 53u);
+        sward = t.x * sward_w;
+        sward_g = t.yzw * (0.16 * sward_w);
     }
     // Meso relief beyond the reach of the lumps: hummocks 9 m across and swells of 26 m, the
     // scale between the tussocks underfoot and the mesh. Without it a hillside seen from 150 m
@@ -532,7 +558,6 @@ fn terrain_material(i: VOut) -> GroundMat {
     let meso_fade = smoothstep(45.0, 150.0, dist) * (1.0 - smoothstep(3500.0, 6000.0, dist));
     var meso_g = vec3f(0.0);
     var meso_v = 0.0;
-    let fpx = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
     if (meso_fade > 0.0) {
         let w9 = 1.0 - smoothstep(1.6, 4.2, fpx);
         let w26 = 1.0 - smoothstep(4.5, 12.0, fpx);
@@ -700,16 +725,20 @@ fn terrain_material(i: VOut) -> GroundMat {
     // height covered by a pixel: what the beds have to stay wider than. From the distance and the
     // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
     // and everything faded by them showed the triangles as blocks).
-    let bed_px = dist * 1.15 * G.screen.w * sqrt(max(slope * (2.0 - slope), 0.0)) / max(dot(-i.rel / max(dist, 1e-3), geo_n), 0.2);
+    let bed_px = dist * 1.6 * G.screen.w * sqrt(max(slope * (2.0 - slope), 0.0));
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
         // Beds are never ruled lines: they dip, roll and pinch over a few metres.
-        if (dist < 250.0) {
+        // (at every distance: a cut-off made the beds jump where the camera crossed it)
+        {
             let rw = vnoise3(wp, 1, 4u, 41u).yzw * 0.55;
             p3 += vec3f(rw.x * 0.3, rw.y + rw.z * 0.5, rw.z * 0.3) / tile_far;
         }
-        p3 = vec3f(p3.x, p3.y + p3.x * 0.17 - p3.z * 0.11, p3.z);
+        // (p3 wraps by whole tiles as the camera moves; the dip has to count those tiles, or every
+        // 15 m of walking the beds of the whole face jumped 2.6 m)
+        let tiles_gone = floor(G.cam_pos.xz / tile_far);
+        p3 = vec3f(p3.x, p3.y + (p3.x + tiles_gone.x) * 0.17 - (p3.z + tiles_gone.y) * 0.11, p3.z);
         // Stepped bedding: beds, benches and terraces, all lying
         // in one gently rolling bedding plane (see rock_strata). Done before the texture is laid:
         // the texture's own blocks and cracks then sit on the steps.
@@ -726,7 +755,7 @@ fn terrain_material(i: VOut) -> GroundMat {
             var yb = h + dipn.x * 6.0;
             var broken = 0.0;
             // ledges wander and break off along the face
-            if (dist < 220.0) {
+            {
                 let wob = vnoise3(wp, 3, 3u, 46u);
                 yb += wob.x * 0.30;
                 broken = wob.x;
@@ -764,32 +793,28 @@ fn terrain_material(i: VOut) -> GroundMat {
                 let stepped = step(0.25, hashf(lo, 17, 74u)) * smoothstep(-0.6, -0.2, broken + (hashf(lo, 23, 74u) - 0.5) * 0.7);
                 cut = near_bed * stepped;
                 if (cut > 0.0) {
-                    let dh = -vh;   // the ray runs on along -v
-                    let du = -vu;
+                    // The steps are fixed on the rock: which part of a bed is riser and which is tread
+                    // depends only on the angle of the face, never on where it is seen from (an earlier
+                    // version carried the view ray into the step; the rock then slid as the player moved).
                     let cot = ca / max(sa, 0.2);
-                    let s_r = (1.0 - f) * bt * cot / max(-dh, 0.05);
-                    var s_t = 1e9;
-                    if (du < -1e-3) { s_t = f * bt / -du; }
-                    let on_tread = s_t < s_r;
-                    // (a tread seen edge-on would smear the rock along the ray: let it close up instead)
-                    let sd = min(min(s_r, s_t), 2.5) * cut * select(1.0, smoothstep(0.02, 0.14, -du), on_tread);
-                    p3 -= v * (sd / tile_far);
-                    // where it landed: distance from the riser along the tread, height above the tread on the riser
-                    let q = max((1.0 - f) * bt * cot + sd * dh, 0.0);
-                    let hr = max(f * bt + sd * du, 0.0);
+                    let rho = clamp(sa * sa, 0.22, 0.85);
+                    let on_tread = f >= rho;
+                    // distance from the riser along the tread, height above the tread on the riser
+                    let q = (1.0 - f) / (1.0 - rho) * bt * cot;
+                    let hr = f / rho * bt;
                     // Tread and riser meet in a worn, rounded lip (and in a tight inner corner): over a few
                     // centimetres the rock is laid half from above and half from the side, at one and the
                     // same point of the stone, so its cracks run on across the edge instead of jumping.
                     var side = 0.0;
                     var lip = 0.0;
                     if (on_tread) {
-                        lip = 1.0 - smoothstep(0.0, 0.09, max(bt * cot - q, 0.0));
+                        lip = 1.0 - smoothstep(0.0, 0.09, (f - rho) / (1.0 - rho) * bt * cot);
                         side = 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, q));
                         st_n = normalize(mix(bedn, riser_n, 0.5 * lip));
                         if (su > 0.02 && sh < 0.0) { st_lit = 1.0 - cut * (1.0 - smoothstep(0.85, 1.15, q * su / max(bt * -sh, 1e-3))); }
                         st_occ = 1.0 - cut * 0.55 * (1.0 - smoothstep(0.0, 0.35 * bt, q));
                     } else {
-                        lip = 1.0 - smoothstep(0.0, 0.09, max(bt - hr, 0.0));
+                        lip = 1.0 - smoothstep(0.0, 0.09, (rho - f) / rho * bt);
                         side = 1.0 - 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, hr));
                         st_n = normalize(mix(riser_n, bedn, 0.5 * lip));
                         st_occ = 1.0 - cut * 0.45 * (1.0 - smoothstep(0.0, 0.3 * bt, hr));
@@ -805,8 +830,8 @@ fn terrain_material(i: VOut) -> GroundMat {
             let far_w = smoothstep(35.0, 110.0, dist);
             let t1 = yb * (1.0 / 3.2) + 0.35 * sin(yb * 0.37 + 1.3) + 2.7;
             let t2 = yb * (1.0 / 14.0) + 0.30 * sin(yb * 0.09 + 0.4) + 5.1;
-            var s2 = rock_strata(t2, bed_px * (1.0 / 14.0), 73u, sa, ca, vh, vu, sh, su);
-            var s1 = rock_strata(t1, bed_px * (1.0 / 3.2), 72u, sa, ca, vh, vu, sh, su);
+            var s2 = rock_strata(t2, bed_px * (1.0 / 14.0), 73u, sa, ca, sa, ca, sh, su);
+            var s1 = rock_strata(t1, bed_px * (1.0 / 3.2), 72u, sa, ca, sa, ca, sh, su);
             s2.y *= far_w;
             s1.y *= far_w;
             var sn = geo_n;
@@ -825,7 +850,8 @@ fn terrain_material(i: VOut) -> GroundMat {
         var sunk = 0.0;
         // Relief: within 70 m the beds and blocks of the far tile really stand proud of the face.
         // Parallax occlusion along the view ray in the plane of the dominant side projection.
-        let pom_w = (1.0 - smoothstep(28.0, 55.0, dist)) * smoothstep(0.0, 0.5, rock_w) * (1.0 - st_nopom);
+        // (the view-ray search through the rock's own relief is off: it made cracks slide with the camera)
+        let pom_w = 0.0 * st_nopom;
         if (pom_w > 0.0) {
             let v = -i.rel / max(dist, 1e-3);
             let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
@@ -858,6 +884,22 @@ fn terrain_material(i: VOut) -> GroundMat {
         // recesses between blocks see less sky
         rk.a = vec4f(rk.a.rgb * (1.0 - 0.45 * sunk * pom_w), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * sunk * pom_w));
+        // Joints and fractures: the zero lines of two noises fixed in the world and drawn out up
+        // the face. They never repeat and never move; with distance they only grow fainter.
+        {
+            let jp = wpos_add(wp, (up * rot) * (-0.65 * h));
+            let jw = max(0.010, fpx * 0.9);
+            let j1 = vnoise3(jp, 1, 1u, 48u);
+            let d1 = abs(j1.x) / max(length(j1.yzw), 0.35) * 2.0;
+            var jc = (1.0 - smoothstep(jw * 0.4, jw, d1)) * min(1.0, 0.03 / jw) * smoothstep(0.0, 0.3, vnoise3(wp, 3, 3u, 49u).x + 0.25 * j1.z);
+            if (fpx < 0.06) {
+                let j2 = vnoise3(jp, 3, 1u, 50u);
+                let d2 = abs(j2.x) / max(length(j2.yzw), 0.35) * 0.67;
+                jc = max(jc, (1.0 - smoothstep(jw * 0.3, jw * 0.7, d2)) * 0.6 * (1.0 - smoothstep(0.03, 0.06, fpx)) * smoothstep(0.1, 0.5, j1.x * j1.x * 4.0 + 0.2));
+            }
+            rk.a = vec4f(rk.a.rgb * (1.0 - 0.70 * jc), rk.a.a - 0.3 * jc);
+            rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * jc));
+        }
         // rain-washed faces are paler, sheltered and seeping ones darker and greener
         // broad weathering: darker damp bands and paler rain-washed ribs, 10 to 60 m across
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
@@ -877,6 +919,8 @@ fn terrain_material(i: VOut) -> GroundMat {
         rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         g = hblend(g, rk, rock_w);
+        // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
+        proud *= 1.0 - rock_w;
         if (rock_moss > 0.0) {
             // moss in irregular cushions (0.5 to 2 m), not block by block
             let mw = rock_moss * rock_w * smoothstep(0.45, 0.70, fbm3(wp, 3, 1u, 3u, 27u) * 0.5 + 0.5 + (ms.a.a - 0.5) * 0.25);
@@ -933,7 +977,15 @@ fn terrain_material(i: VOut) -> GroundMat {
         let dg = rot * meso_g;
         n = normalize(n - (dg - up * dot(dg, up)) * meso_w);
         // hollows are ranker and see less sky, crowns are drier and paler
-        m.albedo *= 1.0 + meso_w * (0.10 * smoothstep(-0.1, 0.7, meso_v) - 0.16 * smoothstep(-0.1, 0.7, -meso_v));
+        m.albedo *= 1.0 + meso_w * (0.15 * smoothstep(-0.1, 0.7, meso_v) - 0.22 * smoothstep(-0.1, 0.7, -meso_v));
+    }
+    // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
+    let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt);
+    if (sward_far > 0.0) {
+        let dg = rot * sward_g;
+        n = normalize(n - (dg - up * dot(dg, up)) * sward_far);
+        let tv = clamp(sward * 0.75 + tuss * 0.6, -1.0, 1.0);
+        m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.70, 0.62), vec3f(1.30, 1.24, 1.02), tv * 0.5 + 0.5), sward_far * 0.85);
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
     if (close > 0.0 && proud > 0.0) {

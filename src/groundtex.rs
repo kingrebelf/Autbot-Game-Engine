@@ -539,17 +539,20 @@ pub(crate) fn rock(n: usize) -> Layer {
         // hairline fractures running across the beds
         let (f1, f2, _) = pworley(u + mid * 0.02, v * 0.6 + big * 0.02, 4, 3, 623);
         let frac = 1.0 - smoothstep01((f2 - f1) / 0.012);
-        let crack = seam.max(joint * 0.8).max(frac * 0.6);
+        // Joints and fractures are not drawn into the tile: a few distinctive cracks repeating every
+        // tile read as a stamped motif across a whole cliff. The shader draws them in world space.
+        let _ = (joint, frac);
+        let crack = seam;
         // rounded arrises: blocks fall away towards their edges
-        let round = (-(d_bed.min(d_joint * 1.5)) / 0.012).exp();
+        let round = (-d_bed / 0.012).exp();
         let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
         // blocks stand proud or have dropped out; each face is slightly out of true
         let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
-        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.30 + skew * 0.16 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
+        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
         // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
         let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
         c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);
-        c *= 0.88 + 0.03 * block_id + 0.22 * mid + 0.16 * big + 0.08 * speck;
+        c *= 0.895 + 0.22 * mid + 0.16 * big + 0.08 * speck;
         // iron staining seeping down from seams, dark damp streaks below ledges
         let seep = smoothstep01((pfbm(u, v * 0.25, 26, 3, 3, 638) - 0.15) * 2.5) * (1.0 - smoothstep01((vv - e0) / 0.9));
         c = mix3(c, Vec3::new(0.200, 0.120, 0.060), seep * 0.35 * smoothstep01((big + 0.3) * 2.0));
@@ -559,9 +562,9 @@ pub(crate) fn rock(n: usize) -> Layer {
         // crustose lichen: pale grey-green rosettes, a few mustard ones
         let lich = pworley(u + mid * 0.012, v + big * 0.012, 14, 14, 626);
         let rad = 0.42 * lich.2;
-        let spot = (1.0 - smoothstep01((lich.0 + fine * 0.06 - rad * 0.55) / (rad * 0.35).max(0.01))) * smoothstep01((lich.2 - 0.5) / 0.12) * smoothstep01((big + mid * 0.5 + 0.15) / 0.4) * (1.0 - crack);
+        let spot = (1.0 - smoothstep01((lich.0 + fine * 0.06 - rad * 0.55) / (rad * 0.35).max(0.01))) * smoothstep01((lich.2 - 0.74) / 0.10) * smoothstep01((big + mid * 0.5 + 0.15) / 0.4) * (1.0 - crack);
         let lc = if lich.2 > 0.94 { Vec3::new(0.40, 0.29, 0.085) } else { mix3(Vec3::new(0.33, 0.36, 0.29), Vec3::new(0.43, 0.44, 0.39), (lich.2 * 9.0).fract()) };
-        c = mix3(c, lc * (0.8 + 0.3 * speck), spot * 0.7);
+        c = mix3(c, lc * (0.8 + 0.3 * speck), spot * 0.45);
         (c, h, 0.82 - 0.12 * hb + 0.08 * spot)
     })
 }
