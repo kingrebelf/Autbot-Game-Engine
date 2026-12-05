@@ -738,8 +738,8 @@ const NEAR_TRUNK_MAX_SIDES: u32 = 128;
 const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
-const NEAR_LEAF_HEIGHT: f32 = 8.5;
-const NEAR_LEAF_SPRAYS: usize = 400;
+const NEAR_LEAF_HEIGHT: f32 = 13.0;
+const NEAR_LEAF_SPRAYS: usize = 800;
 /// The lowest of those, the ones a face can come right up to, have leaves folded along the midrib (four
 /// triangles); the rest get one bent quad per leaf, which is what pays for the larger number of boughs.
 const NEAR_LEAF_FOLDED: usize = 110;
@@ -1008,6 +1008,23 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
     }
 }
 
+/// A broadleaf bough seen from ten to forty metres: two smaller sprays that leave the twig at different
+/// angles and with different rolls instead of one large card, so the crown reads as leaves, not as plates.
+#[allow(clippy::too_many_arguments)]
+fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+    let face = c.side.cross(c.along).normalize_or_zero();
+    let h = |k: f32| ((c.tint * 57.3 + k * 12.9898).sin() * 43758.547).fract().abs();
+    for k in 0..2 {
+        let kf = k as f32;
+        let sgn = if k == 0 { 1.0 } else { -1.0 };
+        let yaw = sgn * (0.28 + 0.30 * h(kf + 1.0));
+        let along = (c.along * yaw.cos() + c.side * yaw.sin() + face * (h(kf + 3.0) - 0.5) * 0.55).normalize_or_zero();
+        let side = face.cross(along).normalize_or_zero();
+        let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * (0.70 + 0.12 * h(kf + 5.0)), width: c.width * 0.76, tint: (c.tint * (1.0 + 0.9 * kf) + 0.37 * kf + 0.11).fract() };
+        emit_card(mesh, &part, scale, bent, layer, lod, nrm, ao, wind);
+    }
+}
+
 /// Foliage one can walk up to is built leaf by leaf: a twiglet with single leaves on
 /// petioles, alternating left and right and crowding towards the tip, each with its own
 /// tilt and droop. Replaces one twig-cluster card.
@@ -1227,7 +1244,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 let v0 = mesh.vertices.len();
                 emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
-                emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
                     v.flags |= FLAG_NEAR;
                 }
@@ -1242,9 +1259,11 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
                 // spruce: needle shoots on the boughs at eye height, where a face comes within arm's length
-                if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 0.95 && c.base.y < 2.7 {
+                if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < 4.0 {
                     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                     emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
+                } else if d.lod == 0 && single.is_some() && !small {
+                    emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else {
                     // (the high spruce sprays that remain are a little larger to keep the crown closed)
                     let grow = if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 { 1.2 } else { 1.0 };
