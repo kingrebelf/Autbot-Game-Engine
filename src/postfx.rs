@@ -1,0 +1,271 @@
+//! Post-processing chain and the screen-space feedback targets it owns.
+//!
+//! Frame order (all single-sample, HDR until the last pass):
+//!   scene -> volumetric mist (half res) -> composite -> TAA resolve ->
+//!   screen-space AO + bounce light (read by NEXT frame's shading) ->
+//!   bloom pyramid -> auto exposure -> tonemap / grade / sharpen.
+//!
+//! History and feedback targets ping-pong on frame parity: frame N writes
+//! index `N % 2` and reads index `(N + 1) % 2`.
+
+pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const DIST: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const BLOOM_MIPS: u32 = 6;
+
+struct Sized {
+    hdr: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    vol: wgpu::TextureView,
+    hist: [wgpu::TextureView; 2],
+    gi: [wgpu::TextureView; 2],
+    gid: [wgpu::TextureView; 2],
+    bloom: Vec<wgpu::TextureView>,
+    bg_vol: wgpu::BindGroup,
+    bg_vol_apply: wgpu::BindGroup,
+    bg_taa: [wgpu::BindGroup; 2],
+    bg_gi: [wgpu::BindGroup; 2],
+    bg_bloom_first: [wgpu::BindGroup; 2],
+    bg_bloom_mip: Vec<wgpu::BindGroup>,
+    bg_final: [wgpu::BindGroup; 2],
+}
+
+pub struct PostFx {
+    bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    dummy: wgpu::TextureView,
+    dummy_dist: wgpu::TextureView,
+    dummy_depth: wgpu::TextureView,
+    exposure: wgpu::TextureView,
+    p_vol: wgpu::RenderPipeline,
+    p_vol_apply: wgpu::RenderPipeline,
+    p_taa: wgpu::RenderPipeline,
+    p_gi: wgpu::RenderPipeline,
+    p_bloom_first: wgpu::RenderPipeline,
+    p_bloom_down: wgpu::RenderPipeline,
+    p_bloom_up: wgpu::RenderPipeline,
+    p_exposure: wgpu::RenderPipeline,
+    p_final: wgpu::RenderPipeline,
+    t: Sized,
+    /// Frames rendered since the targets were (re)created.
+    pub frame: u32,
+}
+
+fn tex(device: &wgpu::Device, label: &str, w: u32, h: u32, mips: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn view(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    tex(device, label, w, h, 1, format).create_view(&Default::default())
+}
+
+impl PostFx {
+    /// `module` is postfx.wgsl compiled with the shared prefix; `bgl_globals` is group 0.
+    pub fn new(device: &wgpu::Device, module: &wgpu::ShaderModule, bgl_globals: &wgpu::BindGroupLayout, out_format: wgpu::TextureFormat, w: u32, h: u32) -> Self {
+        let fs = wgpu::ShaderStages::FRAGMENT;
+        let tex_entry = |binding: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fs,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("postfx"),
+            entries: &[
+                tex_entry(0, true),
+                tex_entry(1, true),
+                tex_entry(2, true),
+                tex_entry(3, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 5, visibility: fs, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("postfx clamp"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let dummy = view(device, "postfx dummy", 1, 1, HDR);
+        let dummy_dist = view(device, "postfx dummy dist", 1, 1, DIST);
+        let dummy_depth = view(device, "postfx dummy depth", 1, 1, DEPTH);
+        let exposure = view(device, "exposure", 1, 1, HDR);
+
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("postfx"), bind_group_layouts: &[Some(bgl_globals), Some(&bgl)], immediate_size: 0 });
+        let pipe = |label: &str, entry: &str, targets: &[Option<wgpu::ColorTargetState>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let plain = |format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL });
+        let blended = |format, blend| Some(wgpu::ColorTargetState { format, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL });
+        // scene * transmittance + in-scatter
+        let fog_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::SrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        };
+        let p_vol = pipe("vol", "fs_vol", &[plain(HDR)]);
+        let p_vol_apply = pipe("vol apply", "fs_vol_apply", &[blended(HDR, fog_blend)]);
+        let p_taa = pipe("taa", "fs_taa", &[plain(HDR)]);
+        let p_gi = pipe("ssgi", "fs_gi", &[plain(HDR), plain(DIST)]);
+        let p_bloom_first = pipe("bloom first", "fs_bloom_first", &[plain(HDR)]);
+        let p_bloom_down = pipe("bloom down", "fs_bloom_down", &[plain(HDR)]);
+        let p_bloom_up = pipe("bloom up", "fs_bloom_up", &[blended(HDR, wgpu::BlendState::ALPHA_BLENDING)]);
+        let p_exposure = pipe("exposure", "fs_exposure", &[blended(HDR, wgpu::BlendState::ALPHA_BLENDING)]);
+        let p_final = pipe("final", "fs_final", &[plain(out_format)]);
+
+        let t = Self::make_sized(device, &bgl, &sampler, &dummy, &dummy_dist, &dummy_depth, &exposure, w, h);
+        PostFx { bgl, sampler, dummy, dummy_dist, dummy_depth, exposure, p_vol, p_vol_apply, p_taa, p_gi, p_bloom_first, p_bloom_down, p_bloom_up, p_exposure, p_final, t, frame: 0 }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_sized(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        dummy: &wgpu::TextureView,
+        dummy_dist: &wgpu::TextureView,
+        dummy_depth: &wgpu::TextureView,
+        exposure: &wgpu::TextureView,
+        w: u32,
+        h: u32,
+    ) -> Sized {
+        let hdr = view(device, "hdr", w, h, HDR);
+        let depth = view(device, "depth", w, h, DEPTH);
+        let vol = view(device, "vol", w.div_ceil(2), h.div_ceil(2), HDR);
+        let hist = [view(device, "history 0", w, h, HDR), view(device, "history 1", w, h, HDR)];
+        let gi = [view(device, "gi 0", w, h, HDR), view(device, "gi 1", w, h, HDR)];
+        let gid = [view(device, "gi dist 0", w, h, DIST), view(device, "gi dist 1", w, h, DIST)];
+        let bloom_tex = tex(device, "bloom", w.div_ceil(2), h.div_ceil(2), BLOOM_MIPS, HDR);
+        let bloom: Vec<wgpu::TextureView> = (0..BLOOM_MIPS)
+            .map(|m| bloom_tex.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() }))
+            .collect();
+        let bg = |label: &str, a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, d: &wgpu::TextureView, z: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(c) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(d) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(z) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sampler) },
+                ],
+            })
+        };
+        let bg_vol = bg("vol", dummy, dummy, dummy, dummy_dist, &depth);
+        let bg_vol_apply = bg("vol apply", &vol, dummy, dummy, dummy_dist, dummy_depth);
+        let bg_taa = [0, 1].map(|p: usize| bg("taa", &hdr, &hist[1 - p], dummy, dummy_dist, &depth));
+        let bg_gi = [0, 1].map(|p: usize| bg("ssgi", &hist[p], &gi[1 - p], dummy, &gid[1 - p], &depth));
+        let bg_bloom_first = [0, 1].map(|p: usize| bg("bloom first", &hist[p], dummy, dummy, dummy_dist, dummy_depth));
+        let bg_bloom_mip = bloom.iter().map(|m| bg("bloom mip", m, dummy, dummy, dummy_dist, dummy_depth)).collect();
+        let bg_final = [0, 1].map(|p: usize| bg("final", &hist[p], &bloom[0], exposure, dummy_dist, dummy_depth));
+        Sized { hdr, depth, vol, hist, gi, gid, bloom, bg_vol, bg_vol_apply, bg_taa, bg_gi, bg_bloom_first, bg_bloom_mip, bg_final }
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+        self.t = Self::make_sized(device, &self.bgl, &self.sampler, &self.dummy, &self.dummy_dist, &self.dummy_depth, &self.exposure, w, h);
+        self.frame = 0;
+    }
+
+    pub fn hdr(&self) -> &wgpu::TextureView {
+        &self.t.hdr
+    }
+
+    pub fn depth(&self) -> &wgpu::TextureView {
+        &self.t.depth
+    }
+
+    /// Feedback pair (bounce light + AO, view distance) written on frames of the given parity.
+    pub fn feedback(&self, parity: usize) -> (&wgpu::TextureView, &wgpu::TextureView) {
+        (&self.t.gi[parity], &self.t.gid[parity])
+    }
+
+    /// Views bound where no feedback is available (shadow and compute passes).
+    pub fn dummy_feedback(&self) -> (&wgpu::TextureView, &wgpu::TextureView) {
+        (&self.dummy, &self.dummy_dist)
+    }
+
+    /// Index written this frame.
+    pub fn parity(&self) -> usize {
+        (self.frame % 2) as usize
+    }
+
+    fn pass<'a>(enc: &'a mut wgpu::CommandEncoder, label: &str, targets: &[&wgpu::TextureView], clear: bool) -> wgpu::RenderPass<'a> {
+        let atts: Vec<Option<wgpu::RenderPassColorAttachment>> = targets
+            .iter()
+            .map(|v| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view: v,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
+                })
+            })
+            .collect();
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some(label), color_attachments: &atts, depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None })
+    }
+
+    /// Everything between the scene pass and the final output pass.
+    /// `globals` must be a group-0 bind group that does not reference the feedback targets.
+    pub fn run(&mut self, enc: &mut wgpu::CommandEncoder, globals: &wgpu::BindGroup) {
+        let p = self.parity();
+        let t = &self.t;
+        let mut fullscreen = |label: &str, pipeline: &wgpu::RenderPipeline, bg: &wgpu::BindGroup, targets: &[&wgpu::TextureView], clear: bool| {
+            let mut pass = Self::pass(enc, label, targets, clear);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, globals, &[]);
+            pass.set_bind_group(1, bg, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        fullscreen("vol", &self.p_vol, &t.bg_vol, &[&t.vol], true);
+        fullscreen("vol apply", &self.p_vol_apply, &t.bg_vol_apply, &[&t.hdr], false);
+        fullscreen("taa", &self.p_taa, &t.bg_taa[p], &[&t.hist[p]], true);
+        fullscreen("ssgi", &self.p_gi, &t.bg_gi[p], &[&t.gi[p], &t.gid[p]], true);
+        fullscreen("bloom first", &self.p_bloom_first, &t.bg_bloom_first[p], &[&t.bloom[0]], true);
+        let n = t.bloom.len();
+        for m in 1..n {
+            fullscreen("bloom down", &self.p_bloom_down, &t.bg_bloom_mip[m - 1], &[&t.bloom[m]], true);
+        }
+        // meter before the pyramid is blended back up; the smallest mip is never written again
+        fullscreen("exposure", &self.p_exposure, &t.bg_bloom_mip[n - 1], &[&self.exposure], false);
+        for m in (0..n - 1).rev() {
+            fullscreen("bloom up", &self.p_bloom_up, &t.bg_bloom_mip[m + 1], &[&t.bloom[m]], false);
+        }
+    }
+
+    /// Draw the tonemapped image into an already-open output pass.
+    pub fn draw_final(&self, pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup) {
+        pass.set_pipeline(&self.p_final);
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, &self.t.bg_final[self.parity()], &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    pub fn end_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1).max(1);
+    }
+}

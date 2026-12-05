@@ -64,6 +64,8 @@ pub struct Engine {
     frame_times: Vec<f32>,
     pub input: Input,
     pub exposure_adapt: f32,
+    /// Duration of the last simulated frame (drives exposure adaptation).
+    pub frame_dt: f32,
     shadow_nodes: Vec<Node>,
     mesh_failures: HashMap<String, String>,
     /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
@@ -98,6 +100,7 @@ impl Engine {
             frame_times: vec![],
             input: Input::default(),
             exposure_adapt: 1.0,
+            frame_dt: 0.016,
             shadow_nodes: vec![],
             mesh_failures: HashMap::new(),
             agent: Default::default(),
@@ -147,6 +150,7 @@ impl Engine {
 
     pub fn update(&mut self, dt: f32) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
+        self.frame_dt = dt;
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
             self.stream(48);
@@ -345,6 +349,8 @@ impl Engine {
         let night = 1.0 - noise::smoothstep(-0.12, 0.12, elev);
         let exposure = s.exposure * (1.0 + 5.0 * night) * self.exposure_adapt;
         let tree_max = self.forest.layer_radius(0);
+        let ground_h = self.ground(eye.x, eye.z);
+        let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
@@ -359,6 +365,12 @@ impl Engine {
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance, s.shadow_strength, if self.renderer.msaa > 1 { 1.0 } else { 0.0 }],
             frustum: main_planes.map(|p| p.to_array()),
+            post: [s.exposure, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
+            light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
+            light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
+            sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
+            ..bytemuck::Zeroable::zeroed()
         };
         let glyphs = if with_hud { self.hud_glyphs(width, height) } else { vec![] };
         let srgb = self.renderer.out_format.is_srgb();

@@ -1,0 +1,209 @@
+// ---------------------------------------------------------------------------
+// Shared lighting model. Appended after common.wgsl for every scene shader.
+//
+// Materials fill a `Surface` and call `lit()`; nothing else should contain
+// lighting equations. Conventions: `sun = G.sun_color.rgb * G.sun_dir.w` is the
+// sun irradiance divided by PI, so a Lambert surface facing the sun returns
+// `albedo * sun`.
+// ---------------------------------------------------------------------------
+
+struct Surface {
+    albedo: vec3f,
+    n: vec3f,          // shading normal (world)
+    rough: f32,        // perceptual roughness 0..1
+    f0: f32,           // dielectric specular reflectance at normal incidence
+    ao: f32,           // baked / material occlusion 0..1
+    sky_vis: f32,      // fraction of the sky dome visible (1 open ground, ~0.15 deep forest)
+    trans: vec3f,      // translucency colour (zero for opaque materials)
+    wrap: f32,         // diffuse wrap 0..1 (foliage, grass)
+};
+
+fn surface_default() -> Surface {
+    var s: Surface;
+    s.albedo = vec3f(0.5);
+    s.n = vec3f(0.0, 1.0, 0.0);
+    s.rough = 0.8;
+    s.f0 = 0.04;
+    s.ao = 1.0;
+    s.sky_vis = 1.0;
+    s.trans = vec3f(0.0);
+    s.wrap = 0.0;
+    return s;
+}
+
+// Interleaved gradient noise, animated per frame so TAA integrates it.
+fn ign(p: vec2f) -> f32 {
+    let q = p + 5.588238 * (G.cam_delta.w % 64.0);
+    return fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
+}
+
+const POISSON: array<vec2f, 8> = array<vec2f, 8>(
+    vec2f(-0.326, -0.406), vec2f(-0.840, -0.074), vec2f(-0.696, 0.457), vec2f(-0.203, 0.621),
+    vec2f(0.962, -0.195), vec2f(0.473, -0.480), vec2f(0.519, 0.767), vec2f(0.185, -0.893));
+
+// Soft cascaded shadows: 8 rotated Poisson taps with a world-space penumbra
+// that stays the same width in every cascade.
+fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
+    if (view_dist > G.cascade_splits.w) { return 1.0; }
+    let noise = ign(frag);
+    // dither the cascade boundary so the transition is hidden
+    let dd = view_dist * (1.0 + (noise - 0.5) * 0.12);
+    var c = 0u;
+    if (dd > G.cascade_splits.x) { c = 1u; }
+    if (dd > G.cascade_splits.y) { c = 2u; }
+    if (dd > G.cascade_splits.z) { c = 3u; }
+    let m = G.cascade_vp[c];
+    let uv_per_m = length(vec3f(m[0].x, m[1].x, m[2].x)) * 0.5;
+    let texel = 1.0 / f32(textureDimensions(shadow_map).x);
+    let texel_m = texel / uv_per_m;
+    let bias_n = n * (0.015 + texel_m * 1.6);
+    let lp = m * vec4f(rel_pos + bias_n, 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+    let radius = max(0.055 * uv_per_m, texel * 1.1);
+    let a = noise * 6.2831853;
+    let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
+    var s = 0.0;
+    var pd = POISSON;
+    for (var i = 0; i < 8; i++) {
+        s += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + rot * pd[i] * radius, c, lp.z);
+    }
+    s *= 0.125;
+    let fade = smoothstep(G.cascade_splits.w * 0.85, G.cascade_splits.w, view_dist);
+    return mix(mix(1.0, s, G.misc.z), 1.0, fade);
+}
+
+// Fraction of the sky a point can see, from a top-down depth map of the
+// vegetation around the camera: wide, soft "ambient shadows" under every tree
+// and brighter clearings. `fallback` is the material's own estimate, used
+// outside the map.
+fn sky_visibility(rel_pos: vec3f, n: vec3f, frag: vec2f, fallback: f32) -> f32 {
+    if (G.sky_occ.y < 0.5) { return fallback; }
+    let p = rel_pos + n * 0.4 + vec3f(0.0, 0.6, 0.0);
+    let lp = G.sky_vp * vec4f(p, 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    if (edge <= 0.0) { return fallback; }
+    let a = ign(frag + vec2f(17.0, 43.0)) * 6.2831853;
+    let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
+    let uv_per_m = 0.5 / G.sky_occ.x;
+    var open = 0.0;
+    var pd = POISSON;
+    for (var i = 0; i < 8; i++) {
+        // two rings: close cover and the wider surroundings
+        let r = select(11.0, 3.5, i < 4) * uv_per_m;
+        open += textureSampleCompareLevel(sky_map, shadow_sampler, uv + rot * pd[i] * r, lp.z);
+    }
+    open *= 0.125;
+    // even a closed canopy leaks some sky
+    let vis = mix(0.20, 1.0, open * open);
+    return mix(fallback, vis, smoothstep(0.0, 0.08, edge) * G.sky_occ.w);
+}
+
+// Screen-space ambient occlusion (a) and one-bounce indirect light (rgb),
+// computed after the previous frame and reprojected here.
+fn screen_gi(rel: vec3f) -> vec4f {
+    let none = vec4f(0.0, 0.0, 0.0, 1.0);
+    if (G.light.w < 0.5) { return none; }
+    let prel = rel + G.cam_delta.xyz;
+    let pc = G.prev_view_proj * vec4f(prel, 1.0);
+    if (pc.w <= 0.01) { return none; }
+    let uv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return none; }
+    let dims = vec2f(textureDimensions(fb_gi));
+    let px = vec2i(uv * dims);
+    let d = textureLoad(fb_depth, px, 0).x;
+    let my = length(prel);
+    if (abs(d - my) > 0.04 * my + 0.08) { return vec4f(0.0, 0.0, 0.0, 0.85); }
+    let g = textureLoad(fb_gi, px, 0);
+    return vec4f(g.rgb * G.light.y, mix(1.0, g.a, G.light.x));
+}
+
+fn d_ggx(noh: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let d = noh * noh * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d + 1e-7);
+}
+
+fn v_smith(nov: f32, nol: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let gv = nol * sqrt(nov * nov * (1.0 - a2) + a2);
+    let gl = nov * sqrt(nol * nol * (1.0 - a2) + a2);
+    return 0.5 / (gv + gl + 1e-5);
+}
+
+fn fresnel(f0: f32, voh: f32) -> f32 {
+    let f = pow(1.0 - voh, 5.0);
+    return f0 + (1.0 - f0) * f;
+}
+
+// Environment BRDF fit (Karis, mobile).
+fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
+    let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+    let r = rough * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * nov)) * r.x + r.y;
+    let ab = vec2f(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+// Light that reaches the understorey after passing through and bouncing
+// between leaves. Stands in for canopy-scale global illumination.
+fn canopy_light(sky_vis: f32) -> vec3f {
+    let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
+    let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
+    let leaf = vec3f(0.56, 0.62, 0.40);
+    return (1.0 - sky_vis) * leaf * (sun * 0.15 + up * 0.38);
+}
+
+// Full shading for an opaque or foliage surface. `rel` is camera-relative
+// position, `frag` the fragment's pixel position. Fog is not applied.
+fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
+    let dist = length(rel);
+    let v = -rel / max(dist, 1e-4);
+    let n = s.n;
+    let L = G.sun_dir.xyz;
+    let sun = G.sun_color.rgb * G.sun_dir.w;
+    var sh = shadow_soft(rel, n, dist, frag);
+    let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
+    let ndl_raw = dot(n, L);
+    let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+    let nov = max(dot(n, v), 1e-3);
+    let ss = screen_gi(rel);
+
+    // direct diffuse
+    var col = s.albedo * sun * ndl * sh;
+
+    // direct specular (GGX)
+    let ndl_s = max(ndl_raw, 0.0);
+    if (ndl_s > 0.0) {
+        let h = normalize(v + L);
+        let a = max(s.rough * s.rough, 0.02);
+        let spec = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_s, a) * fresnel(s.f0, max(dot(v, h), 0.0));
+        col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
+    }
+
+    // light transmitted through thin leaves, strongest looking towards the sun
+    let tr = max(s.trans.r, max(s.trans.g, s.trans.b));
+    if (tr > 0.0) {
+        let back = clamp(-ndl_raw * 0.7 + 0.3, 0.0, 1.0);
+        let fwd = pow(max(dot(-v, L), 0.0), 3.0);
+        col += s.trans * sun * sh * (back * 0.55 + fwd * 0.9);
+    }
+
+    // sky light, canopy-filtered light, and screen-space bounce
+    let occ = s.ao * ss.a;
+    // sky light that reaches a shaded surface has been filtered by leaves on the way
+    let sky_tint = mix(vec3f(0.90, 1.0, 0.78), vec3f(1.0), sky_vis);
+    var amb = sky_ambient(n) * sky_vis * sky_tint + canopy_light(sky_vis);
+    col += s.albedo * (amb * occ + ss.rgb * s.ao);
+    if (tr > 0.0) {
+        col += s.trans * sky_ambient(-n) * sky_vis * occ * 0.5;
+    }
+
+    // sky reflection
+    let r = reflect(-v, n);
+    let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
+    col += env * env_brdf(s.f0, s.rough, nov) * occ * sky_vis * (1.0 - s.rough * 0.6);
+    return col;
+}
