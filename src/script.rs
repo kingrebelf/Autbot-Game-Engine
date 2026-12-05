@@ -35,6 +35,10 @@ pub struct ScriptCtx {
     pub nav_status: HashMap<u32, String>,
     /// Roads, buildings and places on the body the player is on (for find_path).
     pub nav_world: Option<Arc<crate::nav::NavWorld>>,
+    /// Destruction requests from scripts (damage_tree, fell_tree, clear_trees), carried out after the scripts run.
+    pub destroy_requests: Vec<(String, serde_json::Value)>,
+    /// The active destruction profile.
+    pub destroy_profile: String,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -116,6 +120,10 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("npc_stop", 1, "npc_stop(id)"),
     ("npc_state", 1, "npc_state(id) -> \"idle\", \"planning\", \"moving\", \"waiting\", \"arrived\", \"failed\" or \"\" (not an NPC)"),
     ("find_path", 4, "find_path(x0, z0, x1, z1) -> [[x,y,z], ...] for a walker, or [] if there is no way"),
+    ("damage_tree", 3, "damage_tree(x, z, joules): put energy into the cut of the nearest standing tree (within 4 m); it falls when the cut is through"),
+    ("fell_tree", 3, "fell_tree(x, z, yaw): fell the nearest standing tree towards yaw degrees (0 north, 90 east)"),
+    ("clear_trees", 3, "clear_trees(x, z, radius): remove every standing tree in the circle, leaving stumps"),
+    ("destruction_profile", 0, "destruction_profile() -> \"static\", \"light\", \"survival\", \"sandbox\", \"warfare\" or \"arcade\""),
 ];
 
 impl ScriptCtx {
@@ -379,6 +387,20 @@ impl Scripts {
             let pts: Vec<serde_json::Value> = pts.iter().map(dyn_to_json).collect();
             c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "patrol": pts})));
         });
+        let c = ctx.clone();
+        r.register_fn("damage_tree", move |x: f64, z: f64, j: f64| {
+            c.borrow_mut().destroy_requests.push(("damage".into(), serde_json::json!({"x": x, "z": z, "energy": j.max(0.0)})));
+        });
+        let c = ctx.clone();
+        r.register_fn("fell_tree", move |x: f64, z: f64, yaw: f64| {
+            c.borrow_mut().destroy_requests.push(("fell".into(), serde_json::json!({"x": x, "z": z, "direction": yaw.rem_euclid(360.0)})));
+        });
+        let c = ctx.clone();
+        r.register_fn("clear_trees", move |x: f64, z: f64, radius: f64| {
+            c.borrow_mut().destroy_requests.push(("clear".into(), serde_json::json!({"x": x, "z": z, "radius": radius.clamp(0.5, 2000.0)})));
+        });
+        let c = ctx.clone();
+        r.register_fn("destruction_profile", move || -> String { c.borrow().destroy_profile.clone() });
         let c = ctx.clone();
         r.register_fn("npc_stop", move |id: i64| {
             c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "stop": true})));
@@ -853,6 +875,7 @@ mod tests {
                 "npc_patrol" => vec!["1", "[[0.0, 0.0], [5.0, 5.0]]"],
                 "npc_follow" => vec!["1", "-1", "3.0"],
                 "find_path" => vec!["0.0", "0.0", "30.0", "10.0"],
+                "damage_tree" | "fell_tree" | "clear_trees" => vec!["0.0", "0.0", "10.0"],
                 _ => std::iter::once("1").chain(std::iter::repeat("0.0")).take(*argc).collect(),
             };
             assert_eq!(args.len(), *argc, "{name}");
