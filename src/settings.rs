@@ -28,6 +28,27 @@ pub struct Settings {
     pub shadow_resolution: u32,
     pub shadow_distance: f32,
     pub shadow_strength: f32,
+    // image quality (see docs: lighting)
+    /// Screen-space ambient occlusion strength, 0..1.
+    pub ao: f32,
+    /// Screen-space bounce light strength.
+    pub bounce: f32,
+    /// Forest mist density per metre (drives sun shafts). 0 disables volumetrics.
+    pub mist: f32,
+    /// Bloom mix, 0..0.3.
+    pub bloom: f32,
+    pub contrast: f32,
+    /// Sharpening after anti-aliasing, 0..1.
+    pub sharpen: f32,
+    pub vignette: f32,
+    /// How fast auto exposure adapts (1/s).
+    pub exposure_speed: f32,
+    /// "agx" or "aces".
+    pub tonemap: String,
+    /// -1 cool .. +1 warm.
+    pub white_balance: f32,
+    /// Temporal anti-aliasing.
+    pub taa: bool,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -52,12 +73,23 @@ impl Default for Settings {
             time_scale: 0.0,
             fog_density: 0.00005,
             fog_falloff: 0.0018,
-            exposure: 0.6,
+            exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
             shadow_resolution: 2048,
             shadow_distance: 700.0,
             shadow_strength: 1.0,
+            ao: 1.0,
+            bounce: 1.0,
+            mist: 0.0018,
+            bloom: 0.05,
+            contrast: 1.06,
+            sharpen: 0.5,
+            vignette: 0.25,
+            exposure_speed: 1.5,
+            tonemap: "agx".into(),
+            white_balance: 0.15,
+            taa: true,
             msaa: 4,
             fov: 70.0,
             vsync: false,

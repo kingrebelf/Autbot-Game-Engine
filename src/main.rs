@@ -13,6 +13,7 @@ mod forest;
 mod mcp;
 mod noise;
 mod player;
+mod postfx;
 mod renderer;
 mod scene;
 mod script;
