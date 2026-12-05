@@ -26,7 +26,7 @@ You need Windows 10 or 11 and a graphics card with a current driver (DirectX 12 
    - If the folder has no `autbot.exe` yet, the launcher builds one. That needs the Rust tools and takes a few
      minutes the first time; if they are missing it says so. `setup.bat` checks your PC and prints what to install.
    - The first start is fullscreen, with the quality level picked for your graphics card (`--preset auto`).
-3. **Play.** A screen with all controls appears; press any key.
+3. **Play.** Launches show a brief **Made with Autbot Game Engine** credit, then the controls (press any key). The credit is built into the executable and also appears when launching a custom scene. Headless tools, screenshots and benchmarks do not display it.
 
 | Key | Action |
 | --- | --- |
