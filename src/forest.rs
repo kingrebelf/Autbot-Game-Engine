@@ -496,7 +496,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             if key.layer == 0 {
                 // pre-test density with a coarse estimate to skip empty areas fast
                 let n0 = procgen::fbm3(p, body.forest_kn.0, body.forest_kn.1, 4, body.seed ^ 0x77) * 0.5 + 0.5;
-                if procgen::smoothstep(body.biome.forest_lo, body.biome.forest_hi, n0) < r1 * 0.95 {
+                // (bodies with biomes move the thresholds from place to place: no shortcut there)
+                if body.climate.is_none() && procgen::smoothstep(body.biome.forest_lo, body.biome.forest_hi, n0) < r1 * 0.95 {
                     continue;
                 }
             }
@@ -523,6 +524,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             let moist2 = (procgen::fbm3(p, 13, 12, 2, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
             let f2raw = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, sd) * 0.5 + 0.5;
             let conif = body.conifer_factor(p, up, h);
+            // (ground agent) biomes: how much of the ground carries plants at all (1 on bodies without biomes)
+            let cover = body.biome_at(p, up, h, slope).map(|b| b.grass_cover * (1.0 - b.snow).max(0.0) * (1.0 - b.bare_rock).max(0.0)).unwrap_or(1.0);
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
             let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
             let ch = body.climate_height(h, up);
@@ -536,7 +539,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let forest = procgen::smoothstep(0.24, 0.62, dens);
                 let broad = 1.0 - conif;
                 let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
-                let rim = if barren { 0.0 } else { rim0 * (0.35 + 0.65 * forest) };
+                let rim = if barren { 0.0 } else { rim0 * (0.35 + 0.65 * forest) * cover };
                 let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
                 let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
                 let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
@@ -550,13 +553,13 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let grass_patch = procgen::smoothstep(0.4, 0.65, f2(17, 9, 2, 0xe3));
                 let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
                 let damp = procgen::smoothstep(0.55, 0.85, moist);
-                let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok) };
+                let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok * cover) };
                 // (archetype, probability, min scale, max scale, clearance from large props in metres)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
                     (ARCH_LEAFLITTER, fl * broad * 0.62, 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16, 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.03 + riparian * 0.02 + rim * 0.10) * rests }, 0.7, 1.6, 0.05),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * rests }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08) * rests, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012, 0.7, 1.4, 0.15),
                     (ARCH_TURF, fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22, 0.7, 1.4, 0.15),
@@ -598,6 +601,23 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_PINE, conif * (0.30 + 0.7 * (1.0 - moist)) + dry_ridge * 0.6),
                     (ARCH_SNAG, 0.022 + 0.03 * conif),
                 ];
+                // (ground agent) biomes: each biome lists its species; the others are rare strays there
+                let mut weights = weights;
+                if let Some(c) = body.climate.as_ref() {
+                    let cp = c.point(body, p, up, h);
+                    for w in weights.iter_mut() {
+                        let name = match w.0 {
+                            ARCH_OAK => "oak",
+                            ARCH_BEECH => "beech",
+                            ARCH_MAPLE => "maple",
+                            ARCH_BIRCH => "birch",
+                            ARCH_SPRUCE => "spruce",
+                            ARCH_PINE => "pine",
+                            _ => "",
+                        };
+                        w.1 *= c.species_weight(cp, name);
+                    }
+                }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
                 let mut pick = r2 * total;
                 let mut arch = ARCH_OAK;
@@ -666,7 +686,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let flower_patch = clump(15, 8, 0xe2, 0.56, 0.7);
                 let grass_patch = clump(17, 9, 0xe3, 0.4, 0.65);
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
-                let steep = slope > 0.30 || barren;
+                let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
                     (ARCH_ROCK, (0.010 + 0.07 * talus + 0.05 * rocky) * rests, 0.26, 0.5, 2.2),

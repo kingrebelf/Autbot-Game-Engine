@@ -819,7 +819,10 @@ fn build() -> Vec<Tool> {
             .param(any("terrain", "Terrain recipe {base, sea_level, layers: [{noise, wavelength, octaves, amplitude, ...}]}; null removes it."))
             .param(any("biome", "Biome rules; null removes them."))
             .param(int("seed", "Terrain seed.").min(0.0))
+            .param(any("biomes", "Biomes from the library (list_biomes), placed by climate: \"all\", one name, a list of names, or weights such as {\"forest\": 3, \"tundra\": 1, \"hot_desert\": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call."))
             .returns("the body, as get_body"),
+        Tool::new("list_biomes", "universe and procgen", "The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.")
+            .returns("{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], usage}"),
         Tool::new("procgen_presets", "universe and procgen", "Terrain presets with their full recipes and biomes (good starting points for set_terrain), and the noise kinds, remaps and layer ops that recipes can use.")
             .param(num("radius", "Body radius the presets are scaled for (default: the current body).").range(1000.0, 1.0e8))
             .returns("{presets: {name: {terrain, biome}}, noise_kinds, remaps, ops, max_layers}"),
@@ -960,6 +963,13 @@ mod tests {
         let s = summary();
         let n: usize = s.as_object().unwrap().values().map(|v| v.as_array().unwrap().len()).sum();
         assert_eq!(n, registry().len());
+    }
+
+    /// Writes docs/tools-reference.md (the same text as `autbot tools --markdown`).
+    #[test]
+    #[ignore]
+    fn regenerate_tools_reference() {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/tools-reference.md"), markdown()).unwrap();
     }
 
     /// docs/tools-reference.md is generated; this fails when it is stale.

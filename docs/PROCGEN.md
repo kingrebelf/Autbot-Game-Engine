@@ -10,6 +10,7 @@ from positions and seeds. This page explains the pieces you can change, and walk
 - [How terrain is generated](#how-terrain-is-generated)
 - [Terrain recipes](#terrain-recipes)
 - [Biome rules](#biome-rules)
+- [The biome library](#the-biome-library)
 - [The built-in presets](#the-built-in-presets)
 - [Tools](#tools)
 - [Scatter rules](#scatter-rules)
@@ -93,6 +94,44 @@ The biome decides what grows on the terrain and how it is coloured.
 Forest density is also reduced on steep slopes, close to the water line and in natural clearings. The species
 mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
 
+## The biome library
+
+A body can instead carry a mix of biomes from a library of 26 Earth biomes. The library is one table
+(`src/biomes.rs`); `list_biomes` returns it with every field.
+
+| Zonal (placed by climate) | Azonal (placed by the terrain) |
+| --- | --- |
+| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
+
+Short names work too: `forest`, `desert`, `tropical`, `jungle`, `grassland` and others (see `aliases` in `list_biomes`).
+
+**Choosing.** `biomes` on a body is `"all"`, one name, a list of names, or weights:
+
+    autbot call set_terrain '{"body":"Terra","seed":42,"biomes":{"forest":3,"tundra":1,"hot_desert":1,"tropical_rainforest":1,"prairie":1}}'
+    autbot call set_terrain '{"body":"Terra","seed":7,"biomes":"all"}'
+    autbot call set_terrain '{"body":"Terra","biomes":"hot_desert"}'
+    autbot call set_terrain '{"body":"Terra","biomes":null}'
+
+The same in the console: `planet new 42 forest:3 tundra:1 desert:1`. The planet is rebuilt in place, without a
+restart; a new seed also chooses a new spawn site. `define_body` takes the same `biomes` field, and scenes save it
+with the body. A body without `biomes` uses the single set of [biome rules](#biome-rules) above, as before.
+
+**Placement.** Every point has a temperature (falls with latitude and with height, 1 unit per 2,600 m, plus
+large-scale noise) and a moisture (large-scale noise, wet and dry latitude belts, wetter low ground near the sea).
+Each zonal biome has a climate envelope; a point gets the chosen biome whose envelope is nearest, so biomes that
+were left out are replaced by their nearest neighbour. With weights, the borders are shifted until the land areas
+follow the weights, but a biome is never pushed far outside its own climate. `"all"` keeps every biome in its
+natural climate. Borders wander with noise and blend over a band; there are no straight lines. Azonal biomes are
+laid over the zonal ones where the terrain asks for them: beaches and mangroves at the water line, marsh and bog on
+low flat wet ground, alpine rock above 900 m, salt flats in dry basins, lava fields in patches.
+
+**What a biome sets.** Grass colour, cover and height; the colour of bare ground and whether it is sand; loose
+stones; rock pavement and rock colour; snow; wetness; forest density and the share of conifers; and a list of
+tree species by name with weights. A species name the engine does not have is skipped. `query_terrain` and the
+script function `biome(x, z)` return the biome's name.
+
+Rain shadows behind mountain ranges are not modelled yet.
+
 ## The built-in presets
 
 | Preset | Layers | Water | Vegetation | Used by |
@@ -120,6 +159,8 @@ the body). It is the best starting point for your own recipe:
 | `get_body {body}` | the recipe and biome a body is using now |
 | `set_terrain {body, preset}` | switch a body to a preset (clears a custom recipe) |
 | `set_terrain {body, terrain, biome, seed}` | give a body a custom recipe and/or biome; `null` removes it again |
+| `set_terrain {body, seed, biomes}` | a new planet from a seed and a biome mix, see [The biome library](#the-biome-library) |
+| `list_biomes` | every biome in the library with its climate, ground and species |
 | `define_body {...}` | add a body with a preset or recipe, see [UNIVERSE.md](UNIVERSE.md#tools) |
 | `sample_noise {noise, wavelength, octaves, seed, points}` | evaluate one noise function at `[x, z]` points, to preview a layer |
 | `query_terrain` | height, slope, forest density, biome and `underwater` at points (`points: [[x,z]]` or `latlon: [[lat,lon]]`) |

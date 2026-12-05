@@ -405,9 +405,36 @@ pub struct BodyData {
     pub conifer_kn: (i32, u32),
     pub min_height: f32,
     pub max_height: f32,
+    /// biome placement by climate (None: the single-biome rules of `biome` alone, as before)
+    pub climate: Option<std::sync::Arc<crate::biomes::Climate>>,
 }
 
 impl BodyData {
+    /// Place biomes from the library on this body (see biomes.rs). The tree, conifer and snow
+    /// lines of `biome` no longer apply: the climate decides.
+    pub fn with_biomes(mut self, sel: &crate::biomes::BiomeSel) -> Result<BodyData, String> {
+        self.biome.vegetation = true;
+        self.biome.polar = 0.0;
+        self.biome.treeline = [1.0e9, 1.1e9];
+        self.biome.snow_line = [1.0e9, 1.1e9];
+        self.climate = None;
+        let c = crate::biomes::Climate::build(&self, sel)?;
+        self.climate = Some(std::sync::Arc::new(c));
+        Ok(self)
+    }
+
+    /// The level heights are counted from: the sea, or the base height of a dry body.
+    pub fn zero_level(&self) -> f32 {
+        if self.has_water { self.sea_level } else { self.base }
+    }
+
+    /// The biome blend at a place, on bodies with a climate.
+    pub fn biome_at(&self, p: WPos, up: Vec3, h: f32, slope: f32) -> Option<crate::biomes::BiomeSample> {
+        let c = self.climate.as_ref()?;
+        let alt = (h - self.zero_level()).max(0.0);
+        Some(c.sample(c.point(self, p, up, h), alt, slope))
+    }
+
     pub fn compile(name: &str, radius: f64, seed: u32, recipe: &TerrainRecipe, biome: &Biome) -> Result<BodyData, String> {
         if recipe.layers.len() > MAX_LAYERS {
             return Err(format!("terrain recipe has {} layers, the maximum is {MAX_LAYERS}", recipe.layers.len()));
@@ -470,6 +497,7 @@ impl BodyData {
             conifer_kn: wavelength_to_kn(biome.conifer_wavelength),
             min_height: lo - 5.0,
             max_height: hi + 5.0,
+            climate: None,
         })
     }
 
@@ -558,7 +586,11 @@ impl BodyData {
         }
         let b = &self.biome;
         let n = fbm3(p, self.forest_kn.0, self.forest_kn.1, 4, self.seed ^ 0x77) * 0.5 + 0.5;
-        let mut d = smoothstep(b.forest_lo, b.forest_hi, n);
+        let mut d = match self.biome_at(p, up, h, slope) {
+            // the biome moves the thresholds: 0.5 is the woods-and-clearings default, 1 closed forest, 0 none
+            Some(bs) => smoothstep(b.forest_lo + (0.5 - bs.forest) * 0.8, b.forest_hi + (0.5 - bs.forest) * 0.8, n) * smoothstep(0.0, 0.12, bs.forest),
+            None => smoothstep(b.forest_lo, b.forest_hi, n),
+        };
         d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
         d *= smoothstep(self.sea_level + 1.5, self.sea_level + 5.0, h);
         d *= 1.0 - smoothstep(0.45, 0.75, slope);
@@ -575,6 +607,9 @@ impl BodyData {
     pub fn conifer_factor(&self, p: WPos, up: Vec3, h: f32) -> f32 {
         let b = &self.biome;
         let n = fbm3(p, self.conifer_kn.0, self.conifer_kn.1, 3, self.seed ^ 0x88);
+        if let Some(bs) = self.biome_at(p, up, h, 0.0) {
+            return (bs.conifer + n * 0.3).clamp(0.0, 1.0);
+        }
         (smoothstep(b.conifer_line[0], b.conifer_line[1], self.climate_height(h, up)) + n * 0.6).clamp(0.0, 1.0)
     }
 
@@ -582,6 +617,8 @@ impl BodyData {
         let ch = self.climate_height(h, up);
         if self.has_water && h < self.sea_level {
             "water"
+        } else if let Some(c) = self.climate.as_ref() {
+            c.name(c.point(self, p, up, h), (h - self.zero_level()).max(0.0), slope)
         } else if !self.biome.vegetation {
             if slope > 0.4 { "rock" } else { "barren" }
         } else if ch > self.biome.snow_line[0] {

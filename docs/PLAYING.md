@@ -128,6 +128,7 @@ the `F` and `N` keys stop working too. This only limits the console and keys, no
 | `get <key>` | Print one setting. | `get fov` |
 | `settings` | Print all settings. | `settings` |
 | `seed <n>` | Generate a different world. | `seed 42` |
+| `planet new <seed> [biome[:weight] ...]` | A new planet from a seed and a mix of biomes, in a few seconds. `planet biomes` lists the names. | `planet new 42 forest:3 tundra:1 desert:1` |
 | `hud` | Toggle the HUD. | `hud` |
 
 The settings are listed in [SETTINGS.md](SETTINGS.md).

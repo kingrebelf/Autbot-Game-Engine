@@ -61,19 +61,45 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         + t1 * (terrain_height(0u, wpos_add(wp, -t1 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t1 * 0.6), sp.dir))
         + t2 * (terrain_height(0u, wpos_add(wp, -t2 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t2 * 0.6), sp.dir)));
     let slope = 1.0 - dot(nb, sp.dir);
-    let dens_forest = forest_density(0u, wp, sp.dir, h, slope);
+    // the biome of this spot: how much grass there is, its colour and its height
+    let bs = biome_here(0u, wp, sp.dir, h, slope);
+    let dens_forest = forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x);
     // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
     var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * vegetation_mask(0u, wp);
     let tl = PL.bodies[0].biome0.zw;
     amount *= smoothstep(body_sea(0u) + 1.0, body_sea(0u) + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
+    let bio = bs.a.w >= 0.0;
+    if (bio) {
+        // bare ground comes in patches (the same field terrain.wgsl bares the turf with), snow and rock carry none
+        let pn = fbm3(wp, 3, 6u, 2u, 23u) * 0.275 + fbm3(wp, 5, 5u, 2u, 22u) * 0.225 + 0.5;
+        let tb = bs.a.w * 1.4 - 0.2;
+        amount *= (1.0 - smoothstep(tb - 0.2, tb + 0.2, pn)) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
+    }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
     if (rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { tufts_w[ii] = out; return; }
     // stored in the camera's tangent frame (x, height, z), like G.cam_pos
-    out.a = vec4f(flat + rot * (sp.dir * h) + G.cam_pos.xyz, amount);
+    var packed = amount;
+    if (bio) {
+        // amount, tint and height share the one free float (quantised with a random offset, so no steps show)
+        let dz = vec4f(rand_u(h0 + 21u), rand_u(h0 + 22u), rand_u(h0 + 23u), rand_u(h0 + 24u));
+        let qc = vec3u(clamp(bs.a.rgb * (31.0 / 1.5) + dz.xyz, vec3f(0.0), vec3f(31.0)));
+        let qh = u32(clamp((bs.c.w - 0.3) * (3.0 / 1.4) + dz.w, 0.0, 3.0));
+        packed = f32(u32(clamp(amount, 0.0, 1.98) * 64.0) | (qc.x << 7u) | (qc.y << 12u) | (qc.z << 17u) | (qh << 22u));
+    }
+    out.a = vec4f(flat + rot * (sp.dir * h) + G.cam_pos.xyz, packed);
     out.b = vec4f(rot * nb, keep);
     tufts_w[ii] = out;
+}
+
+// What the prep pass stored in a tuft's fourth float: on bodies with biomes the amount shares it
+// with the biome's grass tint and blade height.
+struct TuftBio { amount: f32, tint: vec3f, tall: f32 };
+fn tuft_unpack(w: f32) -> TuftBio {
+    if (w < 0.0 || !biome_mode(0u)) { return TuftBio(w, vec3f(1.0), 1.0); }
+    let u = u32(w);
+    return TuftBio(f32(u & 127u) / 64.0, vec3f(f32((u >> 7u) & 31u), f32((u >> 12u) & 31u), f32((u >> 17u) & 31u)) * (1.5 / 31.0), 0.3 + f32((u >> 22u) & 3u) * (1.4 / 3.0));
 }
 
 // Seed of the tuft in buffer slot `ii`, taken from its world cell (the same cell the prep pass
@@ -90,7 +116,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
     let tuft = tufts[ii];
-    let amount = tuft.a.w;
+    let tb = tuft_unpack(tuft.a.w);
+    let amount = tb.amount;
     if (amount < 0.0) { return o; }
     let p = tuft.a.xz;
     let h = tuft.a.y;
@@ -115,7 +142,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     // blades of one tuft share a root and splay outwards: reads as a clump
     let root = p + dir * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n);
+    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall;
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
     let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip
@@ -144,7 +171,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.45);
-    o.color = grass_albedo(p, bseed, t);
+    o.color = grass_albedo(p, bseed, t) * tb.tint;
     o.t = t;
     o.side = s;
     return o;
@@ -161,7 +188,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let m = (n_side - n_near) / 2u;
     let ii = (ci % n_near + m) + (ci / n_near + m) * n_side;
     let tuft = tufts[ii];
-    let amount = tuft.a.w;
+    let tb = tuft_unpack(tuft.a.w);
+    let amount = tb.amount;
     if (amount < 0.0) { return o; }
     let p = tuft.a.xz;
     let h = tuft.a.y;
@@ -184,7 +212,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let perp = vec2f(-dir.y, dir.x);
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade);
+    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6);
     let time = G.cam_pos.w;
     let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + 0.4) * G.fog.w;
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
@@ -195,7 +223,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    o.color = grass_albedo(p, cseed, 0.45);
+    o.color = grass_albedo(p, cseed, 0.45) * tb.tint;
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;

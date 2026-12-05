@@ -94,6 +94,8 @@ struct BodyGpu {
     biome1: [f32; 4],
     tint_a: [f32; 4],
     tint_b: [f32; 4],
+    clim: [f32; 4],
+    az: [f32; 12],
 }
 
 pub struct Engine {
@@ -840,6 +842,7 @@ impl Engine {
         order.insert(0, fb);
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
+        let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut gpu_stamps: Vec<GpuStamp> = vec![];
         let mut nodes: Vec<Node> = vec![];
@@ -876,7 +879,24 @@ impl Engine {
                 biome1: [bi.conifer_line[0], bi.conifer_line[1], bi.snow_line[0], bi.snow_line[1]],
                 tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], 0.0],
                 tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
+                clim: match &d.climate {
+                    Some(c) => [1.0, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
+                    None => [0.0; 4],
+                },
+                az: {
+                    let mut a = [0.0f32; 12];
+                    if let Some(c) = &d.climate {
+                        a[..crate::biomes::AZONAL.len()].copy_from_slice(&c.azonal);
+                    }
+                    a
+                },
             }));
+            if let Some(c) = &d.climate {
+                let n = crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4;
+                for (k, v) in c.lut.iter().enumerate() {
+                    biome_lut[gi * n + k] = v.to_array();
+                }
+            }
             for (k, l) in d.layers.iter().enumerate() {
                 layers[gi * procgen::MAX_LAYERS + k] = *l;
             }
@@ -934,6 +954,7 @@ impl Engine {
         }
         planets.extend_from_slice(bytemuck::bytes_of(&grass));
         planets.extend_from_slice(bytemuck::cast_slice(&grass_cell));
+        planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
 
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
@@ -1380,6 +1401,23 @@ impl Engine {
                 let y = if args.len() > 2 { f(2)? } else { self.ground(x, z) + 1.0 };
                 self.set_player_local(x as f64, y as f64, z as f64);
                 Ok(format!("teleported to {x:.0} {y:.0} {z:.0}"))
+            }
+            "planet" => {
+                self.need_admin()?;
+                let usage = "usage: planet new <seed> [biome[:weight] ...]   e.g. planet new 42 forest:3 tundra:1 desert:1   |   planet biomes";
+                match args.first().copied() {
+                    Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
+                    Some("new") => {
+                        let seed: u64 = args.get(1).ok_or(usage)?.parse().map_err(|_| usage.to_string())?;
+                        let words: Vec<&str> = args[2..].to_vec();
+                        let sel = if words.is_empty() { crate::biomes::BiomeSel::Name("all".into()) } else { crate::biomes::BiomeSel::parse_words(&words)? };
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let t0 = std::time::Instant::now();
+                        self.api("set_terrain", &json!({"body": name, "seed": seed, "biomes": sel}))?;
+                        Ok(format!("{name}: new planet from seed {seed} in {:.2} s, biomes {}", t0.elapsed().as_secs_f32(), serde_json::to_string(&sel).unwrap_or_default()))
+                    }
+                    _ => Err(usage.into()),
+                }
             }
             "goto" => {
                 self.need_admin()?;
@@ -2554,8 +2592,18 @@ impl Engine {
                 let name = self.cosmos.bodies[b].def.name.clone();
                 let target = name.clone();
                 let patch = p.clone();
+                // (ground agent) a new seed is a new planet: the home body takes its seed from the
+                // settings, and the old spawn site means nothing on the new surface
+                let reseed = p.get("seed").and_then(|v| v.as_u64()).map(|s| s as u32);
+                let on_it = self.frame_body == b;
+                if let (Some(s), true) = (reseed, b == self.cosmos.home) {
+                    self.settings.seed = s;
+                }
                 self.edit_bodies(move |bodies| {
                     let body = bodies.iter_mut().find(|x| x.name == target).ok_or("body not found")?;
+                    if reseed.is_some() {
+                        body.spawn = None;
+                    }
                     if let Some(preset) = patch.get("preset").and_then(|v| v.as_str()) {
                         procgen::preset(preset, body.radius).ok_or(format!("unknown preset '{preset}' (try one of {:?})", procgen::PRESETS))?;
                         body.preset = preset.to_string();
@@ -2571,10 +2619,23 @@ impl Engine {
                     if let Some(s) = patch.get("seed").and_then(|v| v.as_u64()) {
                         body.seed = s as u32;
                     }
+                    if let Some(t) = patch.get("biomes") {
+                        body.biomes = if t.is_null() {
+                            None
+                        } else {
+                            let sel: crate::biomes::BiomeSel = serde_json::from_value(t.clone()).map_err(|_| "biomes: expected \"all\", a biome name, a list of names, or {name: weight, ...}".to_string())?;
+                            sel.weights()?;
+                            Some(sel)
+                        };
+                    }
                     Ok(())
                 })?;
+                if reseed.is_some() && on_it {
+                    self.spawn_player_default();
+                }
                 self.api("get_body", &json!({"body": name}))
             }
+            "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
             "procgen_presets" => {
                 let r = num("radius").map(|v| v as f64).unwrap_or(self.body().radius);
                 let mut m = serde_json::Map::new();
@@ -2755,6 +2816,7 @@ physics realistic|arcade       gravity, drag and day length presets
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
+planet new <seed> [biome[:weight] ...] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you

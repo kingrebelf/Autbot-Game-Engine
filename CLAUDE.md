@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 58 tools. They are available three ways, with the same names and
+You control a running game engine through 59 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -67,7 +67,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
-- `set_terrain {body, preset | terrain | biome | seed}` changes how a body is generated.
+- `set_terrain {body, preset | terrain | biome | seed | biomes}` changes how a body is generated.
+- **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
+  (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 26 Earth biomes
+  (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
   `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
   Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
