@@ -550,6 +550,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // shaded side of slopes (same convention as the moss on trunks in veg.wgsl)
     let shady = smoothstep(0.02, 0.25, geo_n.z) * smoothstep(0.01, 0.08, slope);
 
+    var under = 0.0;      // how deep in the litter the view ray ended (0 top, 1 bottom)
+    var micro_sh = 0.0;   // shadow thrown by the litter itself
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = vnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
@@ -561,8 +563,46 @@ fn terrain_material(i: VOut) -> GroundMat {
         if (par_w > 0.0) {
             let vdir = -i.rel / max(dist, 1e-3);
             let pl = select(G_TURF, select(G_LITTER, G_NEEDLES, conif > 0.5), forest > 0.5);
-            let hp = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, pl, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL).a;
-            let shift = vdir.xz / max(dot(vdir, geo_n), 0.35) * ((hp - 0.4) * 0.04 * par_w / tile_far);
+            let gx = dxf * TILE_FAR_MUL;
+            let gy = dyf * TILE_FAR_MUL;
+            let vn = max(dot(vdir, geo_n), 0.35);
+            let hp = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, pl, gx, gy).a;
+            var shift = vdir.xz / vn * ((hp - 0.4) * 0.04 * par_w / tile_far);
+            // Underfoot (within about 4 m) the floor is searched properly: leaves, twigs and mast
+            // lie on top of one another to a depth of 5 cm, hide what is behind them and throw
+            // shadows on what is beneath.
+            let deep = (1.0 - smoothstep(2.6, 4.5, dist)) * (1.0 - steep);
+            if (deep > 0.0) {
+                let depth = 0.05 * deep / tile_far;
+                let dir = -vdir.xz / vn * depth;   // full travel from the top of the layer to its bottom
+                var t0 = 0.0;
+                var d0 = 1.0 - hp;                 // how far the ray is above the surface (in layer depths)
+                var t1 = 1.0;
+                var d1 = -1.0;
+                if (d0 > 0.0) {
+                    for (var k = 1; k <= 4; k++) {
+                        let t = f32(k) * 0.25;
+                        let hq = textureSampleGrad(ground_a, ground_samp, (uvf + dir * t) * TILE_FAR_MUL, pl, gx, gy).a;
+                        let d = (1.0 - t) - hq;
+                        if (d <= 0.0) { t1 = t; d1 = d; break; }
+                        t0 = t;
+                        d0 = d;
+                    }
+                    let th = t0 + (t1 - t0) * d0 / max(d0 - d1, 1e-4);
+                    shift = mix(shift, dir * th + vdir.xz / vn * (0.6 * depth), deep);
+                    under = th * deep;
+                }
+                // shadow of whatever stands above this spot towards the sun (two taps up the ray)
+                let sl = G.sun_dir.xyz;
+                if (sl.y > 0.06) {
+                    let q0 = uvf + shift;
+                    let h0 = textureSampleGrad(ground_a, ground_samp, q0 * TILE_FAR_MUL, pl, gx, gy).a;
+                    let run = sl.xz / max(sl.y, 0.25) * (depth * (1.0 - h0));
+                    let ha = textureSampleGrad(ground_a, ground_samp, (q0 + run * 0.4) * TILE_FAR_MUL, pl, gx, gy).a;
+                    let hb = textureSampleGrad(ground_a, ground_samp, (q0 + run) * TILE_FAR_MUL, pl, gx, gy).a;
+                    micro_sh = deep * clamp(max(ha - (h0 + 0.4 * (1.0 - h0)), hb - 0.75) * 5.0 + max(ha - h0 - 0.12, 0.0) * 3.0, 0.0, 1.0);
+                }
+            }
             uvf += shift;
             p3 += vec3f(shift.x, 0.0, shift.y);
         }
@@ -657,7 +697,10 @@ fn terrain_material(i: VOut) -> GroundMat {
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
     var strata_w = 0.0;
-    let bed_px = fwidth(h);   // height covered by a pixel: what the beds have to stay wider than
+    // height covered by a pixel: what the beds have to stay wider than. From the distance and the
+    // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
+    // and everything faded by them showed the triangles as blocks).
+    let bed_px = dist * 1.15 * G.screen.w * sqrt(max(slope * (2.0 - slope), 0.0)) / max(dot(-i.rel / max(dist, 1e-3), geo_n), 0.2);
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
@@ -677,6 +720,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         var st_nopom = 0.0;
         var st_n = geo_n;
         var st_nw = 0.0;
+        var st_lip = 0.0;
         {
             let dipn = vnoise3(wp, 1, 6u, 45u);
             var yb = h + dipn.x * 6.0;
@@ -733,17 +777,26 @@ fn terrain_material(i: VOut) -> GroundMat {
                     // where it landed: distance from the riser along the tread, height above the tread on the riser
                     let q = max((1.0 - f) * bt * cot + sd * dh, 0.0);
                     let hr = max(f * bt + sd * du, 0.0);
+                    // Tread and riser meet in a worn, rounded lip (and in a tight inner corner): over a few
+                    // centimetres the rock is laid half from above and half from the side, at one and the
+                    // same point of the stone, so its cracks run on across the edge instead of jumping.
+                    var side = 0.0;
+                    var lip = 0.0;
                     if (on_tread) {
-                        st_side = mix(st_side, 0.0, cut);
-                        st_nopom = cut;
-                        st_n = bedn;
+                        lip = 1.0 - smoothstep(0.0, 0.09, max(bt * cot - q, 0.0));
+                        side = 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, q));
+                        st_n = normalize(mix(bedn, riser_n, 0.5 * lip));
                         if (su > 0.02 && sh < 0.0) { st_lit = 1.0 - cut * (1.0 - smoothstep(0.85, 1.15, q * su / max(bt * -sh, 1e-3))); }
                         st_occ = 1.0 - cut * 0.55 * (1.0 - smoothstep(0.0, 0.35 * bt, q));
                     } else {
-                        st_side = mix(st_side, 1.0, cut);
-                        st_n = riser_n;
+                        lip = 1.0 - smoothstep(0.0, 0.09, max(bt - hr, 0.0));
+                        side = 1.0 - 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, hr));
+                        st_n = normalize(mix(riser_n, bedn, 0.5 * lip));
                         st_occ = 1.0 - cut * 0.45 * (1.0 - smoothstep(0.0, 0.3 * bt, hr));
                     }
+                    st_side = mix(st_side, side, cut);
+                    st_nopom = cut;
+                    st_lip = lip * cut;
                     st_nw = cut;
                 }
             }
@@ -821,7 +874,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
         rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
-        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
+        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         g = hblend(g, rk, rock_w);
         if (rock_moss > 0.0) {
@@ -851,7 +904,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
     m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
-    m.ao = mix(1.0, g.b.w, near_w);
+    m.ao = mix(1.0, g.b.w, near_w) * (1.0 - 0.35 * under);
+    // deep between the leaves little light arrives; their own shadows fall on the ones below
+    m.albedo *= (1.0 - 0.22 * under) * (1.0 - 0.50 * micro_sh);
     // wet darkening near water
     let wet = select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world);
     m.albedo *= 1.0 - 0.35 * wet;

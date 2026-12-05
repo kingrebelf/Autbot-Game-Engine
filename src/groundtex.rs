@@ -671,6 +671,89 @@ mod tests {
         }
     }
 
+    /// Cameras that look square at a steep rock face from 30 m and 80 m with open ground between
+    /// (for ground_shots.sh): `cargo test --release find_cliff_cameras -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn find_cliff_cameras() {
+        use crate::procgen::WPos;
+        use crate::universe::{Cosmos, Universe};
+        let mut cosmos = Cosmos::build(Universe::default_system(1337, 320_000.0), 1337, 40.0).unwrap();
+        let home = cosmos.home;
+        let sp = match cosmos.bodies[home].def.spawn {
+            Some(sp) => sp,
+            None => cosmos.pick_spawn(home),
+        };
+        cosmos.bodies[home].def.spawn = Some(sp);
+        let site = cosmos.site(home, sp[0], sp[1]);
+        let body = cosmos.bodies[home].data.clone();
+        let hgt = |x: f64, z: f64| body.height_dir(site.dir(x, z), &[]);
+        let dens = |x: f64, z: f64| {
+            let dir = site.dir(x, z);
+            let up = dir.as_vec3();
+            let n = body.normal_dir(dir, &[], 2.0);
+            body.forest_density(WPos::from_d(dir * body.radius), up, body.height_dir(dir, &[]), 1.0 - n.dot(up))
+        };
+        let mut found = 0;
+        'grid: for zi in -150..150 {
+            for xi in -150..150 {
+                let (x, z) = (xi as f64 * 12.0 + 5.0, zi as f64 * 12.0 + 1.0);
+                let h = hgt(x, z);
+                if h < body.sea_level + 8.0 {
+                    continue;
+                }
+                let (gx, gz) = ((hgt(x + 2.0, z) - hgt(x - 2.0, z)) as f64 / 4.0, (hgt(x, z + 2.0) - hgt(x, z - 2.0)) as f64 / 4.0);
+                let g = (gx * gx + gz * gz).sqrt();
+                if g < 1.4 {
+                    continue; // under about 55 degrees
+                }
+                let (dx, dz) = (-gx / g, -gz / g); // downhill
+                // the face has to stay steep for at least 14 m of height around this point
+                let mut rise = 0.0;
+                for s in -6..=6 {
+                    let (a, b) = (hgt(x + dx * (s as f64 - 0.5) * 2.0, z + dz * (s as f64 - 0.5) * 2.0), hgt(x + dx * (s as f64 + 0.5) * 2.0, z + dz * (s as f64 + 0.5) * 2.0));
+                    if a - b > 2.2 {
+                        rise += a - b;
+                    }
+                }
+                if rise < 14.0 {
+                    continue;
+                }
+                let mut cams = vec![];
+                for dist in [30.0f64, 80.0] {
+                    let (cx, cz) = (x + dx * dist, z + dz * dist);
+                    let ch = hgt(cx, cz);
+                    if ch < body.sea_level + 1.0 || ch > h - 2.0 {
+                        break;
+                    }
+                    let eye = ch + 1.7;
+                    let mut clear = dens(cx, cz) < 0.03;
+                    let steps = (dist / 4.0) as i32;
+                    for s in 1..steps {
+                        let t = s as f64 / steps as f64;
+                        let (px, pz) = (cx - dx * dist * t, cz - dz * dist * t);
+                        if dens(px, pz) > 0.03 || hgt(px, pz) > eye + (h - eye) * t as f32 - 0.5 {
+                            clear = false;
+                        }
+                    }
+                    if !clear {
+                        break;
+                    }
+                    let yaw = (-dx).atan2(dz).to_degrees();
+                    let pitch = ((h - eye) as f64).atan2(dist).to_degrees();
+                    cams.push(format!("{:.0},{:.0},1.7,{:.0},{:.0}", cx, cz, yaw, pitch));
+                }
+                if cams.len() == 2 {
+                    println!("face x {x:.0} z {z:.0} h {h:.0} rise {rise:.0} m: 30 m \"{}\"  80 m \"{}\"", cams[0], cams[1]);
+                    found += 1;
+                    if found >= 12 {
+                        break 'grid;
+                    }
+                }
+            }
+        }
+    }
+
     /// Dump the leaf atlas layers used by ground cover (set AUTBOT_DUMP_GROUND).
     #[test]
     #[ignore]

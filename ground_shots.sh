@@ -14,8 +14,14 @@ declare -A CAM=(
   [meadow_2m]="-233,-797,1.7,60,-40" [meadow_sun]="-233,-797,1.7,270,-12" [cobble]="-441,-768,1.7,-20,-28" [log_r]="-62.5,-543,1.7,-40,-30"
   [moss]="-453,-768.5,1.7,-51,-28" [edge]="-330,-797,1.7,270,-6" [hill]="-233,-797,25,180,-6"
   [entity_slope]="-693,-797,1.7,23,-19"
+  # steep rock faces, open ground in front (from `cargo test --release find_cliff_cameras -- --ignored --nocapture`);
+  # face* are shot at noon, and every camera has a low-sun twin: add _low to its name (17.6 h)
+  [face30]="-179,-1789,1.7,70,25" [face80]="-226,-1771,1.7,70,16" [faceB30]="1546,-1792,1.7,-77,25" [faceB80]="1595,-1781,1.7,-77,30"
 )
 names=("$@"); [ ${#names[@]} -eq 0 ] && names=("${!CAM[@]}")
 for n in "${names[@]}"; do
-  ../remote.sh shot "${p}_${n}.png" --scene ${SCENE:-scenes/vertical_slice.json} --preset high --set tree_distance=${TREES:-3000} --size 1920x1080 --time ${TIME:-14} --cam "${CAM[$n]}"
+  c=${n%_low}; t=${TIME:-14}
+  case $c in face*) t=${TIME:-12};; esac
+  [ "$c" != "$n" ] && t=17.6
+  ../remote.sh shot "${p}_${n}.png" --scene ${SCENE:-scenes/vertical_slice.json} --preset high --set tree_distance=${TREES:-3000} --size 1920x1080 --time $t --cam "${CAM[$c]}"
 done
