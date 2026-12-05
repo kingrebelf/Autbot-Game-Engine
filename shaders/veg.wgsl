@@ -174,9 +174,17 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // every tree has its own green, stands drift together (soil, age, water), and now and then a
         // tree is already turning: a forest seen from a hill is never one colour
         let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
+        // whole hillsides differ (soil, water, exposure), and each kind of tree has its own green
+        let block = sin(inst.pos.x * 0.0043 + 1.3) * sin(inst.pos.z * 0.0052 + 0.7) * 0.7 + sin((inst.pos.x - inst.pos.z) * 0.0021 + 2.1) * 0.4; // (cheap: this runs for every leaf vertex)
+        let kind = rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5;
         let turn = smoothstep(0.90, 1.0, rand_u(id * 11u + 3u)) * 0.5;
-        let warm = (r2 - 0.5) * 0.30 + stand * 0.16 + turn;
-        tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.94 + 0.12 * stand);
+        let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.30 + turn;
+        tint = vec3f(0.74 + 0.44 * r1);
+        tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.92 + 0.14 * stand) * (0.90 + 0.26 * block) * (1.0 + 0.24 * kind);
+        // now and then a crown is dead or dying: grey-brown among the green, seen from afar
+        if (mat != MAT_LEAF && rand_u(id * 19u + 2u) > 0.988) {
+            tint = mix(tint, vec3f(1.55, 0.76, 1.75), smoothstep(110.0, 260.0, d));
+        }
     }
     o.color = v.color.rgb;
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
@@ -344,7 +352,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let lum_c = dot(i.color, vec3f(0.333));
         m.albedo = a.rgb * mix(i.color, i.color * (0.88 / max(lum_c, 0.05)), plate * 0.75);
         // the inside of a crown is dark: leaves there see little sky and less sun
-        m.albedo *= mix(0.66, 1.0, smoothstep(0.25, 0.85, i.ao));
+        m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = layer == 4 || layer == 5 || layer == 18;
@@ -402,11 +410,18 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let tn = unpack_normal(b, 1.0);
         m.normal = normalize(right * tn.x + up * tn.y + fwd * tn.z);
         m.albedo = a.rgb * i.color;
+        // In a canopy only the tops of the crowns see the sun and the sky: their flanks are shaded by
+        // the neighbours and the gaps between crowns are dark pits. From the side that is the height up
+        // the card, from above the baked height of the crown surface.
+        var crown_h = i.uv.y;
+        if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(i.imp_r, 0.01) * 0.5 + 0.62, 0.0, 1.0); }
+        let pit = smoothstep(0.30, 0.92, crown_h);
+        m.albedo *= mix(0.50, 1.14, pit);
         m.alpha *= smoothstep(0.12, 0.55, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;
         m.foliage = smoothstep(0.05, 0.4, b.z);
-        m.ao = b.w;
+        m.ao = b.w * mix(0.55, 1.0, pit);
         m.roughness = 0.6;
     } else if (mat == MAT_TRIPLANAR) {
         // Rocks: three planar projections in object space, blended by the normal.
@@ -533,9 +548,15 @@ struct FOut { @location(0) color: vec4f };
 fn shade(m: VegMaterial, i: VOut) -> vec3f {
     // Material -> shared lighting model (shaders/lighting.wgsl).
     let foliage = m.foliage > 0.5;
+    var alb = m.albedo;
+    if (foliage) {
+        // far foliage is seen through air and as a mix of leaf, twig and shadow: never a pure green
+        let lum_f = dot(alb, vec3f(0.25, 0.60, 0.15));
+        alb = mix(vec3f(lum_f) * vec3f(1.0, 1.04, 0.92), alb, mix(1.0, 0.66, smoothstep(40.0, 420.0, length(i.rel))));
+    }
     let height01 = clamp(i.ao, 0.0, 1.0);
     var s = surface_default();
-    s.albedo = m.albedo;
+    s.albedo = alb;
     s.n = m.normal;
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
@@ -547,9 +568,9 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.006, far);
         s.wrap = 0.35;
         s.leak = 0.22;
-        s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
+        s.trans = alb * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(0.3, 1.0, height01 * height01);
+        s.sky_vis = mix(0.42, 1.0, height01 * height01);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
