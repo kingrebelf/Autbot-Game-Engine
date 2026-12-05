@@ -33,6 +33,9 @@ mod litter;
 mod impostor;
 mod vegtex_gpu;
 mod universe;
+mod nav;
+mod maps;
+mod navmap_api;
 
 use engine::Engine;
 use player::Mode;
@@ -976,6 +979,7 @@ impl App {
                 }
                 KeyCode::F2 => st.player_command("screenshot"),
                 KeyCode::F3 => st.player_command("hud"),
+                KeyCode::KeyM => st.player_command("minimap"),
                 KeyCode::F11 => {
                     let on = !st.engine.ui.fullscreen;
                     st.set_fullscreen(on);
