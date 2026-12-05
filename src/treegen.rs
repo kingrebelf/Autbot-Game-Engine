@@ -1,11 +1,17 @@
-//! Procedural vegetation and rock meshes with a full LOD chain.
+//! Procedural vegetation, deadwood and rock meshes with a full LOD chain.
 //!
-//! LOD0  full geometry: tapered branch cylinders + alpha-cut leaf cards
-//! LOD1  reduced branches, fewer and larger cards
-//! LOD2  voxel crown: LOD0 foliage voxelised into a coarse grid, surface cubes only
-//! LOD3  a 12-triangle crown spindle for kilometres-away forest
+//! Trees are grown as a skeleton (trunk, limbs, branches, twigs, leaf cards)
+//! that is independent of detail level, then meshed several times:
+//!
+//! LOD0  smooth shared-vertex tubes with root flare + every twig and leaf card
+//! LOD1  the same skeleton with fewer sides/segments and a third of the cards
+//! LOD2  impostor: camera-facing billboard + horizontal cap (baked from LOD0)
+//! LOD3  impostor billboard only
+//!
 //! Beyond LOD3 the forest is drawn as a canopy layer inside the terrain shader.
+//! Surfaces are textured from the arrays built in `vegtex.rs`.
 
+use crate::vegtex::*;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Quat, Vec3};
 
@@ -14,18 +20,18 @@ use glam::{Mat3, Quat, Vec3};
 pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: u32, // snorm8x4
-    pub color: u32,  // unorm8x4, a = wind weight
+    pub color: u32,  // unorm8x4: rgb tint (bark: r tint, g moss, b unused), a = wind weight
     pub uv: [f32; 2],
-    pub flags: u32, // bits 0-7 material, 8-15 ambient occlusion
+    pub flags: u32, // bits 0-7 material, 8-15 ambient occlusion, 16-19 lod, 20-27 texture layer
 }
 
-pub const MAT_BARK: u32 = 0;
-pub const MAT_LEAF: u32 = 1;
-pub const MAT_NEEDLE: u32 = 2;
-pub const MAT_VOXEL: u32 = 3;
-pub const MAT_FERN: u32 = 4;
-pub const MAT_ROCK: u32 = 5;
-pub const MAT_SOLID: u32 = 6;
+pub const MAT_BARK: u32 = 0; // surface array, cylinder uv
+pub const MAT_LEAF: u32 = 1; // leaf array cut-out card, two sided, translucent
+pub const MAT_IMPOSTOR: u32 = 2; // camera-facing billboard from the impostor atlas
+pub const MAT_IMPOSTOR_TOP: u32 = 3; // horizontal cap from the impostor atlas
+pub const MAT_TRIPLANAR: u32 = 4; // surface array, triplanar (rocks)
+pub const MAT_CAP: u32 = 5; // plain vertex colour (mushrooms)
+pub const MAT_SOLID: u32 = 6; // entity primitives
 
 fn pack_snorm(v: Vec3) -> u32 {
     let f = |x: f32| ((x.clamp(-1.0, 1.0) * 127.0).round() as i8) as u8 as u32;
@@ -45,12 +51,16 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn vert(&mut self, p: Vec3, n: Vec3, col: Vec3, wind: f32, uv: [f32; 2], mat: u32, ao: f32) -> u32 {
+        self.vert_ex(p, n, col, wind, uv, mat, ao, 0, 0)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn vert_ex(&mut self, p: Vec3, n: Vec3, col: Vec3, wind: f32, uv: [f32; 2], mat: u32, ao: f32, lod: u32, layer: u32) -> u32 {
         self.vertices.push(Vertex {
             pos: p.to_array(),
             normal: pack_snorm(n.normalize_or_zero()),
             color: pack_unorm([col.x, col.y, col.z, wind]),
             uv,
-            flags: mat | (((ao.clamp(0.0, 1.0) * 255.0) as u32) << 8),
+            flags: mat | (((ao.clamp(0.0, 1.0) * 255.0) as u32) << 8) | ((lod & 15) << 16) | ((layer & 255) << 20),
         });
         (self.vertices.len() - 1) as u32
     }
@@ -73,23 +83,30 @@ impl Mesh {
         }
         (lo, hi)
     }
+    pub fn append(&mut self, o: &Mesh) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&o.vertices);
+        self.indices.extend(o.indices.iter().map(|i| i + base));
+    }
 }
 
-pub struct Rng(u64);
+pub struct Rng(std::cell::Cell<u64>);
 impl Rng {
     pub fn new(s: u64) -> Self {
-        Rng(s.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+        Rng(std::cell::Cell::new(s.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1))
     }
-    pub fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        ((self.0 >> 40) as f32) / ((1u64 << 24) as f32)
+    pub fn next(&self) -> f32 {
+        let mut x = self.0.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0.set(x);
+        ((x >> 40) as f32) / ((1u64 << 24) as f32)
     }
-    pub fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub fn range(&self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.next()
     }
-    pub fn unit(&mut self) -> Vec3 {
+    pub fn unit(&self) -> Vec3 {
         loop {
             let v = Vec3::new(self.range(-1., 1.), self.range(-1., 1.), self.range(-1., 1.));
             let l = v.length_squared();
@@ -100,13 +117,27 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Form {
     Broadleaf,
     Conifer,
+    Snag,
     Bush,
+    Sapling,
     Fern,
+    Card,
+    Mushroom,
     Rock,
+    Log,
+    Stump,
+    Twigs,
+}
+
+/// Whether an archetype streams with the tree layer or the ground-cover layer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Class {
+    Tree,
+    Ground,
 }
 
 #[derive(Clone)]
@@ -115,387 +146,862 @@ pub struct Species {
     pub form: Form,
     pub height: f32,
     pub trunk_radius: f32,
-    pub bark: Vec3,
-    pub leaf: Vec3,
-    pub leaf_size: f32,
-    pub crown_start: f32, // fraction of height where branches start
-    pub branches: u32,
-    pub leaf_mat: u32,
+    bark: u32,
+    bark_tile: f32,
+    leaf: u32,
+    card: f32,
+    crown_start: f32,
+    trunk_frac: f32,
+    limbs: u32,
+    limb_angle: f32,
+    limb_len: f32,
+    branch_n: u32,
+    twig_n: u32,
+    cards: u32,
+    gnarl: f32,
+    up: f32,
+    droop: f32,
+    leaf_droop: f32,
+    flare: f32,
+    seed: u64,
 }
 
+impl Species {
+    fn base(name: &'static str, form: Form) -> Species {
+        Species {
+            name, form, height: 1.0, trunk_radius: 0.0, bark: SURF_OAK, bark_tile: 0.8, leaf: LEAF_OAK, card: 0.5, crown_start: 0.3, trunk_frac: 0.6,
+            limbs: 0, limb_angle: 0.9, limb_len: 0.4, branch_n: 0, twig_n: 0, cards: 0, gnarl: 0.1, up: 0.3, droop: 0.2, leaf_droop: 0.1, flare: 0.5, seed: 1,
+        }
+    }
+}
+
+// Archetype indices (order of `species_catalog`).
+pub const ARCH_OAK: u32 = 0;
+pub const ARCH_OAK2: u32 = 1;
+pub const ARCH_BIRCH: u32 = 2;
+pub const ARCH_BIRCH2: u32 = 3;
+pub const ARCH_BEECH: u32 = 4;
+pub const ARCH_MAPLE: u32 = 5;
+pub const ARCH_PINE: u32 = 6;
+pub const ARCH_PINE2: u32 = 7;
+pub const ARCH_SPRUCE: u32 = 8;
+pub const ARCH_SPRUCE2: u32 = 9;
+pub const ARCH_SNAG: u32 = 10;
+pub const ARCH_BUSH: u32 = 11;
+pub const ARCH_SAPLING: u32 = 12;
+pub const ARCH_FERN: u32 = 13;
+pub const ARCH_TALLGRASS: u32 = 14;
+pub const ARCH_FLOWER: u32 = 15;
+pub const ARCH_FLOWER2: u32 = 16;
+pub const ARCH_HERB: u32 = 17;
+pub const ARCH_MUSHROOM: u32 = 18;
+pub const ARCH_ROCK: u32 = 19;
+pub const ARCH_BOULDER: u32 = 20;
+pub const ARCH_LOG: u32 = 21;
+pub const ARCH_STUMP: u32 = 22;
+pub const ARCH_TWIGS: u32 = 23;
+pub const ARCH_COUNT: usize = 24;
+
 pub fn species_catalog() -> Vec<Species> {
+    use Form::*;
+    let b = Species::base;
+    let oak = Species {
+        height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.75, leaf: LEAF_OAK, card: 0.82, crown_start: 0.26, trunk_frac: 0.5,
+        limbs: 8, limb_angle: 1.2, limb_len: 0.46, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.22, up: 0.40, droop: 0.15, leaf_droop: 0.15, flare: 0.75, seed: 101,
+        ..b("oak", Broadleaf)
+    };
+    let birch = Species {
+        height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 0.6, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.38, trunk_frac: 0.82,
+        limbs: 11, limb_angle: 0.80, limb_len: 0.31, branch_n: 5, twig_n: 6, cards: 6, gnarl: 0.12, up: 0.25, droop: 0.55, leaf_droop: 0.75, flare: 0.35, seed: 202,
+        ..b("birch", Broadleaf)
+    };
+    let beech = Species {
+        height: 24.0, trunk_radius: 0.40, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.36, trunk_frac: 0.68,
+        limbs: 10, limb_angle: 0.95, limb_len: 0.40, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.6, seed: 303,
+        ..b("beech", Broadleaf)
+    };
+    let maple = Species {
+        height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 0.7, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.28, trunk_frac: 0.55,
+        limbs: 8, limb_angle: 0.95, limb_len: 0.42, branch_n: 6, twig_n: 6, cards: 6, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, seed: 404,
+        ..b("maple", Broadleaf)
+    };
+    let pine = Species {
+        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.72, crown_start: 0.46, trunk_frac: 1.0,
+        limbs: 30, limb_angle: 0.0, limb_len: 0.27, branch_n: 7, twig_n: 0, cards: 6, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, seed: 505,
+        ..b("pine", Conifer)
+    };
+    let spruce = Species {
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.85, crown_start: 0.14, trunk_frac: 1.0,
+        limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, seed: 606,
+        ..b("spruce", Conifer)
+    };
     vec![
-        Species { name: "oak", form: Form::Broadleaf, height: 19.0, trunk_radius: 0.42, bark: Vec3::new(0.30, 0.22, 0.15), leaf: Vec3::new(0.06, 0.125, 0.035), leaf_size: 0.62, crown_start: 0.32, branches: 7, leaf_mat: MAT_LEAF },
-        Species { name: "birch", form: Form::Broadleaf, height: 17.0, trunk_radius: 0.22, bark: Vec3::new(0.52, 0.50, 0.45), leaf: Vec3::new(0.10, 0.17, 0.045), leaf_size: 0.5, crown_start: 0.45, branches: 9, leaf_mat: MAT_LEAF },
-        Species { name: "pine", form: Form::Conifer, height: 26.0, trunk_radius: 0.36, bark: Vec3::new(0.36, 0.22, 0.14), leaf: Vec3::new(0.055, 0.10, 0.045), leaf_size: 1.1, crown_start: 0.55, branches: 26, leaf_mat: MAT_NEEDLE },
-        Species { name: "spruce", form: Form::Conifer, height: 22.0, trunk_radius: 0.32, bark: Vec3::new(0.28, 0.19, 0.12), leaf: Vec3::new(0.035, 0.085, 0.04), leaf_size: 1.0, crown_start: 0.12, branches: 40, leaf_mat: MAT_NEEDLE },
-        Species { name: "bush", form: Form::Bush, height: 1.6, trunk_radius: 0.04, bark: Vec3::new(0.25, 0.2, 0.15), leaf: Vec3::new(0.08, 0.14, 0.035), leaf_size: 0.45, crown_start: 0.0, branches: 6, leaf_mat: MAT_LEAF },
-        Species { name: "fern", form: Form::Fern, height: 0.9, trunk_radius: 0.0, bark: Vec3::ZERO, leaf: Vec3::new(0.08, 0.16, 0.035), leaf_size: 1.0, crown_start: 0.0, branches: 11, leaf_mat: MAT_FERN },
-        Species { name: "rock", form: Form::Rock, height: 1.4, trunk_radius: 0.0, bark: Vec3::new(0.42, 0.40, 0.37), leaf: Vec3::ZERO, leaf_size: 0.0, crown_start: 0.0, branches: 0, leaf_mat: MAT_ROCK },
+        oak.clone(),
+        Species { name: "oak2", height: 16.0, trunk_radius: 0.38, limbs: 7, limb_angle: 1.2, trunk_frac: 0.42, crown_start: 0.3, gnarl: 0.26, seed: 111, ..oak },
+        birch.clone(),
+        Species { name: "birch2", height: 14.5, trunk_radius: 0.15, limbs: 9, seed: 212, ..birch },
+        beech,
+        maple,
+        pine.clone(),
+        Species { name: "pine2", height: 22.0, trunk_radius: 0.28, crown_start: 0.6, limbs: 19, limb_len: 0.27, gnarl: 0.24, seed: 515, ..pine },
+        spruce.clone(),
+        Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
+        Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
+        Species { height: 2.1, trunk_radius: 0.022, bark: SURF_MAPLE, bark_tile: 0.3, leaf: LEAF_SHRUB, card: 0.42, limbs: 6, branch_n: 5, cards: 8, seed: 808, ..b("bush", Bush) },
+        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 10, cards: 4, seed: 909, ..b("sapling", Sapling) },
+        Species { height: 0.85, leaf: LEAF_FERN, limbs: 11, seed: 1010, ..b("fern", Fern) },
+        Species { height: 0.75, leaf: LEAF_GRASS, limbs: 4, card: 0.7, seed: 1111, ..b("tallgrass", Card) },
+        Species { height: 0.34, leaf: LEAF_FLOWER_W, limbs: 5, card: 0.34, seed: 1212, ..b("flower", Card) },
+        Species { height: 0.30, leaf: LEAF_FLOWER_Y, limbs: 4, card: 0.30, seed: 1313, ..b("flower2", Card) },
+        Species { height: 0.12, leaf: LEAF_HERB, limbs: 6, card: 0.30, seed: 1414, ..b("herb", Card) },
+        Species { height: 0.11, limbs: 5, seed: 1515, ..b("mushroom", Mushroom) },
+        Species { height: 0.55, seed: 1616, ..b("rock", Rock) },
+        Species { height: 2.3, seed: 1717, ..b("boulder", Rock) },
+        Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.75, seed: 1818, ..b("log", Log) },
+        Species { height: 0.6, trunk_radius: 0.30, bark: SURF_OAK, bark_tile: 0.75, flare: 0.7, seed: 1919, ..b("stump", Stump) },
+        Species { height: 0.1, bark: SURF_DEAD, bark_tile: 0.3, seed: 2020, ..b("twigs", Twigs) },
     ]
+}
+
+// ------------------------------------------------------------------ skeleton
+
+struct Br {
+    pts: Vec<(Vec3, f32)>,
+    level: usize,
+    flare: f32,
+}
+
+struct LeafCard {
+    base: Vec3,
+    along: Vec3,
+    side: Vec3,
+    len: f32,
+    width: f32,
+    tint: f32,
+}
+
+#[derive(Default)]
+struct Skel {
+    brs: Vec<Br>,
+    cards: Vec<LeafCard>,
+    caps: Vec<(Vec3, Vec3, f32)>,
+}
+
+fn sample_path(pts: &[(Vec3, f32)], t: f32) -> (Vec3, f32, Vec3) {
+    let f = t.clamp(0.0, 1.0) * (pts.len() - 1) as f32;
+    let i = (f.floor() as usize).min(pts.len() - 2);
+    let k = f - i as f32;
+    (pts[i].0.lerp(pts[i + 1].0, k), pts[i].1 + (pts[i + 1].1 - pts[i].1) * k, (pts[i + 1].0 - pts[i].0).normalize_or_zero())
+}
+
+fn perp_to(d: Vec3, angle: f32) -> Vec3 {
+    let a = if d.y.abs() < 0.9 { d.cross(Vec3::Y).normalize() } else { d.cross(Vec3::X).normalize() };
+    let b = d.cross(a);
+    a * angle.cos() + b * angle.sin()
+}
+
+struct Gen<'a> {
+    sp: &'a Species,
+    rng: Rng,
+    sk: Skel,
+}
+
+impl<'a> Gen<'a> {
+    /// A bending, tapering path. `bend0`/`bend1` add vertical curvature at the
+    /// start/end (negative = gravity droop, positive = growing towards light).
+    #[allow(clippy::too_many_arguments)]
+    fn path(&mut self, start: Vec3, dir: Vec3, len: f32, r0: f32, r1: f32, segs: usize, gnarl: f32, bend0: f32, bend1: f32, pow: f32) -> Vec<(Vec3, f32)> {
+        let mut p = start;
+        let mut d = dir.normalize_or_zero();
+        let mut pts = vec![(p, r0)];
+        for i in 1..=segs {
+            let t0 = ((i - 1) as f32 / segs as f32).powf(pow);
+            let t1 = (i as f32 / segs as f32).powf(pow);
+            let sl = len * (t1 - t0);
+            let frac = t1 - t0;
+            d = (d + self.rng.unit() * gnarl * (frac * segs as f32).sqrt() + Vec3::Y * (bend0 + (bend1 - bend0) * t1) * frac).normalize_or_zero();
+            p += d * sl;
+            pts.push((p, r0 + (r1 - r0) * t1.powf(0.85)));
+        }
+        pts
+    }
+
+    fn card(&mut self, base: Vec3, along: Vec3, ntarget: Vec3, size: f32) {
+        let along = along.normalize_or_zero();
+        let mut side = along.cross(ntarget);
+        if side.length_squared() < 1e-4 {
+            side = along.cross(Vec3::X);
+        }
+        let s = size * self.rng.range(0.8, 1.2);
+        self.sk.cards.push(LeafCard { base, along, side: side.normalize(), len: s, width: s, tint: self.rng.range(0.0, 1.0) });
+    }
+
+    fn twig(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
+        let sp = self.sp;
+        let pts = self.path(start, dir, len, r, 0.003, 3, sp.gnarl * 1.2, -sp.leaf_droop * 1.2, -sp.leaf_droop * 2.0, 1.0);
+        let n = sp.cards;
+        for j in 0..n {
+            let t = (j as f32 + 0.6) / n as f32;
+            let (p, _, td) = sample_path(&pts, t);
+            let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
+            let mut side = td.cross(Vec3::Y);
+            if side.length_squared() < 1e-3 {
+                side = Vec3::X;
+            }
+            let side = side.normalize();
+            let along = td * 0.55 + side * sgn * self.rng.range(0.5, 1.0) + Vec3::Y * (self.rng.range(-0.3, 0.3) - sp.leaf_droop);
+            let nt = (Vec3::Y + self.rng.unit() * 0.65).normalize();
+            self.card(p, along, nt, sp.card);
+        }
+        let (p, _, td) = sample_path(&pts, 1.0);
+        let nt = (Vec3::Y + self.rng.unit() * 0.6).normalize();
+        self.card(p - td * sp.card * 0.15, td + Vec3::Y * (-sp.leaf_droop * 0.7), nt, sp.card);
+        self.sk.brs.push(Br { pts, level: 3, flare: 0.0 });
+    }
+
+    fn branch(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
+        let sp = self.sp;
+        let pts = self.path(start, dir, len, r, 0.006, 5, sp.gnarl * 1.3, -sp.droop * 0.3, -sp.droop, 1.0);
+        let n = sp.twig_n;
+        for k in 0..n {
+            let t = 0.15 + 0.85 * (k as f32 + self.rng.next()) / n as f32;
+            let (p, pr, bd) = sample_path(&pts, t);
+            let perp = perp_to(bd, k as f32 * 2.4 + self.rng.range(-0.4, 0.4));
+            let d = bd * 0.6 + perp * 0.85 + Vec3::Y * (0.15 - sp.leaf_droop * 0.5);
+            let tl = (0.55 + 0.5 * self.rng.next()) * (0.7 + 0.04 * sp.height) * (1.0 - 0.3 * t);
+            self.twig(p, d, tl, (pr * 0.5).clamp(0.004, 0.012));
+        }
+        let (p, _, bd) = sample_path(&pts, 1.0);
+        self.twig(p, bd, 0.6, 0.006);
+        self.sk.brs.push(Br { pts, level: 2, flare: 0.0 });
+    }
+
+    fn limb(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
+        let sp = self.sp;
+        let pts = self.path(start, dir, len, r, 0.012, 8, sp.gnarl, sp.up, sp.up * 0.3 - sp.droop * 0.5, 1.0);
+        let n = sp.branch_n;
+        for k in 0..n {
+            let t = 0.22 + 0.74 * (k as f32 + self.rng.next()) / n as f32;
+            let (p, pr, ld) = sample_path(&pts, t);
+            let perp = perp_to(ld, k as f32 * 2.4 + self.rng.range(-0.5, 0.5));
+            let d = ld * 0.5 + perp * 0.9 + Vec3::Y * 0.12;
+            let bl = len * 0.46 * (1.0 - 0.45 * t) * self.rng.range(0.8, 1.2);
+            self.branch(p, d, bl.max(0.8), (pr * 0.55).max(0.01));
+        }
+        let (p, pr, ld) = sample_path(&pts, 1.0);
+        self.branch(p, ld, len * 0.28, pr);
+        self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+    }
+
+    fn broadleaf(&mut self) {
+        let sp = self.sp;
+        let h = sp.height;
+        let tl = h * sp.trunk_frac;
+        let lean = self.rng.unit() * 0.03;
+        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, tl + 0.7, sp.trunk_radius, sp.trunk_radius * 0.42, 15, sp.gnarl * 0.22, 0.0, 0.0, 1.6);
+        let t_lo = (sp.crown_start * h + 0.7) / (tl + 0.7);
+        let n = sp.limbs;
+        let rot0 = self.rng.range(0.0, 6.28);
+        for k in 0..n {
+            let tt = (k as f32 + self.rng.range(0.1, 0.9)) / n as f32;
+            let t = t_lo + (0.98 - t_lo) * tt;
+            let (p, pr, _) = sample_path(&trunk, t);
+            let az = rot0 + k as f32 * 2.4 + self.rng.range(-0.35, 0.35);
+            let ang = sp.limb_angle * (1.0 - 0.5 * tt) * self.rng.range(0.85, 1.15);
+            let dir = Vec3::Y * ang.cos() + Vec3::new(az.cos(), 0.0, az.sin()) * ang.sin();
+            let ll = h * sp.limb_len * (1.0 - 0.35 * tt) * self.rng.range(0.85, 1.15);
+            let lr = (pr * 0.62).min(sp.trunk_radius * 0.5) * (1.0 - 0.3 * tt);
+            self.limb(p, dir, ll, lr);
+        }
+        let (p, pr, td) = sample_path(&trunk, 1.0);
+        self.limb(p, td + self.rng.unit() * 0.08, (h - tl) * 0.72, pr);
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+    }
+
+    fn conifer(&mut self) {
+        let sp = self.sp;
+        let h = sp.height;
+        let spruce = sp.leaf == LEAF_SPRUCE;
+        let lean = self.rng.unit() * 0.02;
+        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, h + 0.7, sp.trunk_radius, 0.02, 18, sp.gnarl * 0.12, 0.0, 0.0, 1.5);
+        let t_lo = (sp.crown_start * h + 0.7) / (h + 0.7);
+        let n = sp.limbs;
+        let rot0 = self.rng.range(0.0, 6.28);
+        for k in 0..n {
+            let tt = (k as f32 + self.rng.range(0.0, 1.0)) / n as f32;
+            let t = t_lo + (0.985 - t_lo) * tt;
+            let (p, pr, _) = sample_path(&trunk, t);
+            let az = rot0 + k as f32 * 2.4 + self.rng.range(-0.3, 0.3);
+            let hz = Vec3::new(az.cos(), 0.0, az.sin());
+            let (pitch, len, b0, b1) = if spruce {
+                (-0.45 + 1.1 * tt * tt, h * sp.limb_len * (1.0 - tt).powf(0.8) * self.rng.range(0.85, 1.1) + 0.4, -sp.droop * 1.4, sp.up * 1.5)
+            } else {
+                (0.05 + 0.75 * tt, h * sp.limb_len * (1.0 - 0.6 * tt) * self.rng.range(0.7, 1.15), sp.up * 0.4, sp.up)
+            };
+            let dir = hz * pitch.cos() + Vec3::Y * pitch.sin();
+            let r = (pr * 0.45).min(0.018 + len * 0.011);
+            let pts = self.path(p, dir, len, r, 0.008, 6, sp.gnarl, b0, b1, 1.0);
+            if spruce {
+                // flat sprays: branchlets left/right of the bough, sagging
+                let m = (len / 0.42).ceil() as u32;
+                for j in 0..m {
+                    let bt = 0.12 + 0.85 * (j as f32 + self.rng.next()) / m as f32;
+                    let (bp, _, bd) = sample_path(&pts, bt);
+                    let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
+                    let side = bd.cross(Vec3::Y).normalize_or_zero();
+                    let d2 = side * sgn * 0.85 + bd * 0.55 - Vec3::Y * sp.droop * self.rng.range(0.5, 1.4);
+                    let l2 = (len * 0.38 * (1.0 - bt * 0.6) + 0.3) * self.rng.range(0.8, 1.2);
+                    let tp = self.path(bp, d2, l2, 0.008, 0.003, 3, sp.gnarl, -sp.droop, -sp.droop * 0.5, 1.0);
+                    let nc = ((l2 / (sp.card * 0.40)).round() as u32).max(1);
+                    for c in 0..nc {
+                        let ct = c as f32 / nc as f32;
+                        let (cp, _, cd) = sample_path(&tp, ct);
+                        let nt = (Vec3::Y + self.rng.unit() * 0.8).normalize();
+                        self.card(cp, cd + self.rng.unit() * 0.15, nt, sp.card * (1.0 - 0.25 * ct));
+                    }
+                    self.sk.brs.push(Br { pts: tp, level: 3, flare: 0.0 });
+                }
+                let (ep, _, ed) = sample_path(&pts, 0.72);
+                self.card(ep, ed, Vec3::Y, sp.card);
+            } else {
+                // pine: tufted branchlets clustered towards the bough ends
+                let m = sp.branch_n;
+                for j in 0..m {
+                    let bt = 0.35 + 0.65 * (j as f32 + self.rng.next()) / m as f32;
+                    let (bp, br, bd) = sample_path(&pts, bt);
+                    let perp = perp_to(bd, j as f32 * 2.4 + self.rng.range(-0.5, 0.5));
+                    let d2 = bd * 0.6 + perp * 0.8 + Vec3::Y * 0.35;
+                    let l2 = len * 0.34 * self.rng.range(0.7, 1.2) + 0.3;
+                    let tp = self.path(bp, d2, l2, (br * 0.6).max(0.008), 0.005, 4, sp.gnarl, sp.up, sp.up, 1.0);
+                    for c in 0..sp.cards + 1 {
+                        let ct = 0.35 + 0.65 * c as f32 / sp.cards as f32;
+                        let (cp, _, cd) = sample_path(&tp, ct);
+                        let out = if c == sp.cards { cd } else { cd * 0.5 + perp_to(cd, self.rng.range(0.0, 6.28)) * 0.8 + Vec3::Y * 0.3 };
+                        let nt = (Vec3::Y * 0.6 + self.rng.unit()).normalize();
+                        self.card(cp - out.normalize_or_zero() * sp.card * 0.2, out, nt, sp.card);
+                        // crossed partner for volume
+                        let nt2 = out.normalize_or_zero().cross(nt).normalize_or_zero();
+                        self.card(cp - out.normalize_or_zero() * sp.card * 0.2, out, nt2, sp.card * 0.9);
+                    }
+                    self.sk.brs.push(Br { pts: tp, level: 2, flare: 0.0 });
+                }
+            }
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+        }
+        // dead stubs under the crown
+        for k in 0..5 {
+            let t = t_lo * self.rng.range(0.35, 0.95);
+            let (p, pr, _) = sample_path(&trunk, t);
+            let az = k as f32 * 2.1 + self.rng.range(0.0, 1.0);
+            let dir = Vec3::new(az.cos(), self.rng.range(-0.3, 0.2), az.sin());
+            let pts = self.path(p, dir, self.rng.range(0.5, 1.6), pr * 0.22, 0.008, 3, 0.2, -0.3, -0.3, 1.0);
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+        }
+        // leader
+        let top = Vec3::new(trunk[trunk.len() - 1].0.x, h, trunk[trunk.len() - 1].0.z);
+        for k in 0..5 {
+            let a = k as f32 * 1.257;
+            let out = Vec3::new(a.cos() * 0.5, 0.75, a.sin() * 0.5);
+            let nt = out.cross(Vec3::Y).normalize_or_zero();
+            self.card(top - Vec3::Y * sp.card * 0.9, out, nt, sp.card * 0.9);
+        }
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+    }
+
+    fn snag(&mut self) {
+        let sp = self.sp;
+        let h = sp.height;
+        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + self.rng.unit() * 0.05, h + 0.7, sp.trunk_radius, sp.trunk_radius * 0.5, 14, 0.03, 0.0, 0.0, 1.5);
+        for k in 0..sp.limbs {
+            let t = 0.35 + 0.6 * (k as f32 + self.rng.next()) / sp.limbs as f32;
+            let (p, pr, _) = sample_path(&trunk, t);
+            let az = k as f32 * 2.4 + self.rng.range(-0.4, 0.4);
+            let dir = Vec3::new(az.cos(), self.rng.range(0.1, 0.9), az.sin());
+            let len = self.rng.range(0.8, 4.0);
+            let pts = self.path(p, dir, len, pr * 0.4, pr * 0.12, 5, 0.25, 0.2, -0.2, 1.0);
+            let (e, er, ed) = sample_path(&pts, 1.0);
+            self.sk.caps.push((e, ed, er));
+            if len > 2.0 {
+                let (m, _, md) = sample_path(&pts, 0.6);
+                self.card(m, md + self.rng.unit() * 0.6, self.rng.unit(), sp.card);
+            }
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+        }
+        let (e, er, ed) = sample_path(&trunk, 1.0);
+        self.sk.caps.push((e, ed, er));
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+    }
+
+    fn bush(&mut self) {
+        let sp = self.sp;
+        for k in 0..sp.limbs {
+            let az = k as f32 * 2.4 + self.rng.range(-0.3, 0.3);
+            let hz = Vec3::new(az.cos(), 0.0, az.sin());
+            let len = sp.height * self.rng.range(0.75, 1.15);
+            let pts = self.path(hz * self.rng.range(0.02, 0.14) - Vec3::Y * 0.1, Vec3::Y + hz * self.rng.range(0.25, 0.6), len, sp.trunk_radius, 0.005, 7, 0.14, -0.1, -0.7, 1.0);
+            for j in 0..sp.branch_n {
+                let t = 0.3 + 0.7 * (j as f32 + self.rng.next()) / sp.branch_n as f32;
+                let (p, pr, bd) = sample_path(&pts, t);
+                let perp = perp_to(bd, j as f32 * 2.4 + self.rng.next());
+                let d = bd * 0.5 + perp * 0.9 + Vec3::Y * 0.2;
+                let bl = len * 0.42 * (1.0 - 0.4 * t) * self.rng.range(0.8, 1.2);
+                let bp = self.path(p, d, bl, pr * 0.6, 0.003, 4, 0.2, -0.3, -0.6, 1.0);
+                for c in 0..sp.cards {
+                    let ct = (c as f32 + 0.5) / sp.cards as f32;
+                    let (cp, _, cd) = sample_path(&bp, ct);
+                    let sgn = if c % 2 == 0 { 1.0 } else { -1.0 };
+                    let side = cd.cross(Vec3::Y).normalize_or_zero();
+                    let nt = (Vec3::Y + self.rng.unit() * 0.7).normalize();
+                    self.card(cp, cd * 0.5 + side * sgn * 0.8 + Vec3::Y * self.rng.range(-0.3, 0.3), nt, sp.card);
+                }
+                self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0 });
+            }
+            let (p, _, d) = sample_path(&pts, 1.0);
+            self.card(p - d * 0.05, d, Vec3::Y, sp.card);
+            self.sk.brs.push(Br { pts, level: 2, flare: 0.0 });
+        }
+    }
+
+    fn sapling(&mut self) {
+        let sp = self.sp;
+        let stem = self.path(Vec3::new(0.0, -0.15, 0.0), Vec3::Y + self.rng.unit() * 0.1, sp.height, sp.trunk_radius, 0.004, 9, 0.07, 0.0, 0.0, 1.0);
+        for k in 0..sp.limbs {
+            let t = 0.3 + 0.68 * (k as f32 + self.rng.next()) / sp.limbs as f32;
+            let (p, pr, _) = sample_path(&stem, t);
+            let az = k as f32 * 2.4 + self.rng.range(-0.4, 0.4);
+            let dir = Vec3::new(az.cos(), 0.55, az.sin());
+            let len = sp.height * 0.3 * (1.15 - t) * self.rng.range(0.8, 1.2) + 0.2;
+            let bp = self.path(p, dir, len, pr * 0.55, 0.003, 4, 0.12, 0.1, -0.5, 1.0);
+            for c in 0..sp.cards {
+                let ct = (c as f32 + 0.7) / sp.cards as f32;
+                let (cp, _, cd) = sample_path(&bp, ct);
+                let sgn = if c % 2 == 0 { 1.0 } else { -1.0 };
+                let side = cd.cross(Vec3::Y).normalize_or_zero();
+                let nt = (Vec3::Y + self.rng.unit() * 0.45).normalize();
+                self.card(cp, cd * 0.6 + side * sgn * 0.7 - Vec3::Y * 0.15, nt, sp.card);
+            }
+            self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0 });
+        }
+        let (p, _, d) = sample_path(&stem, 1.0);
+        self.card(p - d * 0.08, d, Vec3::X, sp.card);
+        self.sk.brs.push(Br { pts: stem, level: 2, flare: 0.0 });
+    }
+}
+
+// ------------------------------------------------------------------- meshing
+
+/// Coarse foliage density grid, marched for per-vertex ambient occlusion.
+struct Occ {
+    lo: Vec3,
+    cell: Vec3,
+    dims: [usize; 3],
+    d: Vec<f32>,
+}
+
+impl Occ {
+    fn build(cards: &[LeafCard]) -> Occ {
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for c in cards {
+            let p = c.base + c.along * c.len * 0.5;
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        if cards.is_empty() {
+            lo = Vec3::ZERO;
+            hi = Vec3::ONE;
+        }
+        lo -= Vec3::splat(0.5);
+        hi += Vec3::splat(0.5);
+        let dims = [14usize, 18, 14];
+        let cell = (hi - lo) / Vec3::new(dims[0] as f32, dims[1] as f32, dims[2] as f32);
+        let mut d = vec![0.0f32; dims[0] * dims[1] * dims[2]];
+        for c in cards {
+            let p = c.base + c.along * c.len * 0.5;
+            let g = ((p - lo) / cell).floor();
+            let (x, y, z) = ((g.x as usize).min(dims[0] - 1), (g.y as usize).min(dims[1] - 1), (g.z as usize).min(dims[2] - 1));
+            // card area projected onto an average cell face (random orientation ~ 0.5)
+            d[x + dims[0] * (y + dims[1] * z)] += c.len * c.width * 0.5 * 0.5 / (cell.x * cell.z);
+        }
+        Occ { lo, cell, dims, d }
+    }
+
+    fn tau(&self, p: Vec3, dir: Vec3) -> f32 {
+        let step = self.cell.min_element() * 0.9;
+        let mut q = p + dir * step * 0.5;
+        let mut tau = 0.0;
+        for _ in 0..40 {
+            let g = (q - self.lo) / self.cell;
+            if g.x < 0.0 || g.y < 0.0 || g.z < 0.0 || g.x >= self.dims[0] as f32 || g.y >= self.dims[1] as f32 || g.z >= self.dims[2] as f32 {
+                break;
+            }
+            tau += self.d[g.x as usize + self.dims[0] * (g.y as usize + self.dims[1] * g.z as usize)] * step / self.cell.y;
+            q += dir * step;
+        }
+        tau
+    }
+
+    /// Sky visibility estimate in [0.1, 1].
+    fn ao(&self, p: Vec3, center: Vec3) -> f32 {
+        let out = (p - center).normalize_or_zero();
+        let d1 = (out + Vec3::Y * 1.2).normalize();
+        let d2 = (out * 1.2 + Vec3::Y * 0.3).normalize();
+        let v = (-self.tau(p, Vec3::Y) * 0.9).exp() * 0.4 + (-self.tau(p, d1) * 0.9).exp() * 0.35 + (-self.tau(p, d2) * 0.9).exp() * 0.25;
+        v.clamp(0.1, 1.0)
+    }
 }
 
 #[derive(Clone, Copy)]
 struct Detail {
-    trunk_sides: u32,
-    branch_sides: u32,
-    levels: u32,
-    leaf_mult: f32,
-    leaf_scale: f32,
+    lod: u32,
+    sides: [u32; 4],
+    step: [usize; 4],
+    card_keep: usize,
+    card_scale: f32,
+    bent: bool,
 }
 
-const LOD0: Detail = Detail { trunk_sides: 9, branch_sides: 5, levels: 3, leaf_mult: 1.0, leaf_scale: 1.0 };
-const LOD1: Detail = Detail { trunk_sides: 5, branch_sides: 3, levels: 2, leaf_mult: 0.22, leaf_scale: 2.1 };
+const LOD0: Detail = Detail { lod: 0, sides: [16, 7, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
+const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], card_keep: 2, card_scale: 1.42, bent: false };
 
-struct LeafCard {
-    center: Vec3,
-    axis_u: Vec3,
-    axis_v: Vec3,
+struct TubeStyle {
+    layer: u32,
+    tile: f32,
+    lod: u32,
+    moss: f32,
+    flare: f32,
+    flare_seed: f32,
+    base_r: f32,
 }
 
-struct TreeBuilder<'a> {
-    sp: &'a Species,
-    d: Detail,
-    mesh: Mesh,
-    leaves: Vec<LeafCard>,
-    rng: Rng,
-    crown_center: Vec3,
-    crown_radius: f32,
+/// Sweep rings along a path with a rotation-minimising frame. Vertices are
+/// shared between segments, normals come from the actual surface.
+fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &dyn Fn(Vec3) -> f32, wind: &dyn Fn(Vec3) -> f32) {
+    if pts.len() < 2 || sides < 3 {
+        return;
+    }
+    let n = pts.len();
+    let stride = sides + 1;
+    let base = mesh.vertices.len() as u32;
+    let r_ref = pts[n / 3].1.max(0.004);
+    let rep = (std::f32::consts::TAU * r_ref / st.tile).round().max(1.0);
+    let v_scale = rep / (std::f32::consts::TAU * r_ref);
+    let mut tan = (pts[1].0 - pts[0].0).normalize_or_zero();
+    let mut nrm = perp_to(tan, 0.0);
+    let mut ring_pos: Vec<Vec3> = Vec::with_capacity(n * stride as usize);
+    let mut vlen = 0.0;
+    let mut vs = Vec::with_capacity(n);
+    for i in 0..n {
+        let t2 = if i == 0 { pts[1].0 - pts[0].0 } else if i == n - 1 { pts[n - 1].0 - pts[n - 2].0 } else { pts[i + 1].0 - pts[i - 1].0 }.normalize_or_zero();
+        let q = Quat::from_rotation_arc(tan, t2);
+        nrm = (q * nrm).normalize();
+        tan = t2;
+        let bin = tan.cross(nrm);
+        if i > 0 {
+            vlen += (pts[i].0 - pts[i - 1].0).length();
+        }
+        vs.push(vlen * v_scale);
+        let (c, r) = pts[i];
+        for s in 0..=sides {
+            let a = (s % sides) as f32 / sides as f32 * std::f32::consts::TAU;
+            let mut rad = r;
+            if st.flare > 0.0 {
+                // root flare with buttress lobes, fading out up the trunk
+                let hgt = (c.y + 0.1).max(0.0);
+                let f = (-hgt / (st.base_r * 2.2)).exp() * st.flare;
+                let lobes = 1.0 + 0.30 * (a * 5.0 + st.flare_seed).cos() + 0.18 * (a * 3.0 + st.flare_seed * 2.3).cos() + 0.10 * (a * 9.0 + st.flare_seed * 0.7).cos();
+                rad *= 1.0 + f * lobes;
+                // gentle out-of-round higher up
+                rad *= 1.0 + 0.035 * (a * 2.0 + st.flare_seed + c.y * 0.3).cos() + 0.02 * (a * 3.0 + c.y * 0.9).cos();
+            }
+            ring_pos.push(c + (nrm * a.cos() + bin * a.sin()) * rad);
+        }
+    }
+    for i in 0..n {
+        for s in 0..=sides {
+            let idx = |ii: usize, ss: i32| ring_pos[ii * stride as usize + ss.rem_euclid(sides as i32) as usize];
+            let p = ring_pos[i * stride as usize + s as usize];
+            let du = idx(i, s as i32 + 1) - idx(i, s as i32 - 1);
+            let dv = idx((i + 1).min(n - 1), s as i32) - idx(i.saturating_sub(1), s as i32);
+            let mut nv = du.cross(dv).normalize_or_zero();
+            let radial = (p - pts[i].0).normalize_or_zero();
+            if nv.dot(radial) < 0.0 {
+                nv = -nv;
+            }
+            if nv == Vec3::ZERO {
+                nv = radial;
+            }
+            // moss gathers near the ground and on the upper side of leaning wood
+            let moss = st.moss;
+            mesh.vert_ex(p, nv, Vec3::new(1.0, moss, 0.0), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
+        }
+    }
+    for i in 0..n - 1 {
+        for s in 0..sides {
+            let a = base + i as u32 * stride + s;
+            mesh.quad(a, a + 1, a + stride + 1, a + stride);
+        }
+    }
 }
 
-impl<'a> TreeBuilder<'a> {
-    fn tube(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, sides: u32, wind_a: f32, wind_b: f32, v0: f32) {
-        let axis = (b - a).normalize();
-        let side = if axis.y.abs() < 0.95 { Vec3::Y } else { Vec3::X };
-        let t1 = axis.cross(side).normalize();
-        let t2 = axis.cross(t1);
-        let len = (b - a).length();
-        let base = self.mesh.vertices.len() as u32;
-        for ring in 0..2 {
-            let (c, r, w) = if ring == 0 { (a, ra, wind_a) } else { (b, rb, wind_b) };
+/// End-grain disc (sawn or broken wood).
+fn disc(mesh: &mut Mesh, c: Vec3, n: Vec3, r: f32, sides: u32, lod: u32, ao: f32) {
+    let n = n.normalize_or_zero();
+    let a = perp_to(n, 0.0);
+    let b = n.cross(a);
+    let centre = mesh.vert_ex(c + n * r * 0.12, n, Vec3::new(1.0, 0.25, 0.0), 0.0, [0.5, 0.5], MAT_BARK, ao, lod, SURF_RINGS);
+    let mut ring = vec![];
+    for s in 0..=sides {
+        let ang = s as f32 / sides as f32 * std::f32::consts::TAU;
+        let d = a * ang.cos() + b * ang.sin();
+        ring.push(mesh.vert_ex(c + d * r, (n + d * 0.3).normalize(), Vec3::new(1.0, 0.25, 0.0), 0.0, [0.5 + 0.46 * ang.cos(), 0.5 + 0.46 * ang.sin()], MAT_BARK, ao, lod, SURF_RINGS));
+    }
+    for s in 0..sides as usize {
+        mesh.tri(centre, ring[s], ring[s + 1]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+    let len = c.len * scale;
+    let w = c.width * scale * 0.5;
+    let face = c.side.cross(c.along).normalize_or_zero();
+    let tint = Vec3::new(0.80 + 0.2 * c.tint, 0.84 + 0.16 * (c.tint * 7.3).fract(), 0.80 + 0.2 * (c.tint * 3.1).fract());
+    let rows: &[f32] = if bent { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
+    let base = mesh.vertices.len() as u32;
+    for &t in rows {
+        // arch the card and let the tip sag a little
+        let lift = face * (t * (1.0 - t) * 4.0) * len * 0.07 - Vec3::Y * t * t * len * 0.06;
+        let p = c.base + c.along * len * t + lift;
+        let wv = wind * (0.6 + 0.4 * t);
+        mesh.vert_ex(p - c.side * w, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
+        mesh.vert_ex(p + c.side * w, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+    }
+    for r in 0..rows.len() as u32 - 1 {
+        let a = base + r * 2;
+        mesh.quad(a, a + 1, a + 3, a + 2);
+    }
+}
+
+fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
+    let mut mesh = Mesh::default();
+    let occ = Occ::build(&sk.cards);
+    let mut center = Vec3::ZERO;
+    for c in &sk.cards {
+        center += c.base + c.along * c.len * 0.5;
+    }
+    center = if sk.cards.is_empty() { Vec3::new(0.0, sp.height * 0.6, 0.0) } else { center / sk.cards.len() as f32 };
+    let mut crown_r = 0.5f32;
+    for c in &sk.cards {
+        let p = c.base - center;
+        crown_r = crown_r.max(Vec3::new(p.x, 0.0, p.z).length());
+    }
+    let h = sp.height.max(0.5);
+    let small = sp.form == Form::Bush || sp.form == Form::Sapling;
+    let wind = |p: Vec3| -> f32 {
+        let hw = (p.y / h).clamp(0.0, 1.0).powf(1.5) * 0.6 + Vec3::new(p.x, 0.0, p.z).length() / (crown_r + 0.1) * 0.4;
+        hw.clamp(0.0, 1.0)
+    };
+    let ground_shade = |p: Vec3| -> f32 { if small { 0.55 + 0.45 * (p.y / h).clamp(0.0, 1.0) } else { 1.0 } };
+    let ao_wood = |p: Vec3| -> f32 { (0.25 + 0.75 * occ.ao(p, center)) * ground_shade(p) * (0.7 + 0.3 * smooth01(p.y / 0.8)) };
+    let wind_wood = |p: Vec3| -> f32 { wind(p) * 0.4 };
+    for b in &sk.brs {
+        let lvl = b.level.min(3);
+        let sides = d.sides[lvl];
+        if sides < 3 {
+            continue;
+        }
+        let step = d.step[lvl];
+        let pts: Vec<(Vec3, f32)> = if step > 1 {
+            let mut v: Vec<(Vec3, f32)> = b.pts.iter().copied().step_by(step).collect();
+            if (b.pts.len() - 1) % step != 0 {
+                v.push(b.pts[b.pts.len() - 1]);
+            }
+            // keep the root flare rings even on the reduced mesh
+            if b.flare > 0.0 && b.pts.len() > 3 {
+                v.insert(1, b.pts[1]);
+            }
+            v
+        } else {
+            b.pts.clone()
+        };
+        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, base_r: sp.trunk_radius };
+        tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+    }
+    for (c, n, r) in &sk.caps {
+        disc(&mut mesh, *c, *n, *r, if d.lod == 0 { 8 } else { 5 }, d.lod, 0.9);
+    }
+    for (i, c) in sk.cards.iter().enumerate() {
+        if i % d.card_keep != 0 {
+            continue;
+        }
+        let mid = c.base + c.along * c.len * 0.5;
+        let face = c.side.cross(c.along).normalize_or_zero();
+        let out = (mid - center).normalize_or_zero();
+        let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
+        let ao = occ.ao(mid, center) * ground_shade(mid);
+        emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+    }
+    mesh
+}
+
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Impostor proxy geometry. The billboard corners are expanded in the vertex
+/// shader; `uv` addresses one atlas tile (0..1).
+fn impostor_mesh(info: &ImpostorInfo, with_top: bool, lod: u32) -> Mesh {
+    let mut m = Mesh::default();
+    let r = info.radius;
+    let c = Vec3::ONE;
+    let v = [
+        m.vert_ex(Vec3::new(-r, info.y0, 0.0), Vec3::Y, c, 0.25, [0.0, 0.0], MAT_IMPOSTOR, 1.0, lod, info.layer),
+        m.vert_ex(Vec3::new(r, info.y0, 0.0), Vec3::Y, c, 0.25, [1.0, 0.0], MAT_IMPOSTOR, 1.0, lod, info.layer),
+        m.vert_ex(Vec3::new(r, info.y1, 0.0), Vec3::Y, c, 0.5, [1.0, 1.0], MAT_IMPOSTOR, 1.0, lod, info.layer),
+        m.vert_ex(Vec3::new(-r, info.y1, 0.0), Vec3::Y, c, 0.5, [0.0, 1.0], MAT_IMPOSTOR, 1.0, lod, info.layer),
+    ];
+    m.quad(v[0], v[1], v[2], v[3]);
+    if with_top {
+        let y = info.top_y;
+        let t = [
+            m.vert_ex(Vec3::new(-r, y, -r), Vec3::Y, c, 0.4, [0.0, 0.0], MAT_IMPOSTOR_TOP, 1.0, lod, info.layer),
+            m.vert_ex(Vec3::new(-r, y, r), Vec3::Y, c, 0.4, [0.0, 1.0], MAT_IMPOSTOR_TOP, 1.0, lod, info.layer),
+            m.vert_ex(Vec3::new(r, y, r), Vec3::Y, c, 0.4, [1.0, 1.0], MAT_IMPOSTOR_TOP, 1.0, lod, info.layer),
+            m.vert_ex(Vec3::new(r, y, -r), Vec3::Y, c, 0.4, [1.0, 0.0], MAT_IMPOSTOR_TOP, 1.0, lod, info.layer),
+        ];
+        m.quad(t[0], t[1], t[2], t[3]);
+    }
+    m
+}
+
+// -------------------------------------------------------------- ground cover
+
+fn fern(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(sp.seed);
+    let fronds = if lod == 0 { sp.limbs } else { 6 };
+    let segs = if lod == 0 { 6 } else { 3 };
+    for k in 0..fronds {
+        let a = k as f32 / fronds as f32 * std::f32::consts::TAU + rng.range(-0.25, 0.25);
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        let len = sp.height * rng.range(0.95, 1.5);
+        let rise = rng.range(0.55, 1.0);
+        let w = len * 0.2;
+        let tint = Vec3::splat(rng.range(0.8, 1.0));
+        let mut prev: Option<[u32; 3]> = None;
+        for s in 0..=segs {
+            let t = s as f32 / segs as f32;
+            let p = dir * (len * 0.82 * t.powf(0.9)) + Vec3::Y * (len * 0.62 * rise * (t * 2.25).sin() * (1.0 - 0.3 * t) + 0.02);
+            let tangent = (dir * 0.82 + Vec3::Y * (0.62 * rise * 2.25 * (t * 2.25).cos())).normalize();
+            let up = side.cross(tangent).normalize();
+            let edge = up * w * (0.34 - 0.75 * t);
+            let n = (up + Vec3::Y * 0.5).normalize();
+            let ao = 0.4 + 0.6 * t;
+            let l = mesh.vert_ex(p - side * w + edge, (n - side * 0.4).normalize(), tint, t, [0.0, t], MAT_LEAF, ao, lod, sp.leaf);
+            let r = mesh.vert_ex(p + side * w + edge, (n + side * 0.4).normalize(), tint, t, [1.0, t], MAT_LEAF, ao, lod, sp.leaf);
+            let m = mesh.vert_ex(p, n, tint, t, [0.5, t], MAT_LEAF, ao, lod, sp.leaf);
+            if let Some([pl, pr, pm]) = prev {
+                if lod == 0 {
+                    mesh.quad(pl, pm, m, l);
+                    mesh.quad(pm, pr, r, m);
+                } else {
+                    mesh.quad(pl, pr, r, l);
+                }
+            }
+            prev = Some([l, r, m]);
+        }
+    }
+    mesh
+}
+
+/// Small plants built from a few textured cards (grass tufts, flowers, herbs).
+fn card_plant(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(sp.seed);
+    let flat = sp.leaf == LEAF_HERB;
+    let n = if lod == 0 { sp.limbs } else { (sp.limbs / 2).max(2) };
+    for k in 0..n {
+        let a = k as f32 / n as f32 * std::f32::consts::PI + rng.range(-0.3, 0.3);
+        let off = if flat || sp.leaf != LEAF_GRASS { Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3)) } else { Vec3::new(rng.range(-0.12, 0.12), 0.0, rng.range(-0.12, 0.12)) };
+        let s = sp.card * rng.range(0.8, 1.25);
+        let tint = Vec3::new(rng.range(0.82, 1.0), rng.range(0.88, 1.0), rng.range(0.8, 1.0));
+        if flat {
+            // rosette lying just above the litter, slightly tilted
+            let tilt = rng.unit() * 0.25;
+            let u = (Vec3::new(a.cos(), 0.0, a.sin()) + Vec3::Y * tilt.x).normalize() * s * 0.5;
+            let v = (Vec3::new(-a.sin(), 0.0, a.cos()) + Vec3::Y * tilt.z).normalize() * s * 0.5;
+            let c = off + Vec3::Y * rng.range(0.03, 0.09);
+            let nn = Vec3::Y;
+            let i0 = mesh.vert_ex(c - u - v, nn, tint, 0.05, [0.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
+            let i1 = mesh.vert_ex(c + u - v, nn, tint, 0.05, [1.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
+            let i2 = mesh.vert_ex(c + u + v, nn, tint, 0.05, [1.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
+            let i3 = mesh.vert_ex(c - u + v, nn, tint, 0.05, [0.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
+            mesh.quad(i0, i1, i2, i3);
+        } else {
+            let side = Vec3::new(a.cos(), 0.0, a.sin());
+            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * rng.range(-0.25, 0.25);
+            let up = (Vec3::Y + lean).normalize() * s;
+            let nn = (Vec3::Y * 0.9 + side.cross(Vec3::Y) * 0.3).normalize();
+            let b = off - Vec3::Y * 0.02;
+            let i0 = mesh.vert_ex(b - side * s * 0.5, nn, tint, 0.0, [0.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
+            let i1 = mesh.vert_ex(b + side * s * 0.5, nn, tint, 0.0, [1.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
+            let i2 = mesh.vert_ex(b + side * s * 0.5 + up, nn, tint, 0.8, [1.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
+            let i3 = mesh.vert_ex(b - side * s * 0.5 + up, nn, tint, 0.8, [0.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
+            mesh.quad(i0, i1, i2, i3);
+        }
+    }
+    mesh
+}
+
+fn mushrooms(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(sp.seed);
+    let count = if lod == 0 { sp.limbs } else { 3 };
+    let sides = if lod == 0 { 8 } else { 5 };
+    for _ in 0..count {
+        let base = Vec3::new(rng.range(-0.16, 0.16), -0.01, rng.range(-0.16, 0.16));
+        let h = sp.height * rng.range(0.6, 1.3);
+        let cap_r = h * rng.range(0.42, 0.62);
+        let lean = Vec3::new(rng.range(-0.2, 0.2), 1.0, rng.range(-0.2, 0.2)).normalize();
+        let cap_col = Vec3::new(0.36, 0.17, 0.07).lerp(Vec3::new(0.50, 0.33, 0.16), rng.next());
+        let stem_col = Vec3::new(0.62, 0.56, 0.44);
+        let gill_col = Vec3::new(0.50, 0.44, 0.34);
+        // profile rings: (height along stem, radius, colour, normal tilt)
+        let prof: [(f32, f32, Vec3, f32); 7] = [
+            (0.0, h * 0.14, stem_col * 0.7, 0.0),
+            (0.72, h * 0.10, stem_col, 0.0),
+            (0.74, cap_r * 0.35, gill_col * 0.6, -0.9),
+            (0.72, cap_r, gill_col, -0.6),
+            (0.80, cap_r * 0.97, cap_col * 0.9, 0.2),
+            (0.95, cap_r * 0.6, cap_col, 0.8),
+            (1.0, 0.0, cap_col * 1.1, 1.0),
+        ];
+        let a0 = perp_to(lean, 0.0);
+        let b0 = lean.cross(a0);
+        let start = mesh.vertices.len() as u32;
+        for (y, r, col, tilt) in prof {
             for s in 0..=sides {
                 let ang = s as f32 / sides as f32 * std::f32::consts::TAU;
-                let n = t1 * ang.cos() + t2 * ang.sin();
-                let ao = (0.55 + 0.45 * (c.y / self.sp.height)).min(1.0);
-                self.mesh.vert(c + n * r, n, self.sp.bark, w, [s as f32 / sides as f32, v0 + ring as f32 * len / (r.max(0.05) * 6.0)], MAT_BARK, ao);
+                let rd = a0 * ang.cos() + b0 * ang.sin();
+                let n = (rd * (1.0 - tilt.abs()) + lean * tilt).normalize();
+                mesh.vert_ex(base + lean * (y * h) + rd * r, n, col, 0.0, [0.0, 0.0], MAT_CAP, 0.45 + 0.55 * y, lod, 0);
             }
         }
         let stride = sides + 1;
-        for s in 0..sides {
-            self.mesh.quad(base + s, base + s + 1, base + stride + s + 1, base + stride + s);
-        }
-    }
-
-    fn wind_at(&self, p: Vec3) -> f32 {
-        (p.y / self.sp.height).clamp(0.0, 1.0).powf(1.5) * 0.6 + (p - Vec3::new(0.0, p.y, 0.0)).length() / (self.crown_radius + 0.1) * 0.4
-    }
-
-    fn branch(&mut self, start: Vec3, dir: Vec3, length: f32, radius: f32, level: u32) {
-        let segs = if level == 0 { 4 } else { 2 };
-        let mut p = start;
-        let mut d = dir;
-        let mut r = radius;
-        let mut pts = vec![(p, r)];
-        for i in 0..segs {
-            let seg_len = length / segs as f32;
-            let jitter = self.rng.unit() * if level == 0 { 0.06 } else { 0.25 };
-            d = (d + jitter + Vec3::Y * if level == 0 { 0.05 } else { 0.08 }).normalize();
-            if self.sp.form == Form::Conifer && level > 0 {
-                d = (d - Vec3::Y * 0.12).normalize(); // droop
+        for ring in 0..prof.len() as u32 - 1 {
+            for s in 0..sides {
+                let a = start + ring * stride + s;
+                mesh.quad(a, a + 1, a + stride + 1, a + stride);
             }
-            p += d * seg_len;
-            r = radius * (1.0 - (i + 1) as f32 / segs as f32 * 0.75);
-            pts.push((p, r));
-        }
-        let sides = if level == 0 { self.d.trunk_sides } else { self.d.branch_sides };
-        for w in pts.windows(2) {
-            let (a, ra) = w[0];
-            let (b, rb) = w[1];
-            if ra > 0.012 {
-                let (wa, wb) = (self.wind_at(a) * 0.4, self.wind_at(b) * 0.4);
-                self.tube(a, b, ra, rb.max(0.006), sides, wa, wb, 0.0);
-            }
-        }
-        // Children
-        let is_last = level + 1 >= self.d.levels;
-        let n_children = match (self.sp.form, level) {
-            (Form::Conifer, 0) => (self.sp.branches as f32 * if self.d.leaf_mult < 0.5 { 0.45 } else { 1.0 }) as u32,
-            (Form::Conifer, _) => 3,
-            (_, 0) => self.sp.branches,
-            (_, _) => 4,
-        };
-        if !is_last {
-            for k in 0..n_children {
-                let t = match self.sp.form {
-                    Form::Conifer if level == 0 => self.sp.crown_start + (1.0 - self.sp.crown_start) * (k as f32 + self.rng.next()) / n_children as f32 * 0.95,
-                    _ => if level == 0 { self.sp.crown_start + (1.0 - self.sp.crown_start) * self.rng.range(0.0, 0.85) } else { self.rng.range(0.3, 0.95) },
-                };
-                let (bp, br) = sample_polyline(&pts, t);
-                let around = k as f32 * 2.39996 + self.rng.range(-0.3, 0.3);
-                let perp = Vec3::new(around.cos(), 0.0, around.sin());
-                let (child_dir, child_len) = match self.sp.form {
-                    Form::Conifer if level == 0 => {
-                        let h01 = t;
-                        let len = self.sp.height * 0.32 * (1.0 - h01).powf(0.9) + 0.4;
-                        ((perp + Vec3::Y * 0.05).normalize(), len)
-                    }
-                    Form::Conifer => ((d * 0.6 + self.rng.unit() * 0.6).normalize(), length * 0.4),
-                    Form::Bush => ((perp * 0.6 + Vec3::Y).normalize(), length * 0.8),
-                    _ => {
-                        let up = if level == 0 { 0.9 } else { 0.35 };
-                        ((perp * 0.9 + d * 0.3 + Vec3::Y * up).normalize(), length * if level == 0 { self.rng.range(0.45, 0.6) } else { self.rng.range(0.5, 0.7) })
-                    }
-                };
-                self.branch(bp, child_dir, child_len, br * if level == 0 { 0.5 } else { 0.6 }, level + 1);
-            }
-        }
-        // Leaves at terminal branches (and along conifer branches)
-        if is_last || (self.sp.form == Form::Conifer && level >= 1) {
-            let base_count = match self.sp.form {
-                Form::Conifer => 7.0,
-                Form::Bush => 10.0,
-                _ => 26.0,
-            };
-            let count = ((base_count * self.d.leaf_mult).ceil() as u32).max(1);
-            for _ in 0..count {
-                let t = self.rng.range(0.25, 1.0);
-                let (lp, _) = sample_polyline(&pts, t);
-                let spread = self.sp.leaf_size * self.d.leaf_scale * 0.6;
-                let c = lp + self.rng.unit() * spread;
-                let size = self.sp.leaf_size * self.d.leaf_scale * self.rng.range(0.75, 1.25);
-                let outward = (c - self.crown_center).normalize_or_zero();
-                let n = (outward + self.rng.unit() * 0.7).normalize_or_zero();
-                let tangent = if n.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
-                let u = n.cross(tangent).normalize() * size;
-                let v = n.cross(u).normalize() * size;
-                let rot = Quat::from_axis_angle(n, self.rng.range(0.0, 6.28));
-                self.leaves.push(LeafCard { center: c, axis_u: rot * u, axis_v: rot * v });
-            }
-        }
-    }
-
-    fn emit_leaves(&mut self) {
-        let mat = self.sp.leaf_mat;
-        let cards = std::mem::take(&mut self.leaves);
-        for lc in &cards {
-            let rel = lc.center - self.crown_center;
-            let depth = (rel.length() / self.crown_radius.max(0.1)).clamp(0.0, 1.0);
-            let lod_dim = 1.0;
-            let ao = (0.35 + 0.65 * depth.powf(0.8) * (0.7 + 0.3 * (lc.center.y / self.sp.height).clamp(0.0, 1.0))) * lod_dim;
-            let n = rel.normalize_or_zero();
-            let n = if n == Vec3::ZERO { Vec3::Y } else { (n + Vec3::Y * 0.3).normalize() };
-            let tint = 0.85 + 0.3 * (lc.center.x * 3.1 + lc.center.z * 1.7).sin().abs();
-            let col = self.sp.leaf * tint;
-            let w = self.wind_at(lc.center).max(0.35);
-            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-            let mut ids = [0u32; 4];
-            for (i, (a, b)) in corners.iter().enumerate() {
-                let p = lc.center + lc.axis_u * *a * 0.5 + lc.axis_v * *b * 0.5;
-                ids[i] = self.mesh.vert(p, n, col, w, [(*a + 1.0) * 0.5, (*b + 1.0) * 0.5], mat, ao);
-            }
-            self.mesh.quad(ids[0], ids[1], ids[2], ids[3]);
-        }
-        self.leaves = cards;
-    }
-}
-
-fn sample_polyline(pts: &[(Vec3, f32)], t: f32) -> (Vec3, f32) {
-    let f = t.clamp(0.0, 1.0) * (pts.len() - 1) as f32;
-    let i = (f.floor() as usize).min(pts.len() - 2);
-    let k = f - i as f32;
-    (pts[i].0.lerp(pts[i + 1].0, k), pts[i].1 + (pts[i + 1].1 - pts[i].1) * k)
-}
-
-fn build_tree(sp: &Species, d: Detail, seed: u64) -> (Mesh, Vec<Vec3>) {
-    let crown_center = match sp.form {
-        Form::Conifer => Vec3::new(0.0, sp.height * (sp.crown_start + (1.0 - sp.crown_start) * 0.38), 0.0),
-        Form::Bush => Vec3::new(0.0, sp.height * 0.5, 0.0),
-        _ => Vec3::new(0.0, sp.height * 0.7, 0.0),
-    };
-    let crown_radius = match sp.form {
-        Form::Conifer => sp.height * 0.3,
-        Form::Bush => sp.height * 0.7,
-        _ => sp.height * 0.4,
-    };
-    let mut tb = TreeBuilder { sp, d, mesh: Mesh::default(), leaves: vec![], rng: Rng::new(seed), crown_center, crown_radius };
-    match sp.form {
-        Form::Bush => {
-            for k in 0..sp.branches {
-                let a = k as f32 * 2.4;
-                let dir = Vec3::new(a.cos() * 0.5, 1.0, a.sin() * 0.5).normalize();
-                tb.branch(Vec3::ZERO, dir, sp.height * 0.8, sp.trunk_radius, 1);
-            }
-        }
-        _ => {
-            let trunk_len = if sp.form == Form::Conifer { sp.height * 0.98 } else { sp.height * 0.62 };
-            tb.branch(Vec3::new(0.0, -0.5, 0.0), Vec3::Y, trunk_len + 0.5, sp.trunk_radius, 0);
-            if sp.form == Form::Conifer {
-                // top tuft
-                for _ in 0..(6.0 * d.leaf_mult).ceil() as u32 {
-                    let c = Vec3::new(0.0, sp.height * tb.rng.range(0.9, 1.0), 0.0) + tb.rng.unit() * 0.5;
-                    let n = (tb.rng.unit() + Vec3::Y).normalize();
-                    let u = n.cross(Vec3::X).normalize() * sp.leaf_size * d.leaf_scale;
-                    let v = n.cross(u).normalize() * sp.leaf_size * d.leaf_scale;
-                    tb.leaves.push(LeafCard { center: c, axis_u: u, axis_v: v });
-                }
-            }
-        }
-    }
-    let centers: Vec<Vec3> = tb.leaves.iter().map(|l| l.center).collect();
-    tb.emit_leaves();
-    (tb.mesh, centers)
-}
-
-/// Voxelise foliage centres into a coarse grid and emit only exposed cube faces.
-fn voxel_crown(sp: &Species, leaf_centers: &[Vec3], res: usize, seed: u64) -> Mesh {
-    let mut mesh = Mesh::default();
-    if leaf_centers.is_empty() {
-        return mesh;
-    }
-    let mut lo = Vec3::splat(f32::MAX);
-    let mut hi = Vec3::splat(f32::MIN);
-    for c in leaf_centers {
-        lo = lo.min(*c);
-        hi = hi.max(*c);
-    }
-    let pad = sp.leaf_size * 0.5;
-    lo -= Vec3::splat(pad);
-    hi += Vec3::splat(pad);
-    let ext = hi - lo;
-    let ry = ((res as f32) * ext.y / ext.x.max(ext.z)).round().clamp(2.0, res as f32 * 2.0) as usize;
-    let dims = [res, ry, res];
-    let cell = ext / Vec3::new(dims[0] as f32, dims[1] as f32, dims[2] as f32);
-    let mut grid = vec![0u32; dims[0] * dims[1] * dims[2]];
-    let idx = |x: usize, y: usize, z: usize| x + dims[0] * (y + dims[1] * z);
-    for c in leaf_centers {
-        let g = ((*c - lo) / cell).floor();
-        let (x, y, z) = (g.x as usize, g.y as usize, g.z as usize);
-        if x < dims[0] && y < dims[1] && z < dims[2] {
-            grid[idx(x, y, z)] += 1;
-        }
-    }
-    let total: u32 = grid.iter().sum();
-    let occupied = grid.iter().filter(|&&c| c > 0).count().max(1) as u32;
-    let thresh = ((total / occupied) as f32 * 0.35).max(1.0) as u32;
-    let solid = |x: i32, y: i32, z: i32| -> bool {
-        if x < 0 || y < 0 || z < 0 || x >= dims[0] as i32 || y >= dims[1] as i32 || z >= dims[2] as i32 {
-            return false;
-        }
-        grid[idx(x as usize, y as usize, z as usize)] >= thresh
-    };
-    let center = (lo + hi) * 0.5;
-    let mut rng = Rng::new(seed ^ 0x5157);
-    let faces: [(Vec3, [i32; 3], [Vec3; 4]); 6] = [
-        (Vec3::X, [1, 0, 0], [Vec3::new(1., 0., 0.), Vec3::new(1., 1., 0.), Vec3::new(1., 1., 1.), Vec3::new(1., 0., 1.)]),
-        (-Vec3::X, [-1, 0, 0], [Vec3::new(0., 0., 1.), Vec3::new(0., 1., 1.), Vec3::new(0., 1., 0.), Vec3::new(0., 0., 0.)]),
-        (Vec3::Y, [0, 1, 0], [Vec3::new(0., 1., 0.), Vec3::new(0., 1., 1.), Vec3::new(1., 1., 1.), Vec3::new(1., 1., 0.)]),
-        (-Vec3::Y, [0, -1, 0], [Vec3::new(0., 0., 0.), Vec3::new(1., 0., 0.), Vec3::new(1., 0., 1.), Vec3::new(0., 0., 1.)]),
-        (Vec3::Z, [0, 0, 1], [Vec3::new(1., 0., 1.), Vec3::new(1., 1., 1.), Vec3::new(0., 1., 1.), Vec3::new(0., 0., 1.)]),
-        (-Vec3::Z, [0, 0, -1], [Vec3::new(0., 0., 0.), Vec3::new(0., 1., 0.), Vec3::new(1., 1., 0.), Vec3::new(1., 0., 0.)]),
-    ];
-    for z in 0..dims[2] as i32 {
-        for y in 0..dims[1] as i32 {
-            for x in 0..dims[0] as i32 {
-                if !solid(x, y, z) {
-                    continue;
-                }
-                let base = lo + Vec3::new(x as f32, y as f32, z as f32) * cell;
-                let tint = 0.85 + 0.3 * rng.next();
-                for (fnorm, off, corners) in faces.iter() {
-                    if solid(x + off[0], y + off[1], z + off[2]) {
-                        continue;
-                    }
-                    let mut ids = [0u32; 4];
-                    for (i, c) in corners.iter().enumerate() {
-                        let p = base + *c * cell;
-                        let crown_n = (p - center).normalize_or_zero();
-                        let n = (*fnorm * 0.35 + crown_n * 0.65).normalize();
-                        let depth = ((p - center).length() / (ext.length() * 0.5)).clamp(0.0, 1.0);
-                        ids[i] = mesh.vert(p, n, sp.leaf * tint, 0.5, [c.x, c.z], MAT_VOXEL, 0.2 + 0.4 * depth);
-                    }
-                    mesh.quad(ids[0], ids[1], ids[2], ids[3]);
-                }
-            }
-        }
-    }
-    // Trunk box below the crown
-    let tr = sp.trunk_radius * 1.6;
-    let top = lo.y + ext.y * 0.25;
-    for k in 0..4 {
-        let a0 = k as f32 * std::f32::consts::FRAC_PI_2;
-        let a1 = a0 + std::f32::consts::FRAC_PI_2;
-        let p0 = Vec3::new(a0.cos() * tr, -0.5, a0.sin() * tr);
-        let p1 = Vec3::new(a1.cos() * tr, -0.5, a1.sin() * tr);
-        let n = ((p0 + p1) * 0.5).normalize();
-        let i0 = mesh.vert(p0, n, sp.bark, 0.0, [0., 0.], MAT_BARK, 0.6);
-        let i1 = mesh.vert(p1, n, sp.bark, 0.0, [1., 0.], MAT_BARK, 0.6);
-        let i2 = mesh.vert(p1 + Vec3::Y * (top + 0.5), n, sp.bark, 0.1, [1., 1.], MAT_BARK, 0.6);
-        let i3 = mesh.vert(p0 + Vec3::Y * (top + 0.5), n, sp.bark, 0.1, [0., 1.], MAT_BARK, 0.6);
-        mesh.quad(i0, i3, i2, i1);
-    }
-    mesh
-}
-
-/// 12-triangle crown "spindle" for far LOD.
-fn spindle(sp: &Species, leaf_centers: &[Vec3]) -> Mesh {
-    let mut mesh = Mesh::default();
-    let mut lo = Vec3::splat(f32::MAX);
-    let mut hi = Vec3::splat(f32::MIN);
-    for c in leaf_centers {
-        lo = lo.min(*c);
-        hi = hi.max(*c);
-    }
-    let r = ((hi.x - lo.x).max(hi.z - lo.z)) * 0.5 + sp.leaf_size * 0.3;
-    let widest = if sp.form == Form::Conifer { lo.y + (hi.y - lo.y) * 0.18 } else { lo.y + (hi.y - lo.y) * 0.5 };
-    let top = hi.y + sp.leaf_size * 0.3;
-    let bottom = (lo.y - sp.leaf_size * 0.3).max(0.0);
-    let col = sp.leaf * 0.95;
-    let apex = mesh.vert(Vec3::new(0., top, 0.), Vec3::Y, col, 0.3, [0.5, 1.0], MAT_SOLID, 0.6);
-    let foot = mesh.vert(Vec3::new(0., bottom, 0.), -Vec3::Y, col * 0.7, 0.1, [0.5, 0.0], MAT_SOLID, 0.4);
-    let mut ring = vec![];
-    for k in 0..6 {
-        let a = k as f32 / 6.0 * std::f32::consts::TAU;
-        let d = Vec3::new(a.cos(), 0.0, a.sin());
-        ring.push(mesh.vert(Vec3::new(0., widest, 0.) + d * r, (d + Vec3::Y * 0.4).normalize(), col, 0.3, [k as f32 / 6.0, 0.5], MAT_SOLID, 0.4));
-    }
-    for k in 0..6 {
-        let a = ring[k];
-        let b = ring[(k + 1) % 6];
-        mesh.tri(apex, b, a);
-        mesh.tri(foot, a, b);
-    }
-    mesh
-}
-
-fn fern(sp: &Species, detail: u32, seed: u64) -> Mesh {
-    let mut mesh = Mesh::default();
-    let mut rng = Rng::new(seed);
-    let fronds = if detail == 0 { sp.branches } else { 5 };
-    for k in 0..fronds {
-        let a = k as f32 / fronds as f32 * std::f32::consts::TAU + rng.range(-0.2, 0.2);
-        let dir = Vec3::new(a.cos(), 0.0, a.sin());
-        let side = Vec3::new(-dir.z, 0.0, dir.x);
-        let len = sp.height * rng.range(0.9, 1.3);
-        let segs = if detail == 0 { 4 } else { 2 };
-        let mut prev: Option<(u32, u32)> = None;
-        for s in 0..=segs {
-            let t = s as f32 / segs as f32;
-            let p = dir * len * t + Vec3::Y * (len * 0.8 * (t * 2.2).sin().max(0.0) * (1.0 - t * 0.4));
-            let w = 0.28 * len * (1.0 - t * 0.85);
-            let n = (Vec3::Y + dir * 0.2).normalize();
-            let l = mesh.vert(p - side * w, n, sp.leaf, t, [0.0, t], MAT_FERN, 0.5 + 0.5 * t);
-            let r = mesh.vert(p + side * w, n, sp.leaf, t, [1.0, t], MAT_FERN, 0.5 + 0.5 * t);
-            if let Some((pl, pr)) = prev {
-                mesh.quad(pl, pr, r, l);
-            }
-            prev = Some((l, r));
         }
     }
     mesh
 }
 
-fn rock(sp: &Species, subdiv: u32, seed: u64) -> Mesh {
-    // icosphere
+fn rock(sp: &Species, subdiv: u32, lod: u32) -> Mesh {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let mut verts: Vec<Vec3> = [
         (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.), (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t), (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
@@ -525,13 +1031,26 @@ fn rock(sp: &Species, subdiv: u32, seed: u64) -> Mesh {
         }
         faces = nf;
     }
-    let s = seed as u32;
+    let s = sp.seed as u32;
+    let rng = Rng::new(sp.seed);
+    // fracture planes give the angular, broken look of real stone
+    let planes: Vec<(Vec3, f32)> = (0..9).map(|_| (rng.unit(), rng.range(0.62, 0.92))).collect();
+    let stretch = Vec3::new(rng.range(1.0, 1.4), rng.range(0.6, 0.85), rng.range(0.85, 1.15));
     let disp: Vec<Vec3> = verts
         .iter()
         .map(|v| {
-            let n = crate::noise::fbm(glam::Vec2::new(v.x * 1.7 + v.y * 0.6, v.z * 1.7 - v.y * 0.9), 3, s) * 0.22;
-            let p = *v * (1.0 + n);
-            Vec3::new(p.x * 1.2, p.y * 0.62 + 0.25, p.z) * sp.height * 0.6
+            let mut p = *v;
+            for (n, d) in &planes {
+                let over = p.dot(*n) - d;
+                if over > 0.0 {
+                    p -= *n * over * 0.92;
+                }
+            }
+            let f = |a: f32, b: f32, k: u32| crate::noise::fbm(glam::Vec2::new(a, b), 4, s + k);
+            let nz = f(v.x * 1.3 + 7.0, v.y * 1.3, 1) + f(v.y * 1.3 + 3.0, v.z * 1.3, 2) + f(v.z * 1.3, v.x * 1.3 + 5.0, 3);
+            let fine = f(v.x * 4.0, v.z * 4.0 + v.y * 3.0, 4);
+            p *= 1.0 + nz * 0.10 + fine * 0.035;
+            Vec3::new(p.x * stretch.x, p.y * stretch.y + stretch.y * 0.45, p.z * stretch.z) * sp.height
         })
         .collect();
     let mut mesh = Mesh::default();
@@ -543,8 +1062,8 @@ fn rock(sp: &Species, subdiv: u32, seed: u64) -> Mesh {
         }
     }
     for (i, p) in disp.iter().enumerate() {
-        let ao = (0.45 + 0.55 * (p.y / (sp.height * 0.8)).clamp(0.0, 1.0)).min(1.0);
-        mesh.vert(*p, normals[i].normalize_or_zero(), sp.bark, 0.0, [p.x, p.z], MAT_ROCK, ao);
+        let ao = (0.35 + 0.65 * (p.y / (sp.height * 0.7)).clamp(0.0, 1.0)).min(1.0);
+        mesh.vert_ex(*p, normals[i].normalize_or_zero(), Vec3::new(1.0, 1.0, 0.0), 0.0, [p.x, p.z], MAT_TRIPLANAR, ao, lod, SURF_ROCK);
     }
     for f in &faces {
         mesh.tri(f[0] as u32, f[1] as u32, f[2] as u32);
@@ -552,48 +1071,177 @@ fn rock(sp: &Species, subdiv: u32, seed: u64) -> Mesh {
     mesh
 }
 
+fn log_mesh(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let mut g = Gen { sp, rng: Rng::new(sp.seed), sk: Skel::default() };
+    let r = sp.trunk_radius;
+    let len = 6.5;
+    let pts = g.path(Vec3::new(-len * 0.5, r * 0.62, 0.0), Vec3::X, len, r, r * 0.72, if lod == 0 { 10 } else { 4 }, 0.035, 0.0, 0.0, 1.0);
+    let ao = |p: Vec3| 0.35 + 0.65 * smooth01(p.y / (r * 1.6));
+    let nowind = |_: Vec3| 0.0;
+    let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 1.0, flare: 0.0, flare_seed: 0.0, base_r: r };
+    tube(&mut mesh, &pts, if lod == 0 { 12 } else { 6 }, &st, &ao, &nowind);
+    let (a, ar, ad) = sample_path(&pts, 0.0);
+    let (b, br, bd) = sample_path(&pts, 1.0);
+    disc(&mut mesh, a, -ad, ar, if lod == 0 { 12 } else { 6 }, lod, 0.8);
+    disc(&mut mesh, b, bd, br, if lod == 0 { 12 } else { 6 }, lod, 0.8);
+    if lod == 0 {
+        for k in 0..4 {
+            let t = 0.2 + 0.2 * k as f32;
+            let (p, pr, _) = sample_path(&pts, t);
+            let az = k as f32 * 2.2 + 0.4;
+            let dir = Vec3::new(g.rng.range(-0.3, 0.3), az.sin().abs() * 0.8 + 0.2, az.cos());
+            let stub = g.path(p, dir, g.rng.range(0.3, 0.9), pr * 0.3, pr * 0.14, 3, 0.1, 0.0, 0.0, 1.0);
+            let st2 = TubeStyle { layer: SURF_DEAD, tile: 0.5, lod, moss: 0.6, flare: 0.0, flare_seed: 0.0, base_r: r };
+            tube(&mut mesh, &stub, 6, &st2, &ao, &nowind);
+            let (e, er, ed) = sample_path(&stub, 1.0);
+            disc(&mut mesh, e, ed, er, 6, lod, 0.9);
+        }
+    }
+    mesh
+}
+
+fn stump_mesh(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let mut g = Gen { sp, rng: Rng::new(sp.seed), sk: Skel::default() };
+    let r = sp.trunk_radius;
+    let pts = g.path(Vec3::new(0.0, -0.5, 0.0), Vec3::Y, sp.height + 0.5, r, r * 0.9, if lod == 0 { 8 } else { 4 }, 0.01, 0.0, 0.0, 1.3);
+    let ao = |p: Vec3| 0.45 + 0.55 * smooth01(p.y / 0.5);
+    let nowind = |_: Vec3| 0.0;
+    let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 1.0, flare: sp.flare, flare_seed: 2.0, base_r: r };
+    tube(&mut mesh, &pts, if lod == 0 { 14 } else { 7 }, &st, &ao, &nowind);
+    let (e, er, ed) = sample_path(&pts, 1.0);
+    disc(&mut mesh, e - ed * 0.02, ed + Vec3::new(0.12, 0.0, 0.05), er * 1.04, if lod == 0 { 14 } else { 7 }, lod, 1.0);
+    mesh
+}
+
+fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let mut g = Gen { sp, rng: Rng::new(sp.seed), sk: Skel::default() };
+    let ao = |_: Vec3| 0.75;
+    let nowind = |_: Vec3| 0.0;
+    let n = if lod == 0 { 4 } else { 2 };
+    for k in 0..n {
+        let a = k as f32 * 1.9 + g.rng.next();
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let start = Vec3::new(g.rng.range(-0.6, 0.6), 0.025, g.rng.range(-0.6, 0.6));
+        let len = g.rng.range(0.7, 1.7);
+        let r = g.rng.range(0.009, 0.022);
+        let pts = g.path(start, dir, len, r, r * 0.35, 4, 0.12, 0.0, 0.0, 1.0);
+        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 0.3, flare: 0.0, flare_seed: 0.0, base_r: r };
+        tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
+        if lod == 0 {
+            for j in 0..3 {
+                let (p, pr, d) = sample_path(&pts, 0.3 + 0.25 * j as f32);
+                let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
+                let sd = (d + Vec3::new(-d.z, 0.0, d.x) * sgn * g.rng.range(0.5, 1.0)).normalize();
+                let sub = g.path(p, sd, len * g.rng.range(0.2, 0.4), pr * 0.6, pr * 0.2, 2, 0.1, 0.0, 0.0, 1.0);
+                tube(&mut mesh, &sub, 3, &st, &ao, &nowind);
+            }
+        }
+    }
+    mesh
+}
+
+// ---------------------------------------------------------------- archetypes
+
+#[derive(Clone, Copy, Debug)]
+pub struct ImpostorInfo {
+    pub layer: u32,
+    pub radius: f32,
+    pub y0: f32,
+    pub y1: f32,
+    pub top_y: f32,
+}
+
 pub struct Archetype {
     pub species: Species,
-    pub lods: Vec<Mesh>, // 2 or 4
+    pub class: Class,
+    pub lods: Vec<Mesh>,
     pub bound_center_y: f32,
     pub bound_radius: f32,
     pub collision_radius: f32,
+    pub impostor: Option<ImpostorInfo>,
+    /// Ground cover only: draw distance as a fraction of the ground-cover radius.
+    pub draw_dist: f32,
+    pub casts_shadow: bool,
 }
 
 pub fn build_archetypes() -> Vec<Archetype> {
-    species_catalog()
-        .into_iter()
-        .enumerate()
-        .map(|(i, sp)| {
-            let seed = 1000 + i as u64 * 77;
-            let lods = match sp.form {
-                Form::Broadleaf | Form::Conifer => {
-                    let (l0, centers) = build_tree(&sp, LOD0, seed);
-                    let (l1, _) = build_tree(&sp, LOD1, seed);
-                    let res = if sp.form == Form::Conifer { 5 } else { 7 };
-                    let l2 = voxel_crown(&sp, &centers, res, seed);
-                    let l3 = spindle(&sp, &centers);
-                    vec![l0, l1, l2, l3]
+    use rayon::prelude::*;
+    let cat = species_catalog();
+    let mut out: Vec<Archetype> = cat
+        .into_par_iter()
+        .map(|sp| {
+            let tree = matches!(sp.form, Form::Broadleaf | Form::Conifer | Form::Snag);
+            let mut impostor = None;
+            let (lods, draw_dist, shadow) = match sp.form {
+                Form::Broadleaf | Form::Conifer | Form::Snag => {
+                    let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
+                    match sp.form {
+                        Form::Broadleaf => g.broadleaf(),
+                        Form::Conifer => g.conifer(),
+                        _ => g.snag(),
+                    }
+                    let l0 = mesh_skeleton(&sp, &g.sk, LOD0);
+                    let l1 = mesh_skeleton(&sp, &g.sk, LOD1);
+                    let (lo, hi) = l0.bounds();
+                    let mut radius = 0.5f32;
+                    let mut ysum = 0.0;
+                    for c in &g.sk.cards {
+                        ysum += c.base.y;
+                    }
+                    for v in &l0.vertices {
+                        radius = radius.max((v.pos[0] * v.pos[0] + v.pos[2] * v.pos[2]).sqrt());
+                    }
+                    let top_y = if g.sk.cards.is_empty() { hi.y * 0.5 } else { ysum / g.sk.cards.len() as f32 };
+                    let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y };
+                    impostor = Some(info);
+                    (vec![l0, l1], 1.0, true)
                 }
-                Form::Bush => {
-                    let (l0, centers) = build_tree(&sp, LOD0, seed);
-                    let l1 = voxel_crown(&sp, &centers, 3, seed);
-                    vec![l0, l1]
+                Form::Bush | Form::Sapling => {
+                    let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
+                    if sp.form == Form::Bush { g.bush() } else { g.sapling() }
+                    let d0 = Detail { lod: 0, sides: [5, 5, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: false };
+                    let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 2, card_scale: 1.42, bent: false };
+                    (vec![mesh_skeleton(&sp, &g.sk, d0), mesh_skeleton(&sp, &g.sk, d1)], 1.0, true)
                 }
-                Form::Fern => vec![fern(&sp, 0, seed), fern(&sp, 1, seed)],
-                Form::Rock => vec![rock(&sp, 2, seed), rock(&sp, 1, seed)],
+                Form::Fern => (vec![fern(&sp, 0), fern(&sp, 1)], 0.8, true),
+                Form::Card => (vec![card_plant(&sp, 0), card_plant(&sp, 1)], if sp.leaf == LEAF_GRASS { 0.7 } else { 0.45 }, false),
+                Form::Mushroom => (vec![mushrooms(&sp, 0), mushrooms(&sp, 1)], 0.2, false),
+                Form::Rock => {
+                    let big = sp.height > 1.0;
+                    (vec![rock(&sp, if big { 3 } else { 2 }, 0), rock(&sp, if big { 2 } else { 1 }, 1)], if big { 1.0 } else { 0.7 }, true)
+                }
+                Form::Log => (vec![log_mesh(&sp, 0), log_mesh(&sp, 1)], 1.0, true),
+                Form::Stump => (vec![stump_mesh(&sp, 0), stump_mesh(&sp, 1)], 1.0, true),
+                Form::Twigs => (vec![twigs_mesh(&sp, 0), twigs_mesh(&sp, 1)], 0.3, false),
             };
             let (lo, hi) = lods[0].bounds();
             let c = (lo + hi) * 0.5;
             let r = ((hi - lo) * 0.5).length();
             let collision_radius = match sp.form {
-                Form::Rock => sp.height * 0.55,
-                Form::Fern | Form::Bush => 0.0,
-                _ => sp.trunk_radius,
+                Form::Rock => sp.height * 0.8,
+                Form::Stump => sp.trunk_radius * 1.2,
+                Form::Broadleaf | Form::Conifer | Form::Snag => sp.trunk_radius * 1.1,
+                _ => 0.0,
             };
-            Archetype { bound_center_y: c.y, bound_radius: r, collision_radius, species: sp, lods }
+            Archetype { bound_center_y: c.y, bound_radius: r, collision_radius, species: sp, class: if tree { Class::Tree } else { Class::Ground }, lods, impostor, draw_dist, casts_shadow: shadow }
         })
-        .collect()
+        .collect();
+    // impostor atlas layers are assigned in catalogue order
+    let mut layer = 0;
+    for a in &mut out {
+        if let Some(info) = &mut a.impostor {
+            info.layer = layer;
+            layer += 1;
+            let i2 = impostor_mesh(info, true, 2);
+            let i3 = impostor_mesh(info, false, 3);
+            a.lods.push(i2);
+            a.lods.push(i3);
+        }
+    }
+    out
 }
 
 #[allow(dead_code)]

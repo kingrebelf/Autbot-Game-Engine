@@ -1,0 +1,931 @@
+//! The tool registry: the single list of everything an agent can call.
+//!
+//! `describe`, MCP `tools/list`, argument validation, the HTTP dispatcher and the
+//! generated reference (`autbot tools --markdown`) all read this one table, so
+//! they cannot drift apart.
+//!
+//! To add a tool, add ONE entry to `build()` below:
+//!
+//! ```ignore
+//! Tool::new("planet_info", "world", "Radius, gravity and seed of a planet.")
+//!     .param(int("planet", "Planet index.").min(0.0))
+//!     .run(|e, p| Ok(json!({"radius": e.planet_radius(p["planet"].as_u64().unwrap_or(0))}))),
+//! ```
+//!
+//! The handler gets the engine and the already-validated params. Types, ranges,
+//! required and unknown parameters are checked before it runs.
+
+use crate::api::{ApiRequest, Reply, RpcError};
+use crate::engine::Engine;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ty {
+    Num,
+    Int,
+    Str,
+    Bool,
+    /// Array of exactly N numbers.
+    Vec(usize),
+    /// Array of anything.
+    Arr,
+    Obj,
+    Any,
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub name: &'static str,
+    pub ty: Ty,
+    pub required: bool,
+    pub doc: &'static str,
+    pub choices: &'static [&'static str],
+    pub min: f64,
+    pub max: f64,
+}
+
+/// Largest number any tool accepts. The world is far smaller than this.
+pub const MAX_MAGNITUDE: f64 = 1.0e9;
+
+impl Param {
+    fn new(name: &'static str, ty: Ty, doc: &'static str) -> Self {
+        Param { name, ty, required: false, doc, choices: &[], min: f64::NEG_INFINITY, max: f64::INFINITY }
+    }
+    pub fn req(mut self) -> Self {
+        self.required = true;
+        self
+    }
+    pub fn min(mut self, v: f64) -> Self {
+        self.min = v;
+        self
+    }
+    pub fn range(mut self, a: f64, b: f64) -> Self {
+        self.min = a;
+        self.max = b;
+        self
+    }
+    pub fn choices(mut self, c: &'static [&'static str]) -> Self {
+        self.choices = c;
+        self
+    }
+
+    pub fn schema(&self) -> Value {
+        let mut s = match self.ty {
+            Ty::Num => json!({"type": "number"}),
+            Ty::Int => json!({"type": "integer"}),
+            Ty::Str => json!({"type": "string"}),
+            Ty::Bool => json!({"type": "boolean"}),
+            Ty::Vec(n) => json!({"type": "array", "items": {"type": "number"}, "minItems": n, "maxItems": n}),
+            Ty::Arr => json!({"type": "array"}),
+            Ty::Obj => json!({"type": "object"}),
+            Ty::Any => json!({}),
+        };
+        s["description"] = json!(self.doc);
+        if !self.choices.is_empty() {
+            s["enum"] = json!(self.choices);
+        }
+        if matches!(self.ty, Ty::Num | Ty::Int) {
+            if self.min.is_finite() {
+                s["minimum"] = json!(self.min);
+            }
+            if self.max.is_finite() {
+                s["maximum"] = json!(self.max);
+            }
+        }
+        s
+    }
+
+    fn type_name(&self) -> String {
+        match self.ty {
+            Ty::Num => "number".into(),
+            Ty::Int => "integer".into(),
+            Ty::Str => "string".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Vec(n) => format!("[{}]", vec!["number"; n].join(", ")),
+            Ty::Arr => "array".into(),
+            Ty::Obj => "object".into(),
+            Ty::Any => "any".into(),
+        }
+    }
+
+    pub fn check(&self, v: &Value) -> Result<(), String> {
+        let n = self.name;
+        let bad = |got: &Value| {
+            let g = match got {
+                Value::Null => "null".to_string(),
+                Value::Bool(_) => "a boolean".into(),
+                Value::Number(_) => "a number".into(),
+                Value::String(s) => format!("the string \"{}\"", s.chars().take(40).collect::<String>()),
+                Value::Array(a) => format!("an array of {}", a.len()),
+                Value::Object(_) => "an object".into(),
+            };
+            format!("'{n}' must be {}, got {g}", match self.ty {
+                Ty::Num => "a number".to_string(),
+                Ty::Int => "an integer".to_string(),
+                Ty::Str => "a string".to_string(),
+                Ty::Bool => "true or false".to_string(),
+                Ty::Vec(k) => format!("an array of {k} numbers"),
+                Ty::Arr => "an array".to_string(),
+                Ty::Obj => "an object".to_string(),
+                Ty::Any => "anything".to_string(),
+            })
+        };
+        let range = |x: f64| -> Result<(), String> {
+            // anything bigger turns into infinity or loses all precision as an f32
+            if !x.is_finite() || x.abs() > MAX_MAGNITUDE {
+                return Err(format!("'{n}' is too large (numbers must be within +/-1e9, got {x})"));
+            }
+            if x < self.min || x > self.max {
+                return Err(match (self.min.is_finite(), self.max.is_finite()) {
+                    (true, true) => format!("'{n}' must be between {} and {} (got {x})", self.min, self.max),
+                    (true, false) => format!("'{n}' must be at least {} (got {x})", self.min),
+                    _ => format!("'{n}' must be at most {} (got {x})", self.max),
+                });
+            }
+            Ok(())
+        };
+        match self.ty {
+            Ty::Num => range(v.as_f64().ok_or_else(|| bad(v))?),
+            Ty::Int => {
+                let x = v.as_f64().ok_or_else(|| bad(v))?;
+                if x.fract() != 0.0 {
+                    return Err(format!("'{n}' must be a whole number (got {x})"));
+                }
+                range(x)
+            }
+            Ty::Str => {
+                let s = v.as_str().ok_or_else(|| bad(v))?;
+                if !self.choices.is_empty() && !self.choices.contains(&s) {
+                    return Err(format!("'{n}' must be one of {} (got \"{s}\")", self.choices.join(" | ")));
+                }
+                Ok(())
+            }
+            Ty::Bool => v.as_bool().map(|_| ()).ok_or_else(|| bad(v)),
+            Ty::Vec(k) => {
+                let a = v.as_array().ok_or_else(|| bad(v))?;
+                if a.len() != k || !a.iter().all(|x| x.as_f64().is_some_and(|f| f.is_finite())) {
+                    return Err(bad(v));
+                }
+                if a.iter().any(|x| x.as_f64().is_some_and(|f| f.abs() > MAX_MAGNITUDE)) {
+                    return Err(format!("'{n}' is too large (numbers must be within +/-1e9)"));
+                }
+                Ok(())
+            }
+            Ty::Arr => v.as_array().map(|_| ()).ok_or_else(|| bad(v)),
+            Ty::Obj => v.as_object().map(|_| ()).ok_or_else(|| bad(v)),
+            Ty::Any => Ok(()),
+        }
+    }
+}
+
+pub fn num(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Num, doc)
+}
+pub fn int(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Int, doc)
+}
+pub fn string(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Str, doc)
+}
+pub fn boolean(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Bool, doc)
+}
+pub fn vec3(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Vec(3), doc)
+}
+pub fn arr(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Arr, doc)
+}
+pub fn obj(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Obj, doc)
+}
+pub fn any(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Any, doc)
+}
+
+pub type RunFn = fn(&mut Engine, &Value) -> Result<Value, String>;
+pub type DeferFn = fn(&mut Engine, &Value, Reply);
+
+#[derive(Clone, Copy)]
+pub enum Handler {
+    /// Implemented in `Engine::api` under the tool's `method` name.
+    Core,
+    Run(RunFn),
+    /// Replies later (wait, long-poll). Not allowed inside `batch`.
+    Deferred(DeferFn),
+}
+
+#[derive(Clone)]
+pub struct Tool {
+    /// Tool name (MCP `tools/list`, and accepted by the HTTP API).
+    pub name: &'static str,
+    /// Older JSON-RPC method name, if it differs from `name`. Both are accepted.
+    pub alias: &'static str,
+    pub category: &'static str,
+    pub doc: &'static str,
+    pub params: Vec<Param>,
+    /// Accept parameters that are not listed (for example setting names).
+    pub open: bool,
+    /// The result holds PNG paths (`path` or `images[].path`) to return as images over MCP.
+    pub images: bool,
+    pub returns: &'static str,
+    pub handler: Handler,
+}
+
+impl Tool {
+    pub fn new(name: &'static str, category: &'static str, doc: &'static str) -> Self {
+        Tool { name, alias: "", category, doc, params: vec![], open: false, images: false, returns: "", handler: Handler::Core }
+    }
+    pub fn alias(mut self, a: &'static str) -> Self {
+        self.alias = a;
+        self
+    }
+    pub fn param(mut self, p: Param) -> Self {
+        self.params.push(p);
+        self
+    }
+    pub fn params(mut self, ps: Vec<Param>) -> Self {
+        self.params.extend(ps);
+        self
+    }
+    pub fn open(mut self) -> Self {
+        self.open = true;
+        self
+    }
+    pub fn images(mut self) -> Self {
+        self.images = true;
+        self
+    }
+    pub fn returns(mut self, r: &'static str) -> Self {
+        self.returns = r;
+        self
+    }
+    pub fn run(mut self, f: RunFn) -> Self {
+        self.handler = Handler::Run(f);
+        self
+    }
+    pub fn deferred(mut self, f: DeferFn) -> Self {
+        self.handler = Handler::Deferred(f);
+        self
+    }
+
+    /// The name `Engine::api` knows this tool by.
+    pub fn core_method(&self) -> &'static str {
+        if self.alias.is_empty() { self.name } else { self.alias }
+    }
+
+    pub fn input_schema(&self) -> Value {
+        let mut props = serde_json::Map::new();
+        for p in &self.params {
+            props.insert(p.name.to_string(), p.schema());
+        }
+        let required: Vec<&str> = self.params.iter().filter(|p| p.required).map(|p| p.name).collect();
+        json!({"type": "object", "properties": props, "required": required, "additionalProperties": self.open})
+    }
+
+    /// One line: `name {a, b?, c?} -> returns`.
+    pub fn signature(&self) -> String {
+        let ps: Vec<String> = self.params.iter().map(|p| if p.required { p.name.to_string() } else { format!("{}?", p.name) }).collect();
+        let mut s = format!("{} {{{}{}}}", self.name, ps.join(", "), if self.open { if ps.is_empty() { "..." } else { ", ..." } } else { "" });
+        if !self.returns.is_empty() {
+            s.push_str(" -> ");
+            s.push_str(self.returns);
+        }
+        s
+    }
+
+    pub fn describe(&self) -> Value {
+        json!({
+            "name": self.name,
+            "alias": if self.alias.is_empty() { Value::Null } else { json!(self.alias) },
+            "category": self.category,
+            "description": self.doc,
+            "signature": self.signature(),
+            "returns": self.returns,
+            "input_schema": self.input_schema(),
+        })
+    }
+
+    /// Check `params` against this tool's parameter list.
+    pub fn validate(&self, params: &Value) -> Result<(), String> {
+        let empty = serde_json::Map::new();
+        let map = match params {
+            Value::Object(m) => m,
+            Value::Null => &empty,
+            _ => return Err(format!("{}: params must be a JSON object, for example {}", self.name, self.example())),
+        };
+        for p in &self.params {
+            match map.get(p.name) {
+                None | Some(Value::Null) => {
+                    if p.required {
+                        return Err(format!("{}: missing required parameter '{}' ({}). Usage: {}", self.name, p.name, p.type_name(), self.signature()));
+                    }
+                }
+                Some(v) => p.check(v).map_err(|e| format!("{}: {e}", self.name))?,
+            }
+        }
+        if !self.open {
+            for k in map.keys() {
+                if !self.params.iter().any(|p| p.name == k) {
+                    let hint = crate::settings::suggest(k, self.params.iter().map(|p| p.name)).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
+                    return Err(format!("{}: unknown parameter '{k}'.{hint} Usage: {}", self.name, self.signature()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn example(&self) -> String {
+        let mut m = serde_json::Map::new();
+        for p in self.params.iter().filter(|p| p.required) {
+            m.insert(p.name.to_string(), match p.ty {
+                Ty::Num | Ty::Int => json!(0),
+                Ty::Str => json!(p.choices.first().copied().unwrap_or("...")),
+                Ty::Bool => json!(true),
+                Ty::Vec(n) => json!(vec![0; n]),
+                Ty::Arr => json!([]),
+                Ty::Obj | Ty::Any => json!({}),
+            });
+        }
+        Value::Object(m).to_string()
+    }
+}
+
+static REGISTRY: OnceLock<Vec<Tool>> = OnceLock::new();
+
+pub fn registry() -> &'static [Tool] {
+    REGISTRY.get_or_init(build)
+}
+
+pub fn find(name: &str) -> Option<&'static Tool> {
+    registry().iter().find(|t| t.name == name || (!t.alias.is_empty() && t.alias == name))
+}
+
+fn unknown(name: &str) -> RpcError {
+    let names = registry().iter().flat_map(|t| [t.name, t.alias]).filter(|s| !s.is_empty());
+    let hint = crate::settings::suggest(name, names).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
+    RpcError::method_not_found(format!("unknown method '{name}'.{hint} Call 'describe' for the list."))
+}
+
+/// Validate and run one call. Deferred tools are refused here (see `handle`).
+pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcError> {
+    let tool = find(method).ok_or_else(|| unknown(method))?;
+    tool.validate(params).map_err(RpcError::invalid_params)?;
+    let null_obj = json!({});
+    let params = if params.is_null() { &null_obj } else { params };
+    let r = match tool.handler {
+        Handler::Core => e.api(tool.core_method(), params),
+        Handler::Run(f) => f(e, params),
+        Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
+    };
+    if let Ok(v) = &r {
+        crate::agent::after_call(e, tool, v);
+    }
+    r.map_err(RpcError::failed)
+}
+
+/// Entry point for requests from the HTTP server.
+pub fn handle(e: &mut Engine, req: ApiRequest) {
+    let ApiRequest { method, params, reply } = req;
+    if let Some(tool) = find(&method)
+        && let Handler::Deferred(f) = tool.handler {
+            match tool.validate(&params) {
+                Ok(()) => f(e, &params, reply),
+                Err(m) => {
+                    let _ = reply.send(Err(RpcError::invalid_params(m)));
+                }
+            }
+            return;
+        }
+    let r = call(e, &method, &params);
+    let _ = reply.send(r);
+}
+
+/// Compact overview for `describe`.
+pub fn summary() -> Value {
+    let mut cats: Vec<&str> = vec![];
+    for t in registry() {
+        if !cats.contains(&t.category) {
+            cats.push(t.category);
+        }
+    }
+    let mut out = serde_json::Map::new();
+    for c in cats {
+        let list: Vec<Value> = registry().iter().filter(|t| t.category == c).map(|t| json!({"tool": t.signature(), "about": t.doc})).collect();
+        out.insert(c.to_string(), Value::Array(list));
+    }
+    Value::Object(out)
+}
+
+/// MCP `tools/list` payload.
+pub fn mcp_tools() -> Value {
+    Value::Array(registry().iter().map(|t| json!({"name": t.name, "description": t.doc, "inputSchema": t.input_schema()})).collect())
+}
+
+/// Markdown reference, generated from the registry (`autbot tools --markdown`).
+pub fn markdown() -> String {
+    let mut s = String::from("# Autbot Engine tool reference\n\n<!-- Generated by `autbot tools --markdown`. Do not edit by hand. -->\n\n");
+    s.push_str("Every tool is available three ways with the same name and parameters:\n\n");
+    s.push_str("- MCP: `autbot mcp` (stdio), tool name as below.\n");
+    s.push_str("- HTTP: `POST http://127.0.0.1:7777/rpc` with `{\"method\": \"<name>\", \"params\": {...}}`.\n");
+    s.push_str("- Shell: `autbot call <name> '{...}'`.\n\n");
+    let mut cats: Vec<&str> = vec![];
+    for t in registry() {
+        if !cats.contains(&t.category) {
+            cats.push(t.category);
+        }
+    }
+    for c in cats {
+        s.push_str(&format!("## {c}\n\n"));
+        for t in registry().iter().filter(|t| t.category == c) {
+            s.push_str(&format!("### `{}`\n\n{}\n\n", t.name, t.doc));
+            if !t.alias.is_empty() {
+                s.push_str(&format!("Also accepted as `{}`.\n\n", t.alias));
+            }
+            if t.params.is_empty() {
+                s.push_str(if t.open { "Parameters: any (see description).\n\n" } else { "No parameters.\n\n" });
+            } else {
+                s.push_str("| Parameter | Type | Required | Description |\n| --- | --- | --- | --- |\n");
+                for p in &t.params {
+                    let mut d = p.doc.replace('|', "\\|");
+                    if !p.choices.is_empty() {
+                        d.push_str(&format!(" One of: {}.", p.choices.join(", ")));
+                    }
+                    match (p.min.is_finite(), p.max.is_finite()) {
+                        (true, true) => d.push_str(&format!(" Range {} to {}.", p.min, p.max)),
+                        (true, false) => d.push_str(&format!(" Minimum {}.", p.min)),
+                        (false, true) => d.push_str(&format!(" Maximum {}.", p.max)),
+                        _ => {}
+                    }
+                    s.push_str(&format!("| `{}` | {} | {} | {} |\n", p.name, p.type_name().replace('|', "\\|"), if p.required { "yes" } else { "no" }, d));
+                }
+                if t.open {
+                    s.push_str("\nOther parameters are accepted (see description).\n");
+                }
+                s.push('\n');
+            }
+            if !t.returns.is_empty() {
+                s.push_str(&format!("Returns: `{}`\n\n", t.returns));
+            }
+        }
+    }
+    s
+}
+
+const MODES: &[&str] = &["walk", "fly", "noclip", "orbit"];
+const PRESET_NAMES: &[&str] = &["low", "medium", "high", "ultra"];
+
+fn camera_params() -> Vec<Param> {
+    vec![
+        num("x", "Local X (east) in metres, in the site frame of the body."),
+        num("y", "Local Y: height above the body's datum radius in metres. Leave out to stand on the ground."),
+        num("z", "Local Z (south) in metres."),
+        string("body", "Planet or moon to go to first (see list_bodies). Default: the body you are on."),
+        num("lat", "Latitude in degrees, instead of x/z.").range(-90.0, 90.0),
+        num("lon", "Longitude in degrees, instead of x/z.").range(-360.0, 360.0),
+        num("alt", "With lat/lon (or alone): metres above the ground. Large values give a view from orbit.").range(0.0, 5.0e8),
+        num("yaw", "Heading in degrees. 0 looks towards -Z (north), 90 towards +X (east)."),
+        num("pitch", "Degrees above (+) or below (-) the horizon.").range(-89.0, 89.0),
+        vec3("look_at", "World point [x,y,z] to look at (overrides yaw and pitch)."),
+    ]
+}
+
+fn image_params() -> Vec<Param> {
+    vec![int("width", "Image width in pixels (default 1280).").range(64.0, 7680.0), int("height", "Image height in pixels (default 720).").range(64.0, 4320.0)]
+}
+
+/// Entity fields, shared by spawn_entity, update_entity and update_entities.
+pub fn entity_fields() -> Vec<Param> {
+    vec![
+        string("name", "Name, used by find(name) in scripts."),
+        vec3("position", "[x,y,z] in metres. With snap_to_ground, y is the height above the terrain."),
+        vec3("rotation", "[yaw,pitch,roll] in degrees."),
+        vec3("scale", "[x,y,z] size multiplier. Primitives are 1 m across at scale 1."),
+        vec3("color", "[r,g,b], each 0 to 1."),
+        num("emissive", "Glow strength. 0 is off.").range(0.0, 1000.0),
+        boolean("snap_to_ground", "Keep the entity on the terrain surface."),
+        string("script", "Rhai source. May define fn init() and fn update(dt). ID is the entity id."),
+        arr("tags", "List of strings, for tagged(tag) and filters."),
+        any("data", "Any JSON you want to keep on the entity (health, quest state...)."),
+        boolean("collider", "Whether the player collides with it (default true)."),
+        string("body", "Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame."),
+    ]
+}
+
+/// Entity filter, shared by query_entities, update_entities and delete_entities.
+pub fn filter_params() -> Vec<Param> {
+    vec![
+        arr("ids", "Only these entity ids."),
+        string("tag", "Only entities with this tag."),
+        string("name", "Only entities with exactly this name."),
+        string("name_contains", "Only entities whose name contains this text (case-insensitive)."),
+        string("mesh", "Only entities with this mesh, for example cube or tree:oak."),
+        vec3("near", "Centre [x,y,z] for a distance filter. Results are sorted nearest first."),
+        num("radius", "Maximum distance from 'near' in metres (default 50).").min(0.0),
+        boolean("has_script", "Only entities with (true) or without (false) a script."),
+    ]
+}
+
+fn build() -> Vec<Tool> {
+    use crate::agent as a;
+    vec![
+        // ------------------------------------------------------------ start here
+        Tool::new("describe_engine", "start here", "Start here. Engine overview: coordinate conventions, every tool by category, console commands, settings, species, scripting reference and current state.")
+            .alias("describe")
+            .returns("{engine, version, coordinates, tools, console_commands, settings, species, primitives, scripting, state}"),
+        Tool::new("describe_tool", "start here", "Full description and JSON schema of one tool.")
+            .param(string("name", "Tool name.").req())
+            .returns("{name, description, signature, input_schema}")
+            .run(|_, p| {
+                let n = p["name"].as_str().unwrap_or("");
+                find(n).map(|t| t.describe()).ok_or_else(|| unknown(n).message)
+            }),
+        Tool::new("get_state", "start here", "Player position and mode, time of day, FPS, GPU, streaming and render stats, pause state.").returns("{player, ground_height, time_of_day, sim_time, fps, frame_ms, gpu, resolution, streaming, render, entities, paused}"),
+        Tool::new("command", "start here", "Run an in-game console command, for example 'fly', 'tp 1200 -800', 'time 18.5', 'preset ultra' or 'help'.")
+            .param(string("line", "The command line.").req())
+            .returns("string (the command's output)"),
+        // ------------------------------------------------------------ camera and images
+        Tool::new("screenshot", "camera and images", "Render the world and return the image. Optionally move the camera first and set the time of day. Waits for streaming to finish unless settle is false.")
+            .params(camera_params())
+            .param(num("time_of_day", "Hour 0-24 to set before rendering.").range(0.0, 24.0))
+            .params(image_params())
+            .param(boolean("hud", "Draw the stats HUD (FPS is measured over a few warm-up frames)."))
+            .param(boolean("settle", "Wait for vegetation streaming to finish first (default true)."))
+            .param(num("settle_seconds", "Longest time to wait for streaming (default 20).").range(0.0, 600.0))
+            .param(string("path", "Where to save the PNG. Default: screenshots/shot_<n>.png."))
+            .images()
+            .returns("{path, width, height, camera}"),
+        Tool::new("set_camera", "camera and images", "Move the player/camera. x,y,z is the feet position.")
+            .alias("teleport")
+            .params(camera_params())
+            .param(string("mode", "Movement mode.").choices(MODES))
+            .returns("{position, eye, yaw_deg, pitch_deg, mode, on_ground, velocity}"),
+        Tool::new("multi_view", "camera and images", "Screenshots of one spot from several sides (for checking something you built). The camera is put back afterwards.")
+            .param(vec3("target", "Point [x,y,z] to look at. Default: the given entity, or the player."))
+            .param(int("entity", "Look at this entity instead of a point.").min(0.0))
+            .param(num("distance", "Camera distance from the target in metres (default 15).").range(0.5, 20000.0))
+            .param(arr("views", "Any of: north, east, south, west, top, ne, se, sw, nw. Default: north, east, south, west, top."))
+            .param(num("elevation", "Camera angle above the horizon in degrees for side views (default 25).").range(-10.0, 89.0))
+            .params(image_params())
+            .param(num("time_of_day", "Hour 0-24 to set before rendering.").range(0.0, 24.0))
+            .param(string("dir", "Folder for the PNGs. Default: screenshots."))
+            .images()
+            .returns("{images: [{view, path, eye, yaw_deg, pitch_deg}]}")
+            .run(a::multi_view),
+        Tool::new("camera_path", "camera and images", "Render frames along a smooth path through keyframes (a fly-through). The camera is put back afterwards.")
+            .param(arr("keyframes", "At least 2 of {position: [x,y,z], yaw?, pitch?, look_at?: [x,y,z]}.").req())
+            .param(int("frames", "How many frames to render along the path (default 8).").range(2.0, 240.0))
+            .params(image_params())
+            .param(string("dir", "Folder for the PNGs. Default: screenshots."))
+            .param(string("prefix", "File name prefix (default 'path')."))
+            .images()
+            .returns("{images: [{frame, path, eye, yaw_deg, pitch_deg}]}")
+            .run(a::camera_path),
+        // ------------------------------------------------------------ world queries
+        Tool::new("query_terrain", "world queries", "Height, slope, forest density and biome at one point {x,z} or many {points: [[x,z],...]}.")
+            .param(num("x", "Local X."))
+            .param(num("z", "Local Z."))
+            .param(arr("points", "List of [x,z] pairs (up to 10000)."))
+            .param(num("lat", "Latitude in degrees, instead of x/z.").range(-90.0, 90.0))
+            .param(num("lon", "Longitude in degrees, instead of x/z.").range(-360.0, 360.0))
+            .param(arr("latlon", "List of [lat,lon] pairs, instead of points."))
+            .param(string("body", "Body to query (default: the one the player is on)."))
+            .returns("[{x, z, height, slope_deg, forest_density, biome, underwater}]"),
+        Tool::new("raycast", "world queries", "Cast a ray and report the first thing it hits: terrain, water or an entity. Default: from the camera, in the view direction.")
+            .param(vec3("origin", "Start point [x,y,z]. Default: the camera eye."))
+            .param(vec3("direction", "Direction [x,y,z] (any length). Default: yaw/pitch, or the view direction."))
+            .param(num("yaw", "Heading in degrees, instead of direction."))
+            .param(num("pitch", "Pitch in degrees, instead of direction.").range(-90.0, 90.0))
+            .param(num("max_distance", "How far to look in metres (default 5000).").range(0.01, 200_000.0))
+            .param(boolean("entities", "Test entities (default true)."))
+            .param(boolean("water", "Stop at the water surface (default true)."))
+            .returns("{hit: terrain|water|entity|null, position, distance, normal, entity?: {id, name}}")
+            .run(a::raycast),
+        Tool::new("find_sites", "world queries", "Find building sites: flat, dry ground near a point, sorted flattest first.")
+            .param(num("x", "Centre X. Default: the player."))
+            .param(num("z", "Centre Z. Default: the player."))
+            .param(num("radius", "Search radius in metres (default 500).").range(1.0, 50_000.0))
+            .param(int("count", "How many sites to return (default 5).").range(1.0, 100.0))
+            .param(num("max_slope_deg", "Steepest ground allowed (default 8).").range(0.0, 90.0))
+            .param(num("min_forest", "Lowest forest density allowed, 0-1 (default 0).").range(0.0, 1.0))
+            .param(num("max_forest", "Highest forest density allowed, 0-1 (default 1).").range(0.0, 1.0))
+            .param(num("clear_radius", "Radius in metres that must be flat around the site (default 10).").range(0.0, 500.0))
+            .param(num("min_spacing", "Smallest distance between returned sites (default 2 x clear_radius).").min(0.0))
+            .returns("{sites: [{x, z, height, slope_deg, forest_density, height_range}], sampled}")
+            .run(a::find_sites),
+        Tool::new("census", "world queries", "Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.")
+            .param(num("x", "Centre X. Default: the player."))
+            .param(num("z", "Centre Z. Default: the player."))
+            .param(num("radius", "Radius in metres (default 100).").min(0.0))
+            .returns("{radius, counts: {species: n}}"),
+        // ------------------------------------------------------------ terrain
+        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. At most 128 edits.")
+            .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear"]).req())
+            .param(num("x", "Centre X (or pass lat/lon)."))
+            .param(num("z", "Centre Z (or pass lat/lon)."))
+            .param(num("lat", "Latitude in degrees, instead of x/z.").range(-90.0, 90.0))
+            .param(num("lon", "Longitude in degrees, instead of x/z.").range(-360.0, 360.0))
+            .param(string("body", "Body to edit (default: the one the player is on)."))
+            .param(num("radius", "Radius of the full-strength area in metres (default 20).").range(0.1, 5000.0))
+            .param(num("height", "flatten: target height (default: current ground height). raise: metres to add.").range(-10_000.0, 10_000.0))
+            .param(num("falloff", "Width of the blend ring outside the radius (default radius/2).").range(0.0, 5000.0))
+            .returns("{edits}"),
+        Tool::new("undo_terrain", "terrain", "Remove the most recent terrain edit.").returns("string"),
+        // ------------------------------------------------------------ entities
+        Tool::new("spawn_entity", "entities", "Create an entity. mesh is cube, sphere, cylinder, cone, plane, tree:<species> or a path to a .gltf/.glb file. Without a position it appears on the ground in front of the player.")
+            .alias("spawn")
+            .param(string("mesh", "Mesh name or glTF path.").req())
+            .params(entity_fields())
+            .param(num("lat", "Latitude in degrees: place it on the ground there instead of at 'position'.").range(-90.0, 90.0))
+            .param(num("lon", "Longitude in degrees (with lat).").range(-360.0, 360.0))
+            .param(num("height", "With lat/lon: metres above the ground (default 0).").range(-10_000.0, 1.0e7))
+            .returns("{id}"),
+        Tool::new("update_entity", "entities", "Change fields of one entity. Only the fields you pass change.").param(int("id", "Entity id.").min(0.0).req()).param(string("mesh", "New mesh.")).params(entity_fields()).returns("{id}"),
+        Tool::new("delete_entity", "entities", "Delete one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("string"),
+        Tool::new("get_entity", "entities", "Full JSON of one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
+        Tool::new("list_entities", "entities", "Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
+        Tool::new("query_entities", "entities", "Find entities by id, tag, name, mesh, distance or script. All filters must match.")
+            .params(filter_params())
+            .param(int("limit", "Most entities to return (default 200).").range(1.0, 10_000.0))
+            .param(int("offset", "Skip this many matches first (default 0).").min(0.0))
+            .param(boolean("full", "Return every field instead of the short form."))
+            .returns("{total, entities: [...]}")
+            .run(a::query_entities),
+        Tool::new("update_entities", "entities", "Change the same fields on every entity that matches a filter, and/or move them all by an offset.")
+            .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. Use {} with all: true for every entity.").req())
+            .param(obj("set", "Fields to set (same fields as spawn_entity)."))
+            .param(vec3("translate", "Move each entity by [dx,dy,dz]."))
+            .param(boolean("all", "Required to be true when the filter is empty."))
+            .returns("{updated: [ids]}")
+            .run(a::update_entities),
+        Tool::new("delete_entities", "entities", "Delete every entity that matches a filter.")
+            .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}.").req())
+            .param(boolean("all", "Required to be true when the filter is empty (deletes everything)."))
+            .returns("{deleted: [ids]}")
+            .run(a::delete_entities),
+        Tool::new("batch", "entities", "Run many calls in one request, in order, within one frame. Use it to build things fast (hundreds of spawns) or to make a group of edits appear at once.")
+            .param(arr("calls", "List of {method, params}. Up to 5000.").req())
+            .param(boolean("stop_on_error", "Stop at the first failing call (default true)."))
+            .returns("{ok, count, failed, results: [{ok, result | error}]}")
+            .run(a::batch),
+        // ------------------------------------------------------------ scripts
+        Tool::new("run_script", "scripts", "Evaluate Rhai code once and return the result as JSON text. See describe_engine for the scripting API.").param(string("source", "Rhai code.").req()).returns("string"),
+        Tool::new("set_script", "scripts", "Install, replace or (with empty source) remove a named global script. fn init() runs once, fn update(dt) every frame.")
+            .param(string("name", "Script name.").req())
+            .param(string("source", "Rhai source. Empty removes the script."))
+            .returns("{scripts: [names]}"),
+        Tool::new("lint_script", "scripts", "Check a script without running it: syntax errors with line and column, unknown functions, wrong init/update signatures.")
+            .param(string("source", "Rhai source.").req())
+            .param(string("kind", "entity or global scripts should define init/update; snippet is code for run_script (default entity).").choices(&["entity", "global", "snippet"]))
+            .returns("{ok, errors: [{line, column, message}], warnings: [{line, message}], functions}")
+            .run(a::lint_script),
+        Tool::new("list_scripts", "scripts", "Global scripts with their source, entities that have scripts, and each script's last error.").returns("{globals: [{name, source, error}], entities: [{id, name, error}]}").run(a::list_scripts),
+        // ------------------------------------------------------------ play-testing
+        Tool::new("set_input", "play-testing", "Hold movement input like a player. Inputs you leave out are released, so {} stops. Combine with wait or step.")
+            .param(num("forward", "1 forward, -1 back.").range(-1.0, 1.0))
+            .param(num("right", "1 right, -1 left.").range(-1.0, 1.0))
+            .param(num("up", "Fly mode: 1 up, -1 down.").range(-1.0, 1.0))
+            .param(boolean("run", "Hold run."))
+            .param(boolean("jump", "Hold jump."))
+            .returns("{ok}"),
+        Tool::new("wait", "play-testing", "Let the simulation run for N seconds of real time, then reply.")
+            .param(num("seconds", "How long to wait.").range(0.0, 300.0).req())
+            .returns("{waited}")
+            .deferred(a::wait),
+        Tool::new("step", "play-testing", "Advance the simulation by fixed time steps right now, without waiting for real time. Deterministic, and much faster than wait.")
+            .param(num("seconds", "Simulated time to advance (default: one frame).").range(0.0, 600.0))
+            .param(int("frames", "Number of steps, instead of seconds.").range(1.0, 36_000.0))
+            .param(num("dt", "Step length in seconds (default 1/60).").range(0.001, 0.1))
+            .returns("{frames, sim_time, player}")
+            .run(a::step),
+        Tool::new("play_test", "play-testing", "Scripted play-test: hold inputs for a time, step by step, with fixed time steps, then check the outcome. Returns the recorded path, the console output and pass/fail for every check.")
+            .param(obj("start", "Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is."))
+            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
+            .param(arr("checks", "Checks to run at the end (same format as assert_state)."))
+            .param(num("dt", "Step length in seconds (default 1/60).").range(0.001, 0.1))
+            .param(num("sample_hz", "Path samples per simulated second (default 4).").range(0.1, 60.0))
+            .param(boolean("settle", "Wait for streaming at the start so tree collisions are loaded (default true)."))
+            .param(boolean("restore", "Put the player back afterwards (default false)."))
+            .returns("{passed, checks, steps, samples, distance, final, console, events}")
+            .run(a::play_test),
+        Tool::new("assert_state", "play-testing", "Check conditions and report pass/fail for each. A check is {state: \"player.position.1\", op, value, tolerance?} against get_state, {entity: id, field, op, value}, {script: \"rhai expression that is true\"}, {near: [x,y,z], within: metres} for the player, or {console_contains: text}. Every check can have a 'label'.")
+            .param(arr("checks", "List of checks. op is one of == != < <= > >= contains.").req())
+            .returns("{passed, failed, results: [{ok, label, actual, expected, message}]}")
+            .run(a::assert_state),
+        Tool::new("record_start", "play-testing", "Start recording the player (position, speed, mode) in real time, for example while a person plays or during wait.")
+            .param(num("hz", "Samples per second (default 10).").range(0.1, 120.0))
+            .param(int("max_samples", "Stop after this many samples (default 20000).").range(1.0, 200_000.0))
+            .returns("{recording}")
+            .run(a::record_start),
+        Tool::new("record_stop", "play-testing", "Stop recording and return the samples.").returns("{samples: [{t, position, yaw_deg, speed, on_ground, mode}], duration, distance}").run(a::record_stop),
+        Tool::new("set_paused", "play-testing", "Pause or resume the simulation (player, scripts, day cycle). step and play_test still advance it.").param(boolean("paused", "true to pause.").req()).returns("{paused}").run(a::set_paused),
+        // ------------------------------------------------------------ logs and events
+        Tool::new("console_log", "logs and events", "Recent console output, including script logs and errors. Pass the returned next_seq as 'since' to get only new lines.")
+            .param(int("lines", "Most lines to return (default 40).").range(1.0, 400.0))
+            .param(int("since", "Only lines with seq >= this.").min(0.0))
+            .param(string("contains", "Only lines containing this text (case-insensitive)."))
+            .returns("{lines: [{seq, text}], next_seq}")
+            .run(a::console_log),
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water. With timeout, waits until an event arrives.")
+            .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
+            .param(arr("types", "Only these event types."))
+            .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
+            .param(int("limit", "Most events to return (default 200).").range(1.0, 2000.0))
+            .returns("{events: [{seq, time, type, ...}], next_seq, dropped}")
+            .deferred(a::poll_events),
+        // ------------------------------------------------------------ settings and performance
+        Tool::new("get_settings", "settings and performance", "Current value of every setting.").returns("{key: value}"),
+        Tool::new("describe_settings", "settings and performance", "Every setting with its type, value, default, allowed range, unit and meaning, plus what each quality preset sets.")
+            .returns("{settings: [{key, type, value, default, min, max, unit, scope, live, doc}], presets, current_preset}")
+            .run(|e, _| Ok(e.settings.describe())),
+        Tool::new("set_settings", "settings and performance", "Change settings, for example {\"tree_distance\": 5000, \"time_of_day\": 19} or {\"preset\": \"ultra\"}. Values are range-checked; nothing changes if any value is bad.")
+            .param(string("preset", "Quality preset to apply first.").choices(PRESET_NAMES))
+            .open()
+            .returns("{key: value} (all settings)"),
+        Tool::new("profile", "settings and performance", "Render a number of frames off-screen from the current camera and report frame times and render stats.")
+            .param(int("frames", "Frames to time (default 60).").range(1.0, 2000.0))
+            .param(int("warmup", "Frames to render first without timing (default 5).").range(0.0, 200.0))
+            .params(image_params())
+            .param(boolean("settle", "Wait for streaming first (default true)."))
+            .returns("{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, cpu_update_ms}")
+            .run(a::profile),
+        // ------------------------------------------------------------ universe and procedural generation
+        Tool::new("list_bodies", "universe and procgen", "Every star, planet and moon of the active star system, with radius, gravity, orbit and where it is now.").returns("[{name, kind, parent, radius, surface_gravity, ...}]"),
+        Tool::new("get_body", "universe and procgen", "Full definition of one body, including the terrain recipe and biome in effect.")
+            .param(string("body", "Body name (default: the one the player is on)."))
+            .returns("{name, kind, parent, radius, surface_gravity, orbit, preset, terrain, biome, atmosphere, seed, spawn}"),
+        Tool::new("define_body", "universe and procgen", "Add a planet or moon, or change fields of an existing one (matched by name). The universe is rebuilt; the player stays in place when possible.")
+            .param(string("name", "Body name.").req())
+            .param(string("kind", "star, planet or moon."))
+            .param(string("parent", "Body it orbits (default: the star)."))
+            .param(num("radius", "Radius in metres.").range(1000.0, 1.0e8))
+            .param(num("surface_gravity", "Gravity at the surface in m/s^2.").range(0.0, 1000.0))
+            .param(obj("orbit", "Orbit elements, see get_body for the fields."))
+            .param(string("preset", "Terrain preset name (see procgen_presets)."))
+            .param(any("terrain", "Terrain recipe: {base, sea_level, layers: [...]}. null returns to the preset."))
+            .param(any("biome", "Biome rules (forest, tree line, snow line, tints). null returns to the preset."))
+            .param(num("atmosphere", "0 (none) to 1 (earth-like).").range(0.0, 1.0))
+            .param(int("seed", "Terrain seed.").min(0.0))
+            .param(arr("spawn", "[lat, lon] of the body's site frame origin, in degrees."))
+            .open()
+            .returns("the body, as get_body"),
+        Tool::new("remove_body", "universe and procgen", "Remove a planet or moon (not the home planet, and not one that others orbit).").param(string("name", "Body name.").req()).returns("{bodies}"),
+        Tool::new("set_terrain", "universe and procgen", "Change how a body's terrain is generated: pick a preset, or pass a layered noise recipe and/or biome rules.")
+            .param(string("body", "Body to change (default: the one the player is on)."))
+            .param(string("preset", "Preset name (see procgen_presets). Clears a custom recipe."))
+            .param(any("terrain", "Terrain recipe {base, sea_level, layers: [{noise, wavelength, octaves, amplitude, ...}]}; null removes it."))
+            .param(any("biome", "Biome rules; null removes them."))
+            .param(int("seed", "Terrain seed.").min(0.0))
+            .returns("the body, as get_body"),
+        Tool::new("procgen_presets", "universe and procgen", "Terrain presets with their full recipes and biomes (good starting points for set_terrain), and the noise kinds, remaps and layer ops that recipes can use.")
+            .param(num("radius", "Body radius the presets are scaled for (default: the current body).").range(1000.0, 1.0e8))
+            .returns("{presets: {name: {terrain, biome}}, noise_kinds, remaps, ops, max_layers}"),
+        Tool::new("sample_noise", "universe and procgen", "Evaluate one world-anchored noise function at local points, to preview a recipe layer or drive your own placement rules.")
+            .param(string("noise", "Kind of noise (default fbm).").choices(&["fbm", "erosion", "ridged", "craters"]))
+            .param(num("wavelength", "Size of the largest features in metres (default 100).").range(0.01, 1.0e8))
+            .param(int("octaves", "Detail levels, 1-12 (default 4).").range(1.0, 12.0))
+            .param(int("seed", "Noise seed (default 1).").min(0.0))
+            .param(arr("points", "List of [x,z] local points.").req())
+            .param(string("body", "Body whose surface is sampled (default: the one the player is on)."))
+            .returns("[number] (-1..1 for fbm)"),
+        Tool::new("scatter", "universe and procgen", "Place many copies of a mesh by rule (slope, height, forest density, spacing, clumping noise). Without a mesh, or with dry_run, it only returns the points.")
+            .param(string("mesh", "Mesh to spawn at each point. Leave out to only get the points."))
+            .param(int("count", "How many to place (default 10).").range(1.0, 5000.0))
+            .param(num("x", "Centre X (default: the player)."))
+            .param(num("z", "Centre Z (default: the player)."))
+            .param(num("lat", "Centre latitude in degrees, instead of x/z.").range(-90.0, 90.0))
+            .param(num("lon", "Centre longitude in degrees.").range(-360.0, 360.0))
+            .param(num("radius", "Radius of the area in metres (default 100).").range(0.1, 1.0e6))
+            .param(obj("rule", "{min_height, max_height, max_slope_deg, min_forest, max_forest, spacing, allow_water, noise_wavelength, noise_threshold, scale: [min,max], align: up|normal, random_yaw}"))
+            .param(int("seed", "Placement seed (default 1).").min(0.0))
+            .param(num("height", "Metres above the ground for each item (default 0).").range(-1000.0, 10_000.0))
+            .param(obj("entity", "Template of entity fields (color, scale, script, tags...) for every item."))
+            .param(boolean("dry_run", "Only return the points."))
+            .param(string("body", "Body to scatter on (default: the one the player is on)."))
+            .returns("{placed, requested, spawned, points: [{x, z, height, yaw, scale, id?}]}"),
+        // ------------------------------------------------------------ scenes
+        Tool::new("save_scene", "scenes", "Save settings, terrain edits, entities, scripts and the player to a .json file.").param(string("path", "File path ending in .json.").req()).returns("{path}"),
+        Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),
+        Tool::new("get_scene", "scenes", "The whole scene as JSON (the same data save_scene writes).").returns("{engine, version, settings, terrain_edits, entities, scripts, player}"),
+        Tool::new("scene_snapshot", "scenes", "Remember the current scene in memory under a name, to compare against later with scene_diff.")
+            .param(string("name", "Snapshot name (default 'default')."))
+            .returns("{name, entities, snapshots: [names]}")
+            .run(a::scene_snapshot),
+        Tool::new("scene_diff", "scenes", "What changed between two scenes: entities added, removed and changed (field by field), settings, terrain edits, scripts and the player. Each side is 'current', a snapshot name or a .json file path.")
+            .param(string("from", "Older side (default: the snapshot 'default')."))
+            .param(string("to", "Newer side (default 'current')."))
+            .returns("{identical, entities: {added, removed, changed}, settings, terrain_edits, scripts, player}")
+            .run(a::scene_diff),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique_and_documented() {
+        let mut seen = std::collections::HashSet::new();
+        for t in registry() {
+            assert!(seen.insert(t.name), "duplicate tool name {}", t.name);
+            if !t.alias.is_empty() {
+                assert!(seen.insert(t.alias), "duplicate alias {}", t.alias);
+            }
+            assert!(t.doc.len() > 15, "{} needs a description", t.name);
+            assert!(t.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{}", t.name);
+            let mut ps = std::collections::HashSet::new();
+            for p in &t.params {
+                assert!(ps.insert(p.name), "{}: duplicate parameter {}", t.name, p.name);
+                assert!(!p.doc.is_empty(), "{}.{} needs a description", t.name, p.name);
+                assert!(p.min <= p.max);
+            }
+        }
+        assert!(registry().len() >= 40);
+    }
+
+    #[test]
+    fn schemas_are_valid_json_schema_objects() {
+        for t in registry() {
+            let s = t.input_schema();
+            assert_eq!(s["type"], "object", "{}", t.name);
+            assert!(s["properties"].is_object());
+            for r in s["required"].as_array().unwrap() {
+                assert!(s["properties"].get(r.as_str().unwrap()).is_some(), "{}: required {} not in properties", t.name, r);
+            }
+            for (k, p) in s["properties"].as_object().unwrap() {
+                assert!(p["description"].as_str().is_some_and(|d| !d.is_empty()), "{}.{k}", t.name);
+            }
+        }
+        let tools = mcp_tools();
+        assert_eq!(tools.as_array().unwrap().len(), registry().len());
+        assert!(tools[0]["inputSchema"].is_object() && tools[0]["description"].is_string());
+    }
+
+    #[test]
+    fn find_accepts_name_and_alias() {
+        assert_eq!(find("describe").unwrap().name, "describe_engine");
+        assert_eq!(find("describe_engine").unwrap().core_method(), "describe");
+        assert_eq!(find("spawn").unwrap().name, "spawn_entity");
+        assert!(find("nope").is_none());
+        let e = unknown("spwan_entity");
+        assert_eq!(e.code, -32601);
+        assert!(e.message.contains("Did you mean 'spawn_entity'"), "{}", e.message);
+    }
+
+    #[test]
+    fn validation_catches_bad_arguments() {
+        let v = |tool: &str, p: Value| find(tool).unwrap().validate(&p);
+        // good
+        v("edit_terrain", json!({"kind": "flatten", "x": 1, "z": 2.5, "radius": 30})).unwrap();
+        v("get_state", json!({})).unwrap();
+        v("get_state", Value::Null).unwrap();
+        v("set_settings", json!({"preset": "ultra", "tree_distance": 100})).unwrap();
+        v("spawn_entity", json!({"mesh": "cube", "position": [1, 2, 3], "data": {"hp": 3}, "tags": ["a"]})).unwrap();
+        v("wait", json!({"seconds": 0.5})).unwrap();
+        // missing required
+        let e = v("edit_terrain", json!({"x": 1, "z": 2})).unwrap_err();
+        assert!(e.contains("missing required parameter 'kind'") && e.contains("Usage:"), "{e}");
+        // wrong types
+        assert!(v("edit_terrain", json!({"kind": "flatten", "x": "1", "z": 2})).unwrap_err().contains("'x' must be a number"));
+        assert!(v("spawn_entity", json!({"mesh": 5})).unwrap_err().contains("'mesh' must be a string"));
+        assert!(v("spawn_entity", json!({"mesh": "cube", "position": [1, 2]})).unwrap_err().contains("array of 3 numbers"));
+        assert!(v("spawn_entity", json!({"mesh": "cube", "position": [1, "a", 2]})).unwrap_err().contains("array of 3 numbers"));
+        assert!(v("get_entity", json!({"id": 1.5})).unwrap_err().contains("whole number"));
+        assert!(v("get_entity", json!({"id": -1})).unwrap_err().contains("at least 0"));
+        assert!(v("screenshot", json!({"hud": "yes"})).unwrap_err().contains("true or false"));
+        // enums and ranges
+        assert!(v("edit_terrain", json!({"kind": "dig", "x": 1, "z": 2})).unwrap_err().contains("flatten | raise | clear"));
+        assert!(v("screenshot", json!({"width": 100000})).unwrap_err().contains("between 64 and 7680"));
+        assert!(v("wait", json!({"seconds": -1})).unwrap_err().contains("between"));
+        assert!(v("set_settings", json!({"preset": "max"})).is_err());
+        // unknown parameter, with a hint
+        let e = v("screenshot", json!({"widht": 640})).unwrap_err();
+        assert!(e.contains("unknown parameter 'widht'") && e.contains("Did you mean 'width'"), "{e}");
+        // params not an object
+        assert!(v("command", json!("fly")).unwrap_err().contains("must be a JSON object"));
+        assert!(v("command", json!([1])).is_err());
+    }
+
+    #[test]
+    fn signature_and_markdown_cover_every_tool() {
+        assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id} -> string");
+        assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, ...}"));
+        let md = markdown();
+        for t in registry() {
+            assert!(md.contains(&format!("### `{}`", t.name)), "{} missing from markdown", t.name);
+        }
+        let s = summary();
+        let n: usize = s.as_object().unwrap().values().map(|v| v.as_array().unwrap().len()).sum();
+        assert_eq!(n, registry().len());
+    }
+
+    /// docs/tools-reference.md is generated; this fails when it is stale.
+    /// Regenerate with: autbot tools --markdown > docs/tools-reference.md
+    #[test]
+    fn generated_reference_is_up_to_date() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/tools-reference.md");
+        let on_disk = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(on_disk.trim() == markdown().trim(), "docs/tools-reference.md is stale. Run: autbot tools --markdown > docs/tools-reference.md");
+    }
+}

@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "autbot": {
-      "command": "C:\\Users\\benwe\\Claude Folder\\AutbotEngine\\autbot.exe",
+      "command": "C:\\path\\to\\autbot.exe",
       "args": ["mcp"]
     }
   }

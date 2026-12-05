@@ -56,7 +56,7 @@ struct Planets {
 struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index), (fraction, radius), (height, kind, falloff, _)
 
 @group(0) @binding(1) var<storage, read> stamps: array<StampGpu>;
-@group(0) @binding(6) var<uniform> PL: Planets;
+@group(0) @binding(9) var<uniform> PL: Planets;
 
 // ----------------------------------------------------------------- positions
 
@@ -368,6 +368,8 @@ fn forest_density(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> f32 {
     d *= 1.0 - smoothstep(bi.z, bi.w, climate_height(b, h, up));
     d *= smoothstep(body_sea(b) + 1.5, body_sea(b) + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
+    // natural clearings and glades inside the forest
+    d *= 1.0 - smoothstep(0.60, 0.72, fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u) * 0.5 + 0.5);
     return d * vegetation_mask(b, p);
 }
 

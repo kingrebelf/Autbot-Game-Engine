@@ -1,31 +1,41 @@
-//! Autbot Engine entry point.
-//!
-//!   autbot                     play (window) + JSON-RPC on 127.0.0.1:7777
-//!   autbot headless            no window; render on demand for agents
-//!   autbot mcp [--headless]    MCP stdio server for Claude Code / Codex / any MCP client
-//!   autbot shot --out a.png    render one screenshot and exit
-//!   autbot bench               timed fly-through, prints frame times
-//!   autbot call <method> [json]  call the running engine from a shell
+//! Autbot Engine entry point. Run `autbot --help` for the command line.
 
+mod agent;
 mod api;
+mod culling;
 mod engine;
 mod forest;
+mod hiz;
 mod mcp;
+// the flat-world functions: kept to re-base old scenes onto the planet (and for their golden tests)
+#[cfg_attr(not(test), allow(dead_code))]
 mod noise;
+mod perf;
 mod player;
+mod postfx;
 mod procgen;
 mod renderer;
 mod scene;
 mod script;
 mod settings;
+mod shadows;
 mod terrain;
+#[cfg(test)]
+mod tests_noise;
+mod tools;
 mod treegen;
+mod ui;
+mod vegtex;
+mod groundtex;
+mod impostor;
+mod vegtex_gpu;
 mod universe;
 
 use engine::Engine;
 use player::Mode;
 use renderer::Renderer;
-use settings::Settings;
+use settings::{Scope, Settings, UserConfig};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -34,137 +44,387 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-#[derive(Clone)]
-struct Opts {
-    port: u16,
-    width: u32,
-    height: u32,
-    scene: Option<String>,
-    preset: Option<String>,
-    settings_file: Option<String>,
-    out: String,
-    headless_mcp: bool,
-    fullscreen: bool,
-    no_api: bool,
-    cam: Option<[f32; 5]>,
-    time: Option<f32>,
-    hud: bool,
-    frames: u32,
-    sets: Vec<(String, String)>,
+pub const DEFAULT_PORT: u16 = 7777;
+const SETTINGS_FILE: &str = "autbot_settings.json";
+
+const CLI_HELP: &str = "\
+Autbot Engine - an open-world engine you can play, and that AI agents can build in.
+
+PLAY
+  autbot                         open a window and play (same as: autbot play)
+  autbot --scene scenes\\vertical_slice.json --preset high --fullscreen
+  Double-click \"Play Autbot.bat\" to do this without a terminal.
+
+  In the game: WASD + mouse to move and look, F1 or H for all controls,
+  Esc for the menu (quality, resolution, time of day, quit), ` or T for the console.
+
+COMMANDS
+  play                 window + agent API (default when no command is given)
+  headless             no window; agents render on demand through the API
+  mcp [--headless]     MCP server on stdio for Claude Code, Codex and other MCP clients
+                       (starts an engine if none is running; other flags are passed to it)
+  call <tool> [json]   call a tool on the running engine, e.g. autbot call get_state
+  tools [--markdown]   list every agent tool (JSON, or a Markdown reference)
+  shot --out a.png     render one screenshot and exit
+  bench                timed fly-through, prints frame times
+  help | version
+
+OPTIONS
+  --scene <file.json>      scene to load
+  --preset <name>          low | medium | high | ultra | extreme | auto (picked from your GPU)
+  --size <W>x<H>           window or image size, e.g. 1920x1080 (default 1600x900)
+  --fullscreen             borderless fullscreen at the desktop resolution
+  --windowed               start in a window even if fullscreen was saved
+  --port <n>               agent API port (default 7777). When playing, a busy port
+                           falls back to the next free one; the game says which.
+  --no-api                 do not start the agent API
+  --set <key>=<value>      change a setting, e.g. --set fov=90 (repeatable)
+  --time <hours>           time of day, 0-24
+  --settings <file.json>   settings file (default autbot_settings.json)
+  --no-help                do not show the controls screen at startup
+  shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
+  bench:  --frames <n> --path cruise|fastfly --speed <m/s> --out <file.png>
+
+FILES
+  autbot_settings.json     your quality, display and window choices; written when you
+                           change them in the menu or console
+  screenshots\\             F2 and the screenshot tool save here
+  autbot_crash.log         written if the engine stops unexpectedly
+
+AGENTS
+  HTTP:  POST http://127.0.0.1:7777/rpc  {\"method\": \"describe\", \"params\": {}}
+  MCP:   claude mcp add autbot -- <path>\\autbot.exe mcp
+  See AGENTS.md, and `autbot tools` for the full tool list.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opts {
+    pub command: String,
+    /// Arguments after the command that are not flags (for `call`).
+    pub positional: Vec<String>,
+    pub port: u16,
+    pub port_given: bool,
+    pub size: Option<(u32, u32)>,
+    pub scene: Option<String>,
+    pub preset: Option<String>,
+    pub settings_file: Option<String>,
+    pub out: String,
+    pub headless_mcp: bool,
+    pub fullscreen: bool,
+    pub windowed: bool,
+    pub no_api: bool,
+    pub no_help: bool,
+    pub cam: Option<[f32; 5]>,
+    pub time: Option<f32>,
+    pub hud: bool,
+    pub markdown: bool,
+    pub frames: u32,
+    pub sets: Vec<(String, String)>,
+    /// Flags to hand to an engine started by `mcp`.
+    pub passthrough: Vec<String>,
+    /// Bench path: cruise or fastfly.
+    pub path: String,
+    pub speed: Option<f32>,
 }
 
-fn parse_opts(args: &[String]) -> Opts {
+pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+
+pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
+    let (w, h) = s.split_once(['x', 'X']).ok_or_else(bad)?;
+    let (w, h): (u32, u32) = (w.trim().parse().map_err(|_| bad())?, h.trim().parse().map_err(|_| bad())?);
+    if !(64..=16384).contains(&w) || !(64..=16384).contains(&h) {
+        return Err(format!("--size {w}x{h} is out of range (64 to 16384 per side)"));
+    }
+    Ok((w, h))
+}
+
+fn value(args: &[String], i: &mut usize, name: &str) -> Result<String, String> {
+    *i += 1;
+    args.get(*i).cloned().ok_or(format!("{name} needs a value"))
+}
+
+pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
-        port: 7777,
-        width: 1600,
-        height: 900,
+        command: "play".into(),
+        positional: vec![],
+        port: DEFAULT_PORT,
+        port_given: false,
+        size: None,
         scene: None,
         preset: None,
         settings_file: None,
         out: "shot.png".into(),
         headless_mcp: false,
         fullscreen: false,
+        windowed: false,
         no_api: false,
+        no_help: false,
         cam: None,
         time: None,
         hud: false,
+        markdown: false,
         frames: 600,
         sets: vec![],
+        passthrough: vec![],
+        path: "cruise".into(),
+        speed: None,
     };
     let mut i = 0;
-    let next = |i: &mut usize| -> String {
-        *i += 1;
-        args.get(*i).cloned().unwrap_or_default()
-    };
-    while i < args.len() {
-        match args[i].as_str() {
-            "--port" => o.port = next(&mut i).parse().unwrap_or(7777),
-            "--size" => {
-                let s = next(&mut i);
-                if let Some((w, h)) = s.split_once('x') {
-                    o.width = w.parse().unwrap_or(1600);
-                    o.height = h.parse().unwrap_or(900);
-                }
+    if let Some(first) = args.first()
+        && !first.starts_with('-') {
+            if !COMMANDS.contains(&first.as_str()) {
+                let hint = settings::suggest(first, COMMANDS.iter().copied()).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
+                return Err(format!("unknown command '{first}'.{hint} Commands: {}", COMMANDS.join(", ")));
             }
-            "--scene" => o.scene = Some(next(&mut i)),
-            "--preset" => o.preset = Some(next(&mut i)),
-            "--settings" => o.settings_file = Some(next(&mut i)),
-            "--out" => o.out = next(&mut i),
-            "--headless" => o.headless_mcp = true,
-            "--fullscreen" => o.fullscreen = true,
-            "--no-api" => o.no_api = true,
-            "--hud" => o.hud = true,
-            "--frames" => o.frames = next(&mut i).parse().unwrap_or(600),
-            "--time" => o.time = next(&mut i).parse().ok(),
-            "--set" => {
-                let kv = next(&mut i);
-                if let Some((k, v)) = kv.split_once('=') {
-                    o.sets.push((k.to_string(), v.to_string()));
+            o.command = first.clone();
+            i = 1;
+        }
+    while i < args.len() {
+        let a = args[i].as_str();
+        let start = i;
+        let mut forward = true;
+        match a {
+            "--port" => {
+                let v = value(args, &mut i, a)?;
+                o.port = v.parse::<u16>().ok().filter(|p| *p >= 1).ok_or(format!("--port expects a number from 1 to 65535 (got '{v}')"))?;
+                o.port_given = true;
+                forward = false;
+            }
+            "--size" => o.size = Some(parse_size(&value(args, &mut i, a)?)?),
+            "--scene" => o.scene = Some(value(args, &mut i, a)?),
+            "--preset" => {
+                let v = value(args, &mut i, a)?;
+                if v != "auto" && !settings::PRESETS.contains(&v.as_str()) {
+                    return Err(format!("--preset expects low, medium, high, ultra, extreme or auto (got '{v}')"));
                 }
+                o.preset = Some(v);
+            }
+            "--settings" => o.settings_file = Some(value(args, &mut i, a)?),
+            "--out" => {
+                o.out = value(args, &mut i, a)?;
+                forward = false;
+            }
+            "--headless" => {
+                o.headless_mcp = true;
+                forward = false;
+            }
+            "--fullscreen" => o.fullscreen = true,
+            "--windowed" => o.windowed = true,
+            "--no-api" => o.no_api = true,
+            "--no-help" => o.no_help = true,
+            "--hud" => o.hud = true,
+            "--markdown" => o.markdown = true,
+            "--frames" => {
+                let v = value(args, &mut i, a)?;
+                o.frames = v.parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or(format!("--frames expects a whole number of 1 or more (got '{v}')"))?;
+                forward = false;
+            }
+            "--time" => {
+                let v = value(args, &mut i, a)?;
+                o.time = Some(v.parse::<f32>().ok().filter(|t| t.is_finite()).ok_or(format!("--time expects hours from 0 to 24 (got '{v}')"))?.rem_euclid(24.0));
+            }
+            "--set" => {
+                let kv = value(args, &mut i, a)?;
+                let (k, v) = kv.split_once('=').ok_or(format!("--set expects key=value, for example --set fov=90 (got '{kv}')"))?;
+                o.sets.push((k.trim().to_string(), v.trim().to_string()));
             }
             "--cam" => {
-                // x,z,height_above_ground,yaw,pitch
-                let v: Vec<f32> = next(&mut i).split(',').filter_map(|s| s.parse().ok()).collect();
-                if v.len() == 5 {
-                    o.cam = Some([v[0], v[1], v[2], v[3], v[4]]);
+                let raw = value(args, &mut i, a)?;
+                let v: Vec<f32> = raw.split(',').filter_map(|s| s.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect();
+                if v.len() != 5 || raw.split(',').count() != 5 {
+                    return Err(format!("--cam expects five numbers: x,z,height_above_ground,yaw,pitch (got '{raw}')"));
                 }
+                o.cam = Some([v[0], v[1], v[2], v[3], v[4]]);
+                forward = false;
             }
-            _ => {}
+            "--path" => o.path = value(args, &mut i, a)?,
+            "--speed" => o.speed = value(args, &mut i, a)?.parse().ok(),
+            "--help" | "-h" | "/?" => o.command = "help".into(),
+            "--version" | "-V" => o.command = "version".into(),
+            _ if a.starts_with("--") => {
+                let hint = settings::suggest(a.trim_start_matches('-'), FLAGS.iter().map(|f| f.trim_start_matches('-'))).map(|s| format!(" Did you mean '--{s}'?")).unwrap_or_default();
+                return Err(format!("unknown option '{a}'.{hint} Run 'autbot --help' for the list."));
+            }
+            _ => {
+                o.positional.push(args[i].clone());
+                forward = false;
+            }
+        }
+        if forward {
+            o.passthrough.extend(args[start..=i].iter().cloned());
         }
         i += 1;
     }
-    o
+    if o.command != "call" && !o.positional.is_empty() {
+        return Err(format!("unexpected argument '{}'. Run 'autbot --help' for usage.", o.positional[0]));
+    }
+    Ok(o)
 }
 
-fn load_settings(o: &Opts) -> Settings {
+// ----------------------------------------------------------------- settings
+
+fn settings_path(o: &Opts) -> String {
+    o.settings_file.clone().unwrap_or_else(|| SETTINGS_FILE.into())
+}
+
+/// Read a scene file. Returns the scene JSON.
+fn read_scene(path: &str) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read scene '{path}': {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("scene '{path}' is not valid JSON: {e}"))?;
+    if !v.is_object() {
+        return Err(format!("scene '{path}' must be a JSON object"));
+    }
+    Ok(v)
+}
+
+/// Build the settings to start with. Later sources win:
+/// defaults < settings file (old flat format: every key) < the scene's settings
+/// < settings file (quality and display choices) < --preset < --set < --time.
+/// So a scene decides the world (seed, time, fog), and the player's quality and
+/// display choices and the command line are never overridden by it.
+pub fn resolve_settings(o: &Opts, cfg: &UserConfig, scene: Option<&serde_json::Value>, auto_preset: &str) -> (Settings, Vec<String>) {
     let mut s = Settings::default();
-    let path = o.settings_file.clone().unwrap_or_else(|| "autbot_settings.json".into());
-    if let Ok(t) = std::fs::read_to_string(&path) {
-        match serde_json::from_str(&t) {
-            Ok(v) => s = v,
-            Err(e) => log::warn!("{path}: {e}"),
-        }
+    let mut notes = vec![];
+    notes.extend(s.merge_lenient(&cfg.settings, None).into_iter().map(|n| format!("settings file: {n}")));
+    if let Some(sc) = scene.and_then(|v| v.get("settings")) {
+        let mut from_scene = Settings::default();
+        notes.extend(from_scene.merge_lenient(sc, None).into_iter().map(|n| format!("scene settings: {n}")));
+        s = from_scene;
+        s.merge_lenient(&cfg.settings, Some(&[Scope::Quality, Scope::Display]));
     }
     if let Some(p) = &o.preset {
-        s.apply_preset(p);
+        s.apply_preset(if p == "auto" { auto_preset } else { p });
     }
     for (k, v) in &o.sets {
-        let val = serde_json::from_str(v).unwrap_or(serde_json::Value::String(v.clone()));
-        if let Err(e) = s.set_field(k, val) {
-            log::warn!("--set {k}: {e}");
+        if let Err(e) = s.set_checked(k, serde_json::Value::String(v.clone())) {
+            notes.push(format!("--set {k}={v}: {e}"));
         }
     }
     if let Some(t) = o.time {
         s.time_of_day = t;
     }
-    s
+    (s, notes)
 }
 
-fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, settings: Settings, o: &Opts) -> Engine {
+/// Quality preset for a GPU, used by `--preset auto`.
+fn auto_preset(info: &wgpu::AdapterInfo) -> &'static str {
+    match info.device_type {
+        wgpu::DeviceType::DiscreteGpu => "high",
+        wgpu::DeviceType::IntegratedGpu => "medium",
+        _ => "low",
+    }
+}
+
+// ----------------------------------------------------------------- engine setup
+
+static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
+
+fn gpu_help(err: &str) -> String {
+    format!(
+        "Could not start the graphics device: {err}\n\n\
+         What to try:\n\
+         - Update your graphics driver (NVIDIA, AMD or Intel). The engine needs DirectX 12 or Vulkan.\n\
+         - On a laptop, make sure the game runs on the dedicated GPU, not the power-saving one.\n\
+         - Remote-desktop sessions and virtual machines often have no usable GPU.\n\
+         - To force a backend, set the environment variable WGPU_BACKEND to dx12 or vulkan and start again."
+    )
+}
+
+fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Result<renderer::GpuInit, String> {
+    let gpu = pollster::block_on(renderer::init_gpu(surface, instance)).map_err(|e| gpu_help(&e.to_string()))?;
+    gpu.device.set_device_lost_callback(|reason, msg| {
+        // dropping the device at exit also lands here; only a real loss matters
+        if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
+            log::error!("GPU device lost ({reason:?}): {msg}");
+            DEVICE_LOST.store(true, Ordering::SeqCst);
+        }
+    });
+    Ok(gpu)
+}
+
+fn new_instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
+struct Boot {
+    settings: Settings,
+    scene: Option<serde_json::Value>,
+    cfg: UserConfig,
+    notes: Vec<String>,
+}
+
+/// Read the settings file and the scene, and work out the starting settings.
+/// `strict`: a scene that cannot be read is an error (shot, bench, headless);
+/// otherwise it is reported in the console and the default world is used (play).
+fn boot(o: &Opts, adapter: &wgpu::AdapterInfo, strict: bool) -> Result<Boot, String> {
+    let (cfg, mut notes) = UserConfig::load(&settings_path(o));
+    let scene = match &o.scene {
+        Some(path) => match read_scene(path) {
+            Ok(v) => Some(v),
+            Err(e) if strict => return Err(e),
+            Err(e) => {
+                notes.push(format!("{e}. Showing the default world instead."));
+                None
+            }
+        },
+        None => None,
+    };
+    let (settings, more) = resolve_settings(o, &cfg, scene.as_ref(), auto_preset(adapter));
+    notes.extend(more);
+    Ok(Boot { settings, scene, cfg, notes })
+}
+
+fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, b: &Boot, o: &Opts) -> Result<Engine, String> {
     let t0 = Instant::now();
-    let (archs, forest) = engine::build_world(&settings);
-    let r = Renderer::new(gpu, format, w, h, settings.msaa, settings.shadow_resolution, &archs, forest.total_slots);
-    let mut e = Engine::new(r, settings, archs, forest);
-    if let Some(path) = &o.scene {
-        match e.exec(&format!("load {path}")) {
-            Ok(m) => e.console.print(m),
-            Err(err) => e.console.print(format!("scene load failed: {err}")),
+    let (archs, forest) = engine::build_world(&b.settings);
+    let r = Renderer::new(gpu, format, w, h, b.settings.msaa, b.settings.shadow_resolution, &archs, forest.total_slots);
+    let mut e = Engine::new(r, b.settings.clone(), archs, forest);
+    if let (Some(scene), Some(path)) = (&b.scene, &o.scene) {
+        // the settings were already resolved (scene + player choices + command line)
+        let mut scene = scene.clone();
+        if let Some(m) = scene.as_object_mut() {
+            m.remove("settings");
+        }
+        match e.load_scene(&scene) {
+            Ok(_) => e.console.print(format!("loaded {path}")),
+            Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
+    for n in &b.notes {
+        e.console.print(format!("note: {n}"));
+    }
     if let Some([x, z, hgt, yaw, pitch]) = o.cam {
-        e.place_camera(x, z, hgt, yaw, pitch);
+        e.place_camera(x, z, hgt, yaw, pitch.clamp(-89.0, 89.0));
     }
     log::info!("engine ready in {:.2}s", t0.elapsed().as_secs_f32());
-    e
+    Ok(e)
+}
+
+/// Engine for the windowless commands (headless, shot, bench).
+fn offscreen_engine(o: &Opts) -> Result<Engine, String> {
+    let gpu = init_gpu(None, new_instance())?;
+    let b = boot(o, &gpu.adapter.get_info(), true)?;
+    let (w, h) = o.size.unwrap_or((1600, 900));
+    make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, w, h, &b, o)
+}
+
+fn check_device() -> Result<(), String> {
+    if DEVICE_LOST.load(Ordering::SeqCst) {
+        return Err("The GPU device was lost (driver update, crash or the GPU was removed). Start the engine again.".into());
+    }
+    Ok(())
 }
 
 // ----------------------------------------------------------------- headless
 
-fn run_headless(o: Opts) -> anyhow::Result<()> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let gpu = pollster::block_on(renderer::init_gpu(None, instance))?;
-    let mut e = make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, o.width, o.height, load_settings(&o), &o);
-    let rx = api::spawn_server(o.port)?;
+fn run_headless(o: Opts) -> Result<(), String> {
+    // take the port first: failing after loading the world wastes the caller's time
+    if api::port_in_use(o.port) {
+        return Err(port_busy(o.port));
+    }
+    let mut e = offscreen_engine(&o)?;
+    let rx = api::spawn_server(o.port).map_err(|_| port_busy(o.port))?;
     println!("Autbot Engine headless on {} - JSON-RPC at http://127.0.0.1:{}/rpc", e.renderer.adapter_name, o.port);
     let mut last = Instant::now();
     while !e.quit {
@@ -177,80 +437,138 @@ fn run_headless(o: Opts) -> anyhow::Result<()> {
         let now = Instant::now();
         e.update((now - last).as_secs_f32());
         last = now;
+        check_device()?;
     }
     Ok(())
 }
 
-fn run_shot(o: Opts) -> anyhow::Result<()> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let gpu = pollster::block_on(renderer::init_gpu(None, instance))?;
-    let mut e = make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, o.width, o.height, load_settings(&o), &o);
+fn port_busy(port: u16) -> String {
+    if api::health(port) {
+        format!("An Autbot engine is already running on port {port}. Use it (autbot call get_state --port {port}), or start this one on another port with --port <n>.")
+    } else {
+        format!("Port {port} is in use by another program. Start with another port: --port <n>.")
+    }
+}
+
+fn run_shot(o: Opts) -> Result<(), String> {
+    agent::check_path(&o.out, Some(&["png", "jpg", "jpeg"])).map_err(|e| format!("--out: {e}"))?;
+    let mut e = offscreen_engine(&o)?;
+    let (w, h) = o.size.unwrap_or((1600, 900));
     e.update(0.016);
     let t = Instant::now();
     e.settle(120.0);
     println!("streamed {} tiles ({} instances) in {:.2}s", e.forest.resident_tiles(), e.forest.instance_count(), t.elapsed().as_secs_f32());
-    for _ in 0..60 { e.update(0.05); }
+    // let eye adaptation and scripts settle, without moving the sun
+    let scale = std::mem::replace(&mut e.settings.time_scale, 0.0);
+    for _ in 0..60 {
+        e.update(0.05);
+    }
+    e.settings.time_scale = scale;
     let t = Instant::now();
-    let img = e.screenshot(o.width, o.height, o.hud);
+    let img = e.screenshot(w, h, o.hud);
     println!("rendered in {:.2}s on {}", t.elapsed().as_secs_f32(), e.renderer.adapter_name);
-    img.save(&o.out)?;
+    if let Some(parent) = std::path::Path::new(&o.out).parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
+    }
+    img.save(&o.out).map_err(|e| format!("cannot save {}: {e}", o.out))?;
     println!("saved {}", o.out);
-    Ok(())
+    check_device()
 }
 
-fn run_bench(o: Opts) -> anyhow::Result<()> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let gpu = pollster::block_on(renderer::init_gpu(None, instance))?;
-    let mut e = make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, o.width, o.height, load_settings(&o), &o);
+fn run_bench(o: Opts) -> Result<(), String> {
+    let mut e = offscreen_engine(&o)?;
+    let (w, h) = o.size.unwrap_or((1600, 900));
     let tex = e.renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench"),
-        size: wgpu::Extent3d { width: o.width, height: o.height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
     e.player.mode = Mode::Fly;
     let start = e.player_local();
     e.settle(120.0);
+    // paths: "cruise" = 25 m/s low over the canopy (the reference number);
+    // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
+    let fast = o.path == "fastfly";
+    let speed = o.speed.unwrap_or(if fast { 400.0 } else { 25.0 });
+    let height = if fast { 150.0 } else { 35.0 };
+    // warm up pipelines and the timer read-back ring, then start clean
+    for _ in 0..8 {
+        e.update(1.0 / 60.0);
+        e.render_to(&view, w, h);
+        let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+    e.renderer.perf.reset();
     let mut times = vec![];
-    let mut prof = [0.0f32; 3];
+    let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     for i in 0..o.frames {
-        // fly a straight line low over the canopy at 25 m/s, turning slowly
         let t = i as f32 / 60.0;
-        let x = start.x as f32 + t * 25.0;
+        let x = start.x as f32 + t * speed;
         let z = start.z as f32 + (t * 0.2).sin() * 200.0;
-        e.place_camera(x, z, 35.0, (1.2 + (t * 0.1).sin() * 0.6f32).to_degrees(), (-0.12f32).to_degrees());
+        e.place_camera(x, z, height, (1.2 + (t * 0.1).sin() * 0.6f32).to_degrees(), (-0.12f32).to_degrees());
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
-        let f1 = Instant::now();
-        e.render_to(&view, o.width, o.height);
-        let f2 = Instant::now();
+        e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
-        prof[0] += (f1 - f0).as_secs_f32() * 1000.0;
-        prof[1] += (f2 - f1).as_secs_f32() * 1000.0;
-        prof[2] += f2.elapsed().as_secs_f32() * 1000.0;
+        let p = e.forest.pending_count();
+        pending_max = pending_max.max(p);
+        pending_sum += p;
+        uploads += e.renderer.stats.tiles_uploaded as u64;
     }
-    let nf = times.len().max(1) as f32;
-    println!("cpu update {:.2} ms, build+submit {:.2} ms, gpu wait {:.2} ms, terrain nodes {}", prof[0] / nf, prof[1] / nf, prof[2] / nf, e.renderer.stats.terrain_nodes);
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
+    // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
+    if o.out != "shot.png" {
+        e.renderer.read_texture(&tex).save(&o.out).map_err(|e| e.to_string())?;
+        println!("saved {}", o.out);
+    }
+    check_device()?;
+    times.sort_by(|a, b| a.total_cmp(b));
     let avg = times.iter().sum::<f32>() / times.len() as f32;
-    let p99 = times[(times.len() as f32 * 0.99) as usize - 1];
+    let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
     println!(
-        "bench {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, instances resident {}",
-        o.width,
-        o.height,
+        "bench {} {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, worst {:.2} ms, instances resident {}",
+        o.path,
+        w,
+        h,
         e.renderer.adapter_name,
         avg,
         1000.0 / avg,
         times[times.len() / 2],
         p99,
+        times[times.len() - 1],
         e.forest.instance_count()
     );
+    println!(
+        "  settings: preset {} trees {:.0} m, ground {:.0} m, grass {:.0} m, shadows {} to {:.0} m, msaa {}",
+        o.preset.as_deref().unwrap_or("-"),
+        e.settings.tree_distance,
+        e.settings.ground_distance,
+        e.settings.grass_distance,
+        e.settings.shadow_resolution,
+        e.settings.shadow_distance,
+        e.settings.msaa
+    );
+    println!("  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}", speed, uploads, pending_sum as f32 / o.frames.max(1) as f32, pending_max, e.forest.resident_tiles());
+    let st = &e.renderer.stats;
+    println!(
+        "  drawn (last frame): camera {} instances {:.2} M tris (tree LODs {:?}); cascades {:?} instances, {:?} k tris",
+        st.veg_instances[0],
+        st.veg_triangles[0] as f32 / 1e6,
+        st.tree_lod_instances,
+        &st.veg_instances[1..],
+        st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
+    );
+    let (gpu, cpu) = e.renderer.perf.report();
+    for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
+        let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
+        println!("  {name} ms: {}", cells.join(" | "));
+    }
     Ok(())
 }
 
@@ -260,16 +578,39 @@ struct WinState {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    caps: wgpu::SurfaceCapabilities,
     engine: Engine,
     last: Instant,
     captured: bool,
+    focused: bool,
     keys: std::collections::HashSet<KeyCode>,
+    /// Keyboard movement last frame; the engine's input is only overwritten when the
+    /// keyboard is in use, so `set_input` from an agent keeps working in a window.
+    kbd_active: bool,
+    cursor: (f32, f32),
+    cfg: UserConfig,
+    cfg_path: String,
+    /// Window size to go back to when leaving fullscreen.
+    windowed_size: (u32, u32),
+    save_at: Option<Instant>,
+    port: Option<u16>,
 }
 
 struct App {
     opts: Opts,
     state: Option<WinState>,
     api_rx: Option<crossbeam_channel::Receiver<api::ApiRequest>>,
+    fatal: Option<String>,
+}
+
+fn present_mode(vsync: bool, caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
 }
 
 impl WinState {
@@ -285,13 +626,389 @@ impl WinState {
 
     fn update_input(&mut self) {
         let k = |c: KeyCode| self.keys.contains(&c);
-        let mut i = player::Input::default();
-        i.forward = (k(KeyCode::KeyW) as i32 - k(KeyCode::KeyS) as i32) as f32;
-        i.right = (k(KeyCode::KeyD) as i32 - k(KeyCode::KeyA) as i32) as f32;
-        i.up = (k(KeyCode::Space) as i32 - (k(KeyCode::ControlLeft) || k(KeyCode::KeyC)) as i32) as f32;
-        i.run = k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight);
-        i.jump = k(KeyCode::Space);
-        self.engine.input = i;
+        let i = player::Input {
+            forward: (k(KeyCode::KeyW) as i32 - k(KeyCode::KeyS) as i32) as f32,
+            right: (k(KeyCode::KeyD) as i32 - k(KeyCode::KeyA) as i32) as f32,
+            up: (k(KeyCode::Space) as i32 - (k(KeyCode::ControlLeft) || k(KeyCode::KeyC)) as i32) as f32,
+            run: k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight),
+            jump: k(KeyCode::Space),
+            ..Default::default()
+        };
+        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump;
+        if active || self.kbd_active {
+            self.engine.input = i;
+        }
+        self.kbd_active = active;
+    }
+
+    fn resize(&mut self, w: u32, h: u32) {
+        if w == 0 || h == 0 {
+            return; // minimised
+        }
+        let max = self.engine.renderer.device.limits().max_texture_dimension_2d;
+        let (w, h) = (w.min(max), h.min(max));
+        self.config.width = w;
+        self.config.height = h;
+        self.surface.configure(&self.engine.renderer.device, &self.config);
+        self.engine.renderer.resize(w, h);
+        self.engine.ui.window_size = (w, h);
+        if self.window.fullscreen().is_none() && !self.window.is_maximized() {
+            self.windowed_size = (w, h);
+        }
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        self.window.set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None)));
+        self.engine.ui.fullscreen = on;
+        if !on {
+            let _ = self.window.request_inner_size(winit::dpi::PhysicalSize::new(self.windowed_size.0, self.windowed_size.1));
+        }
+        self.mark_dirty();
+    }
+
+    fn mark_dirty(&mut self) {
+        // a short delay so a held key (time of day, fov) writes the file once
+        self.save_at = Some(Instant::now() + std::time::Duration::from_millis(800));
+    }
+
+    fn save_config(&mut self) {
+        self.save_at = None;
+        self.cfg.settings = self.engine.settings.user_subset();
+        self.cfg.fullscreen = self.engine.ui.fullscreen;
+        self.cfg.window_width = self.windowed_size.0;
+        self.cfg.window_height = self.windowed_size.1;
+        self.cfg.show_help_on_start = self.engine.ui.show_help_on_start;
+        if let Err(e) = self.cfg.save(&self.cfg_path) {
+            self.engine.console.print(format!("could not save settings: {e}"));
+        }
+    }
+
+    /// Carry out what the menu asked for.
+    fn run_ui_actions(&mut self) {
+        for a in std::mem::take(&mut self.engine.ui.actions) {
+            match a {
+                ui::UiAction::SetFullscreen(on) => self.set_fullscreen(on),
+                ui::UiAction::SetWindowSize(w, h) => {
+                    self.windowed_size = (w, h);
+                    let _ = self.window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
+                    self.mark_dirty();
+                }
+                ui::UiAction::SaveSettings => self.mark_dirty(),
+            }
+        }
+        // vsync can change from the menu, the console or an agent
+        let want = present_mode(self.engine.settings.vsync, &self.caps);
+        if want != self.config.present_mode {
+            self.config.present_mode = want;
+            self.surface.configure(&self.engine.renderer.device, &self.config);
+        }
+        // overlays need the cursor; playing needs it captured
+        let overlay = self.engine.ui.captures_input();
+        if overlay && self.captured {
+            self.set_capture(false);
+        }
+        if self.save_at.is_some_and(|t| Instant::now() >= t) {
+            self.save_config();
+        }
+    }
+
+    /// Run a console command typed or triggered by the player; remember setting changes.
+    fn player_command(&mut self, line: &str) {
+        let before = self.engine.settings.user_subset();
+        match self.engine.exec(line) {
+            Ok(s) if !s.is_empty() => self.engine.console.print(s),
+            Err(e) => self.engine.console.print(format!("error: {e}")),
+            _ => {}
+        }
+        if self.engine.settings.user_subset() != before {
+            self.mark_dirty();
+        }
+    }
+
+    /// One simulation step without drawing (window minimised).
+    fn tick_hidden(&mut self, rx: Option<&crossbeam_channel::Receiver<api::ApiRequest>>) {
+        if let Some(rx) = rx {
+            while let Ok(req) = rx.try_recv() {
+                self.engine.handle_api(req);
+            }
+        }
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32();
+        self.last = now;
+        self.engine.update(dt);
+        self.run_ui_actions();
+    }
+
+    fn close_overlays_and_play(&mut self) {
+        self.engine.ui.help_open = false;
+        if !self.engine.ui.menu_open {
+            self.set_capture(true);
+        }
+    }
+}
+
+impl App {
+    fn create(&mut self, el: &ActiveEventLoop) -> Result<WinState, String> {
+        let o = &self.opts;
+        let cfg_path = settings_path(o);
+        let (saved, _) = UserConfig::load(&cfg_path);
+        let fullscreen = (o.fullscreen || saved.fullscreen) && !o.windowed;
+        let monitor = el.primary_monitor().or_else(|| el.available_monitors().next());
+        let mon_size = monitor.as_ref().map(|m| (m.size().width, m.size().height)).unwrap_or((0, 0));
+        // window size: --size, else the saved size, else 1600x900; never larger than the screen
+        let mut size = o.size.or((saved.window_width >= 320 && saved.window_height >= 200).then_some((saved.window_width, saved.window_height))).unwrap_or((1600, 900));
+        if mon_size.0 > 0 && (size.0 > mon_size.0 || size.1 > mon_size.1) {
+            size = (size.0.min(mon_size.0), size.1.min(mon_size.1));
+        }
+        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200));
+        if fullscreen {
+            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        }
+        let window = Arc::new(el.create_window(attrs).map_err(|e| format!("Could not open a window: {e}"))?);
+        let instance = new_instance();
+        let surface = instance.create_surface(window.clone()).map_err(|e| gpu_help(&e.to_string()))?;
+        let gpu = init_gpu(Some(&surface), instance)?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
+            return Err(gpu_help("the GPU cannot draw to this window"));
+        }
+        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+        let win = window.inner_size();
+        let b = boot(o, &gpu.adapter.get_info(), false)?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: win.width.max(1),
+            height: win.height.max(1),
+            present_mode: present_mode(b.settings.vsync, &caps),
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&gpu.device, &config);
+        let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o) {
+            Ok(e) => e,
+            Err(scene_err) => {
+                // a scene that parses but cannot be loaded: play the default world and say why
+                let mut b2 = boot(&Opts { scene: None, ..o.clone() }, &gpu.adapter.get_info(), false)?;
+                b2.notes.push(format!("{scene_err}. Showing the default world instead."));
+                make_engine(&gpu, format, config.width, config.height, &b2, o)?
+            }
+        };
+        let mut port = None;
+        if !o.no_api {
+            // when playing, a busy port must not stop the game: take the next free one
+            match api::spawn_server_fallback(o.port, 20) {
+                Ok((p, rx)) => {
+                    self.api_rx = Some(rx);
+                    port = Some(p);
+                    if p != o.port {
+                        engine.console.print(format!("Port {} is in use (another Autbot or program). Agent API is on port {p} instead.", o.port));
+                        engine.console.print(format!("Agents: use --port {p}, for example: autbot call get_state --port {p}"));
+                    }
+                    engine.console.print(format!("Agent API: http://127.0.0.1:{p}/rpc  (MCP: autbot mcp --port {p})"));
+                }
+                Err(e) => engine.console.print(format!("Agent API is off: {e}")),
+            }
+        }
+        engine.ui.windowed = true;
+        engine.ui.fullscreen = fullscreen;
+        engine.ui.window_size = (config.width, config.height);
+        engine.ui.monitor_size = mon_size;
+        engine.ui.show_help_on_start = b.cfg.show_help_on_start;
+        engine.ui.help_open = b.cfg.show_help_on_start && !o.no_help;
+        let mut st = WinState {
+            window,
+            surface,
+            config,
+            caps,
+            engine,
+            last: Instant::now(),
+            captured: false,
+            focused: true,
+            keys: Default::default(),
+            kbd_active: false,
+            cursor: (0.0, 0.0),
+            cfg: b.cfg,
+            cfg_path,
+            windowed_size: size,
+            save_at: None,
+            port,
+        };
+        // the controls screen needs the cursor free; otherwise start playing right away
+        let play = !st.engine.ui.help_open;
+        st.set_capture(play);
+        Ok(st)
+    }
+
+    fn key(&mut self, el: &ActiveEventLoop, code: KeyCode, pressed: bool, repeat: bool, text: Option<&str>) {
+        let Some(st) = self.state.as_mut() else { return };
+        // --- console
+        if st.engine.console.open {
+            if !pressed {
+                return;
+            }
+            match code {
+                KeyCode::Backquote | KeyCode::Escape => st.engine.console.open = false,
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    let line = std::mem::take(&mut st.engine.console.input);
+                    st.engine.console.print(format!("> {line}"));
+                    if !line.trim().is_empty() && st.engine.console.history.last() != Some(&line) {
+                        st.engine.console.history.push(line.clone());
+                    }
+                    st.engine.console.history_pos = st.engine.console.history.len();
+                    st.player_command(&line);
+                }
+                KeyCode::Backspace => {
+                    st.engine.console.input.pop();
+                }
+                KeyCode::ArrowUp => {
+                    let c = &mut st.engine.console;
+                    c.history_pos = c.history_pos.min(c.history.len());
+                    if c.history_pos > 0 {
+                        c.history_pos -= 1;
+                        c.input = c.history[c.history_pos].clone();
+                    }
+                }
+                KeyCode::ArrowDown => {
+                    let c = &mut st.engine.console;
+                    if c.history_pos + 1 < c.history.len() {
+                        c.history_pos += 1;
+                        c.input = c.history[c.history_pos].clone();
+                    } else {
+                        c.history_pos = c.history.len();
+                        c.input.clear();
+                    }
+                }
+                _ => {
+                    if let Some(t) = text {
+                        for ch in t.chars() {
+                            if (' '..='~').contains(&ch) && ch != '`' && st.engine.console.input.len() < 500 {
+                                st.engine.console.input.push(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // --- controls screen: any key closes it
+        if st.engine.ui.help_open {
+            if pressed && !repeat {
+                st.keys.clear();
+                st.close_overlays_and_play();
+            }
+            return;
+        }
+        // --- pause menu
+        if st.engine.ui.menu_open {
+            if !pressed {
+                return;
+            }
+            match code {
+                KeyCode::Escape => {
+                    if !repeat {
+                        st.engine.ui.close_menu(&mut st.engine.agent);
+                        st.set_capture(true);
+                    }
+                }
+                KeyCode::ArrowUp | KeyCode::KeyW => st.engine.ui.move_sel(-1),
+                KeyCode::ArrowDown | KeyCode::KeyS => st.engine.ui.move_sel(1),
+                KeyCode::ArrowLeft | KeyCode::KeyA => ui::activate(&mut st.engine, -1),
+                KeyCode::ArrowRight | KeyCode::KeyD => ui::activate(&mut st.engine, 1),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                    if !repeat {
+                        ui::activate(&mut st.engine, 0);
+                        if !st.engine.ui.captures_input() {
+                            st.set_capture(true);
+                        }
+                    }
+                }
+                KeyCode::F11 if !repeat => {
+                    let on = !st.engine.ui.fullscreen;
+                    st.set_fullscreen(on);
+                }
+                _ => {}
+            }
+            if st.engine.quit {
+                el.exit();
+            }
+            return;
+        }
+        // --- playing
+        if pressed {
+            st.keys.insert(code);
+        } else {
+            st.keys.remove(&code);
+        }
+        if pressed && !repeat {
+            match code {
+                KeyCode::Backquote | KeyCode::KeyT => {
+                    st.engine.console.open = true;
+                    st.keys.clear();
+                }
+                KeyCode::KeyF => st.player_command("fly"),
+                KeyCode::KeyN => st.player_command("noclip"),
+                KeyCode::F1 | KeyCode::KeyH => {
+                    st.engine.ui.help_open = true;
+                    st.keys.clear();
+                    st.set_capture(false);
+                }
+                KeyCode::F2 => st.player_command("screenshot"),
+                KeyCode::F3 => st.player_command("hud"),
+                KeyCode::F11 => {
+                    let on = !st.engine.ui.fullscreen;
+                    st.set_fullscreen(on);
+                }
+                KeyCode::Escape => {
+                    st.engine.ui.open_menu(&mut st.engine.agent);
+                    st.keys.clear();
+                    st.set_capture(false);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn frame(&mut self, el: &ActiveEventLoop) {
+        let Some(st) = self.state.as_mut() else { return };
+        if let Some(rx) = &self.api_rx {
+            while let Ok(req) = rx.try_recv() {
+                st.engine.handle_api(req);
+            }
+        }
+        st.update_input();
+        let now = Instant::now();
+        let dt = (now - st.last).as_secs_f32();
+        st.last = now;
+        st.engine.update(dt);
+        st.run_ui_actions();
+        if st.engine.quit {
+            el.exit();
+            return;
+        }
+        if DEVICE_LOST.load(Ordering::SeqCst) {
+            self.fatal = Some("The GPU device was lost (driver update or crash). Start the game again.".into());
+            el.exit();
+            return;
+        }
+        let frame = match st.surface.get_current_texture() {
+            // Suboptimal still gives a usable frame; some drivers report it on every frame
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                st.surface.configure(&st.engine.renderer.device, &st.config);
+                return;
+            }
+            // Timeout, Occluded, or a validation problem: skip the frame and try again
+            _ => return,
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let (w, h) = (st.config.width, st.config.height);
+        st.engine.render_to(&view, w, h);
+        st.window.pre_present_notify();
+        st.engine.renderer.queue.present(frame);
+        st.window.set_title(&format!("Autbot Engine - {:.0} fps{}", st.engine.fps, if st.engine.agent.paused { " (paused)" } else { "" }));
     }
 }
 
@@ -300,242 +1017,297 @@ impl ApplicationHandler for App {
         if self.state.is_some() {
             return;
         }
-        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(self.opts.width, self.opts.height));
-        if self.opts.fullscreen {
-            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-        }
-        let window = Arc::new(el.create_window(attrs).expect("window"));
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(window.clone()).expect("surface");
-        let gpu = pollster::block_on(renderer::init_gpu(Some(&surface), instance)).expect("gpu");
-        let caps = surface.get_capabilities(&gpu.adapter);
-        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
-        let size = window.inner_size();
-        let settings = load_settings(&self.opts);
-        let present_mode = if settings.vsync { wgpu::PresentMode::AutoVsync } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) { wgpu::PresentMode::Mailbox } else { wgpu::PresentMode::AutoNoVsync };
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        surface.configure(&gpu.device, &config);
-        let engine = make_engine(&gpu, format, config.width, config.height, settings, &self.opts);
-        if !self.opts.no_api {
-            match api::spawn_server(self.opts.port) {
-                Ok(rx) => {
-                    self.api_rx = Some(rx);
-                    log::info!("JSON-RPC listening on http://127.0.0.1:{}/rpc", self.opts.port);
-                }
-                Err(e) => log::warn!("API disabled: {e}"),
+        match self.create(el) {
+            Ok(st) => self.state = Some(st),
+            Err(e) => {
+                self.fatal = Some(e);
+                el.exit();
             }
         }
-        let mut st = WinState { window, surface, config, engine, last: Instant::now(), captured: false, keys: Default::default() };
-        st.engine.console.print(format!("Agent API: http://127.0.0.1:{}/rpc  (MCP: autbot mcp)", self.opts.port));
-        st.set_capture(true);
-        self.state = Some(st);
     }
 
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: DeviceEvent) {
         let Some(st) = self.state.as_mut() else { return };
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if st.captured && !st.engine.console.open {
+        if let DeviceEvent::MouseMotion { delta } = event
+            && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let sens = 0.0022 * (st.engine.settings.fov / 70.0);
                 st.engine.player.turn(delta.0 as f32 * sens, -delta.1 as f32 * sens);
             }
-        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(st) = self.state.as_mut() else { return };
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 {
-                    st.config.width = size.width;
-                    st.config.height = size.height;
-                    st.surface.configure(&st.engine.renderer.device, &st.config);
-                    st.engine.renderer.resize(size.width, size.height);
+            WindowEvent::Resized(size) => st.resize(size.width, size.height),
+            WindowEvent::Focused(f) => {
+                st.focused = f;
+                st.keys.clear();
+                if !f {
+                    // alt-tab: let go of the mouse and stop moving
+                    st.set_capture(false);
+                    if st.kbd_active {
+                        st.engine.input = Default::default();
+                        st.kbd_active = false;
+                    }
                 }
             }
-            WindowEvent::Focused(false) => {
-                st.keys.clear();
-                st.set_capture(false);
+            WindowEvent::CursorMoved { position, .. } => {
+                st.cursor = (position.x as f32, position.y as f32);
+                if st.engine.ui.menu_open && !st.engine.ui.help_open
+                    && let Some((row, _)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                        st.engine.ui.menu_sel = row;
+                    }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                if !st.captured {
+                if st.engine.ui.help_open {
+                    st.close_overlays_and_play();
+                } else if st.engine.ui.menu_open {
+                    if let Some((row, left)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                        st.engine.ui.menu_sel = row;
+                        // value rows: click the label to step forward, the value's left side to step back
+                        let has_value = !matches!(ui::ROWS[row], ui::Row::Resume | ui::Row::Controls | ui::Row::Quit);
+                        ui::activate(&mut st.engine, if has_value && !left { -1 } else { 0 });
+                        if !st.engine.ui.captures_input() {
+                            st.set_capture(true);
+                        }
+                        if st.engine.quit {
+                            el.exit();
+                        }
+                    }
+                } else if !st.captured {
                     st.set_capture(true);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if st.engine.ui.captures_input() || st.engine.console.open {
+                    return;
+                }
                 let d = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                st.engine.player.fly_speed = (st.engine.player.fly_speed * 1.2f32.powf(d)).clamp(2.0, 20000.0);
+                if d.is_finite() {
+                    st.engine.player.fly_speed = (st.engine.player.fly_speed * 1.2f32.powf(d.clamp(-10.0, 10.0))).clamp(2.0, 20000.0);
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 let pressed = event.state == ElementState::Pressed;
-                if st.engine.console.open {
-                    if !pressed {
-                        return;
-                    }
-                    match code {
-                        KeyCode::Backquote | KeyCode::Escape => st.engine.console.open = false,
-                        KeyCode::Enter | KeyCode::NumpadEnter => {
-                            let line = std::mem::take(&mut st.engine.console.input);
-                            st.engine.console.print(format!("> {line}"));
-                            if !line.trim().is_empty() {
-                                st.engine.console.history.push(line.clone());
-                            }
-                            st.engine.console.history_pos = st.engine.console.history.len();
-                            match st.engine.exec(&line) {
-                                Ok(s) if !s.is_empty() => st.engine.console.print(s),
-                                Err(e) => st.engine.console.print(format!("error: {e}")),
-                                _ => {}
-                            }
-                        }
-                        KeyCode::Backspace => {
-                            st.engine.console.input.pop();
-                        }
-                        KeyCode::ArrowUp => {
-                            let c = &mut st.engine.console;
-                            if c.history_pos > 0 {
-                                c.history_pos -= 1;
-                                c.input = c.history[c.history_pos].clone();
-                            }
-                        }
-                        KeyCode::ArrowDown => {
-                            let c = &mut st.engine.console;
-                            if c.history_pos + 1 < c.history.len() {
-                                c.history_pos += 1;
-                                c.input = c.history[c.history_pos].clone();
-                            } else {
-                                c.history_pos = c.history.len();
-                                c.input.clear();
-                            }
-                        }
-                        _ => {
-                            if let Some(t) = &event.text {
-                                for ch in t.chars() {
-                                    if (' '..='~').contains(&ch) && ch != '`' {
-                                        st.engine.console.input.push(ch);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    return;
-                }
-                if pressed {
-                    st.keys.insert(code);
-                } else {
-                    st.keys.remove(&code);
-                }
-                if pressed && !event.repeat {
-                    let e = &mut st.engine;
-                    let r = match code {
-                        KeyCode::Backquote | KeyCode::KeyT => {
-                            e.console.open = true;
-                            st.keys.clear();
-                            None
-                        }
-                        KeyCode::KeyF => Some(e.exec("fly")),
-                        KeyCode::KeyN => Some(e.exec("noclip")),
-                        KeyCode::F1 => Some(e.exec("hud")),
-                        KeyCode::F2 => Some(e.exec("screenshot")),
-                        KeyCode::Escape => {
-                            st.set_capture(false);
-                            None
-                        }
-                        _ => None,
-                    };
-                    match r {
-                        Some(Ok(s)) if !s.is_empty() => st.engine.console.print(s),
-                        Some(Err(err)) => st.engine.console.print(format!("error: {err}")),
-                        _ => {}
-                    }
-                }
+                let text = event.text.as_ref().map(|t| t.to_string());
+                self.key(el, code, pressed, event.repeat, text.as_deref());
             }
-            WindowEvent::RedrawRequested => {
-                if let Some(rx) = &self.api_rx {
-                    while let Ok(req) = rx.try_recv() {
-                        st.engine.handle_api(req);
-                    }
-                }
-                st.update_input();
-                let now = Instant::now();
-                let dt = (now - st.last).as_secs_f32();
-                st.last = now;
-                st.engine.update(dt);
-                if st.engine.quit {
-                    el.exit();
-                    return;
-                }
-                let frame = match st.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                        st.surface.configure(&st.engine.renderer.device, &st.config);
-                        return;
-                    }
-                    _ => return,
-                };
-                let view = frame.texture.create_view(&Default::default());
-                let (w, h) = (st.config.width, st.config.height);
-                st.engine.render_to(&view, w, h);
-                st.window.pre_present_notify();
-                st.engine.renderer.queue.present(frame);
-                st.window.set_title(&format!("Autbot Engine - {:.0} fps", st.engine.fps));
-            }
+            WindowEvent::RedrawRequested => self.frame(el),
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        if let Some(st) = &self.state {
-            st.window.request_redraw();
+        let Some(st) = self.state.as_mut() else { return };
+        let size = st.window.inner_size();
+        if st.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+            // No redraws arrive while minimised. Keep the simulation and the agent API alive.
+            st.tick_hidden(self.api_rx.as_ref());
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            return;
+        }
+        if !st.focused {
+            // in the background: do not burn the GPU at full speed
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        st.window.request_redraw();
+    }
+
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some(st) = self.state.as_mut() {
+            if st.save_at.is_some() {
+                st.save_config();
+            }
+            let _ = st.port;
         }
     }
 }
 
-fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let sub = args.first().map(|s| s.as_str()).unwrap_or("");
-    let o = parse_opts(&args);
-    match sub {
-        "headless" => run_headless(o),
-        "shot" => run_shot(o),
-        "bench" => run_bench(o),
-        "mcp" => mcp::run(o.port, o.headless_mcp),
-        "call" => {
-            let method = args.get(1).cloned().unwrap_or_else(|| "describe".into());
-            let params = args.get(2).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(serde_json::json!({}));
-            match api::call(o.port, &method, params) {
-                Ok(v) => println!("{}", serde_json::to_string_pretty(&v)?),
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    std::process::exit(1);
-                }
+fn run_window(o: Opts) -> Result<(), String> {
+    let el = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
+    el.set_control_flow(ControlFlow::Poll);
+    let mut app = App { opts: o, state: None, api_rx: None, fatal: None };
+    el.run_app(&mut app).map_err(|e| format!("The window system stopped: {e}"))?;
+    match app.fatal {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+// ----------------------------------------------------------------- main
+
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info.to_string();
+        let text = format!("Autbot Engine {} stopped unexpectedly.\n\n{msg}\n\ncommand line: {}\n", engine::VERSION, std::env::args().collect::<Vec<_>>().join(" "));
+        let _ = std::fs::write("autbot_crash.log", &text);
+        eprintln!("\nAutbot Engine stopped unexpectedly. Details were written to autbot_crash.log.");
+        if msg.contains("wgpu") || msg.contains("Validation") || msg.contains("OutOfMemory") || msg.contains("out of memory") {
+            eprintln!("This looks like a graphics problem. Try a lower preset (--preset low), a smaller --size, or update the graphics driver.");
+        }
+        default(info);
+    }));
+}
+
+fn run(o: Opts) -> Result<(), String> {
+    match o.command.as_str() {
+        "help" => {
+            println!("{CLI_HELP}");
+            Ok(())
+        }
+        "version" => {
+            println!("autbot {}", engine::VERSION);
+            Ok(())
+        }
+        "tools" => {
+            if o.markdown {
+                print!("{}", tools::markdown());
+            } else {
+                let list: Vec<serde_json::Value> = tools::registry().iter().map(|t| t.describe()).collect();
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"tools": list})).map_err(|e| e.to_string())?);
             }
             Ok(())
         }
-        "help" | "--help" | "-h" => {
-            println!("{}", include_str!("../README.md").lines().take(60).collect::<Vec<_>>().join("\n"));
+        "headless" => run_headless(o),
+        "shot" => run_shot(o),
+        "bench" => run_bench(o),
+        "mcp" => mcp::run(o.port, o.headless_mcp, o.passthrough.clone()).map_err(|e| e.to_string()),
+        "call" => {
+            let method = o.positional.first().cloned().unwrap_or_else(|| "describe".into());
+            if o.positional.len() > 2 {
+                return Err("call takes a tool name and one JSON argument. Put the JSON in quotes: autbot call set_camera \"{\\\"x\\\": 10, \\\"z\\\": 20}\"".into());
+            }
+            let params = match o.positional.get(1) {
+                Some(s) => serde_json::from_str::<serde_json::Value>(s).map_err(|e| format!("the parameters are not valid JSON ({e}): {s}\nExample: autbot call set_camera \"{{\\\"x\\\": 10, \\\"z\\\": 20}}\""))?,
+                None => serde_json::json!({}),
+            };
+            let v = api::call(o.port, &method, params).map_err(|e| e.message)?;
+            match v {
+                serde_json::Value::String(s) => println!("{s}"),
+                v => println!("{}", serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?),
+            }
             Ok(())
         }
-        _ => {
-            let el = EventLoop::new()?;
-            el.set_control_flow(ControlFlow::Poll);
-            let mut app = App { opts: o, state: None, api_rx: None };
-            el.run_app(&mut app)?;
-            Ok(())
+        _ => run_window(o),
+    }
+}
+
+fn main() {
+    // logs go to stderr; stdout is kept for results (and for the MCP protocol)
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
+    install_panic_hook();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let o = match parse_opts(&args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = run(o) {
+        eprintln!("\nerror: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn commands_and_flags_parse() {
+        let o = parse_opts(&args("")).unwrap();
+        assert_eq!((o.command.as_str(), o.port, o.port_given), ("play", 7777, false));
+        let o = parse_opts(&args("--scene a.json --preset ultra --size 2560x1440 --fullscreen --port 7804 --set fov=90 --set vsync=true --time 26")).unwrap();
+        assert_eq!(o.command, "play");
+        assert_eq!(o.scene.as_deref(), Some("a.json"));
+        assert_eq!(o.preset.as_deref(), Some("ultra"));
+        assert_eq!(o.size, Some((2560, 1440)));
+        assert!(o.fullscreen && o.port_given);
+        assert_eq!(o.sets, vec![("fov".to_string(), "90".to_string()), ("vsync".to_string(), "true".to_string())]);
+        assert_eq!(o.time, Some(2.0), "wraps into 0-24");
+        let o = parse_opts(&args("shot --out x.png --cam 1,2,3,-40,5 --hud")).unwrap();
+        assert_eq!((o.command.as_str(), o.out.as_str(), o.cam, o.hud), ("shot", "x.png", Some([1.0, 2.0, 3.0, -40.0, 5.0]), true));
+        let o = parse_opts(&args("call get_state --port 9")).unwrap();
+        assert_eq!((o.command.as_str(), o.positional.clone(), o.port), ("call", vec!["get_state".to_string()], 9));
+        for h in ["--help", "-h", "help"] {
+            assert_eq!(parse_opts(&args(h)).unwrap().command, "help");
+        }
+        assert_eq!(parse_opts(&args("--version")).unwrap().command, "version");
+    }
+
+    #[test]
+    fn bad_command_lines_are_explained() {
+        let e = |s: &str| parse_opts(&args(s)).unwrap_err();
+        assert!(e("hedless").contains("Did you mean 'headless'"));
+        assert!(e("--prot 5").contains("Did you mean '--port'"));
+        assert!(e("--port").contains("needs a value"));
+        assert!(e("--port abc").contains("1 to 65535"));
+        assert!(e("--port 0").contains("1 to 65535"));
+        assert!(e("--port 70000").contains("1 to 65535"));
+        assert!(e("--size 1920").contains("WIDTHxHEIGHT"));
+        assert!(e("--size axb").contains("WIDTHxHEIGHT"));
+        assert!(e("--size 10x10").contains("out of range"));
+        assert!(e("--preset epic").contains("low, medium, high, ultra, extreme or auto"));
+        assert!(e("--set fov").contains("key=value"));
+        assert!(e("--cam 1,2,3").contains("five numbers"));
+        assert!(e("--cam 1,2,3,x,5").contains("five numbers"));
+        assert!(e("--frames 0").contains("--frames"));
+        assert!(e("--time noon").contains("--time"));
+        assert!(e("play extra").contains("unexpected argument"));
+    }
+
+    #[test]
+    fn mcp_passes_engine_flags_through() {
+        let o = parse_opts(&args("mcp --headless --port 7804 --scene s.json --preset low --size 640x360 --set fov=80")).unwrap();
+        assert!(o.headless_mcp);
+        assert_eq!(o.passthrough, args("--scene s.json --preset low --size 640x360 --set fov=80"), "--port and --headless are handled by mcp itself");
+    }
+
+    #[test]
+    fn settings_precedence() {
+        let scene = json!({"settings": {"seed": 99, "time_of_day": 18.0, "tree_distance": 1500.0, "fov": 60.0, "msaa": 1}});
+        let cfg = UserConfig { settings: json!({"fov": 95.0, "tree_distance": 4000.0}), ..Default::default() };
+        // the scene decides the world; the player's quality and display choices survive it
+        let (s, notes) = resolve_settings(&parse_opts(&args("")).unwrap(), &cfg, Some(&scene), "medium");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!((s.seed, s.time_of_day, s.fov, s.tree_distance, s.msaa), (99, 18.0, 95.0, 4000.0, 1));
+        // the command line beats both
+        let (s, _) = resolve_settings(&parse_opts(&args("--preset ultra --time 12 --set fov=70 --set seed=5")).unwrap(), &cfg, Some(&scene), "medium");
+        assert_eq!((s.seed, s.time_of_day, s.fov, s.tree_distance, s.shadow_resolution), (5, 12.0, 70.0, 10000.0, 4096));
+        // auto preset follows the GPU class
+        let (s, _) = resolve_settings(&parse_opts(&args("--preset auto")).unwrap(), &UserConfig::default(), None, "low");
+        assert_eq!(s.tree_distance, 1500.0);
+        // no scene: an old flat settings file may also set world values
+        let old = UserConfig { settings: json!({"seed": 7, "fov": 80.0}), ..Default::default() };
+        let (s, _) = resolve_settings(&parse_opts(&args("")).unwrap(), &old, None, "high");
+        assert_eq!((s.seed, s.fov), (7, 80.0));
+        // bad values are reported, not fatal
+        let (s, notes) = resolve_settings(&parse_opts(&args("--set fov=9000 --set nope=1")).unwrap(), &UserConfig::default(), None, "high");
+        assert_eq!(s.fov, Settings::default().fov);
+        assert_eq!(notes.len(), 2);
+    }
+
+    #[test]
+    fn help_text_mentions_every_command_and_flag() {
+        for c in COMMANDS {
+            assert!(CLI_HELP.contains(c), "command {c} is missing from --help");
+        }
+        for f in FLAGS {
+            if !["--help", "--version"].contains(f) {
+                assert!(CLI_HELP.contains(f), "option {f} is missing from --help");
+            }
         }
     }
 }

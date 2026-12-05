@@ -99,6 +99,8 @@ pub struct BodyView<'a> {
 
 pub struct Terrain {
     bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32)>,
+    /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
+    pub sphere_log: Option<Vec<glam::Vec4>>,
 }
 
 struct Ctx<'a> {
@@ -114,7 +116,7 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new() }
+        Terrain { bounds: HashMap::new(), sphere_log: None }
     }
 
     pub fn clear_cache(&mut self) {
@@ -234,6 +236,11 @@ impl Terrain {
             let p0 = WPos::from_d(origin);
             let rel = c.v.b2r * origin + c.v.center_rel;
             let water = d.has_water && lo < d.sea_level as f64;
+            if let Some(log) = &mut self.sphere_log {
+                let mid = c.v.b2r * (dir0 * (r + (zmin + zmax) * 0.5)) + c.v.center_rel;
+                let rad = (hx * hx + hy * hy + ((zmax - zmin) * 0.5).powi(2)).sqrt();
+                log.push(mid.as_vec3().extend(rad as f32));
+            }
             out.push(Node {
                 center_rel: rel.as_vec3().to_array(),
                 half: half as f32,

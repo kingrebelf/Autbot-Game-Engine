@@ -19,6 +19,7 @@ struct VOut {
     @location(4) density: f32,
     @location(5) height: f32,                    // metres above the datum radius
     @location(6) @interpolate(flat) body: u32,
+    @location(7) conif: f32,
 };
 
 fn canopy_fade(dist: f32) -> f32 {
@@ -45,6 +46,16 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
         h = terrain_height(b, gp.wp, gp.dir);
     }
+    // Border vertices reach a little into the neighbouring node. Neighbours compute the
+    // shared edge from different origins, so without the overlap rounding leaves hairline
+    // gaps; both nodes sample the same surface, so the overlap itself is invisible.
+    let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
+    let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
+    if (edge.x != 0.0 || edge.y != 0.0) {
+        gp = node_grid(node, g + edge * 0.04);
+        g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+        h = terrain_height(b, gp.wp, gp.dir);
+    }
     var o: VOut;
     let is_shadow = P.params.y == 1u;
     var n = gp.dir;
@@ -65,8 +76,10 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     if (cf > 0.0 || !is_shadow) {
         dens = forest_density(b, gp.wp, gp.dir, h, slope);
     }
+    var conif = 0.0;
+    if (!is_shadow) { conif = conifer_factor(b, gp.wp, gp.dir, h); }
     if (cf > 0.0 && dens > 0.0) {
-        let conif = conifer_factor(b, gp.wp, gp.dir, h);
+        if (is_shadow) { conif = conifer_factor(b, gp.wp, gp.dir, h); }
         canopy = dens * cf;
         rel += rot * (gp.dir * (canopy * mix(15.0, 20.0, conif) * G.misc.x));
     }
@@ -78,90 +91,218 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.density = dens;
     o.height = h;
     o.body = b;
+    o.conif = conif;
     return o;
 }
 
-@fragment
-fn fs(i: VOut) -> @location(0) vec4f {
+// ---------------------------------------------------------------- material
+// Everything about what the ground IS lives here (albedo, normal, roughness,
+// AO, canopy cover); the lighting below only consumes a GroundMat.
+
+@group(3) @binding(0) var ground_a: texture_2d_array<f32>;  // albedo rgb + height
+@group(3) @binding(1) var ground_b: texture_2d_array<f32>;  // normal.xy + roughness + AO
+@group(3) @binding(2) var ground_samp: sampler;
+
+const G_LITTER: i32 = 0;
+const G_NEEDLES: i32 = 1;
+const G_SOIL: i32 = 2;
+const G_MOSS: i32 = 3;
+const G_TURF: i32 = 4;
+const G_PEBBLES: i32 = 5;
+const G_ROCK: i32 = 6;
+const G_SAND: i32 = 7;
+const TILE_NEAR: f32 = 1.7;                 // metres covered by one texture tile up close
+const TILE_FAR_MUL: f32 = 9.0;              // far tile = 9x larger, hides repetition at range
+
+struct GroundMat {
+    albedo: vec3f,
+    normal: vec3f,
+    roughness: f32,
+    ao: f32,
+    canopy: f32,   // 1 where this pixel is distant tree canopy rather than ground
+};
+
+struct GroundTex { a: vec4f, b: vec4f };
+
+// One ground layer at two scales: a detailed tile near the camera and a
+// larger one further out. `uvf` is in far-tile units.
+fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32) -> GroundTex {
+    var t: GroundTex;
+    // the far sample is rotated so its repetition never lines up with the near one
+    let ruv = vec2f(uvf.x * 0.8 - uvf.y * 0.6, uvf.x * 0.6 + uvf.y * 0.8);
+    let rdx = vec2f(dxf.x * 0.8 - dxf.y * 0.6, dxf.x * 0.6 + dxf.y * 0.8);
+    let rdy = vec2f(dyf.x * 0.8 - dyf.y * 0.6, dyf.x * 0.6 + dyf.y * 0.8);
+    let fa = textureSampleGrad(ground_a, ground_samp, ruv, layer, rdx, rdy);
+    t.a = fa;
+    t.b = vec4f(0.5, 0.5, 0.85, 1.0);
+    if (near_w > 0.0) {
+        let na = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, layer, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL);
+        let nb = textureSampleGrad(ground_b, ground_samp, uvf * TILE_FAR_MUL, layer, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL);
+        // keep the large-scale colour variation of the far tile under the near detail
+        let far_avg = textureSampleLevel(ground_a, ground_samp, ruv, layer, 5.0);
+        let near_avg = textureSampleLevel(ground_a, ground_samp, uvf * TILE_FAR_MUL, layer, 9.0);
+        let tinted = vec4f(na.rgb * clamp(far_avg.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.6), vec3f(1.6)), na.a);
+        t.a = mix(fa, tinted, near_w);
+        t.b = mix(t.b, nb, near_w);
+    }
+    return t;
+}
+
+// Height-aware blend: the layer whose surface is higher wins near the boundary.
+fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
+    let k = smoothstep(0.0, 1.0, clamp((w * 2.0 - 1.0) * 1.4 + (top.a.a - base.a.a) * 1.2 + 0.5, 0.0, 1.0));
+    let m = select(k, w, w <= 0.0 || w >= 1.0);
+    return GroundTex(mix(base.a, top.a, m), mix(base.b, top.b, m));
+}
+
+fn terrain_material(i: VOut) -> GroundMat {
     let dist = length(i.rel);
     let b = i.body;
     let rot = body_rot(b);
     let up = normalize(i.up);
     // World-anchored noise position (body space, exact at any distance from the origin).
     let wp = wpos_from_rel(b, i.rel);
-    var n = normalize(i.normal);
-    // Close-range detail normal from small-scale noise.
-    let detail_fade = 1.0 - smoothstep(60.0, 250.0, dist);
-    if (detail_fade > 0.0) {
-        let dg = rot * (vnoise3(wp, 7, 4u, 17u).yzw * 0.25 + vnoise3(wp, 2, 0u, 18u).yzw * 0.08);
-        n = normalize(n - (dg - up * dot(dg, up)) * detail_fade);
-    }
-    let slope = 1.0 - dot(n, up);
+    let geo_n = normalize(i.normal);
+    let slope = 1.0 - dot(geo_n, up);
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
     let flags = body_flags(b);
     let wl = body_sea(b);
+    let wet_world = (flags & 1u) != 0u;
+    var m: GroundMat;
+
+    // Texture coordinates are built from the camera-relative position so they
+    // keep sub-millimetre precision anywhere on a planet (render frame: +Y is up near the camera).
+    let tile_far = TILE_NEAR * TILE_FAR_MUL;
+    let cam_off = G.cam_pos.xz - floor(G.cam_pos.xz / tile_far) * tile_far;
+    let uvf = (i.rel.xz + cam_off) / tile_far;
+    let dxf = dpdx(i.rel.xz) / tile_far;
+    let dyf = dpdy(i.rel.xz) / tile_far;
+    let near_w = 1.0 - smoothstep(18.0, 70.0, dist);
+
+    // Large-scale variation and biome masks.
     let var1 = fbm3(wp, 5, 8u, 3u, 21u) * 0.5 + 0.5;
     let var2 = fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5;
-    var grass = mix(vec3f(0.06, 0.10, 0.025), vec3f(0.13, 0.15, 0.05), var1);
-    grass = mix(grass, vec3f(0.17, 0.15, 0.08), smoothstep(0.65, 0.9, var2) * 0.5);
-    let floor_col = mix(vec3f(0.09, 0.07, 0.045), vec3f(0.13, 0.10, 0.06), var2);
-    let dirt = vec3f(0.22, 0.17, 0.11);
-    let rock = mix(vec3f(0.30, 0.29, 0.27), vec3f(0.42, 0.40, 0.37), var2);
-    let sand = vec3f(0.30, 0.27, 0.20);
-    let snow = vec3f(0.85, 0.87, 0.92);
-    var albedo = mix(grass, floor_col, smoothstep(0.2, 0.7, i.density));
-    albedo = mix(albedo, dirt, smoothstep(0.25, 0.4, slope) * 0.7);
-    albedo = mix(albedo, rock, smoothstep(0.38, 0.55, slope + (var1 - 0.5) * 0.15));
+    let patch_n = fbm3(wp, 3, 6u, 3u, 23u) * 0.5 + 0.5;
+    let near_water = select(0.0, 1.0 - smoothstep(wl + 1.0, wl + 14.0, h), wet_world);
+    let moist = clamp(fbm3(wp, 13, 12u, 3u, body_seed(b) ^ 0xa1u) * 0.6 + 0.5 + near_water * 0.6, 0.0, 1.0);
+    let forest = smoothstep(0.12, 0.6, i.density);
+    let conif = i.conif;
+
+    // Forest floor: broadleaf litter or needle carpet; open ground: turf.
+    var g = ground_layer(G_TURF, uvf, dxf, dyf, near_w);
+    // dry/lush colour drift across meadows
+    g.a = vec4f(g.a.rgb * mix(vec3f(0.34, 0.50, 0.44), vec3f(0.52, 0.60, 0.50), var1) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
+    if (forest > 0.0) {
+        var fl: GroundTex;
+        if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w); }
+        if (conif > 0.02) {
+            let nd = ground_layer(G_NEEDLES, uvf, dxf, dyf, near_w);
+            if (conif < 0.98) { fl = hblend(fl, nd, smoothstep(0.25, 0.75, conif + (patch_n - 0.5) * 0.5)); } else { fl = nd; }
+        }
+        fl.a = vec4f(fl.a.rgb * 1.25, fl.a.a);
+        g = hblend(g, fl, forest);
+    }
+    // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12) * mix(0.55, 0.9, forest) + smoothstep(0.22, 0.38, slope) * 0.8, 0.0, 1.0);
+    if (soil_w > 0.0) { g = hblend(g, ground_layer(G_SOIL, uvf, dxf, dyf, near_w), soil_w); }
+    // Moss carpets where it is damp and shaded.
+    let moss_w = smoothstep(0.58, 0.80, moist * 0.7 + var2 * 0.35 + forest * 0.18 - slope * 0.5) * (0.35 + 0.65 * forest);
+    if (moss_w > 0.0) { var ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w); ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.7) * 0.62, ms.a.a); g = hblend(g, ms, moss_w); }
+    // Scree and stream gravel.
+    let peb_w = clamp(smoothstep(0.30, 0.42, slope + (var2 - 0.5) * 0.1) * 0.8 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
+    if (peb_w > 0.0) { var pb = ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
+    // Bedrock on steep slopes.
+    let rock_w = smoothstep(0.40, 0.56, slope + (var1 - 0.5) * 0.15);
+    if (rock_w > 0.0) { g = hblend(g, ground_layer(G_ROCK, uvf, dxf, dyf, near_w), rock_w); }
+    // Sand at the waterline.
+    let sand_w = select(0.0, 1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6), wet_world);
+    if (sand_w > 0.0) { var sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w); sd.a = vec4f(sd.a.rgb * 0.6, sd.a.a); g = hblend(g, sd, sand_w); }
+
+    m.albedo = g.a.rgb;
     if ((flags & 2u) == 0u) {
-        // bodies without vegetation: two-tone regolith, darker rock on slopes
+        // bodies without vegetation: two-tone regolith with the rock texture's relief, darker on slopes
+        let rk = ground_layer(G_ROCK, uvf, dxf, dyf, near_w);
         let ta = PL.bodies[b].tint_a.rgb;
         let tb = PL.bodies[b].tint_b.rgb;
-        albedo = mix(ta, tb, var1) * (0.85 + 0.3 * var2);
-        albedo = mix(albedo, tb * 0.7, smoothstep(0.3, 0.6, slope));
+        m.albedo = mix(ta, tb, var1) * (0.7 + 0.3 * var2 + 0.3 * rk.a.a);
+        m.albedo = mix(m.albedo, tb * 0.7, smoothstep(0.3, 0.6, slope));
+        g = GroundTex(vec4f(m.albedo, rk.a.a), rk.b);
     }
-    if ((flags & 1u) != 0u) {
-        albedo = mix(albedo, sand, 1.0 - smoothstep(wl + 0.3, wl + 1.5, h));
-    }
+    // From far away the eye sees understorey and crowns rather than litter.
+    m.albedo = mix(m.albedo, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest * smoothstep(70.0, 260.0, length(i.rel)) * 0.85);
+    m.roughness = g.b.z;
+    m.ao = mix(1.0, g.b.w, near_w);
+    // wet darkening near water
+    let wet = select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world);
+    m.albedo *= 1.0 - 0.35 * wet;
+    m.roughness = mix(m.roughness, 0.35, wet * 0.7);
+    // snow
     let sl = PL.bodies[b].biome1.zw;
     let snow_amt = smoothstep(sl.x, sl.y, hc + var1 * 120.0) * (1.0 - smoothstep(0.35, 0.6, slope));
-    albedo = mix(albedo, snow, snow_amt);
+    m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
+    m.roughness = mix(m.roughness, 0.6, snow_amt);
+
+    // Detail normal from the texture (tangent frame of a mostly-flat surface),
+    // plus low-frequency lumps so the floor is not a billiard table.
+    var n = geo_n;
+    let tn = (g.b.xy * 2.0 - 1.0) * (1.0 - snow_amt * 0.7);
+    n = normalize(n + (vec3f(1.0, 0.0, 0.0) * tn.x + vec3f(0.0, 0.0, 1.0) * tn.y) * 1.15 * near_w);
+    let lump_fade = 1.0 - smoothstep(60.0, 250.0, dist);
+    if (lump_fade > 0.0) {
+        let dg = rot * (vnoise3(wp, 7, 4u, 17u).yzw * 0.18 + vnoise3(wp, 2, 0u, 18u).yzw * 0.05);
+        n = normalize(n - (dg - up * dot(dg, up)) * lump_fade);
+    }
+    m.normal = n;
 
     // Distant canopy: individual crowns from cellular noise.
-    var ao = 1.0;
-    var is_canopy = 0.0;
+    m.canopy = 0.0;
     if (i.canopy > 0.001) {
-        let conif = conifer_factor(b, wp, up * rot, h);
         let crown = cellular3(wp, 1, 2u, 31u);
         let footprint = dist * G.screen.w * 2.0 / 5.5;
         let sharp = 1.0 - smoothstep(0.3, 1.0, footprint);
         let cov = mix(0.82, 1.0 - smoothstep(0.55, 0.85, crown.x), sharp);
-        let leaf_b = vec3f(0.06, 0.125, 0.035) * (0.75 + 0.5 * crown.y);
-        let leaf_c = vec3f(0.045, 0.09, 0.042) * (0.75 + 0.5 * crown.y);
-        let leaf = mix(leaf_b, leaf_c, conif);
-        is_canopy = clamp(i.canopy * cov * 1.4, 0.0, 1.0);
-        albedo = mix(albedo, leaf, is_canopy);
+        let leaf_b = vec3f(0.050, 0.105, 0.028) * (0.72 + 0.56 * crown.y);
+        let leaf_c = vec3f(0.028, 0.062, 0.030) * (0.75 + 0.5 * crown.y);
+        let leaf = mix(leaf_b, leaf_c, i.conif);
+        m.canopy = clamp(i.canopy * cov * 1.4, 0.0, 1.0);
+        m.albedo = mix(m.albedo, leaf, m.canopy);
         // crown dome normal
         let dome = (1.0 - crown.x) * sharp;
-        n = normalize(mix(n, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), is_canopy * 0.7));
-        ao = mix(1.0, 0.3 + 0.35 * dome, is_canopy);
+        m.normal = normalize(mix(m.normal, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), m.canopy * 0.7));
+        m.ao = mix(m.ao, 0.3 + 0.35 * dome, m.canopy);
+        m.roughness = mix(m.roughness, 0.6, m.canopy);
     }
+    return m;
+}
 
-    let L = G.sun_dir.xyz;
-    let sh = shadow_factor(i.rel, n, dist);
-    // Under-forest shade where real tree shadows are not rendered.
-    let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * (1.0 - is_canopy);
-    let floor_shade = 1.0 - 0.6 * i.density * far_shade;
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    var diffuse = max(dot(n, L), 0.0);
-    if (is_canopy > 0.0) { diffuse = mix(diffuse, clamp(dot(n, L) * 0.6 + 0.4, 0.0, 1.0), is_canopy); }
-    // Planet-scale terminator: the sun is below this point's own horizon.
-    diffuse *= smoothstep(-0.08, 0.05, dot(up, L));
-    // sky_ambient expects +Y up: express the normal in this point's own frame.
-    let amb = sky_ambient(align_to_y(n, up)) * ao * mix(1.0, 0.65, i.density * (1.0 - is_canopy));
-    var col = albedo * (amb + sun * diffuse * sh * floor_shade * mix(1.0, ao, is_canopy));
-    // wet sheen near water
-    if ((flags & 1u) != 0u) { col *= 1.0 - 0.25 * (1.0 - smoothstep(wl, wl + 1.5, h)); }
+@fragment
+fn fs(i: VOut) -> @location(0) vec4f {
+    let dist = length(i.rel);
+    let mat = terrain_material(i);
+    let albedo = mat.albedo;
+    let n = mat.normal;
+    let ao = mat.ao;
+    let is_canopy = mat.canopy;
+
+    // Material -> shared lighting model (shaders/lighting.wgsl).
+    var s = surface_default();
+    s.albedo = albedo;
+    s.n = n;
+    s.rough = mat.roughness;
+    s.ao = ao;
+    s.up = normalize(i.up);
+    // Under trees the ground sees the sky only through gaps in the canopy.
+    let under = i.density * (1.0 - is_canopy);
+    s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
+    if (is_canopy > 0.0) {
+        s.wrap = 0.4 * is_canopy;
+        s.trans = albedo * 0.5 * is_canopy;
+    }
+    var col = lit(s, i.rel, i.clip.xy);
+    // Beyond the shadow cascades tree shadows are not rendered: darken the forest floor instead.
+    let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
+    col *= 1.0 - 0.4 * far_shade;
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 

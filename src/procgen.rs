@@ -32,6 +32,7 @@ impl WPos {
         let fl = p.floor();
         WPos { i: fl.as_ivec3(), f: (p - fl).as_vec3() }
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn to_d(self) -> DVec3 {
         self.i.as_dvec3() + self.f.as_dvec3()
     }
@@ -117,6 +118,7 @@ pub fn vnoise3_raw(p: WPos, k: i32, n: u32, seed: u32, shift: IVec3) -> Vec4 {
     Vec4::new(v, dx, dy, dz)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn vnoise3(p: WPos, k: i32, n: u32, seed: u32) -> Vec4 {
     vnoise3_raw(p, k, n, seed, IVec3::ZERO)
 }
@@ -218,9 +220,6 @@ pub fn wavelength_to_kn(wavelength: f32) -> (i32, u32) {
     (best.0, best.1)
 }
 
-pub fn kn_wavelength(k: i32, n: u32) -> f32 {
-    (1u64 << n) as f32 / k as f32
-}
 
 // ------------------------------------------------------------------ recipes
 
@@ -563,7 +562,13 @@ impl BodyData {
         d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
         d *= smoothstep(self.sea_level + 1.5, self.sea_level + 5.0, h);
         d *= 1.0 - smoothstep(0.45, 0.75, slope);
+        d *= 1.0 - self.clearing(p);
         d
+    }
+
+    /// Natural clearings and glades inside the forest (1 = open ground).
+    pub fn clearing(&self, p: WPos) -> f32 {
+        smoothstep(0.60, 0.72, fbm3(p, 3, 9, 3, self.seed ^ 0x79) * 0.5 + 0.5)
     }
 
     /// 0 = broadleaf, 1 = conifer mix factor.

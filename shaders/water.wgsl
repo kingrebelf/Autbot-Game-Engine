@@ -64,7 +64,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
     let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 30.0 * sh;
-    let deep = vec3f(0.006, 0.03, 0.035) * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * 0.3);
+    // light scattered back out of the water body: greener in the shallows
+    let scatter = mix(vec3f(0.045, 0.16, 0.13), vec3f(0.012, 0.055, 0.075), clamp(1.0 - exp(-i.depth * 0.12), 0.0, 1.0));
+    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8);
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-i.depth * 0.35), 0.0, 1.0);
     let a = max(alpha, fres);

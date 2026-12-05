@@ -56,9 +56,6 @@ impl Entity {
         let r = self.rotation;
         Quat::from_euler(EulerRot::YXZ, r[0].to_radians(), r[1].to_radians(), r[2].to_radians())
     }
-    pub fn model_rel(&self, world_pos: Vec3, cam: Vec3) -> Mat4 {
-        Mat4::from_scale_rotation_translation(Vec3::from(self.scale), self.rotation_quat(), world_pos - cam)
-    }
 }
 
 fn solid(mesh: &mut Mesh, p: Vec3, n: Vec3) -> u32 {
@@ -163,36 +160,247 @@ pub fn primitive_meshes() -> Vec<(&'static str, Mesh)> {
     vec![("cube", cube()), ("sphere", sphere(24, 16)), ("cylinder", cylinder(20, false)), ("cone", cylinder(20, true)), ("plane", plane())]
 }
 
-/// Load a glTF/GLB file into a single mesh (all primitives merged, base colours baked into vertices).
-pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
-    let (doc, buffers, _) = gltf::import(path)?;
-    let mut mesh = Mesh::default();
-    for node in doc.nodes() {
-        let Some(m) = node.mesh() else { continue };
-        let xf = Mat4::from_cols_array_2d(&node.transform().matrix());
+/// Largest glTF file and mesh the importer accepts.
+const MAX_GLTF_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_GLTF_VERTICES: usize = 20_000_000;
+
+fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], mesh: &mut Mesh, depth: u32, skipped: &mut u32) -> anyhow::Result<()> {
+    if depth > 64 {
+        anyhow::bail!("node hierarchy is deeper than 64 levels");
+    }
+    let xf = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    if let Some(m) = node.mesh() {
         for prim in m.primitives() {
-            let reader = prim.reader(|b| Some(&buffers[b.index()]));
+            if prim.mode() != gltf::mesh::Mode::Triangles {
+                *skipped += 1;
+                continue;
+            }
+            let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
             let Some(positions) = reader.read_positions() else { continue };
             let positions: Vec<[f32; 3]> = positions.collect();
-            let normals: Vec<[f32; 3]> = reader.read_normals().map(|n| n.collect()).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; positions.len()]);
+            if mesh.vertices.len() + positions.len() > MAX_GLTF_VERTICES {
+                anyhow::bail!("mesh has more than {MAX_GLTF_VERTICES} vertices");
+            }
+            let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let colors: Option<Vec<[f32; 4]>> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
             let base = prim.material().pbr_metallic_roughness().base_color_factor();
             let start = mesh.vertices.len() as u32;
+            let count = positions.len() as u32;
+            // read the indices first and check them: an index past the end would read
+            // other meshes' vertices on the GPU
+            let indices: Vec<u32> = match reader.read_indices() {
+                Some(idx) => idx.into_u32().collect(),
+                None => (0..count).collect(),
+            };
+            if indices.iter().any(|i| *i >= count) || !indices.len().is_multiple_of(3) {
+                *skipped += 1;
+                continue;
+            }
+            let normal_xf = xf.inverse().transpose();
             for (i, p) in positions.iter().enumerate() {
                 let wp = xf.transform_point3(Vec3::from(*p));
-                let n = xf.transform_vector3(Vec3::from(normals[i])).normalize_or_zero();
-                let c = colors.as_ref().map(|c| c[i]).unwrap_or([1.0; 4]);
-                let col = Vec3::new(c[0] * base[0], c[1] * base[1], c[2] * base[2]);
+                if !wp.is_finite() {
+                    anyhow::bail!("mesh has non-finite vertex positions");
+                }
+                // accessors may be shorter than the position list in a broken file
+                let n = normals.as_ref().and_then(|n| n.get(i)).copied().unwrap_or([0.0, 1.0, 0.0]);
+                let n = normal_xf.transform_vector3(Vec3::from(n)).normalize_or(Vec3::Y);
+                let c = colors.as_ref().and_then(|c| c.get(i)).copied().unwrap_or([1.0; 4]);
+                let col = Vec3::new(c[0] * base[0], c[1] * base[1], c[2] * base[2]).clamp(Vec3::ZERO, Vec3::ONE);
                 mesh.vert(wp, n, col, 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
             }
-            match reader.read_indices() {
-                Some(idx) => mesh.indices.extend(idx.into_u32().map(|i| i + start)),
-                None => mesh.indices.extend(start..mesh.vertices.len() as u32),
+            mesh.indices.extend(indices.into_iter().map(|i| i + start));
+        }
+    }
+    for child in node.children() {
+        gltf_node(child, xf, buffers, mesh, depth + 1, skipped)?;
+    }
+    Ok(())
+}
+
+/// Load a glTF/GLB file into a single mesh (all primitives merged, node transforms
+/// applied through the hierarchy, base colours baked into vertices).
+pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != "gltf" && ext != "glb" {
+        anyhow::bail!("unknown mesh '{path}': use cube, sphere, cylinder, cone, plane, tree:<species> or a .gltf/.glb file");
+    }
+    let meta = std::fs::metadata(path).map_err(|e| anyhow::anyhow!("cannot open {path}: {e}"))?;
+    if meta.len() > MAX_GLTF_BYTES {
+        anyhow::bail!("{path} is too large ({} MB; limit {} MB)", meta.len() / 1024 / 1024, MAX_GLTF_BYTES / 1024 / 1024);
+    }
+    let (doc, buffers, _) = gltf::import(path)?;
+    let mut mesh = Mesh::default();
+    let mut skipped = 0;
+    // every scene's roots; a file without scenes falls back to nodes that nobody parents
+    let mut roots: Vec<gltf::Node> = doc.scenes().flat_map(|s| s.nodes()).collect();
+    if roots.is_empty() {
+        let children: std::collections::HashSet<usize> = doc.nodes().flat_map(|n| n.children().map(|c| c.index()).collect::<Vec<_>>()).collect();
+        roots = doc.nodes().filter(|n| !children.contains(&n.index())).collect();
+    }
+    for node in roots {
+        gltf_node(node, Mat4::IDENTITY, &buffers, &mut mesh, 0, &mut skipped)?;
+    }
+    if mesh.indices.is_empty() {
+        anyhow::bail!("no triangle meshes found in {path}{}", if skipped > 0 { format!(" ({skipped} primitive(s) skipped: not triangles, or indices out of range)") } else { String::new() });
+    }
+    Ok(mesh)
+}
+
+impl Entity {
+    /// Make an entity from outside (API, scene file) safe to simulate and draw:
+    /// no NaN or infinity, sane sizes, bounded text.
+    pub fn sanitize(&mut self) {
+        let fix = |v: &mut [f32; 3], default: f32, limit: f32| {
+            for x in v.iter_mut() {
+                *x = if x.is_finite() { x.clamp(-limit, limit) } else { default };
+            }
+        };
+        fix(&mut self.position, 0.0, 1.0e7);
+        fix(&mut self.rotation, 0.0, 1.0e6);
+        fix(&mut self.scale, 1.0, 1.0e5);
+        fix(&mut self.color, 0.8, 1000.0);
+        for c in self.color.iter_mut() {
+            *c = c.max(0.0);
+        }
+        self.emissive = if self.emissive.is_finite() { self.emissive.clamp(0.0, 1000.0) } else { 0.0 };
+        if self.name.len() > 200 {
+            self.name = self.name.chars().take(200).collect();
+        }
+        if self.mesh.trim().is_empty() {
+            self.mesh = "cube".into();
+        }
+        self.tags.truncate(64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn primitives_are_well_formed() {
+        for (name, m) in primitive_meshes() {
+            assert!(!m.indices.is_empty() && m.indices.len() % 3 == 0, "{name}");
+            assert!(m.indices.iter().all(|i| (*i as usize) < m.vertices.len()), "{name}: index out of range");
+            for v in &m.vertices {
+                let p = Vec3::from(v.pos);
+                assert!(p.is_finite() && p.abs().max_element() <= 0.5 + 1e-5, "{name}: primitives fit a 1 m box");
+            }
+            // every triangle faces the way its normal points
+            for t in m.indices.chunks(3) {
+                let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+                let face = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
+                let nv = m.vertices[t[0] as usize].normal;
+                let n = Vec3::new((nv & 0xff) as u8 as i8 as f32, ((nv >> 8) & 0xff) as u8 as i8 as f32, ((nv >> 16) & 0xff) as u8 as i8 as f32);
+                assert!(face.dot(n) >= 0.0, "{name}: triangle winds the wrong way");
             }
         }
     }
-    if mesh.indices.is_empty() {
-        anyhow::bail!("no triangle meshes found in {path}");
+
+    #[test]
+    fn entity_json_round_trip() {
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new() };
+        let text = serde_json::to_string(&e).unwrap();
+        let back: Entity = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());
+        // twice through is stable (no float drift)
+        assert_eq!(serde_json::to_string(&back).unwrap(), text);
     }
-    Ok(mesh)
+
+    #[test]
+    fn missing_fields_take_defaults_and_wrong_types_are_errors() {
+        let e: Entity = serde_json::from_value(json!({"mesh": "sphere"})).unwrap();
+        assert_eq!(e.scale, [1.0; 3]);
+        assert!(e.collider && e.script.is_empty() && e.data.is_null());
+        assert!(serde_json::from_value::<Entity>(json!({"position": [1, 2]})).is_err());
+        assert!(serde_json::from_value::<Entity>(json!({"scale": "big"})).is_err());
+        assert!(serde_json::from_value::<Entity>(json!({"tags": "a"})).is_err());
+        assert!(serde_json::from_value::<Vec<Entity>>(json!({"not": "a list"})).is_err());
+    }
+
+    #[test]
+    fn sanitize_removes_bad_numbers() {
+        let mut e = Entity { position: [f32::NAN, 1.0e30, 5.0], scale: [f32::INFINITY, 0.0, -2.0], color: [-1.0, f32::NAN, 0.5], emissive: f32::NAN, name: "x".repeat(500), mesh: "  ".into(), ..Default::default() };
+        e.sanitize();
+        assert_eq!(e.position, [0.0, 1.0e7, 5.0]);
+        assert_eq!(e.scale, [1.0, 0.0, -2.0]);
+        assert_eq!(e.color, [0.0, 0.8, 0.5]);
+        assert_eq!(e.emissive, 0.0);
+        assert_eq!(e.name.len(), 200);
+        assert_eq!(e.mesh, "cube");
+        assert!(e.rotation_quat().is_finite() && Vec3::from(e.scale).is_finite());
+    }
+
+    #[test]
+    fn stamps_round_trip() {
+        let st = crate::noise::Stamp { x: 1.0, z: -2.0, radius: 30.0, height: 55.5, kind: 0.0, falloff: 15.0, _pad0: 0.0, _pad1: 0.0 };
+        let back: Vec<crate::noise::Stamp> = serde_json::from_str(&serde_json::to_string(&vec![st]).unwrap()).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0].x, back[0].z, back[0].radius, back[0].height, back[0].falloff), (1.0, -2.0, 30.0, 55.5, 15.0));
+        assert!(serde_json::from_str::<Vec<crate::noise::Stamp>>(r#"[{"x": 1}]"#).is_err(), "a stamp with missing fields is rejected, not half-read");
+    }
+
+    fn write_tmp(name: &str, bytes: &[u8]) -> String {
+        let dir = std::env::temp_dir().join(format!("autbot_gltf_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.to_str().unwrap().to_string()
+    }
+
+    fn b64(data: &[u8]) -> String {
+        crate::mcp::b64(data)
+    }
+
+    /// A one-triangle glTF with the given index list, embedded as a data URI.
+    fn tri_gltf(indices: [u16; 3], with_parent_offset: bool) -> String {
+        let mut bin = vec![];
+        for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for c in p {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for i in indices {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        bin.extend_from_slice(&[0, 0]);
+        let nodes = if with_parent_offset { json!([{"translation": [10.0, 0.0, 0.0], "children": [1]}, {"mesh": 0, "translation": [0.0, 5.0, 0.0]}]) } else { json!([{"mesh": 0}]) };
+        json!({
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}], "scene": 0, "nodes": nodes,
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+            "buffers": [{"byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", b64(&bin))}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 6}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+            ]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn gltf_import_good_and_bad_files() {
+        // good file
+        let m = load_gltf(&write_tmp("tri.gltf", tri_gltf([0, 1, 2], false).as_bytes())).unwrap();
+        assert_eq!((m.vertices.len(), m.indices.len()), (3, 3));
+        // parent transforms are applied
+        let m = load_gltf(&write_tmp("nested.gltf", tri_gltf([0, 1, 2], true).as_bytes())).unwrap();
+        assert_eq!(m.vertices[0].pos, [10.0, 5.0, 0.0]);
+        // an index past the last vertex is refused instead of reaching the GPU
+        let e = load_gltf(&write_tmp("oob.gltf", tri_gltf([0, 1, 7], false).as_bytes())).err().unwrap().to_string();
+        assert!(e.contains("no triangle meshes") && e.contains("skipped"), "{e}");
+        // missing, wrong type, garbage, truncated: errors, never panics
+        assert!(load_gltf("does/not/exist.glb").err().unwrap().to_string().contains("cannot open"));
+        assert!(load_gltf("spaceship").err().unwrap().to_string().contains("unknown mesh"));
+        assert!(load_gltf(&write_tmp("garbage.glb", b"this is not a glb file at all")).is_err());
+        assert!(load_gltf(&write_tmp("empty.gltf", b"")).is_err());
+        assert!(load_gltf(&write_tmp("nomesh.gltf", br#"{"asset": {"version": "2.0"}}"#)).is_err());
+        let good = tri_gltf([0, 1, 2], false);
+        assert!(load_gltf(&write_tmp("cut.gltf", &good.as_bytes()[..good.len() / 2])).is_err());
+        assert!(load_gltf(&write_tmp("missingbuf.gltf", good.replace("data:application/octet-stream;base64,", "nope.bin?").as_bytes())).is_err());
+        std::fs::remove_dir_all(std::env::temp_dir().join(format!("autbot_gltf_{}", std::process::id()))).ok();
+    }
 }

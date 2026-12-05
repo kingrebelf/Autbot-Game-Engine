@@ -10,7 +10,6 @@
 
 use crate::procgen::{self, BodyData, Stamp, WPos};
 use crate::terrain::{cube_dir, face_arc, FACES};
-use crate::treegen::Archetype;
 use bytemuck::{Pod, Zeroable};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use glam::{DMat3, DVec3, Vec2, Vec3};
@@ -19,13 +18,8 @@ use std::sync::Arc;
 
 pub const TILE_CAP: usize = 1024;
 
-pub const ARCH_OAK: u32 = 0;
-pub const ARCH_BIRCH: u32 = 1;
-pub const ARCH_PINE: u32 = 2;
-pub const ARCH_SPRUCE: u32 = 3;
-pub const ARCH_BUSH: u32 = 4;
-pub const ARCH_FERN: u32 = 5;
-pub const ARCH_ROCK: u32 = 6;
+pub use crate::treegen::{ARCH_BOULDER, ARCH_ROCK};
+use crate::treegen::*;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -129,6 +123,8 @@ pub struct Forest {
     pub extra_slot: u32,
     radius: f64,
     last_scan: Option<DVec3>,
+    /// Running total of resident instances (kept in step with `data`).
+    instance_total: usize,
     wanted: Vec<(f32, TileKey)>,
 }
 
@@ -158,6 +154,7 @@ impl Forest {
             extra_slot: 0,
             radius: body_radius,
             last_scan: None,
+            instance_total: 0,
             wanted: vec![],
         };
         f.configure(tree_radius, ground_radius, body_radius);
@@ -185,6 +182,8 @@ impl Forest {
         self.total_slots = base + 1;
         self.pending.clear();
         self.data.clear();
+        self.instance_total = 0;
+        self.last_scan = None;
         self.version += 1;
         self.cleared_slots = (0..base).collect();
         self.last_scan = None;
@@ -204,6 +203,8 @@ impl Forest {
             }
         }
         self.data.clear();
+        self.instance_total = 0;
+        self.last_scan = None;
         self.pending.clear();
         self.version += 1;
         self.last_scan = None;
@@ -219,7 +220,7 @@ impl Forest {
     }
 
     pub fn instance_count(&self) -> usize {
-        self.data.values().map(|v| v.len()).sum()
+        self.instance_total
     }
 
     /// Every resident tile: (GPU slot, geometry).
@@ -242,6 +243,7 @@ impl Forest {
             let Ok(res) = self.rx.try_recv() else { break };
             self.pending.remove(&res.key);
             if res.version != self.version {
+                self.last_scan = None;
                 continue;
             }
             let layer = &mut self.layers[res.key.layer as usize];
@@ -255,6 +257,7 @@ impl Forest {
             let Some(slot) = layer.free.pop() else { continue };
             layer.resident.insert(res.key, (slot, geo));
             let arc = Arc::new(res.instances);
+            self.instance_total += arc.len();
             self.data.insert(res.key, arc.clone());
             uploads.push(Upload { slot, instances: arc });
             self.stats_generated += 1;
@@ -270,7 +273,9 @@ impl Forest {
                     if let Some((slot, _)) = layer.resident.remove(&k) {
                         layer.free.push(slot);
                         self.cleared_slots.push(slot);
-                        self.data.remove(&k);
+                        if let Some(old) = self.data.remove(&k) {
+                            self.instance_total -= old.len();
+                        }
                     }
                 }
             }
@@ -326,7 +331,7 @@ impl Forest {
                         continue;
                     }
                     let ip = Vec3::from(inst.pos);
-                    if lp.y > ip.y + if inst.arch() == ARCH_ROCK { cr * 1.1 } else { 30.0 } || lp.y + height < ip.y {
+                    if lp.y > ip.y + if inst.arch() == ARCH_ROCK || inst.arch() == ARCH_BOULDER || inst.arch() == ARCH_STUMP { cr * 1.1 } else { 30.0 } || lp.y + height < ip.y {
                         continue;
                     }
                     let d = Vec2::new(lp.x - ip.x, lp.z - ip.z);
@@ -347,8 +352,8 @@ impl Forest {
     }
 
     /// Count instances of each archetype within `radius` of `p` (body frame; for agents).
-    pub fn census(&self, p: DVec3, radius: f32) -> [u32; 8] {
-        let mut out = [0u32; 8];
+    pub fn census(&self, p: DVec3, radius: f32) -> [u32; 32] {
+        let mut out = [0u32; 32];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -360,7 +365,7 @@ impl Forest {
                 for inst in tile.iter() {
                     let ip = Vec3::from(inst.pos);
                     if Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius {
-                        out[(inst.arch() as usize).min(7)] += 1;
+                        out[(inst.arch() as usize).min(31)] += 1;
                     }
                 }
             }
@@ -453,40 +458,101 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             }
             let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
             let rot = r3;
+            // --- biome fields (see also terrain.wgsl, which uses the same moisture noise)
+            let f2 = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, body.seed ^ sd) * 0.5 + 0.5;
+            let near_water = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 14.0, h) } else { 0.0 };
+            let moist = (procgen::fbm3(p, 13, 12, 3, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
+            let conif = body.conifer_factor(p, up, h);
+            let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
+            let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
+            let ch = body.climate_height(h, up);
             if key.layer == 0 {
-                if r1 > dens * 0.95 {
+                // Stand density: open mature stands (trees ~8 m apart) to young thickets (~4.5 m).
+                let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge);
+                if r1 > stand {
                     continue;
                 }
-                let conif = body.conifer_factor(p, up, h);
-                let birch_patch = procgen::fbm3(p, 5, 11, 2, body.seed ^ 0x99) > 0.25;
-                let arch = if r2 < conif {
-                    if rnd(0x54) < 0.55 { ARCH_SPRUCE } else { ARCH_PINE }
-                } else if birch_patch && rnd(0x55) < 0.7 {
-                    ARCH_BIRCH
-                } else {
-                    ARCH_OAK
-                };
-                let scale = 0.62 + 0.55 * rnd(0x56) + 0.15 * dens;
-                out.push(Instance::new(local(0.15), arch, rot, scale));
+                let beech_stand = procgen::smoothstep(0.45, 0.65, f2(5, 11, 2, 0x99));
+                let low = 1.0 - procgen::smoothstep(350.0, 700.0, ch);
+                let dry_ridge = procgen::smoothstep(0.12, 0.35, slope) * (1.0 - moist);
+                let broad = 1.0 - conif;
+                let weights = [
+                    (ARCH_OAK, broad * (1.0 - 0.45 * moist) * (0.35 + 0.65 * low) * (1.0 - 0.6 * beech_stand)),
+                    (ARCH_BEECH, broad * (0.12 + 1.1 * beech_stand) * (1.0 - 0.5 * edge)),
+                    (ARCH_MAPLE, broad * (0.10 + 0.45 * moist)),
+                    (ARCH_BIRCH, broad * 0.14 + edge * 0.9 + conif * 0.12 + thick * broad * 0.2),
+                    (ARCH_SPRUCE, conif * (0.35 + 0.75 * moist) * (1.0 - 0.6 * dry_ridge)),
+                    (ARCH_PINE, conif * (0.30 + 0.7 * (1.0 - moist)) + dry_ridge * 0.6),
+                    (ARCH_SNAG, 0.022 + 0.03 * conif),
+                ];
+                let total: f32 = weights.iter().map(|x| x.1).sum();
+                let mut pick = r2 * total;
+                let mut arch = ARCH_OAK;
+                for (a, wgt) in weights {
+                    if pick < wgt {
+                        arch = a;
+                        break;
+                    }
+                    pick -= wgt;
+                }
+                // second growth form of the common species
+                if rnd(0x58) < 0.45 {
+                    arch = match arch {
+                        ARCH_OAK => ARCH_OAK2,
+                        ARCH_BIRCH => ARCH_BIRCH2,
+                        ARCH_PINE => ARCH_PINE2,
+                        ARCH_SPRUCE => ARCH_SPRUCE2,
+                        a => a,
+                    };
+                }
+                // Age structure: stands share an age, thickets and edges are younger, a few veterans.
+                let stand_age = f2(7, 10, 2, 0xc3);
+                let ind = rnd(0x56);
+                let mut scale = 0.62 + 0.38 * stand_age + 0.30 * (ind - 0.5) - 0.20 * thick - 0.15 * edge;
+                if ind > 0.94 {
+                    scale += 0.28; // veteran
+                }
+                if ind < 0.10 {
+                    scale *= 0.62; // suppressed understorey tree
+                }
+                out.push(Instance::new(local(0.1), arch, rot, scale.clamp(0.38, 1.5)));
             } else {
-                if body.climate_height(h, up) > body.biome.treeline[1] + 150.0 {
-                    continue;
-                }
-                let rock_chance = 0.012 + 0.08 * procgen::smoothstep(0.25, 0.6, slope);
-                if r1 < rock_chance {
-                    let scale = 0.4 + 1.6 * r2 * r2;
-                    out.push(Instance::new(local(0.25 * scale), ARCH_ROCK, rot, scale));
-                    continue;
-                }
-                if slope > 0.5 {
-                    continue;
-                }
-                let fern_p = 0.55 * dens;
-                let bush_p = 0.05 + 0.12 * dens;
-                if r2 < fern_p {
-                    out.push(Instance::new(local(0.05), ARCH_FERN, rot, 0.7 + 0.7 * r3));
-                } else if r2 < fern_p + bush_p {
-                    out.push(Instance::new(local(0.1), ARCH_BUSH, rot, 0.6 + 0.9 * r1.max(r3)));
+                let slope_s = procgen::smoothstep(0.22, 0.6, slope);
+                let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
+                let forest = procgen::smoothstep(0.1, 0.5, dens);
+                let broad = 1.0 - conif;
+                let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
+                let clump = |k: i32, n: u32, sd: u32, lo: f32, hi: f32| procgen::smoothstep(lo, hi, f2(k, n, 2, sd));
+                let fern_patch = clump(3, 6, 0xe1, 0.42, 0.62);
+                let flower_patch = clump(15, 8, 0xe2, 0.56, 0.7);
+                let grass_patch = clump(17, 9, 0xe3, 0.4, 0.65);
+                // nothing but stones grows on steep ground, on barren worlds or far above the tree line
+                let steep = slope > 0.5 || !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
+                // (archetype, probability, sink into the ground, min scale, max scale)
+                let table: [(u32, f32, f32, f32, f32); 13] = [
+                    (ARCH_BOULDER, 0.0015 + 0.02 * slope_s + 0.012 * rocky, 0.35, 0.5, 1.5),
+                    (ARCH_ROCK, 0.010 + 0.07 * slope_s + 0.05 * rocky, 0.08, 0.5, 2.2),
+                    (ARCH_LOG, if steep { 0.0 } else { 0.007 * forest }, 0.0, 0.7, 1.3),
+                    (ARCH_STUMP, if steep { 0.0 } else { 0.004 * forest }, 0.0, 0.7, 1.4),
+                    (ARCH_FERN, if steep { 0.0 } else { forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 }, 0.03, 0.7, 1.5),
+                    (ARCH_BUSH, if steep { 0.0 } else { forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.16 + (1.0 - forest) * 0.006 }, 0.05, 0.6, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { forest * (0.02 + 0.05 * thick) + edge * 0.05 }, 0.0, 0.5, 1.4),
+                    (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 }, 0.0, 0.7, 1.6),
+                    (ARCH_HERB, if steep { 0.0 } else { forest * broad * 0.10 + (1.0 - forest) * 0.05 }, 0.0, 0.7, 1.5),
+                    (ARCH_FLOWER, if steep { 0.0 } else { forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06 }, 0.0, 0.8, 1.3),
+                    (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 }, 0.0, 0.7, 1.6),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { (1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.1 }, 0.0, 0.7, 1.5),
+                    (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 }, 0.0, 0.8, 1.4),
+                ];
+                let mut pick = r1;
+                for (arch, prob, sink, s0, s1) in table {
+                    if pick < prob {
+                        let t = r2 * r2 * 0.6 + r2 * 0.4;
+                        let scale = s0 + (s1 - s0) * t;
+                        out.push(Instance::new(local(sink * scale), arch, rot, scale));
+                        break;
+                    }
+                    pick -= prob;
                 }
             }
         }

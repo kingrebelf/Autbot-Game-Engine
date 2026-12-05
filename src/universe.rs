@@ -214,6 +214,7 @@ impl Universe {
         }
     }
 
+    #[allow(dead_code)]
     pub fn system(&self) -> Option<&StarSystem> {
         self.galaxies.get(self.active[0])?.systems.get(self.active[1])
     }
@@ -248,6 +249,7 @@ fn rot_y(a: f64) -> DQuat {
 /// A point on a body with a local tangent frame (X east, Y up, Z south).
 #[derive(Clone, Copy, Debug)]
 pub struct Site {
+    #[allow(dead_code)]
     pub body: usize,
     pub radius: f64,
     pub up: DVec3,

@@ -38,13 +38,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 fn fs(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
     let n = normalize(i.normal);
-    let dist = length(i.rel);
-    let sh = shadow_factor(i.rel, n, dist);
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    let v = -i.rel / max(dist, 1e-3);
-    let hv = normalize(v + G.sun_dir.xyz);
-    let spec = pow(max(dot(n, hv), 0.0), 48.0) * 0.25;
-    var col = i.color * (sky_ambient(n) + sun * max(dot(n, G.sun_dir.xyz), 0.0) * sh) + sun * spec * sh;
+    var s = surface_default();
+    s.albedo = i.color;
+    s.n = n;
+    s.rough = 0.65;
+    var col = lit(s, i.rel, i.clip.xy);
     col += i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);
 }

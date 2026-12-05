@@ -1,0 +1,430 @@
+// Post-processing chain (see src/postfx.rs for the pass order):
+//   volumetric mist + sun shafts -> temporal anti-aliasing -> screen-space
+//   AO / bounce light (fed back into next frame's shading) -> bloom ->
+//   auto exposure -> tonemap, grade, sharpen.
+// Compiled with common.wgsl + lighting.wgsl in front.
+
+@group(1) @binding(0) var t_a: texture_2d<f32>;
+@group(1) @binding(1) var t_b: texture_2d<f32>;
+@group(1) @binding(2) var t_c: texture_2d<f32>;
+@group(1) @binding(3) var t_d: texture_2d<f32>;     // unfilterable (R32Float)
+@group(1) @binding(4) var t_depth: texture_depth_2d;
+@group(1) @binding(5) var s_clamp: sampler;
+
+struct VOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
+
+@vertex
+fn vs(@builtin(vertex_index) vid: u32) -> VOut {
+    let uv = vec2f(f32((vid << 1u) & 2u), f32(vid & 2u));
+    var o: VOut;
+    o.clip = vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2f(uv.x, 1.0 - uv.y);
+    return o;
+}
+
+fn luma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// Camera-relative position of the surface seen at `uv` with depth `d` (reverse Z).
+fn rel_at(uv: vec2f, d: f32) -> vec3f {
+    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - G.jitter.xy;
+    let p = G.inv_view_proj * vec4f(ndc, max(d, 1e-7), 1.0);
+    return p.xyz / p.w;
+}
+
+fn depth_at(px: vec2i) -> f32 {
+    let dims = vec2i(textureDimensions(t_depth));
+    return textureLoad(t_depth, clamp(px, vec2i(0), dims - 1), 0);
+}
+
+// ------------------------------------------------------------ volumetrics
+// Half-resolution ray march through the shadow cascades: forest mist that
+// catches the sun as visible shafts. rgb = in-scattered light, a = transmittance.
+
+fn mist_density(world_y: f32) -> f32 {
+    let h = world_y - G.light3.x;
+    return G.light.z * exp(-max(h, 0.0) / 45.0);
+}
+
+fn shadow_tap(rel: vec3f, view_dist: f32) -> f32 {
+    var c = 0u;
+    if (view_dist > G.cascade_splits.x) { c = 1u; }
+    if (view_dist > G.cascade_splits.y) { c = 2u; }
+    if (view_dist > G.cascade_splits.z) { c = 3u; }
+    let lp = G.cascade_vp[c] * vec4f(rel, 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+    return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z);
+}
+
+@fragment
+fn fs_vol(i: VOut) -> @location(0) vec4f {
+    if (G.light.z <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let d = depth_at(vec2i(i.clip.xy) * 2);
+    let far = rel_at(i.uv, d);
+    let len = length(far);
+    let dir = far / max(len, 1e-4);
+    let max_d = G.cascade_splits.w * 0.95;
+    let end = select(min(len, max_d), max_d, d <= 0.0);
+    const STEPS: i32 = 24;
+    let noise = ign(i.clip.xy);
+    let L = G.sun_dir.xyz;
+    let mu = dot(dir, L);
+    let g = 0.55;
+    let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)) * 0.8 + 0.2 / (4.0 * PI);
+    let sun = G.sun_color.rgb * G.sun_dir.w * PI;
+    let amb = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * 0.35;
+    var trans = 1.0;
+    var scat = vec3f(0.0);
+    // steps grow with distance so the near field is well sampled
+    var t0 = 0.0;
+    for (var s = 0; s < STEPS; s++) {
+        let f1 = f32(s + 1) / f32(STEPS);
+        let t1 = end * f1 * f1;
+        let ds = t1 - t0;
+        let t = t0 + ds * noise;
+        t0 = t1;
+        let p = dir * t;
+        let sigma = mist_density(p.y + G.cam_pos.y);
+        if (sigma <= 1e-7) { continue; }
+        let vis = shadow_tap(p, t);
+        let step_t = exp(-sigma * ds);
+        let light = sun * phase * vis + amb;
+        scat += trans * (1.0 - step_t) * light;
+        trans *= step_t;
+    }
+    return vec4f(scat, trans);
+}
+
+// Upsample and composite over the scene (blend: one, src-alpha).
+@fragment
+fn fs_vol_apply(i: VOut) -> @location(0) vec4f {
+    let px = 1.0 / vec2f(textureDimensions(t_a));
+    var v = textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, 0.5), 0.0);
+    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, 0.5), 0.0);
+    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, -0.5), 0.0);
+    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, -0.5), 0.0);
+    return v * 0.25;
+}
+
+// -------------------------------------------------------------------- TAA
+
+fn to_ycocg(c: vec3f) -> vec3f {
+    return vec3f(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+fn from_ycocg(c: vec3f) -> vec3f {
+    return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+
+// 5-tap Catmull-Rom history fetch (sharper than bilinear, no ringing clamp needed
+// because the result is clipped to the neighbourhood afterwards).
+fn history_sample(uv: vec2f) -> vec3f {
+    let dims = vec2f(textureDimensions(t_b));
+    let sp = uv * dims;
+    let tc = floor(sp - 0.5) + 0.5;
+    let f = sp - tc;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w12 = w1 + w2;
+    let o12 = w2 / w12;
+    let t0 = (tc - 1.0) / dims;
+    let t3 = (tc + 2.0) / dims;
+    let t12 = (tc + o12) / dims;
+    var r = textureSampleLevel(t_b, s_clamp, vec2f(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y);
+    r += textureSampleLevel(t_b, s_clamp, vec2f(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y);
+    r += textureSampleLevel(t_b, s_clamp, vec2f(t12.x, t12.y), 0.0).rgb * (w12.x * w12.y);
+    r += textureSampleLevel(t_b, s_clamp, vec2f(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y);
+    r += textureSampleLevel(t_b, s_clamp, vec2f(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
+    let wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(r / wsum, vec3f(0.0));
+}
+
+@fragment
+fn fs_taa(i: VOut) -> @location(0) vec4f {
+    let px = vec2i(i.clip.xy);
+    let dims = vec2i(textureDimensions(t_a));
+    let cur = textureLoad(t_a, px, 0).rgb;
+    if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(cur, 1.0); }
+    var dmax = 0.0;
+    var m1 = vec3f(0.0);
+    var m2 = vec3f(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = clamp(px + vec2i(x, y), vec2i(0), dims - 1);
+            dmax = max(dmax, textureLoad(t_depth, q, 0));
+            let c = to_ycocg(textureLoad(t_a, q, 0).rgb);
+            m1 += c;
+            m2 += c * c;
+        }
+    }
+    m1 /= 9.0;
+    let sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
+    var pc: vec4f;
+    if (dmax > 0.0) {
+        pc = G.prev_view_proj * vec4f(rel_at(i.uv, dmax) + G.cam_delta.xyz, 1.0);
+    } else {
+        pc = G.prev_view_proj * vec4f(normalize(rel_at(i.uv, 1e-6)), 0.0);
+    }
+    let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(cur, 1.0); }
+    var hist = to_ycocg(history_sample(puv));
+    // variance clipping towards the neighbourhood mean
+    let gamma = 1.1;
+    let lo = m1 - sigma * gamma;
+    let hi = m1 + sigma * gamma;
+    let centre = 0.5 * (lo + hi);
+    let ext = 0.5 * (hi - lo) + 1e-5;
+    let dv = hist - centre;
+    let unit = abs(dv / ext);
+    let k = max(unit.x, max(unit.y, unit.z));
+    if (k > 1.0) { hist = centre + dv / k; }
+    let h = from_ycocg(hist);
+    let blend = 0.08;
+    let wc = blend / (1.0 + luma(cur));
+    let wh = (1.0 - blend) / (1.0 + luma(h));
+    return vec4f(max((cur * wc + h * wh) / (wc + wh), vec3f(0.0)), 1.0);
+}
+
+// ------------------------------------------- screen-space AO + bounce light
+// t_a = this frame's resolved colour, t_b = previous result, t_d = previous
+// view distance. Output 0: rgb bounce irradiance, a = AO. Output 1: view distance.
+
+struct GiOut { @location(0) gi: vec4f, @location(1) dist: vec4f };
+
+@fragment
+fn fs_gi(i: VOut) -> GiOut {
+    var o: GiOut;
+    let px = vec2i(i.clip.xy);
+    let dims = vec2f(textureDimensions(t_depth));
+    let d = depth_at(px);
+    if (d <= 0.0) {
+        o.gi = vec4f(0.0, 0.0, 0.0, 1.0);
+        o.dist = vec4f(1e9);
+        return o;
+    }
+    let p = rel_at(i.uv, d);
+    let dist = length(p);
+    o.dist = vec4f(dist);
+    // normal from the smaller depth step on each axis
+    let inv = 1.0 / dims;
+    let pl = rel_at(i.uv - vec2f(inv.x, 0.0), depth_at(px - vec2i(1, 0)));
+    let pr = rel_at(i.uv + vec2f(inv.x, 0.0), depth_at(px + vec2i(1, 0)));
+    let pu = rel_at(i.uv - vec2f(0.0, inv.y), depth_at(px - vec2i(0, 1)));
+    let pd = rel_at(i.uv + vec2f(0.0, inv.y), depth_at(px + vec2i(0, 1)));
+    let dx = select(pr - p, p - pl, dot(p - pl, p - pl) < dot(pr - p, pr - p));
+    let dy = select(pd - p, p - pu, dot(p - pu, p - pu) < dot(pd - p, pd - p));
+    var n = normalize(cross(dy, dx));
+    if (dot(n, p) > 0.0) { n = -n; }
+
+    let radius = clamp(0.25 + dist * 0.035, 0.3, 3.5);         // metres
+    let r_px = clamp(radius / (dist * G.screen.w), 4.0, 160.0); // pixels
+    let rot = ign(i.clip.xy) * 6.2831853;
+    const N: i32 = 8;
+    var occ = 0.0;
+    var bounce = vec3f(0.0);
+    for (var s = 0; s < N; s++) {
+        let fr = (f32(s) + 0.5) / f32(N);
+        let a = f32(s) * 2.399963 + rot;
+        let off = vec2f(cos(a), sin(a)) * r_px * sqrt(fr);
+        let suv = i.uv + off * inv;
+        if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { continue; }
+        let spx = vec2i(suv * dims);
+        let sd = depth_at(spx);
+        if (sd <= 0.0) { continue; }
+        let sp = rel_at((vec2f(spx) + 0.5) * inv, sd);
+        let v = sp - p;
+        let l2 = dot(v, v);
+        let l = sqrt(l2) + 1e-4;
+        let nv = dot(n, v) / l;
+        let fall = clamp(1.0 - l2 / (radius * radius), 0.0, 1.0);
+        let w = max(nv - 0.08, 0.0) * fall;
+        occ += w;
+        bounce += textureLoad(t_a, spx, 0).rgb * w;
+    }
+    var ao = clamp(1.0 - occ / f32(N) * 3.2, 0.0, 1.0);
+    ao = ao * ao;
+    var gi = min(bounce / f32(N) * 1.6, vec3f(8.0));
+
+    // temporal accumulation
+    let pc = G.prev_view_proj * vec4f(p + G.cam_delta.xyz, 1.0);
+    let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    if (G.light.w > 0.5 && pc.w > 0.0 && all(puv >= vec2f(0.0)) && all(puv < vec2f(1.0))) {
+        let ppx = vec2i(puv * dims);
+        let pdist = textureLoad(t_d, ppx, 0).x;
+        let my = length(p + G.cam_delta.xyz);
+        if (abs(pdist - my) < 0.04 * my + 0.08) {
+            let prev = textureLoad(t_b, ppx, 0);
+            ao = mix(prev.a, ao, 0.1);
+            gi = mix(prev.rgb, gi, 0.1);
+        }
+    }
+    o.gi = vec4f(gi, ao);
+    return o;
+}
+
+// ------------------------------------------------------------------ bloom
+
+// 13-tap downsample (Jimenez 2014). The first pass uses Karis weighting so a
+// single very bright pixel cannot flicker.
+fn down13(uv: vec2f, karis: bool) -> vec3f {
+    let px = 1.0 / vec2f(textureDimensions(t_a));
+    let a = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(-2.0, -2.0), 0.0).rgb;
+    let b = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(0.0, -2.0), 0.0).rgb;
+    let c = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(2.0, -2.0), 0.0).rgb;
+    let d = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(-2.0, 0.0), 0.0).rgb;
+    let e = textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb;
+    let f = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(2.0, 0.0), 0.0).rgb;
+    let g = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(-2.0, 2.0), 0.0).rgb;
+    let h = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(0.0, 2.0), 0.0).rgb;
+    let k = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(2.0, 2.0), 0.0).rgb;
+    let j = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(-1.0, -1.0), 0.0).rgb;
+    let l = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(1.0, -1.0), 0.0).rgb;
+    let m = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(-1.0, 1.0), 0.0).rgb;
+    let n = textureSampleLevel(t_a, s_clamp, uv + px * vec2f(1.0, 1.0), 0.0).rgb;
+    if (karis) {
+        let g0 = (a + b + d + e) * 0.25;
+        let g1 = (b + c + e + f) * 0.25;
+        let g2 = (d + e + g + h) * 0.25;
+        let g3 = (e + f + h + k) * 0.25;
+        let g4 = (j + l + m + n) * 0.25;
+        let w0 = 0.125 / (1.0 + luma(g0));
+        let w1 = 0.125 / (1.0 + luma(g1));
+        let w2 = 0.125 / (1.0 + luma(g2));
+        let w3 = 0.125 / (1.0 + luma(g3));
+        let w4 = 0.5 / (1.0 + luma(g4));
+        return (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
+    }
+    return e * 0.125 + (a + c + g + k) * 0.03125 + (b + d + f + h) * 0.0625 + (j + l + m + n) * 0.125;
+}
+
+@fragment
+fn fs_bloom_first(i: VOut) -> @location(0) vec4f { return vec4f(down13(i.uv, true), 1.0); }
+
+@fragment
+fn fs_bloom_down(i: VOut) -> @location(0) vec4f { return vec4f(down13(i.uv, false), 1.0); }
+
+// 3x3 tent upsample, blended into the next larger mip.
+@fragment
+fn fs_bloom_up(i: VOut) -> @location(0) vec4f {
+    let px = 1.0 / vec2f(textureDimensions(t_a));
+    var c = textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb * 4.0;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(1.0, 0.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-1.0, 0.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.0, 1.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.0, -1.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(1.0, 1.0), 0.0).rgb;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-1.0, 1.0), 0.0).rgb;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(1.0, -1.0), 0.0).rgb;
+    c += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-1.0, -1.0), 0.0).rgb;
+    return vec4f(c / 16.0, 0.5);
+}
+
+// ---------------------------------------------------------- auto exposure
+// Centre-weighted log-average luminance of the smallest bloom mip, blended
+// into a 1x1 texture (alpha = adaptation rate).
+
+@fragment
+fn fs_exposure(i: VOut) -> @location(0) vec4f {
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+            let uv = (vec2f(f32(x), f32(y)) + 0.5) / 8.0;
+            let l = luma(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb);
+            // seen from space, the black sky is not part of the subject: meter the lit surface only
+            let w = (1.0 - 0.6 * length(uv - 0.5)) * mix(1.0, smoothstep(0.004, 0.02, l), G.space.w);
+            sum += log(max(l, 1e-5)) * w;
+            wsum += w;
+        }
+    }
+    if (wsum < 0.05) { return vec4f(vec3f(0.25), clamp(G.light2.w, 0.0, 1.0)); }
+    return vec4f(vec3f(exp(sum / wsum)), clamp(G.light2.w, 0.0, 1.0));
+}
+
+// ---------------------------------------------------- tonemap and grading
+
+fn aces(x: vec3f) -> vec3f {
+    let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+}
+
+fn agx_contrast(x: vec3f) -> vec3f {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+// AgX (minimal fit) with a moderately punchy look. Returns display-linear.
+fn agx(c: vec3f) -> vec3f {
+    let m = mat3x3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+                    0.0784335999999992, 0.878468636469772, 0.0784336,
+                    0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    let mi = mat3x3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+                     -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+                     -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    var v = m * max(c, vec3f(0.0));
+    v = clamp(log2(max(v, vec3f(1e-10))), vec3f(min_ev), vec3f(max_ev));
+    v = (v - min_ev) / (max_ev - min_ev);
+    v = agx_contrast(v);
+    // look: slope / power / saturation
+    let l = luma(v);
+    v = pow(max(v, vec3f(0.0)), vec3f(1.12));
+    v = l + 1.3 * (v - l);
+    v = mi * v;
+    return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+}
+
+fn exposure_scale() -> f32 {
+    let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
+    // Partial adaptation: dark scenes stay darker than bright ones.
+    let auto_e = 0.26 / pow(avg, 0.85);
+    return clamp(auto_e, 0.05, 40.0) * G.post.x;
+}
+
+fn display(hdr_in: vec3f, e: f32) -> vec3f {
+    var c = hdr_in * e;
+    // white balance (warm/cool) in linear light
+    let wb = G.light3.w;
+    c *= vec3f(1.0 + 0.06 * wb, 1.0, 1.0 - 0.06 * wb);
+    if (G.light3.y < 0.5) { c = aces(c); } else { c = agx(c); }
+    return c;
+}
+
+@fragment
+fn fs_final(i: VOut) -> @location(0) vec4f {
+    let e = exposure_scale();
+    let px = 1.0 / vec2f(textureDimensions(t_a));
+    let bloom = textureSampleLevel(t_b, s_clamp, i.uv, 0.0).rgb;
+    let k = G.light2.x;
+    let centre = mix(textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb, bloom, k);
+    var c = display(centre, e);
+    // contrast-adaptive sharpen in display space
+    let sharp = G.light2.z;
+    if (sharp > 0.0) {
+        let n0 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv + vec2f(px.x, 0.0), 0.0).rgb, bloom, k), e);
+        let n1 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv - vec2f(px.x, 0.0), 0.0).rgb, bloom, k), e);
+        let n2 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv + vec2f(0.0, px.y), 0.0).rgb, bloom, k), e);
+        let n3 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv - vec2f(0.0, px.y), 0.0).rgb, bloom, k), e);
+        let mn = min(c, min(min(n0, n1), min(n2, n3)));
+        let mx = max(c, max(max(n0, n1), max(n2, n3)));
+        let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
+        let w = -amp * (0.125 + 0.075 * sharp) * sharp;
+        c = clamp((c + (n0 + n1 + n2 + n3) * w) / (1.0 + 4.0 * w), vec3f(0.0), vec3f(1.0));
+    }
+    // contrast around mid grey, then saturation
+    let ct = G.light2.y;
+    c = pow(c, vec3f(1.0 / 2.2));
+    c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
+    let l = luma(c);
+    c = mix(vec3f(l), c, G.post.y);
+    let d = length(i.uv - 0.5);
+    c *= 1.0 - G.post.z * d * d;
+    // dither against banding
+    let n = fract(sin(dot(i.clip.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
+    c = clamp(c + n / 255.0, vec3f(0.0), vec3f(1.0));
+    if (G.post.w > 0.5) { c = pow(c, vec3f(2.2)); }
+    return vec4f(c, 1.0);
+}

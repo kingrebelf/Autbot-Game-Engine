@@ -9,7 +9,7 @@ use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
-pub const MAX_ARCH: usize = 8;
+pub const MAX_ARCH: usize = 24; // must match cull.wgsl
 pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -23,6 +23,10 @@ const MAX_ENTS: usize = 4096;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
+/// Top-down sky occlusion map: resolution and half extent in metres.
+const SKY_MAP_RES: u32 = 1024;
+const SKY_MAP_HALF: f32 = 160.0;
+const SKY_MAP_TOP: f32 = 400.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -40,6 +44,18 @@ pub struct Globals {
     pub cascade_splits: [f32; 4],
     pub misc: [f32; 4],
     pub frustum: [[f32; 4]; 6],
+    // --- filled by the renderer (temporal reprojection)
+    pub prev_view_proj: [[f32; 4]; 4],
+    pub cam_delta: [f32; 4],
+    pub jitter: [f32; 4],
+    // --- filled by the engine (see shaders/common.wgsl for the meaning of each component)
+    pub post: [f32; 4],
+    pub light: [f32; 4],
+    pub light2: [f32; 4],
+    pub light3: [f32; 4],
+    // --- filled by the renderer (sky occlusion map)
+    pub sky_vp: [[f32; 4]; 4],
+    pub sky_occ: [f32; 4],
     // planet additions (see shaders/common.wgsl)
     pub planet: [f32; 4],
     pub space: [f32; 4],
@@ -59,6 +75,7 @@ struct PassU {
 struct ArchGpu {
     lod_d: [f32; 4],
     bound: [f32; 4],
+    thin: [f32; 4],
 }
 
 #[repr(C)]
@@ -66,6 +83,8 @@ struct ArchGpu {
 struct CullParams {
     planes: [[f32; 4]; 30],
     counts: [u32; 4],
+    view: [[f32; 4]; 5],
+    lod: [f32; 4],
 }
 
 #[repr(C)]
@@ -105,27 +124,24 @@ pub struct FrameData<'a> {
     pub cull_planes: [[Vec4; 6]; NUM_VIEWS],
     pub nodes: &'a [Node],
     pub shadow_nodes: &'a [Node],
-    /// first and one-past-last shadow node of each cascade
-    pub shadow_ranges: [(u32, u32); 4],
     /// nodes that need the sea-level surface drawn
     pub water_nodes: &'a [Node],
     /// the `Planets` uniform block (see shaders/planet.wgsl)
     pub planets: &'a [u8],
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
+    /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
+    /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
+    pub rebase: Option<(Mat4, Vec3)>,
     pub entities: &'a [EntityDraw],
     pub glyphs: &'a [Glyph],
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
     pub ground_d: f32,
-}
-
-pub struct Targets {
-    hdr_msaa: Option<wgpu::TextureView>,
-    hdr: wgpu::TextureView,
-    depth: wgpu::TextureView,
-    post_bg: wgpu::BindGroup,
+    pub cull: crate::culling::CullFrame,
+    /// Leading `shadow_nodes` to draw per cascade (see `shadows::sort_casters`).
+    pub shadow_node_counts: [u32; 4],
 }
 
 pub struct Renderer {
@@ -136,6 +152,8 @@ pub struct Renderer {
     pub width: u32,
     pub height: u32,
     pub msaa: u32,
+    /// Internal resolution = window size x render_scale (see `internal_size`).
+    pub render_scale: f32,
     globals_buf: wgpu::Buffer,
     stamps_buf: wgpu::Buffer,
     planets_buf: wgpu::Buffer,
@@ -145,8 +163,23 @@ pub struct Renderer {
     pub shadow_res: u32,
     sky_view: wgpu::TextureView,
     bgl_globals: wgpu::BindGroupLayout,
-    bg_main: wgpu::BindGroup,
+    /// Scene bind groups, one per feedback parity (see postfx.rs).
+    bg_main: [wgpu::BindGroup; 2],
+    /// Shadow map and sky, but no screen-space feedback (post passes).
+    bg_post: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
+    shadow_array_view: wgpu::TextureView,
+    postfx: crate::postfx::PostFx,
+    prev_vp: Mat4,
+    prev_cam: Vec3,
+    /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge).
+    pub capture_frames: u32,
+    force_adapt: f32,
+    // top-down vegetation depth for sky occlusion
+    sky_map_view: wgpu::TextureView,
+    dummy_depth2d_view: wgpu::TextureView,
+    sky_center: Vec3,
+    sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     bg_sky_out: wgpu::BindGroup,
     bg_pass: wgpu::BindGroup,
@@ -158,8 +191,13 @@ pub struct Renderer {
     veg_vbuf: wgpu::Buffer,
     veg_ibuf: wgpu::Buffer,
     lod_ranges: Vec<Vec<MeshRange>>,
+    /// Per archetype and LOD: mesh has alpha-tested (cut-out) materials.
+    lod_cutout: Vec<Vec<bool>>,
     arch_buf: wgpu::Buffer,
     arch_cpu: Vec<ArchGpu>,
+    arch_dist: Vec<f32>,
+    bg_vegtex: wgpu::BindGroup,
+    bg_groundtex: wgpu::BindGroup,
     inst_buf: wgpu::Buffer,
     counts_buf: wgpu::Buffer,
     args_buf: wgpu::Buffer,
@@ -172,6 +210,14 @@ pub struct Renderer {
     bgl_veg: wgpu::BindGroupLayout,
     slots_buf: wgpu::Buffer,
     visible_buf: wgpu::Buffer,
+    // cluster (tile) culling
+    tile_bounds_buf: wgpu::Buffer,
+    tile_list_buf: wgpu::Buffer,
+    tile_dispatch_buf: wgpu::Buffer,
+    bgl_tiles: wgpu::BindGroupLayout,
+    bg_tiles: wgpu::BindGroup,
+    p_cull_tiles: wgpu::ComputePipeline,
+    p_finalize_tiles: wgpu::ComputePipeline,
     // terrain
     grid_ibuf: wgpu::Buffer,
     grid_index_count: u32,
@@ -196,9 +242,7 @@ pub struct Renderer {
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
-    // post / text
-    post_buf: wgpu::Buffer,
-    bgl_post: wgpu::BindGroupLayout,
+    // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
     bg_text: wgpu::BindGroup,
@@ -211,15 +255,19 @@ pub struct Renderer {
     p_terrain_shadow: wgpu::RenderPipeline,
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
+    p_veg_pre: wgpu::RenderPipeline,
+    p_veg_equal: wgpu::RenderPipeline,
+    p_veg_shadow_opaque: wgpu::RenderPipeline,
     p_grass: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     p_ent: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
-    p_post: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
-    targets: Targets,
     pub stats: RenderStats,
+    pub perf: crate::perf::Perf,
+    args_peek: crate::perf::BufferPeek,
+    pub hiz: crate::hiz::HiZ,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize)]
@@ -228,10 +276,20 @@ pub struct RenderStats {
     pub resident_tiles: u32,
     pub resident_instances: u32,
     pub draw_calls: u32,
+    pub tiles_uploaded: u32,
+    /// Vegetation instances / triangles drawn per view (0 = camera, 1..=4 = shadow cascades),
+    /// read back from the GPU a few frames late.
+    pub veg_instances: [u32; NUM_VIEWS],
+    pub veg_triangles: [u64; NUM_VIEWS],
+    /// Camera-view tree instances per LOD.
+    pub tree_lod_instances: [u32; 4],
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = if with_common { format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), src) } else { src.to_string() };
+    let full = if with_common { format!("{}
+{}
+{}
+{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -280,7 +338,7 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
             apply_limit_buckets: false,
         })
         .await?;
-    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL);
+    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES);
     if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
         anyhow::bail!("GPU does not support INDIRECT_FIRST_INSTANCE (needed for GPU-driven rendering)");
     }
@@ -318,7 +376,9 @@ impl Renderer {
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
         let adapter_name = format!("{} ({:?})", gpu.adapter.get_info().name, gpu.adapter.get_info().backend);
-        let msaa = if msaa >= 4 { 4 } else { 1 };
+        // Anti-aliasing is temporal (see postfx.rs); the scene is rendered single-sample.
+        let _ = msaa;
+        let msaa = 1;
         let copy_dst = wgpu::BufferUsages::COPY_DST;
 
         // --- shared resources
@@ -395,28 +455,53 @@ impl Renderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry { binding: 5, visibility: ALL, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-                uniform_entry(6, false, ALL),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                uniform_entry(9, false, ALL),
             ],
         });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("globals bg"),
-                layout: &bgl_globals,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: globals_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: stamps_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(sky) },
-                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&lin_sampler) },
-                    wgpu::BindGroupEntry { binding: 6, resource: planets_buf.as_entire_binding() },
-                ],
-            })
+        let m_postfx = module(&device, "postfx", include_str!("../shaders/postfx.wgsl"), true);
+        let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
+        let depth2d = |label: &str, size: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: DEPTH_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
         };
-        let bg_main = make_g(&shadow_array_view, &sky_view);
-        let bg_shadow = make_g(&dummy_depth_view, &sky_view);
-        let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view);
+        let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
+        let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
+        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf)
+        };
+        let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
+        let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
 
         let bgl_pass = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("pass"), entries: &[uniform_entry(0, true, ALL)] });
         let bg_pass = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -445,6 +530,7 @@ impl Renderer {
         // --- vegetation meshes
         let mut all = Mesh::default();
         let mut lod_ranges = vec![];
+        let mut lod_cutout = vec![];
         let mut arch_cpu = vec![];
         for a in archs {
             let mut ranges = vec![];
@@ -454,12 +540,19 @@ impl Renderer {
                 all.indices.extend_from_slice(&m.indices);
             }
             lod_ranges.push(ranges);
-            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, 1.0] });
+            // leaf cards and impostors are cut out in veg.wgsl
+            lod_cutout.push(a.lods.iter().map(|m| m.vertices.iter().any(|v| matches!(v.flags & 0xff, 1 | 2 | 3))).collect::<Vec<bool>>());
+            let tree = a.class == crate::treegen::Class::Tree;
+            let shadow = if !a.casts_shadow { 0.0 } else if tree { 1.0 } else { 0.5 };
+            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow], thin: [0.0; 4] });
         }
+        let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
+        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
         let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
-        let arch_buf = buf(&device, "arch", (MAX_ARCH * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
 
         // slot capacities
         let mut slots = vec![[0u32; 2]; NUM_SLOTS];
@@ -469,20 +562,27 @@ impl Renderer {
             for a in 0..MAX_ARCH {
                 for l in 0..4 {
                     let slot = (v * MAX_ARCH + a) * 4 + l;
-                    let is_tree = a < 4;
+                    let is_tree = a < archs.len() && archs[a].class == crate::treegen::Class::Tree;
+                    // A LOD that has at least as many triangles as the finer one before it only
+                    // pays off for the camera (less overdraw / aliasing); shadows skip it and the
+                    // culling pass falls through to the next coarser LOD.
+                    let dominated = |a: usize, l: usize| l > 0 && l + 1 < archs[a].lods.len() && archs[a].lods[l].triangles() >= archs[a].lods[l - 1].triangles();
                     let cap: u32 = match (v, is_tree, l) {
                         _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
-                        (0, true, 0) => 24_000,
-                        (0, true, 1) => 96_000,
-                        (0, true, 2) => 220_000,
-                        (0, true, 3) => 900_000,
-                        (0, false, _) => 80_000,
-                        (1, true, 0) => 12_000,
+                        _ if v > 0 && !archs[a].casts_shadow => 0,
+                        _ if v > 0 && dominated(a, l) => 0,
+                        (0, true, 0) => 8_000,
+                        (0, true, 1) => 60_000,
+                        (0, true, 2) => 200_000,
+                        (0, true, 3) => 1_500_000,
+                        (0, false, 0) => 24_000,
+                        (0, false, _) => 40_000,
+                        (1, true, 0) => 6_000,
                         (_, true, 0) => 0,
                         (_, true, 1) => 40_000,
-                        (_, true, 2) => 90_000,
+                        (_, true, 2) => 60_000,
                         (_, true, 3) => 200_000,
-                        (_, false, _) => 24_000,
+                        (1 | 2, false, _) => 12_000,
                         _ => 0,
                     };
                     slots[slot] = [offset, cap];
@@ -500,7 +600,7 @@ impl Renderer {
         log::info!("visible list capacity: {} entries ({} MB)", offset, offset as u64 * 4 / 1_000_000);
         let slots_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("slots"), contents: bytemuck::cast_slice(&slots), usage: wgpu::BufferUsages::STORAGE });
         let visible_buf = buf(&device, "visible", offset as u64 * 4, wgpu::BufferUsages::STORAGE);
-        let args_buf = buf(&device, "args", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | copy_dst);
+        let args_buf = buf(&device, "args", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC | copy_dst);
         let cull_buf = buf(&device, "cull params", std::mem::size_of::<CullParams>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
         let inst_bytes = total_slots as u64 * TILE_CAP as u64 * 16;
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -520,14 +620,22 @@ impl Renderer {
                 storage_entry(5, false, cs),
                 uniform_entry(6, false, cs),
                 storage_entry(7, true, cs),
+                storage_entry(8, true, cs),
             ],
         });
+        let bgl_tiles = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cull tiles"),
+            entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs), storage_entry(3, false, cs), storage_entry(4, true, cs), uniform_entry(6, false, cs)],
+        });
+        let tile_dispatch_buf = buf(&device, "tile dispatch", 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let (tile_bounds_buf, tile_list_buf) = Self::make_tile_buffers(&device, total_slots);
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
             entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_xf_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf);
+        let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf, &tile_xf_buf);
 
         // --- terrain
         let mut grid_idx = vec![];
@@ -573,22 +681,8 @@ impl Renderer {
         let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX });
         let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
 
-        // --- post & text
-        let post_buf = buf(&device, "post", 16, wgpu::BufferUsages::UNIFORM | copy_dst);
+        // --- text
         let fs = wgpu::ShaderStages::FRAGMENT;
-        let bgl_post = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("post"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: fs,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: fs, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-                uniform_entry(2, false, fs),
-            ],
-        });
         let atlas = Self::font_atlas(&device, &queue);
         let glyph_buf = buf(&device, "glyphs", (MAX_GLYPHS * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let text_screen_buf = buf(&device, "text screen", 16, wgpu::BufferUsages::UNIFORM | copy_dst);
@@ -617,27 +711,33 @@ impl Renderer {
 
         // --- pipelines
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
-        let m_cull = module(&device, "cull", include_str!("../shaders/cull.wgsl"), true);
+        let cull_shared = include_str!("../shaders/cull_shared.wgsl");
+        let m_cull = module(&device, "cull", &format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl")), true);
+        let m_cull_tiles = module(&device, "cull tiles", &format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl")), true);
         let m_sky = module(&device, "sky", include_str!("../shaders/sky.wgsl"), true);
         let m_terrain = module(&device, "terrain", include_str!("../shaders/terrain.wgsl"), true);
         let m_veg = module(&device, "veg", include_str!("../shaders/veg.wgsl"), true);
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
         let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
-        let m_post = module(&device, "post", include_str!("../shaders/post.wgsl"), false);
         let m_text = module(&device, "text", include_str!("../shaders/text.wgsl"), false);
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
         };
-        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull)]);
+        let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
+        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
+        let l_tiles = layout(&[Some(&bgl_globals), Some(&bgl_tiles), Some(&hiz.bgl_cull)]);
+        let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
+        let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
         let p_grass_prep = compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep");
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
-        let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg)]);
+        let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
+        let l_terrain = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&bgl_groundtex)]);
         let l_simple = layout(&[Some(&bgl_globals), Some(&bgl_pass)]);
         let msaa_state = |a2c: bool| wgpu::MultisampleState { count: msaa, mask: !0, alpha_to_coverage_enabled: a2c && msaa > 1 };
         let depth_main = |write: bool, cmp: wgpu::CompareFunction| {
@@ -681,24 +781,29 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = render("terrain", &l_storage, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
+        let p_terrain = render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_terrain_shadow = render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
+        // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
+        let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
+        let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true));
+        let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
+        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
         let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
-        let l_post = layout(&[Some(&bgl_post)]);
-        let out_target = [Some(wgpu::ColorTargetState { format: out_format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
-        let p_post = render("post", &l_post, &m_post, "vs", Some("fs"), &[], &out_target, prim(None), None, ms1);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1);
 
-        let targets = Self::make_targets(&device, width, height, msaa, &bgl_post, &lin_sampler, &post_buf);
-
-        let mut r = Renderer {
+        let perf = crate::perf::Perf::new(&device, &queue);
+        let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
+        let r = Renderer {
+            perf,
+            args_peek,
+            hiz,
             device,
             queue,
             adapter_name,
@@ -706,6 +811,7 @@ impl Renderer {
             width,
             height,
             msaa,
+            render_scale: 1.0,
             globals_buf,
             stamps_buf,
             planets_buf,
@@ -716,7 +822,18 @@ impl Renderer {
             sky_view,
             bgl_globals,
             bg_main,
+            bg_post,
             bg_shadow,
+            shadow_array_view,
+            postfx,
+            prev_vp: Mat4::IDENTITY,
+            prev_cam: Vec3::ZERO,
+            capture_frames: 24,
+            force_adapt: 0.0,
+            sky_map_view,
+            dummy_depth2d_view,
+            sky_center: Vec3::splat(1e9),
+            sky_age: 0,
             bg_skybake,
             bg_sky_out,
             bg_pass,
@@ -727,8 +844,12 @@ impl Renderer {
             veg_vbuf,
             veg_ibuf,
             lod_ranges,
+            lod_cutout,
             arch_buf,
             arch_cpu,
+            arch_dist,
+            bg_vegtex,
+            bg_groundtex,
             inst_buf,
             counts_buf,
             args_buf,
@@ -741,6 +862,13 @@ impl Renderer {
             bgl_veg,
             slots_buf,
             visible_buf,
+            tile_bounds_buf,
+            tile_list_buf,
+            tile_dispatch_buf,
+            bgl_tiles,
+            bg_tiles,
+            p_cull_tiles,
+            p_finalize_tiles,
             grid_ibuf,
             grid_index_count: grid_idx.len() as u32,
             nodes_buf,
@@ -762,8 +890,6 @@ impl Renderer {
             ent_meshes,
             ent_buf,
             bg_ent,
-            post_buf,
-            bgl_post,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -775,14 +901,15 @@ impl Renderer {
             p_terrain_shadow,
             p_veg,
             p_veg_shadow,
+            p_veg_pre,
+            p_veg_equal,
+            p_veg_shadow_opaque,
             p_grass,
             p_sky,
             p_water,
             p_ent,
             p_ent_shadow,
-            p_post,
             p_text,
-            targets,
             stats: RenderStats::default(),
         };
         r.write_zero_counts();
@@ -825,6 +952,7 @@ impl Renderer {
         args: &wgpu::Buffer,
         visible: &wgpu::Buffer,
         cull: &wgpu::Buffer,
+        tile_list: &wgpu::Buffer,
         tile_xf: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
@@ -833,41 +961,62 @@ impl Renderer {
         let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull bg"),
             layout: bgl_cull,
-            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_xf)],
+            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list), e(8, tile_xf)],
         });
         let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf)] });
         (bg_cull, bg_veg)
     }
 
-    fn make_targets(device: &wgpu::Device, w: u32, h: u32, msaa: u32, bgl_post: &wgpu::BindGroupLayout, samp: &wgpu::Sampler, post_buf: &wgpu::Buffer) -> Targets {
-        let tex = |label: &str, format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let ra = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let hdr = tex("hdr", HDR_FORMAT, 1, ra | wgpu::TextureUsages::TEXTURE_BINDING);
-        let hdr_msaa = if msaa > 1 { Some(tex("hdr msaa", HDR_FORMAT, msaa, ra)) } else { None };
-        let depth = tex("depth", DEPTH_FORMAT, msaa, ra);
-        let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post bg"),
-            layout: bgl_post,
+    fn make_tile_buffers(device: &wgpu::Device, total_slots: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let bounds = buf(device, "tile bounds", total_slots as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let list = buf(device, "tile list", (total_slots as u64 + 1) * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        (bounds, list)
+    }
+
+    fn make_tile_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, counts: &wgpu::Buffer, bounds: &wgpu::Buffer, list: &wgpu::Buffer, dispatch: &wgpu::Buffer, cull: &wgpu::Buffer, tile_xf: &wgpu::Buffer) -> wgpu::BindGroup {
+        fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cull tiles bg"), layout, entries: &[e(0, counts), e(1, bounds), e(2, list), e(3, dispatch), e(4, tile_xf), e(6, cull)] })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_globals_bg(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        globals: &wgpu::Buffer,
+        stamps: &wgpu::Buffer,
+        shadow: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
+        sky: &wgpu::TextureView,
+        lin_sampler: &wgpu::Sampler,
+        feedback: (&wgpu::TextureView, &wgpu::TextureView),
+        sky_map: &wgpu::TextureView,
+        planets: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals bg"),
+            layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(samp) },
-                wgpu::BindGroupEntry { binding: 2, resource: post_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: stamps.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(sky) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(lin_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(feedback.0) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(feedback.1) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky_map) },
+                wgpu::BindGroupEntry { binding: 9, resource: planets.as_entire_binding() },
             ],
-        });
-        Targets { hdr_msaa, hdr, depth, post_bg }
+        })
+    }
+
+    /// Re-create the scene bind groups after the shadow map or the screen targets change.
+    fn rebuild_scene_groups(&mut self) {
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf);
+        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
+        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -876,7 +1025,28 @@ impl Renderer {
         }
         self.width = w;
         self.height = h;
-        self.targets = Self::make_targets(&self.device, w, h, self.msaa, &self.bgl_post, &self.lin_sampler, &self.post_buf);
+        let (rw, rh) = self.internal_size();
+        self.postfx.resize(&self.device, rw, rh);
+        self.rebuild_scene_groups();
+        self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+    }
+
+    /// Size of the scene render targets: the output size times `render_scale`.
+    /// The post pass resamples to the output size; text and HUD stay at output resolution.
+    pub fn internal_size(&self) -> (u32, u32) {
+        let max = self.device.limits().max_texture_dimension_2d.min(8192);
+        let f = |v: u32| ((v as f32 * self.render_scale).round() as u32).clamp(16, max);
+        (f(self.width), f(self.height))
+    }
+
+    /// Decouple the internal resolution from the window: below 1 renders fewer pixels and
+    /// upscales, above 1 supersamples.
+    pub fn set_render_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() { scale.clamp(0.25, 2.0) } else { 1.0 };
+        if (scale - self.render_scale).abs() > 1e-4 {
+            self.render_scale = scale;
+            self.resize(self.width, self.height);
+        }
     }
 
     pub fn set_shadow_resolution(&mut self, res: u32) {
@@ -886,19 +1056,8 @@ impl Renderer {
         }
         let (tex, layers) = Self::make_shadow(&self.device, res);
         let view = tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        self.bg_main = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals bg"),
-            layout: &self.bgl_globals,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.stamps_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.sky_view) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.lin_sampler) },
-                wgpu::BindGroupEntry { binding: 6, resource: self.planets_buf.as_entire_binding() },
-            ],
-        });
+        self.shadow_array_view = view;
+        self.rebuild_scene_groups();
         self.shadow_tex = tex;
         self.shadow_layers = layers;
         self.shadow_res = res;
@@ -910,7 +1069,11 @@ impl Renderer {
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.tile_xf_buf = buf(&self.device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_xf_buf);
+        let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
+        self.tile_bounds_buf = tb;
+        self.tile_list_buf = tl;
+        self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf, &self.tile_xf_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -936,6 +1099,17 @@ impl Renderer {
                 self.queue.write_buffer(&self.inst_buf, u.slot as u64 * TILE_CAP as u64 * 16, bytemuck::cast_slice::<Instance, u8>(&u.instances[..n]));
             }
             self.queue.write_buffer(&self.counts_buf, u.slot as u64 * 4, bytemuck::bytes_of(&(n as u32)));
+            // bounding sphere of the tile's instances (each with its archetype's own sphere) for cluster culling
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for i in &u.instances[..n] {
+                let a = self.arch_cpu.get(i.arch() as usize).map(|a| a.bound).unwrap_or([0.0, 30.0, 0.0, 0.0]);
+                let c = Vec3::from(i.pos) + Vec3::Y * a[0] * i.scale();
+                let r = Vec3::splat(a[1] * i.scale());
+                lo = lo.min(c - r);
+                hi = hi.max(c + r);
+            }
+            let sphere = if n > 0 { ((lo + hi) * 0.5).extend((hi - lo).length() * 0.5) } else { Vec4::ZERO };
+            self.queue.write_buffer(&self.tile_bounds_buf, u.slot as u64 * 16, bytemuck::bytes_of(&sphere.to_array()));
         }
     }
 
@@ -990,32 +1164,110 @@ impl Renderer {
 
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
         let q = &self.queue;
-        q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&f.globals));
+        // Temporal state: sub-pixel jitter, last frame's camera, history validity.
+        // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
+        let (rw, rh) = self.internal_size();
+        let mut globals = f.globals;
+        globals.screen = [rw as f32, rh as f32, 1.0 / rw as f32, f.globals.screen[3] * self.height as f32 / rh as f32];
+        let cam = Vec3::new(globals.cam_pos[0], globals.cam_pos[1], globals.cam_pos[2]);
+        let frame = self.postfx.frame;
+        let taa = globals.light3[2] > 0.5;
+        let halton = |mut i: u32, b: u32| {
+            let (mut f, mut r) = (1.0f32, 0.0f32);
+            while i > 0 {
+                f /= b as f32;
+                r += f * (i % b) as f32;
+                i /= b;
+            }
+            r
+        };
+        let jit = |n: u32| {
+            if taa { [(halton(n % 16 + 1, 2) - 0.5) * 2.0 / rw as f32, (halton(n % 16 + 1, 3) - 0.5) * 2.0 / rh as f32] } else { [0.0, 0.0] }
+        };
+        let (j, pj) = (jit(frame), jit(frame.wrapping_sub(1)));
+        if let Some((rot, prev_cam)) = f.rebase {
+            // the render frame was re-anchored: carry last frame's camera over into the new axes
+            self.prev_vp *= rot;
+            self.prev_cam = prev_cam;
+            self.hiz.rebase(rot, prev_cam);
+            self.sky_center = Vec3::splat(1e9);
+        }
+        let delta = cam - self.prev_cam;
+        let valid = frame > 0 && delta.length() < 60.0;
+        globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
+        globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
+        globals.jitter = [j[0], j[1], pj[0], pj[1]];
+        globals.light[3] = if valid { 1.0 } else { 0.0 };
+        if !valid {
+            globals.light2[3] = 1.0; // snap the exposure after a cut
+        }
+        globals.light2[3] = globals.light2[3].max(self.force_adapt);
+        self.prev_vp = f.main_vp;
+        self.prev_cam = cam;
+        let jitter_m = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(j[0], j[1], 0.0, 1.0));
+        // Sky occlusion map: anchored in the world, re-rendered when the camera has moved
+        // away from its centre or the trees have swayed for a while.
+        let sky_on = globals.sky_occ[3] > 0.0;
+        let texel = 2.0 * SKY_MAP_HALF / SKY_MAP_RES as f32;
+        self.sky_age += 1;
+        let sky_redraw = sky_on && ((cam - self.sky_center).length() > SKY_MAP_HALF * 0.3 || self.sky_age >= 20 || frame == 0);
+        if sky_redraw {
+            self.sky_center = Vec3::new((cam.x / texel).round() * texel, cam.y, (cam.z / texel).round() * texel);
+            self.sky_age = 0;
+        }
+        let c = self.sky_center - cam;
+        let depth_range = 2.0 * SKY_MAP_TOP;
+        let sky_vp = Mat4::from_cols(
+            Vec4::new(1.0 / SKY_MAP_HALF, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, -1.0 / depth_range, 0.0),
+            Vec4::new(0.0, 1.0 / SKY_MAP_HALF, 0.0, 0.0),
+            Vec4::new(-c.x / SKY_MAP_HALF, -c.z / SKY_MAP_HALF, (c.y + SKY_MAP_TOP) / depth_range, 1.0),
+        );
+        globals.sky_vp = sky_vp.to_cols_array_2d();
+        globals.sky_occ = [SKY_MAP_HALF, if sky_on { 1.0 } else { 0.0 }, texel, globals.sky_occ[3]];
+        q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         // pass uniforms: 0 = main, 1..4 = cascades
-        let mut passes = vec![0u8; (PASS_STRIDE * 5) as usize];
-        for i in 0..5 {
-            let vp = if i == 0 { f.main_vp } else { f.cascade_vp[i - 1] };
-            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i as u32, (i > 0) as u32, 0, 0], _pad: [0; 44] };
+        let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
+        for i in 0..6 {
+            let vp = match i {
+                0 => jitter_m * f.main_vp,
+                5 => sky_vp,
+                _ => f.cascade_vp[i - 1],
+            };
+            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i.min(4) as u32, (i > 0) as u32, 0, 0], _pad: [0; 44] };
             passes[i * PASS_STRIDE as usize..(i + 1) * PASS_STRIDE as usize].copy_from_slice(bytemuck::bytes_of(&pu));
         }
         q.write_buffer(&self.pass_buf, 0, &passes);
         // archetype LOD distances
         for (i, a) in self.arch_cpu.iter_mut().enumerate() {
-            a.lod_d = if i < 4 { f.lod_d } else { [f.ground_d * 0.25, f.ground_d, f.ground_d, f.ground_d] };
+            let k = self.arch_dist[i];
+            a.lod_d = if k <= 0.0 { f.lod_d } else { [f.ground_d * 0.22 * k.sqrt(), f.ground_d * k, f.ground_d * k, f.ground_d * k] };
+            // only trees are thinned; ground cover simply ends at its view distance
+            let lodp = [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter];
+            a.thin = if k <= 0.0 { [f.cull.thin_pixels, f.cull.thin_min_keep, lodp[0], lodp[1]] } else { [0.0, 0.0, lodp[0], lodp[1]] };
         }
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
         q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
         let total_threads = self.total_slots * TILE_CAP as u32;
-        let groups = total_threads.div_ceil(64);
-        let gx = groups.min(32768);
-        let gy = groups.div_ceil(gx);
-        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, gx * 64] };
+        // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
+        let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
+        let tile_slack = if f.cull.thin_pixels > 0.0 { max_r * (1.0 / f.cull.thin_min_keep.clamp(0.01, 1.0).sqrt() - 1.0) } else { 0.0 };
+        let max_dist = self.arch_cpu.iter().map(|a| a.lod_d[3]).fold(0.0, f32::max);
+        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, 1024 * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, tile_slack, max_dist] };
+        q.write_buffer(&self.tile_list_buf, 0, bytemuck::bytes_of(&0u32));
+        for v in 0..NUM_VIEWS {
+            let c = f.cull.views[v];
+            // the main view's pixel size comes from the globals (already at internal resolution)
+            let per_m = if v == 0 { globals.screen[3] } else { c.mpp_per_metre };
+            cp.view[v] = [per_m, c.mpp_const, c.min_pixels, if c.active { 1.0 } else { 0.0 }];
+        }
         for v in 0..NUM_VIEWS {
             for p in 0..6 {
                 cp.planes[v * 6 + p] = f.cull_planes[v][p].to_array();
             }
         }
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
+        self.hiz.write_params(q, Vec3::from_slice(&f.globals.cam_pos[..3]), f.cull.occlusion);
         let n_nodes = f.nodes.len().min(MAX_NODES);
         if n_nodes > 0 {
             q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
@@ -1045,7 +1297,6 @@ impl Renderer {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
         }
         q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32]));
-        q.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&f.post));
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
@@ -1054,18 +1305,28 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
+            self.perf.gpu_mark_cp(&mut cpass, "sky bake");
             cpass.set_pipeline(&self.p_skybake);
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
             cpass.set_bind_group(1, &self.bg_sky_out, &[]);
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
 
-            cpass.set_pipeline(&self.p_cull);
+            self.perf.gpu_mark_cp(&mut cpass, "cull");
+            // clusters first: tiles that survive get one thread per instance
+            cpass.set_pipeline(&self.p_cull_tiles);
             cpass.set_bind_group(0, &self.bg_shadow, &[]);
+            cpass.set_bind_group(1, &self.bg_tiles, &[]);
+            cpass.set_bind_group(2, &self.hiz.bg_cull, &[]);
+            cpass.dispatch_workgroups(self.total_slots.div_ceil(64), 1, 1);
+            cpass.set_pipeline(&self.p_finalize_tiles);
+            cpass.dispatch_workgroups(1, 1, 1);
+            cpass.set_pipeline(&self.p_cull);
             cpass.set_bind_group(1, &self.bg_cull, &[]);
-            cpass.dispatch_workgroups(gx, gy, 1);
+            cpass.dispatch_workgroups_indirect(&self.tile_dispatch_buf, 0);
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
+            self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 {
                 cpass.set_pipeline(&self.p_grass_prep);
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
@@ -1075,6 +1336,10 @@ impl Renderer {
         }
         // shadow cascades
         for c in 0..4 {
+            if !f.cull.views[c + 1].active {
+                continue; // throttled cascade: last render is reused
+            }
+            self.perf.gpu_mark(&mut enc, ["shadow 0", "shadow 1", "shadow 2", "shadow 3"][c]);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -1089,26 +1354,30 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bg_shadow, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[((c + 1) as u64 * PASS_STRIDE) as u32]);
-            let (s0, s1) = (f.shadow_ranges[c].0.min(n_snodes as u32), f.shadow_ranges[c].1.min(n_snodes as u32));
-            if s1 > s0 {
+            let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes);
+            if n_cnodes > 0 {
                 pass.set_pipeline(&self.p_terrain_shadow);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, s0..s1);
+                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_cnodes as u32);
                 draws += 1;
             }
-            pass.set_pipeline(&self.p_veg_shadow);
             pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for a in 0..self.lod_ranges.len() {
-                for l in 0..self.lod_ranges[a].len() {
-                    let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
-                        continue;
+            // opaque meshes first, without a fragment shader; cut-out foliage after
+            for cutout in [false, true] {
+                pass.set_pipeline(if cutout { &self.p_veg_shadow } else { &self.p_veg_shadow_opaque });
+                for a in 0..self.lod_ranges.len() {
+                    for l in 0..self.lod_ranges[a].len() {
+                        let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
+                        if self.args_template[slot * 5] == 0 || self.lod_cutout[a][l] != cutout {
+                            continue;
+                        }
+                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                        draws += 1;
                     }
-                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                    draws += 1;
                 }
             }
             if n_ents > 0 && c < 3 {
@@ -1122,39 +1391,30 @@ impl Renderer {
                 draws += n_ents as u32;
             }
         }
-        // main pass
-        {
-            let (view, resolve) = match &self.targets.hdr_msaa {
-                Some(m) => (m, Some(&self.targets.hdr)),
-                None => (&self.targets.hdr, None),
-            };
+        // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
+        if sky_redraw {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: resolve,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
+                label: Some("sky occlusion"),
+                color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.targets.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    view: &self.sky_map_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.bg_main, &[]);
-            pass.set_bind_group(1, &self.bg_pass, &[0]);
-            // vegetation first (big occluders)
-            pass.set_pipeline(&self.p_veg);
+            pass.set_bind_group(0, &self.bg_shadow, &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[(5 * PASS_STRIDE) as u32]);
+            pass.set_pipeline(&self.p_veg_shadow);
             pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             for a in 0..self.lod_ranges.len() {
                 for l in 0..self.lod_ranges[a].len() {
-                    let slot = a * 4 + l;
+                    let slot = (4 * MAX_ARCH + a) * 4 + l;
                     if self.args_template[slot * 5] == 0 {
                         continue;
                     }
@@ -1162,6 +1422,62 @@ impl Renderer {
                     draws += 1;
                 }
             }
+        }
+        // main pass
+        self.perf.gpu_mark(&mut enc, "main begin");
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("main"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.postfx.hdr(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: self.postfx.depth(),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            // read the feedback written last frame
+            pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[0]);
+            // vegetation first (big occluders)
+            self.perf.gpu_mark_rp(&mut pass, if f.cull.prepass_lods > 0 { "veg near depth" } else { "vegetation" });
+            pass.set_bind_group(3, &self.bg_vegtex, &[]);
+            pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
+            pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            // The nearest LODs cover most of the screen in many overlapping layers: lay down
+            // their depth first, then shade each pixel once (depth-equal). Farther LODs are
+            // drawn normally afterwards and are rejected early behind the near ones.
+            let pre = f.cull.prepass_lods as usize;
+            for stage in 0..3 {
+                if stage < 2 && pre == 0 {
+                    continue;
+                }
+                if stage == 1 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg near colour");
+                } else if stage == 2 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg far");
+                }
+                pass.set_pipeline([&self.p_veg_pre, &self.p_veg_equal, &self.p_veg][stage]);
+                for a in 0..self.lod_ranges.len() {
+                    for l in 0..self.lod_ranges[a].len() {
+                        let slot = a * 4 + l;
+                        if self.args_template[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                            continue;
+                        }
+                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                        draws += 1;
+                    }
+                }
+            }
+            self.perf.gpu_mark_rp(&mut pass, "entities");
             if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
@@ -1172,19 +1488,24 @@ impl Renderer {
                 }
                 draws += n_ents as u32;
             }
+            self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
                 pass.set_pipeline(&self.p_terrain);
                 pass.set_bind_group(2, &self.bg_terrain, &[]);
+                pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
             }
+            self.perf.gpu_mark_rp(&mut pass, "grass");
             if n_tufts > 0 {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
-                pass.draw(0..27, 0..n_tufts);
+                pass.draw(0..105, 0..n_tufts); // 5 blades x 21 vertices, see grass.wgsl
             }
+            self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);
             pass.draw(0..3, 0..1);
+            self.perf.gpu_mark_rp(&mut pass, "water");
             if n_wnodes > 0 {
                 pass.set_pipeline(&self.p_water);
                 pass.set_bind_group(2, &self.bg_water, &[]);
@@ -1192,8 +1513,19 @@ impl Renderer {
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
             }
             draws += 5;
+            self.perf.gpu_mark_rp(&mut pass, "main end");
+        }
+        // depth pyramid for next frame's occlusion culling
+        if f.cull.occlusion {
+            self.perf.gpu_mark(&mut enc, "hi-z");
+            self.hiz.build(&mut enc, f.main_vp, Vec3::from_slice(&f.globals.cam_pos[..3]), 0.1);
+        } else {
+            self.hiz.invalidate();
         }
         // post
+        self.perf.gpu_mark(&mut enc, "post");
+        self.postfx.run(&mut enc, &self.bg_post);
+        // tonemap to the output, then HUD text
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post"),
@@ -1208,18 +1540,51 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.p_post);
-            pass.set_bind_group(0, &self.targets.post_bg, &[]);
-            pass.draw(0..3, 0..1);
+            self.postfx.draw_final(&mut pass, &self.bg_post);
             if n_glyphs > 0 {
                 pass.set_pipeline(&self.p_text);
                 pass.set_bind_group(0, &self.bg_text, &[]);
                 pass.draw(0..6, 0..n_glyphs as u32);
             }
         }
+        self.perf.gpu_end(&mut enc);
+        self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
         self.queue.submit(Some(enc.finish()));
+        self.postfx.end_frame();
+        self.perf.gpu_after_submit(&self.device);
+        self.args_peek.after_submit();
+        self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.draw_calls = draws;
+    }
+
+    /// Turn the read-back indirect arguments into instance / triangle counts.
+    fn update_draw_stats(&mut self) {
+        let args = &self.args_peek.latest;
+        if args.len() < NUM_SLOTS * 5 {
+            return;
+        }
+        let st = &mut self.stats;
+        st.tree_lod_instances = [0; 4];
+        for v in 0..NUM_VIEWS {
+            // a throttled cascade keeps the numbers of its last render
+            if self.args_peek.latest_tag & (1 << v) == 0 {
+                continue;
+            }
+            st.veg_instances[v] = 0;
+            st.veg_triangles[v] = 0;
+            for a in 0..MAX_ARCH {
+                for l in 0..4 {
+                    let slot = (v * MAX_ARCH + a) * 4 + l;
+                    let n = args[slot * 5 + 1];
+                    st.veg_instances[v] += n;
+                    st.veg_triangles[v] += n as u64 * (args[slot * 5] / 3) as u64;
+                    if v == 0 && a < self.arch_dist.len() && self.arch_dist[a] <= 0.0 {
+                        st.tree_lod_instances[l] += n;
+                    }
+                }
+            }
+        }
     }
 
     /// Render into an offscreen texture and read it back as RGBA8.
@@ -1236,7 +1601,12 @@ impl Renderer {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        self.render(f, &view);
+        // Converge the temporal passes on a still frame.
+        self.force_adapt = 0.4;
+        for _ in 0..self.capture_frames.max(1) {
+            self.render(f, &view);
+        }
+        self.force_adapt = 0.0;
         self.read_texture(&tex)
     }
 
@@ -1295,32 +1665,3 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
     p
 }
 
-pub fn cascade_matrices(view_proj_inv_corners: &dyn Fn(f32, f32) -> [Vec3; 8], sun_dir: Vec3, splits: &[f32; 5], res: u32, world_origin_rel: Vec3) -> [Mat4; 4] {
-    let mut out = [Mat4::IDENTITY; 4];
-    for c in 0..4 {
-        let corners = view_proj_inv_corners(splits[c], splits[c + 1]);
-        let mut center = Vec3::ZERO;
-        for p in &corners {
-            center += *p;
-        }
-        center /= 8.0;
-        let mut radius: f32 = 0.0;
-        for p in &corners {
-            radius = radius.max(p.distance(center));
-        }
-        radius = (radius * 16.0).ceil() / 16.0;
-        let up = if sun_dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-        let back = 2500.0;
-        let light_view = glam::camera::rh::view::look_at_mat4(center + sun_dir * (radius + back), center, up);
-        let proj = glam::camera::rh::proj::directx::orthographic(-radius, radius, -radius, radius, 0.0, 2.0 * radius + back + 500.0);
-        // texel snapping to stop shimmering (in light space)
-        let vp = proj * light_view;
-        let origin = vp.project_point3(world_origin_rel);
-        let texel = 2.0 / res as f32;
-        let snapped_x = (origin.x / texel).round() * texel;
-        let snapped_y = (origin.y / texel).round() * texel;
-        let fix = Mat4::from_translation(Vec3::new(snapped_x - origin.x, snapped_y - origin.y, 0.0));
-        out[c] = fix * vp;
-    }
-    out
-}

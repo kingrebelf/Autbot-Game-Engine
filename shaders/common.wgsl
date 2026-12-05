@@ -17,6 +17,15 @@ struct Globals {
     cascade_splits: vec4f,
     misc: vec4f,               // x canopy height, y grass radius, z shadow strength, w debug
     frustum: array<vec4f, 6>,
+    prev_view_proj: mat4x4f,   // last frame's unjittered view-proj, relative to last frame's camera
+    cam_delta: vec4f,          // xyz = camera move since last frame, w = frame index
+    jitter: vec4f,             // xy = this frame's sub-pixel jitter in NDC, zw = last frame's
+    post: vec4f,               // x exposure compensation, y saturation, z vignette, w output is srgb
+    light: vec4f,              // x ao strength, y bounce strength, z mist density, w feedback valid
+    light2: vec4f,             // x bloom, y contrast, z sharpen, w exposure adapt rate (1 = snap)
+    light3: vec4f,             // x ground height under camera, y tonemapper, z taa on, w white balance
+    sky_vp: mat4x4f,           // camera-relative -> top-down sky occlusion map
+    sky_occ: vec4f,            // x half extent (m), y map valid, z texel size (m), w strength
     // --- planet additions (see planet.wgsl) ---
     planet: vec4f,             // xyz centre of the body the camera is on, camera-relative; w = its datum radius
     space: vec4f,              // x camera altitude above the datum, y atmosphere (0 airless..1), z body count, w 0..1 "in space" factor
@@ -30,6 +39,9 @@ struct Globals {
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
 @group(0) @binding(4) var sky_lut: texture_2d<f32>;
 @group(0) @binding(5) var lin_sampler: sampler;
+@group(0) @binding(6) var fb_gi: texture_2d<f32>;     // last frame: rgb bounce light, a ambient occlusion
+@group(0) @binding(7) var fb_depth: texture_2d<f32>;  // last frame: view distance per pixel
+@group(0) @binding(8) var sky_map: texture_depth_2d;  // vegetation seen from straight above
 
 const PI: f32 = 3.14159265;
 
@@ -185,4 +197,28 @@ fn rand_u(x: u32) -> f32 {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+
+// Far-distance thinning of instanced vegetation. When an instance would cover
+// fewer than `thin.x` pixels, a stable random subset is dropped and the
+// survivors are scaled up so the covered area stays the same. Returns the
+// scale factor for a surviving instance, or 0 when it is dropped. Used by
+// both the culling pass and the vertex shader, which must agree.
+// Equivalent distance of an instance at the reference pixel size, with a
+// per-instance jitter so a stand of trees does not switch LOD along a line.
+// `dist` is the distance to the bounding-sphere centre, `lodp` = Arch.thin.zw.
+// Used by the culler and by the vertex shader's cross-fade, which must agree.
+fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
+    let jitter = 1.0 + lodp.y * (rand_u(id * 5u + 2u) - 0.5);
+    return dist * G.screen.w * lodp.x / max(scale, 0.5) * jitter;
+}
+
+fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
+    if (thin.x <= 0.0) { return 1.0; }
+    let px = 2.0 * radius / max(dist * G.screen.w, 1e-6);
+    let t = px / thin.x;
+    if (t >= 1.0) { return 1.0; }
+    let keep = max(t * t, thin.y);
+    if (rand_u(id * 7u + 3u) >= keep) { return 0.0; }
+    return inverseSqrt(keep);
 }
