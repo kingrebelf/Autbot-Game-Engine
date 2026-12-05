@@ -84,7 +84,7 @@ OPTIONS
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n> --path cruise|fastfly --speed <m/s> --out <file.png>
+  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png>
 
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
@@ -495,9 +495,11 @@ fn run_bench(o: Opts) -> Result<(), String> {
     e.settle(120.0);
     // paths: "cruise" = 25 m/s low over the canopy (the reference number);
     // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
+    // "walk" = eye height at walking pace, turning the head: the number that sees near detail.
     let fast = o.path == "fastfly";
-    let speed = o.speed.unwrap_or(if fast { 400.0 } else { 25.0 });
-    let height = if fast { 150.0 } else { 35.0 };
+    let walk = o.path == "walk";
+    let speed = o.speed.unwrap_or(if fast { 400.0 } else if walk { 1.5 } else { 25.0 });
+    let height = if fast { 150.0 } else if walk { 1.7 } else { 35.0 };
     // warm up pipelines and the timer read-back ring, then start clean
     for _ in 0..8 {
         e.update(1.0 / 60.0);
@@ -510,8 +512,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
-        let z = start.z as f32 + (t * 0.2).sin() * 200.0;
-        e.place_camera(x, z, height, (1.2 + (t * 0.1).sin() * 0.6f32).to_degrees(), (-0.12f32).to_degrees());
+        let z = start.z as f32 + (t * 0.2).sin() * if walk { 12.0 } else { 200.0 };
+        let yaw = if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 };
+        e.place_camera(x, z, height, yaw.to_degrees(), (if walk { 0.0 } else { -0.12f32 }).to_degrees());
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
