@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Windows, Linux and macOS
+
+- **Runs on all three.** New launchers for Linux and macOS: `./play.sh`, `Play Autbot.command` (double-click on a
+  Mac), `./setup.sh` (checks Rust, the linker and the graphics driver; `--build` builds) and `./bench.sh`.
+  Error messages now give advice for the system you are on (DirectX 12/Vulkan, Vulkan or Metal).
+- **CI on three systems.** Every push is built, tested and linted on Windows, Linux and macOS.
+- **Release packages.** Pushing a `v*` tag builds a Windows zip, a Linux tarball and a universal macOS tarball
+  (Apple Silicon and Intel) and attaches them to a GitHub release.
+
 ### Maps, pathfinding and NPCs
 
 - **Maps of everything.** `make_map` draws area maps (a town to a 2,000 km region), world maps (lit globe or flat),

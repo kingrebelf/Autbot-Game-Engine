@@ -58,8 +58,9 @@ Autbot Engine - an open-world engine you can play, and that AI agents can build 
 
 PLAY
   autbot                         open a window and play (same as: autbot play)
-  autbot --scene scenes\\vertical_slice.json --preset high --fullscreen
-  Double-click \"Play Autbot.bat\" to do this without a terminal.
+  autbot --scene scenes/vertical_slice.json --preset high --fullscreen
+  Without a terminal: double-click \"Play Autbot.bat\" (Windows) or
+  \"Play Autbot.command\" (macOS), or run ./play.sh (Linux and macOS).
 
   In the game: WASD + mouse to move and look, F1 or H for all controls,
   Esc for the menu (quality, resolution, time of day, quit), ` or T for the console.
@@ -94,12 +95,12 @@ OPTIONS
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
                            change them in the menu or console
-  screenshots\\             F2 and the screenshot tool save here
+  screenshots/             F2 and the screenshot tool save here
   autbot_crash.log         written if the engine stops unexpectedly
 
 AGENTS
   HTTP:  POST http://127.0.0.1:7777/rpc  {\"method\": \"describe\", \"params\": {}}
-  MCP:   claude mcp add autbot -- <path>\\autbot.exe mcp
+  MCP:   claude mcp add autbot -- <path to autbot or autbot.exe> mcp
   See AGENTS.md, and `autbot tools` for the full tool list.";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -327,13 +328,20 @@ fn auto_preset(info: &wgpu::AdapterInfo) -> &'static str {
 static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
 
 fn gpu_help(err: &str) -> String {
+    // What the graphics stack needs differs per operating system.
+    let (needs, force) = if cfg!(target_os = "macos") {
+        ("The engine draws with Metal: macOS 11 or newer on a Mac from 2016 on (Apple Silicon is best).", "")
+    } else if cfg!(windows) {
+        ("Update your graphics driver (NVIDIA, AMD or Intel). The engine needs DirectX 12 or Vulkan.", "\n- To force a backend, set the environment variable WGPU_BACKEND to dx12 or vulkan and start again.")
+    } else {
+        ("Install or update your Vulkan driver: NVIDIA's own driver, or Mesa (mesa-vulkan-drivers) for AMD and Intel.", "\n- Check that `vulkaninfo --summary` lists your graphics card.")
+    };
     format!(
         "Could not start the graphics device: {err}\n\n\
          What to try:\n\
-         - Update your graphics driver (NVIDIA, AMD or Intel). The engine needs DirectX 12 or Vulkan.\n\
+         - {needs}\n\
          - On a laptop, make sure the game runs on the dedicated GPU, not the power-saving one.\n\
-         - Remote-desktop sessions and virtual machines often have no usable GPU.\n\
-         - To force a backend, set the environment variable WGPU_BACKEND to dx12 or vulkan and start again."
+         - Remote-desktop sessions and virtual machines often have no usable GPU.{force}"
     )
 }
 
