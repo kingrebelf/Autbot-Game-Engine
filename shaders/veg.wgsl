@@ -297,8 +297,9 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist))));
         m.translucency = b.z * select(1.0, 0.45, needle);
         m.foliage = 1.0;
-        m.roughness = 0.45;
-        if (!front && !needle) {
+        m.roughness = 0.62;
+        // the face turned towards the ground is the leaf's underside, whichever way the card was wound
+        if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
             m.albedo = mix(m.albedo, vec3f(l * 1.25, l * 1.4, l * 0.9), 0.4);
@@ -397,6 +398,11 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
     if (foliage) {
+        // A crown seen from afar is a rough volume: leaves shadow each other's highlights, so the
+        // gloss of single leaves must fade with distance or far crowns turn white under the sky.
+        let far = smoothstep(6.0, 70.0, length(i.rel));
+        s.rough = mix(m.roughness, 0.97, far);
+        s.f0 = mix(0.03, 0.006, far);
         s.wrap = 0.35;
         s.leak = 0.22;
         s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
