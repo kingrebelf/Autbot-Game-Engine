@@ -274,6 +274,12 @@ pub struct Renderer {
 #[derive(Default, Clone, Debug, serde::Serialize)]
 pub struct RenderStats {
     pub terrain_nodes: u32,
+    /// terrain nodes drawn in the main view, by quadtree level (level 0 = smallest)
+    #[serde(skip)]
+    pub terrain_levels: [u32; 28],
+    /// terrain nodes submitted to the four shadow cascades
+    #[serde(skip)]
+    pub shadow_nodes: [u32; 4],
     pub resident_tiles: u32,
     pub resident_instances: u32,
     pub draw_calls: u32,
@@ -641,14 +647,22 @@ impl Renderer {
         // --- terrain
         let mut grid_idx = vec![];
         let row = GRID + 1;
-        for z in 0..GRID {
-            for x in 0..GRID {
-                let i = z * row + x;
-                // alternate diagonals for nicer shading
-                if (x + z) % 2 == 0 {
-                    grid_idx.extend_from_slice(&[i, i + row, i + 1, i + 1, i + row, i + row + 1]);
-                } else {
-                    grid_idx.extend_from_slice(&[i, i + row + 1, i + 1, i, i + row, i + row + 1]);
+        // Quads are emitted in small square blocks, not in rows of 32: the GPU only reuses
+        // a shaded vertex if it was used a few triangles ago, and every vertex here runs the
+        // whole terrain recipe. The triangles themselves are the same as in row order.
+        const BLOCK: u32 = 4;
+        for bz in (0..GRID).step_by(BLOCK as usize) {
+            for bx in (0..GRID).step_by(BLOCK as usize) {
+                for z in bz..(bz + BLOCK).min(GRID) {
+                    for x in bx..(bx + BLOCK).min(GRID) {
+                        let i = z * row + x;
+                        // alternate diagonals for nicer shading
+                        if (x + z) % 2 == 0 {
+                            grid_idx.extend_from_slice(&[i, i + row, i + 1, i + 1, i + row, i + row + 1]);
+                        } else {
+                            grid_idx.extend_from_slice(&[i, i + row + 1, i + 1, i, i + row, i + row + 1]);
+                        }
+                    }
                 }
             }
         }
@@ -1564,6 +1578,11 @@ impl Renderer {
         self.args_peek.after_submit();
         self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
+        self.stats.terrain_levels = [0; 28];
+        for n in &f.nodes[..n_nodes] {
+            self.stats.terrain_levels[((n.info >> 8) & 31).min(27) as usize] += 1;
+        }
+        self.stats.shadow_nodes = f.shadow_node_counts.map(|c| c.min(n_snodes as u32));
         self.stats.draw_calls = draws;
     }
 
