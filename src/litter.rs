@@ -1,0 +1,428 @@
+//! Small things lying on the ground near the camera: fallen leaves, cones,
+//! pebbles, moss cushions, dense grass tufts and the soil thrown up by a
+//! windthrown tree. They are ordinary vegetation archetypes (indices 26 to 31,
+//! see `treegen::species_catalog`), streamed by the fine "litter" layer of
+//! `forest.rs` (0.5 m cells, a few tens of metres around the camera).
+//!
+//! Every mesh is a patch about half a metre across holding several items, so
+//! one instance per lattice cell with a random yaw gives a continuous, varied
+//! cover. Patches that lie (everything but the grass) carry `FLAG_LIES`: the
+//! vertex shader rotates them rigidly onto the ground normal, so nothing floats
+//! on the downhill side or digs in uphill.
+
+use crate::treegen::{Mesh, Rng, Species, MAT_BARK, MAT_CAP, MAT_LEAF, MAT_TRIPLANAR};
+use crate::vegtex::{LEAF_HERB, SURF_DEAD, SURF_MOSS, SURF_ROCK};
+use glam::{Mat3, Vec3};
+
+/// Draw distance of the litter archetypes as a fraction of the ground-cover radius
+/// (33 m at the High preset); `forest.rs` streams the litter layer a little further.
+pub const LITTER_DRAW: f32 = 0.15;
+
+/// Albedo of dry broadleaf litter (linear), matching the ground texture in `groundtex.rs`.
+const TONES: [[f32; 3]; 7] = [
+    [0.26, 0.150, 0.072],
+    [0.21, 0.126, 0.066],
+    [0.18, 0.120, 0.075],
+    [0.145, 0.102, 0.070],
+    [0.30, 0.200, 0.096],
+    [0.115, 0.080, 0.054],
+    [0.24, 0.114, 0.054],
+];
+
+fn seed_of(sp: &Species) -> u64 {
+    sp.name.bytes().fold(0x51_7cc1u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64))
+}
+
+/// Emit a small grid surface: `rows` x `cols` points with per-point colour and
+/// ambient occlusion; normals are computed from the surface itself.
+#[allow(clippy::too_many_arguments)]
+fn grid(mesh: &mut Mesh, pts: &[Vec3], cols: usize, col: &dyn Fn(usize) -> Vec3, ao: &dyn Fn(usize) -> f32, wind: &dyn Fn(usize) -> f32, uv: &dyn Fn(usize) -> [f32; 2], mat: u32, layer: u32, lod: u32, up: Vec3) {
+    let rows = pts.len() / cols;
+    let mut nrm = vec![Vec3::ZERO; pts.len()];
+    let mut tris = vec![];
+    for r in 0..rows - 1 {
+        for c in 0..cols - 1 {
+            let (a, b, d, e) = (r * cols + c, r * cols + c + 1, (r + 1) * cols + c, (r + 1) * cols + c + 1);
+            for t in [[a, b, e], [a, e, d]] {
+                let n = (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]);
+                if n.length_squared() < 1e-14 {
+                    continue;
+                }
+                for i in t {
+                    nrm[i] += n;
+                }
+                tris.push(t);
+            }
+        }
+    }
+    let base = mesh.vertices.len() as u32;
+    for (i, p) in pts.iter().enumerate() {
+        let mut n = nrm[i].normalize_or_zero();
+        if n.dot(up) < 0.0 {
+            n = -n;
+        }
+        if n == Vec3::ZERO {
+            n = up;
+        }
+        mesh.vert_ex(*p, n, col(i), wind(i), uv(i), mat, ao(i), lod, layer);
+    }
+    for t in tris {
+        mesh.tri(base + t[0] as u32, base + t[1] as u32, base + t[2] as u32);
+    }
+}
+
+/// One fallen leaf as real geometry (no alpha): a midrib with two edges, cupped
+/// and twisted, 5 to 11 cm long. `frame` maps leaf space (x along the midrib,
+/// y up, z across) to the patch.
+fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
+    let tone = Vec3::from(TONES[(rng.next() * TONES.len() as f32) as usize % TONES.len()]);
+    // weathered: most of the pigment has bleached out towards grey-brown
+    let grey = tone.dot(Vec3::new(0.3, 0.6, 0.1));
+    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.2, 0.6)) * rng.range(0.6, 0.95);
+    let wide = rng.range(0.26, 0.40);
+    let cup = rng.range(-0.05, 0.16);
+    let twist = rng.range(-0.25, 0.25);
+    let sag = rng.range(-0.06, 0.10);
+    let pointed = rng.range(0.5, 1.0);
+    // rows along the leaf: (t, half-width factor)
+    let rows: &[(f32, f32)] = if lod == 0 { &[(0.0, 0.05), (0.2, 0.78), (0.5, 1.0), (0.8, 0.62), (1.0, 0.0)] } else { &[(0.0, 0.1), (0.5, 1.0), (1.0, 0.0)] };
+    let mut pts = vec![];
+    for &(t, w) in rows {
+        let hw = len * wide * w * if t > 0.5 { pointed + (1.0 - pointed) * (1.0 - t) * 2.0 } else { 1.0 };
+        let x = (t - 0.5) * len;
+        let y_mid = sag * len * (4.0 * t * (1.0 - t)) - 0.004;
+        for side in [-1.0f32, 0.0, 1.0] {
+            let tw = twist * (t - 0.5) * side;
+            let y = y_mid + (cup * side.abs() + tw) * hw;
+            pts.push(at + frame * Vec3::new(x, y, side * hw));
+        }
+    }
+    let dark = rng.range(0.55, 0.9);
+    let col = |i: usize| {
+        let side = i % 3;
+        // paler along the midrib, darker and more decayed towards margin and tip
+        if side == 1 { tone * 1.12 } else { tone * dark }
+    };
+    let ao = |i: usize| if i % 3 == 1 { 0.62 } else { 0.9 };
+    grid(mesh, &pts, 3, &col, &ao, &|_| 0.0, &|_| [0.0, 0.0], MAT_CAP, 0, lod, frame * Vec3::Y);
+}
+
+/// A thin stick lying along `dir` (4-sided at lod 0, a ribbon-like 3-sided prism further out).
+#[allow(clippy::too_many_arguments)]
+fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: u32, tint: f32) {
+    let sides = if lod == 0 { 4 } else { 3 };
+    let segs = if lod == 0 { 3 } else { 1 };
+    let d = dir.normalize();
+    let side = d.cross(Vec3::Y).normalize_or_zero();
+    let upv = side.cross(d);
+    let bend = rng.range(-0.12, 0.12);
+    let base = mesh.vertices.len() as u32;
+    for s in 0..=segs {
+        let t = s as f32 / segs as f32;
+        let c = a + d * len * t + side * bend * len * (4.0 * t * (1.0 - t)) + Vec3::Y * r * (1.0 - 0.5 * t);
+        let rr = r * (1.0 - 0.55 * t);
+        for k in 0..=sides {
+            let ang = k as f32 / sides as f32 * std::f32::consts::TAU + 0.6;
+            let n = side * ang.cos() + upv * ang.sin();
+            mesh.vert_ex(c + n * rr, n, Vec3::new(tint, 0.25, 0.0), 0.0, [k as f32 / sides as f32, t * len / (r * 12.0)], MAT_BARK, 0.7, lod, SURF_DEAD);
+        }
+    }
+    let stride = sides as u32 + 1;
+    for s in 0..segs as u32 {
+        for k in 0..sides as u32 {
+            let i = base + s * stride + k;
+            mesh.quad(i, i + 1, i + stride + 1, i + stride);
+        }
+    }
+}
+
+/// Leaf litter patch: a dozen fallen leaves (most flat, a few propped up) and two twigs.
+fn leaves(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp));
+    let n = if lod == 0 { 13 } else { 6 };
+    for k in 0..n {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let rad = 0.36 * rng.next().sqrt();
+        let yaw = rng.range(0.0, std::f32::consts::TAU);
+        // most leaves lie within a few degrees of flat; a few lean on their neighbours
+        let propped = rng.next() < 0.18;
+        let pitch = if propped { rng.range(0.3, 0.9) } else { rng.range(-0.10, 0.12) };
+        let roll = if propped { rng.range(-0.5, 0.5) } else { rng.range(-0.12, 0.12) };
+        let len = sp.height * rng.range(0.55, 1.1) * if lod == 0 { 1.0 } else { 1.35 };
+        let frame = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_z(pitch) * Mat3::from_rotation_x(roll);
+        // lift so the lowest edge of the leaf clears the ground
+        let lift = 0.012 + 0.5 * len * pitch.abs().sin() + 0.008 * (k % 3) as f32;
+        leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod);
+    }
+    for _ in 0..if lod == 0 { 2 } else { 1 } {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let start = Vec3::new(rng.range(-0.3, 0.3), 0.006, rng.range(-0.3, 0.3));
+        stick(&mut mesh, &rng, start, Vec3::new(a.cos(), 0.0, a.sin()), rng.range(0.12, 0.34), rng.range(0.0025, 0.005), lod, rng.range(0.7, 1.0));
+    }
+    mesh
+}
+
+/// A conifer cone lying on its side: overlapping scales as a zigzag of rings.
+fn cone(mesh: &mut Mesh, rng: &Rng, at: Vec3, yaw: f32, len: f32, slim: f32, lod: u32) {
+    let (rings, sides) = if lod == 0 { (5usize, 8usize) } else { (3, 5) };
+    let axis = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    let side = Vec3::new(-yaw.sin(), 0.0, yaw.cos());
+    let rmax = len * slim;
+    let base = mesh.vertices.len() as u32;
+    let open = rng.range(0.6, 1.0);
+    for r in 0..=rings {
+        let t = r as f32 / rings as f32;
+        // egg profile, blunt at the stalk end
+        let prof = (t * std::f32::consts::PI).sin().powf(0.6) * (1.0 - 0.35 * t);
+        for k in 0..=sides {
+            let kk = k % sides;
+            // every other vertex stands out: the tips of the scales
+            let out = if (kk + r) % 2 == 0 { 1.0 } else { 1.0 - 0.28 * open };
+            let ang = kk as f32 / sides as f32 * std::f32::consts::TAU;
+            let n = side * ang.cos() + Vec3::Y * ang.sin();
+            let rad = rmax * prof * out;
+            let p = at + axis * (t - 0.5) * len + n * rad + Vec3::Y * rmax * 0.82;
+            let c = if (kk + r) % 2 == 0 { Vec3::new(0.24, 0.155, 0.085) } else { Vec3::new(0.085, 0.052, 0.032) } * (0.8 + 0.4 * ((r * 7 + kk * 3) % 5) as f32 / 4.0);
+            mesh.vert_ex(p, (n + axis * (0.5 - t) * 0.6).normalize(), c, 0.0, [0.0, 0.0], MAT_CAP, 0.45 + 0.5 * (ang.sin() * 0.5 + 0.5), lod, 0);
+        }
+    }
+    let stride = sides as u32 + 1;
+    for r in 0..rings as u32 {
+        for k in 0..sides as u32 {
+            let i = base + r * stride + k;
+            mesh.quad(i, i + 1, i + stride + 1, i + stride);
+        }
+    }
+}
+
+/// Conifer floor patch: cones, shed bark flakes and dead twigs.
+fn cones(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp));
+    let n = if lod == 0 { 3 } else { 2 };
+    for k in 0..n {
+        let at = Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3));
+        // one long spruce cone, the rest short pine cones
+        let (len, slim) = if k == 0 { (sp.height * rng.range(0.9, 1.2), 0.17) } else { (sp.height * rng.range(0.42, 0.6), 0.36) };
+        cone(&mut mesh, &rng, at, rng.range(0.0, 6.28), len, slim, lod);
+    }
+    if lod == 0 {
+        // bark flakes: small dark plates lying flat
+        for _ in 0..5 {
+            let c = Vec3::new(rng.range(-0.34, 0.34), rng.range(0.008, 0.014), rng.range(-0.34, 0.34));
+            let yaw = rng.range(0.0, 6.28);
+            let (u, v) = (Vec3::new(yaw.cos(), rng.range(-0.1, 0.1), yaw.sin()) * rng.range(0.012, 0.03), Vec3::new(-yaw.sin(), rng.range(-0.1, 0.1), yaw.cos()) * rng.range(0.008, 0.02));
+            let col = Vec3::new(0.105, 0.066, 0.045) * rng.range(0.7, 1.3);
+            let pts = [c - u - v, c + u - v * 0.6, c - u * 0.7 + v, c + u + v];
+            grid(&mut mesh, &pts, 2, &|_| col, &|_| 0.7, &|_| 0.0, &|_| [0.0, 0.0], MAT_CAP, 0, lod, Vec3::Y);
+        }
+    }
+    for _ in 0..if lod == 0 { 3 } else { 1 } {
+        let a = rng.range(0.0, 6.28);
+        stick(&mut mesh, &rng, Vec3::new(rng.range(-0.3, 0.3), 0.004, rng.range(-0.3, 0.3)), Vec3::new(a.cos(), 0.0, a.sin()), rng.range(0.1, 0.3), rng.range(0.002, 0.0045), lod, rng.range(0.6, 0.9));
+    }
+    mesh
+}
+
+/// An irregular lump on the ground: a displaced dome (stones, moss cushions).
+/// `sink` is the fraction of its height hidden below the surface.
+#[allow(clippy::too_many_arguments)]
+fn lump(mesh: &mut Mesh, rng: &Rng, at: Vec3, r: f32, h: f32, rough: f32, sink: f32, sides: usize, rings: usize, layer: u32, col: Vec3) {
+    let mut pts = vec![];
+    let stretch = rng.range(0.7, 1.0);
+    let yaw = rng.range(0.0, 6.28f32);
+    let ph: Vec<f32> = (0..6).map(|_| rng.range(0.0, 6.28)).collect();
+    for ring in 0..=rings {
+        // from the buried skirt up to the crown
+        let t = ring as f32 / rings as f32;
+        let elev = -0.35 + 1.35 * t;
+        let rr = (1.0 - (elev.max(0.0)).powf(1.6)).max(0.0).sqrt() * if elev < 0.0 { 1.0 + elev * 0.5 } else { 1.0 };
+        for k in 0..=sides {
+            let kk = k % sides;
+            let ang = kk as f32 / sides as f32 * std::f32::consts::TAU;
+            let wob = 1.0 + rough * ((ang * 2.0 + ph[0]).sin() * 0.5 + (ang * 3.0 + ph[1] + t * 2.0).sin() * 0.3 + (ang * 5.0 + ph[2]).sin() * 0.2);
+            let (x, z) = (ang.cos() * rr * r * wob, ang.sin() * rr * r * wob * stretch);
+            let y = (elev - sink) * h * (1.0 + rough * 0.4 * (ang * 2.0 + ph[3]).sin() * (1.0 - t));
+            pts.push(at + Vec3::new(x * yaw.cos() - z * yaw.sin(), y, x * yaw.sin() + z * yaw.cos()));
+        }
+    }
+    let cols = sides + 1;
+    let ao = |i: usize| 0.4 + 0.6 * (i / cols) as f32 / rings as f32;
+    let p2 = pts.clone();
+    grid(mesh, &pts, cols, &|_| col, &ao, &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, layer, 0, Vec3::Y);
+}
+
+fn set_lod(mut m: Mesh, lod: u32) -> Mesh {
+    for v in &mut m.vertices {
+        v.flags = (v.flags & !(15 << 16)) | ((lod & 15) << 16);
+    }
+    m
+}
+
+/// Loose small stones, 2 to 9 cm, bedded a third into the soil.
+fn pebbles(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp));
+    let n = if lod == 0 { 6 } else { 3 };
+    for k in 0..n {
+        let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.25, 0.7) };
+        let at = Vec3::new(rng.range(-0.33, 0.33), 0.0, rng.range(-0.33, 0.33));
+        let (sides, rings) = if lod == 0 { (7, 3) } else { (5, 2) };
+        lump(&mut mesh, &rng, at, r, r * rng.range(0.55, 0.9), 0.22, 0.30, sides, rings, SURF_ROCK, Vec3::new(rng.range(0.75, 1.0), 0.35, 0.0));
+    }
+    set_lod(mesh, lod)
+}
+
+/// Moss cushions: low, soft domes 10 to 30 cm across.
+fn moss(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp));
+    let n = if lod == 0 { 3 } else { 2 };
+    for k in 0..n {
+        let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.4, 0.75) };
+        let at = Vec3::new(rng.range(-0.22, 0.22), 0.0, rng.range(-0.22, 0.22));
+        let (sides, rings) = if lod == 0 { (9, 4) } else { (6, 2) };
+        lump(&mut mesh, &rng, at, r, r * rng.range(0.28, 0.42), 0.16, 0.12, sides, rings, SURF_MOSS, Vec3::new(1.0, 0.0, 0.0));
+    }
+    set_lod(mesh, lod)
+}
+
+/// Dense grass tuft: individual curved blades (real geometry, shaded as foliage)
+/// splaying from a common root, with a few dry ones. Stands upright; the vertex
+/// shader shears its foot onto the slope.
+fn tuft(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp));
+    let n = if lod == 0 { 26 } else { 9 };
+    // a solid patch of the herb leaf texture: opaque, green, finely veined
+    let (u0, v0) = (0.69, 0.47);
+    for k in 0..n {
+        let ang = rng.range(0.0, std::f32::consts::TAU);
+        let out = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let side = Vec3::new(-ang.sin(), 0.0, ang.cos());
+        let root = out * rng.range(0.0, 0.11) + Vec3::new(rng.range(-0.16, 0.16), -0.015, rng.range(-0.16, 0.16)) * if k % 3 == 0 { 1.0 } else { 0.35 };
+        let h = sp.height * rng.range(0.35, 1.0) * if lod == 0 { 1.0 } else { 1.1 };
+        let lean = rng.range(0.1, 0.75);
+        let w = rng.range(0.0028, 0.0052) * if lod == 0 { 1.0 } else { 2.6 };
+        let dry = rng.next() > 0.86;
+        let tint = if dry { Vec3::new(1.0, 0.82, 0.42) } else { Vec3::new(rng.range(0.62, 0.9), rng.range(0.8, 1.0), rng.range(0.45, 0.8)) };
+        let rows: &[f32] = if lod == 0 { &[0.0, 0.4, 0.75, 1.0] } else { &[0.0, 0.55, 1.0] };
+        let mut pts = vec![];
+        for &t in rows {
+            let c = root + Vec3::Y * h * (t - 0.3 * lean * t * t) + out * h * lean * t * t;
+            let ww = w * (1.0 - 0.85 * t * t);
+            pts.push(c - side * ww);
+            pts.push(c + side * ww);
+        }
+        let base = mesh.vertices.len() as u32;
+        let nn = (Vec3::Y * 0.75 + out * 0.5).normalize();
+        for (i, p) in pts.iter().enumerate() {
+            let t = rows[i / 2];
+            let uv = [u0 + 0.05 * (i % 2) as f32, v0 + 0.06 * t];
+            mesh.vert_ex(*p, nn, tint * (0.7 + 0.3 * t), 0.22 * t * t, uv, MAT_LEAF, 0.35 + 0.65 * t, lod, LEAF_HERB);
+        }
+        for r in 0..rows.len() as u32 - 1 {
+            let i = base + r * 2;
+            mesh.quad(i, i + 1, i + 3, i + 2);
+        }
+    }
+    mesh
+}
+
+/// What a windthrown tree leaves behind (origin = the butt of the trunk, +X along
+/// the trunk): the scar where the root plate tore out, bare and darker than the
+/// floor around it with a raised lip, and the soil that has slumped off the
+/// plate into a ridge beneath it. The pit cannot be dug into the terrain from
+/// an instance, so it is modelled as a dished disc of bare soil a few
+/// centimetres proud of the ground with a rim; see the report for the limits.
+fn mound(_sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(77);
+    let (sides, rings) = if lod == 0 { (18usize, 4usize) } else { (9, 2) };
+    // scar: an ellipse behind the plate (the side the roots were pulled from)
+    let centre = Vec3::new(-1.0, 0.0, 0.0);
+    let mut pts = vec![];
+    let ph: Vec<f32> = (0..4).map(|_| rng.range(0.0, 6.28)).collect();
+    for ring in 0..=rings {
+        let f = ring as f32 / rings as f32;
+        for k in 0..=sides {
+            let kk = k % sides;
+            let ang = kk as f32 / sides as f32 * std::f32::consts::TAU;
+            let wob = 1.0 + 0.16 * (ang * 3.0 + ph[0]).sin() + 0.08 * (ang * 7.0 + ph[1]).sin();
+            let (x, z) = (ang.cos() * 1.05 * f * wob, ang.sin() * 1.55 * f * wob);
+            // dished: lowest in the middle, a lip of thrown soil at the rim, feathering into the ground
+            let lip = (1.0 - ((f - 0.78) / 0.22).powi(2)).max(0.0);
+            let y = 0.025 + 0.11 * lip * (0.7 + 0.3 * (ang * 5.0 + ph[2]).sin()) - 0.06 * (1.0 - f) + if ring == rings { -0.06 } else { 0.0 };
+            pts.push(centre + Vec3::new(x, y, z));
+        }
+    }
+    let cols = sides + 1;
+    let p2 = pts.clone();
+    let col = |i: usize| {
+        let f = (i / cols) as f32 / rings as f32;
+        // wet subsoil in the hollow, drier crumbs on the lip
+        Vec3::new(0.50 + 0.38 * f, 0.08 + 0.2 * f, 0.0)
+    };
+    grid(&mut mesh, &pts, cols, &col, &|i| 0.35 + 0.6 * (i / cols) as f32 / rings as f32, &|_| 0.0, &|i| [p2[i].x * 0.9, p2[i].z * 0.9], MAT_BARK, SURF_DEAD, lod, Vec3::Y);
+    // slump under the plate: a lumpy ridge across the trunk axis
+    let (segs, arc) = if lod == 0 { (12usize, 5usize) } else { (6, 3) };
+    let mut pts = vec![];
+    for s in 0..=segs {
+        let t = s as f32 / segs as f32;
+        let z = (t - 0.5) * 3.0;
+        let hgt = 0.34 * (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0).sqrt() * (0.75 + 0.25 * (t * 9.0 + ph[3]).sin());
+        for a in 0..=arc {
+            let u = a as f32 / arc as f32;
+            let ang = u * std::f32::consts::PI;
+            pts.push(Vec3::new(0.05 - ang.cos() * 0.55 * (0.6 + 0.4 * hgt / 0.34), ang.sin() * hgt - 0.03, z));
+        }
+    }
+    let cols = arc + 1;
+    let p2 = pts.clone();
+    grid(&mut mesh, &pts, cols, &|i| Vec3::new(0.62 + 0.2 * (p2[i].y / 0.34), 0.12, 0.0), &|i| 0.4 + 0.6 * (p2[i].y / 0.34).clamp(0.0, 1.0), &|_| 0.0, &|i| [p2[i].z * 0.9, p2[i].x * 0.9 + p2[i].y], MAT_BARK, SURF_DEAD, lod, Vec3::Y);
+    mesh
+}
+
+/// LOD meshes, draw distance (fraction of the ground-cover radius) and shadow
+/// casting for one litter species; called from `treegen::build_archetypes`.
+pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {
+    match sp.name {
+        "leaflitter" => (vec![leaves(sp, 0).lies(), leaves(sp, 1).lies()], LITTER_DRAW, false),
+        "cones" => (vec![cones(sp, 0).lies(), cones(sp, 1).lies()], LITTER_DRAW, false),
+        "pebbles" => (vec![pebbles(sp, 0).lies(), pebbles(sp, 1).lies()], LITTER_DRAW, false),
+        "mosspad" => (vec![moss(sp, 0).lies(), moss(sp, 1).lies()], LITTER_DRAW, false),
+        "turf" => (vec![tuft(sp, 0), tuft(sp, 1)], LITTER_DRAW, false),
+        _ => (vec![mound(sp, 0).lies(), mound(sp, 1).lies()], 1.0, true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::treegen::{build_archetypes, ARCH_COUNT, ARCH_LEAFLITTER, ARCH_MOUND, FLAG_LIES};
+
+    #[test]
+    fn litter_meshes_are_small_sound_and_rest_on_the_ground() {
+        let archs = build_archetypes();
+        assert_eq!(archs.len(), ARCH_COUNT);
+        for a in &archs[ARCH_LEAFLITTER as usize..=ARCH_MOUND as usize] {
+            assert_eq!(a.lods.len(), 2, "{}", a.species.name);
+            assert!(a.lods[1].triangles() < a.lods[0].triangles(), "{}: LOD 1 must be cheaper", a.species.name);
+            assert!(a.lods[0].triangles() <= 400, "{}: {} triangles is too many for ground litter", a.species.name, a.lods[0].triangles());
+            for (l, m) in a.lods.iter().enumerate() {
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+                let (lo, hi) = m.bounds();
+                assert!(lo.is_finite() && hi.is_finite());
+                // nothing hovers: the lowest point is at or just under the surface, and nothing is buried deep
+                assert!(lo.y <= 0.02 && lo.y > -0.25, "{} lod {l}: lowest point {} m", a.species.name, lo.y);
+                assert!(m.vertices.iter().all(|v| ((v.flags >> 16) & 15) == l as u32), "{} lod {l}: wrong LOD tag", a.species.name);
+                let lies = m.vertices.iter().all(|v| v.flags & FLAG_LIES != 0);
+                assert_eq!(lies, a.species.name != "turf", "{}: only grass stands upright", a.species.name);
+            }
+        }
+        // true scale: a litter leaf patch is under a metre across and a few centimetres high
+        let (lo, hi) = archs[ARCH_LEAFLITTER as usize].lods[0].bounds();
+        assert!(hi.x - lo.x < 1.0 && hi.y < 0.12, "leaf patch {:?} {:?}", lo, hi);
+    }
+}

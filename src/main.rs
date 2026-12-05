@@ -27,6 +27,7 @@ mod treegen;
 mod ui;
 mod vegtex;
 mod groundtex;
+mod litter;
 mod impostor;
 mod vegtex_gpu;
 mod universe;
