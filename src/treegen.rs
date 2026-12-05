@@ -586,7 +586,8 @@ impl<'a> Gen<'a> {
 
     fn sapling(&mut self) {
         let sp = self.sp;
-        let stem = self.path(Vec3::new(0.0, -0.15, 0.0), Vec3::Y + self.rng.unit() * 0.1, sp.height, sp.trunk_radius, 0.004, 9, 0.07, 0.0, 0.0, 1.0);
+        // a sapling leans out of the shade and straightens towards the light: never a ruler-straight pole
+        let stem = self.path(Vec3::new(0.0, -0.15, 0.0), Vec3::Y + self.rng.unit() * 0.32, sp.height, sp.trunk_radius, 0.004, 11, 0.17, 0.55, 0.15, 1.0);
         for k in 0..sp.limbs {
             let t = 0.3 + 0.68 * (k as f32 + self.rng.next()) / sp.limbs as f32;
             let (p, pr, _) = sample_path(&stem, t);
@@ -798,12 +799,25 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
         let lift = face * (t * (1.0 - t) * 4.0) * len * 0.07 - Vec3::Y * t * t * len * 0.06;
         let p = c.base + c.along * len * t + lift;
         let wv = wind * (0.6 + 0.4 * t);
-        mesh.vert_ex(p - c.side * w, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
-        mesh.vert_ex(p + c.side * w, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+        if bent {
+            // cupped across the width as well: the edges lift (or droop) away from the midrib,
+            // so a spray is a shallow trough with a real silhouette instead of a flat sheet
+            let cup = face * w * (0.22 + 0.3 * c.tint) * if c.tint > 0.72 { -1.0 } else { 1.0 };
+            let twist = face * w * 0.25 * (c.tint - 0.5) * t;
+            mesh.vert_ex(p - c.side * w * 0.94 + cup + twist, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p, nrm, tint, wv, [0.5, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + c.side * w * 0.94 + cup - twist, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+        } else {
+            mesh.vert_ex(p - c.side * w, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + c.side * w, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+        }
     }
+    let cols = if bent { 3 } else { 2 };
     for r in 0..rows.len() as u32 - 1 {
-        let a = base + r * 2;
-        mesh.quad(a, a + 1, a + 3, a + 2);
+        for k in 0..cols - 1 {
+            let a = base + r * cols + k;
+            mesh.quad(a, a + 1, a + cols + 1, a + cols);
+        }
     }
 }
 
@@ -1220,7 +1234,7 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     let pr = 1.55;
     let rings = if lod == 0 { 4 } else { 2 };
     let sides = if lod == 0 { 18 } else { 9 };
-    let soil = Vec3::new(0.34, 0.1, 0.0);
+    let soil = Vec3::new(0.8, 0.1, 0.0);
     for face in [-1.0f32, 1.0] {
         let base = mesh.vertices.len() as u32;
         let centre = mesh.vert_ex(c + Vec3::X * (face * 0.28 - 0.25), Vec3::X * face, soil, 0.0, [0.5, 0.5], MAT_BARK, 0.6, lod, SURF_DEAD);
@@ -1250,7 +1264,7 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     // torn roots reaching out of the plate
     let nowind = |_: Vec3| 0.0;
     let ao = |_: Vec3| 0.6;
-    let st = TubeStyle { layer: SURF_DEAD, tile: 0.4, lod, moss: 0.2, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 0.45 };
+    let st = TubeStyle { layer: SURF_DEAD, tile: 0.4, lod, moss: 0.2, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 0.75 };
     let nroots = if lod == 0 { 11 } else { 5 };
     for k in 0..nroots {
         let ang = k as f32 / nroots as f32 * std::f32::consts::TAU + g.rng.range(-0.2, 0.2);
