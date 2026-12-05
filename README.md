@@ -274,6 +274,8 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/splash.rs       the "Made with Autbot" splash screen and window icon
+    assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)
     shaders/            WGSL shaders, embedded at build time
     scenes/             scenes shipped with the engine
     examples/           tested example scenes and scripts
@@ -290,4 +292,5 @@ Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTR
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Games made with Autbot open with the "Made with Autbot" splash screen and keep
+the Autbot logo unchanged; see [BRANDING.md](BRANDING.md).

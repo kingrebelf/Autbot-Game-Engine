@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Autbot branding
+
+- **"Made with Autbot" splash screen.** Every game window opens with the animated Autbot splash: the planet rises,
+  the logo fades in and holds while the world loads, then fades out into the game. It is compiled into the
+  executable. Once the logo is shown, a key or click skips to the fade-out. See [BRANDING.md](BRANDING.md).
+- **Autbot icon** on the game window and on `autbot.exe` in Explorer.
+- Logo, splash and icon files in `assets/branding/`.
+
 ### Maps, pathfinding and NPCs
 
 - **Maps of everything.** `make_map` draws area maps (a town to a 2,000 km region), world maps (lit globe or flat),

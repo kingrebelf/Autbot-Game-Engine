@@ -10,3 +10,7 @@ autbot_crash.log
 !docs/images/
 !docs/images/*.png
 !docs/images/*.jpg
+
+# Engine branding (splash screen, logo, icon) is part of the repository.
+!assets/branding/
+!assets/branding/*
