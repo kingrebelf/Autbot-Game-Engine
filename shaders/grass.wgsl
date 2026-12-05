@@ -124,11 +124,11 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
 fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     let var1 = vnoise_d(p * 0.02, 21u).x * 0.5 + 0.5;
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;
-    var base = mix(vec3f(0.050, 0.105, 0.022), vec3f(0.115, 0.170, 0.040), var1);
-    base = mix(base, vec3f(0.085, 0.150, 0.030), rand_u(bseed + 9u) * 0.6);
+    var base = mix(vec3f(0.036, 0.082, 0.024), vec3f(0.075, 0.120, 0.036), var1);
+    base = mix(base, vec3f(0.058, 0.108, 0.030), rand_u(bseed + 9u) * 0.6);
     let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
-    base = mix(base, vec3f(0.30, 0.25, 0.115), dry);
-    let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.26, 0.23, 0.10), 0.25 * smoothstep(0.7, 1.0, t));
+    base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
+    let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
     return mix(base * 0.55, tip, smoothstep(0.0, 0.85, t));
 }
 

@@ -239,20 +239,27 @@ pub fn finish_surface(n: usize, bump: f32, col: &[Vec3], h: &[f32], rough: &[f32
 
 fn bark_oak(n: usize, fx: i32, fy: i32, ridge_c: Vec3, furrow_c: Vec3, depth: f32, s: u32) -> Layer {
     surface(n, 9.0 * depth, move |u, v| {
-        let warp = pfbm(u, v, 4, 3, 3, s + 11) * 0.03;
-        let (f1, f2, id) = pworley(u + warp, v, fx, fy, s + 21);
-        let (e1, e2, _) = pworley(u - warp * 1.5 + 0.37, v + 0.21, fx - 3, fy, s + 27);
-        let ridge = smoothstep(0.03, 0.34, f2 - f1) * (0.35 + 0.65 * smoothstep(0.0, 0.22, e2 - e1));
-        let (g1, g2, _) = pworley(u + warp * 2.0, v, fx * 3, fy * 2, s + 22);
-        let crack = smoothstep(0.0, 0.10, g2 - g1);
+        // Long wandering ridges: a warped 1-D cell pattern across the trunk, so
+        // furrows run the length of the stem and merge instead of forming rows.
+        let warp = pfbm(u, v, 5, 2, 3, s + 11) * 0.045;
+        let wx = pfbm(u, v, 3, fy, 3, s + 12) * 2.0 + pfbm(u, v, 7, fy * 3, 3, s + 13) * 0.9;
+        let x = u * fx as f32 + wx;
+        let cell = x.floor();
+        let id = (cell * 0.618_034 + 0.31).fract();
+        let d = ((x - cell) - 0.5).abs() * 2.0;
+        let width = (0.66 + 0.5 * pfbm(u, v, 6, 5, 3, s + 27)).clamp(0.25, 1.0);
+        let ridge = 1.0 - smoothstep(width * 0.55, width, d);
+        let f1 = 0.0;
+        let (g1, g2, _) = pworley(u + warp * 2.0, v, fx, fy * 7, s + 22);
+        let crack = smoothstep(0.0, 0.16, g2 - g1);
         let grain = pfbm(u, v, 56, 7, 3, s + 23);
-        let h = (ridge * (0.72 + 0.28 * crack) * (0.8 + 0.4 * id) + grain * 0.07 - f1 * 0.12 * ridge).clamp(0.0, 1.0);
+        let h = (ridge * (0.40 + 0.60 * crack) * (0.8 + 0.4 * id) + grain * 0.07 - f1 * 0.12 * ridge).clamp(0.0, 1.0);
         let mut c = mix3(furrow_c, ridge_c * (0.82 + 0.36 * id), smoothstep(0.08, 0.75, h));
         c *= 0.9 + 0.2 * grain;
         // warm inner bark where furrows open, pale lichen on the ridge tops
-        c = mix3(c, Vec3::new(0.16, 0.085, 0.045), (1.0 - smoothstep(0.0, 0.3, (h - 0.2).abs())) * 0.35);
+        c = mix3(c, Vec3::new(0.16, 0.085, 0.045), (1.0 - smoothstep(0.0, 0.3, (h - 0.2).abs())) * 0.05);
         let lichen = smoothstep(0.15, 0.5, pfbm(u, v, 3, 3, 4, s + 31)) * smoothstep(0.55, 0.9, h);
-        c = mix3(c, Vec3::new(0.27, 0.30, 0.22), lichen * 0.45);
+        c = mix3(c, Vec3::new(0.22, 0.24, 0.18), lichen * 0.3);
         (c, h, 0.86 + 0.1 * (1.0 - h))
     })
 }
@@ -261,8 +268,8 @@ fn bark_birch(n: usize) -> Layer {
     surface(n, 3.2, |u, v| {
         let band = pfbm(u, v, 2, 9, 3, 41);
         let fine = pfbm(u, v, 24, 96, 2, 42);
-        let mut c = Vec3::new(0.70, 0.68, 0.62) * (0.9 + 0.12 * band + 0.04 * fine);
-        c = mix3(c, Vec3::new(0.74, 0.62, 0.50), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.35); // cream/pink flush
+        let mut c = Vec3::new(0.54, 0.525, 0.48) * (0.9 + 0.12 * band + 0.04 * fine);
+        c = mix3(c, Vec3::new(0.56, 0.47, 0.38), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.35); // cream/pink flush
         let mut h = 0.6 + fine * 0.03;
         let mut rough = 0.5;
         // lenticels: thin dark horizontal dashes
@@ -292,13 +299,13 @@ fn bark_birch(n: usize) -> Layer {
 fn bark_beech(n: usize) -> Layer {
     surface(n, 2.2, |u, v| {
         let mott = pfbm(u, v, 3, 3, 4, 51);
-        let mut c = Vec3::new(0.29, 0.29, 0.27) * (0.88 + 0.22 * mott);
+        let mut c = Vec3::new(0.21, 0.205, 0.185) * (0.88 + 0.22 * mott);
         let wrinkle = pfbm(u, v, 2, 44, 2, 52);
         let streak = smoothstep(0.25, 0.6, pfbm(u, v, 16, 1, 3, 53));
         c *= 1.0 - streak * 0.22;
         let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
-        let patch = smoothstep(0.18, 0.30, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
-        c = mix3(c, mix3(Vec3::new(0.40, 0.42, 0.34), Vec3::new(0.50, 0.50, 0.46), id), patch * 0.6);
+        let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
+        c = mix3(c, mix3(Vec3::new(0.25, 0.27, 0.21), Vec3::new(0.29, 0.29, 0.26), id), patch * 0.5);
         let fine = pfbm(u, v, 64, 64, 2, 56);
         let h = 0.5 + wrinkle * 0.10 + fine * 0.04 + patch * 0.03;
         (c * (0.96 + 0.08 * fine), h, 0.72)
@@ -412,7 +419,7 @@ pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
 
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
-        Box::new(move || bark_oak(n, 12, 2, Vec3::new(0.215, 0.185, 0.15), Vec3::new(0.045, 0.036, 0.03), 1.0, 100)),
+        Box::new(move || bark_oak(n, 15, 2, Vec3::new(0.135, 0.115, 0.095), Vec3::new(0.045, 0.036, 0.030), 0.8, 100)),
         Box::new(move || bark_birch(n)),
         Box::new(move || bark_beech(n)),
         Box::new(move || bark_oak(n, 18, 3, Vec3::new(0.24, 0.225, 0.20), Vec3::new(0.07, 0.06, 0.052), 0.55, 300)),
@@ -423,7 +430,23 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || rock_surface(n, 800)),
         Box::new(move || moss_surface(n, 20, 900)),
     ];
-    jobs.par_iter().map(|j| j()).collect()
+    let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
+    // Bark reflectance sits around 0.08-0.15 (birch higher); bring the painted
+    // colours down to that range so sunlit trunks do not blow out.
+    for (i, l) in layers.iter_mut().enumerate() {
+        let k = match i as u32 {
+            SURF_BIRCH => 0.66,
+            SURF_DEAD => 0.42,
+            SURF_OAK | SURF_BEECH | SURF_MAPLE | SURF_PINE | SURF_SPRUCE => 0.60,
+            _ => 1.0,
+        };
+        for p in l.a.iter_mut() {
+            p[0] *= k;
+            p[1] *= k;
+            p[2] *= k;
+        }
+    }
+    layers
 }
 
 // --------------------------------------------------------------- cut-outs
@@ -547,10 +570,10 @@ impl Canvas {
                 }
                 let nz = pvn(px as f32 * 0.09, py as f32 * 0.09, 4096, 4096, seed);
                 let nz2 = pvn(px as f32 * 0.35, py as f32 * 0.35, 4096, 4096, seed ^ 0x77);
-                let mut col = st.col * tint * (0.86 + 0.20 * nz + 0.08 * nz2);
+                let mut col = st.col * tint * (0.86 + 0.20 * nz + 0.08 * nz2) * Vec3::new(0.80, 0.76, 0.86);
                 let rel = (y.abs() / w.max(1e-3)).min(1.0);
                 col *= 1.0 - 0.18 * smoothstep(0.75, 1.0, rel); // darker margin
-                col = col.lerp(st.vein * tint.max_element(), vein * 0.6);
+                col = col.lerp(st.vein * tint.max_element() * 0.7, vein * 0.3);
                 if blem > 0.86 {
                     // insect damage / dry spots on some leaves
                     let spot = smoothstep(0.45, 0.7, pvn(px as f32 * 0.16, py as f32 * 0.16, 4096, 4096, seed ^ 0x99));
@@ -979,25 +1002,25 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 },
-                leaf_len: (0.25, 0.33), spacing: 0.085, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.45, twig_col: twig, hue_var: 0.10,
+                leaf_len: (0.17, 0.23), spacing: 0.058, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.45, twig_col: twig, hue_var: 0.10,
             }, 11)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Birch, col: Vec3::new(0.085, 0.165, 0.034), vein: Vec3::new(0.15, 0.22, 0.07), fold: 0.18, veins: 8.0 },
-                leaf_len: (0.15, 0.20), spacing: 0.062, spread: (0.6, 1.3), petiole: 0.04, opposite: false, side_twigs: 0.7, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
+                leaf_len: (0.11, 0.15), spacing: 0.046, spread: (0.6, 1.3), petiole: 0.04, opposite: false, side_twigs: 0.7, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
             }, 12)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 },
-                leaf_len: (0.21, 0.27), spacing: 0.075, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.55, twig_col: twig, hue_var: 0.08,
+                leaf_len: (0.15, 0.20), spacing: 0.054, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.55, twig_col: twig, hue_var: 0.08,
             }, 13)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 },
-                leaf_len: (0.30, 0.38), spacing: 0.17, spread: (0.7, 1.1), petiole: 0.08, opposite: true, side_twigs: 0.3, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
+                leaf_len: (0.22, 0.28), spacing: 0.12, spread: (0.7, 1.1), petiole: 0.08, opposite: true, side_twigs: 0.3, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
             }, 14)
         }),
         Box::new(move || pine_spray(n, 15)),

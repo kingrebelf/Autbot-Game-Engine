@@ -219,15 +219,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let north = 0.12 + 0.88 * smoothstep(-0.2, 0.8, wn.z);
         let top = smoothstep(0.45, 0.9, wn.y);
         var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0);
-        moss = smoothstep(0.50, 0.72, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
+        moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
         let algae = i.color.g * north * (1.0 - smoothstep(0.5, 5.0, i.opos.y)) * (0.4 + 0.6 * patch_n);
-        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.012, 0.0), algae * 0.55);
+        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.006, 0.0), algae * 0.3);
         if (moss > 0.01) {
             let muv = i.uv * 1.7;
             let ma = textureSampleGrad(surf_a, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
             let mb = textureSampleGrad(surf_b, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
-            m.albedo = mix(m.albedo, ma.rgb, moss);
+            m.albedo = mix(m.albedo, mix(vec3f(dot(ma.rgb, vec3f(0.3, 0.6, 0.1))), ma.rgb, 0.7) * 0.6, moss);
             tn = normalize(mix(tn, unpack_normal(mb, 1.0), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
             cavity = mix(cavity, mb.w, moss);
@@ -309,7 +309,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
         let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
         let b = bx * w.x + by * w.y + bz * w.z;
-        m.albedo = a.rgb * i.color.r;
+        m.albedo = a.rgb * i.color.r * 0.46;
         m.roughness = b.z;
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
@@ -320,11 +320,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // moss cushions on the upward faces, thicker on the north side
         let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
         var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
-        moss = smoothstep(0.40, 0.60, moss * 0.8 + patch_n * 0.45 + (0.5 - a.a) * 0.3);
+        moss = smoothstep(0.62, 0.82, moss * 0.8 + patch_n * 0.45 + (0.5 - a.a) * 0.3);
         if (moss > 0.01) {
             let ma = textureSampleGrad(surf_a, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
             let mb = textureSampleGrad(surf_b, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
-            m.albedo = mix(m.albedo, ma.rgb, moss);
+            m.albedo = mix(m.albedo, mix(vec3f(dot(ma.rgb, vec3f(0.3, 0.6, 0.1))), ma.rgb, 0.7) * 0.6, moss);
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }

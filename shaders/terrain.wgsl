@@ -179,7 +179,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     // Forest floor: broadleaf litter or needle carpet; open ground: turf.
     var g = ground_layer(G_TURF, uvf, dxf, dyf, near_w);
     // dry/lush colour drift across meadows
-    g.a = vec4f(g.a.rgb * mix(vec3f(0.80, 0.92, 0.70), vec3f(1.25, 1.12, 0.95), var1) * mix(vec3f(1.0), vec3f(1.5, 1.25, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
+    g.a = vec4f(g.a.rgb * mix(vec3f(0.34, 0.50, 0.44), vec3f(0.52, 0.60, 0.50), var1) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w); }
@@ -187,25 +187,28 @@ fn terrain_material(i: VOut) -> GroundMat {
             let nd = ground_layer(G_NEEDLES, uvf, dxf, dyf, near_w);
             if (conif < 0.98) { fl = hblend(fl, nd, smoothstep(0.25, 0.75, conif + (patch_n - 0.5) * 0.5)); } else { fl = nd; }
         }
+        fl.a = vec4f(fl.a.rgb * 1.25, fl.a.a);
         g = hblend(g, fl, forest);
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
-    let soil_w = clamp(smoothstep(0.62, 0.78, patch_n + forest * 0.12) * 0.9 + smoothstep(0.22, 0.38, slope) * 0.8, 0.0, 1.0);
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12) * mix(0.55, 0.9, forest) + smoothstep(0.22, 0.38, slope) * 0.8, 0.0, 1.0);
     if (soil_w > 0.0) { g = hblend(g, ground_layer(G_SOIL, uvf, dxf, dyf, near_w), soil_w); }
     // Moss carpets where it is damp and shaded.
-    let moss_w = smoothstep(0.50, 0.72, moist * 0.7 + var2 * 0.35 + forest * 0.18 - slope * 0.5) * (0.35 + 0.65 * forest);
-    if (moss_w > 0.0) { g = hblend(g, ground_layer(G_MOSS, uvf, dxf, dyf, near_w), moss_w); }
+    let moss_w = smoothstep(0.58, 0.80, moist * 0.7 + var2 * 0.35 + forest * 0.18 - slope * 0.5) * (0.35 + 0.65 * forest);
+    if (moss_w > 0.0) { var ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w); ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.7) * 0.62, ms.a.a); g = hblend(g, ms, moss_w); }
     // Scree and stream gravel.
     let peb_w = clamp(smoothstep(0.30, 0.42, slope + (var2 - 0.5) * 0.1) * 0.8 + (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) , 0.0, 1.0);
-    if (peb_w > 0.0) { g = hblend(g, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w), peb_w); }
+    if (peb_w > 0.0) { var pb = ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
     // Bedrock on steep slopes.
     let rock_w = smoothstep(0.40, 0.56, slope + (var1 - 0.5) * 0.15);
     if (rock_w > 0.0) { g = hblend(g, ground_layer(G_ROCK, uvf, dxf, dyf, near_w), rock_w); }
     // Sand at the waterline.
     let sand_w = 1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6);
-    if (sand_w > 0.0) { g = hblend(g, ground_layer(G_SAND, uvf, dxf, dyf, near_w), sand_w); }
+    if (sand_w > 0.0) { var sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w); sd.a = vec4f(sd.a.rgb * 0.6, sd.a.a); g = hblend(g, sd, sand_w); }
 
     m.albedo = g.a.rgb;
+    // From far away the eye sees understorey and crowns rather than litter.
+    m.albedo = mix(m.albedo, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest * smoothstep(70.0, 260.0, length(i.rel)) * 0.85);
     m.roughness = g.b.z;
     m.ao = mix(1.0, g.b.w, near_w);
     // wet darkening near water

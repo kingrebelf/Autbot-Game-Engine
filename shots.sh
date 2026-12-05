@@ -17,5 +17,10 @@ for w in "$@"; do case $w in
   lineupR) shot lineupR scenes/species_lineup.json 11 -535,-860,8,0,6;;
   ground) shot ground scenes/species_lineup.json 11 -600,-855,1.3,0,-22;;
   down) shot down scenes/vertical_slice.json 12 203,304,0.5,40,-75;;
+  trunk) shot trunk scenes/species_lineup.json 11 -710,-898.5,1.5,0,0;;
+  birch) shot birch scenes/species_lineup.json 11 -666,-899.0,1.5,0,0;;
+  pine) shot pine scenes/species_lineup.json 11 -578,-898.6,1.5,0,0;;
+  leaves) shot leaves scenes/species_lineup.json 11 -706,-895,7,315,10;;
+  fern) shot fern scenes/species_lineup.json 11 -612,-858.4,0.8,0,-25;;
   *) echo "unknown $w";;
 esac; done
