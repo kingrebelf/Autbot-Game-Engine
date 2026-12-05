@@ -1,26 +1,35 @@
 # Architecture
 
-How the engine is put together: modules, threads, what happens in one frame, and how the world is kept in memory.
-Rendering techniques are covered in more depth in [RENDERING.md](RENDERING.md), and the world functions in
-[WORLD_GENERATION.md](WORLD_GENERATION.md).
+How the engine is put together: modules, threads, what happens in one frame, and where to change things.
+The topics have their own pages: [UNIVERSE.md](UNIVERSE.md), [PROCGEN.md](PROCGEN.md),
+[VEGETATION.md](VEGETATION.md), [RENDERING.md](RENDERING.md), [PERFORMANCE.md](PERFORMANCE.md).
 
-This page describes version 0.1.0. Each section says which source file to read.
+This page describes version 0.1.0: about 21,000 lines, 17,600 of Rust in `src/` and 2,900 of WGSL in `shaders/`.
 
-<!-- UPDATE-AFTER-MERGE: this whole page describes the flat-world engine. After the merges,
-     re-check: module map (new modules for universe/planet/procgen, lighting, vegetation, Hi-Z),
-     the frame diagram (new passes: GI, volumetric fog, TAA, depth pyramid), coordinates (f64 +
-     floating origin replaces f32 camera-relative), terrain (quadtree per cube face instead of one
-     plane) and every constant quoted here. -->
+## Contents
+
+- [Design in one paragraph](#design-in-one-paragraph)
+- [Module map](#module-map)
+- [Run modes](#run-modes)
+- [Threads](#threads)
+- [One frame](#one-frame)
+- [Coordinates and precision](#coordinates-and-precision)
+- [Terrain](#terrain)
+- [Vegetation](#vegetation)
+- [Scene layer](#scene-layer)
+- [The tool registry](#the-tool-registry)
+- [Tests](#tests)
+- [Where to change things](#where-to-change-things)
 
 ## Design in one paragraph
 
-The world is a pure function of a seed. A small set of noise functions gives the height, forest density and
-species mix at any point, and those functions exist twice with identical arithmetic: in Rust (`src/noise.rs`) for
-physics, placement and agent queries, and in WGSL (`shaders/common.wgsl`) for the terrain and far forest.
-Nothing is stored, so the world can be 80 km across with no data files. Vegetation near the camera is turned into
-instance lists by worker threads and handed to the GPU, which culls and draws it without per-tree work on the CPU.
-On top of that sits a small scene layer (entities, terrain edits, scripts) and one command language shared by the
-in-game console, the HTTP API and MCP.
+The world is a pure function of a description and a seed. A star system is a small tree of bodies; each body's
+terrain is a recipe of noise layers that exists twice with identical arithmetic, in Rust for physics, placement
+and queries and in WGSL for the terrain mesh and far forest. Nothing is stored, so a planet 640 km across needs
+no data files. Vegetation near the camera is turned into instance lists by worker threads and handed to the GPU,
+which culls and draws it without per-tree work on the CPU. Models and textures are generated at start-up. On top
+sits a small scene layer (entities, terrain edits, scripts) and one registry of tools shared by the HTTP API, MCP
+and the command line, next to a console for the player.
 
 ## Module map
 
@@ -28,61 +37,89 @@ in-game console, the HTTP API and MCP.
 flowchart TB
     subgraph Front["Front ends"]
         main["main.rs<br/>CLI, window, input"]
-        api["api.rs<br/>HTTP JSON-RPC server"]
+        ui["ui.rs<br/>menu, controls screen"]
+        api["api.rs<br/>HTTP server"]
         mcp["mcp.rs<br/>MCP stdio bridge"]
     end
     subgraph Core["Engine core"]
-        engine["engine.rs<br/>update loop, console commands,<br/>API methods, HUD"]
-        player["player.rs<br/>walk / fly controller"]
-        script["script.rs<br/>Rhai host, entity list"]
+        engine["engine.rs<br/>update loop, console,<br/>core tools, HUD"]
+        tools["tools.rs<br/>tool registry"]
+        agent["agent.rs<br/>agent tools"]
+        player["player.rs<br/>walk / fly / orbit"]
+        script["script.rs<br/>Rhai host, entities"]
         scene["scene.rs<br/>entities, primitives, glTF"]
-        settings["settings.rs<br/>settings, presets"]
+        settings["settings.rs"]
     end
     subgraph World["World"]
-        noise["noise.rs<br/>height, density, species"]
-        terrain["terrain.rs<br/>CDLOD quadtree"]
+        universe["universe.rs<br/>bodies, orbits, frames"]
+        procgen["procgen.rs<br/>noise, recipes, biomes"]
+        terrain["terrain.rs<br/>cube-sphere quadtree"]
         forest["forest.rs<br/>tile streaming, placement"]
-        treegen["treegen.rs<br/>tree / rock meshes, LODs"]
+    end
+    subgraph Assets["Generated at start"]
+        treegen["treegen.rs<br/>24 archetypes, LODs"]
+        vegtex["vegtex.rs, groundtex.rs<br/>textures"]
+        impostor["impostor.rs<br/>impostor atlases"]
     end
     subgraph GPU["Rendering"]
         renderer["renderer.rs<br/>buffers, pipelines, passes"]
+        parts["shadows.rs, culling.rs,<br/>hiz.rs, postfx.rs, perf.rs"]
         shaders["shaders/*.wgsl"]
     end
     main --> engine
-    api --> engine
+    main --> ui
+    api --> tools
     mcp -. "HTTP" .-> api
+    tools --> engine
+    tools --> agent
+    agent --> engine
     engine --> player
     engine --> script
     engine --> scene
     engine --> settings
+    engine --> universe
     engine --> terrain
     engine --> forest
     engine --> renderer
-    player --> noise
-    player --> forest
-    terrain --> noise
-    forest --> noise
-    script --> noise
+    universe --> procgen
+    player --> procgen
+    terrain --> procgen
+    forest --> procgen
     treegen --> renderer
+    vegtex --> renderer
+    impostor --> renderer
+    renderer --> parts
     renderer --> shaders
-    noise -. "same maths" .- shaders
+    procgen -. "same maths" .- shaders
 ```
 
 | File | Lines | Responsibility |
 | --- | --- | --- |
-| `src/main.rs` | 540 | Command line, the five run modes, the winit window and input handling. |
-| `src/engine.rs` | 1150 | `Engine`: owns everything, runs `update`, builds the per-frame data, implements console commands (`exec`) and API methods (`api`). |
-| `src/renderer.rs` | 1280 | All wgpu resources and the frame's passes; screenshots. |
-| `src/noise.rs` | 190 | The procedural world functions. |
-| `src/terrain.rs` | 120 | Quadtree node selection for the terrain. |
-| `src/forest.rs` | 400 | Vegetation tiles: request, generate, upload, evict; trunk collision; census. |
-| `src/treegen.rs` | 610 | Procedural meshes for seven species with up to four LODs each. |
-| `src/player.rs` | 150 | First-person controller. |
-| `src/scene.rs` | 190 | `Entity`, primitive meshes, glTF loader. |
-| `src/script.rs` | 270 | Rhai engine, script functions, the shared entity list. |
-| `src/settings.rs` | 130 | `Settings` and presets. |
-| `src/api.rs` | 100 | HTTP server thread and the blocking client. |
-| `src/mcp.rs` | 150 | MCP server: tool table and the stdio loop. |
+| `src/main.rs` | 1,310 | Command line, run modes, the window and input handling, settings file. |
+| `src/engine.rs` | 2,310 | `Engine`: owns everything, runs `update`, builds the per-frame data, implements the console commands and the core tools. |
+| `src/tools.rs` | 930 | The tool registry: names, parameters, validation, descriptions. Everything an agent can call is listed here once. |
+| `src/agent.rs` | 1,820 | Agent tools built on the core: queries and bulk edits, batch, raycast, site search, camera paths, stepping and play-tests, recording, events, profiling, linting, scene diff. |
+| `src/api.rs` | 480 | HTTP server threads, request envelope and error codes, the blocking client used by `call` and `mcp`. |
+| `src/mcp.rs` | 440 | MCP server on stdio. |
+| `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
+| `src/universe.rs` | 590 | Universe > Galaxy > StarSystem > Body; orbits, rotations, frames, spheres of influence. |
+| `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
+| `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |
+| `src/terrain.rs` | 280 | Quadtree node selection on the six faces of the cube-sphere. |
+| `src/forest.rs` | 560 | Vegetation tiles: request, generate, upload, evict; placement rules; trunk collision; census. |
+| `src/treegen.rs` | 1,250 | Procedural meshes for the 24 archetypes and their levels of detail. |
+| `src/vegtex.rs`, `src/groundtex.rs`, `src/vegtex_gpu.rs` | 1,510 | Procedural bark, leaf and ground textures and their upload. |
+| `src/impostor.rs` | 240 | Bakes the tree impostor atlases on the CPU. |
+| `src/renderer.rs` | 1,670 | wgpu resources and the frame's passes; screenshots. |
+| `src/shadows.rs` | 170 | Shadow cascade fitting and update scheduling. |
+| `src/culling.rs` | 50 | Per-frame inputs of the GPU culling pass. |
+| `src/hiz.rs` | 200 | The depth pyramid for occlusion culling. |
+| `src/postfx.rs` | 270 | The post-processing chain and its history targets. |
+| `src/perf.rs` | 300 | GPU timestamp queries per stage and CPU timings. |
+| `src/player.rs` | 250 | First-person controller on a sphere. |
+| `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
+| `src/script.rs` | 870 | Rhai engine, script functions, the shared entity list. |
+| `src/settings.rs` | 660 | Settings with ranges and documentation, presets. |
 
 ## Run modes
 
@@ -90,11 +127,12 @@ All modes build the same `Engine`; they differ in what drives it (`src/main.rs`)
 
 | Mode | Loop | Renders |
 | --- | --- | --- |
-| window (default) | winit event loop, one `update` + `render_to` per redraw | every frame, to the swap chain |
-| `headless` | waits up to 16 ms for an API request, then `update` | only when a `screenshot` is requested, to an offscreen texture |
-| `shot` | `settle`, 60 updates, one render, exit | once |
-| `bench` | fixed camera path, `update` + `render_to` per frame, waits for the GPU each frame | every frame, offscreen |
+| `play` (default) | window event loop, one update and one frame per redraw | every frame, to the window |
+| `headless` | waits for API requests, updates in between | only when a tool asks for an image, off-screen |
+| `shot` | settle streaming, render once, exit | once, off-screen |
+| `bench` | fixed camera path, waits for the GPU each frame | every frame, off-screen |
 | `mcp` | reads stdin; a separate process from the engine | nothing (it forwards to an engine over HTTP) |
+| `call`, `tools` | one request or one printout, then exit | nothing |
 
 ## Threads
 
@@ -102,229 +140,164 @@ All modes build the same `Engine`; they differ in what drives it (`src/main.rs`)
 flowchart LR
     subgraph EngineProcess["autbot.exe (engine)"]
         direction TB
-        mainT["Main thread<br/>window events, Engine::update,<br/>scripts, API handlers, rendering"]
-        pool["rayon worker pool<br/>generate_tile()"]
-        rpc["'rpc' thread<br/>accepts HTTP connections"]
-        req["one short-lived thread<br/>per HTTP request"]
-        mainT -- "spawn job (tile key, world params, edits)" --> pool
-        pool -- "channel: finished instance list" --> mainT
-        rpc --> req
-        req -- "channel: ApiRequest" --> mainT
-        mainT -- "channel: reply" --> req
+        mainT["Main thread<br/>window events, Engine::update,<br/>scripts, tools, rendering"]
+        pool["worker pool<br/>generate_tile()"]
+        rpc["HTTP threads"]
+        mainT -- "job: tile key, body, edits" --> pool
+        pool -- "finished instance list" --> mainT
+        rpc -- "request" --> mainT
+        mainT -- "reply" --> rpc
     end
     subgraph Bridge["autbot.exe mcp (separate process)"]
         mcpT["stdin / stdout loop"]
     end
-    client["MCP client<br/>(Claude Code, Codex, ...)"] -- "stdio" --> mcpT
+    client["MCP client"] -- "stdio" --> mcpT
     mcpT -- "HTTP POST /rpc" --> rpc
     other["curl, scripts,<br/>autbot.exe call"] -- "HTTP POST /rpc" --> rpc
 ```
 
-- **Main thread.** Everything that touches engine state runs here: input, physics, scripts, API methods, rendering.
+- **Main thread.** Everything that touches engine state runs here: input, physics, scripts, tools, rendering.
   There are no locks around the world.
-- **Worker pool** (rayon, one thread per CPU core). Only generates vegetation tiles. A job receives copies of what it
-  needs (tile key, world parameters, a shared pointer to the terrain edits) and returns a list of instances through a
-  channel.
-- **HTTP threads.** The `rpc` thread accepts connections; each request gets its own thread that parses the JSON,
-  sends an `ApiRequest` to the main thread through a channel and blocks until the reply arrives (up to 600 s).
-  The main thread drains the channel at the start of each frame, so API calls are serialised between frames.
-- **MCP bridge.** A separate process with a single thread. It holds no engine state.
-
-`wait` is the one API call that does not reply immediately: the engine stores the reply handle with a wake-up time
-and answers when simulated time has passed it, while continuing to serve other calls.
+- **Worker pool** (rayon). Generates vegetation tiles, and at start-up the meshes, textures and impostors.
+- **HTTP threads.** A request is parsed and validated, sent to the main thread through a channel and answered
+  when the main thread has run it. The main thread takes requests between frames, so calls are serialised.
+- **MCP bridge.** A separate process that holds no engine state.
 
 ## One frame
 
-Window mode, `WindowEvent::RedrawRequested` in `src/main.rs`:
-
 ```mermaid
 flowchart TD
-    A["Drain API requests<br/>Engine::handle_api"] --> B["Read keyboard state into Input"]
+    A["Run pending tool calls"] --> B["Read input"]
     B --> C["Engine::update(dt)"]
-    subgraph U["Engine::update"]
-        C1["advance time and time of day"] --> C2["Player::update<br/>move, gravity, collide"]
-        C2 --> C3["Scripts::update<br/>entity scripts, then global scripts"]
-        C3 --> C4["run queued cmd() commands,<br/>print script logs"]
-        C4 --> C5["eye adaptation target"]
-        C5 --> C6["Engine::stream(48)<br/>Forest::update + Renderer::upload_tiles"]
-        C6 --> C7["answer finished wait calls"]
+    subgraph U["update"]
+        C1["advance time: bodies move and rotate"] --> C2["Player::update<br/>gravity, movement, collision,<br/>sphere-of-influence changes"]
+        C2 --> C3["scripts: entity scripts, then global scripts"]
+        C3 --> C4["queued cmd() commands, events"]
+        C4 --> C5["vegetation streaming:<br/>collect finished tiles, upload, request new ones"]
     end
     C --> C1
-    C7 --> D["Engine::build_frame"]
-    subgraph F["Engine::build_frame"]
-        D1["camera, sun, 4 cascade matrices"] --> D2["Terrain::select (camera frustum)"]
-        D2 --> D3["Terrain::select again for shadow casters"]
-        D3 --> D4["entity draw list;<br/>tree: entities to the reserved tile"]
-        D4 --> D5["Globals uniform, HUD glyphs"]
+    C5 --> D["Build the frame"]
+    subgraph F["build"]
+        D1["render frame at the camera (floating origin),<br/>sun direction, shadow cascade plan"] --> D2["terrain quadtree selection<br/>for the view and for shadows"]
+        D2 --> D3["entity draw list, uniforms, HUD text"]
     end
     D --> D1
-    D5 --> E["Renderer::render"]
-    subgraph R["Renderer::render (one command buffer)"]
-        E1["Compute: bake sky LUT"] --> E2["Compute: cull + LOD all instances<br/>for 5 views, finalize counts"]
-        E2 --> E3["Compute: prepare grass tufts"]
-        E3 --> E4["4 shadow passes:<br/>terrain, vegetation, entities"]
-        E4 --> E5["Main HDR pass (MSAA):<br/>vegetation, entities, terrain,<br/>grass, sky, water"]
-        E5 --> E6["Post pass to the screen:<br/>exposure, glow, ACES, HUD text"]
+    D3 --> E["Renderer::render"]
+    subgraph R["render (one command buffer)"]
+        E1["compute: sky lookup, cull tiles,<br/>cull instances, grass"] --> E2["shadow cascades that are due"]
+        E2 --> E3["sky occlusion map"]
+        E3 --> E4["main pass"]
+        E4 --> E5["Hi-Z pyramid"]
+        E5 --> E6["post-processing, HUD"]
     end
     E --> E1
     E6 --> G["Present"]
 ```
 
-Simulation uses a variable time step, capped at 0.1 s per frame. There is no fixed-step physics.
+In a window the simulation uses the real frame time, capped at 0.1 s per frame. The `step` and `play_test`
+tools advance it with fixed steps instead, which makes tests repeatable. The passes are described in
+[RENDERING.md](RENDERING.md#the-frame).
 
 ## Coordinates and precision
 
-- World positions are 32-bit floats in metres. At the edge of the default world (40 km from the origin) a float
-  resolves about 4 mm, which is enough for walking but is the reason the world is not larger.
-- Rendering is **camera-relative**: every position is turned into an offset from the camera before it is multiplied
-  by the view-projection matrix (the view matrix has no translation). This removes the jitter that large world
-  coordinates would otherwise cause on the GPU.
-- The projection is reverse-Z with an infinite far plane and a 0.1 m near plane, with a 32-bit float depth buffer,
-  so a blade of grass at 10 cm and a mountain at 60 km are in the same depth range without z-fighting.
+See [UNIVERSE.md](UNIVERSE.md#why-f64-and-the-floating-origin). In short: simulation in f64 in the body-fixed
+frame of the dominant body; a camera-centred f32 render frame for the GPU, rebuilt every frame; fixed-point
+positions for noise so the CPU and GPU generators agree everywhere on the sphere; reverse-Z depth with an
+infinite far plane.
 
 ## Terrain
 
-`src/terrain.rs`, `shaders/terrain.wgsl`
+`src/terrain.rs`, `shaders/terrain.wgsl`, `shaders/planet.wgsl`
 
-The terrain has no mesh data and no heightmap. One 32 x 32 grid of triangles is drawn once per visible quadtree
-node, and the vertex shader computes each vertex's height from the world functions.
+The terrain has no mesh data and no height map. Each body is a cube-sphere: six faces, each a quadtree. One
+32 x 32 grid of triangles is drawn per selected node, and the vertex shader computes each vertex's position
+on the sphere and its height from the body's terrain recipe.
 
-- **Quadtree.** 12 levels. Leaf nodes are 32 m across (1 m per vertex); each level doubles, up to 65.5 km. Four
-  root nodes around the origin cover 131 km.
-- **Selection** (`Terrain::select`). Starting at the roots, a node is split while the camera is closer than
-  6 x the size of its children. Nodes outside the view frustum are dropped. A node's height range, needed for the
-  frustum test, is estimated from nine height samples and cached. A typical view selects about 400 nodes.
-- **CDLOD morphing.** Between 80 % and 98 % of a level's range, vertices slide towards the positions they will
-  have in the next coarser grid. Neighbouring levels therefore meet without cracks and without a visible pop.
-- **Shadow pass.** A second selection without frustum culling picks the nodes within 1.1 x `shadow_distance` so
-  terrain outside the view can still cast shadows into it.
-- **Far forest.** Where forest density is positive and the distance exceeds about 80 % of `tree_distance`, the
-  vertex shader raises the surface by 15 to 20 m and the fragment shader paints tree crowns on it
-  (see [RENDERING.md](RENDERING.md#far-canopy)).
+- **Selection.** A node is split while the camera is close relative to its size, down to leaves about 32 m
+  across. Nodes outside the view and nodes behind the horizon are dropped. A second selection picks the nodes
+  that can cast shadows into the view.
+- **Morphing.** Near the edge of a level's range, vertices slide towards their positions in the next coarser
+  grid, so levels meet without cracks or popping (the CDLOD technique).
+- **Far forest.** Beyond the tree distance the terrain shader paints the canopy
+  ([VEGETATION.md](VEGETATION.md#grass-and-the-far-canopy)).
+- **Water** uses the same nodes wherever the ground dips below sea level.
 
-## Vegetation streaming
+## Vegetation
 
-`src/forest.rs`
+`src/forest.rs`, `shaders/cull_tiles.wgsl`, `shaders/cull.wgsl`, `shaders/veg.wgsl`
 
 ```mermaid
 sequenceDiagram
-    participant M as Main thread (Forest::update)
+    participant M as Main thread
     participant W as Worker pool
-    participant G as GPU buffers
-    M->>M: 1. take finished tiles from the channel (max 48 per frame)
-    M->>G: write instances into the tile's slot, write its count
-    M->>M: 2. evict tiles beyond radius + 1.5 tiles, free their slots
-    M->>G: write count 0 for freed slots
-    M->>M: 3. list missing tiles in range, nearest first
-    M->>W: spawn generate_tile() for up to 96 pending tiles
+    participant G as GPU
+    M->>M: take finished tiles from the channel
+    M->>G: write instances into the tile's slot
+    M->>M: free slots of tiles that went out of range
+    M->>W: generate_tile() for missing tiles, nearest first
     W-->>M: instance list (dropped if the world changed meanwhile)
+    G->>G: each frame: cull tiles, cull instances, choose LOD, write draw lists
+    G->>G: indirect draws per archetype and LOD
 ```
 
-- **Two layers.** Trees: 128 m tiles, one candidate position per 4.2 m cell, loaded within `tree_distance`.
-  Ground cover (bushes, ferns, rocks): 64 m tiles, 2.1 m cells, loaded within `ground_distance`.
-- **Fixed slots.** The GPU instance buffer is divided into slots of 1024 instances (16 bytes each: position and a
-  packed species / rotation / scale word). Each layer owns enough slots to cover its radius. Loading a tile is one
-  buffer write into a free slot; unloading is writing a zero count. Nothing is ever compacted or reallocated while
-  moving.
-- **Deterministic placement.** `generate_tile` walks the cells of a tile, jitters each position with a hash of the
-  cell's global coordinates and the seed, and decides from the world functions whether something grows there and
-  what. The same tile always produces the same trees, so tiles can be discarded and regenerated freely.
-  See [WORLD_GENERATION.md](WORLD_GENERATION.md#vegetation-placement).
-- **Invalidation.** A terrain edit or a change of seed bumps a version number, empties all slots and regenerates
-  everything in range; results from older versions are ignored when they arrive.
-- **CPU copy.** The instance lists of loaded tiles are also kept on the CPU for trunk collision and `census`.
-- **Agent-placed trees.** Entities whose mesh is `tree:<species>` are written into one reserved slot, so they are
-  culled, LOD-selected and lit exactly like generated trees.
+- **Fixed slots.** GPU instance memory is divided into slots of 1,024 instances. Loading a tile is one buffer
+  write into a free slot; nothing is compacted while moving.
+- **Deterministic placement.** The same tile always produces the same plants, so tiles can be discarded and
+  regenerated freely.
+- **Invalidation.** A terrain edit, a recipe change or a move to another body regenerates what is in range;
+  results from before the change are ignored when they arrive.
+- **CPU copy.** Instance lists of loaded tiles are kept for trunk collision and `census`.
 
-`settle` (used by `shot`, `bench` and `screenshot`) simply repeats the streaming step with a larger upload budget
-until no tiles are pending.
-
-## GPU-driven culling and LOD
-
-`shaders/cull.wgsl`, `Renderer::render`
-
-The CPU never looks at individual trees when drawing. Each frame one compute dispatch runs a thread for every
-instance slot entry (slots x 1024):
-
-```mermaid
-flowchart LR
-    I["instance buffer<br/>(all loaded tiles)"] --> C{"cull thread<br/>per instance"}
-    C -- "beyond max distance" --> X["discard"]
-    C -- "pick LOD from distance / tree size" --> V{"for each of 5 views:<br/>camera + 4 shadow cascades"}
-    V -- "bounding sphere outside frustum" --> X
-    V -- "visible" --> L["append instance id to the list for<br/>(view, species, LOD)<br/>atomic counter = instance count<br/>of an indirect draw"]
-    L --> D["draw_indexed_indirect<br/>one per (view, species, LOD)"]
-```
-
-- There are 5 views x 8 species slots x 4 LODs = 160 lists, each with a fixed capacity and an entry in the
-  indirect-argument buffer. The culling thread increments the entry's instance count with an atomic add and writes
-  its instance id at that position; a second tiny pass clamps counts to capacity.
-- Drawing is then one `draw_indexed_indirect` per non-empty list type: 22 for the camera and 18 to 22 for
-  each shadow cascade, regardless of how many trees are visible.
-- Shadow views use cheaper LODs than the camera (at least LOD1 beyond the first cascade, LOD2 in the last) and
-  skip ground cover in the two far cascades.
-- The vertex shader reads the instance through the visible list, rebuilds rotation and scale from the packed word,
-  and applies wind.
-
-Only frustum and distance culling exist today. There is no occlusion culling: trees hidden behind a hill are still
-drawn (see the roadmap).
-
-## Level of detail
-
-`src/treegen.rs`
-
-Meshes are generated once at start-up from a species table (oak, birch, pine, spruce, bush, fern, rock).
-
-| LOD | Trees | Used out to (high preset) |
-| --- | --- | --- |
-| 0 | Recursive branches (3 levels), leaf cards with alpha-to-coverage | `lod0` = 45 m |
-| 1 | Fewer, thicker branches (2 levels), 22 % of the leaf cards at 2.1 x size | `lod1` = 170 m |
-| 2 | **Voxel crown**: the foliage volume voxelised and only the surface cubes kept, plus a trunk | `lod2` = 600 m |
-| 3 | A 12-triangle crown | `tree_distance` = 3000 m |
-| far | No geometry: the canopy layer in the terrain shader | horizon |
-
-Triangle counts per tree: LOD0 2,228 (oak) to 5,184 (spruce); LOD1 208 to 332; LOD2 272 to 480; LOD3 12.
-Note that the voxel crown (LOD2) currently has more triangles than LOD1 for the broadleaf species; it is used
-because it holds the crown's silhouette and density better at a distance, not because it is cheaper.
-
-Bushes, ferns and rocks have two LODs. Distances are divided by the tree's scale (never below 0.5), so big trees
-hold detail longer. Near the tree distance, trees dither out while the canopy layer fades in.
-
-## Lighting
-
-`Engine::sun`, `shaders/sky.wgsl`, `shaders/common.wgsl`. Details in [RENDERING.md](RENDERING.md).
-
-- One directional light: the sun by day, a dim bluish moon by night. Its colour comes from an air-mass
-  approximation of atmospheric extinction, so it reddens near the horizon.
-- Four cascaded shadow maps with texel snapping and 3 x 3 filtering.
-- A single-scattering sky is integrated every frame into a 256 x 128 lookup texture. The sky dome, the ambient
-  light and the fog colour all read from it, so they stay consistent through the day.
-- Analytic height fog and a blue aerial-perspective term.
-- No global illumination, no reflections other than sky on water, no local lights. `emissive` entities glow but
-  do not light their surroundings.
+Details: [VEGETATION.md](VEGETATION.md).
 
 ## Scene layer
 
 `src/scene.rs`, `src/script.rs`, `src/engine.rs`
 
-- **Entities** live in a single `Vec<Entity>` owned by the script context, so scripts and the engine see the
-  same list. Each frame the engine converts them to draw items (model matrix relative to the camera, colour,
-  emissive). All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
-- **Terrain edits** are a list of stamps. The list is uploaded to the GPU (first 128) and applied in both the
-  Rust and WGSL height functions.
-- **Scripts** are compiled Rhai ASTs cached by source text. See [SCRIPTING.md](SCRIPTING.md).
-- **Commands.** `Engine::exec` implements the console language; `Engine::api` implements API methods and calls
-  `exec` for `command`. MCP tools map one-to-one onto API methods.
+- **Entities** live in one list owned by the script context, so scripts and the engine see the same data. Each
+  belongs to a body. All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
+- **Terrain edits** are a list of up to 128 stamps, uploaded to the GPU and applied in both height functions.
+- **Scripts** are compiled Rhai programs, cached by source text. See [SCRIPTING.md](SCRIPTING.md).
+- **Events** (entity spawned, player landed, script events, ...) are kept in a ring buffer for `poll_events`.
+- **Scenes** are the JSON form of all of the above plus the universe and settings. See [SCENES.md](SCENES.md).
+
+## The tool registry
+
+`src/tools.rs` holds one table with every tool's name, category, parameters (type, range, description), return
+shape and handler. Five things read it, so they cannot drift apart:
+
+- the HTTP dispatcher and its parameter validation (including the "did you mean" messages)
+- MCP `tools/list`
+- `describe_engine` and `describe_tool`
+- `autbot tools` and `autbot tools --markdown`
+- the test that compares `docs/tools-reference.md` with the generated reference
+
+The player's console (`Engine::exec`) is a separate, smaller command language; the `command` tool runs a
+console line.
+
+## Tests
+
+- `cargo test --release` runs about 90 unit tests (noise and placement stability, recipes, the universe model,
+  settings, scene loading, the tool registry, the request envelope) and the command-line tests in `tests/cli.rs`.
+- Tests that need a graphics card run when `AUTBOT_GPU_TESTS=1` is set.
+- `tests/agent_smoke.py http --port N` and `mcp --port N` exercise a running engine through both transports.
+- The noise tests pin exact output values, because the generator is the save format: a change in its output
+  would move every hill and tree in every saved scene.
+
+See [BUILDING.md](BUILDING.md#tests).
 
 ## Where to change things
 
 | To change... | Look at |
 | --- | --- |
-| the shape of the land | `terrain_height_base` in `src/noise.rs` **and** `shaders/common.wgsl` (keep them identical) |
-| where trees grow, which species | `forest_density`, `conifer_factor`, `generate_tile` (`src/noise.rs`, `src/forest.rs`) and their WGSL twins |
-| what a species looks like | `species_catalog` and the builders in `src/treegen.rs` |
+| the default star system | `src/universe.rs` |
+| the shape of the land | a terrain recipe ([PROCGEN.md](PROCGEN.md)); for new noise kinds, `src/procgen.rs` **and** `shaders/planet.wgsl` (keep them identical) |
+| where plants grow, which species | `generate_tile` in `src/forest.rs`; `forest_density` and `conifer_factor` in `src/procgen.rs` and their WGSL twins |
+| what a species looks like | `species_catalog` and the builders in `src/treegen.rs`; textures in `src/vegtex.rs` |
 | a console command | `Engine::exec` and the `HELP` text in `src/engine.rs` |
-| an API method / MCP tool | `Engine::api`, `API_METHODS` in `src/engine.rs`, and the `TOOLS` table in `src/mcp.rs` |
-| a script function | `Scripts::new` in `src/script.rs`, and `SCRIPT_DOC` in `src/engine.rs` |
-| a setting or preset | `src/settings.rs` (and `Globals` in `src/renderer.rs` + `shaders/common.wgsl` if shaders need it) |
-| a render pass | `Renderer::render` in `src/renderer.rs` |
+| an agent tool | the table in `src/tools.rs`, the handler in `src/agent.rs` or `src/engine.rs`; then regenerate `docs/tools-reference.md` |
+| a script function | `src/script.rs` |
+| a setting or preset | `src/settings.rs` |
+| how surfaces are lit | `lit()` in `shaders/lighting.wgsl` |
+| a render pass | `Renderer::render` in `src/renderer.rs`; post-processing in `src/postfx.rs` and `shaders/postfx.wgsl` |
+| the menu or controls screen | `src/ui.rs` |

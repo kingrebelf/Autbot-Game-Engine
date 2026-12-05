@@ -1,124 +1,154 @@
 # Settings
 
-Every setting, its default, what it does, and what the quality presets change.
-The definitions are in `src/settings.rs`; `autbot.exe call get_settings` prints the live values.
+Every setting of the engine, the quality presets, and the ways to change them. The list on this page was taken
+from `describe_settings` on this build; that tool is always the authority for the engine you are running.
 
-<!-- UPDATE-AFTER-MERGE: the perf branch adds presets and a render scale setting; the lighting
-     branch adds GI / fog / TAA settings; the planet branch replaces world_size and water_level.
-     Rebuild every table on this page from src/settings.rs (struct Settings, Default, apply_preset)
-     and from `autbot.exe call get_settings` of the merged build. -->
+## Contents
 
-## Ways to change a setting
+- [Changing settings](#changing-settings)
+- [Quality presets](#quality-presets)
+- [World settings](#world-settings)
+- [Quality settings](#quality-settings)
+- [Display settings](#display-settings)
+- [What is saved, and what wins at start-up](#what-is-saved-and-what-wins-at-start-up)
+
+## Changing settings
 
 | Where | How |
 | --- | --- |
-| In the game | Console: `set tree_distance 5000`, `get fov`, `settings`, `preset ultra` |
-| Agent API | `set_settings {"tree_distance": 5000}` or `{"preset": "ultra"}`; `get_settings` |
-| Command line | `--preset ultra`, `--set tree_distance=5000` (repeatable), `--time 18.5` |
-| Settings file | `autbot_settings.json` in the working directory, or `--settings FILE` |
-| Scene file | The `settings` block (replaces all settings; see [SCENES.md](SCENES.md#settings)) |
+| In the game menu | `Esc`: quality, resolution, fullscreen, time of day, field of view, VSync, stats HUD |
+| In the console | `set tree_distance 3000`, `get tree_distance`, `settings` (lists all), `preset ultra`, `time 18.5` |
+| On the command line | `autbot.exe --preset ultra --set tree_distance=8000 --set fov=80 --time 18.5` |
+| From an agent or script | `set_settings {"tree_distance": 3000, "time_of_day": 18.5}`, `get_settings`, `describe_settings` |
+| In a scene file | the `settings` object, see [SCENES.md](SCENES.md) |
 
-All settings except `msaa` take effect immediately. The engine never writes a settings file; changes made while it
-runs last until it closes unless you save a scene.
+Values are checked against the ranges below. `set_settings` changes nothing if any value in the call is out of
+range or misspelled, and tells you which.
 
-A settings file is a JSON object with any subset of the fields below. Fields you leave out keep their defaults:
+All settings take effect at once, except `msaa` and `vsync`, which need a restart.
 
-```json
-{ "fov": 80, "vsync": true, "tree_distance": 4000 }
-```
+## Quality presets
 
-**Values are not range-checked.** The engine accepts any number of the right type. The "sensible range" column
-below is guidance; values far outside it can cost a lot of memory or look wrong.
+A preset sets the quality settings as a group. It does not touch world or display settings.
 
-## World
+| | low | medium | high | ultra | extreme |
+| --- | --- | --- | --- | --- | --- |
+| `tree_distance` | 1,500 m | 3,000 m | 5,000 m | 10,000 m | 16,000 m |
+| `ground_distance` | 110 m | 160 m | 220 m | 320 m | 400 m |
+| `grass_distance` | 25 m | 40 m | 55 m | 80 m | 100 m |
+| `lod0` / `lod1` / `lod2` | 25 / 90 / 300 m | 35 / 130 / 450 m | 45 / 170 / 600 m | 70 / 260 / 1,000 m | 90 / 340 / 1,300 m |
+| `shadow_resolution` | 1024 | 2048 | 2048 | 4096 | 4096 |
+| `shadow_distance` | 300 m | 500 m | 700 m | 1,000 m | 1,400 m |
+| `msaa` | 1 | 4 | 4 | 4 | 4 |
+| `tree_thin_pixels` | 5 | 4 | 4 | 5 | 5 |
 
-| Setting | Type | Default | Sensible range | Effect |
-| --- | --- | --- | --- | --- |
-| `seed` | integer | 1337 | 0 to 4294967295 | Seed of the whole world. Changing it regenerates terrain and vegetation. The console command `seed <n>` also respawns the player. |
-| `planet_radius` | metres | 320000 | 2000 to 100000000 | Radius of the home planet of the default star system. Changing it rebuilds the universe and respawns the player. |
-| `world_size` | metres | 80000 | 1000 to 250000 | Only used when a scene saved by the old flat-world engine is loaded, to re-base its heights onto the planet. |
-| `water_level` | metres | 40 | 0 to 150 | Height of lakes, rivers and the sea. Rivers are carved to 5 m below it; trees start 1.5 m above it. |
+The other quality settings (ambient occlusion, bounce light, sky occlusion, TAA, shadow scheduling, occlusion
+culling, `render_scale`) have the same value in every preset: their defaults.
 
-## View distances
+Ways to choose one: the `Esc` menu, the console (`preset high`), the command line (`--preset high`), or
+`set_settings {"preset": "high"}`.
 
-| Setting | Type | Default | Sensible range | Effect |
-| --- | --- | --- | --- | --- |
-| `tree_distance` | metres | 3000 | 500 to 8000 | Radius in which individual trees are loaded and drawn. Beyond it the forest is the canopy layer of the terrain. The biggest cost in memory and frame time. |
-| `ground_distance` | metres | 220 | 60 to 500 | Radius for bushes, ferns and rocks. |
-| `grass_distance` | metres | 55 | 0 to 126 | Radius of the grass. 0 turns grass off. Values above 126 have no further effect (the grass grid is limited to 600 x 600 tufts). |
-| `lod0` | metres | 45 | 10 to 150 | Distance at which trees switch from full detail (LOD0) to reduced detail (LOD1). |
-| `lod1` | metres | 170 | `lod0` to 600 | Distance of the switch from LOD1 to the voxel crown (LOD2). |
-| `lod2` | metres | 600 | `lod1` to 2000 | Distance of the switch from LOD2 to the 12-triangle crown (LOD3). |
-| `canopy_height` | factor | 1.0 | 0 to 2 | Height of the far canopy layer relative to its normal 15 to 20 m. 0 makes distant forest flat. |
+- `--preset auto` picks `high` on a dedicated graphics card, `medium` on integrated graphics and `low`
+  otherwise. `Play Autbot.bat` uses it on the first start.
+- `set_settings {"preset": "extreme"}` is refused in this build although the preset exists; use the console
+  command instead: `command {"line": "preset extreme"}`.
+- `ultra` and `extreme` need a strong graphics card with plenty of memory, and should only be used on the home
+  planet: see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
 
-LOD distances are multiplied by each tree's size, so large trees keep their detail further out.
-Ground cover has two LODs and switches at a quarter of `ground_distance`.
+Frame times per preset are in [PERFORMANCE.md](PERFORMANCE.md).
 
-Changing `tree_distance` or `ground_distance` rebuilds the GPU instance pool and reloads all vegetation.
-The pool needs 16 KB per tile slot:
+## World settings
 
-| `tree_distance` / `ground_distance` | Tile slots | Instance pool |
-| --- | --- | --- |
-| 1200 / 110 (low) | 534 | 9 MB |
-| 2000 / 160 (medium) | 1290 | 21 MB |
-| 3000 / 220 (high) | 2601 | 42 MB |
-| 5000 / 320 (ultra) | 6894 | 113 MB |
+These describe the world. They are saved in scenes.
 
-## Lighting and atmosphere
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `seed` | 1337 | 0 to 4,294,967,295 | World seed. Changing it generates a different world. |
+| `planet_radius` | 320000 m | 2,000 to 100,000,000 | Radius of the home planet of the default star system. Changing it rebuilds the universe. |
+| `world_size` | 80000 m | 1,000 to 250,000 | Size of the flat world of old scenes. Only used to re-base their heights when they are loaded onto the planet. |
+| `water_level` | 40 m | -1,000 to 5,000 | Sea level of the home planet, in metres above its datum radius. |
+| `canopy_height` | 1 | 0 to 5 | Height multiplier of the far canopy layer. |
+| `time_of_day` | 9.5 h | 0 to 24 | Hour of the day at the home planet's spawn site. Values outside wrap around. |
+| `time_scale` | 0 | -100,000 to 100,000 | Game seconds per real second for the day cycle. 0 freezes the sun; 60 makes a day last 24 minutes. |
+| `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
+| `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
+| `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
+| `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |
+| `saturation` | 1.05 | 0 to 3 | Colour saturation. 1 is neutral. |
+| `wind` | 1 | 0 to 10 | Wind strength for vegetation sway. |
 
-| Setting | Type | Default | Sensible range | Effect |
-| --- | --- | --- | --- | --- |
-| `time_of_day` | hours | 9.5 | 0 to 24 | Sun position. 6 is sunrise, 12 noon, 18 sunset; at night a dim moon lights the scene. Values wrap around. |
-| `time_scale` | factor | 0 | 0 to 3600 | Game seconds per real second for the day cycle. 0 freezes the sun, 1 is real time, 3600 is one hour per second. |
-| `fog_density` | per metre | 0.00005 | 0 to 0.001 | Fog density at water level. |
-| `fog_falloff` | per metre | 0.0018 | 0.0005 to 0.01 | How quickly fog thins with height. Larger values keep fog low. |
-| `exposure` | factor | 0.6 | 0.2 to 2 | Overall brightness before tone mapping. The engine also raises exposure automatically under dense canopy and at night. |
-| `saturation` | factor | 1.05 | 0 to 1.5 | Colour saturation after tone mapping. 0 is greyscale. |
-| `wind` | factor | 1.0 | 0 to 3 | Strength of the wind animation on trees and grass. |
-| `shadow_resolution` | pixels | 2048 | 512 to 4096 | Size of each of the four shadow cascades. Applied immediately. |
-| `shadow_distance` | metres | 700 | 100 to 2000 | How far from the camera shadows are drawn. The cascades end at 3.5 %, 11 %, 32 % and 100 % of it. |
-| `shadow_strength` | factor | 1.0 | 0 to 1 | 0 disables the darkening from shadows; 1 is full shadows. |
+## Quality settings
 
-## Output
+These trade image quality against speed. Presets set them; the player's choice is remembered.
 
-| Setting | Type | Default | Values | Effect |
-| --- | --- | --- | --- | --- |
-| `msaa` | integer | 4 | 1 or 4 | Multisample anti-aliasing. **Read only at start-up**: set it with `--set msaa=1`, a settings file, or a preset on the command line. Changing it later prints a note and does nothing. |
-| `fov` | degrees | 70 | 30 to 110 | Vertical field of view. Mouse sensitivity scales with it. |
-| `vsync` | boolean | false | | Synchronise to the display. Read when the window opens; set it on the command line or in a settings file. Without it the engine renders as fast as it can. |
-| `hud` | boolean | true | | Show the HUD in the window (also toggled with F1). Screenshots have their own `hud` parameter. |
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `tree_distance` | 5000 m | 100 to 20,000 | Radius in which individual trees are streamed. Memory grows with the square of this. |
+| `ground_distance` | 220 m | 16 to 1,000 | Radius for ground cover (ferns, bushes, rocks, flowers). |
+| `grass_distance` | 55 m | 0 to 300 | Radius for grass. 0 turns grass off. |
+| `lod0` | 45 m | 1 to 2,000 | Distance up to which trees use the full-detail mesh. |
+| `lod1` | 170 m | 1 to 5,000 | Distance up to which trees use the reduced mesh. |
+| `lod2` | 600 m | 1 to 20,000 | Distance up to which trees use the crossed impostor; a single billboard beyond. |
+| `lod_jitter` | 0.12 | 0 to 0.5 | Random spread of each plant's LOD switch distance. |
+| `tree_thin_pixels` | 4 px | 0 to 64 | Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off. |
+| `tree_thin_min_keep` | 0.08 | 0.01 to 1 | Smallest fraction of far trees that is kept. |
+| `shadow_resolution` | 2048 px | 512 to 8,192 | Size of each of the four shadow cascades. |
+| `shadow_distance` | 700 m | 10 to 5,000 | How far shadows reach. |
+| `shadow_strength` | 1 | 0 to 1 | 0 = no shadows, 1 = full shadows. |
+| `shadow_update_near` | 2 frames | 1 to 16 | Re-render the second shadow cascade every n-th frame. |
+| `shadow_update_mid` | 2 frames | 1 to 16 | Re-render the third shadow cascade every n-th frame. |
+| `shadow_update_far` | 4 frames | 1 to 32 | Re-render the fourth shadow cascade every n-th frame. |
+| `shadow_lod_bias` | 1 | 0.25 to 8 | Detail of shadow casters: lower is more detailed. |
+| `shadow_far_lod_bias` | 2.5 | 0.25 to 16 | Extra detail reduction for the farthest shadow cascade. |
+| `shadow_min_texels` | 2 | 0 to 32 | Casters smaller than this in the shadow map are skipped. |
+| `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
+| `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
+| `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
+| `taa` | true | | Temporal anti-aliasing. |
+| `occlusion_culling` | true | | Skip vegetation hidden behind what was drawn last frame. |
+| `depth_prepass_lods` | 3 | 0 to 4 | Depth pre-pass for this many of the nearest vegetation LODs. 0 = off. |
+| `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. |
+| `msaa` | 4 | 1 or 4 | Anti-aliasing samples. **Takes effect after a restart.** |
 
-## Presets
+## Display settings
 
-A preset sets nine values and leaves everything else alone. `high` is the built-in default.
+These are personal taste. The player's choice is remembered.
 
-| Setting | `low` | `medium` | `high` | `ultra` |
-| --- | --- | --- | --- | --- |
-| `tree_distance` | 1200 | 2000 | 3000 | 5000 |
-| `ground_distance` | 110 | 160 | 220 | 320 |
-| `grass_distance` | 25 | 40 | 55 | 80 |
-| `lod0` | 25 | 35 | 45 | 70 |
-| `lod1` | 90 | 130 | 170 | 260 |
-| `lod2` | 300 | 450 | 600 | 1000 |
-| `shadow_resolution` | 1024 | 2048 | 2048 | 4096 |
-| `shadow_distance` | 300 | 500 | 700 | 1000 |
-| `msaa` | 1 | 4 | 4 | 4 |
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `fov` | 70° | 10 to 150 | Vertical field of view. |
+| `tonemap` | `agx` | `agx` or `aces` | Tone curve: AgX (filmic, keeps colour in bright areas) or ACES (more contrast). |
+| `bloom` | 0.05 | 0 to 0.3 | Glow around very bright areas. |
+| `contrast` | 1.06 | 0.5 to 2 | Image contrast. 1 is neutral. |
+| `sharpen` | 0.5 | 0 to 1 | Sharpening after anti-aliasing. |
+| `vignette` | 0.25 | 0 to 1 | Darkening towards the corners. |
+| `white_balance` | 0.15 | -1 to 1 | Colour temperature: -1 cool, +1 warm. |
+| `exposure_speed` | 1.5 /s | 0.05 to 20 | How fast the automatic exposure adapts. |
+| `vsync` | false | | Sync to the display refresh rate. **Takes effect after a restart.** |
+| `hud` | true | | Show the stats HUD (`F3`). |
 
-Because `msaa` is only read at start-up, switching presets in a running game changes everything except
-anti-aliasing. `preset low` in the console keeps 4x MSAA if the game started with it.
+What the rendering settings do is explained in [RENDERING.md](RENDERING.md).
 
-| | |
-| --- | --- |
-| ![low preset](images/preset_low.jpg) | ![ultra preset](images/preset_ultra.jpg) |
-| `low`: trees to 1.2 km | `ultra`: trees to 5 km |
+## What is saved, and what wins at start-up
 
-Measured cost of each preset: [PERFORMANCE.md](PERFORMANCE.md).
+**The player's settings file.** `autbot_settings.json`, next to where the engine is started, holds the quality
+and display settings and the window choices (size, fullscreen, whether to show the controls at start). It is
+written when you change something in the menu or the console. Changes made through the agent API are *not*
+written to it. `--settings FILE` uses another file. Delete the file to return to the defaults.
 
-## Things that are not settings
+**Scenes.** `save_scene` writes every setting into the scene.
 
-These are fixed in the code of version 0.1.0:
+**At start-up**, later entries override earlier ones:
 
-- Player speeds, gravity and eye height (speeds can be changed for the session with the `speed` command).
-- The port (command line `--port`) and window size (`--size`, `--fullscreen`).
-- Tile sizes (128 m for trees, 64 m for ground cover), the 1024-instance limit per tile, and the species list.
-- Terrain shape parameters (see [WORLD_GENERATION.md](WORLD_GENERATION.md)).
+1. built-in defaults
+2. the settings file
+3. the settings of the scene given with `--scene`
+4. the quality and display choices from the settings file (so a scene does not change the player's quality)
+5. `--preset`
+6. `--set key=value`
+7. `--time`
+
+**While running**, `load_scene` (and the console command `load`) with a scene that has a `settings` object
+replaces *all* current settings by the scene's, starting from the defaults. Scenes meant to be shared should
+leave `settings` out (settings a partial object does not mention go back to their defaults); the example
+scripts remove it before saving.

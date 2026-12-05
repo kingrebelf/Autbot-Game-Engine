@@ -1,200 +1,198 @@
 # Rendering
 
-What the renderer draws each frame and how. Read [ARCHITECTURE.md](ARCHITECTURE.md) first for the overall
-structure. Source: `src/renderer.rs` and `shaders/*.wgsl`.
+What the renderer draws each frame, how it is lit, and which settings control each part. Read
+[ARCHITECTURE.md](ARCHITECTURE.md) first for the overall structure. Source: `src/renderer.rs`, `src/postfx.rs`,
+`src/shadows.rs`, `src/hiz.rs` and `shaders/*.wgsl`.
 
-<!-- UPDATE-AFTER-MERGE: the lighting branch rewrites most of this page (GI, PBR materials,
-     atmosphere, volumetric fog, TAA), the vegetation branch replaces the tree meshes and leaf
-     shading, and the perf branch adds a depth pyramid / Hi-Z pass, render scale and presets.
-     Re-derive the pass list from Renderer::render and re-check every number. Replace the
-     "Limitations" list with what is still true. -->
+![Late afternoon light through the forest](images/golden_hour.jpg)
 
-## Platform layer
+## Contents
 
-- **API:** [wgpu](https://wgpu.rs) 30. On Windows it runs on Vulkan or DirectX 12 and chooses one itself (Vulkan on the development machine).
-  Set the environment variable `WGPU_BACKEND` to `dx12` or `vulkan` to force one.
-- **Adapter:** the high-performance GPU is requested (the discrete card on a laptop).
-- **Required GPU feature:** `INDIRECT_FIRST_INSTANCE`. Without it the engine exits with a message, because
-  GPU-driven drawing depends on it. `DEPTH_CLIP_CONTROL` is used when available so shadow casters behind the
-  light's near plane are not clipped.
-- **Shaders:** WGSL, embedded in the executable at build time. `shaders/common.wgsl` (uniforms, world functions,
-  lighting helpers) is prepended to every other shader except `post.wgsl` and `text.wgsl`.
+- [Platform](#platform)
+- [The frame](#the-frame)
+- [One lighting model](#one-lighting-model)
+- [Shadows](#shadows)
+- [Sky occlusion map](#sky-occlusion-map)
+- [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
+- [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
+- [Volumetric mist and fog](#volumetric-mist-and-fog)
+- [Temporal anti-aliasing](#temporal-anti-aliasing)
+- [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
+- [Terrain, water, vegetation, grass, entities](#terrain-water-vegetation-grass-entities)
+- [Screenshots](#screenshots)
+- [Settings at a glance](#settings-at-a-glance)
+- [Limits](#limits)
 
-## Render targets
+## Platform
 
-| Target | Format | Notes |
-| --- | --- | --- |
-| Scene colour | `Rgba16Float` (HDR) | Multisampled 4x when `msaa` is 4, resolved to a single-sample texture. |
-| Scene depth | `Depth32Float` | Reverse-Z: cleared to 0, the near plane is 1. Infinite far plane, near plane 0.1 m. |
-| Shadow maps | `Depth32Float` array, 4 layers | `shadow_resolution` squared each. |
-| Sky lookup | `Rgba16Float`, 256 x 128 | Written by a compute shader every frame. |
-| Output | the window's sRGB surface, or `Rgba8UnormSrgb` for screenshots | |
+- **API:** [wgpu](https://wgpu.rs). On Windows it runs on Vulkan or DirectX 12 and chooses one itself. Set the
+  environment variable `WGPU_BACKEND` to `dx12` or `vulkan` to force one.
+- **Adapter:** the high-performance GPU is requested (the dedicated card on a laptop).
+- **Shaders:** WGSL, embedded in the executable at build time. `shaders/common.wgsl` and
+  `shaders/lighting.wgsl` are shared by every scene shader; `shaders/planet.wgsl` is the terrain generator.
+- **Colour:** the scene is rendered in HDR (16-bit float) and converted for the display in the last pass.
+- **Depth:** reverse-Z with an infinite far plane, which is what lets one depth buffer cover a leaf in front of
+  the camera and a moon thousands of kilometres away.
+- **Coordinates:** everything on the GPU is relative to the camera ([UNIVERSE.md](UNIVERSE.md#why-f64-and-the-floating-origin)).
 
-## Frame passes
+## The frame
 
 All passes are recorded into one command buffer per frame (`Renderer::render`).
 
-| # | Pass | Type | What it does |
-| --- | --- | --- | --- |
-| 1 | Sky bake | compute | Integrates atmospheric scattering for 256 x 128 directions into the sky lookup texture. |
-| 2 | Cull | compute | One thread per instance slot entry: distance cull, LOD choice, frustum test against 5 views, append to visible lists. |
-| 3 | Finalize | compute | Clamps the indirect draw counts to list capacity. |
-| 4 | Grass prep | compute | One thread per grass grid cell: decides whether a tuft grows there and stores its position, normal and amount. |
-| 5-8 | Shadow cascades 0 to 3 | depth only | Terrain nodes, vegetation (indirect), and entities (first three cascades only). |
-| 9 | Main | HDR colour + depth | In this order: vegetation, entities, terrain, grass, sky, water. |
-| 10 | Post | to output | Exposure, glow, tone mapping, saturation, vignette, dither; then HUD and console text. |
+| # | Pass | What it does |
+| --- | --- | --- |
+| 1 | Compute | Bakes the sky lookup texture. Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
+| 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
+| 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
+| 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
+| 5 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
+| 6 | Post-processing | Volumetric mist (half resolution) and its composite, TAA, screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
-Vegetation is drawn first in the main pass because trunks and crowns near the camera hide much of the terrain,
-which saves fragment work on the more expensive terrain shader. The sky is drawn after all opaque geometry and
-only fills pixels nothing else covered. Water is last because it is blended.
+Vegetation is drawn before terrain in the main pass because trunks and crowns near the camera hide much of the
+ground, which saves work in the terrain shader. The sky only fills pixels nothing else covered. Water is last
+because it is blended.
 
-With no entities, a frame is 107 draw calls: 27 in the main pass and 20 in each shadow pass on average.
-Each entity adds four (one in the main pass, three in shadow passes).
+## One lighting model
 
-## Terrain shading
+Every material (terrain, bark, leaves, grass, entities) fills in a small `Surface` description (albedo, normal,
+roughness, how much light passes through, its own occlusion) and calls one function, `lit()` in
+`shaders/lighting.wgsl`. Nothing else contains lighting equations, so all surfaces react to the sun, the sky
+and shadows in the same way.
 
-`shaders/terrain.wgsl`
+`lit()` combines:
 
-- **Geometry:** see [ARCHITECTURE.md](ARCHITECTURE.md#terrain). Normals come from differences of the
-  height function, plus a noise-based detail normal within 250 m.
-- **Material:** chosen per pixel from height, slope and noise, with no textures. Grass in two tones, a darker
-  forest floor where forest density is high, dirt and then rock as the slope increases, sand within 1.5 m above
-  the water line, snow above about 1250 to 1450 m on gentle slopes.
-- **Under-forest shade:** beyond the shadow distance, where no tree shadows exist, the ground under forest is
-  darkened by up to 60 % so distant forest floors do not glow.
-
-### Far canopy
-
-Past about 80 % of `tree_distance`, individual trees fade out and the terrain takes over:
-
-1. The vertex shader lifts the surface by 15 to 20 m (more for conifers) times the forest density, scaled by `canopy_height`.
-2. The fragment shader lays a cellular noise pattern with 5.5 m cells over it. Each cell is one crown: it gets its
-   own leaf colour, a dome-shaped normal and darker edges. At very long range, where a crown is smaller than a
-   pixel, the pattern is replaced by its average.
-3. Lighting on canopy pixels uses the same wrap lighting as real foliage.
-
-The result is a continuous forest to the horizon for the cost of the terrain alone. The hand-over between real
-trees and the canopy layer is visible as a change in texture if you look for it, mostly from the air.
-
-## Vegetation shading
-
-`shaders/veg.wgsl`, meshes from `src/treegen.rs`
-
-- **Instancing:** the vertex shader fetches its instance through the visible list, rotates around Y, scales, and
-  adds wind. Each instance gets a small random tint so neighbouring trees differ.
-- **Wind:** a slow gust, two sway frequencies and a fast flutter, weighted per vertex (zero at the trunk base,
-  strongest at leaf tips) and multiplied by the `wind` setting.
-- **Leaves without textures:** leaf cards carry only UVs and a material id. The fragment shader computes the
-  shape procedurally: a cluster of six leaves for broadleaf cards, a twig with needles for conifers, leaflets for
-  ferns. With MSAA on, the alpha edge is sharpened and written as alpha-to-coverage, which gives smooth leaf
-  edges without sorting.
-- **Bark and rock:** procedural colour variation; rocks get moss on upward-facing surfaces.
-- **Foliage lighting:** wrap diffuse (`0.6 x N.L + 0.4`), a translucency term when looking towards the sun through
-  leaves, shadows softened to 30 % minimum ("light leaks through foliage"), and ambient occlusion baked per vertex
-  from how deep a leaf sits in the crown. Trunks and ferns receive less sky light low down and a green tint, to
-  suggest light bounced off leaves.
-- **Voxel crowns (LOD2):** real geometry, shaded as foliage with flat cube faces. This is why mid-distance trees
-  look blocky.
-
-## Grass
-
-`shaders/grass.wgsl`
-
-Grass has no stored data at all. A grid of cells 0.42 m apart, centred on the camera and `grass_distance` in
-radius, is evaluated by a compute pass each frame. For each cell it hashes a jittered position, thins the grid
-with distance, and asks the world functions whether grass grows there (less under forest, none on steep slopes,
-under water or above 1300 m). The draw call then renders one tuft of three blades (27 vertices) per cell; empty
-cells collapse to nothing. Blades bend with the wind and take the terrain's normal for lighting.
-
-## Sky, sun and clouds
-
-`shaders/sky.wgsl`, `Engine::sun`
-
-- **Sun direction:** the sun moves on a tilted circle: `time_of_day` 6 is sunrise, 12 the highest point, 18
-  sunset. There is no latitude, season or date.
-- **Sun colour:** white light attenuated by Rayleigh and Mie extinction for the current air mass (Kasten-Young
-  formula), so it turns orange and red near the horizon. Intensity fades to zero just below the horizon.
-- **Night:** when the sun is down, the light source becomes a moon opposite the sun with a bluish colour at 4 % of
-  the sun's intensity. Exposure is raised by up to 6x at night, which keeps the world visible but makes night look
-  like a pale overcast day rather than darkness.
-- **Sky lookup:** single scattering with Rayleigh and Mie terms, 16 view samples and 4 light samples per
-  direction, on a planet of radius 6360 km with a 60 km atmosphere. The upper hemisphere gets 98 % of the texture.
-- **Sky dome:** a full-screen triangle that samples the lookup, adds the sun disk, stars at night (hashed points),
-  and one layer of clouds.
-- **Clouds:** a flat layer at 2200 m made from fractal noise, drifting with time, with a cheap self-shadow term
-  (a second noise sample towards the sun). They are painted on the sky only: they cast no shadows on the ground
-  and you cannot fly through them.
-
-## Ambient light and fog
-
-`shaders/common.wgsl`
-
-- **Ambient:** three samples of the sky lookup (zenith, horizon towards the sun, horizon away from it) blended by
-  the surface normal, plus a dim ground bounce for downward-facing normals.
-- **Fog:** exponential height fog integrated analytically along the view ray (`fog_density`, `fog_falloff`), tinted
-  with the horizon colour and brightened towards the sun.
-- **Aerial perspective:** a separate wavelength-dependent term that shifts distant terrain towards the horizon
-  colour, strongest in blue. It is what makes mountain ranges separate into layers.
+- direct sun light with a physically based specular term (GGX) and soft shadows
+- light passing through thin surfaces, which makes leaves glow when the sun is behind them
+- sky light from the sky lookup texture, reduced by how much of the sky the point can see
+- ambient occlusion and one bounce of indirect light from the previous frame
+- a canopy term for light that reaches the forest floor after passing through and bouncing between leaves
 
 ## Shadows
 
-`renderer::cascade_matrices`, `shadow_factor` in `shaders/common.wgsl`
+Four cascades. Each is a sphere centred on the camera, so its coverage does not change when the camera turns;
+that gives more shadow texels per metre than fitting cascades to the view, and makes a rendered cascade reusable
+for several frames.
 
-- Four cascades split the view range at 3.5 %, 11 %, 32 % and 100 % of `shadow_distance` (24 m, 77 m, 224 m, 700 m
-  on the high preset).
-- Each cascade is a sphere around its slice of the view frustum, so its size does not change when the camera
-  turns, and its origin is snapped to whole shadow texels. Both remove shimmering.
-- Sampling is a 3 x 3 percentage-closer filter. Shadows fade out over the last 15 % of the shadow distance.
-- Full-detail trees (LOD0) cast shadows only into the first cascade; further cascades use LOD1 and lower.
+- The nearest cascade is rendered every frame. The second, third and fourth are re-rendered every
+  `shadow_update_near`, `shadow_update_mid` and `shadow_update_far` frames (2, 2 and 4 by default) and
+  re-positioned relative to the moving camera in between.
+- Sampling uses 8 rotated Poisson taps with a penumbra of constant width in world space, so shadows are equally
+  soft in every cascade. The rotation changes per frame and TAA averages it.
+- Shadow casters use lower levels of detail than the visible trees (`shadow_lod_bias`,
+  `shadow_far_lod_bias`), and casters smaller than `shadow_min_texels` in the shadow map are skipped.
+- `shadow_resolution` is the size of each cascade, `shadow_distance` how far shadows reach, `shadow_strength`
+  fades them out.
 
-## Water
+## Sky occlusion map
 
-`shaders/water.wgsl`
+Under trees, most of the sky is hidden, so the forest floor should be darker than a clearing even where no
+direct shadow falls. The engine renders the vegetation within 160 m of the camera from straight above into a
+1024 x 1024 depth map every frame. `lit()` compares each shaded point with that map over a wide, soft area and
+gets the fraction of sky it can see. The result is broad ambient shade under every tree and brighter glades.
+Outside the map each material falls back to its own estimate from forest density.
 
-One polar grid of 64 rings by 32 segments, centred on the camera at `water_level` and reaching 60 km. The
-fragment shader evaluates the terrain height under each pixel: where the ground is above the water the pixel is
-discarded, otherwise the depth sets the opacity (shallow water is clear). The surface normal is three layers of
-animated noise. Shading is Fresnel reflection of the sky lookup, a sharp sun glint, and a dark body colour.
-There is no reflection of terrain or trees, no refraction, and no shoreline foam. Water is a visual surface
-only: it does not flow, and the player simply floats at its level.
+Setting: `sky_occlusion` (0 turns the map off).
 
-## Entities
+## Ambient occlusion and bounce light
 
-`shaders/entity.wgsl`
+After TAA, a screen-space pass looks at the depth buffer around each pixel and computes:
 
-Primitives and glTF meshes share one vertex format with the vegetation (position, normal, colour, UV, flags).
-Shading is diffuse sun light with shadows, sky ambient, a fixed-size specular highlight and `colour x emissive`
-added on top. Each entity is one draw call. There are no textures and no per-entity materials beyond colour and emissive.
+- **ambient occlusion:** how enclosed the point is by nearby geometry (creases between roots, the base of a
+  trunk, the inside of a bush)
+- **bounce light:** light reflected from nearby lit surfaces, so a sunlit trunk tints the ground beside it
 
-## Post-processing
+The result is stored and used by the *next* frame's shading, reprojected to where each surface has moved. This
+feedback loop costs one pass and gives every material indirect light.
 
-`shaders/post.wgsl`
+Settings: `ao` (0 to 2), `bounce` (0 to 4).
 
-1. Multiply by exposure: the `exposure` setting, times up to 6 at night, times the eye-adaptation factor (1 in
-   the open, up to 2.3 under dense canopy near the ground, changing over about a second).
-2. Add a small glow from pixels brighter than 1, sampled in a cross shape (this is the star-shaped halo around
-   emissive objects).
-3. ACES filmic tone mapping.
-4. Saturation, a slight vignette, and a one-level dither against banding.
-5. Draw HUD and console text as instanced quads from an 8 x 8 bitmap font.
+## Sky, sun, stars and clouds
+
+`shaders/sky.wgsl`
+
+- **Sky lookup:** single scattering in the atmosphere (Rayleigh and Mie) is integrated every frame into a small
+  256 x 128 texture. The sky dome, the fog colour and the ambient light all read from it, so they always agree
+  with the time of day.
+- **Sun:** its direction comes from the positions and rotations of the bodies, so day and night depend on where
+  you are on which planet. Its colour reddens near the horizon.
+- **Atmosphere strength** is a property of each body (`atmosphere`, 0 to 1): Selene has none and a black sky.
+- **Stars** are fixed to the star system and appear when the sky is dark.
+- **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
+- **Clouds:** one cumulus layer, lit by a short march towards the sun. They are part of the sky: they cast no
+  shadows on the ground and you cannot fly through them.
+
+From orbit the same shaders draw the atmosphere as a thin shell around the planet.
+
+## Volumetric mist and fog
+
+- **Mist** (`mist`): at half resolution, the engine marches along each view ray through a layer of mist near the
+  ground and tests the shadow map at every step. Lit parts of the mist scatter sun light towards the camera, so
+  sun shafts appear between trees and under the canopy edge. 0 turns the pass off.
+- **Height fog** (`fog_density`, `fog_falloff`): an analytic exponential fog applied in the scene shaders, tinted
+  by the sky lookup. It gives distant ridges their separation.
+
+## Temporal anti-aliasing
+
+`taa` (on by default). The camera is shifted by less than a pixel in a different direction each frame and the
+frames are blended with a reprojected history, clamped to the colours of the current neighbourhood to avoid
+ghosting. Besides smoothing edges, TAA is what integrates the dithered effects into clean results: soft shadow
+taps, the cross-fade between tree levels of detail and the leaf alpha edges.
+
+`msaa` (1 or 4 samples, restart needed) is available in addition. `sharpen` restores the crispness TAA takes away.
+`render_scale` renders the scene at a fraction (or multiple) of the window's resolution.
+
+## Bloom, exposure and tone mapping
+
+1. **Bloom** (`bloom`): the image is downsampled through 6 levels and added back, giving a soft glow around very
+   bright areas (the sun through leaves, emissive entities).
+2. **Automatic exposure** (`exposure_speed`, `exposure`): the average brightness of the image is measured and the
+   exposure adapts over time, like an eye or a camera: walking from a meadow into dense forest brightens the
+   image after a moment. `exposure` multiplies the result.
+3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
+   white or over-saturating in bright light; `aces` has more contrast.
+4. **Grading:** `contrast`, `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding.
+5. HUD, menu and console text.
+
+## Terrain, water, vegetation, grass, entities
+
+- **Terrain** (`shaders/terrain.wgsl`): cube-sphere quadtree patches, displaced by the body's terrain recipe in
+  the vertex shader. The fragment shader chooses ground materials from height, slope, forest density and
+  moisture and blends 8 generated ground textures. Beyond `tree_distance` it paints the forest canopy, so the
+  planet looks forested from any distance.
+- **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
+  dips below it. Depth sets colour and opacity; the surface reflects the sky lookup and the sun. It does not
+  reflect terrain or trees and does not flow.
+- **Vegetation** (`shaders/veg.wgsl`): see [VEGETATION.md](VEGETATION.md).
+- **Grass** (`shaders/grass.wgsl`): no stored data; blades are generated around the camera each frame.
+- **Entities** (`shaders/entity.wgsl`): primitives, `tree:` meshes and glTF models with a colour and an emissive
+  strength, lit by the same `lit()`. One draw call each, at most 4,096 drawn.
 
 ## Screenshots
 
-`Renderer::render_to_image` renders the same frame into an offscreen sRGB texture at the requested size and reads
-it back. Screenshots are therefore independent of the window: any size up to 7680 x 4320 can be captured from a
-small window or from headless mode. A screenshot at a different size temporarily re-creates the render targets.
+`screenshot`, `multi_view`, `camera_path`, the `shot` command and `F2` render the frame into an off-screen
+texture of the requested size, so pictures do not depend on the window: any size up to 7680 x 4320 can be
+captured from a small window or from headless mode. Several frames are rendered first so that TAA, exposure
+and the feedback effects have settled.
 
-## Limitations of the current renderer
+## Settings at a glance
 
-Stated plainly, so nobody has to discover them:
+| Feature | Settings |
+| --- | --- |
+| Shadows | `shadow_resolution`, `shadow_distance`, `shadow_strength`, `shadow_update_near/mid/far`, `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
+| Ambient light | `sky_occlusion`, `ao`, `bounce` |
+| Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
+| Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
+| Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
 
-- Stylised look: flat-coloured procedural materials, no textures anywhere, blocky mid-distance trees.
-- Direct sun light and sky ambient only. No global illumination, no ambient occlusion pass, no reflections of the
-  scene, no local lights.
-- Frustum and distance culling only; no occlusion culling.
-- MSAA only; no temporal anti-aliasing, so thin distant geometry shimmers in motion.
-- Night is brightened rather than dark.
-- Clouds, stars and the sun disk are painted on the sky.
-- Tone mapping and exposure are tuned by eye, not physically calibrated.
+Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
-All of these are targets of the rebuild described in the [README roadmap](../README.md#roadmap).
+## Limits
+
+- One light source, the star. No lamps: emissive entities glow and bloom but do not light their surroundings.
+- Indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame.
+- No reflections of the scene in water.
+- Clouds are not volumes and cast no shadows.
+- TAA can leave faint trails behind thin fast-moving geometry.
+- Entities have a colour, not textures or materials; glTF materials are reduced to their base colour.
+- On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a
+  suspected engine fault, listed in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).

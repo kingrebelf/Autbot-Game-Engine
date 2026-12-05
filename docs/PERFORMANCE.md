@@ -1,118 +1,122 @@
 # Performance
 
-How to measure the engine, the reference numbers, and what each setting costs.
+How fast the engine is, how it gets there, how to measure it yourself and what to change when it is too slow.
 
-<!-- UPDATE-AFTER-MERGE: re-run every benchmark on the merged build (new presets, render scale,
-     Hi-Z culling, new lighting and vegetation all change the numbers), replace both tables below,
-     and re-check the bench camera path (it starts at the default spawn, which moves on a planet). -->
+![The extreme preset: trees to 16 km](images/preset_extreme.jpg)
 
-## The benchmark
+## Contents
 
-    autbot.exe bench --preset high --size 2560x1440 --frames 900
+- [Measured frame times](#measured-frame-times)
+- [Measuring it yourself](#measuring-it-yourself)
+- [How the engine stays fast](#how-the-engine-stays-fast)
+- [Making it faster](#making-it-faster)
+- [Memory](#memory)
+- [Start-up time](#start-up-time)
 
-`bench` needs no window. It starts at the default spawn point, waits until all vegetation is loaded, then flies
-a fixed path: 35 m above the ground at 25 m/s, weaving 200 m from side to side and slowly turning, looking
-slightly down across the canopy. Every frame runs the full simulation step and all render passes into an offscreen
-texture, then waits for the GPU to finish before the next frame starts. The time per frame therefore includes CPU
-and GPU work but not presentation or vertical sync.
+## Measured frame times
 
-Output:
+NVIDIA RTX 4090, 2560 x 1440, the `cruise` benchmark (a flight low over the forest of the home planet), 600 frames,
+release build, VSync off.
 
-    bench 2560x1440 on NVIDIA GeForce RTX 4090 (Vulkan): avg 7.59 ms (132 fps), median 7.27 ms, p99 10.32 ms, instances resident 697168
+| Preset | Trees drawn to | Average frame | Frames per second | Vegetation instances in memory |
+| --- | --- | --- | --- | --- |
+| low | 1.5 km | 5.56 ms | 180 | 0.14 million |
+| medium | 3 km | 6.30 ms | 159 | 0.44 million |
+| high | 5 km | 7.12 ms | 140 | 1.2 million |
+| ultra | 10 km | 10.16 ms | 98 | 4.3 million |
+| extreme | 16 km | 12.59 ms | 79 | 10.5 million |
 
-| Field | Meaning |
+How these were measured: the `high` and `ultra` rows were measured on an idle GPU. The `low`, `medium` and
+`extreme` rows were measured in a separate session on the same machine with the same command, while the desktop
+used about 16 % of the GPU; in that session `high` came out at 6.93 ms and `ultra` at 9.44 ms, so the two
+sessions agree within about 7 %. Instance counts are from the second session.
+
+Other hardware has not been measured. The cost of a frame is dominated by the GPU; the CPU side (streaming,
+physics, scripts) takes well under a millisecond in these runs.
+
+![The low preset from the same spot](images/preset_low.jpg)
+
+## Measuring it yourself
+
+### The benchmark
+
+    autbot.exe bench --preset high --size 2560x1440 --frames 600 --path cruise
+
+It renders off-screen (no window), flies a fixed path and prints the settings in effect, the streaming state, what was drawn,
+average, median and 99th-percentile frame times, GPU time per stage and CPU time. Options:
+
+| Option | Meaning |
 | --- | --- |
-| `avg` | Mean frame time, and the frame rate it corresponds to. |
-| `median` | The middle frame time; less affected by hitches than the mean. |
-| `p99` | 99 % of frames were faster than this. Shows streaming hitches. |
-| `instances resident` | Vegetation instances in GPU memory at the end of the run. |
+| `--frames N` | frames to time |
+| `--path cruise` or `fastfly` | a steady low flight, or a fast one that stresses streaming |
+| `--speed N` | flight speed in m/s |
+| `--out FILE.png` | also save the last frame as an image |
+| `--preset`, `--size`, `--set key=value` | as for playing |
 
-Options: `--frames N` (default 600; 900 frames is 15 seconds of flight), `--size WxH` (default 1600x900),
-`--preset`, `--set key=value`, `--scene`. The benchmark does not open the agent API, so `--port` is not needed.
+`bench.bat` runs the `high` and `ultra` presets at 2560 x 1440 with 900 frames each.
 
-`bench.bat` runs the high and ultra presets at 2560 x 1440 for 900 frames each and waits for a key.
+For a fair number: close other programs that use the GPU, and run it twice (the first run after a build is slower while shaders are cached).
 
-### Getting numbers you can trust
+### From an agent
 
-- Close other programs that use the GPU. Run each configuration two or three times and keep the best; a single
-  run can be 5 to 10 % off.
-- Compare like with like: same resolution, preset, frame count and driver.
-- Do not pass `--scene` unless you mean to: a scene's settings replace the preset
-  (see [GETTING_STARTED.md](GETTING_STARTED.md#order-of-precedence-at-start)).
-- The path depends on the seed and the spawn point. Numbers from different seeds are not comparable.
+`profile {"frames": 120, "width": 2560, "height": 1440}` renders frames off-screen from the current camera and
+returns average, median and 99th-percentile times plus render statistics. It works in headless mode.
 
-## Reference numbers
+### While playing
 
-Hardware: NVIDIA GeForce RTX 4090, AMD Ryzen 9 9900X3D (12 cores), Vulkan, Windows 11. Version 0.1.0.
+`F3` shows the HUD: frames per second, frame time, resident instances and streaming state. The value during the
+first second after start is not representative.
 
-**Baseline** (the figures the rebuild is measured against), 2560 x 1440, 900 frames:
+## How the engine stays fast
 
-| Preset | Frame time | Frame rate |
+| Technique | What it does | Setting |
 | --- | --- | --- |
-| `high` | 7.77 ms | 129 fps |
-| `ultra` | 14.95 ms | 67 fps |
+| GPU-driven drawing | Instances live in GPU memory. Compute shaders cull them and write the draw lists; the CPU issues a fixed, small number of indirect draw calls however many trees are visible. | |
+| Tile culling first | Whole vegetation tiles (up to 1,024 instances each) are rejected before any instance is looked at. | |
+| Hi-Z occlusion culling | A depth pyramid is built from each finished frame. In the next frame, tiles and instances that lie behind what was drawn (a hill, the forest edge) are skipped. | `occlusion_culling` |
+| Levels of detail | Full mesh, reduced mesh, crossed impostor, single billboard: a distant tree costs 2 triangles instead of tens of thousands. | `lod0`, `lod1`, `lod2` |
+| Far thinning | Trees smaller than a few pixels are thinned out and the survivors enlarged. | `tree_thin_pixels`, `tree_thin_min_keep` |
+| Depth pre-pass | The nearest vegetation is drawn to depth first, so the expensive leaf shading runs once per pixel instead of once per overlapping leaf. | `depth_prepass_lods` |
+| Shadow scheduling | Only the nearest shadow cascade is redrawn every frame; the others every 2nd or 4th frame. | `shadow_update_near/mid/far` |
+| Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
+| Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
+| Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
+| Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
+| Terrain level of detail | Six quadtrees on the cube-sphere; patch size grows with distance. | |
 
-The project's target is that `high` stays near 120 fps on this hardware; features that cost more belong
-behind a setting or a higher preset.
+Details of the vegetation path are in [VEGETATION.md](VEGETATION.md), of the passes in [RENDERING.md](RENDERING.md).
 
-**All presets**, measured for this documentation (single runs, same machine, other workloads were sharing the
-GPU, so treat differences of a few percent from the baseline as noise):
+## Making it faster
 
-| Preset | Resolution | avg | median | p99 | Instances loaded |
-| --- | --- | --- | --- | --- | --- |
-| `low` | 2560 x 1440 | 3.67 ms (272 fps) | 3.59 ms | 4.86 ms | 153,000 |
-| `medium` | 2560 x 1440 | 5.80 ms (172 fps) | 5.64 ms | 7.66 ms | 327,000 |
-| `high` | 2560 x 1440 | 7.59 ms (132 fps) | 7.27 ms | 10.32 ms | 697,000 |
-| `ultra` | 2560 x 1440 | 13.84 ms (72 fps) | 13.37 ms | 17.42 ms | 1,501,000 |
-| `high` | 1920 x 1080 | 7.16 ms (140 fps) | 6.99 ms | 9.39 ms | 697,000 |
+In order of effect:
 
-Two things stand out. Dropping from 1440p to 1080p saves only 6 %, so on this card the frame is not limited by
-pixel count. And frame time follows the number of loaded instances closely: the cost is dominated by per-instance
-work (the culling pass and vertex processing of vegetation in the main view and four shadow cascades).
+1. **Lower the preset** (`Esc` menu, or `preset medium`). `tree_distance` is the largest single cost in both
+   time and memory.
+2. **`set render_scale 0.75`** renders 56 % of the pixels; TAA and sharpening hide most of the difference. This
+   helps most at high resolutions and on integrated graphics.
+3. **Shadows:** `set shadow_resolution 1024`, `set shadow_distance 300`, or raise `shadow_update_far`.
+4. **Ground detail:** lower `grass_distance` and `ground_distance`.
+5. **Effects:** `set mist 0`, `set ao 0`, `set bounce 0`, `set sky_occlusion 0` each remove a pass or part of one.
+6. **`set msaa 1`** (needs a restart). With TAA on, 4x MSAA adds little.
 
-## What costs what
+To see what a change does, run `bench` with `--set`, for example
+`autbot.exe bench --preset high --set render_scale=0.75 --frames 600`.
 
-| Setting | Effect on cost |
-| --- | --- |
-| `tree_distance` | The main lever. Loaded trees grow with the square of the distance; the culling pass visits every loaded instance slot each frame whether visible or not. |
-| `lod0`, `lod1`, `lod2` | Larger values keep more trees at high-triangle LODs. `lod0` matters most: a LOD0 tree has 2,200 to 5,200 triangles, a LOD1 tree 200 to 330. |
-| `shadow_distance`, `shadow_resolution` | Vegetation is drawn again for each of four cascades. A longer distance puts more trees in the cascades; resolution mostly costs fill rate and memory (4 x 4096 x 4096 x 4 bytes = 256 MB on ultra). |
-| `ground_distance` | Ferns, bushes and rocks are numerous (four times the cell density of trees). |
-| `grass_distance` | Cost grows with the square of the radius; the compute pass evaluates the terrain function once per grass cell per frame. |
-| `msaa` | 4x multisampling of the HDR target. Only changeable at start-up. |
-| Resolution | Small effect on a high-end card, larger on integrated or older GPUs. |
-| Entities | One draw call each in the main pass and three shadow passes. Thousands are fine; tens of thousands are not. |
-| Scripts | Run on the main thread every frame. |
-
-For a slower machine, in order of effect: `preset low` (or `medium`), a smaller window, then
-`set shadow_distance 200` and `set grass_distance 0`.
+If the frame rate is capped at your monitor's refresh rate, VSync is on (`Esc` menu).
 
 ## Memory
 
-GPU memory is dominated by fixed pools that depend on settings, not on where you are:
+Vegetation memory is reserved when `tree_distance` changes, and grows with its square. On the `high` preset the
+pool has about 8,800 tile slots (144 MB of instance data) and the visible lists another 135 MB. `ultra` and
+`extreme` need several times that (memory use on those presets was not measured for this page).
 
-| Pool | Size on `high` | Size on `ultra` |
-| --- | --- | --- |
-| Vegetation instance pool | 42 MB | 113 MB |
-| Visible-instance lists (11.3 million entries) | 45 MB | 45 MB |
-| Shadow maps (4 cascades, 32-bit depth) | 64 MB | 256 MB |
-| HDR colour + depth at 2560 x 1440 with 4x MSAA | about 210 MB | about 210 MB |
+On bodies smaller than Terra the same tree distance needs a larger pool, and with `ultra` or `extreme` values
+the engine can ask for more than the graphics API allows and stop. Use `high` or lower before leaving Terra; see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
 
-The executable is about 20 MB and the engine has no data files.
+## Start-up time
 
-## Start-up and streaming
-
-- The engine is ready in well under a second (tree meshes are generated at start, about 0.05 s).
-- Loading all vegetation around a new position (1,900 tiles, 750,000 instances on the high preset) takes about
-  0.2 s on the 12-core reference CPU; tiles are
-  generated on all cores and at most 48 are uploaded per frame, so trees appear within a few frames of arriving.
-- A terrain edit or a change of `tree_distance` reloads all vegetation in range, with the same cost.
-
-## Measuring from a running game
-
-- The HUD (F1) shows frames per second and frame time averaged over the last 60 frames, plus loaded tiles,
-  instances, terrain nodes and draw calls.
-- The window title shows the frame rate.
-- `get_state` returns `fps`, `frame_ms`, `render` and `streaming` for agents. In headless mode `fps` reflects the
-  idle loop, not rendering speed; use `bench` instead.
-- The window runs without vertical sync by default, so the frame rate is not capped. Start with `--set vsync=true` to cap it.
+On the test machine the engine is ready about 1.5 seconds after launch: about 0.7 s to generate the textures and
+0.5 s to bake the tree impostors, the rest for meshes and GPU set-up. Vegetation around the start position then
+streams in over the next second or two. The first launch after a build or a driver update takes longer while
+the driver compiles shaders.

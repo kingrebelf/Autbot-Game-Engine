@@ -1,0 +1,253 @@
+# Procedural generation
+
+Nothing in the world is stored: terrain height, forest density, every tree and every blade of grass are computed
+from positions and seeds. This page explains the pieces you can change, and walks through defining a new planet.
+
+![The example planet Aqua, defined with the recipe on this page](images/custom_planet.jpg)
+
+## Contents
+
+- [How terrain is generated](#how-terrain-is-generated)
+- [Terrain recipes](#terrain-recipes)
+- [Biome rules](#biome-rules)
+- [The built-in presets](#the-built-in-presets)
+- [Tools](#tools)
+- [Scatter rules](#scatter-rules)
+- [Worked example: the planet Aqua](#worked-example-the-planet-aqua)
+- [Terrain edits](#terrain-edits)
+- [Things to know](#things-to-know)
+
+## How terrain is generated
+
+A body's surface height at a point is `base + layer 1 + layer 2 + ...`, in metres above the body's datum radius.
+Each layer is one noise function with a size (wavelength), a strength (amplitude) and a few shaping options.
+The list of layers is the body's **terrain recipe**. Everything below `sea_level` is under water.
+
+The recipe is evaluated in two places that must agree exactly:
+
+- on the GPU (`shaders/planet.wgsl`), to displace terrain vertices, shade the ground and place vegetation
+- on the CPU (`src/procgen.rs`), for collision, `query_terrain`, `find_sites`, scripts and entity snapping
+
+Noise is sampled in three dimensions on the sphere, so there are no seams or poles in the terrain. The mesh is a
+cube projected onto a sphere: six quadtrees, one per cube face, split until the patches near the camera are
+about 32 m across, each drawn as a 32 x 32 grid.
+
+![Terra from 700 m: forest, meadows and hills from one recipe](images/aerial.jpg)
+
+## Terrain recipes
+
+    {
+      "base": 95,
+      "sea_level": 40,
+      "layers": [ { ... }, { ... } ]
+    }
+
+`sea_level` can be left out or `null` for a body without water. There can be at most 12 layers.
+
+### Layer fields
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `name` | `""` | a label; needed if another layer uses this one as a mask |
+| `noise` | `fbm` | `fbm` (smooth rolling noise), `erosion` (noise that is flattened on slopes, giving ridges and valleys), `ridged` (sharp crests) or `craters` (bowls with rims) |
+| `wavelength` | 1000 | size of the largest features in metres. Snapped to the nearest size the generator supports, so `get_body` may show a slightly different number than you set. |
+| `octaves` | 4 | levels of detail, 1 to 12; each one adds features half the size of the previous |
+| `seed` | 0 | changes the pattern of this layer only |
+| `amplitude` | 100 | metres of height the layer adds; negative carves |
+| `bias` | 0 | added to the noise value before it is multiplied by `amplitude` |
+| `remap` | `none` | reshapes the noise value: `none` leaves it at -1..1; `unit` maps it to 0..1; `smoothstep` gives 0 below `lo`, 1 above `hi` and a smooth ramp between; `valley` gives 1 where the noise is near zero (`|value|` below `lo`) and 0 beyond `hi`, which draws thin winding lines |
+| `lo`, `hi` | 0, 1 | the thresholds of `smoothstep` and `valley` |
+| `power` | 1 | raises the remapped value to this power (values below 0 become 0); above 1 it sharpens peaks |
+| `mask` | `""` | name of an **earlier** layer; this layer is multiplied by `mask_bias + mask_scale * that layer's value` |
+| `mask_bias`, `mask_scale` | 0, 1 | see `mask` |
+| `op` | `add` | what the layer does with its value, see below |
+| `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level |
+| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level |
+
+### Layer operations
+
+| `op` | Effect |
+| --- | --- |
+| `add` | `height += amplitude * (value + bias) * mask` |
+| `mask` | adds no height. The value is kept so later layers can name it in `mask`. Use it to say *where* something happens. |
+| `blend` | pulls the height towards `sea_level + target` by the layer's value (0 = not at all, 1 = fully). With the `valley` remap this cuts river beds. |
+
+A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
+a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
+
+## Biome rules
+
+The biome decides what grows on the terrain and how it is coloured.
+
+| Field | Meaning |
+| --- | --- |
+| `vegetation` | `false` for a bare body: no trees, no ground cover, no grass |
+| `forest_wavelength` | size of forest and meadow patches in metres |
+| `forest_lo`, `forest_hi` | thresholds on the forest noise (0..1): below `lo` is open ground, above `hi` dense forest |
+| `treeline` | `[start, end]` heights where the forest thins out and stops |
+| `conifer_wavelength`, `conifer_line` | size of the broadleaf and conifer regions, and the `[start, end]` heights over which conifers take over |
+| `snow_line` | `[start, end]` heights where snow appears |
+| `polar` | metres added to the height near the poles when the lines above are evaluated, so high latitudes are colder |
+| `tint_a`, `tint_b` | two rock and soil colours `[r, g, b]` that the ground shader mixes |
+
+Forest density is also reduced on steep slopes, close to the water line and in natural clearings. The species
+mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
+
+## The built-in presets
+
+| Preset | Layers | Water | Vegetation | Used by |
+| --- | --- | --- | --- | --- |
+| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (blend) | sea at 40 m | yes | Terra |
+| `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
+| `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
+| `ice` | plates, ridges, cracks, detail | none | no | |
+| `moon` | maria, big_craters, craters, rubble, detail | none | no | Selene |
+
+Terra's `earthlike` recipe, as an example of real numbers: `continents` is fbm with a 208 km wavelength and
+520 m amplitude; `mountains` is erosion noise at 2.6 km with 1,250 m amplitude and power 1.7, multiplied by the
+two masks; `rivers` is a `valley` blend at 7 km that pulls the ground to 5 m below sea level. The base is 95 m.
+
+`procgen_presets` returns every preset in full, scaled for a body radius (large layers are sized relative to
+the body). It is the best starting point for your own recipe:
+
+    autbot call procgen_presets '{"radius":150000}'
+
+## Tools
+
+| Tool | Use |
+| --- | --- |
+| `procgen_presets {radius?}` | the presets with full recipes and biomes, plus the lists of noise kinds, remaps and ops |
+| `get_body {body}` | the recipe and biome a body is using now |
+| `set_terrain {body, preset}` | switch a body to a preset (clears a custom recipe) |
+| `set_terrain {body, terrain, biome, seed}` | give a body a custom recipe and/or biome; `null` removes it again |
+| `define_body {...}` | add a body with a preset or recipe, see [UNIVERSE.md](UNIVERSE.md#tools) |
+| `sample_noise {noise, wavelength, octaves, seed, points}` | evaluate one noise function at `[x, z]` points, to preview a layer |
+| `query_terrain` | height, slope, forest density, biome and `underwater` at points (`points: [[x,z]]` or `latlon: [[lat,lon]]`) |
+| `find_sites` | flat, dry, open places for building |
+| `scatter` | place many entities by rule |
+
+Quick experiments on the home planet:
+
+    autbot call set_terrain '{"body":"Terra","preset":"archipelago"}'
+    autbot call set_terrain '{"body":"Terra","seed":7}'
+    autbot call set_terrain '{"body":"Terra","preset":"earthlike","seed":1337}'
+
+The last line restores the default world.
+
+In the console, `seed 7` changes the world seed and `set planet_radius 600000` the size of the home planet.
+
+## Scatter rules
+
+`scatter` places copies of a mesh inside a circle, at points that pass a rule. The same placement is available
+in scripts as `scatter(mesh, count, x, z, radius, seed)`.
+
+    autbot call scatter '{"mesh":"tree:boulder","count":30,"x":120,"z":-40,"radius":60,"seed":3,
+      "rule":{"max_slope_deg":20,"spacing":6,"scale":[0.6,1.8]},"entity":{"tags":["rocks"]}}'
+
+| Rule field | Meaning |
+| --- | --- |
+| `min_height`, `max_height` | allowed ground height in metres |
+| `max_slope_deg` | steepest allowed ground |
+| `min_forest`, `max_forest` | allowed forest density (0..1), for example `max_forest: 0.1` for open meadow only |
+| `spacing` | minimum distance between items in metres |
+| `allow_water` | `true` to also place under water |
+| `noise_wavelength`, `noise_threshold` | clumping: only place where a noise of this size is above the threshold |
+| `scale` | `[min, max]` random size |
+| `align` | `up` (upright) or `normal` (tilted with the ground) |
+| `random_yaw` | random rotation about the vertical axis |
+
+Without `mesh`, or with `dry_run: true`, `scatter` only returns the points. The result reports `requested` and
+`placed`; fewer are placed when the rule rejects too many candidates.
+
+## Worked example: the planet Aqua
+
+`examples/define_planet.ps1` adds an ocean planet with island chains and a small moon. It was run against this
+build; the numbers below are its real output. Start an engine (`autbot.exe headless` is enough) and run:
+
+    powershell -ExecutionPolicy Bypass -File examples\define_planet.ps1
+
+### 1. The recipe
+
+    {
+      "base": -120,
+      "sea_level": 0,
+      "layers": [
+        { "name": "shelf",       "noise": "fbm",     "wavelength": 60000, "octaves": 4, "seed": 7,  "amplitude": 260 },
+        { "name": "island_mask", "noise": "fbm",     "wavelength": 18000, "octaves": 3, "seed": 11,
+          "op": "mask", "remap": "smoothstep", "lo": 0.0, "hi": 0.45 },
+        { "name": "peaks",       "noise": "ridged",  "wavelength": 5000,  "octaves": 6, "seed": 23, "amplitude": 550,
+          "mask": "island_mask" },
+        { "name": "hills",       "noise": "erosion", "wavelength": 600,   "octaves": 5, "seed": 31, "amplitude": 35 },
+        { "name": "detail",      "noise": "fbm",     "wavelength": 40,    "octaves": 3, "seed": 41, "amplitude": 1.0 }
+      ]
+    }
+
+How to read it: the base is 120 m below sea level, and `shelf` adds broad swells of up to 260 m, so most of the
+planet stays under water. `island_mask` adds nothing itself; it is 0 over most of the planet and rises to 1 in
+patches about 18 km across. `peaks` are sharp ridges up to 550 m high, but only where the mask allows. `hills`
+and `detail` give the ground its small-scale shape everywhere.
+
+### 2. The planet and its moon
+
+    autbot call define_body '{
+      "name": "Aqua", "kind": "planet", "parent": "Helion",
+      "radius": 150000, "surface_gravity": 6.0,
+      "orbit": { "semi_major_axis": 2.0e10, "mean_anomaly": 300 },
+      "preset": "archipelago", "terrain": { ...the recipe above... },
+      "atmosphere": 1.0, "seed": 99, "spawn": [10, 20]
+    }'
+    autbot call define_body '{
+      "name": "Pebble", "kind": "moon", "parent": "Aqua",
+      "radius": 20000, "surface_gravity": 0.8,
+      "orbit": { "semi_major_axis": 1200000, "inclination": 10 },
+      "preset": "moon", "atmosphere": 0, "seed": 5
+    }'
+
+`preset: "archipelago"` supplies the biome rules (forest, tree line, snow); the `terrain` recipe replaces that
+preset's terrain. `spawn` puts the origin of Aqua's site frame at latitude 10, longitude 20.
+
+### 3. Check it
+
+The script samples the planet on a grid of latitudes and longitudes with `query_terrain` and prints:
+
+    defined Aqua: radius 150 km, gravity 6 m/s2, sea level 0 m
+    survey: 945 points, 42 % land, highest 838 m
+
+That is more land than intended for an ocean world; lowering `base` or the `shelf` amplitude would shrink the
+islands. This is the normal loop: change a number, call `define_body` or `set_terrain` again, survey or take a
+picture, repeat. A view of the whole globe:
+
+    autbot call screenshot '{"body":"Aqua","lat":10,"lon":20,"alt":450000,"pitch":-89,"time_of_day":12,"path":"aqua.png"}'
+
+### 4. Use it
+
+The script then moves the player there (`command {"line": "goto Aqua"}`), asks `find_sites` for flat dry
+ground within 20 km, scatters 30 boulders around that site by rule, and saves everything to
+`examples/aqua_planet.json`. The scene's `universe` block contains Aqua and Pebble, so loading the scene brings
+the planet back:
+
+    autbot.exe --scene examples\aqua_planet.json
+
+Try `orbit`, `goto Pebble` and `goto Terra` in the console.
+
+## Terrain edits
+
+Recipes shape whole planets. For one building site use terrain edits, which are stored in the scene and applied
+on top of the recipe on both CPU and GPU:
+
+    autbot call edit_terrain '{"kind":"flatten","x":1484,"z":2825,"radius":42,"falloff":18}'
+
+`flatten` levels a disc (to `height`, or to the height at its centre) and clears vegetation; `raise` adds or
+removes height; `clear` only removes vegetation. `undo_terrain` removes the latest edit. A scene can hold at most
+128 edits. See [AGENT_API.md](AGENT_API.md).
+
+## Things to know
+
+- Changing a recipe, a seed or the radius rebuilds terrain and vegetation. Entities are not moved: one that
+  stood on the ground may end up buried or floating. Place entities after the terrain is final, or respawn them
+  with `snap_to_ground`.
+- A mask must be an earlier layer in the list. A layer whose mask factor is zero is skipped.
+- Vegetation only grows on bodies whose biome has `vegetation: true`, above the water line and below the tree line.
+- Very large tree distances on small bodies can stop the engine; see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
+- Every body uses the same 24 vegetation archetypes; a recipe cannot add new species.
