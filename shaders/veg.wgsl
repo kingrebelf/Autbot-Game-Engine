@@ -337,7 +337,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.translucency = min(m.translucency + (1.0 - smoothstep(0.5, 0.85, a.a)) * 0.45 * near, 1.0);
         m.foliage = 1.0;
         // waxy upper cuticle: a sheen that comes and goes with the angle, broken up by the veins
-        m.roughness = mix(0.62, 0.48 + 0.10 * b.z, near * select(1.0, 0.3, needle));
+        m.roughness = mix(0.62, 0.54 + 0.08 * b.z, near * select(1.0, 0.3, needle));
         // the face turned towards the ground is the leaf's underside, whichever way the card was wound
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
@@ -449,7 +449,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
-        s.f0 = mix(select(0.045, 0.02, m.roughness > 0.8), 0.006, far);
+        s.f0 = mix(select(0.035, 0.02, m.roughness > 0.8), 0.006, far);
         s.wrap = 0.35;
         s.leak = 0.22;
         s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);

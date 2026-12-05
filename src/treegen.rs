@@ -730,7 +730,7 @@ const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 6.5;
-const NEAR_LEAF_SPRAYS: usize = 160;
+const NEAR_LEAF_SPRAYS: usize = 110;
 const FLAT_CARD_HEIGHT: f32 = 10.0;
 
 const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
@@ -1154,7 +1154,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             Some((layer, frac)) if !small && c.base.y < near_y => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                 // leaves at their true size (a beech leaf is 8 cm, not 18): more of them per shoot instead
-                emit_spray(&mut mesh, c, layer, c.len * frac * 0.76, 11, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 0.78, 9, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
