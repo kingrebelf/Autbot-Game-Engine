@@ -1,61 +1,87 @@
 # Working in Autbot Engine (for AI agents)
 
-This file is the short briefing. `CLAUDE.md` is an identical copy. The complete reference, with
-parameters, return values and examples for every method, is [docs/AGENT_API.md](docs/AGENT_API.md).
+This file is the short briefing. `CLAUDE.md` is an identical copy. The guide with worked examples is
+[docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
+[docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through MCP tools (`autbot mcp`) or JSON-RPC
-(`POST http://127.0.0.1:7777/rpc` with `{"method": ..., "params": {...}}`). The names below are the
-MCP tool names; the RPC method name is in brackets where it differs. A person may be playing in the
-same engine while you work: you share one world and one camera.
+You control a running game engine through 54 tools. They are available three ways, with the same names and
+parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
+`{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
+in the same engine while you work: you share one world and one camera.
 
 ## First steps
-1. `describe_engine` [describe]: conventions, every method, settings, species and the scripting API.
-2. `get_state`: where the player is, FPS, streaming status.
-3. `screenshot` to look. Pass `x`, `z` (and optionally `y`) plus `yaw`/`pitch` or `look_at`
-   to place the camera first. It waits for streaming to finish and returns the image.
+1. `describe_engine`: conventions, every tool by category, console commands, settings, species, the scripting
+   API and the current state. `describe_tool {name}` gives one tool's full schema.
+2. `get_state`: which body the player is on, position, latitude and longitude, mode, FPS, streaming status.
+3. `screenshot` to look. Pass `x`, `z` (and optionally `y`), or `body`, `lat`, `lon`, `alt`, plus `yaw`/`pitch`
+   or `look_at`, to place the camera first. It waits for streaming to finish and returns the image.
+
+Every tool checks its parameters and says what is wrong, including a "did you mean" for misspelled names.
 
 ## Conventions
-- Units are metres. The world is a star system of spherical planets and moons (`list_bodies`); the home planet has a
-  320 km radius. Positions are in the local frame of the body's spawn site: x east, z south (both along the surface),
-  y = height above the body's datum radius. Near the site it behaves like a flat world with +Y up.
-  Planet-wide placement uses `body`, `lat`, `lon` (degrees) and `alt` (metres above the ground), for example
-  `screenshot {lat: 0, lon: 0, alt: 2000000, pitch: -89}` for a view from orbit.
-- Yaw 0 faces -Z, yaw 90 faces +X. Pitch is positive when looking up. Angles are degrees.
-- Time of day is in hours, 0 to 24. Sunrise is 6, noon 12, sunset 18.
-- The world is procedural. `query_terrain` gives height, slope, forest density and biome at any point.
-  Use it to choose a site before building, for example a flat dry meadow for a village.
-
-<!-- UPDATE-AFTER-MERGE: the planet branch replaces the flat world with a sphere and f64 coordinates.
-     Re-write Conventions (coordinates, "up", gravity, body/planet addressing) in this file, CLAUDE.md
-     and docs/AGENT_API.md, and re-check every example position. -->
+- **The world is a star system** of spherical bodies (`list_bodies`): the star Helion, the home planet Terra
+  (radius 320 km, forest, seas), its moon Selene (radius 60 km, airless) and the desert planet Rust (radius 192 km).
+- **Site frame.** Positions are metres in the local frame of a body's spawn site: `x` east, `z` south (both measured
+  along the surface), `y` = height above the body's datum radius. Near the site it behaves like a flat world with
+  +Y up; far away the frame follows the curve of the planet. Sea level on Terra is `y = 40` (the `water_level` setting).
+- **Planet-wide placement** uses `body`, `lat`, `lon` (degrees) and `alt` (metres above the ground), for example
+  `screenshot {lat: 0, lon: 0, alt: 1400000, pitch: -89}` for a view of the whole globe.
+- Entities, terrain edits and tools without a `body` parameter work on the body the player is on.
+- Yaw 0 faces -Z (north), yaw 90 faces +X (east). Pitch is positive when looking up. Angles are degrees.
+- `time_of_day` is the solar time at Terra's spawn site, in hours: about 6 is sunrise, 12 noon, 18 sunset.
+  Other places and bodies have their own day and night.
+- The world is procedural. `query_terrain` gives height, slope, forest density and biome at any point;
+  `find_sites` returns flat dry building sites. Use them before building.
 
 ## Building things
-- **Terrain:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
-  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation
-  only. `undo_terrain` removes the most recent edit. Keep a scene below 128 edits: the renderer only draws the first 128.
-- **Entities:** `spawn_entity` [spawn] `{mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.
-  `mesh` is `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:oak` (or birch/pine/spruce/bush/fern/rock),
-  or a path to a `.gltf`/`.glb` file relative to the engine's working directory. With
-  `snap_to_ground: true`, `position[1]` is the height above the terrain. Primitives are 1 m across and
-  centred on their origin, so a cube resting on the ground has `position[1] = scale[1] / 2`.
+- **Terrain edits:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
+  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only.
+  `undo_terrain` removes the most recent edit. At most 128 edits.
+- **Entities:** `spawn_entity {mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.
+  `mesh` is `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:<species>` (24 species, see `describe_engine`),
+  or a path to a `.gltf`/`.glb` file relative to the engine's working directory. With `snap_to_ground: true`,
+  `position[1]` is the height above the terrain. Primitives are 1 m across and centred on their origin, so a cube
+  resting on the ground has `position[1] = scale[1] / 2`. Add `body`, or `lat`/`lon`/`height`, to place it elsewhere.
+- **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
+  copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
+  `delete_entities` work on filters.
+- **Check your work:** `multi_view` photographs a spot from several sides. `scene_snapshot` then `scene_diff`
+  shows exactly what changed.
 - **Behaviour:** Rhai scripts. An entity's `script` can define `fn init()` and `fn update(dt)`; the constant `ID`
-  is its id. Global scripts are installed with `set_script {name, source}`. Run code once with `run_script`.
-  Script errors appear in `console_log`.
-- **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 5000}` or `{"preset": "ultra"}`.
-- **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON
-  (settings, terrain edits, entities, scripts, player). You can also edit that JSON directly.
+  is its id. Global scripts are installed with `set_script {name, source}`. Run code once with `run_script`;
+  check code without running it with `lint_script`. Script errors appear in `console_log` and `list_scripts`.
+- **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 3000}` or `{"preset": "ultra"}`.
+  `describe_settings` lists every setting with its range.
+- **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
+  terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
+
+## Planets and procedural generation
+- `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
+  noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
+- `set_terrain {body, preset | terrain | biome | seed}` changes how a body is generated.
+  `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon;
+  `remove_body {name}` removes one. Look at the result with `screenshot {body, lat, lon, alt}`.
+- `sample_noise` evaluates one noise function at points, to preview a layer.
+- Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 
 ## Play-testing
-- `set_camera {x, z, mode: "walk"}`, then `set_input {forward: 1, run: true}`, then `wait {seconds: 3}`,
-  then `get_state` / `screenshot`, then `set_input {}` to stop. `set_input` stays in force until you change it.
-- `command {line}` runs any console command, such as `fly`, `tp 1200 -800`, `time 6.5` or `census 100`.
-- A complete scripted play-test is in `examples/agent_playtest.ps1`.
+- `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time
+  steps and reports pass or fail per check. `assert_state {checks}` checks conditions on their own.
+- By hand: `set_camera {x, z, mode: "walk"}`, `set_input {forward: 1, run: true}`, `step {seconds: 3}`
+  (deterministic, immediate) or `wait {seconds: 3}` (real time), then `get_state` or `screenshot`, then
+  `set_input {}` to release. `set_input` stays in force until you change it.
+- `command {line}` runs any console command: `fly`, `orbit`, `goto Selene`, `tp ll 45 10 1000`, `time 6.5`.
+- `poll_events` reports what happened (entities spawned, the player landed or entered water, script events
+  raised with `emit`), and can wait for the next event.
 
 ## Scripting API (Rhai)
     get_pos(id) set_pos(id,x,y,z) move_by(id,dx,dy,dz) get_rot(id) set_rot(id,yaw,pitch,roll)
-    set_scale(id,x,y,z) set_color(id,r,g,b) player_pos() distance_to_player(id)
-    terrain_height(x,z) time() rand() despawn(id) find(name) tagged(tag)
-    get_data(id,key) set_data(id,key,value) log(text) cmd(console_command)
+    get_scale(id) set_scale(id,x,y,z) set_color(id,r,g,b) set_emissive(id,strength)
+    spawn(mesh,x,y,z) despawn(id) exists(id) find(name) tagged(tag) has_tag(id,tag) add_tag(id,tag)
+    get_data(id,key) set_data(id,key,value) player_pos() distance_to_player(id)
+    terrain_height(x,z) slope_deg(x,z) forest_density(x,z) biome(x,z) is_water(x,z)
+    noise(x,z,wavelength,octaves,seed) scatter(mesh,count,x,z,radius,seed)
+    time() rand() log(text) print(value) cmd(console_command) emit(name,data)
 
 Example: a lantern that bobs and spins.
 
@@ -69,27 +95,31 @@ Example: a lantern that bobs and spins.
 Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 
 ## Things that will trip you up
-- **Numbers in scripts must be floats** where a coordinate, angle or colour is expected: `set_pos(ID, 3.0, 0.0, 4.0)`,
-  not `set_pos(ID, 3, 0, 4)`. Ids are integers.
-- **`spawn(...)` cannot be called from a script.** `spawn` is a reserved word in Rhai, so the script fails to
-  compile. Use `cmd("spawn cube 10 60 20")` instead (it runs after the scripts, and returns no id).
-- **A scene's `settings` replace everything**, including the quality preset and `--time`. Send `set_settings`
-  after `load_scene` if you need specific values. A partial `settings` object resets the fields it leaves out.
-- **`terrain_edits` in a scene file need every field**, including `"_pad0": 0, "_pad1": 0`.
-- **`save_scene` does not create folders.** The target directory must exist. `screenshot` does create them.
-- **`delete_entity` on an unknown id succeeds** with the text `no entity <id>`.
+- **Coordinates in the setter functions of scripts must be floats:** `set_pos(ID, 3.0, 0.0, 4.0)`, not
+  `set_pos(ID, 3, 0, 4)`, which fails with "Function not found". Ids are integers. `lint_script` does not catch this; the error appears in `list_scripts` and `console_log` when the script runs.
+- **Loading a scene with `settings` replaces all current settings**, including quality. Send `set_settings` after
+  `load_scene`, or leave `settings` out of the scene. (At start-up it is different: `--preset`, `--set` and the
+  player's saved quality win over the scene.)
+- **A scene without a `universe` key is treated as an old flat-world scene:** the star system is reset to the
+  default and heights are re-based onto Terra. Put `"universe": {}` in hand-written scenes to use the default
+  system with coordinates taken as written.
+- **`load_scene` only replaces the sections the scene contains.** To clear everything, pass
+  `{"universe": {}, "entities": [], "terrain_edits": [], "scripts": []}`.
+- **`set_settings {"preset": "extreme"}` is refused** although the preset exists. Use `command {line: "preset extreme"}`.
+- **Large tree distances away from Terra can stop the engine.** Use the `high` preset or lower before `goto`
+  another body, and do not raise `tree_distance` while on Selene or Rust.
+- **`emit(name, data)` loses object maps:** pass a string or a number as data.
 - **Every `cmd()` and `command` prints its result to the console.** Do not call `cmd()` every frame.
-- **`admin off` only limits console commands** (`fly`, `noclip`, `tp`, `up`, `speed`, `flatten`, `raise`, `clear`).
-  API methods such as `set_camera` and `edit_terrain` are not restricted.
-
-<!-- UPDATE-AFTER-MERGE: the audit branch may fix several items in this list (script spawn, scene
-     settings order, required _pad fields, save_scene folders) and adds new tools. Re-test each
-     line against the merged build and delete the ones that no longer apply. -->
+- **`admin off` only limits console commands** (`fly`, `noclip`, `tp`, `orbit`, terrain edits and similar). Tools such
+  as `set_camera` and `edit_terrain` are not restricted.
+- **Settings you change are not saved** to the player's settings file; they last until the engine stops, or
+  travel with a scene you save.
 
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts in the low thousands (at most 4096 are drawn). Vegetation is the instanced path that
-  scales to millions; `tree:*` entities use it too (at most 1024 of them).
+- Keep entity counts in the low thousands (the renderer draws at most 4096). Vegetation is the instanced path that
+  scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.
+- Paths: scenes must end in `.json`, images in `.png` or `.jpg`; network paths are refused. Folders are created.

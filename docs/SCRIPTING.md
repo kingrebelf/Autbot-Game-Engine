@@ -4,15 +4,11 @@ Gameplay is written in [Rhai](https://rhai.rs/book/), a small scripting language
 JavaScript and Rust. Scripts are plain text. They are stored inside scene files, so an agent can write, attach and
 change behaviour without rebuilding the engine.
 
-<!-- UPDATE-AFTER-MERGE: the planet branch adds procgen and gravity/body functions and may change
-     position types; the audit branch may fix spawn() and add functions. Re-list the registered
-     functions from src/script.rs (`register_fn` calls) and re-run every example on this page. -->
-
 ## Three ways to run script code
 
 | Kind | How to create it | When it runs |
 | --- | --- | --- |
-| **Entity script** | The `script` field of an entity (`spawn`, `update_entity`, or the scene file). | `init()` once, then `update(dt)` every frame, with `ID` set to the entity's id. Removed with the entity. |
+| **Entity script** | The `script` field of an entity (`spawn_entity`, `update_entity`, or the scene file). | `init()` once, then `update(dt)` every frame, with `ID` set to the entity's id. Removed with the entity. |
 | **Global script** | `set_script {name, source}`, or the `scripts` list of a scene file. | `init()` once, then `update(dt)` every frame, with `ID` = -1. |
 | **One-off code** | `run_script {source}`, or the console command `script <code>`. | Immediately, once. The value of the last expression is returned. `ID` = -1. |
 
@@ -36,7 +32,7 @@ in the order they were installed. Console commands queued with `cmd()` run after
 
 Spawn a cube that floats above the ground and spins:
 
-    autbot.exe call spawn "{\"mesh\":\"cube\",\"script\":\"fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0], p[2]) + 1.5 + sin(time() * 2.0) * 0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt * 90.0, 0.0, 0.0); }\"}"
+    autbot.exe call spawn_entity "{\"mesh\":\"cube\",\"script\":\"fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0], p[2]) + 1.5 + sin(time() * 2.0) * 0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt * 90.0, 0.0, 0.0); }\"}"
 
 The same script, laid out:
 
@@ -69,24 +65,39 @@ Convert with `to_float()` when needed: `ID.to_float()`.
 | `move_by(id, dx, dy, dz)` | | Add to the position. |
 | `get_rot(id)` | `[yaw, pitch, roll]` | Rotation in degrees. |
 | `set_rot(id, yaw, pitch, roll)` | | Set the rotation in degrees. |
+| `get_scale(id)` | `[x, y, z]` | Scale. |
 | `set_scale(id, x, y, z)` | | Set the scale. |
 | `set_color(id, r, g, b)` | | Set the colour, each 0 to 1. |
+| `set_emissive(id, strength)` | | Set how strongly the entity glows. |
+| `spawn(mesh, x, y, z)` | id | Create an entity at a position and return its id. `spawn_entity` is the same function. |
+| `exists(id)` | bool | Whether the entity exists. |
 | `despawn(id)` | | Delete the entity. A script may despawn its own entity. |
 | `find(name)` | id or -1 | The first entity with that exact name. |
 | `tagged(tag)` | array of ids | All entities that have the tag. |
+| `has_tag(id, tag)` | bool | Whether the entity has the tag. |
+| `add_tag(id, tag)` | | Add a tag. |
 | `get_data(id, key)` | value or `()` | Read one key of the entity's `data` object. Missing keys give `()` (Rhai's "nothing"). |
 | `set_data(id, key, value)` | | Write one key. Numbers, booleans, strings and arrays are stored; other values are stored as null. If `data` was not an object it becomes one. |
 
-There is no function to read an entity's scale, colour, name or tags, to change `emissive`, `mesh` or `collider`,
-or to create an entity (see [Known problems](#known-problems)). Use `cmd()` or the agent API for those.
+There is no function to read an entity's colour or name, or to change its `mesh` or `collider`. Use the agent
+API for those.
 
 ### World and player
+
+All positions are in the site frame of the body the player is on (metres east, up, south; see
+[UNIVERSE.md](UNIVERSE.md#the-site-frame)).
 
 | Function | Returns | Description |
 | --- | --- | --- |
 | `player_pos()` | `[x, y, z]` | Position of the player's feet. |
 | `distance_to_player(id)` | float | Distance from the entity's stored position to the player's feet; -1.0 if the entity does not exist. Not meaningful for `snap_to_ground` entities, whose stored `y` is a height above ground. |
 | `terrain_height(x, z)` | float | Ground height at a point, including terrain edits. |
+| `slope_deg(x, z)` | float | Steepness of the ground in degrees. |
+| `forest_density(x, z)` | float | 0 (open) to 1 (dense forest). |
+| `biome(x, z)` | string | `water`, `meadow`, `broadleaf forest`, `conifer forest`, `alpine`, `rock` or `barren`. |
+| `is_water(x, z)` | bool | Whether the point is under water. |
+| `noise(x, z, wavelength, octaves, seed)` | float | World-anchored fractal noise, -1 to 1: the same value at the same place every time. `octaves` and `seed` are integers. |
+| `scatter(mesh, count, x, z, radius, seed)` | array of ids | Place up to `count` copies of a mesh at random dry points in a circle and return their ids. `count` and `seed` are integers. For rules (slope, spacing, forest) use the `scatter` tool. |
 | `time()` | float | Seconds of simulated time since the engine started. This is not the time of day. |
 | `rand()` | float | Pseudo-random number in [0, 1). The sequence is the same on every run. |
 
@@ -95,6 +106,8 @@ or to create an entity (see [Known problems](#known-problems)). Use `cmd()` or t
 | Function | Description |
 | --- | --- |
 | `log(text)` | Print a line to the console, prefixed with `[script]`. Read it with `console_log`. |
+| `print(value)` | The same, for any value. |
+| `emit(name, data)` | Raise an event that agents receive through `poll_events`. Pass a string or a number as `data`; an object map arrives as `null` in this build. |
 | `cmd(line)` | Queue a console command (see [PLAYING.md](PLAYING.md#command-reference)). It runs after this frame's scripts, and its output is printed to the console. |
 
 `ID` is a constant: the id of the entity the script belongs to, or -1 in global and one-off scripts.
@@ -111,30 +124,27 @@ maps, `if`/`else`, `while`, `loop`, `for`, and your own functions. See the [Rhai
   variables declared outside them. To remember something, store it with `set_data(ID, "key", value)` and read it back
   with `get_data`. A global script has no entity of its own; keep its state on a named entity, or derive it from `time()`.
 - **A script is stopped after 2,000,000 operations** in one call (`Too many operations`), which catches endless
-  loops. Function calls can nest 64 deep.
-- **Errors go to the console log**, prefixed with `[script]`, for example
-  `[script] script 'entity:3' update error: ...`. A script with a compile error does not run at all. A runtime
-  error is reported once per distinct message, and the script is called again next frame.
-- **Scripts are compiled once** and cached until their source changes.
+  loops.
+- **A scene holds at most 20,000 entities**; `spawn` and `scatter` fail beyond that. The renderer draws 4,096.
+- **At most 200 log lines per frame** are kept from scripts.
+- **Scripts are checked when installed.** `set_script` and `spawn_entity` refuse a script that does not compile
+  and return the error. `lint_script {source}` checks that code compiles without installing it; it does not find
+  calls with the wrong argument types, which only fail when they run. `list_scripts` shows every installed script with its last error.
+- **Run-time errors go to the console log**, prefixed with `[script]`. An error is reported once per distinct
+  message, and the script is called again next frame.
 - **Scripts run every frame on the main thread.** Keep `update` cheap; hundreds of scripted entities are fine,
   tens of thousands are not.
 - **`cmd()` prints.** Almost every console command prints a result line. Calling `cmd()` from `update()` writes a
-  line every frame and pushes everything else out of the 400-line console log. Call it from `init()`, or behind a condition.
+  line every frame. Call it from `init()`, or behind a condition.
 - **Scripts cannot read settings** such as the time of day. They can change them with `cmd("set ...")` and `cmd("time ...")`.
+- **`dt` is capped at 0.1 s**, so in a stall the simulation runs slower than real time rather than taking a large step.
 
 ## Known problems
 
-- **`spawn(mesh, x, y, z)` does not work.** The engine registers this function, and `describe` lists it, but `spawn`
-  is a reserved word in Rhai, so any script that uses it fails to compile:
-  `'spawn' is a reserved keyword`. Use the console command instead:
-
-  ```rust
-  cmd("spawn cube 10.0 60.0 20.0");   // absolute x y z; the new entity's id is not returned
-  ```
-
-  To find the new entity afterwards, use `find("cube_<id>")` if you know the id, or spawn through the agent API,
-  which lets you set a name and tags.
-- **`dt` is capped at 0.1 s**, so in a stall the simulation runs slower than real time rather than taking a large step.
+- **Floats are required** in `set_pos`, `move_by`, `set_rot`, `set_scale`, `set_color` and `set_emissive`
+  (see [Types matter](#api-reference)). `spawn` accepts integers or floats.
+- **`emit(name, data)` with an object map** (`#{...}`) delivers `data: null`. Strings and numbers arrive intact.
+  This is an engine fault (`src/script.rs`).
 
 ## Examples
 
@@ -181,6 +191,37 @@ fn update(dt) {
     }
 }
 ```
+
+### Spawn a ring of markers
+
+`spawn` returns the new entity's id, so a script can build things and keep working with them. Run it once:
+
+```rust
+for i in 0..12 {
+    let a = i.to_float() * 0.5236;                 // 30 degrees
+    let x = player_pos()[0] + 8.0 * cos(a);
+    let z = player_pos()[2] + 8.0 * sin(a);
+    let id = spawn("cylinder", x, terrain_height(x, z) + 1.0, z);
+    set_scale(id, 0.3, 2.0, 0.3);
+    set_color(id, 0.9, 0.7, 0.2);
+    add_tag(id, "marker");
+}
+tagged("marker").len()
+```
+
+### Tell an agent that something happened
+
+```rust
+fn update(dt) {
+    if distance_to_player(ID) < 3.0 && get_data(ID, "seen") != true {
+        set_data(ID, "seen", true);
+        emit("player_found_beacon", "north beacon");
+    }
+}
+```
+
+An agent waiting in `poll_events {"types": ["script_event"], "timeout": 30}` receives
+`{"type": "script_event", "name": "player_found_beacon", "data": "north beacon", ...}`.
 
 ### Day-night timelapse (global script)
 
