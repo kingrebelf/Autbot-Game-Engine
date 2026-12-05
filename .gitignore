@@ -10,3 +10,7 @@ autbot_crash.log
 !docs/images/
 !docs/images/*.png
 !docs/images/*.jpg
+
+# Source artwork embedded in the game binary.
+!/assets/branding/autbot-icon.png
+!/assets/branding/autbot-splash-minimal.png

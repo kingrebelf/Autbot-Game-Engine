@@ -20,6 +20,7 @@ mod renderer;
 mod scene;
 mod script;
 mod settings;
+mod startup_credit;
 mod shadows;
 mod terrain;
 #[cfg(test)]
@@ -602,6 +603,7 @@ struct WinState {
     config: wgpu::SurfaceConfiguration,
     caps: wgpu::SurfaceCapabilities,
     engine: Engine,
+    startup_credit: Option<startup_credit::StartupCredit>,
     last: Instant,
     captured: bool,
     focused: bool,
@@ -782,7 +784,7 @@ impl App {
         if mon_size.0 > 0 && (size.0 > mon_size.0 || size.1 > mon_size.1) {
             size = (size.0.min(mon_size.0), size.1.min(mon_size.1));
         }
-        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200));
+        let mut attrs = Window::default_attributes().with_window_icon(startup_credit::window_icon()).with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200));
         if fullscreen {
             attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
@@ -809,6 +811,17 @@ impl App {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
+        let startup_credit = startup_credit::StartupCredit::new(&gpu.device, &gpu.queue, format);
+        // Put the credit up before the expensive world and procedural asset initialization.
+        // The redraw path still guarantees a readable hold after the window goes live.
+        if let wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture()
+        {
+            let view = frame.texture.create_view(&Default::default());
+            startup_credit.draw(&gpu.device, &gpu.queue, &view, config.width, config.height);
+            window.pre_present_notify();
+            gpu.queue.present(frame);
+        }
         let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o) {
             Ok(e) => e,
             Err(scene_err) => {
@@ -846,6 +859,7 @@ impl App {
             config,
             caps,
             engine,
+            startup_credit: Some(startup_credit),
             last: Instant::now(),
             captured: false,
             focused: true,
@@ -858,9 +872,8 @@ impl App {
             save_at: None,
             port,
         };
-        // the controls screen needs the cursor free; otherwise start playing right away
-        let play = !st.engine.ui.help_open;
-        st.set_capture(play);
+        // Keep the cursor free while the credit or the controls screen is visible.
+        st.set_capture(false);
         Ok(st)
     }
 
@@ -1028,6 +1041,20 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let (w, h) = (st.config.width, st.config.height);
+        let renderer = &st.engine.renderer;
+        if let Some(credit) = &mut st.startup_credit
+            && !credit.finished(now)
+        {
+            credit.draw(&renderer.device, &renderer.queue, &view, w, h);
+            st.window.pre_present_notify();
+            renderer.queue.present(frame);
+            credit.presented(Instant::now());
+            return;
+        }
+        if st.startup_credit.take().is_some() {
+            log::debug!(target: "autbot::startup_credit", "Leaving the Autbot startup credit for gameplay");
+            st.set_capture(st.focused && !st.engine.ui.captures_input());
+        }
         st.engine.render_to(&view, w, h);
         st.window.pre_present_notify();
         st.engine.renderer.queue.present(frame);
@@ -1060,6 +1087,11 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(st) = self.state.as_mut() else { return };
+        if st.startup_credit.is_some()
+            && matches!(&event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. })
+        {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => st.resize(size.width, size.height),
