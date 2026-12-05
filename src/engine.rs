@@ -464,6 +464,7 @@ impl Engine {
         self.player.pos = rt * (sys - pos[to]);
         self.player.vel = rt * (v_sys - vel[to]) - self.cosmos.spin(to).cross(self.player.pos);
         self.player.heading = rt * (rf * self.player.heading);
+        self.player.up = rt * (rf * self.player.up);
         self.player.reorient();
         self.frame_body = to;
         self.anchor = None;
