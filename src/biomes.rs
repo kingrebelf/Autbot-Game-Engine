@@ -117,7 +117,7 @@ pub static BIOMES: &[BiomeDef] = &[
     // ------------------------------------------------------------ cold
     BiomeDef { temp: (0.03, 0.07), moist: (0.5, 0.5), grass_cover: 0.0, bare: [0.55, 0.60, 0.66], stones: 0.1, snow: 1.0, rock_tint: [0.9, 0.95, 1.05],
         ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
-    BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.38, wet: 0.25, forest: 0.02, conifer: 0.5,
+    BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.28, wet: 0.25, forest: 0.02, conifer: 0.5,
         vegetation: &[("dwarf_birch", 0.5), ("dwarf_willow", 0.5), ("cotton_grass", 1.0), ("sedge", 1.0), ("juniper", 0.2)],
         ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
     BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, forest: 0.82, conifer: 0.92,
@@ -136,10 +136,10 @@ pub static BIOMES: &[BiomeDef] = &[
     BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, forest: 0.95, conifer: 0.7,
         vegetation: &[("redwood", 0.6), ("douglas_fir", 1.0), ("hemlock", 0.8), ("cedar", 0.7), ("sitka_spruce", 0.7), ("bigleaf_maple", 0.4), ("spruce2", 0.6), ("fern", 1.5), ("tree_fern", 0.2)],
         ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
-    BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.12, 1.02, 0.66], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
+    BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.22, 1.03, 0.58], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
         vegetation: &[("cottonwood", 0.3), ("bur_oak", 0.2), ("tallgrass", 2.0), ("flower", 1.0), ("flower2", 0.8)],
         ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
-    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.22, 1.02, 0.58], grass_cover: 0.72, grass_height: 0.55, bare: [0.30, 0.24, 0.16], stones: 0.2, forest: 0.01,
+    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.38, 1.04, 0.50], grass_cover: 0.66, grass_height: 0.55, bare: [0.30, 0.24, 0.16], stones: 0.2, forest: 0.01,
         vegetation: &[("sagebrush", 1.0), ("feather_grass", 1.5), ("juniper", 0.1)],
         ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
     BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [0.80, 0.64, 0.50], grass_cover: 0.9, grass_height: 0.5, bare: [0.09, 0.07, 0.06], stones: 0.25, wet: 0.3, forest: 0.04, conifer: 0.6,
@@ -149,7 +149,7 @@ pub static BIOMES: &[BiomeDef] = &[
     BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.10, 0.96, 0.56], grass_cover: 0.6, grass_height: 0.6, bare: [0.33, 0.24, 0.15], stones: 0.4, bare_rock: 0.12, rock_tint: [1.15, 1.08, 0.95], forest: 0.28, conifer: 0.25,
         vegetation: &[("cork_oak", 0.6), ("holm_oak", 0.8), ("olive", 0.6), ("cypress", 0.3), ("stone_pine", 0.5), ("pine2", 0.4), ("strawberry_tree", 0.3), ("rosemary", 1.0), ("lavender", 0.8), ("broom", 0.6), ("bush", 1.0)],
         ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
-    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.25, 1.02, 0.50], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], forest: 0.2, conifer: 0.0,
+    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], forest: 0.2, conifer: 0.0,
         vegetation: &[("acacia", 1.0), ("baobab", 0.1), ("marula", 0.3), ("elephant_grass", 1.5), ("tallgrass", 1.5)],
         ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
     BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.05, 1.00, 0.62], grass_cover: 0.8, bare: [0.30, 0.20, 0.12], forest: 0.6, conifer: 0.0,
@@ -441,12 +441,15 @@ impl Climate {
                 }
             }
         };
-        for it in 0..60 {
+        // "all" keeps every biome in its natural climate; a chosen mix is balanced to its weights,
+        // but a biome is never pushed far outside its own climate (the bias is limited)
+        let natural = matches!(sel, BiomeSel::Name(n) if n.eq_ignore_ascii_case("all"));
+        for it in 0..if natural { 0 } else { 60 } {
             assign(&bias, &mut c.cell_biome);
             let rate = 0.6 / (1.0 + it as f32 * 0.08);
             for (k, i) in zonal.iter().enumerate() {
                 let area: f32 = (0..GRID * GRID).filter(|j| c.cell_biome[*j] as usize == *i).map(|j| land[j]).sum::<f32>() / total;
-                bias[k] += rate * (weights[*i] / wsum - area);
+                bias[k] = (bias[k] + rate * (weights[*i] / wsum - area)).clamp(-2.5, 2.5);
             }
         }
         assign(&bias, &mut c.cell_biome);
@@ -728,6 +731,24 @@ mod tests {
         }
     }
 
+    /// A scene keeps the biome mix of a body; a body without one keeps the old single-biome rules.
+    #[test]
+    fn scenes_keep_the_mix_and_old_scenes_load() {
+        use crate::universe::{Cosmos, Universe};
+        let mut u = Universe::default_system(42, 320_000.0);
+        let old = serde_json::to_string(&u).unwrap();
+        assert!(!old.contains("\"biomes\""), "a body without a mix writes no biomes field");
+        let legacy = Cosmos::build(serde_json::from_str(&old).unwrap(), 42, 40.0).unwrap();
+        assert!(legacy.bodies[legacy.home].data.climate.is_none());
+        u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap().biomes = Some(mix(&[("forest", 3.0), ("tundra", 1.0), ("desert", 1.0)]));
+        let a = Cosmos::build(u.clone(), 42, 40.0).unwrap();
+        let back: Universe = serde_json::from_str(&serde_json::to_string(&u).unwrap()).unwrap();
+        let b = Cosmos::build(back, 42, 40.0).unwrap();
+        let (ca, cb) = (a.bodies[a.home].data.climate.clone().unwrap(), b.bodies[b.home].data.climate.clone().unwrap());
+        assert_eq!(ca.cell_biome, cb.cell_biome);
+        assert_eq!(ca.lut, cb.lut);
+    }
+
     /// Writes scenes/biomes/*.json: test planets, and for every biome a scene whose spawn site
     /// lies in the middle of that biome (for the standard shots). Run with --ignored --nocapture.
     #[test]
@@ -741,23 +762,27 @@ mod tests {
             let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
             terra.biomes = Some(sel.clone());
             terra.spawn = spawn;
-            let scene = serde_json::json!({"universe": u, "entities": [], "terrain_edits": [], "scripts": []});
+            // the home planet takes its seed from the settings
+            let scene = serde_json::json!({"settings": {"seed": seed}, "universe": u, "entities": [], "terrain_edits": [], "scripts": []});
             std::fs::write(format!("{dir_out}/{file}.json"), serde_json::to_string_pretty(&scene).unwrap()).unwrap();
         };
         let mixed = mix(&[("forest", 3.0), ("tundra", 1.0), ("hot_desert", 1.0), ("tropical_rainforest", 1.0), ("prairie", 1.0)]);
         write("planet_mix", 42, &mixed, None);
         let all = BiomeSel::Name("all".into());
         write("planet_all", 7, &all, None);
-        let body = planet(7, &all);
+        // exactly the body the engine builds from these scenes (home seed and sea level included)
+        let mut u = Universe::default_system(7, 320_000.0);
+        u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap().biomes = Some(all.clone());
+        let cosmos = crate::universe::Cosmos::build(u, 7, 40.0).unwrap();
+        let body = cosmos.bodies[cosmos.home].data.clone();
         let c = body.climate.as_ref().unwrap();
         println!("areas on the 'all' planet: {:?}", areas(&body, 8000));
         println!("areas on the mix planet: {:?}", areas(&planet(42, &mixed), 8000));
         let mut rng = procgen::Rng::new(4242);
+        // the site whose climate is most typical of the biome (not the first outlier found)
         let mut found: BTreeMap<&'static str, (f64, f64, f32)> = BTreeMap::new();
-        for _ in 0..400_000 {
-            if found.len() == BIOMES.len() {
-                break;
-            }
+        let mut typical: BTreeMap<&'static str, f32> = BTreeMap::new();
+        for _ in 0..300_000 {
             let z = rng.next() * 2.0 - 1.0;
             let a = rng.next() * std::f64::consts::TAU;
             let sn = (1.0 - z * z).sqrt();
@@ -769,21 +794,32 @@ mod tests {
             let nrm = body.normal_dir(dir, &[], 2.0);
             let slope = 1.0 - nrm.dot(dir.as_vec3());
             let name = body.biome_name(WPos::from_d(dir * body.radius), dir.as_vec3(), h, slope);
-            if found.contains_key(name) || slope > 0.03 {
+            if slope > 0.03 {
+                continue;
+            }
+            let def = &BIOMES[find(name).unwrap()];
+            let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+            let odd = if def.coast > 0.0 || find(name).unwrap() >= zonal_count() { 0.0 } else { (cp.temp - def.temp.0).abs() + (cp.moist - def.moist.0).abs() };
+            if typical.get(name).is_some_and(|t| *t <= odd) {
                 continue;
             }
             // well inside the biome: the same name 250 m away on four sides (coastal strips are narrow: 15 m)
             let coastal = BIOMES[find(name).unwrap()].coast > 0.0;
             let (t1, t2) = procgen::tangent_basis(dir.as_vec3());
+            let zonal = find(name).unwrap() < zonal_count();
             let r = if coastal { 15.0 } else { 250.0 };
-            let same = [t1, -t1, t2, -t2].iter().all(|t| {
-                let d2 = (dir + t.as_dvec3() * (r / body.radius)).normalize();
+            let same = [(t1, 1.0), (-t1, 1.0), (t2, 1.0), (-t2, 1.0), (t1, 6.0), (-t1, 6.0), (t2, 6.0), (-t2, 6.0)].iter().all(|(t, far)| {
+                if *far > 1.0 && !zonal {
+                    return true;
+                }
+                let d2 = (dir + t.as_dvec3() * (r * far / body.radius)).normalize();
                 let h2 = body.height_dir(d2, &[]);
                 h2 > body.sea_level - if coastal { 3.0 } else { 0.0 } && (coastal || body.biome_name(WPos::from_d(d2 * body.radius), d2.as_vec3(), h2, 0.0) == name)
             });
             if same {
                 let (lat, lon) = latlon_from_dir(dir);
                 found.insert(name, (lat, lon, h));
+                typical.insert(name, odd);
             }
         }
         for (name, (lat, lon, h)) in &found {

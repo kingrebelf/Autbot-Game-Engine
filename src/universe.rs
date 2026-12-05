@@ -857,7 +857,8 @@ impl Cosmos {
         let mut best = (f32::MIN, [0.0, 0.0]);
         let mut rng = procgen::Rng::new(b.seed as u64 ^ 0x51be);
         for n in 0..3000 {
-            let lat = (rng.next() * 2.0 - 1.0) * 10.0;
+            // (ground agent) a planet with a biome mix looks for its forest site over a wider belt
+            let lat = (rng.next() * 2.0 - 1.0) * if b.climate.is_some() { 50.0 } else { 10.0 };
             let lon = rng.next() * 360.0 - 180.0;
             let site = Site::new(i, b.radius, lat, lon);
             // the site and a ring around it should be forested land

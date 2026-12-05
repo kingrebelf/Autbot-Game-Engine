@@ -1,6 +1,9 @@
 {
   "entities": [],
   "scripts": [],
+  "settings": {
+    "seed": 7
+  },
   "terrain_edits": [],
   "universe": {
     "active": [

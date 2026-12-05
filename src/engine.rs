@@ -2591,8 +2591,18 @@ impl Engine {
                 let name = self.cosmos.bodies[b].def.name.clone();
                 let target = name.clone();
                 let patch = p.clone();
+                // (ground agent) a new seed is a new planet: the home body takes its seed from the
+                // settings, and the old spawn site means nothing on the new surface
+                let reseed = p.get("seed").and_then(|v| v.as_u64()).map(|s| s as u32);
+                let on_it = self.frame_body == b;
+                if let (Some(s), true) = (reseed, b == self.cosmos.home) {
+                    self.settings.seed = s;
+                }
                 self.edit_bodies(move |bodies| {
                     let body = bodies.iter_mut().find(|x| x.name == target).ok_or("body not found")?;
+                    if reseed.is_some() {
+                        body.spawn = None;
+                    }
                     if let Some(preset) = patch.get("preset").and_then(|v| v.as_str()) {
                         procgen::preset(preset, body.radius).ok_or(format!("unknown preset '{preset}' (try one of {:?})", procgen::PRESETS))?;
                         body.preset = preset.to_string();
@@ -2619,6 +2629,9 @@ impl Engine {
                     }
                     Ok(())
                 })?;
+                if reseed.is_some() && on_it {
+                    self.spawn_player_default();
+                }
                 self.api("get_body", &json!({"body": name}))
             }
             "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
@@ -2802,6 +2815,7 @@ physics realistic|arcade       gravity, drag and day length presets
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
+planet new <seed> [biome[:weight] ...] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you

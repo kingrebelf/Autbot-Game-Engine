@@ -1,6 +1,9 @@
 {
   "entities": [],
   "scripts": [],
+  "settings": {
+    "seed": 7
+  },
   "terrain_edits": [],
   "universe": {
     "active": [
@@ -68,8 +71,8 @@
                 "rotation_period": 85543.66179447024,
                 "seed": 7,
                 "spawn": [
-                  -5.059534335586845,
-                  118.5011299833154
+                  6.545339368220752,
+                  138.96111572929843
                 ],
                 "spin_phase": 0.0,
                 "surface_gravity": 9.81,
