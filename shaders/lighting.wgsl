@@ -101,7 +101,11 @@ fn sky_visibility(rel_pos: vec3f, n: vec3f, frag: vec2f, fallback: f32) -> f32 {
     open *= 0.125;
     // even a closed canopy leaks some sky
     let vis = mix(0.28, 1.0, open * open);
-    return mix(fallback, vis, smoothstep(0.0, 0.08, edge) * G.sky_occ.w);
+    // The map looks straight down, so it only means something for ground that faces up: on a rock
+    // face every tree on the clifftop would smear a dark band all the way down the wall (and the
+    // bands slid about as the map followed the camera).
+    let facing = smoothstep(0.45, 0.8, n.y);
+    return mix(fallback, vis, smoothstep(0.0, 0.08, edge) * G.sky_occ.w * facing);
 }
 
 // Screen-space ambient occlusion (a) and one-bounce indirect light (rgb),

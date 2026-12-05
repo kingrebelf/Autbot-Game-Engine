@@ -49,11 +49,43 @@ fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;
     let fade = 1.0 - smoothstep(200.0, 2500.0, dist);
     // every octave fades out before its wavelength shrinks below a pixel
-    var d = vnoise3(wpos_add(wp, vec3f(t * 0.6, 0.0, t * 0.4)), 5, 6u, 61u).yzw * 0.08 * (1.0 - smoothstep(600.0, 6000.0, dist));
-    d += vnoise3(wpos_add(wp, vec3f(-t * 0.3, 0.0, t * 0.2)), 3, 3u, 62u).yzw * 0.05 * fade;
-    d += vnoise3(wpos_add(wp, vec3f(t * 0.21, 0.0, t * 0.15)), 3, 1u, 63u).yzw * 0.025 * fade;
+    var d = vnoise3(wpos_add(wp, vec3f(t * 0.6, 0.0, t * 0.4)), 5, 6u, 61u).yzw * 0.045 * (1.0 - smoothstep(600.0, 6000.0, dist));
+    d += vnoise3(wpos_add(wp, vec3f(-t * 0.3, 0.0, t * 0.2)), 3, 3u, 62u).yzw * 0.03 * fade;
+    d += vnoise3(wpos_add(wp, vec3f(t * 0.21, 0.0, t * 0.15)), 3, 1u, 63u).yzw * 0.018 * fade;
     let dr = rot * d;
     return normalize(up - (dr - up * dot(dr, up)));
+}
+
+// What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
+// mirrored in the lake. rgb colour, a = how much to trust it (0 where the ray leaves the screen
+// or passes behind things).
+fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
+    if (G.light.w < 0.5) { return vec4f(0.0); }
+    let dims = vec2f(textureDimensions(fb_depth));
+    let noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    let dist = length(rel);
+    var t = max(dist * 0.02, 0.3) * (0.6 + 0.8 * noise);
+    var t_prev = 0.0;
+    for (var k = 0; k < 20; k++) {
+        let p = rel + r * t + G.cam_delta.xyz;
+        let pc = G.prev_view_proj * vec4f(p, 1.0);
+        if (pc.w <= 0.01) { return vec4f(0.0); }
+        let ndc = pc.xy / pc.w;
+        if (any(abs(ndc) > vec2f(1.0))) { return vec4f(0.0); }
+        let uv = ndc * vec2f(0.5, -0.5) + 0.5;
+        let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        let my = length(p);
+        // behind what was on screen there: a hit if the surface is not far in front of the ray
+        if (d > 0.5 && d < my) {
+            if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
+            let edge = min(1.0 - abs(ndc.x), 1.0 - abs(ndc.y));
+            let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+            return vec4f(c, smoothstep(0.0, 0.12, edge));
+        }
+        t_prev = t;
+        t *= 1.45;
+    }
+    return vec4f(0.0);
 }
 
 @fragment
@@ -69,16 +101,24 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
-    let refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    let hit = reflect_scene(i.rel, r, i.clip.xy);
+    refl = mix(refl, hit.rgb, hit.a);
     let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
     let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 30.0 * sh;
-    // light scattered back out of the water body: greener in the shallows
-    let scatter = mix(vec3f(0.045, 0.16, 0.13), vec3f(0.012, 0.055, 0.075), clamp(1.0 - exp(-i.depth * 0.12), 0.0, 1.0));
-    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8);
+    // Light travels down to the bed and back up along the refracted ray: what is left of the bed
+    // falls off with that path, not with the plain depth, so shallows stay clear and the bed is
+    // gone within a few metres (lake water, not a swimming pool).
+    let cos_i = max(dot(-v, up), 0.0);
+    let cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653); // 1 / 1.33^2
+    let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
+    // light scattered back out of the water body: greener and brighter in the shallows
+    let scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-i.depth * 0.35), 0.0, 1.0);
+    let alpha = clamp(1.0 - exp(-path * 0.42), 0.0, 1.0);
     let a = max(alpha, fres);
     return vec4f(apply_fog(col, i.rel), a);
 }
