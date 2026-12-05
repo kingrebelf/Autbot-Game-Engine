@@ -459,9 +459,13 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
         if (layer == 1) {
             // torn-up soil of a root plate: crumbs, grit and fine root hairs instead of smooth clay
-            // three planar noises averaged: a single projection smears into stripes along its own axis
-            let g1 = (fbm(i.opos.zy * 9.0, 3u, 95u) + fbm(i.opos.xz * 9.0 + vec2f(17.0, 5.0), 3u, 97u) + fbm(i.opos.xy * 9.0 + vec2f(3.0, 41.0), 3u, 98u)) * 0.58;
-            let g2 = (fbm(i.opos.zy * 43.0, 2u, 96u) + fbm(i.opos.xz * 43.0 + vec2f(9.0, 23.0), 2u, 99u) + fbm(i.opos.xy * 43.0 + vec2f(31.0, 7.0), 2u, 100u)) * 0.58;
+            // two oblique projections, neither aligned with an axis: one alone smears into stripes along
+            // its own direction, and axis-aligned ones add up to a visible lattice
+            let q1 = vec2f(dot(i.opos, vec3f(0.80, 0.36, -0.48)), dot(i.opos, vec3f(0.27, 0.62, 0.74)));
+            let q2 = vec2f(dot(i.opos, vec3f(-0.41, 0.71, 0.57)), dot(i.opos, vec3f(0.69, -0.33, 0.64)));
+            let wq = vec2f(fbm(q2 * 5.0, 2u, 94u), fbm(q1 * 5.0 + vec2f(7.0, 3.0), 2u, 93u)) * 0.12;
+            let g1 = (fbm((q1 + wq) * 11.0, 4u, 95u) + fbm((q2 - wq) * 13.0 + vec2f(17.0, 5.0), 4u, 97u)) * 0.75;
+            let g2 = (fbm((q1 - wq) * 47.0, 3u, 96u) + fbm((q2 + wq) * 53.0 + vec2f(9.0, 23.0), 3u, 99u)) * 0.75;
             m.albedo *= (0.55 + 0.55 * (g1 * 0.5 + 0.5)) * (0.70 + 0.60 * (g2 * 0.5 + 0.5));
             m.albedo = mix(m.albedo, vec3f(0.19, 0.15, 0.10), smoothstep(0.35, 0.6, g2) * 0.35);
             m.ao = i.ao * (0.55 + 0.45 * smoothstep(-0.4, 0.3, g1));

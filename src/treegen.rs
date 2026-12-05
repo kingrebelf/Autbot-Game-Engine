@@ -1140,7 +1140,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let near_y = {
         let mut ys: Vec<f32> = sk.cards.iter().map(|c| c.base.y).collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        if sp.leaf == LEAF_SPRUCE { ys.get(380).copied().unwrap_or(f32::MAX).min(3.2) } else { ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT) }
+        ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT)
     };
     for (i, c) in sk.cards.iter().enumerate() {
         if i % d.card_keep != 0 {
@@ -1169,7 +1169,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
-                if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < near_y {
+                // spruce: needle shoots on the boughs at eye height, where a face comes within arm's length
+                if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 0.95 && c.base.y < 2.7 {
                     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                     emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else {
@@ -1563,12 +1564,12 @@ fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u
         }
     };
     // the leader, clothed along its whole length
-    for j in 0..3 {
-        let t = j as f32 * 0.32;
-        shoot(axis(t), axis(t + 0.34) - axis(t), c.len * 0.38, j as f32 + 50.0);
+    for j in 0..2 {
+        let t = j as f32 * 0.46;
+        shoot(axis(t), axis(t + 0.34) - axis(t), c.len * 0.52, j as f32 + 50.0);
     }
     // side shoots, alternate, angled forward and hanging a little
-    let nside = 7;
+    let nside = 5;
     for j in 0..nside {
         let jf = j as f32;
         let t = 0.06 + 0.86 * (jf + 0.6 * h(jf)) / nside as f32;
