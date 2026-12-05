@@ -25,6 +25,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
 
 const MAX_ARCH: u32 = 48u;   // must match renderer.rs
+const LOD_BAND_FAR: f32 = 0.92; // impostor to impostor (see veg.wgsl)
 const LOD_BAND: f32 = 0.72;  // must match veg.wgsl
 const TREE_LOD0: f32 = 0.84; // must match veg.wgsl
 
@@ -73,7 +74,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let boost = veg_thin(length(rel), base_r, a.thin.xy, veg_seed(inst.pos, inst.packed));
     if (boost <= 0.0) { return; }
     // trees vary in build from one instance to the next (veg.wgsl): up to 1.42 times as wide as the archetype
-    let r = base_r * boost * select(1.0, 1.3, a.bound.z >= 3.0);
+    let r = base_r * boost * select(1.0, 1.12, a.bound.z >= 3.0);
     let nl = u32(a.bound.z);
     let ds = veg_lod_ds(dist, scale, veg_seed(inst.pos, inst.packed), a.thin.zw);
     let main_lod = min(pick_lod(a, ds), nl - 1u);
@@ -90,6 +91,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
             // trees (meshes with impostor LODs) cast their shadow from the reduced mesh: a shadow never shows
             // single leaves, and the full mesh is the most expensive thing drawn into the cascades
             if (nl >= 3u) { l = max(l, 1u); }
+            // in the two far cascades a texel is wider than a bough: the crown card facing the sun casts the
+            // same shadow there as ten thousand triangles
+            if (nl >= 4u && v >= 3u) { l = max(l, 2u); }
             if (v >= 3u && a.bound.w < 0.75) { continue; } // no ground cover in far cascades
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view
@@ -108,7 +112,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         // Main view: inside the cross-fade band the next LOD is drawn as well
         // (veg.wgsl dithers between the two).
-        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * LOD_BAND && slots[slot + 1u].capacity > 0u) {
+        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * select(LOD_BAND, LOD_BAND_FAR, l == 2u) && slots[slot + 1u].capacity > 0u) {
             let slot2 = slot + 1u;
             let s2 = slots[slot2];
             let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);
