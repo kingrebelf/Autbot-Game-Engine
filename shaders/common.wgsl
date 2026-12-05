@@ -230,6 +230,7 @@ fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
 // Debugging aid: 1 in the game. Below 1 every plant keeps its finer LODs further out, above 1 the coarser ones
 // come closer, so the same view can be rendered with either of two neighbouring LODs and compared.
 const VEG_LOD_DEBUG: f32 = 1.0;
+const VEG_SHADOW_DEBUG: f32 = 1.0; // the same for the shadow: below 1 mesh shadows reach further, above 1 card shadows come closer
 
 fn veg_seed(pos: vec3f, packed: u32) -> u32 {
     var h = bitcast<u32>(pos.x) * 2654435761u ^ (bitcast<u32>(pos.z) * 2246822519u + 374761393u) ^ (packed * 3266489917u);
@@ -245,4 +246,25 @@ fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
     let keep = max(t * t, thin.y);
     if (rand_u(id * 7u + 3u) >= keep) { return 0.0; }
     return inverseSqrt(keep);
+}
+
+// Share of a thinned tree that is drawn yet, 0..1: a tree that comes back as the camera approaches fades in
+// over a stretch of the way instead of appearing in one frame (veg.wgsl dithers by it). The culler keeps its
+// hard test; the fade starts exactly where that lets the tree through.
+fn veg_thin_fade(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
+    if (thin.x <= 0.0) { return 1.0; }
+    let px = 2.0 * radius / max(dist * G.screen.w, 1e-6);
+    let t = px / thin.x;
+    let r = rand_u(id * 7u + 3u);
+    if (t >= 1.0 || r < thin.y) { return 1.0; }
+    return smoothstep(r, mix(r, 1.0, 0.35), t * t);
+}
+
+// Tree shadows: the reduced mesh casts them near the camera, the crown card further off. Which of the two is
+// decided per tree from its distance, the same in every cascade it falls into (so the edge between two
+// cascades never shows two different shadows of one tree), and over a band both are drawn and dithered.
+// 0 = mesh only, 1 = card only. Used by the culler and by the vertex shader, which must agree.
+fn veg_shadow_card(dist: f32, id: u32) -> f32 {
+    let s = G.cascade_splits.y * (0.88 + 0.24 * rand_u(id * 23u + 6u));
+    return smoothstep(s * 0.80, s * 1.15, dist * VEG_SHADOW_DEBUG);
 }

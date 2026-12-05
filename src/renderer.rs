@@ -1266,7 +1266,7 @@ impl Renderer {
                 5 => sky_vp,
                 _ => f.cascade_vp[i - 1],
             };
-            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i.min(4) as u32, (i > 0) as u32, 0, 0], _pad: [0; 44] };
+            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i.min(4) as u32, (i > 0) as u32, (i == 5) as u32, 0], _pad: [0; 44] };
             passes[i * PASS_STRIDE as usize..(i + 1) * PASS_STRIDE as usize].copy_from_slice(bytemuck::bytes_of(&pu));
         }
         q.write_buffer(&self.pass_buf, 0, &passes);
