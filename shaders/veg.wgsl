@@ -42,6 +42,9 @@ const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
+// (the two impostor LODs share their upright card; only the cap comes and goes, over a short band,
+// or every tree between 430 and 600 m would be drawn twice)
+const LOD_BAND_FAR: f32 = 0.92;
 const LOD_BAND: f32 = 0.72; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
@@ -228,11 +231,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         var t_out = d0;
         if (lod == 1u) { t_out = arch.lod_d.y; } else if (lod >= 2u) { t_out = arch.lod_d.z; }
         if (lod > 0u) {
-            o.dither.y = smoothstep(t_in * LOD_BAND, t_in, ds);
+            o.dither.y = smoothstep(t_in * select(LOD_BAND, LOD_BAND_FAR, lod == 3u), t_in, ds);
             if (o.dither.y >= 1.0) { o.dither.y = 2.0; }
         }
         if (lod + 1u < nl) {
-            o.dither.x = smoothstep(t_out * LOD_BAND, t_out, ds);
+            o.dither.x = smoothstep(t_out * select(LOD_BAND, LOD_BAND_FAR, lod == 2u), t_out, ds);
             if (o.dither.x <= 0.0) { o.dither.x = -1.0; }
         }
     }

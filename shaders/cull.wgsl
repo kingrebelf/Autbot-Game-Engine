@@ -25,6 +25,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
 
 const MAX_ARCH: u32 = 48u;   // must match renderer.rs
+const LOD_BAND_FAR: f32 = 0.92; // impostor to impostor (see veg.wgsl)
 const LOD_BAND: f32 = 0.72;  // must match veg.wgsl
 const TREE_LOD0: f32 = 0.84; // must match veg.wgsl
 
@@ -111,7 +112,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         // Main view: inside the cross-fade band the next LOD is drawn as well
         // (veg.wgsl dithers between the two).
-        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * LOD_BAND && slots[slot + 1u].capacity > 0u) {
+        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * select(LOD_BAND, LOD_BAND_FAR, l == 2u) && slots[slot + 1u].capacity > 0u) {
             let slot2 = slot + 1u;
             let s2 = slots[slot2];
             let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);
