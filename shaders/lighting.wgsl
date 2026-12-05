@@ -241,3 +241,117 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     col += env * env_brdf(s.f0, s.rough, nov) * occ * sky_vis * (1.0 - s.rough * 0.6);
     return col;
 }
+
+// ---------------------------------------------------------------- clouds
+// One volume of cumulus between two shells around the planet. It is marched along any view ray,
+// from below, from inside and from above, and stops at whatever solid thing the ray hits, so the
+// same cloud is seen from the ground, flown through and looked down on.
+const CLOUD_BASE: f32 = 1900.0;
+const CLOUD_TOP: f32 = 3500.0;
+const CLOUD_FAR: f32 = 70000.0;
+
+// Density at `h` (0 base .. 1 top) of the way up the layer: flat bases, tops that thin into
+// rounded towers. The wind carries the big shapes along while they slowly turn into other shapes
+// (the noise is also crossed vertically over time), and the small billows churn faster.
+fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
+    let tm = G.cam_pos.w;
+    let rise = h * 0.06 + h * h * 0.34;
+    let lo = 0.60 + rise;
+    let amp = 0.16 + 0.22 * h;
+    var v = fbm3(wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5)), 4, 14u, select(3u, 5u, fine), 101u) * 0.5 + 0.5;
+    if (v + 0.5 * amp < lo) { return 0.0; }
+    if (fine) { v += fbm3(wpos_add(p, vec3f(tm * 13.0, tm * 4.0, tm * 5.0)), 3, 11u, 4u, 102u) * 0.5 * amp; }
+    // close to the eye the edges break up into small puffs
+    if (near > 0.0) { v += fbm3(wpos_add(p, vec3f(tm * 15.0, tm * 6.0, tm * 6.0)), 3, 8u, 2u, 103u) * 0.2 * amp * near; }
+    return smoothstep(lo, lo + 0.18, v) * smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.9, 1.0, h));
+}
+
+fn cloud_far_root(b: f32, q: f32, d: f32) -> f32 {
+    let s = sqrt(max(d, 0.0));
+    if (b > 0.0) { return q / (b + s); }
+    return s - b;
+}
+
+// rgb = light scattered towards the eye by cloud within `t_max` along `dir`, a = how much of what
+// lies behind still gets through. `jitter` 0..1 moves the samples (it changes per pixel and frame).
+fn cloud_march(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
+    let none = vec4f(0.0, 0.0, 0.0, 1.0);
+    if (G.space.y < 0.5) { return none; }
+    let up = local_up(vec3f(0.0));
+    let alt = G.space.x;
+    let rc = G.planet.w + alt;
+    let c = dot(dir, up);
+    let b = rc * c;
+    let q_b = (CLOUD_BASE - alt) * (2.0 * G.planet.w + CLOUD_BASE + alt);
+    let q_t = (CLOUD_TOP - alt) * (2.0 * G.planet.w + CLOUD_TOP + alt);
+    let d_b = b * b + q_b;
+    let d_t = b * b + q_t;
+    var t0 = 0.0;
+    var t1 = 0.0;
+    if (alt < CLOUD_BASE) {
+        t0 = cloud_far_root(b, q_b, d_b);
+        t1 = cloud_far_root(b, q_t, d_t);
+    } else if (alt <= CLOUD_TOP) {
+        if (c < 0.0 && d_b >= 0.0) { t1 = -q_b / (sqrt(d_b) - b); } else { t1 = cloud_far_root(b, q_t, d_t); }
+    } else {
+        if (c >= 0.0 || d_t < 0.0) { return none; }
+        t0 = -q_t / (sqrt(d_t) - b);
+        if (d_b >= 0.0) { t1 = -q_b / (sqrt(d_b) - b); } else { t1 = sqrt(d_t) - b; }
+    }
+    t1 = min(t1, min(t_max, CLOUD_FAR));
+    if (t1 <= t0 + 1.0) { return none; }
+    let len = t1 - t0;
+    // Short paths are sampled evenly; long slanting ones put their samples close to the eye first.
+    let n = i32(clamp(len / 150.0, 8.0, 20.0));
+    let g = clamp(log2(len / 1500.0), 0.02, 4.0);
+    let eg = exp(g) - 1.0;
+    let L = G.sun_dir.xyz;
+    let Lb = L * body_rot(0u);
+    let lstep = 260.0;
+    let lrise = dot(L, up) * lstep / (CLOUD_TOP - CLOUD_BASE);
+    let mu = dot(dir, L);
+    let hgc = 0.75;
+    let hg = (1.0 - hgc * hgc) / pow(1.0 + hgc * hgc - 2.0 * hgc * mu, 1.5) * 0.25;
+    let sun = G.sun_color.rgb * G.sun_dir.w;
+    let zen = sky_radiance(vec3f(0.0, 1.0, 0.0));
+    let sigma = 0.007;
+    var trans = 1.0;
+    var col = vec3f(0.0);
+    var t_mean = 0.0;
+    var tp = t0;
+    for (var k = 0; k < n; k++) {
+        let tb = t0 + len * (exp(g * f32(k + 1) / f32(n)) - 1.0) / eg;
+        let ds = tb - tp;
+        let t = tp + ds * jitter;
+        tp = tb;
+        let f = (alt + t * c + t * t * (1.0 - c * c) / (2.0 * rc) - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE);
+        if (f <= 0.0 || f >= 1.0) { continue; }
+        let p = wpos_from_rel(0u, dir * t);
+        let d = cloud_shape(p, f, true, 1.0 - smoothstep(700.0, 2200.0, t));
+        if (d <= 0.002) { continue; }
+        var od = d * 0.5;
+        // one cheap tap towards the sun, plus the cloud's own depth above this sample
+        let hq = f + lrise;
+        if (hq < 1.0) { od += cloud_shape(wpos_add(p, Lb * lstep), hq, false, 0.0) * 2.2; }
+        od += d * (1.0 - f) * 1.6;
+        // multiple scattering keeps thick cloud from going black
+        let beer = 0.20 + 0.80 * exp(-od * 0.9);
+        let powder = 1.0 - exp(-d * 5.0);
+        var lum = sun * (beer * (1.0 + 0.7 * powder) * (1.1 + hg));
+        lum += zen * (0.5 + 1.0 * f);                              // sky light, stronger near the tops
+        lum += sun * max(dot(L, up), 0.0) * 0.07 * (1.0 - f);      // ground bounce on the base
+        let a = 1.0 - exp(-d * min(ds, 300.0) * sigma); // far steps are long: one thin wisp must not count as kilometres of cloud
+        col += lum * a * trans;
+        t_mean += t * a * trans;
+        trans *= 1.0 - a;
+        if (trans < 0.02) { trans = 0.0; break; }
+    }
+    let op = 1.0 - trans;
+    if (op < 0.001) { return none; }
+    let tm = t_mean / op;
+    // aerial perspective on distant cloud, and a soft end at the marching limit
+    let haze = sky_radiance(normalize(vec3f(dir.x, max(dir.y, 0.04), dir.z))) * 1.1;
+    col = mix(col, haze * op, 1.0 - exp(-tm * 2.2e-5));
+    let fade = 1.0 - smoothstep(0.6 * CLOUD_FAR, CLOUD_FAR, tm);
+    return vec4f(col * fade, 1.0 - op * fade);
+}
