@@ -74,11 +74,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
     let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 30.0 * sh;
-    // light scattered back out of the water body: greener in the shallows
-    let scatter = mix(vec3f(0.045, 0.16, 0.13), vec3f(0.012, 0.055, 0.075), clamp(1.0 - exp(-i.depth * 0.12), 0.0, 1.0));
-    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8);
+    // Light travels down to the bed and back up along the refracted ray: what is left of the bed
+    // falls off with that path, not with the plain depth, so shallows stay clear and the bed is
+    // gone within a few metres (lake water, not a swimming pool).
+    let cos_i = max(dot(-v, up), 0.0);
+    let cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653); // 1 / 1.33^2
+    let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
+    // light scattered back out of the water body: greener and brighter in the shallows
+    let scatter = mix(vec3f(0.042, 0.112, 0.088), vec3f(0.010, 0.048, 0.064), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-i.depth * 0.35), 0.0, 1.0);
+    let alpha = clamp(1.0 - exp(-path * 0.42), 0.0, 1.0);
     let a = max(alpha, fres);
     return vec4f(apply_fog(col, i.rel), a);
 }
