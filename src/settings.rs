@@ -224,7 +224,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("seed", 0.0, u32::MAX as f64, "", Scope::World, "World seed. Changing it generates a different world."),
     info("world_size", 1000.0, 250_000.0, "m", Scope::World, "Edge length of the playable square, centred on (0,0)."),
     info("water_level", -1000.0, 5000.0, "m", Scope::World, "Height of the water surface."),
-    info("tree_distance", 100.0, 12_000.0, "m", Scope::Quality, "Radius in which individual trees are streamed. Memory grows with the square of this."),
+    info("tree_distance", 100.0, 20_000.0, "m", Scope::Quality, "Radius in which individual trees are streamed. Memory grows with the square of this."),
     info("ground_distance", 16.0, 1000.0, "m", Scope::Quality, "Radius for ground cover (ferns, bushes, rocks)."),
     info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
     info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
@@ -241,13 +241,37 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_resolution", 512.0, 8192.0, "px", Scope::Quality, "Size of each shadow cascade."),
     info("shadow_distance", 10.0, 5000.0, "m", Scope::Quality, "How far shadows reach."),
     info("shadow_strength", 0.0, 1.0, "", Scope::Quality, "0 = no shadows, 1 = full shadows."),
+    info("ao", 0.0, 2.0, "x", Scope::Quality, "Screen-space ambient occlusion strength. 0 turns it off."),
+    info("sky_occlusion", 0.0, 1.0, "x", Scope::Quality, "Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off."),
+    info("bounce", 0.0, 4.0, "x", Scope::Quality, "Screen-space bounce light strength."),
+    info("mist", 0.0, 0.05, "1/m", Scope::World, "Mist density near the ground; it catches sun shafts. 0 turns volumetric light off."),
+    info("bloom", 0.0, 0.3, "x", Scope::Display, "Glow around very bright areas."),
+    info("contrast", 0.5, 2.0, "x", Scope::Display, "Image contrast. 1 is neutral."),
+    info("sharpen", 0.0, 1.0, "x", Scope::Display, "Sharpening after anti-aliasing."),
+    info("vignette", 0.0, 1.0, "x", Scope::Display, "Darkening towards the corners."),
+    info("exposure_speed", 0.05, 20.0, "1/s", Scope::Display, "How fast the automatic exposure adapts."),
+    info("tonemap", 0.0, 0.0, "", Scope::Display, "Tone curve: \"agx\" (filmic, default) or \"aces\"."),
+    info("white_balance", -1.0, 1.0, "", Scope::Display, "Colour temperature: -1 cool, +1 warm."),
+    info("taa", 0.0, 1.0, "", Scope::Quality, "Temporal anti-aliasing."),
+    info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
+    info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),
+    info("shadow_update_far", 1.0, 32.0, "frames", Scope::Quality, "Re-render the fourth shadow cascade every n-th frame."),
+    info("shadow_lod_bias", 0.25, 8.0, "x", Scope::Quality, "Shadow caster detail: lower is more detailed."),
+    info("shadow_far_lod_bias", 0.25, 16.0, "x", Scope::Quality, "Extra detail reduction for the farthest shadow cascade."),
+    info("shadow_min_texels", 0.0, 32.0, "texels", Scope::Quality, "Casters smaller than this in the shadow map are skipped."),
+    info("lod_jitter", 0.0, 0.5, "", Scope::Quality, "Random spread of each plant's LOD switch distance."),
+    info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
+    info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
+    info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
+    info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
+    info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
     info("hud", 0.0, 1.0, "", Scope::Display, "Show the stats HUD."),
 ];
 
-pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra"];
+pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 
 pub fn setting_info(key: &str) -> Option<&'static SettingInfo> {
     SETTING_INFO.iter().find(|i| i.key == key)
@@ -569,7 +593,7 @@ mod tests {
     fn sanitize_clamps_bad_files() {
         let mut s = Settings::default();
         let notes = s.merge_lenient(&json!({"tree_distance": 1e12, "msaa": 3, "fov": -5, "bogus": 1, "hud": "yes", "time_of_day": 30.0}), None);
-        assert_eq!(s.tree_distance, 12_000.0);
+        assert_eq!(s.tree_distance, 20_000.0);
         assert_eq!(s.msaa, 4);
         assert_eq!(s.fov, 10.0);
         assert!((s.time_of_day - 6.0).abs() < 1e-4);
@@ -606,7 +630,7 @@ mod tests {
         let n = serde_json::to_value(Settings::default()).unwrap().as_object().unwrap().len();
         assert_eq!(d["settings"].as_array().unwrap().len(), n);
         assert_eq!(d["current_preset"], "high");
-        assert_eq!(d["presets"]["ultra"]["tree_distance"], 5000.0);
+        assert_eq!(d["presets"]["ultra"]["tree_distance"], 10000.0);
     }
 
     #[test]

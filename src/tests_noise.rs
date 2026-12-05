@@ -188,7 +188,7 @@ fn tiles_are_deterministic_bounded_and_inside_their_square() {
                 assert!(px >= x as f32 * ts - cell && px <= (x + 1) as f32 * ts + cell, "x {px} outside tile {key:?}");
                 assert!(pz >= z as f32 * ts - cell && pz <= (z + 1) as f32 * ts + cell, "z {pz} outside tile {key:?}");
                 assert!(inst.pos[1] > w.water_level - 1.0, "vegetation under water");
-                assert!((inst.arch() as usize) < 7);
+                assert!((inst.arch() as usize) < 24);
                 assert!(inst.scale() > 0.0 && inst.scale() < 4.0);
             }
         }

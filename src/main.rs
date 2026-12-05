@@ -68,7 +68,7 @@ COMMANDS
 
 OPTIONS
   --scene <file.json>      scene to load
-  --preset <name>          low | medium | high | ultra | auto (picked from your GPU)
+  --preset <name>          low | medium | high | ultra | extreme | auto (picked from your GPU)
   --size <W>x<H>           window or image size, e.g. 1920x1080 (default 1600x900)
   --fullscreen             borderless fullscreen at the desktop resolution
   --windowed               start in a window even if fullscreen was saved
@@ -80,7 +80,7 @@ OPTIONS
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n>
+  bench:  --frames <n> --path cruise|fastfly --speed <m/s> --out <file.png>
 
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
@@ -193,7 +193,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--preset" => {
                 let v = value(args, &mut i, a)?;
                 if v != "auto" && !settings::PRESETS.contains(&v.as_str()) {
-                    return Err(format!("--preset expects low, medium, high, ultra or auto (got '{v}')"));
+                    return Err(format!("--preset expects low, medium, high, ultra, extreme or auto (got '{v}')"));
                 }
                 o.preset = Some(v);
             }
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(e("--size 1920").contains("WIDTHxHEIGHT"));
         assert!(e("--size axb").contains("WIDTHxHEIGHT"));
         assert!(e("--size 10x10").contains("out of range"));
-        assert!(e("--preset epic").contains("low, medium, high, ultra or auto"));
+        assert!(e("--preset epic").contains("low, medium, high, ultra, extreme or auto"));
         assert!(e("--set fov").contains("key=value"));
         assert!(e("--cam 1,2,3").contains("five numbers"));
         assert!(e("--cam 1,2,3,x,5").contains("five numbers"));
@@ -1292,10 +1292,10 @@ mod tests {
         assert_eq!((s.seed, s.time_of_day, s.fov, s.tree_distance, s.msaa), (99, 18.0, 95.0, 4000.0, 1));
         // the command line beats both
         let (s, _) = resolve_settings(&parse_opts(&args("--preset ultra --time 12 --set fov=70 --set seed=5")).unwrap(), &cfg, Some(&scene), "medium");
-        assert_eq!((s.seed, s.time_of_day, s.fov, s.tree_distance, s.shadow_resolution), (5, 12.0, 70.0, 5000.0, 4096));
+        assert_eq!((s.seed, s.time_of_day, s.fov, s.tree_distance, s.shadow_resolution), (5, 12.0, 70.0, 10000.0, 4096));
         // auto preset follows the GPU class
         let (s, _) = resolve_settings(&parse_opts(&args("--preset auto")).unwrap(), &UserConfig::default(), None, "low");
-        assert_eq!(s.tree_distance, 1200.0);
+        assert_eq!(s.tree_distance, 1500.0);
         // no scene: an old flat settings file may also set world values
         let old = UserConfig { settings: json!({"seed": 7, "fov": 80.0}), ..Default::default() };
         let (s, _) = resolve_settings(&parse_opts(&args("")).unwrap(), &old, None, "high");
