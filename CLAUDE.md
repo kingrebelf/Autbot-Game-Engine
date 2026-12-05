@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 59 tools. They are available three ways, with the same names and
+You control a running game engine through 69 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -78,6 +78,22 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `remove_body {name}` removes a body. Look at the result with `screenshot {body, lat, lon, alt}`.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
+
+## Maps and NPCs
+- **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
+  a world map (`projection: globe|flat`), the solar `system`, the `galaxy` or a building's floor plan (`interior`).
+  Ten styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch;
+  reskin with `style: {preset: "scroll", route: "#2050a0", paper_texture: "art/paper.png"}`. `routes: [{to}]`
+  plans and draws routes; `markers` pins things. `set_minimap` sets the in-game minimap (the player toggles it with M).
+- **Pathfinding:** `find_path {to, from?, profile?}` plans across terrain, along roads, through doors and up stairs.
+  Targets are `[x, z]`, an entity id, `"player"`, a place name or `{building, room}`. Profiles: walker, runner,
+  hiker, elder, child, soldier, deer, wolf, horse, cart, car, truck, boat, swimmer, climber, drone.
+- **Roads, buildings, places:** `nav_add {roads, buildings, places, obstacles}` tells navigation about them (a
+  settlement generator should call this); `nav_info` lists them.
+- **NPCs:** `spawn_npc {count, profile, wander | goto | patrol | schedule | follow}` or `npc_behave {id | tag, ...}`
+  on any entity; `npc_state` shows progress; events `npc_arrived`, `npc_failed`. Scripts: `npc_goto`,
+  `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
+- Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
 
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time

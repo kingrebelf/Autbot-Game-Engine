@@ -4,6 +4,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Maps, pathfinding and NPCs
+
+- **Maps of everything.** `make_map` draws area maps (a town to a 2,000 km region), world maps (lit globe or flat),
+  the solar system, the galaxy and building floor plans, with routes, markers, NPCs and the player. Ten built-in
+  styles: modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch. Any style field can
+  be overridden, and paper textures and marker icons can be your own images. New tool `map_styles`; console `map`.
+- **In-game minimap.** Round or square, north-up or heading-up, any style. `M` toggles it; `set_minimap` and the
+  `minimap` console command change it.
+- **Pathfinding everywhere.** `find_path` plans trips in legs: indoors (rooms, doors, stairs, elevators), terrain
+  (A* on travel time with a coarse-then-fine hierarchy for long trips, Tobler's hiking function on slopes, forest,
+  wading and swimming) and roads (speed limits, one-way streets). 16 movement profiles from walker to boat.
+- **Navigation world.** `nav_add` takes roads, buildings with floors, rooms, doors and stairs, named places and
+  obstacles; colliders are obstacles automatically. Saved in scenes under `nav`. Tools `nav_info`, `nav_clear`.
+- **NPCs.** `spawn_npc` and `npc_behave`: go to, wander, patrol, daily schedule by the clock, follow; separation
+  steering and re-planning when stuck. `npc_state`; events `npc_departed`, `npc_arrived`, `npc_failed`; console
+  `npc ...`; script functions `npc_goto`, `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`,
+  `npc_state`, `find_path`.
+- New guides: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
 ### Simulation core: one clock, physical bodies, matter, water
 
 - **One simulation clock.** Spin, orbits, sun direction, seasons, moon phases and eclipses all follow from it.
