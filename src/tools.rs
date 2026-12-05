@@ -45,6 +45,9 @@ pub struct Param {
     pub max: f64,
 }
 
+/// Largest number any tool accepts. The world is far smaller than this.
+pub const MAX_MAGNITUDE: f64 = 1.0e9;
+
 impl Param {
     fn new(name: &'static str, ty: Ty, doc: &'static str) -> Self {
         Param { name, ty, required: false, doc, choices: &[], min: f64::NEG_INFINITY, max: f64::INFINITY }
@@ -129,8 +132,9 @@ impl Param {
             })
         };
         let range = |x: f64| -> Result<(), String> {
-            if !x.is_finite() {
-                return Err(format!("'{n}' must be a finite number"));
+            // anything bigger turns into infinity or loses all precision as an f32
+            if !x.is_finite() || x.abs() > MAX_MAGNITUDE {
+                return Err(format!("'{n}' is too large (numbers must be within +/-1e9, got {x})"));
             }
             if x < self.min || x > self.max {
                 return Err(match (self.min.is_finite(), self.max.is_finite()) {
@@ -162,6 +166,9 @@ impl Param {
                 let a = v.as_array().ok_or_else(|| bad(v))?;
                 if a.len() != k || !a.iter().all(|x| x.as_f64().is_some_and(|f| f.is_finite())) {
                     return Err(bad(v));
+                }
+                if a.iter().any(|x| x.as_f64().is_some_and(|f| f.abs() > MAX_MAGNITUDE)) {
+                    return Err(format!("'{n}' is too large (numbers must be within +/-1e9)"));
                 }
                 Ok(())
             }

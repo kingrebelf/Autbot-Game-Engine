@@ -1054,6 +1054,9 @@ impl Engine {
                     if pts.len() > 10_000 {
                         return Err(format!("at most 10000 points per call (got {})", pts.len()));
                     }
+                    if pts.iter().flatten().any(|c| !c.is_finite() || c.abs() > 1.0e9) {
+                        return Err("points must be finite numbers within +/-1e9".into());
+                    }
                     pts
                 } else {
                     vec![[num("x").ok_or("x/z or points required")?, num("z").ok_or("z required")?]]
