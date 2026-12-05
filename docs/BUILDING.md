@@ -19,7 +19,7 @@
 | Platform | Graphics API | Status |
 | --- | --- | --- |
 | Windows 10 / 11, x64, MSVC toolchain | DirectX 12 or Vulkan | Built, tested and linted by CI on every push. Played and benchmarked on an RTX 4090. |
-| Linux x64 (X11 or Wayland) | Vulkan | Built, tested and linted by CI on every push (Ubuntu). The non-GPU tests also pass in a cloud container. Not yet played on a desktop with a real GPU. |
+| Linux x64 (X11 or Wayland) | Vulkan | Built, tested and linted by CI on every push (Ubuntu). Built, all tests including the GPU tests passed, rendered and benchmarked on Ubuntu 26.04 with an NVIDIA V100S (driver 580). Not yet played in a desktop window. |
 | macOS 11 or newer, Apple Silicon and Intel | Metal | Built, tested and linted by CI on every push (Apple Silicon runner). Release packages hold one universal binary. Not yet played on a real Mac. |
 | Windows with the GNU toolchain (`x86_64-pc-windows-gnu`) | | Compiles (used for cross-builds from Linux); not part of CI. |
 
@@ -64,6 +64,12 @@ No other tools, SDKs or assets are required. Open a **new** terminal after insta
    Mesa's (`sudo apt install mesa-vulkan-drivers`). `vulkaninfo --summary` (package `vulkan-tools`) should list
    your graphics card. A desktop session (X11 or Wayland) is needed to play; `autbot headless` and `autbot shot`
    run without one.
+
+With several graphics cards (a GPU server, for example) the engine uses the first high-performance one. To pick
+another, use the Vulkan device-select layer with the card's PCI address (`MESA_VK_DEVICE_SELECT=list ./autbot`
+lists them):
+
+    DRI_PRIME=pci-0000_0a_00_0 MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 ./autbot shot --out a.png
 
 Software Vulkan (lavapipe / llvmpipe) is not enough: the engine needs storage buffers larger than its 128 MB limit.
 

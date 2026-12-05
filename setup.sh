@@ -94,8 +94,9 @@ else
     if command -v vulkaninfo >/dev/null 2>&1; then
         dev="$(vulkaninfo --summary 2>/dev/null | sed -n 's/^ *deviceName *= *//p' | head -3 | paste -sd ',' -)"
         if [ -n "$dev" ]; then ok "Vulkan devices: $dev"; else miss "vulkaninfo found no Vulkan device."; note "Install your GPU's Vulkan driver (see below)."; fi
-    elif ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json >/dev/null 2>&1; then
-        ok "A Vulkan driver is installed ($(ls /usr/share/vulkan/icd.d/ /etc/vulkan/icd.d/ 2>/dev/null | grep json | paste -sd ' ' -))"
+    elif icds="$(ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json 2>/dev/null)"; [ -n "$icds" ]; then
+        # ls fails if either folder is empty, so judge by what it printed, not its exit code.
+        ok "A Vulkan driver is installed ($(echo "$icds" | xargs -n1 basename | paste -sd ' ' -))"
     else
         miss "No Vulkan driver was found."
         note "The engine draws with Vulkan on Linux. Install the driver for your GPU:"
