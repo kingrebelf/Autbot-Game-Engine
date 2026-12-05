@@ -86,6 +86,9 @@ pub fn raster(mesh: &crate::treegen::Mesh, view: &View, w: usize, h: usize, surf
         if x0 > x1 || y0 > y1 {
             continue;
         }
+        if v[0].flags & crate::treegen::FLAG_NEAR != 0 {
+            continue; // leaf-by-leaf foliage has a card twin, which is what is seen from afar
+        }
         let mat = v[0].flags & 0xff;
         let layer = ((v[0].flags >> 20) & 0xff) as usize;
         let uv = [Vec2::from(v[0].uv), Vec2::from(v[1].uv), Vec2::from(v[2].uv)];

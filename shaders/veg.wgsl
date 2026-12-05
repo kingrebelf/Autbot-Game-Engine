@@ -71,6 +71,10 @@ struct VOut {
     @location(13) @interpolate(flat) imp_r: f32,    // impostor: half-width of the card in metres
 };
 
+const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
+const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
+const NEAR_TIER: vec2f = vec2f(8.5, 11.5); // metres from the trunk over which the two cross-fade
+const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
 
 // Shortest rotation taking +Y to the unit vector g (g.y > 0), applied to v.
@@ -194,8 +198,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let ds = veg_lod_ds(dc, base_scale, id, arch.thin.zw);
         let nl = u32(arch.bound.z);
         var t_in = 0.0;
-        if (lod == 1u) { t_in = arch.lod_d.x; } else if (lod == 2u) { t_in = arch.lod_d.y; } else if (lod == 3u) { t_in = arch.lod_d.z; }
-        var t_out = arch.lod_d.x;
+        let d0 = arch.lod_d.x * select(1.0, TREE_LOD0, arch.bound.z >= 3.0);
+        if (lod == 1u) { t_in = d0; } else if (lod == 2u) { t_in = arch.lod_d.y; } else if (lod == 3u) { t_in = arch.lod_d.z; }
+        var t_out = d0;
         if (lod == 1u) { t_out = arch.lod_d.y; } else if (lod >= 2u) { t_out = arch.lod_d.z; }
         if (lod > 0u) {
             o.dither.y = smoothstep(t_in * LOD_BAND, t_in, ds);
@@ -204,6 +209,19 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (lod + 1u < nl) {
             o.dither.x = smoothstep(t_out * LOD_BAND, t_out, ds);
             if (o.dither.x <= 0.0) { o.dither.x = -1.0; }
+        }
+    }
+    // Near tier: single leaves for the tree one stands next to, cards beyond; the same noise decides
+    // for both, so every pixel shows exactly one of them while they change over.
+    if ((v.flags & (FLAG_NEAR | FLAG_FAR)) != 0u) {
+        var f = smoothstep(NEAR_TIER.x, NEAR_TIER.y, length((inst.pos - cam_l).xz));
+        if (is_shadow) { f = 1.0; }
+        if ((v.flags & FLAG_NEAR) != 0u) {
+            if (f >= 1.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); } // nothing to draw: collapse the triangle
+            o.dither.x = max(o.dither.x, f);
+        } else {
+            if (f <= 0.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+            o.dither.y = min(o.dither.y, f);
         }
     }
     return o;

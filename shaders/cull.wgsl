@@ -26,11 +26,19 @@ struct SlotInfo { offset: u32, capacity: u32 };
 
 const MAX_ARCH: u32 = 48u;   // must match renderer.rs
 const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
+const TREE_LOD0: f32 = 0.84; // must match veg.wgsl
+
+// Distance at which LOD `l` hands over to the next. Trees (meshes with impostor LODs) give up their
+// full-detail mesh a little sooner: it carries the leaf-by-leaf foliage of the near tier.
+fn lod_out(a: Arch, l: u32) -> f32 {
+    if (l == 0u && a.bound.z >= 3.0) { return a.lod_d.x * TREE_LOD0; }
+    return a.lod_d[l];
+}
 
 // LOD for an instance at equivalent distance `ds` (see veg_lod_ds in common.wgsl).
 fn pick_lod(a: Arch, ds: f32) -> u32 {
     var lod = 0u;
-    if (ds > a.lod_d.x) { lod = 1u; }
+    if (ds > lod_out(a, 0u)) { lod = 1u; }
     if (ds > a.lod_d.y) { lod = 2u; }
     if (ds > a.lod_d.z) { lod = 3u; }
     return lod;
@@ -99,7 +107,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         // Main view: inside the cross-fade band the next LOD is drawn as well
         // (veg.wgsl dithers between the two).
-        if (v == 0u && l == main_lod && l + 1u < nl && ds > a.lod_d[l] * LOD_BAND && slots[slot + 1u].capacity > 0u) {
+        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * LOD_BAND && slots[slot + 1u].capacity > 0u) {
             let slot2 = slot + 1u;
             let s2 = slots[slot2];
             let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);
