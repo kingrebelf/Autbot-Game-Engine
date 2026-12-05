@@ -8,9 +8,11 @@ declare -A CAM=(
   [meadow_flat_45]="-233,-797,1.7,60,-45"  [meadow_flat_5m]="-233,-797,1.7,60,-19"  [meadow_flat_50m]="-233,-797,1.7,60,-2"
   [meadow_slope_45]="-493,-797,1.7,-26,-45" [meadow_slope_5m]="-493,-797,1.7,-26,-19" [meadow_slope_50m]="-493,-797,1.7,-26,-2"
   [meadow_close]="-233,-797,0.6,60,-25" [forest_close]="-653,-797,0.6,-20,-25" [forest_slope_close]="-693,-797,0.7,23,-25"
-  [cliff]="-13,-557,1.7,110,5" [cliff_far]="-40,-545,6,110,0"
+  [cliff]="-13,-557,1.7,110,5" [cliff_far]="-40,-545,6,110,0" [cliff_face]="-20.5,-559.7,1.7,110,15" [cliff_side]="-17,-556,1.7,20,0" [far]="0,0,250,30,-12"
+  [log_slope]="-660,-831.5,1.7,270,-20" [log_flat]="-647,-826,1.7,-48,-18" [windthrow]="-446,-763,1.7,-51,-12" [boulder_slope]="-674,-836,1.7,-52,-12"
+  [entity_slope]="-693,-797,1.7,23,-19"
 )
 names=("$@"); [ ${#names[@]} -eq 0 ] && names=("${!CAM[@]}")
 for n in "${names[@]}"; do
-  ../remote.sh shot "${p}_${n}.png" --scene scenes/vertical_slice.json --preset high --set tree_distance=${TREES:-3000} --size 1920x1080 --time 14 --cam "${CAM[$n]}"
+  ../remote.sh shot "${p}_${n}.png" --scene ${SCENE:-scenes/vertical_slice.json} --preset high --set tree_distance=${TREES:-3000} --size 1920x1080 --time 14 --cam "${CAM[$n]}"
 done
