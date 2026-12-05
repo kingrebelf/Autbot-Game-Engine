@@ -229,7 +229,7 @@ pub fn species_catalog() -> Vec<Species> {
     let b = Species::base;
     let oak = Species {
         height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.75, leaf: LEAF_OAK, card: 0.82, crown_start: 0.26, trunk_frac: 0.5,
-        limbs: 8, limb_angle: 1.2, limb_len: 0.46, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.22, up: 0.40, droop: 0.15, leaf_droop: 0.15, flare: 0.75, relief: 0.020, seed: 101,
+        limbs: 8, limb_angle: 1.2, limb_len: 0.46, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.22, up: 0.28, droop: 0.15, leaf_droop: 0.15, flare: 0.75, relief: 0.020, seed: 101,
         ..b("oak", Broadleaf)
     };
     let birch = Species {
@@ -239,12 +239,12 @@ pub fn species_catalog() -> Vec<Species> {
     };
     let beech = Species {
         height: 24.0, trunk_radius: 0.40, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.36, trunk_frac: 0.68,
-        limbs: 10, limb_angle: 0.95, limb_len: 0.40, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.6, seed: 303,
+        limbs: 10, limb_angle: 0.95, limb_len: 0.40, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.6, seed: 303,
         ..b("beech", Broadleaf)
     };
     let maple = Species {
         height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 0.7, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.28, trunk_frac: 0.55,
-        limbs: 8, limb_angle: 0.95, limb_len: 0.42, branch_n: 6, twig_n: 6, cards: 6, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, relief: 0.010, seed: 404,
+        limbs: 8, limb_angle: 0.95, limb_len: 0.42, branch_n: 6, twig_n: 6, cards: 8, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, relief: 0.010, seed: 404,
         ..b("maple", Broadleaf)
     };
     let pine = Species {
@@ -253,7 +253,7 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("pine", Conifer)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.85, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.0, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
@@ -489,6 +489,16 @@ impl<'a> Gen<'a> {
                 }
                 let (ep, _, ed) = sample_path(&pts, 0.72);
                 self.card(ep, ed, Vec3::Y, sp.card);
+                // pendulous branchlets: curtains of spray hanging from the bough. Seen from the side
+                // they are what closes the crown; the flat sprays above are edge-on from there.
+                let hang = (len / 0.38).ceil() as u32;
+                for j in 0..hang {
+                    let bt = 0.18 + 0.8 * (j as f32 + self.rng.next()) / hang as f32;
+                    let (bp, _, bd) = sample_path(&pts, bt);
+                    let side = bd.cross(Vec3::Y).normalize_or_zero();
+                    let along = -Vec3::Y * 0.9 + bd * self.rng.range(0.25, 0.6) + side * self.rng.range(-0.25, 0.25);
+                    self.card(bp + Vec3::Y * 0.05, along, side + self.rng.unit() * 0.35, sp.card * self.rng.range(0.85, 1.15) * (1.0 - 0.3 * tt));
+                }
             } else {
                 // pine: tufted branchlets clustered towards the bough ends
                 let m = sp.branch_n;
@@ -1596,7 +1606,8 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         _ => g.snag(),
                     }
                     let l0 = mesh_skeleton(&sp, &g.sk, LOD0);
-                    let l1 = mesh_skeleton(&sp, &g.sk, LOD1);
+                    // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
+                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let mut ysum = 0.0;

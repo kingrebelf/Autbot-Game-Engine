@@ -960,7 +960,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
     let main_len = nf * 0.93;
     let up = std::f32::consts::FRAC_PI_2;
     twigs.push((Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5 + rng.range(-8.0, 8.0), main_len), nf * 0.009));
-    let rows = 11;
+    let rows = 16;
     for k in 1..rows {
         let t = k as f32 / rows as f32;
         let p = Vec2::new(nf * 0.5, main_len * t);
@@ -973,7 +973,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
             }
             twigs.push((p, e, nf * 0.005));
             // secondary twiglets on the longer side shoots
-            let subs = (len / nf * 13.0) as i32;
+            let subs = (len / nf * 17.0) as i32;
             for j in 1..subs {
                 let st = j as f32 / subs as f32;
                 let sp = p.lerp(e, st);
@@ -1002,7 +1002,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
             let fresh = smoothstep(0.75, 1.0, i as f32 / count.max(1) as f32);
             for sgn in [-1.0f32, 1.0] {
                 let na = ang + sgn * rng.range(0.55, 1.0);
-                let nl = nf * rng.range(0.022, 0.032) * if *w > nf * 0.006 { 0.8 } else { 1.0 };
+                let nl = nf * rng.range(0.026, 0.038) * if *w > nf * 0.006 { 0.8 } else { 1.0 };
                 let tip = base + Vec2::new(na.cos(), na.sin()) * nl;
                 if tip.x < 4.0 || tip.x > nf - 4.0 || tip.y < 4.0 || tip.y > nf - 4.0 {
                     continue;
