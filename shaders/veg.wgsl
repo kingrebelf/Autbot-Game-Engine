@@ -457,6 +457,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
         // trunks stand under the canopy
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
+        // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
+        if ((i.mat & 0xffu) == MAT_CAP) { s.sky_vis = 0.4; }
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.

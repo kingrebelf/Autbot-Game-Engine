@@ -636,15 +636,19 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 // ---- large props: a fixed slice of the lattice cells (known from the hash alone);
                 // they were generated up front (see `big_props_near`), so small plants can keep
                 // clear of their whole footprint, including props of the neighbouring tiles.
-                if r1 < BIG_SLICE {
-                    if let Some(bp) = big.iter().find(|b| b.cell == (gx, gy)) {
+                if r1 < BIG_SLICE + OUTCROP_SLICE {
+                    let found = big.iter().find(|b| b.cell == (gx, gy));
+                    if let Some(bp) = found {
                         for inst in &bp.insts {
                             if out.len() < TILE_CAP {
                                 out.push(*inst);
                             }
                         }
                     }
-                    continue;
+                    // cells of the ledge slice that are not on a rock face go on to grow small plants
+                    if r1 < BIG_SLICE || found.is_some() {
+                        continue;
+                    }
                 }
 
                 // ---- small ground cover
@@ -693,6 +697,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
 
 /// Fraction of the ground-cover lattice cells reserved for large props (boulders, deadwood, stumps).
 const BIG_SLICE: f32 = 0.035;
+const OUTCROP_SLICE: f32 = 0.16;
 
 /// Lattices of the streaming layers (must match `Forest::configure`).
 const TREE_TILE: f64 = 128.0;
@@ -767,7 +772,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     let seed = body.seed ^ 0x9e37 ^ ((face as u32 + 1) * 0x85eb_ca6b);
     let rnd = |k: u32| (procgen::hash3(gx, gy, 1, seed ^ k) >> 8) as f32 * (1.0 / 16_777_216.0);
     let r1 = rnd(0x51);
-    if r1 >= BIG_SLICE {
+    // a further slice of cells is held for rock ledges; it only comes into play on rock faces
+    let extra = r1 >= BIG_SLICE;
+    if r1 >= BIG_SLICE + OUTCROP_SLICE {
         return None;
     }
     let (tx, ty) = (gx as u32 / cells, gy as u32 / cells);
@@ -789,6 +796,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     }
     let nrm = body.normal_dir(dir, stamps, 1.0);
     let slope = 1.0 - nrm.dot(up);
+    if extra && slope < 0.225 {
+        return None;
+    }
     let nl = (inv * nrm.as_dvec3()).as_vec3();
     let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
     let dens = body.forest_density(p, up, h, slope);
@@ -814,10 +824,13 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     let to_body = |l: Vec3| geo.origin + geo.frame * l.as_dvec3();
     'prop: {
         {
-                    let pick = r1 / BIG_SLICE;
+                    let pick = if extra { 0.0 } else { r1 / BIG_SLICE };
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
-                    let big: [(u32, f32); 5] = [
+                    // rock faces (steeper than about 40 degrees) break into ledges every few metres
+                    let cliff = procgen::smoothstep(0.22, 0.30, slope);
+                    let big: [(u32, f32); 6] = [
+                        (ARCH_OUTCROP, if extra { 1.0 } else { cliff }),
                         (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
@@ -871,6 +884,15 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                     }
                                 }
                             }
+                        }
+                        ARCH_OUTCROP => {
+                            // upright (level beds) and half buried: the uphill side is inside the slope
+                            let scale = Instance::quantize_scale(0.8 + 1.3 * t);
+                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.2 * scale) {
+                                break 'prop;
+                            }
+                            out.push(Instance::new(here, arch, rot, scale));
+                            keep_clear.push((to_body(here), to_body(here), 2.4 * scale));
                         }
                         ARCH_STUMP => {
                             let scale = Instance::quantize_scale(0.7 + 0.7 * t);

@@ -282,8 +282,8 @@ fn moss(sp: &Species, lod: u32) -> Mesh {
     for k in 0..n {
         let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.4, 0.75) };
         let at = Vec3::new(rng.range(-0.22, 0.22), 0.0, rng.range(-0.22, 0.22));
-        let (sides, rings) = if lod == 0 { (9, 4) } else { (6, 2) };
-        lump(&mut mesh, &rng, at, r, r * rng.range(0.28, 0.42), 0.16, 0.12, sides, rings, SURF_MOSS, Vec3::new(1.0, 0.0, 0.0));
+        let (sides, rings) = if lod == 0 { (12, 5) } else { (7, 2) };
+        lump(&mut mesh, &rng, at, r, r * rng.range(0.28, 0.42), 0.16, 0.12, sides, rings, SURF_MOSS, Vec3::new(rng.range(1.5, 1.9), 0.0, 0.0));
     }
     set_lod(mesh, lod)
 }
@@ -389,6 +389,36 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
 /// no joint cut it, and sunk a quarter into the ground. Vertex colour: r = tone,
 /// g = how readily moss settles (see MAT_TRIPLANAR in veg.wgsl).
 pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    block(&mut mesh, seed_of(sp), Vec3::splat(sp.height), Vec3::ZERO, 0.36, subdiv, lod);
+    mesh
+}
+
+/// A rock outcrop for steep faces: a stack of level beds, each a jointed block of its
+/// own size, the upper ones stepping back or jutting out as a lip. It is placed upright
+/// and half buried in the slope, so what shows is a set of ledges with real silhouettes
+/// and shadows; the terrain shader only has to supply the fine relief between them.
+pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let seed = seed_of(sp);
+    let rng = Rng::new(seed ^ 0x51ed);
+    let h = sp.height;
+    let beds = 4;
+    let mut y = -0.75 * h;
+    for k in 0..beds {
+        let thick = h * rng.range(0.30, 0.50);
+        let wide = h * rng.range(0.55, 0.95);
+        let off = Vec3::new(rng.range(-0.22, 0.22) * h, y + thick * 0.5, rng.range(-0.3, 0.3) * h);
+        block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick * 1.05, wide * rng.range(0.7, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod);
+        y += thick * rng.range(0.55, 0.8);
+    }
+    mesh
+}
+
+/// One jointed block appended to `mesh`: `size` scales the unit shape, `at` moves it,
+/// `lift` raises it by that fraction of its height (a boulder sits a third proud).
+#[allow(clippy::too_many_arguments)]
+fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: usize, lod: u32) {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let mut verts: Vec<Vec3> = [
         (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.), (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t), (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
@@ -415,7 +445,6 @@ pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
         }
         faces = nf;
     }
-    let seed = seed_of(sp);
     let rng = Rng::new(seed);
     // Two joint sets roughly at right angles plus the bedding give the blocky habit;
     // a few oblique fractures take corners off.
@@ -456,7 +485,7 @@ pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
         p *= 1.0 + fine * if pn == Vec3::ZERO { 0.03 } else { 0.012 };
         flat.push(pn != Vec3::ZERO);
         nrm.push(pn);
-        pos.push(Vec3::new(p.x * stretch.x, p.y * stretch.y + stretch.y * 0.36, p.z * stretch.z) * sp.height);
+        pos.push(Vec3::new(p.x * stretch.x, p.y * stretch.y + stretch.y * lift, p.z * stretch.z) * size + at);
     }
     // smooth normals for the weathered parts, the joint plane's own normal on the facets
     let mut smooth = vec![Vec3::ZERO; pos.len()];
@@ -466,21 +495,20 @@ pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
             smooth[i] += n;
         }
     }
-    let mut mesh = Mesh::default();
-    let top = stretch.y * sp.height;
+    let base = mesh.vertices.len() as u32;
+    let top = stretch.y * size.y;
     for i in 0..pos.len() {
         let sn = smooth[i].normalize_or_zero();
-        let n = if flat[i] { ((nrm[i] / stretch).normalize_or_zero() * 0.8 + sn * 0.2).normalize_or_zero() } else { sn };
-        let hgt = (pos[i].y / top).clamp(0.0, 1.0);
+        let n = if flat[i] { ((nrm[i] / (stretch * size)).normalize_or_zero() * 0.8 + sn * 0.2).normalize_or_zero() } else { sn };
+        let hgt = ((pos[i].y - at.y + top * (1.0 - lift) * 0.5) / top).clamp(0.0, 1.0);
         // the foot sits in shade and damp; fresh breaks are paler and carry less moss
         let ao = 0.30 + 0.70 * smoothstep(0.0, 0.35, hgt);
         let tone = if flat[i] { 1.06 } else { 0.94 } + f(verts[i].x * 2.0, verts[i].z * 2.0, 5) * 0.10;
         mesh.vert_ex(pos[i], n, Vec3::new(tone, if flat[i] { 0.75 } else { 1.0 }, 0.0), 0.0, [pos[i].x, pos[i].z], MAT_TRIPLANAR, ao, lod, SURF_ROCK);
     }
     for fc in &faces {
-        mesh.tri(fc[0] as u32, fc[1] as u32, fc[2] as u32);
+        mesh.tri(base + fc[0] as u32, base + fc[1] as u32, base + fc[2] as u32);
     }
-    mesh
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -497,6 +525,7 @@ pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {
         "pebbles" => (vec![pebbles(sp, 0).lies(), pebbles(sp, 1).lies()], LITTER_DRAW, false),
         "mosspad" => (vec![moss(sp, 0).lies(), moss(sp, 1).lies()], LITTER_DRAW, false),
         "turf" => (vec![tuft(sp, 0), tuft(sp, 1)], LITTER_DRAW, false),
+        "outcrop" => (vec![outcrop(sp, 0), outcrop(sp, 1)], 1.0, true),
         _ => (vec![mound(sp, 0).lies(), mound(sp, 1).lies()], 1.0, true),
     }
 }
