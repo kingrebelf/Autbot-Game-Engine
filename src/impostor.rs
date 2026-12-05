@@ -188,6 +188,35 @@ fn resolve(t: &Target, view: &View, reach: f32, out: &mut Layer, outc: &mut Laye
             }
         }
     }
+    // Crown fill. A crown of leaf cards is lace: from a hundred metres the sky and the grass show through
+    // it everywhere, which a real crown, many leaf layers deep, never allows. Wherever the surroundings are
+    // mostly foliage the holes are closed with the dark inside of the crown, set back behind the lit
+    // leaves. The outline stays as ragged as the cards make it; only the interior becomes a volume.
+    {
+        let fol: Vec<f32> = (0..w * h).map(|i| if a[i][3] > 0.0 && b[i][2] > 0.1 { 1.0 } else { 0.0 }).collect();
+        let ones = vec![1.0f32; w * h];
+        let r = 7;
+        let dens = box_blur(&box_blur(&fol, &ones, w, h, r).0, &ones, w, h, r).0;
+        let mean = |f: &dyn Fn(usize) -> f32| -> Vec<f32> {
+            let src: Vec<f32> = (0..w * h).map(|i| f(i)).collect();
+            let (m1, w1) = box_blur(&src, &fol, w, h, r);
+            box_blur(&m1, &w1, w, h, r).0
+        };
+        let (mr, mg, mb, mz) = (mean(&|i| a[i][0]), mean(&|i| a[i][1]), mean(&|i| a[i][2]), mean(&|i| z[i]));
+        for i in 0..w * h {
+            let f = smooth((dens[i] - 0.40) / 0.20);
+            let have = a[i][3];
+            if f <= have || mr[i] + mg[i] + mb[i] <= 0.0 {
+                continue;
+            }
+            let k = have / f; // share of the texel that the real leaves cover
+            let inner = [mr[i] * 0.46, mg[i] * 0.46, mb[i] * 0.42];
+            a[i] = [a[i][0] * k + inner[0] * (1.0 - k), a[i][1] * k + inner[1] * (1.0 - k), a[i][2] * k + inner[2] * (1.0 - k), f];
+            b[i] = [0.5, 0.5, b[i][2] * k + 0.30 * (1.0 - k), b[i][3] * k + 0.42 * (1.0 - k)];
+            nv[i] = (nv[i] * k + Vec3::Z * (1.0 - k)).normalize_or_zero();
+            z[i] = z[i] * k + (mz[i] - 0.5) * (1.0 - k);
+        }
+    }
     // Crown relief: a blurred copy of the depth gives the lumps of the leaf masses. Its slope bends
     // the baked normals (so each clump has a lit and a shaded side) and hollows between clumps get darker.
     let blur = {
@@ -283,6 +312,33 @@ fn resolve(t: &Target, view: &View, reach: f32, out: &mut Layer, outc: &mut Laye
             outc.b[(oy + y) * out.n + ox + x] = c[y * w + x];
         }
     }
+}
+
+/// Separable box blur of `src` weighted by `wgt`: the weighted mean and the mean weight around each texel.
+fn box_blur(src: &[f32], wgt: &[f32], w: usize, h: usize, r: i32) -> (Vec<f32>, Vec<f32>) {
+    let pass = |src: &[f32], wgt: &[f32], horiz: bool| -> (Vec<f32>, Vec<f32>) {
+        let (mut o, mut ow) = (vec![0.0f32; w * h], vec![0.0f32; w * h]);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let (mut s, mut k) = (0.0, 0.0);
+                for d in -r..=r {
+                    let (xx, yy) = if horiz { (x + d, y) } else { (x, y + d) };
+                    if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 {
+                        continue;
+                    }
+                    let j = yy as usize * w + xx as usize;
+                    s += src[j] * wgt[j];
+                    k += wgt[j];
+                }
+                let i = y as usize * w + x as usize;
+                o[i] = if k > 0.0 { s / k } else { 0.0 };
+                ow[i] = k / (2 * r + 1) as f32;
+            }
+        }
+        (o, ow)
+    };
+    let (m1, w1) = pass(src, wgt, true);
+    pass(&m1, &w1, false)
 }
 
 fn smooth(x: f32) -> f32 {

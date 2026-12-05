@@ -42,7 +42,7 @@ const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
-const LOD_BAND: f32 = 0.86; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
+const LOD_BAND: f32 = 0.72; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
     @location(0) pos: vec3f,
@@ -73,7 +73,7 @@ struct VOut {
 
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
-const NEAR_TIER: vec2f = vec2f(11.0, 20.0); // metres from the trunk over which the two cross-fade
+const NEAR_TIER: vec2f = vec2f(10.0, 24.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
 
@@ -100,6 +100,7 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
     let inst = instances[id];
+    let sid = veg_seed(inst.pos, inst.packed); // the plant's own seed (see common.wgsl), not its slot
     // packed: arch 0-5, yaw 6-11, ground tilt 12-18 / 19-25, scale 26-31 (see forest.rs)
     let arch = archs[inst.packed & 0x3fu];
     // Work in the tile's local frame (+Y = up at the tile): the camera and the sun
@@ -110,7 +111,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let d = length(inst.pos - cam_l);
     let base_scale = 0.25 * exp2(f32(inst.packed >> 26u) / 15.75);
     // far thinning: the surviving instances are drawn larger (see veg_thin in common.wgsl)
-    let scale = base_scale * max(veg_thin(d, arch.bound.y * base_scale, arch.thin.xy, id), 1.0);
+    let scale = base_scale * max(veg_thin(d, arch.bound.y * base_scale, arch.thin.xy, sid), 1.0);
     let ang = f32((inst.packed >> 6u) & 0x3fu) / 64.0 * 6.2831853;
     // ground normal (x, z) / y at the instance, in the tile frame
     let tilt = (vec2f(f32((inst.packed >> 12u) & 0x7fu), f32((inst.packed >> 19u) & 0x7fu)) - 64.0) * 0.02;
@@ -120,7 +121,16 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let lod = (v.flags >> 16u) & 0xfu;
     let layer = (v.flags >> 20u) & 0xffu;
     let is_shadow = P.params.y == 1u;
-    let lp = v.pos * scale;
+    // No two trees have the same build: each is a little broader or slimmer, taller or squatter than its
+    // archetype, and the small ones (young, suppressed or grown in the open at a wood's edge) are stockier,
+    // with a crown wide for their height instead of a scaled-down forest pole. A property of the instance
+    // alone: every LOD, the impostor and the shadow get the same shape (the culler allows for it).
+    var build = vec3f(1.0);
+    if (arch.bound.z >= 3.0) {
+        let wide = (0.96 + 0.22 * rand_u(sid * 13u + 9u)) * mix(1.20, 1.0, smoothstep(0.55, 1.0, base_scale));
+        build = vec3f(wide, 0.92 + 0.16 * rand_u(sid * 17u + 4u), wide);
+    }
+    let lp = v.pos * scale * build;
     var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
     var n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
     if (mat != MAT_IMPOSTOR && mat != MAT_IMPOSTOR_TOP && (tilt.x != 0.0 || tilt.y != 0.0)) {
@@ -160,15 +170,15 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let to_cam = cam_l - inst.pos;
         o.imp = vec4f(0.0, 0.0, 0.0, to_cam.y / max(length(to_cam), 1e-3));
     }
-    let phase = f32(id % 97u) * 0.37;
+    let phase = f32(sid % 97u) * 0.37;
     let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
     let rel = trot * (world - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = trot * n;
     // Per-instance variation: brightness for everything, a little hue drift for foliage.
-    let r1 = rand_u(id * 3u + 1u);
-    let r2 = rand_u(id * 7u + 5u);
+    let r1 = rand_u(sid * 3u + 1u);
+    let r2 = rand_u(sid * 7u + 5u);
     var tint = vec3f(0.86 + 0.26 * r1);
     if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
         // every tree has its own green, stands drift together (soil, age, water), and now and then a
@@ -177,21 +187,28 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // whole hillsides differ (soil, water, exposure), and each kind of tree has its own green
         let block = sin(inst.pos.x * 0.0043 + 1.3) * sin(inst.pos.z * 0.0052 + 0.7) * 0.7 + sin((inst.pos.x - inst.pos.z) * 0.0021 + 2.1) * 0.4; // (cheap: this runs for every leaf vertex)
         let kind = rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5;
-        let turn = smoothstep(0.90, 1.0, rand_u(id * 11u + 3u)) * 0.5;
+        let turn = smoothstep(0.90, 1.0, rand_u(sid * 11u + 3u)) * 0.5;
         let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.30 + turn;
-        tint = vec3f(0.74 + 0.44 * r1);
+        tint = vec3f(0.68 + 0.54 * r1);
         tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.92 + 0.14 * stand) * (0.90 + 0.26 * block) * (1.0 + 0.24 * kind);
         // now and then a crown is dead or dying: grey-brown among the green, seen from afar
-        if (mat != MAT_LEAF && rand_u(id * 19u + 2u) > 0.988) {
-            tint = mix(tint, vec3f(1.55, 0.76, 1.75), smoothstep(110.0, 260.0, d));
+        // (the same at every distance and in every LOD: a tree must not change as one flies past it)
+        if (arch.bound.z >= 3.0 && rand_u(sid * 19u + 2u) > 0.988) {
+            tint = vec3f(1.55, 0.76, 1.75);
         }
     }
     o.color = v.color.rgb;
+    if (mat == MAT_LEAF) {
+        // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
+        // every card into a separate plate, so they fade out. The tree's own tint stays: the impostor has it too.
+        let lum_c = dot(v.color.rgb, vec3f(0.333));
+        o.color = mix(o.color, o.color * (0.88 / max(lum_c, 0.05)), smoothstep(14.0, 45.0, length(rel)) * 0.75);
+    }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
     o.mat = mat | (layer << 8u);
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
-    o.seed = id;
+    o.seed = sid;
     o.opos = lp;
     o.onormal = v.normal.xyz;
     // Far trees dissolve into the terrain canopy layer.
@@ -203,7 +220,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (!is_shadow) {
         // must match the culler's LOD choice exactly (veg_lod_ds in common.wgsl)
         let dc = length(inst.pos - cam_l + vec3f(0.0, arch.bound.x * base_scale, 0.0));
-        let ds = veg_lod_ds(dc, base_scale, id, arch.thin.zw);
+        let ds = veg_lod_ds(dc, base_scale, sid, arch.thin.zw);
         let nl = u32(arch.bound.z);
         var t_in = 0.0;
         let d0 = arch.lod_d.x * select(1.0, TREE_LOD0, arch.bound.z >= 3.0);
@@ -231,6 +248,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             if (f <= 0.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
             o.dither.y = min(o.dither.y, f);
         }
+    }
+    // Bushes and saplings have no impostor: far off they are a few dark pixels each, specks on a meadow.
+    // They drop out one by one between 180 and 330 m instead.
+    if (arch.bound.z < 3.0 && arch.bound.y < 3.5 && !is_shadow) {
+        let gone = smoothstep(180.0, 330.0, length(inst.pos - cam_l));
+        if (rand_u(sid * 11u + 5u) < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
     }
     return o;
 }
@@ -380,11 +403,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     } else if (mat == MAT_LEAF) {
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
-        // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
-        // every card into a separate plate, so they fade out
         let plate = smoothstep(14.0, 45.0, dist);
-        let lum_c = dot(i.color, vec3f(0.333));
-        m.albedo = a.rgb * mix(i.color, i.color * (0.88 / max(lum_c, 0.05)), plate * 0.75);
+        m.albedo = a.rgb * i.color;
         // the inside of a crown is dark: leaves there see little sky and less sun
         m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
@@ -450,7 +470,16 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown_h = i.uv.y;
         if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(i.imp_r, 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
-        m.albedo *= mix(0.50, 1.14, pit);
+        m.albedo *= mix(0.50, 1.0, pit);
+        // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
+        // in the sun, the rest of the crown lies in its own shadow. A card cannot cast that shadow on itself,
+        // so it is worked out from where the texel sits in the crown.
+        var rad = right * (i.uv.x * 2.0 - 1.0) + up * (i.uv.y * 2.0 - 1.0) + vec3f(0.0, 0.7, 0.0);
+        if (mat == MAT_IMPOSTOR) {
+            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(i.imp_r, 0.01) + 0.25);
+        }
+        let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
+        m.albedo *= mix(0.46, 0.94, own_shade);
         m.alpha *= smoothstep(0.12, 0.55, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;
@@ -586,7 +615,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     if (foliage) {
         // far foliage is seen through air and as a mix of leaf, twig and shadow: never a pure green
         let lum_f = dot(alb, vec3f(0.25, 0.60, 0.15));
-        alb = mix(vec3f(lum_f) * vec3f(1.0, 1.04, 0.92), alb, mix(1.0, 0.66, smoothstep(40.0, 420.0, length(i.rel))));
+        alb = mix(vec3f(lum_f) * vec3f(1.0, 1.04, 0.92), alb, mix(0.92, 0.70, smoothstep(25.0, 260.0, length(i.rel))));
     }
     let height01 = clamp(i.ao, 0.0, 1.0);
     var s = surface_default();
