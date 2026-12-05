@@ -242,7 +242,8 @@ fn fs_gi(i: VOut) -> GiOut {
         occ += w;
         bounce += textureLoad(t_a, spx, 0).rgb * w;
     }
-    var ao = clamp(1.0 - occ / f32(N) * 2.2, 0.0, 1.0);
+    var ao = clamp(1.0 - occ / f32(N) * 3.2, 0.0, 1.0);
+    ao = ao * ao;
     var gi = min(bounce / f32(N) * 1.6, vec3f(8.0));
 
     // temporal accumulation
