@@ -5,8 +5,8 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 @group(1) @binding(0) var<uniform> P: PassU;
 
 const SPACING: f32 = 0.42;
-const BLADES: u32 = 5u;
-const VERTS_PER_BLADE: u32 = 21u; // 4 segments: three quads and a tip triangle
+const BLADES: u32 = 7u;
+const VERTS_PER_BLADE: u32 = 15u; // 3 segments: two quads and a tip triangle (7 x 15 = the 105 vertices the renderer draws)
 // Under-layer: short cards, each cut into a row of fine blades in the fragment shader (thatch,
 // dead straw, the mat that hides the ground between the tall blades). Near the camera only.
 const CARDS: u32 = 9u;
@@ -108,20 +108,20 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n);
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
-    let width = (0.007 + 0.011 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
+    let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip
-    var seg_t = array<f32, 5>(0.0, 0.3, 0.6, 0.85, 1.0);
+    var seg_t = array<f32, 4>(0.0, 0.42, 0.80, 1.0);
     var t = 1.0;
     var s = 0.0;
-    if (k < 18u) {
+    if (k < 12u) {
         let q = k / 6u;
         let c = k % 6u;
         let upper = c == 2u || c == 3u || c == 5u;
         t = seg_t[q + select(0u, 1u, upper)];
         s = select(-1.0, 1.0, c == 1u || c == 4u || c == 5u);
-    } else if (k < 20u) {
-        t = seg_t[3];
-        s = select(-1.0, 1.0, k == 19u);
+    } else if (k < 14u) {
+        t = seg_t[2];
+        s = select(-1.0, 1.0, k == 13u);
     }
     let w = width * (1.0 - t * 0.8);
     // bend: own curvature plus gusty wind
