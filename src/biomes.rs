@@ -10,22 +10,12 @@
 //! table with the same few lines of arithmetic, so they agree on what grows where.
 //!
 //! SPECIES NAMES (for the trees agent). `vegetation` lists plants by name with a relative density.
-//! Names that the tree catalogue does not (yet) know are skipped, see `resolve_species`.
-//! Known today: oak, oak2, birch, birch2, beech, maple, pine, pine2, spruce, spruce2, bush, fern.
-//! Expected (register under exactly these names):
-//!   temperate   ash, lime, hornbeam, chestnut, willow, alder, poplar, aspen, rowan, hazel, holly, yew
-//!   wet west    redwood, douglas_fir, hemlock, cedar, sitka_spruce, bigleaf_maple, tree_fern
-//!   boreal      larch, fir, scots_pine, dwarf_birch, dwarf_willow, juniper
-//!   mountain    stone_pine, mountain_pine, subalpine_fir
-//!   dry warm    cork_oak, holm_oak, olive, cypress, stone_pine, strawberry_tree, rosemary, lavender, broom
-//!   grassland   cottonwood, sagebrush, bur_oak
-//!   savanna     acacia, baobab, marula, elephant_grass
-//!   tropical    kapok, mahogany, fig, rubber_tree, oil_palm, coconut_palm, banana, strangler_fig, liana,
-//!               teak, bamboo, tree_fern
-//!   desert      saguaro, barrel_cactus, prickly_pear, joshua_tree, creosote, date_palm, tamarisk, yucca, agave, mesquite
-//!   wetland     reed, cattail, bald_cypress, mangrove, sedge, sphagnum, cotton_grass, papyrus
-//!   heath       heather, gorse, bilberry, bracken
-//!   coast       marram_grass, sea_buckthorn, pandanus
+//! Every name is either a tree or tall plant the tree layer plants (the old six, oak, beech, maple,
+//! birch, spruce, pine, plus `LIBRARY_TREES` in forest.rs) or a kind of ground cover or litter (fern,
+//! bush, sapling, tallgrass, flower, flower2, herb, mushroom, leaflitter, twigs, cones, mosspad,
+//! pebbles, turf). The test `every_listed_species_exists` in forest.rs prints any name that is neither.
+//! Plants without a model yet stand in as their nearest relative (teak as mahogany, cork oak as oak,
+//! stone pine as scots_pine, alder and poplar as birch and willow).
 
 use crate::procgen::{self, fbm3, smoothstep, wavelength_to_kn, BodyData, WPos};
 use glam::{DVec3, Vec3, Vec4};
@@ -89,6 +79,10 @@ pub struct BiomeDef {
     pub forest: f32,
     /// share of conifers among the trees
     pub conifer: f32,
+    /// how closed the woods are where they stand (1 = full stands, 0 = no woods at all)
+    pub stand: f32,
+    /// chance per tree cell (about 4 m) of a lone tree, cactus or shrub outside the woods
+    pub open: f32,
     /// plants by species name with relative density; unknown names are skipped
     pub vegetation: &'static [(&'static str, f32)],
 }
@@ -119,92 +113,97 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
         scrub_tint: [0.05, 0.06, 0.03],
         forest: 0.0,
         conifer: 0.0,
+        stand: 1.0,
+        open: 0.0,
         vegetation: &[],
     }
 }
+
+/// Names in `vegetation` that are ground cover and litter rather than trees and tall plants.
+pub const COVER_KINDS: [&str; 14] = ["fern", "bush", "sapling", "tallgrass", "flower", "flower2", "herb", "mushroom", "leaflitter", "twigs", "cones", "mosspad", "pebbles", "turf"];
 
 /// The library. Zonal biomes first (placed by climate), then the azonal ones in `AZONAL` order.
 pub static BIOMES: &[BiomeDef] = &[
     // ------------------------------------------------------------ cold
     BiomeDef { temp: (0.03, 0.07), moist: (0.5, 0.5), grass_cover: 0.0, bare: [0.55, 0.60, 0.66], stones: 0.1, snow: 1.0, rock_tint: [0.9, 0.95, 1.05],
-        ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
+        stand: 0.0, open: 0.0, ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
     BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.28, wet: 0.25, pools: 0.07, scrub: 0.35, scrub_tint: [0.062, 0.044, 0.030], forest: 0.02, conifer: 0.5,
-        vegetation: &[("dwarf_birch", 0.5), ("dwarf_willow", 0.5), ("cotton_grass", 1.0), ("sedge", 1.0), ("juniper", 0.2), ("mosspad", 3.0), ("pebbles", 1.5), ("herb", 0.4)],
-        ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
+        vegetation: &[("dwarf_birch", 1.0), ("dwarf_willow", 1.0), ("heather", 0.3), ("mosspad", 3.0), ("pebbles", 1.5), ("herb", 0.4)],
+        stand: 0.0, open: 0.1, ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
     BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, scrub: 0.3, scrub_tint: [0.034, 0.048, 0.027], forest: 0.82, conifer: 0.92,
-        vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("birch", 0.3), ("aspen", 0.2), ("bilberry", 0.6), ("cones", 2.0), ("twigs", 1.2), ("mosspad", 2.0), ("mushroom", 1.5), ("fern", 0.5), ("sapling", 0.6), ("herb", 0.5), ("leaflitter", 0.5)],
+        vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("scots_pine", 0.3), ("birch", 0.3), ("cones", 2.0), ("twigs", 1.2), ("mosspad", 2.0), ("mushroom", 1.5), ("fern", 0.5), ("sapling", 0.6), ("herb", 0.5), ("leaflitter", 0.5)],
         ..b("taiga", &["boreal_forest", "boreal"], "boreal conifer forest: spruce, pine, larch, moss and bilberry floor") },
     // ------------------------------------------------------------ cool and temperate
     BiomeDef { temp: (0.38, 0.06), moist: (0.62, 0.2), grass_tint: [0.86, 0.92, 0.80], grass_height: 0.8, stones: 0.25, forest: 0.78, conifer: 0.85,
-        vegetation: &[("spruce", 0.8), ("fir", 0.8), ("pine2", 0.6), ("stone_pine", 0.3), ("subalpine_fir", 0.4), ("larch", 0.3), ("rowan", 0.2), ("cones", 1.6), ("twigs", 1.0), ("mosspad", 1.0), ("fern", 0.7), ("herb", 0.8), ("mushroom", 1.0), ("sapling", 0.8), ("tallgrass", 0.6), ("flower", 0.8), ("pebbles", 1.3)],
+        vegetation: &[("spruce", 0.8), ("fir", 1.0), ("pine2", 0.6), ("scots_pine", 0.3), ("larch", 0.4), ("birch", 0.1), ("cones", 1.6), ("twigs", 1.0), ("mosspad", 1.0), ("fern", 0.7), ("herb", 0.8), ("mushroom", 1.0), ("sapling", 0.8), ("tallgrass", 0.6), ("flower", 0.8), ("pebbles", 1.3)],
         ..b("montane_conifer_forest", &["montane_forest", "montane"], "mountain conifer forest below the tree line") },
     BiomeDef { temp: (0.50, 0.07), moist: (0.62, 0.12), forest: 0.62, conifer: 0.08,
-        vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("ash", 0.5), ("lime", 0.4), ("hornbeam", 0.4), ("hazel", 0.4), ("fern", 1.0), ("bush", 1.0), ("sapling", 1.0), ("tallgrass", 1.0), ("flower", 1.0), ("flower2", 1.0), ("herb", 1.0), ("mushroom", 1.0), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.0), ("cones", 1.0), ("turf", 1.0)],
+        vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("fern", 1.0), ("bush", 1.0), ("sapling", 1.0), ("tallgrass", 1.0), ("flower", 1.0), ("flower2", 1.0), ("herb", 1.0), ("mushroom", 1.0), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.0), ("cones", 1.0), ("turf", 1.0)],
         ..b("temperate_broadleaf_forest", &["temperate_forest", "forest", "broadleaf_forest", "deciduous_forest"], "oak, beech and maple woods with meadows and glades (the engine's home look)") },
     BiomeDef { temp: (0.42, 0.06), moist: (0.50, 0.12), grass_tint: [0.94, 0.97, 0.90], forest: 0.66, conifer: 0.5,
-        vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("aspen", 0.4), ("rowan", 0.3), ("fern", 0.8), ("bush", 0.8), ("sapling", 1.0), ("tallgrass", 0.9), ("flower", 0.8), ("flower2", 0.8), ("herb", 1.0), ("mushroom", 1.2), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.2), ("cones", 1.0), ("turf", 1.0)],
+        vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("fir", 0.3), ("fern", 0.8), ("bush", 0.8), ("sapling", 1.0), ("tallgrass", 0.9), ("flower", 0.8), ("flower2", 0.8), ("herb", 1.0), ("mushroom", 1.2), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.2), ("cones", 1.0), ("turf", 1.0)],
         ..b("temperate_mixed_forest", &["mixed_forest"], "broadleaves and conifers together") },
     BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, scrub: 0.35, scrub_tint: [0.022, 0.050, 0.018], forest: 0.95, conifer: 0.7,
-        vegetation: &[("redwood", 0.6), ("douglas_fir", 1.0), ("hemlock", 0.8), ("cedar", 0.7), ("sitka_spruce", 0.7), ("bigleaf_maple", 0.4), ("spruce2", 0.6), ("fern", 2.5), ("tree_fern", 0.2), ("mosspad", 3.0), ("mushroom", 2.0), ("twigs", 1.2), ("cones", 1.0), ("leaflitter", 0.6), ("sapling", 0.8), ("herb", 1.2), ("bush", 0.6), ("turf", 0.6)],
+        vegetation: &[("fir", 1.0), ("spruce", 0.8), ("spruce2", 0.6), ("larch", 0.2), ("maple", 0.4), ("tree_fern", 0.2), ("fern", 2.5), ("mosspad", 3.0), ("mushroom", 2.0), ("twigs", 1.2), ("cones", 1.0), ("leaflitter", 0.6), ("sapling", 0.8), ("herb", 1.2), ("bush", 0.6), ("turf", 0.6)],
         ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
     BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.22, 1.03, 0.58], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
-        vegetation: &[("cottonwood", 0.3), ("bur_oak", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
-        ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
+        vegetation: &[("oak", 0.3), ("willow", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
+        stand: 0.5, open: 0.002, ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
     BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.50, 1.20, 0.74], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
-        vegetation: &[("sagebrush", 1.0), ("feather_grass", 1.5), ("juniper", 0.1), ("pebbles", 2.0)],
-        ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
+        vegetation: &[("pebbles", 2.0)],
+        stand: 0.0, open: 0.0, ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
     BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [1.05, 0.80, 0.60], grass_cover: 0.92, grass_height: 0.45, bare: [0.07, 0.055, 0.05], stones: 0.25, wet: 0.3, pools: 0.04, scrub: 0.62, scrub_tint: [0.062, 0.040, 0.048], forest: 0.03, conifer: 0.6,
-        vegetation: &[("heather", 2.0), ("gorse", 0.6), ("bilberry", 0.8), ("bracken", 0.8), ("rowan", 0.05), ("birch", 0.05), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
-        ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
+        vegetation: &[("heather", 2.0), ("birch", 0.02), ("scots_pine", 0.01), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
+        stand: 0.05, open: 0.5, ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
     // ------------------------------------------------------------ warm and dry
     BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.45, 1.18, 0.66], grass_cover: 0.5, grass_height: 0.55, bare: [0.36, 0.29, 0.20], stones: 0.45, bare_rock: 0.14, rock_tint: [1.22, 1.14, 1.0], arid: 0.6, scrub: 0.42, scrub_tint: [0.034, 0.046, 0.026], forest: 0.15, conifer: 0.25,
-        vegetation: &[("cork_oak", 0.6), ("holm_oak", 0.8), ("olive", 0.6), ("cypress", 0.3), ("stone_pine", 0.5), ("pine2", 0.4), ("strawberry_tree", 0.3), ("rosemary", 1.0), ("lavender", 0.8), ("broom", 0.6), ("bush", 1.6), ("pebbles", 2.0), ("twigs", 0.6), ("herb", 0.4)],
-        ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
-    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.2, conifer: 0.0,
-        vegetation: &[("acacia", 1.0), ("baobab", 0.1), ("marula", 0.3), ("elephant_grass", 1.5), ("tallgrass", 1.5), ("pebbles", 1.0), ("twigs", 0.5)],
-        ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
+        vegetation: &[("oak", 0.7), ("scots_pine", 0.6), ("pine", 0.3), ("fan_palm", 0.08), ("yucca", 0.1), ("bush", 1.6), ("pebbles", 2.0), ("twigs", 0.6), ("herb", 0.4)],
+        stand: 0.6, open: 0.05, ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
+    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.06, conifer: 0.0,
+        vegetation: &[("acacia", 1.0), ("baobab", 0.08), ("tallgrass", 1.5), ("pebbles", 1.0), ("twigs", 0.5)],
+        stand: 0.35, open: 0.012, ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
     BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.05, 1.00, 0.62], grass_cover: 0.8, bare: [0.30, 0.20, 0.12], forest: 0.6, conifer: 0.0,
-        vegetation: &[("teak", 1.0), ("acacia", 0.5), ("fig", 0.3), ("bamboo", 0.5), ("baobab", 0.05), ("bush", 0.8), ("leaflitter", 1.6), ("twigs", 1.4), ("tallgrass", 0.5), ("sapling", 0.6), ("herb", 0.4)],
-        ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
-    BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.55, 0.95, 0.50], grass_cover: 0.42, grass_height: 1.5, bare: [0.085, 0.055, 0.038], wet: 0.6, pools: 0.03, scrub: 0.5, scrub_tint: [0.018, 0.044, 0.015], forest: 1.0, conifer: 0.0,
-        vegetation: &[("kapok", 0.5), ("mahogany", 0.8), ("fig", 0.6), ("strangler_fig", 0.3), ("rubber_tree", 0.6), ("oil_palm", 0.5), ("banana", 0.5), ("tree_fern", 0.6), ("liana", 1.0), ("bamboo", 0.4), ("fern", 3.0), ("bush", 2.0), ("sapling", 2.0), ("leaflitter", 1.6), ("twigs", 1.5), ("mushroom", 1.5), ("mosspad", 1.5), ("herb", 1.5)],
+        vegetation: &[("mahogany", 0.8), ("acacia", 0.6), ("fig", 0.3), ("bamboo", 0.4), ("baobab", 0.05), ("bush", 0.8), ("leaflitter", 1.6), ("twigs", 1.4), ("tallgrass", 0.5), ("sapling", 0.6), ("herb", 0.4)],
+        stand: 0.5, open: 0.02, ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
+    BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.55, 0.95, 0.50], grass_cover: 0.42, grass_height: 1.5, bare: [0.085, 0.055, 0.038], wet: 0.6, scrub: 0.5, scrub_tint: [0.018, 0.044, 0.015], forest: 1.0, conifer: 0.0,
+        vegetation: &[("kapok", 0.5), ("mahogany", 1.2), ("fig", 0.8), ("fan_palm", 0.3), ("coconut_palm", 0.2), ("banana", 0.5), ("tree_fern", 0.6), ("bamboo", 0.4), ("fern", 3.0), ("bush", 2.0), ("sapling", 2.0), ("leaflitter", 1.6), ("twigs", 1.5), ("mushroom", 1.5), ("mosspad", 1.5), ("herb", 1.5)],
         ..b("tropical_rainforest", &["rainforest", "jungle", "tropical"], "closed evergreen jungle on red clay, dripping wet") },
     BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72], arid: 1.0,
-        vegetation: &[("date_palm", 0.02), ("tamarisk", 0.03), ("pebbles", 0.6)],
-        ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
+        vegetation: &[("date_palm", 0.3), ("acacia", 0.15), ("barrel_cactus", 0.4), ("prickly_pear", 0.3), ("pebbles", 0.6)],
+        stand: 0.0, open: 0.004, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
     BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.06, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
-        vegetation: &[("saguaro", 0.15), ("barrel_cactus", 0.3), ("prickly_pear", 0.3), ("yucca", 0.2), ("creosote", 0.5), ("pebbles", 4.0)],
-        ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
+        vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0)],
+        stand: 0.0, open: 0.03, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
     BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.18, 1.00, 0.58], grass_cover: 0.42, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.5, rock_tint: [1.25, 0.98, 0.78], arid: 0.85, scrub: 0.2, scrub_tint: [0.072, 0.076, 0.052], forest: 0.03,
-        vegetation: &[("creosote", 1.0), ("sagebrush", 1.0), ("mesquite", 0.3), ("joshua_tree", 0.15), ("yucca", 0.4), ("agave", 0.4), ("prickly_pear", 0.4), ("pebbles", 3.0), ("twigs", 0.3)],
-        ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
+        vegetation: &[("joshua_tree", 0.2), ("yucca", 0.6), ("prickly_pear", 0.5), ("acacia", 0.15), ("barrel_cactus", 0.2), ("pebbles", 3.0), ("twigs", 0.3)],
+        stand: 0.0, open: 0.04, ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
     // ------------------------------------------------------------ azonal (see AZONAL for the order)
     BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_cover: 0.9, grass_height: 1.3, bare: [0.19, 0.16, 0.11], wet: 0.4, pools: 0.10, forest: 0.4,
-        vegetation: &[("willow", 1.0), ("alder", 0.8), ("poplar", 0.8), ("cottonwood", 0.5), ("reed", 0.6), ("tallgrass", 2.0), ("fern", 0.6), ("bush", 0.8), ("herb", 1.0), ("flower", 0.8), ("flower2", 0.8), ("pebbles", 1.5), ("twigs", 0.8), ("leaflitter", 0.8), ("sapling", 0.6)],
-        ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
+        vegetation: &[("willow", 1.0), ("birch", 0.3), ("maple", 0.2), ("tallgrass", 2.0), ("fern", 0.6), ("bush", 0.8), ("herb", 1.0), ("flower", 0.8), ("flower2", 0.8), ("pebbles", 1.5), ("twigs", 0.8), ("leaflitter", 0.8), ("sapling", 0.6)],
+        stand: 1.0, open: 0.06, ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
     BiomeDef { temp: (0.65, 0.35), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.82, 0.96, 0.50], grass_cover: 0.9, grass_height: 1.7, bare: [0.07, 0.065, 0.045], wet: 0.9, pools: 0.5, forest: 0.04,
-        vegetation: &[("reed", 2.0), ("cattail", 1.5), ("sedge", 1.0), ("papyrus", 0.3), ("bald_cypress", 0.2), ("willow", 0.2), ("tallgrass", 3.0), ("turf", 1.0)],
-        ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
+        vegetation: &[("willow", 0.3), ("tallgrass", 3.0), ("turf", 1.0)],
+        stand: 0.5, open: 0.01, ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
     BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [1.0, 0.80, 0.46], grass_cover: 0.9, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, pools: 0.3, scrub: 0.4, scrub_tint: [0.058, 0.040, 0.028], forest: 0.02, conifer: 0.9,
-        vegetation: &[("sphagnum", 2.0), ("cotton_grass", 1.5), ("sedge", 1.0), ("dwarf_birch", 0.3), ("scots_pine", 0.1), ("mosspad", 4.0)],
-        ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
+        vegetation: &[("dwarf_birch", 0.3), ("scots_pine", 0.1), ("heather", 0.2), ("mosspad", 4.0)],
+        stand: 0.3, open: 0.04, ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
     BiomeDef { temp: (0.6, 0.5), moist: (0.5, 0.5), altitude: (0.0, 3.5), slope: (0.0, 10.0), coast: 3.5, grass_cover: 0.05, grass_tint: [1.0, 1.0, 0.7], grass_height: 0.7, bare: [0.60, 0.52, 0.38], sand: 1.0,
-        vegetation: &[("marram_grass", 1.0), ("coconut_palm", 0.3), ("pandanus", 0.2), ("sea_buckthorn", 0.2), ("pebbles", 2.5), ("twigs", 0.4)],
-        ..b("sandy_beach", &["beach", "shore"], "pale sand above the waterline") },
+        vegetation: &[("coconut_palm", 1.0), ("fan_palm", 0.15), ("pebbles", 2.5), ("twigs", 0.4)],
+        stand: 0.0, open: 0.035, ..b("sandy_beach", &["beach", "shore"], "pale sand above the waterline") },
     BiomeDef { temp: (0.88, 0.14), moist: (0.6, 0.5), altitude: (0.0, 3.0), slope: (0.0, 6.0), coast: 3.0, grass_cover: 0.1, grass_tint: [0.7, 1.0, 0.6], bare: [0.10, 0.085, 0.06], wet: 1.0, pools: 0.8, forest: 0.9,
-        vegetation: &[("mangrove", 2.0), ("pandanus", 0.3)],
-        ..b("mangrove", &["mangrove_coast", "swamp_coast"], "tropical tidal mud with stilt-rooted trees") },
+        vegetation: &[("mangrove", 2.0)],
+        stand: 1.0, open: 0.45, ..b("mangrove", &["mangrove_coast", "swamp_coast"], "tropical tidal mud with stilt-rooted trees") },
     BiomeDef { temp: (0.4, 0.4), moist: (0.5, 0.5), altitude: (0.0, 6.0), slope: (0.0, 90.0), coast: 6.0, grass_cover: 0.25, grass_height: 0.5, bare: [0.20, 0.19, 0.17], stones: 1.0, bare_rock: 0.75, rock_tint: [0.85, 0.87, 0.90], wet: 0.3,
-        vegetation: &[("sea_buckthorn", 0.2), ("marram_grass", 0.3), ("pebbles", 5.0)],
-        ..b("rocky_coast", &["rocky_shore", "cliff_coast"], "wave-washed bedrock, boulders and shingle") },
+        vegetation: &[("pebbles", 5.0)],
+        stand: 0.0, open: 0.0, ..b("rocky_coast", &["rocky_shore", "cliff_coast"], "wave-washed bedrock, boulders and shingle") },
     BiomeDef { temp: (0.7, 0.3), moist: (0.08, 0.10), altitude: (0.0, 600.0), slope: (0.0, 1.5), grass_cover: 0.0, bare: [0.78, 0.76, 0.72], sand: 1.0, rock_tint: [1.3, 1.25, 1.2], arid: 1.0,
-        ..b("salt_flat", &["salt_pan", "playa", "salar"], "dead-level white salt crust in desert basins") },
+        stand: 0.0, open: 0.0, ..b("salt_flat", &["salt_pan", "playa", "salar"], "dead-level white salt crust in desert basins") },
     BiomeDef { temp: (0.15, 0.2), moist: (0.5, 0.5), altitude: (900.0, 9000.0), grass_tint: [0.85, 0.80, 0.55], grass_cover: 0.3, grass_height: 0.3, bare: [0.20, 0.19, 0.18], stones: 0.9, bare_rock: 0.6, snow: 0.62, rock_tint: [0.95, 0.97, 1.02],
-        vegetation: &[("mountain_pine", 0.1), ("dwarf_willow", 0.3), ("sedge", 0.5), ("pebbles", 4.0), ("mosspad", 1.0), ("herb", 0.3)],
-        ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
+        vegetation: &[("dwarf_willow", 0.3), ("scots_pine", 0.05), ("pebbles", 4.0), ("mosspad", 1.0), ("herb", 0.3)],
+        stand: 0.0, open: 0.01, ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
     BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], arid: 0.5, forest: 0.02,
         vegetation: &[("fern", 0.1), ("pebbles", 3.0)],
-        ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
+        stand: 0.0, open: 0.0, ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
 ];
 
 /// A planet's own climate rules. The poles are the ends of its spin axis, so the sun stands
@@ -665,7 +664,10 @@ impl Climate {
             return 1.0;
         }
         let d = &BIOMES[self.zonal_at(cp)];
-        let base = d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.03);
+        // a stray of the temperate and boreal trees turns up only in biomes that grow such trees at all:
+        // none in the tropics, the deserts and the savanna
+        let home = d.vegetation.iter().any(|(n, _)| matches!(*n, "oak" | "beech" | "maple" | "birch" | "spruce" | "pine"));
+        let base = d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(if home { 0.03 } else { 0.0 });
         // whatever the biome is called, the cold end of it is conifer and birch, not oak and beech
         let cold = 1.0 - smoothstep(0.26, 0.38, cp.temp);
         match species {
@@ -673,6 +675,51 @@ impl Climate {
             "birch" | "aspen" | "dwarf_birch" | "rowan" => base.max(0.3 * cold),
             "oak" | "beech" | "maple" | "ash" | "lime" | "hornbeam" | "chestnut" => base * (1.0 - 0.9 * cold),
             _ => base,
+        }
+    }
+
+    /// How closed the woods are and how often a lone tree or shrub stands outside them, for the
+    /// blend of biomes that rules a place (`stand` and `open` of the table).
+    pub fn stand(&self, zonal: usize, w: &[f32; AZONAL.len()]) -> (f32, f32) {
+        let mut v = (BIOMES[zonal].stand, BIOMES[zonal].open);
+        let nz = zonal_count();
+        for (k, wk) in w.iter().enumerate() {
+            if *wk > 0.0 {
+                let (d, wk) = (&BIOMES[nz + k], wk.clamp(0.0, 1.0));
+                v = (v.0 + (d.stand - v.0) * wk, v.1 + (d.open - v.1) * wk);
+            }
+        }
+        v
+    }
+
+    /// Chance per tree cell that this species stands alone at a place outside the woods: each biome
+    /// that rules there hands its `open` rate to the trees and shrubs on its list, by their share.
+    pub fn lone_weight(&self, zonal: usize, w: &[f32; AZONAL.len()], species: &str) -> f32 {
+        let of = |i: usize| {
+            let d = &BIOMES[i];
+            let all: f32 = d.vegetation.iter().filter(|(n, _)| !COVER_KINDS.contains(n)).map(|(_, x)| *x).sum();
+            let own = d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, x)| *x).unwrap_or(0.0);
+            if all > 0.0 { d.open * own / all } else { 0.0 }
+        };
+        let mut v = of(zonal);
+        let nz = zonal_count();
+        for (k, wk) in w.iter().enumerate() {
+            if *wk > 0.0 {
+                v += (of(nz + k) - v) * wk.clamp(0.0, 1.0);
+            }
+        }
+        v
+    }
+
+    /// Per-biome grass heights of a `flora` block, relative to the body's own (which the shader applies everywhere).
+    pub fn scale_grass(&mut self, f: &Flora) {
+        let nz = GRID * GRID;
+        for j in 0..LUT_CELLS {
+            let i = if j < nz { self.cell_biome[j] as usize } else { find(AZONAL[j - nz]).unwrap() };
+            if let Some(p) = &f.per[i] {
+                let v = &mut self.lut[j * LUT_VEC4 + 2];
+                v.w = (v.w * p.grass_height / f.base.grass_height).clamp(0.3, 1.7);
+            }
         }
     }
 
@@ -726,6 +773,329 @@ pub fn catalogue() -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flora knobs: how big and how dense the plants of a body are, outside what the biomes say.
+// ---------------------------------------------------------------------------------------------
+
+/// The dials of a `flora` block with their allowed range. All default to 1 (no change).
+pub const FLORA_KNOBS: [(&str, f32, f32, &str); 8] = [
+    ("tree_scale", 0.2, 6.0, "size of trees and tall plants (an instance can be at most 4 times its model, so big values level off)"),
+    ("tree_density", 0.0, 4.0, "how many trees stand per area"),
+    ("size_variance", 0.0, 3.0, "spread between small and veteran trees (0 = all the same size)"),
+    ("undergrowth_scale", 0.2, 6.0, "size of ferns, bushes, saplings, herbs, flowers, tall grass tufts and low shrubs"),
+    ("undergrowth_density", 0.0, 5.0, "how much of that undergrowth there is"),
+    ("grass_height", 0.2, 3.0, "height of the grass blades"),
+    ("rock_scale", 0.2, 6.0, "size of loose stones and boulders"),
+    ("rock_density", 0.0, 5.0, "how many loose stones lie about"),
+];
+
+/// Named sets of dials: (name, aliases, about, knobs, species weights). Add a row to add a preset.
+#[allow(clippy::type_complexity)]
+pub const FLORA_PRESETS: &[(&str, &[&str], &str, &[(&str, f32)], &[(&str, f32)])] = &[
+    ("earth", &["default", "normal"], "everything as the biomes say", &[], &[]),
+    ("jurassic", &["mesozoic", "dinosaur"], "trees and ferns about twice the size; tree ferns, conifers and palms favoured, flowering broadleaves and grass held back, no flowers",
+        &[("tree_scale", 2.0), ("undergrowth_scale", 2.0), ("size_variance", 1.3), ("grass_height", 0.5)],
+        &[("tree_fern", 6.0), ("fern", 3.0), ("fan_palm", 3.0), ("coconut_palm", 2.0), ("date_palm", 2.0), ("spruce", 2.0), ("pine", 2.0), ("fir", 2.0), ("larch", 1.5), ("scots_pine", 2.0),
+          ("oak", 0.25), ("beech", 0.2), ("maple", 0.2), ("birch", 0.2), ("willow", 0.3), ("mahogany", 0.4), ("fig", 0.4), ("kapok", 0.5), ("acacia", 0.4), ("banana", 0.0),
+          ("flower", 0.0), ("flower2", 0.0), ("tallgrass", 0.4), ("heather", 0.0)]),
+    ("carboniferous", &["coal_forest"], "giant ferns, tree ferns and cane thickets (the nearest thing to horsetails), few other trees, no grass to speak of; pair it with a wet climate for the swamp",
+        &[("tree_scale", 1.6), ("undergrowth_scale", 3.0), ("undergrowth_density", 2.0), ("grass_height", 0.3)],
+        &[("tree_fern", 10.0), ("bamboo", 6.0), ("fern", 5.0), ("spruce", 0.5), ("pine", 0.5), ("fir", 0.5), ("larch", 0.5), ("scots_pine", 0.5),
+          ("oak", 0.1), ("beech", 0.1), ("maple", 0.1), ("birch", 0.1), ("willow", 0.1), ("mahogany", 0.1), ("fig", 0.1), ("kapok", 0.1), ("acacia", 0.1), ("baobab", 0.0), ("banana", 0.0),
+          ("coconut_palm", 0.0), ("date_palm", 0.0), ("fan_palm", 0.0), ("flower", 0.0), ("flower2", 0.0), ("tallgrass", 0.2), ("bush", 0.3), ("heather", 0.0)]),
+    ("ice_age", &["glacial", "stunted"], "stunted and sparse, cold species favoured",
+        &[("tree_scale", 0.6), ("tree_density", 0.5), ("size_variance", 0.6), ("undergrowth_scale", 0.7), ("undergrowth_density", 0.6), ("grass_height", 0.6), ("rock_density", 1.6)],
+        &[("spruce", 2.0), ("pine", 2.0), ("larch", 2.0), ("scots_pine", 2.0), ("birch", 1.5), ("dwarf_birch", 3.0), ("dwarf_willow", 3.0), ("oak", 0.2), ("beech", 0.1), ("maple", 0.2),
+          ("coconut_palm", 0.0), ("date_palm", 0.0), ("fan_palm", 0.0), ("banana", 0.0), ("kapok", 0.2), ("mahogany", 0.2), ("fig", 0.2), ("tree_fern", 0.0)]),
+    ("miniature", &["bonsai", "mini"], "everything at 0.4 of its size",
+        &[("tree_scale", 0.4), ("undergrowth_scale", 0.4), ("grass_height", 0.4), ("rock_scale", 0.4)], &[]),
+    ("overgrown", &["lush", "jungle_gym"], "much denser trees and undergrowth, taller grass",
+        &[("tree_density", 2.0), ("undergrowth_density", 3.0), ("undergrowth_scale", 1.3), ("grass_height", 1.5)], &[("fern", 2.0), ("bush", 2.0), ("sapling", 2.0)]),
+];
+
+/// The six trees the engine began with (the others are `LIBRARY_TREES` in forest.rs).
+pub const OLD_TREES: [&str; 6] = ["oak", "beech", "maple", "birch", "spruce", "pine"];
+
+fn flora_species_known(n: &str) -> bool {
+    OLD_TREES.contains(&n) || COVER_KINDS.contains(&n) || crate::forest::LIBRARY_TREES.iter().any(|(_, k)| *k == n)
+}
+
+/// Some dials and species weights: the body's own, or one biome's overrides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FloraSet {
+    pub knobs: BTreeMap<String, f32>,
+    pub species: BTreeMap<String, f32>,
+}
+
+impl FloraSet {
+    /// Reads `{knob: number, ..., species: {name: weight}}`; `extra` names keys the caller handles itself.
+    fn merge(&mut self, v: &serde_json::Map<String, serde_json::Value>, what: &str, extra: &[&str]) -> Result<(), String> {
+        for (k, x) in v {
+            if extra.contains(&k.as_str()) {
+                continue;
+            }
+            if k == "species" {
+                if x.is_null() {
+                    self.species.clear();
+                    continue;
+                }
+                for (n, w) in x.as_object().ok_or(format!("{what}.species: expected {{name: weight, ...}}"))? {
+                    let n = n.trim().to_ascii_lowercase();
+                    if !flora_species_known(&n) {
+                        return Err(format!("{what}.species: unknown plant '{n}' (trees: {}, {}; undergrowth: {})", OLD_TREES.join(", "), crate::forest::LIBRARY_TREES.iter().map(|x| x.1).collect::<Vec<_>>().join(", "), COVER_KINDS.join(", ")));
+                    }
+                    let w = w.as_f64().ok_or(format!("{what}.species.{n}: expected a number"))? as f32;
+                    if !(0.0..=20.0).contains(&w) {
+                        return Err(format!("{what}.species.{n} must be 0 to 20 (0 removes it, 1 leaves it alone), got {w}"));
+                    }
+                    self.species.insert(n, w);
+                }
+                continue;
+            }
+            let (name, lo, hi, _) = FLORA_KNOBS.iter().find(|d| d.0 == k).ok_or(format!("{what}: unknown field '{k}' (use preset, {}, species, biomes, fauna_scale)", FLORA_KNOBS.iter().map(|d| d.0).collect::<Vec<_>>().join(", ")))?;
+            let x = x.as_f64().ok_or(format!("{what}.{k}: expected a number"))? as f32;
+            if !(*lo..=*hi).contains(&x) {
+                return Err(format!("{what}.{name} must be {lo} to {hi}, got {x}"));
+            }
+            self.knobs.insert(k.clone(), x);
+        }
+        Ok(())
+    }
+
+    fn to_map(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        for (k, v) in &self.knobs {
+            m.insert(k.clone(), serde_json::json!(v));
+        }
+        if !self.species.is_empty() {
+            m.insert("species".into(), serde_json::json!(self.species));
+        }
+        m
+    }
+}
+
+/// A body's `flora` block as it is written in scenes and tool calls:
+/// `{preset?, tree_scale?, ..., species?: {name: weight}, biomes?: {biome: {...}}, fauna_scale?}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Value", into = "serde_json::Value")]
+pub struct FloraRules {
+    pub preset: Option<String>,
+    pub set: FloraSet,
+    /// overrides by biome name: a dial given here replaces the body's value in that biome
+    pub biomes: BTreeMap<String, FloraSet>,
+    /// reserved: the engine has no animals yet; stored and returned, nothing reads it
+    pub fauna_scale: f32,
+}
+
+impl Default for FloraRules {
+    fn default() -> Self {
+        FloraRules { preset: None, set: FloraSet::default(), biomes: BTreeMap::new(), fauna_scale: 1.0 }
+    }
+}
+
+impl TryFrom<serde_json::Value> for FloraRules {
+    type Error = String;
+    fn try_from(v: serde_json::Value) -> Result<Self, String> {
+        let mut r = FloraRules::default();
+        r.patch(&v)?;
+        Ok(r)
+    }
+}
+
+impl From<FloraRules> for serde_json::Value {
+    fn from(r: FloraRules) -> Self {
+        let mut m = r.set.to_map();
+        if let Some(p) = &r.preset {
+            m.insert("preset".into(), serde_json::json!(p));
+        }
+        if !r.biomes.is_empty() {
+            m.insert("biomes".into(), serde_json::Value::Object(r.biomes.iter().map(|(k, s)| (k.clone(), serde_json::Value::Object(s.to_map()))).collect()));
+        }
+        if r.fauna_scale != 1.0 {
+            m.insert("fauna_scale".into(), serde_json::json!(r.fauna_scale));
+        }
+        serde_json::Value::Object(m)
+    }
+}
+
+impl FloraRules {
+    pub fn preset_row(name: &str) -> Option<usize> {
+        let n = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        FLORA_PRESETS.iter().position(|p| p.0 == n || p.1.contains(&n.as_str()))
+    }
+
+    /// Applies a tool call's `flora` value on top of these rules: a preset name, or an object.
+    /// Naming a preset starts again from that preset; other fields change only what they name.
+    pub fn patch(&mut self, v: &serde_json::Value) -> Result<(), String> {
+        let named = |n: &str| -> Result<String, String> {
+            Self::preset_row(n).map(|i| FLORA_PRESETS[i].0.to_string()).ok_or(format!("flora: unknown preset '{n}' (presets: {})", FLORA_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+        };
+        if let Some(n) = v.as_str() {
+            *self = FloraRules { preset: Some(named(n)?), ..Default::default() };
+            return Ok(());
+        }
+        let o = v.as_object().ok_or("flora: expected a preset name or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species, biomes, fauna_scale} (each optional), or null")?;
+        if let Some(p) = o.get("preset") {
+            *self = FloraRules { preset: if p.is_null() { None } else { Some(named(p.as_str().ok_or("flora.preset: expected a name")?)?) }, ..Default::default() };
+        }
+        self.set.merge(o, "flora", &["preset", "biomes", "fauna_scale"])?;
+        if let Some(f) = o.get("fauna_scale") {
+            let x = f.as_f64().ok_or("flora.fauna_scale: expected a number")? as f32;
+            if !(0.1..=10.0).contains(&x) {
+                return Err(format!("flora.fauna_scale must be 0.1 to 10, got {x}"));
+            }
+            self.fauna_scale = x;
+        }
+        if let Some(b) = o.get("biomes") {
+            if b.is_null() {
+                self.biomes.clear();
+            } else {
+                for (name, s) in b.as_object().ok_or("flora.biomes: expected {biome: {knobs}, ...}")? {
+                    let i = find(name).ok_or(format!("flora.biomes: unknown biome '{name}' (see list_biomes)"))?;
+                    let key = BIOMES[i].name.to_string();
+                    if s.is_null() {
+                        self.biomes.remove(&key);
+                        continue;
+                    }
+                    let what = format!("flora.biomes.{key}");
+                    self.biomes.entry(key).or_default().merge(s.as_object().ok_or(format!("{what}: expected an object"))?, &what, &[])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Console words such as `jurassic tree_scale:2 savanna.tree_density:0.3 fern:3` as a patch.
+    pub fn words_to_patch(words: &[&str]) -> Result<serde_json::Value, String> {
+        let mut m = serde_json::Map::new();
+        for w in words {
+            let Some((k, v)) = w.split_once(':') else {
+                m.insert("preset".into(), serde_json::json!(w));
+                continue;
+            };
+            let x: f64 = v.parse().map_err(|_| format!("'{w}': expected a number after ':'"))?;
+            let (biome, k) = match k.split_once('.') {
+                Some((b, k)) => (Some(b), k),
+                None => (None, k),
+            };
+            let target = match biome {
+                Some(b) => m.entry("biomes").or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap().entry(b).or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap(),
+                None => &mut m,
+            };
+            if FLORA_KNOBS.iter().any(|d| d.0 == k) || (k == "fauna_scale" && biome.is_none()) {
+                target.insert(k.to_string(), serde_json::json!(x));
+            } else {
+                target.entry("species").or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap().insert(k.to_string(), serde_json::json!(x));
+            }
+        }
+        Ok(serde_json::Value::Object(m))
+    }
+}
+
+/// The dials in effect at one place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloraAt {
+    pub tree_scale: f32,
+    pub tree_density: f32,
+    pub size_variance: f32,
+    pub undergrowth_scale: f32,
+    pub undergrowth_density: f32,
+    pub grass_height: f32,
+    pub rock_scale: f32,
+    pub rock_density: f32,
+    pub species: BTreeMap<String, f32>,
+}
+
+impl FloraAt {
+    fn of(sets: &[&FloraSet], preset: Option<usize>) -> FloraAt {
+        let mut knobs: BTreeMap<String, f32> = BTreeMap::new();
+        let mut species: BTreeMap<String, f32> = BTreeMap::new();
+        if let Some(p) = preset {
+            knobs.extend(FLORA_PRESETS[p].3.iter().map(|(k, v)| (k.to_string(), *v)));
+            species.extend(FLORA_PRESETS[p].4.iter().map(|(k, v)| (k.to_string(), *v)));
+        }
+        for s in sets {
+            knobs.extend(s.knobs.iter().map(|(k, v)| (k.clone(), *v)));
+            species.extend(s.species.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        let k = |n: &str| knobs.get(n).copied().unwrap_or(1.0);
+        species.retain(|_, v| *v != 1.0);
+        FloraAt { tree_scale: k("tree_scale"), tree_density: k("tree_density"), size_variance: k("size_variance"), undergrowth_scale: k("undergrowth_scale"), undergrowth_density: k("undergrowth_density"), grass_height: k("grass_height"), rock_scale: k("rock_scale"), rock_density: k("rock_density"), species }
+    }
+
+    /// Weight of a plant by name (1 where the block does not mention it).
+    pub fn sp(&self, name: &str) -> f32 {
+        if self.species.is_empty() {
+            return 1.0;
+        }
+        self.species.get(name).copied().unwrap_or(1.0)
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({"tree_scale": self.tree_scale, "tree_density": self.tree_density, "size_variance": self.size_variance, "undergrowth_scale": self.undergrowth_scale, "undergrowth_density": self.undergrowth_density,
+            "grass_height": self.grass_height, "rock_scale": self.rock_scale, "rock_density": self.rock_density, "species": self.species})
+    }
+}
+
+/// A body's compiled flora dials (see `FloraRules`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flora {
+    pub rules: FloraRules,
+    pub base: FloraAt,
+    /// per row of `BIOMES`: the dials of a biome that has overrides
+    pub per: Vec<Option<FloraAt>>,
+}
+
+impl Flora {
+    pub fn build(rules: &FloraRules) -> Result<Flora, String> {
+        let preset = match &rules.preset {
+            Some(n) => Some(FloraRules::preset_row(n).ok_or(format!("flora: unknown preset '{n}'"))?),
+            None => None,
+        };
+        let mut per = vec![None; BIOMES.len()];
+        for (name, s) in &rules.biomes {
+            per[find(name).ok_or(format!("flora.biomes: unknown biome '{name}'"))?] = Some(FloraAt::of(&[&rules.set, s], preset));
+        }
+        Ok(Flora { rules: rules.clone(), base: FloraAt::of(&[&rules.set], preset), per })
+    }
+
+    /// The dials at a place: those of the azonal biome that rules it, else of its zonal biome, else the body's.
+    pub fn at(&self, zw: Option<&(usize, [f32; AZONAL.len()])>) -> &FloraAt {
+        if let Some((z, w)) = zw {
+            let nz = zonal_count();
+            if let Some((k, _)) = w.iter().enumerate().filter(|(_, x)| **x > 0.5).max_by(|a, b| a.1.total_cmp(b.1)) {
+                if let Some(f) = &self.per[nz + k] {
+                    return f;
+                }
+            }
+            if let Some(f) = &self.per[*z] {
+                return f;
+            }
+        }
+        &self.base
+    }
+
+    pub fn describe(&self) -> serde_json::Value {
+        let mut v = self.base.json();
+        v["preset"] = serde_json::json!(self.rules.preset);
+        v["fauna_scale"] = serde_json::json!(self.rules.fauna_scale);
+        v["fauna_note"] = serde_json::json!("reserved: the engine has no animals yet");
+        v["biomes"] = serde_json::Value::Object(self.per.iter().enumerate().filter_map(|(i, f)| f.as_ref().map(|f| (BIOMES[i].name.to_string(), f.json()))).collect());
+        v
+    }
+}
+
+/// What `list_biomes` and `describe_engine` say about the flora dials.
+pub fn flora_help() -> serde_json::Value {
+    serde_json::json!({
+        "usage": "set_terrain {body, flora: \"jurassic\"} or {flora: {preset?, tree_scale?, ..., species?: {tree_fern: 5, oak: 0}, biomes?: {savanna: {tree_density: 0.3}}}}; null removes it. Console: planet flora jurassic | planet flora tree_scale:2 savanna.tree_density:0.3 fern:3",
+        "knobs": FLORA_KNOBS.iter().map(|(n, lo, hi, about)| serde_json::json!({"name": n, "min": lo, "max": hi, "default": 1.0, "about": about})).collect::<Vec<_>>(),
+        "species": "weight per plant name: 0 removes it, 1 leaves it alone, more favours it; a tree weighted above 1 also turns up in woods whose biome does not list it",
+        "presets": FLORA_PRESETS.iter().map(|p| serde_json::json!({"name": p.0, "aliases": p.1, "about": p.2})).collect::<Vec<_>>(),
+        "fauna_scale": "reserved for animals (none exist yet): stored and returned, changes nothing",
+    })
 }
 
 #[cfg(test)]

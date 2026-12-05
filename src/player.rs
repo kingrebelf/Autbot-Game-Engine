@@ -74,6 +74,11 @@ const SWIM_START: f64 = 1.25;
 const AIR_DRAG_AREA: f64 = 0.45;
 const WATER_DRAG_AREA: f64 = 0.35;
 
+fn smooth01(x: f64) -> f64 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 pub struct Player {
     /// feet, in the dominant body's frame
     pub pos: DVec3,
@@ -108,6 +113,9 @@ pub struct Player {
     pub water_depth: f32,
     /// metres from the water surface down to the eye: positive when the camera is under water
     pub eye_depth: f32,
+    /// 0 near a body (up is away from its centre and the flyer turns with its ground), 1 far
+    /// out in space, where the flyer keeps its own orientation and no longer turns with the body.
+    pub free: f32,
 }
 
 impl Player {
@@ -135,6 +143,7 @@ impl Player {
             head_under_water: false,
             water_depth: 0.0,
             eye_depth: -1.0e9,
+            free: 0.0,
         };
         p.reorient();
         p
@@ -142,8 +151,10 @@ impl Player {
 
     /// Re-derive up from the position and keep the heading horizontal.
     pub fn reorient(&mut self) {
-        if self.pos.length_squared() > 1.0 {
-            self.up = self.pos.normalize();
+        if self.pos.length_squared() > 1.0 && self.free < 1.0 {
+            let radial = self.pos.normalize();
+            // leaving a body, "up" lets go of it gradually; coming back, it eases onto the horizon
+            self.up = if self.free <= 0.0 { radial } else { (self.up + (radial - self.up) * (1.0 - self.free as f64) * 0.08).normalize_or(radial) };
         }
         let h = self.heading - self.up * self.heading.dot(self.up);
         self.heading = if h.length_squared() > 1e-12 { h.normalize() } else { self.up.any_orthonormal_vector() };
@@ -233,6 +244,10 @@ impl Player {
     }
 
     pub fn update(&mut self, dt: f32, input: Input, env: &Env) {
+        // A flyer well above the air is in space: from 0.12 to 0.45 body radii up the tie to the body fades.
+        let alt = self.pos.length() - env.body.radius;
+        let want = if matches!(self.mode, Mode::Fly | Mode::Noclip) { smooth01((alt / env.body.radius - 0.12) / 0.33) as f32 } else { 0.0 };
+        self.free = if want > self.free || !matches!(self.mode, Mode::Fly | Mode::Noclip) { want } else { (self.free - dt * 0.5).max(want) };
         self.reorient();
         let dt = dt as f64;
         let body = env.body;
@@ -352,6 +367,15 @@ impl Player {
                     if p.length() - r0 < floor {
                         p = p.normalize() * (r0 + floor);
                     }
+                }
+                // in space the flyer no longer turns with the body below
+                let wl = env.spin.length() * self.free as f64;
+                if wl > 0.0 {
+                    let back = glam::DQuat::from_axis_angle(env.spin.normalize(), -wl * dt);
+                    p = back * p;
+                    self.vel = back * self.vel;
+                    self.heading = back * self.heading;
+                    self.up = back * self.up;
                 }
                 self.pos = p;
                 self.on_ground = false;
@@ -712,5 +736,35 @@ mod tests {
             run(&mut q, Input::default(), 0.5, |_| {});
             assert!(!q.in_water && !q.head_under_water && q.water_depth == 0.0 && q.eye_depth < -1.0e8);
         }
+    }
+    #[test]
+    fn far_from_a_body_the_flyer_is_free_of_its_spin_and_horizon() {
+        let spin = DVec3::Y * 1.0e-3;
+        let e = Env { spin, ..Env::simple(terra(), &[], GM) };
+        // near the ground a flyer turns with the body and "up" is away from its centre
+        let mut low = player_at(DVec3::X, 500.0);
+        low.mode = Mode::Fly;
+        let at = low.pos;
+        for _ in 0..600 {
+            low.update(1.0 / 60.0, Input::default(), &e);
+        }
+        assert!(low.free == 0.0 && (low.pos - at).length() < 1e-6 && (low.up - low.pos.normalize()).length() < 1e-9);
+        // two radii out it stays where it is as seen from outside, and keeps its own "up"
+        let mut far = player_at(DVec3::X, 2.0 * R);
+        far.mode = Mode::Fly;
+        far.update(1.0 / 60.0, Input::default(), &e);
+        assert_eq!(far.free, 1.0);
+        far.up = DVec3::new(0.6, 0.0, 0.8);
+        far.reorient();
+        let (p0, u0, mut angle) = (far.pos, far.up, 0.0);
+        for _ in 0..600 {
+            far.update(1.0 / 60.0, Input::default(), &e);
+            angle += 1.0e-3 / 60.0;
+        }
+        // undo the turn of the body's frame to compare in the outside frame
+        let out = glam::DQuat::from_axis_angle(DVec3::Y, angle);
+        assert!((out * far.pos - p0).length() < 1.0, "drifted {} m", (out * far.pos - p0).length());
+        assert!((out * far.up - u0).length() < 1e-6, "up turned with the body");
+        assert!((far.up - far.pos.normalize()).length() > 0.1, "up snapped back to the body");
     }
 }

@@ -152,6 +152,34 @@ planet with them. `get_body` returns the rules as `climate` and what follows fro
 (the latitude where the tropics end and where temperate, boreal, tundra and ice begin). `define_body` takes the
 same `climate` object (without `tilt`: use `axial_tilt`). Biomes do not move with the seasons.
 
+**Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
+like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
+defaults to 1, and a body without the block is generated exactly as before.
+
+    autbot call set_terrain '{"body":"Terra","flora":"jurassic"}'
+    autbot call set_terrain '{"body":"Terra","flora":{"tree_scale":2,"species":{"tree_fern":5,"oak":0},"biomes":{"savanna":{"tree_density":0.3}}}}'
+
+| Dial | Range | Meaning |
+| --- | --- | --- |
+| `tree_scale` | 0.2 to 6 | size of trees and tall plants. Collision, shadows, impostors, LOD distances and culling follow it. An instance can be at most 4 times its model, so a tree that is already large stops growing there. |
+| `tree_density` | 0 to 4 | how many trees stand per area (a closed forest cannot get much denser than it is) |
+| `size_variance` | 0 to 3 | spread between small and veteran trees; 0 = all one size |
+| `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather and dwarf shrubs |
+| `grass_height` | 0.2 to 3 | height of the grass blades |
+| `rock_scale`, `rock_density` | 0.2 to 6, 0 to 5 | loose stones (and the size of boulders) |
+| `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
+| `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
+| `fauna_scale` | 0.1 to 10 | reserved: the engine has no animals yet. Stored and returned, changes nothing. |
+
+Presets (one table, `FLORA_PRESETS` in `src/biomes.rs`): `earth`, `jurassic` (trees and ferns twice the size; tree
+ferns, conifers and palms favoured; no flowers), `carboniferous` (giant ferns, tree ferns and cane thickets),
+`ice_age` (stunted, sparse, cold species), `miniature` (0.4 of the size, also `bonsai`), `overgrown` (denser).
+A preset can be combined with dials of your own: `{"preset": "jurassic", "tree_scale": 3}`.
+
+In the console: `planet flora` shows the values in effect, `planet flora jurassic`, `planet flora tree_scale:2
+savanna.tree_density:0.3 fern:3`, `planet flora off`, and `planet new 42 all flora:jurassic`. `get_body` returns
+the block as `flora` and every value in effect as `flora_in_effect`; `list_biomes` lists dials and presets.
+
 **Forests change with latitude inside one biome.** The share of conifers rises towards the cold, and the species
 follow the temperature: the cold end of any forest is spruce, pine and birch, the middle oak, beech and maple.
 Each biome lists its own species (`vegetation` in `list_biomes`); the tropical, dry and wetland species in those
