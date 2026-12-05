@@ -9,6 +9,8 @@ struct Arch {
     bound: vec4f,      // x center y, y radius, z num lods, w casts shadow
 };
 struct SlotInfo { offset: u32, capacity: u32 };
+// Per-tile transform: columns of the tile -> render rotation in xyz, camera-relative tile origin in w.
+struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
 struct CullParams {
     planes: array<vec4f, 30>,  // 5 views x 6 planes
     counts: vec4u,             // x total threads, y views, z instances per tile, w dispatch width (threads)
@@ -21,6 +23,7 @@ struct CullParams {
 @group(1) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
 @group(1) @binding(5) var<storage, read_write> visible: array<u32>;
 @group(1) @binding(6) var<uniform> C: CullParams;
+@group(1) @binding(7) var<storage, read> tile_xf: array<TileXf>;
 
 fn sphere_visible(view: u32, c: vec3f, r: f32) -> bool {
     for (var i = 0u; i < 6u; i++) {
@@ -42,8 +45,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let arch_i = inst.packed & 0xffu;
     let scale = f32(inst.packed >> 16u) / 16383.75;
     let a = archs[arch_i];
-    // camera-relative sphere
-    let c = inst.pos - G.cam_pos.xyz + vec3f(0.0, a.bound.x * scale, 0.0);
+    // camera-relative sphere (instances are stored in their tile's local frame)
+    let T = tile_xf[tile];
+    let c = vec3f(T.r0.w, T.r1.w, T.r2.w) + mat3x3f(T.r0.xyz, T.r1.xyz, T.r2.xyz) * (inst.pos + vec3f(0.0, a.bound.x * scale, 0.0));
     let r = a.bound.y * scale;
     let dist = length(c);
     // Scale distances with tree size so big trees keep detail longer.

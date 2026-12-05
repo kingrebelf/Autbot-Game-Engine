@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     // world
     pub seed: u32,
+    /// datum radius of the home planet in metres (used when the scene has no `universe` of its own)
+    pub planet_radius: f32,
+    /// legacy: size of the old flat world; only used to import old scenes
     pub world_size: f32,
     pub water_level: f32,
     // view distances (metres)
@@ -39,6 +42,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             seed: 1337,
+            planet_radius: 320_000.0,
             world_size: 80_000.0,
             water_level: 40.0,
             tree_distance: 3000.0,

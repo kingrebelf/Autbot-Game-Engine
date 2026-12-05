@@ -1,117 +1,276 @@
-//! CDLOD quadtree selection for the procedural terrain.
+//! CDLOD quadtree selection for procedural planets.
+//!
+//! Each body is a cube-sphere: six faces, each a quadtree in face coordinates
+//! (u, v) in [-1, 1]. A face point maps to the sphere through a tangent warp,
+//! `normalize(N + tan(u pi/4) U + tan(v pi/4) V)`, which keeps cells within
+//! about 30% of the same size everywhere and makes face edges line up exactly.
+//! Selection runs in the body's own frame in f64; nodes are handed to the GPU
+//! camera-relative, so the surface stays jitter-free at any radius.
 
-use crate::noise::{self, Stamp, WorldParams};
+use crate::procgen::{BodyData, Stamp, WPos};
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{DMat3, DVec3, DVec4};
 use std::collections::HashMap;
 
 pub const GRID: u32 = 32;
-pub const LEAF: f32 = 32.0;
-pub const LEVELS: u32 = 12; // root = 32 * 2^12 = 131 km
-pub const RANGE_MULT: f32 = 6.0;
+pub const RANGE_MULT: f64 = 6.0;
+/// Target size of the smallest node in metres (one grid cell is 1/32 of it).
+pub const LEAF_TARGET: f64 = 32.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct Node {
-    pub origin: [f32; 2],
-    pub size: f32,
+    pub center_rel: [f32; 3],
+    pub half: f32,
+    pub uv0: [f32; 2],
     pub morph_start: f32,
     pub morph_end: f32,
-    pub level: f32,
-    pub _pad: [f32; 2],
+    pub pos_i: [i32; 3],
+    /// face | body << 4 | level << 8 | has_water << 31
+    pub info: u32,
+    pub pos_f: [f32; 3],
+    pub cell: f32,
+}
+
+/// (normal, u axis, v axis) of the six cube faces; u x v = normal.
+pub const FACES: [(DVec3, DVec3, DVec3); 6] = [
+    (DVec3::X, DVec3::NEG_Z, DVec3::Y),
+    (DVec3::NEG_X, DVec3::Z, DVec3::Y),
+    (DVec3::Y, DVec3::X, DVec3::NEG_Z),
+    (DVec3::NEG_Y, DVec3::X, DVec3::Z),
+    (DVec3::Z, DVec3::X, DVec3::Y),
+    (DVec3::NEG_Z, DVec3::NEG_X, DVec3::Y),
+];
+
+const Q: f64 = std::f64::consts::FRAC_PI_4;
+
+/// Unit direction for face coordinates (u, v).
+pub fn cube_dir(face: usize, u: f64, v: f64) -> DVec3 {
+    let (n, fu, fv) = FACES[face];
+    (n + fu * (u * Q).tan() + fv * (v * Q).tan()).normalize()
+}
+
+/// Face and face coordinates of a direction.
+pub fn dir_to_face_uv(d: DVec3) -> (usize, f64, f64) {
+    let a = d.abs();
+    let face = if a.x >= a.y && a.x >= a.z {
+        if d.x > 0.0 { 0 } else { 1 }
+    } else if a.y >= a.z {
+        if d.y > 0.0 { 2 } else { 3 }
+    } else if d.z > 0.0 {
+        4
+    } else {
+        5
+    };
+    let (n, fu, fv) = FACES[face];
+    let w = d.dot(n);
+    (face, (d.dot(fu) / w).atan() / Q, (d.dot(fv) / w).atan() / Q)
+}
+
+/// Length of a quarter of the body's circumference: the width of one face.
+pub fn face_arc(radius: f64) -> f64 {
+    radius * std::f64::consts::FRAC_PI_2
+}
+
+/// Number of quadtree levels so the smallest node is about LEAF_TARGET metres.
+pub fn levels_for(radius: f64) -> u32 {
+    ((face_arc(radius) / LEAF_TARGET).log2().round() as i32 + 1).clamp(3, 26) as u32
+}
+
+/// One body as seen by the camera this frame.
+pub struct BodyView<'a> {
+    /// index into the GPU body table
+    pub index: u32,
+    /// stable id for the bounds cache
+    pub id: u32,
+    pub data: &'a BodyData,
+    pub stamps: &'a [Stamp],
+    /// camera position in the body's frame
+    pub cam: DVec3,
+    /// body centre relative to the camera, render frame
+    pub center_rel: DVec3,
+    /// body frame -> render frame
+    pub b2r: DMat3,
+    /// render-frame, camera-relative frustum planes; None = no frustum culling
+    pub planes: Option<[DVec4; 6]>,
+    /// drop nodes further than this from the camera
+    pub max_dist: f64,
 }
 
 pub struct Terrain {
-    bounds: HashMap<(u32, i32, i32), (f32, f32)>,
-    pub nodes: Vec<Node>,
+    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32)>,
+}
+
+struct Ctx<'a> {
+    v: &'a BodyView<'a>,
+    planes: Option<[DVec4; 6]>, // normals in the body frame
+    root: u32,
+    leaf_arc: f64,
+    cam_dir: DVec3,
+    cam_r: f64,
+    /// radius of the sphere that hides things behind the horizon (0 = no horizon culling)
+    occluder: f64,
 }
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), nodes: vec![] }
+        Terrain { bounds: HashMap::new() }
     }
 
     pub fn clear_cache(&mut self) {
         self.bounds.clear();
     }
 
-    fn range(level: u32) -> f32 {
-        LEAF * (1u32 << level) as f32 * RANGE_MULT
-    }
-
-    fn node_bounds(&mut self, level: u32, ix: i32, iz: i32, w: &WorldParams, stamps: &[Stamp]) -> (f32, f32) {
-        if let Some(b) = self.bounds.get(&(level, ix, iz)) {
+    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32) {
+        let key = (c.v.id, face as u8, level as u8, ix, iy);
+        if let Some(b) = self.bounds.get(&key) {
             return *b;
         }
-        let size = LEAF * (1u32 << level) as f32;
-        let o = Vec2::new(ix as f32 * size, iz as f32 * size);
+        let d = c.v.data;
         let mut lo = f32::MAX;
         let mut hi = f32::MIN;
-        for j in 0..=2 {
-            for i in 0..=2 {
-                let h = noise::terrain_height(o + Vec2::new(i as f32, j as f32) * size * 0.5, w, stamps);
-                lo = lo.min(h);
-                hi = hi.max(h);
-            }
+        for dir in corners {
+            let h = d.height(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
+            lo = lo.min(h);
+            hi = hi.max(h);
         }
-        let margin = 25.0 + size * 0.12;
-        let b = (lo - margin, hi + margin + 25.0);
-        if self.bounds.len() > 200_000 {
+        let margin = 25.0 + arc as f32 * 0.12;
+        // + canopy layer on top
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0));
+        if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
-        self.bounds.insert((level, ix, iz), b);
+        self.bounds.insert(key, b);
         b
     }
 
-    pub fn select(&mut self, cam: Vec3, frustum: &[Vec4; 6], w: &WorldParams, stamps: &[Stamp]) {
-        self.nodes.clear();
-        let root_level = LEVELS - 1;
-        let root_size = LEAF * (1u32 << root_level) as f32;
-        // 2x2 roots centred on the origin
-        for iz in -1..1 {
-            for ix in -1..1 {
-                let _ = root_size;
-                self.visit(root_level, ix, iz, cam, frustum, w, stamps);
-            }
+    /// Select the nodes of one body. Appends to `out`.
+    pub fn select(&mut self, v: &BodyView, out: &mut Vec<Node>, max_nodes: usize) {
+        let d = v.data;
+        let levels = levels_for(d.radius);
+        let cam_r = v.cam.length();
+        let floor = d.radius + if d.has_water { d.min_height.max(d.sea_level - 50.0) } else { d.min_height } as f64;
+        let inv = v.b2r.transpose();
+        let c = Ctx {
+            v,
+            planes: v.planes.map(|ps| ps.map(|p| (inv * p.truncate()).extend(p.w))),
+            root: levels - 1,
+            leaf_arc: face_arc(d.radius) / (1u64 << (levels - 1)) as f64,
+            cam_dir: v.cam.normalize_or_zero(),
+            cam_r,
+            occluder: if cam_r > floor + 1.0 { floor } else { 0.0 },
+        };
+        for face in 0..6 {
+            self.visit(&c, face, c.root, 0, 0, out, max_nodes);
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn visit(&mut self, level: u32, ix: i32, iz: i32, cam: Vec3, frustum: &[Vec4; 6], w: &WorldParams, stamps: &[Stamp]) {
-        let size = LEAF * (1u32 << level) as f32;
-        let (lo, hi) = self.node_bounds(level, ix, iz, w, stamps);
-        let bmin = Vec3::new(ix as f32 * size, lo, iz as f32 * size);
-        let bmax = Vec3::new(bmin.x + size, hi, bmin.z + size);
-        // frustum test (camera-relative planes)
-        for p in frustum {
-            let n = p.truncate();
-            let v = Vec3::new(
-                if n.x >= 0.0 { bmax.x } else { bmin.x },
-                if n.y >= 0.0 { bmax.y } else { bmin.y },
-                if n.z >= 0.0 { bmax.z } else { bmin.z },
-            ) - cam;
-            if n.dot(v) + p.w < 0.0 {
+    fn visit(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, out: &mut Vec<Node>, max_nodes: usize) {
+        let d = c.v.data;
+        let r = d.radius;
+        let n = 1u64 << (c.root - level);
+        let s = 2.0 / n as f64;
+        let half = s * 0.5;
+        let (u0, v0) = (-1.0 + (ix as f64 + 0.5) * s, -1.0 + (iy as f64 + 0.5) * s);
+        let dir0 = cube_dir(face, u0, v0);
+        // centre, 4 corners, 4 edge midpoints
+        let mut pts = [dir0; 9];
+        let mut k = 1;
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)] {
+            pts[k] = cube_dir(face, u0 + du * half, v0 + dv * half);
+            k += 1;
+        }
+        let arc = c.leaf_arc * (1u64 << level) as f64;
+        let (lo, hi) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
+        let (lo, hi) = (lo as f64, hi as f64);
+        let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
+        // behind the horizon?
+        if c.occluder > 0.0 {
+            let theta = c.cam_dir.dot(dir0).clamp(-1.0, 1.0).acos();
+            let limit = (c.occluder / c.cam_r).min(1.0).acos() + (c.occluder / (r + hi)).min(1.0).acos();
+            if theta - cos_a.clamp(-1.0, 1.0).acos() > limit {
                 return;
             }
         }
-        let closest = cam.clamp(bmin, bmax);
-        let dist = closest.distance(cam);
-        if level == 0 || dist > Self::range(level - 1) {
-            let r = Self::range(level);
-            let morph_end = r * 0.98;
-            let morph_start = r * 0.8;
-            self.nodes.push(Node {
-                origin: [bmin.x, bmin.z],
-                size,
-                morph_start,
-                morph_end,
-                level: level as f32,
-                _pad: [0.0; 2],
+        // oriented box around the patch: tangent axes at the centre, radial extent from the height bounds
+        let fu = FACES[face].1;
+        let ax = (fu - dir0 * fu.dot(dir0)).normalize();
+        let ay = dir0.cross(ax);
+        let (mut hx, mut hy) = (0.0f64, 0.0f64);
+        for p in &pts[1..] {
+            hx = hx.max(p.dot(ax).abs());
+            hy = hy.max(p.dot(ay).abs());
+        }
+        hx *= r + hi;
+        hy *= r + hi;
+        let zmin = cos_a * (r + lo) - r;
+        let zmax = hi;
+        let origin = dir0 * r;
+        let q = c.v.cam - origin;
+        let (qx, qy, qz) = (q.dot(ax), q.dot(ay), q.dot(dir0));
+        let dist = DVec3::new((qx.abs() - hx).max(0.0), (qy.abs() - hy).max(0.0), (zmin - qz).max(qz - zmax).max(0.0)).length();
+        if dist > c.v.max_dist {
+            return;
+        }
+        if let Some(planes) = &c.planes {
+            for p in planes {
+                let nrm = p.truncate();
+                // furthest box corner along the plane normal
+                let e = hx * nrm.dot(ax).abs() + hy * nrm.dot(ay).abs();
+                let nz = nrm.dot(dir0);
+                let z = if nz >= 0.0 { zmax } else { zmin };
+                if nrm.dot(q) * -1.0 + e + nz * z + p.w < 0.0 {
+                    return;
+                }
+            }
+        }
+        let range = |l: u32| c.leaf_arc * (1u64 << l) as f64 * RANGE_MULT;
+        if level == 0 || dist > range(level - 1) {
+            if out.len() >= max_nodes {
+                return;
+            }
+            let rg = range(level);
+            let p0 = WPos::from_d(origin);
+            let rel = c.v.b2r * origin + c.v.center_rel;
+            let water = d.has_water && lo < d.sea_level as f64;
+            out.push(Node {
+                center_rel: rel.as_vec3().to_array(),
+                half: half as f32,
+                uv0: [u0 as f32, v0 as f32],
+                morph_start: (rg * 0.8) as f32,
+                morph_end: (rg * 0.98) as f32,
+                pos_i: p0.i.to_array(),
+                info: face as u32 | c.v.index << 4 | level << 8 | (water as u32) << 31,
+                pos_f: p0.f.to_array(),
+                cell: (arc / GRID as f64) as f32,
             });
             return;
         }
-        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            self.visit(level - 1, ix * 2 + dx, iz * 2 + dz, cam, frustum, w, stamps);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            self.visit(c, face, level - 1, ix * 2 + dx, iy * 2 + dy, out, max_nodes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_uv_round_trip_and_edges_match() {
+        for face in 0..6 {
+            for (u, v) in [(0.0, 0.0), (0.7, -0.3), (-0.999, 0.999), (0.25, 0.9)] {
+                let d = cube_dir(face, u, v);
+                let (f2, u2, v2) = dir_to_face_uv(d);
+                assert_eq!(f2, face);
+                assert!((u2 - u).abs() < 1e-9 && (v2 - v).abs() < 1e-9);
+            }
+        }
+        // a point on a shared edge is the same point from both faces
+        let a = cube_dir(0, 1.0, 0.37); // +X face, u = +1 edge (towards -Z)
+        let (f, u, v) = dir_to_face_uv(a + DVec3::new(-1e-9, 0.0, -1e-9));
+        assert_eq!(f, 5);
+        assert!((cube_dir(f, u, v) - a).length() < 1e-6);
     }
 }

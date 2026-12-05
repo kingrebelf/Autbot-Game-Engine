@@ -1,58 +1,72 @@
-// Lakes, rivers and ocean: a camera-centred plane at water level.
-// Depth comes from the procedural terrain, so no depth prepass is needed.
+// Lakes, rivers and oceans: the planet's sea-level sphere, drawn with the same
+// cube-sphere quadtree nodes as the terrain (only nodes that dip below sea
+// level). Water depth comes from the terrain recipe at each vertex.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
 @group(1) @binding(0) var<uniform> P: PassU;
+@group(2) @binding(0) var<storage, read> nodes: array<Node>;
 
-struct VOut { @builtin(position) clip: vec4f, @location(0) rel: vec3f };
-
-const RINGS: u32 = 64u;
+struct VOut {
+    @builtin(position) clip: vec4f,
+    @location(0) rel: vec3f,
+    @location(1) up: vec3f,
+    @location(2) depth: f32,
+    @location(3) @interpolate(flat) body: u32,
+};
 
 @vertex
-fn vs(@builtin(vertex_index) vid: u32) -> VOut {
-    // polar grid: dense near the camera, reaching 60 km
-    let quad = vid / 6u;
-    let corner = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u))[vid % 6u];
-    let ring = quad / 32u + corner.y;
-    let seg = quad % 32u + corner.x;
-    let r = select(0.0, 2.0 * pow(1.175, f32(ring)), ring > 0u);
-    let a = f32(seg) / 32.0 * 6.2831853;
-    let p = G.cam_pos.xz + vec2f(cos(a), sin(a)) * r;
-    let rel = vec3f(p.x, G.world.y, p.y) - G.cam_pos.xyz;
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
+    let node = nodes[ni];
+    let b = (node.info >> 4u) & 15u;
+    let rot = body_rot(b);
+    let sea = body_sea(b);
+    var g = vec2f(f32(vid % 33u), f32(vid / 33u));
+    var gp = node_grid(node, g);
+    let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * sea));
+    let k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
+    if (k > 0.0) {
+        g = g - fract(g * 0.5) * 2.0 * k;
+        gp = node_grid(node, g);
+    }
+    let rel = node.center_rel + rot * (gp.off + gp.dir * sea);
     var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
+    o.up = rot * gp.dir;
+    o.depth = sea - terrain_height(b, gp.wp, gp.dir);
+    o.body = b;
     return o;
 }
 
-fn wave_normal(p: vec2f, dist: f32) -> vec3f {
+fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;
-    var d = vec2f(0.0);
     let fade = 1.0 - smoothstep(200.0, 2500.0, dist);
-    d += vnoise_d(p * 0.08 + vec2f(t * 0.05, t * 0.03), 61u).yz * 0.08;
-    d += vnoise_d(p * 0.35 - vec2f(t * 0.11, -t * 0.07), 62u).yz * 0.05 * fade;
-    d += vnoise_d(p * 1.4 + vec2f(t * 0.3, t * 0.21), 63u).yz * 0.025 * fade;
-    return normalize(vec3f(-d.x, 1.0, -d.y));
+    // every octave fades out before its wavelength shrinks below a pixel
+    var d = vnoise3(wpos_add(wp, vec3f(t * 0.6, 0.0, t * 0.4)), 5, 6u, 61u).yzw * 0.08 * (1.0 - smoothstep(600.0, 6000.0, dist));
+    d += vnoise3(wpos_add(wp, vec3f(-t * 0.3, 0.0, t * 0.2)), 3, 3u, 62u).yzw * 0.05 * fade;
+    d += vnoise3(wpos_add(wp, vec3f(t * 0.21, 0.0, t * 0.15)), 3, 1u, 63u).yzw * 0.025 * fade;
+    let dr = rot * d;
+    return normalize(up - (dr - up * dot(dr, up)));
 }
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
-    let wp = i.rel + G.cam_pos.xyz;
-    let h = terrain_height(wp.xz);
-    let depth = G.world.y - h;
-    if (depth < 0.0) { discard; }
+    let up = normalize(i.up);
     let dist = length(i.rel);
     let v = i.rel / max(dist, 1e-3);
-    let n = wave_normal(wp.xz, dist);
+    let n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
     let r = reflect(v, n);
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
-    let refl = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.01), r.z)));
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    let sh = shadow_factor(i.rel, vec3f(0.0, 1.0, 0.0), dist);
+    // sky lookups expect +Y up: express the reflection in this point's own frame
+    let rl = align_to_y(r, up);
+    let refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
+    let sun = G.sun_color.rgb * G.sun_dir.w * lit;
+    let sh = shadow_factor(i.rel, up, dist);
     let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 30.0 * sh;
     let deep = vec3f(0.006, 0.03, 0.035) * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * 0.3);
-    var col = mix(deep, refl, fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-depth * 0.35), 0.0, 1.0);
+    var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
+    let alpha = clamp(1.0 - exp(-i.depth * 0.35), 0.0, 1.0);
     let a = max(alpha, fres);
     return vec4f(apply_fog(col, i.rel), a);
 }

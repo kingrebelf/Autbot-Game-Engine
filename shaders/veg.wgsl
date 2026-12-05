@@ -8,6 +8,12 @@ struct Arch { lod_d: vec4f, bound: vec4f };
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
 @group(2) @binding(1) var<storage, read> visible: array<u32>;
 @group(2) @binding(2) var<storage, read> archs: array<Arch>;
+// Per-tile transform: instances are stored in their streaming tile's local
+// frame (+Y = local up on the planet); columns of the tile -> render rotation
+// in xyz, camera-relative tile origin in w.
+struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
+@group(2) @binding(3) var<storage, read> tile_xf: array<TileXf>;
+const TILE_CAP: u32 = 1024u;
 
 struct VIn {
     @location(0) pos: vec3f,
@@ -51,12 +57,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
     let n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
     let phase = f32(id % 97u) * 0.37;
-    let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
-    let rel = world - G.cam_pos.xyz;
+    let T = tile_xf[id / TILE_CAP];
+    let trot = mat3x3f(T.r0.xyz, T.r1.xyz, T.r2.xyz);
+    let root = vec3f(T.r0.w, T.r1.w, T.r2.w) + trot * inst.pos; // camera-relative
+    let rel = root + trot * rp + wind_offset(root + G.cam_pos.xyz + rp, v.color.a * (0.25 + 0.2 * scale), phase);
     var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
-    o.normal = n;
+    o.normal = trot * n;
     let tint = 0.88 + 0.24 * rand_u(id * 3u + 1u);
     o.color = v.color.rgb * tint;
     o.uv = v.uv;
@@ -64,7 +72,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     // Far trees dissolve into the terrain canopy layer.
     let arch = archs[inst.packed & 0xffu];
-    let d = length(inst.pos - G.cam_pos.xyz);
+    let d = length(root);
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
     o.seed = id;
     return o;

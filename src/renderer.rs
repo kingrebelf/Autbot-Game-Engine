@@ -1,7 +1,7 @@
 //! wgpu renderer: GPU-driven vegetation, CDLOD terrain, cascaded shadows,
 //! physically based sky, water, MSAA + alpha-to-coverage, HDR post.
 
-use crate::forest::{Instance, Upload, TILE_CAP};
+use crate::forest::{Instance, TileXf, Upload, TILE_CAP};
 use crate::terrain::{Node, GRID};
 use crate::treegen::{Archetype, Mesh, Vertex};
 use bytemuck::{Pod, Zeroable};
@@ -14,7 +14,9 @@ pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const MAX_STAMPS: usize = 128;
+pub const MAX_STAMPS: usize = 128;
+/// size of the `Planets` uniform block: 8 bodies, 96 recipe layers, the grass node and cell
+pub const PLANETS_SIZE: u64 = 8 * 176 + 96 * 64 + 64 + 16;
 const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
 const MAX_ENTS: usize = 4096;
@@ -38,6 +40,10 @@ pub struct Globals {
     pub cascade_splits: [f32; 4],
     pub misc: [f32; 4],
     pub frustum: [[f32; 4]; 6],
+    // planet additions (see shaders/common.wgsl)
+    pub planet: [f32; 4],
+    pub space: [f32; 4],
+    pub inertial: [[f32; 4]; 3],
 }
 
 #[repr(C)]
@@ -99,6 +105,12 @@ pub struct FrameData<'a> {
     pub cull_planes: [[Vec4; 6]; NUM_VIEWS],
     pub nodes: &'a [Node],
     pub shadow_nodes: &'a [Node],
+    /// nodes that need the sea-level surface drawn
+    pub water_nodes: &'a [Node],
+    /// the `Planets` uniform block (see shaders/planet.wgsl)
+    pub planets: &'a [u8],
+    /// one transform per vegetation tile slot
+    pub tile_xf: &'a [TileXf],
     pub entities: &'a [EntityDraw],
     pub glyphs: &'a [Glyph],
     pub post: [f32; 4],
@@ -124,6 +136,7 @@ pub struct Renderer {
     pub msaa: u32,
     globals_buf: wgpu::Buffer,
     stamps_buf: wgpu::Buffer,
+    planets_buf: wgpu::Buffer,
     pass_buf: wgpu::Buffer,
     shadow_tex: wgpu::Texture,
     shadow_layers: Vec<wgpu::TextureView>,
@@ -162,6 +175,9 @@ pub struct Renderer {
     grid_index_count: u32,
     nodes_buf: wgpu::Buffer,
     shadow_nodes_buf: wgpu::Buffer,
+    water_nodes_buf: wgpu::Buffer,
+    bg_water: wgpu::BindGroup,
+    tile_xf_buf: wgpu::Buffer,
     bg_terrain: wgpu::BindGroup,
     bg_terrain_shadow: wgpu::BindGroup,
     // grass
@@ -213,7 +229,7 @@ pub struct RenderStats {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = if with_common { format!("{}\n{}", include_str!("../shaders/common.wgsl"), src) } else { src.to_string() };
+    let full = if with_common { format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), src) } else { src.to_string() };
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -305,7 +321,8 @@ impl Renderer {
 
         // --- shared resources
         let globals_buf = buf(&device, "globals", std::mem::size_of::<Globals>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
-        let stamps_buf = buf(&device, "stamps", (MAX_STAMPS * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let stamps_buf = buf(&device, "stamps", (MAX_STAMPS * 48) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let planets_buf = buf(&device, "planets", PLANETS_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let pass_buf = buf(&device, "pass", PASS_STRIDE * 8, wgpu::BufferUsages::UNIFORM | copy_dst);
         let (shadow_tex, shadow_layers) = Self::make_shadow(&device, shadow_res);
         let sky_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -376,6 +393,7 @@ impl Renderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry { binding: 5, visibility: ALL, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                uniform_entry(6, false, ALL),
             ],
         });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
@@ -390,6 +408,7 @@ impl Renderer {
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(sky) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&lin_sampler) },
+                    wgpu::BindGroupEntry { binding: 6, resource: planets_buf.as_entire_binding() },
                 ],
             })
         };
@@ -484,6 +503,7 @@ impl Renderer {
         let inst_bytes = total_slots as u64 * TILE_CAP as u64 * 16;
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
         let counts_buf = buf(&device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | copy_dst);
+        let tile_xf_buf = buf(&device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | copy_dst);
         log::info!("instance pool: {} tile slots, {} MB", total_slots, inst_bytes / 1_000_000);
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -497,14 +517,15 @@ impl Renderer {
                 storage_entry(4, false, cs),
                 storage_entry(5, false, cs),
                 uniform_entry(6, false, cs),
+                storage_entry(7, true, cs),
             ],
         });
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
-            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf)],
+            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_xf_buf);
 
         // --- terrain
         let mut grid_idx = vec![];
@@ -521,13 +542,15 @@ impl Renderer {
             }
         }
         let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX });
-        let nodes_buf = buf(&device, "nodes", (MAX_NODES * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
-        let shadow_nodes_buf = buf(&device, "shadow nodes", (MAX_NODES * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let nodes_buf = buf(&device, "nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let shadow_nodes_buf = buf(&device, "shadow nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let water_nodes_buf = buf(&device, "water nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bgl_storage_r = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("storage r"), entries: &[storage_entry(0, true, vf)] });
         let bgl_storage_w = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("storage w"), entries: &[storage_entry(0, false, cs)] });
         let one = |b: &wgpu::Buffer, l: &wgpu::BindGroupLayout| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
         let bg_terrain = one(&nodes_buf, &bgl_storage_r);
         let bg_terrain_shadow = one(&shadow_nodes_buf, &bgl_storage_r);
+        let bg_water = one(&water_nodes_buf, &bgl_storage_r);
 
         // --- grass
         let tuft_cap = 600 * 600;
@@ -662,7 +685,7 @@ impl Renderer {
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
-        let p_water = render("water", &l_simple, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
+        let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
         let l_post = layout(&[Some(&bgl_post)]);
@@ -683,6 +706,7 @@ impl Renderer {
             msaa,
             globals_buf,
             stamps_buf,
+            planets_buf,
             pass_buf,
             shadow_tex,
             shadow_layers,
@@ -719,6 +743,9 @@ impl Renderer {
             grid_index_count: grid_idx.len() as u32,
             nodes_buf,
             shadow_nodes_buf,
+            water_nodes_buf,
+            bg_water,
+            tile_xf_buf,
             bg_terrain,
             bg_terrain_shadow,
             tuft_buf,
@@ -796,6 +823,7 @@ impl Renderer {
         args: &wgpu::Buffer,
         visible: &wgpu::Buffer,
         cull: &wgpu::Buffer,
+        tile_xf: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -803,9 +831,9 @@ impl Renderer {
         let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull bg"),
             layout: bgl_cull,
-            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull)],
+            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_xf)],
         });
-        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch)] });
+        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf)] });
         (bg_cull, bg_veg)
     }
 
@@ -866,6 +894,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.sky_view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.lin_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: self.planets_buf.as_entire_binding() },
             ],
         });
         self.shadow_tex = tex;
@@ -878,7 +907,8 @@ impl Renderer {
         self.total_slots = total_slots;
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf);
+        self.tile_xf_buf = buf(&self.device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_xf_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -907,7 +937,7 @@ impl Renderer {
         }
     }
 
-    pub fn write_stamps(&self, stamps: &[crate::noise::Stamp]) {
+    pub fn write_stamps(&self, stamps: &[crate::procgen::GpuStamp]) {
         let n = stamps.len().min(MAX_STAMPS);
         if n > 0 {
             self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&stamps[..n]));
@@ -985,7 +1015,20 @@ impl Renderer {
         }
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
         let n_nodes = f.nodes.len().min(MAX_NODES);
-        q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
+        if n_nodes > 0 {
+            q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
+        }
+        let n_wnodes = f.water_nodes.len().min(MAX_NODES);
+        if n_wnodes > 0 {
+            q.write_buffer(&self.water_nodes_buf, 0, bytemuck::cast_slice(&f.water_nodes[..n_wnodes]));
+        }
+        if f.planets.len() as u64 == PLANETS_SIZE {
+            q.write_buffer(&self.planets_buf, 0, f.planets);
+        }
+        let n_xf = f.tile_xf.len().min(self.total_slots as usize);
+        if n_xf > 0 {
+            q.write_buffer(&self.tile_xf_buf, 0, bytemuck::cast_slice(&f.tile_xf[..n_xf]));
+        }
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(&f.shadow_nodes[..n_snodes]));
@@ -1126,10 +1169,12 @@ impl Renderer {
                 }
                 draws += n_ents as u32;
             }
-            pass.set_pipeline(&self.p_terrain);
-            pass.set_bind_group(2, &self.bg_terrain, &[]);
-            pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
+            if n_nodes > 0 {
+                pass.set_pipeline(&self.p_terrain);
+                pass.set_bind_group(2, &self.bg_terrain, &[]);
+                pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
+            }
             if n_tufts > 0 {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
@@ -1137,8 +1182,12 @@ impl Renderer {
             }
             pass.set_pipeline(&self.p_sky);
             pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.p_water);
-            pass.draw(0..64 * 32 * 6, 0..1);
+            if n_wnodes > 0 {
+                pass.set_pipeline(&self.p_water);
+                pass.set_bind_group(2, &self.bg_water, &[]);
+                pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
+            }
             draws += 5;
         }
         // post

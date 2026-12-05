@@ -25,6 +25,9 @@ pub struct Entity {
     /// Arbitrary agent-defined data (health, dialogue, quest state...).
     pub data: serde_json::Value,
     pub collider: bool,
+    /// Name of the body the entity is on ("" = the home planet). `position` is in that body's local site frame.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub body: String,
 }
 
 impl Default for Entity {
@@ -43,6 +46,7 @@ impl Default for Entity {
             tags: vec![],
             data: serde_json::Value::Null,
             collider: true,
+            body: String::new(),
         }
     }
 }

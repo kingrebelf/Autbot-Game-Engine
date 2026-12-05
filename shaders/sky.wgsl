@@ -20,7 +20,8 @@ fn ray_sphere(o: vec3f, d: vec3f, r: f32) -> vec2f {
 }
 
 fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
-    let o = vec3f(0.0, R_GROUND + 300.0 + max(G.cam_pos.y, 0.0), 0.0);
+    // the LUT is baked for the lower atmosphere; the sky pass fades it out towards space
+    let o = vec3f(0.0, R_GROUND + 300.0 + clamp(G.space.x, 0.0, 9000.0), 0.0);
     let ta = ray_sphere(o, dir, R_ATMO);
     var t_end = ta.y;
     let tg = ray_sphere(o, dir, R_GROUND);
@@ -80,8 +81,9 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     }
     let dir = vec3f(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
     var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), G.sun_dir.xyz);
+    c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
-    c += vec3f(0.004, 0.006, 0.012);
+    c += vec3f(0.004, 0.006, 0.012) * max(G.space.y, 0.15);
     textureStore(lut_out, gid.xy, vec4f(c, 1.0));
 }
 
@@ -100,16 +102,18 @@ fn vs(@builtin(vertex_index) vid: u32) -> VOut {
 }
 
 fn clouds(dir: vec3f, sky: vec3f) -> vec4f {
-    if (dir.y <= 0.01) { return vec4f(0.0); }
+    if (dir.y <= 0.01 || G.space.y < 0.5) { return vec4f(0.0); }
     let t = (2200.0 - G.cam_pos.y) / dir.y;
-    let p = G.cam_pos.xz + dir.xz * t + vec2f(G.cam_pos.w * 6.0, G.cam_pos.w * 2.0);
-    let base = fbm(p / 3200.0, 5u, 101u) * 0.5 + 0.5;
+    if (t < 0.0) { return vec4f(0.0); } // above the cloud layer
+    // world-anchored (body space) so the clouds stay put as the camera moves
+    let p = wpos_add(wpos_from_rel(0u, dir * t), vec3f(G.cam_pos.w * 6.0, 0.0, G.cam_pos.w * 2.0));
+    let base = fbm3(p, 5, 14u, 5u, 101u) * 0.5 + 0.5;
     let cov = smoothstep(0.52, 0.75, base);
     if (cov <= 0.0) { return vec4f(0.0); }
-    let thick = fbm(p / 900.0 + vec2f(5.2), 3u, 102u) * 0.5 + 0.5;
+    let thick = fbm3(p, 1, 10u, 3u, 102u) * 0.5 + 0.5;
     // fake self-shadowing: sample towards the sun
-    let ps = p + G.sun_dir.xz * 250.0;
-    let shadow = smoothstep(0.52, 0.85, fbm(ps / 3200.0, 5u, 101u) * 0.5 + 0.5);
+    let ps = wpos_add(p, (G.sun_dir.xyz * body_rot(0u)) * 250.0);
+    let shadow = smoothstep(0.52, 0.85, fbm3(ps, 5, 14u, 5u, 101u) * 0.5 + 0.5);
     let sun = G.sun_color.rgb * G.sun_dir.w;
     let lit = sun * (1.0 - shadow * 0.7) * 0.9 + sky * 0.8;
     let col = lit * mix(0.85, 1.0, thick);
@@ -121,18 +125,40 @@ fn clouds(dir: vec3f, sky: vec3f) -> vec4f {
 fn fs(i: VOut) -> @location(0) vec4f {
     let wp = G.inv_view_proj * vec4f(i.ndc, 1e-6, 1.0);
     let dir = normalize(wp.xyz / wp.w);
-    var col = sky_radiance(dir);
-    if (dir.y < 0.0) { col = sky_radiance(normalize(vec3f(dir.x, 0.0, dir.z))) * 0.6; }
+    let sp = G.space.w; // 0 on the ground, 1 in space or on an airless body
+    // the visible horizon dips below the horizontal with altitude: measure elevation from it
+    let rr = G.planet.w / (G.planet.w + max(G.space.x, 0.0));
+    let sin_dip = sqrt(max(1.0 - rr * rr, 0.0));
+    let ey = (dir.y + sin_dip) / (1.0 + sin_dip);
+    let hz = dir.xz / max(length(dir.xz), 1e-5);
+    var col = sky_radiance(vec3f(hz.x * sqrt(max(1.0 - ey * ey, 0.0)), ey, hz.y * sqrt(max(1.0 - ey * ey, 0.0)))) * (1.0 - sp);
+    if (ey < 0.0) { col = sky_radiance(vec3f(hz.x, 0.0, hz.y)) * 0.6 * (1.0 - sp); }
+    // atmosphere seen from outside: a thin sunlit rim around the planet
+    if (sp > 0.0 && G.space.y > 0.0) {
+        let c = G.planet.xyz;
+        let tca = dot(c, dir);
+        if (tca > 0.0) {
+            let hgt = sqrt(max(dot(c, c) - tca * tca, 0.0)) - G.planet.w;
+            let lit = smoothstep(-0.2, 0.3, dot(normalize(dir * tca - c), G.sun_dir.xyz));
+            col += vec3f(0.25, 0.5, 1.0) * exp(-max(hgt, 0.0) / 9000.0) * lit * G.sun_dir.w * 0.3 * G.space.y * sp;
+        }
+    }
     // sun disk
     let mu = dot(dir, G.sun_dir.xyz);
     let disk = smoothstep(0.99985, 0.99993, mu);
     col += G.sun_color.rgb * G.sun_dir.w * disk * 40.0;
-    // stars
-    if (G.sun_dir.y < 0.05 && dir.y > 0.0) {
-        let s = dir.xz / (dir.y + 0.3) * 400.0;
-        let h = hash2(i32(floor(s.x)), i32(floor(s.y)), 77u);
-        let star = select(0.0, 1.0, (h & 0xfffu) < 3u) * smoothstep(0.05, -0.1, G.sun_dir.y);
-        col += vec3f(star * 0.6);
+    // stars, fixed to the star system (cube-mapped so they cover the whole sphere)
+    let star_vis = max(select(0.0, smoothstep(0.05, -0.1, G.sun_dir.y), dir.y > 0.0), sp);
+    if (star_vis > 0.0) {
+        let di = vec3f(dot(G.inertial0.xyz, dir), dot(G.inertial1.xyz, dir), dot(G.inertial2.xyz, dir));
+        let ad = abs(di);
+        var s2 = di.xz / ad.y;
+        var fid = select(0u, 1u, di.y < 0.0);
+        if (ad.x >= ad.y && ad.x >= ad.z) { s2 = di.yz / ad.x; fid = select(2u, 3u, di.x < 0.0); }
+        else if (ad.z >= ad.y) { s2 = di.xy / ad.z; fid = select(4u, 5u, di.z < 0.0); }
+        let s = s2 * 300.0;
+        let h = hash2(i32(floor(s.x)), i32(floor(s.y)), 77u + fid);
+        col += vec3f(select(0.0, 0.6, (h & 0xfffu) < 3u) * star_vis);
     }
     let cl = clouds(dir, col);
     col = mix(col, cl.rgb, cl.a);

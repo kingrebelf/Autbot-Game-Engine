@@ -30,27 +30,40 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     var out: Tuft;
     out.a = vec4f(0.0, 0.0, 0.0, -1.0);
     out.b = vec4f(0.0, 1.0, 0.0, 0.0);
-    let gx = ii % n_side;
-    let gz = ii / n_side;
-    let base_cell = floor(G.cam_pos.xz / SPACING) - vec2f(f32(n_side / 2u));
-    let cell = base_cell + vec2f(f32(gx), f32(gz));
-    let ci = vec2i(i32(cell.x), i32(cell.y));
-    let h0 = hash2(ci.x, ci.y, 0x6a55u);
+    // The grass lattice lives on the camera's cube face (see Planets.grass),
+    // so tufts stay put on the planet as the camera moves.
+    if ((body_flags(0u) & 2u) == 0u) { tufts_w[ii] = out; return; }
+    let node = PL.grass;
+    // offset from the lattice origin cell (the origin is snapped so it rarely moves; the
+    // camera's offset from it rides in the node's two morph fields)
+    let go = vec2i(i32(ii % n_side), i32(ii / n_side)) - vec2i(i32(n_side / 2u)) + vec2i(i32(node.morph_start), i32(node.morph_end));
+    let ci = PL.grass_cell.xy + go;
+    let h0 = hash3(vec3i(ci, PL.grass_cell.w), 0x6a55u);
     let jitter = vec2f(f32(h0 & 0xffffu), f32(h0 >> 16u)) / 65535.0;
-    let p = (cell + jitter) * SPACING;
-    let dist = length(p - G.cam_pos.xz);
+    let sp = sphere_point(node.uv0, node.info & 15u, (vec2f(go) + jitter) * node.half);
+    let off = sp.off * PL.bodies[0].center.w;
+    let wp = wpos_add(WPos(node.pos_i, node.pos_f), off);
+    let rot = body_rot(0u);
+    let flat = node.center_rel + rot * off;
+    let dist = length(flat.xz);
     let keep = 1.0 - smoothstep(radius * 0.35, radius, dist);
     if (dist > radius || f32((h0 >> 7u) & 0xffu) / 255.0 > keep + 0.15) { tufts_w[ii] = out; return; }
-    let h = terrain_height(p);
-    let n = terrain_normal(p, 0.6);
-    let slope = 1.0 - n.y;
-    let dens_forest = forest_density(p, h, slope);
-    var amount = (1.0 - dens_forest * 0.75) * (1.0 - smoothstep(0.3, 0.5, slope));
-    amount *= smoothstep(G.world.y + 1.0, G.world.y + 2.5, h) * (1.0 - smoothstep(1100.0, 1300.0, h));
-    amount *= 0.6 + 0.5 * (fbm(p * 0.05, 2u, 5u) * 0.5 + 0.5);
+    let h = terrain_height(0u, wp, sp.dir);
+    let t1 = tangent_x(sp.dir);
+    let t2 = cross(sp.dir, t1);
+    let nb = normalize(sp.dir * 1.2
+        + t1 * (terrain_height(0u, wpos_add(wp, -t1 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t1 * 0.6), sp.dir))
+        + t2 * (terrain_height(0u, wpos_add(wp, -t2 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t2 * 0.6), sp.dir)));
+    let slope = 1.0 - dot(nb, sp.dir);
+    let dens_forest = forest_density(0u, wp, sp.dir, h, slope);
+    var amount = (1.0 - dens_forest * 0.75) * (1.0 - smoothstep(0.3, 0.5, slope)) * vegetation_mask(0u, wp);
+    let tl = PL.bodies[0].biome0.zw;
+    amount *= smoothstep(body_sea(0u) + 1.0, body_sea(0u) + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
+    amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
     if (rand_u(h0) > amount) { tufts_w[ii] = out; return; }
-    out.a = vec4f(p.x, h, p.y, amount);
-    out.b = vec4f(n, keep);
+    // stored in the camera's tangent frame (x, height, z), like G.cam_pos
+    out.a = vec4f(flat + rot * (sp.dir * h) + G.cam_pos.xyz, amount);
+    out.b = vec4f(rot * nb, keep);
     tufts_w[ii] = out;
 }
 

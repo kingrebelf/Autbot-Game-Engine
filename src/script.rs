@@ -2,9 +2,10 @@
 //! entities (`fn update(dt)` runs every frame, `ID` is the entity id) or as
 //! named global scripts. Scripts talk to the world through the functions below.
 
-use crate::noise::{self, Stamp, WorldParams};
+use crate::procgen::{self, BodyData, Stamp};
 use crate::scene::Entity;
-use glam::Vec2;
+use crate::universe::Site;
+use std::sync::Arc;
 use rhai::{Array, Dynamic, Engine as Rhai, Scope, AST};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,8 +16,10 @@ pub struct ScriptCtx {
     pub entities: Vec<Entity>,
     pub player_pos: [f32; 3],
     pub time: f64,
-    pub world: Option<WorldParams>,
-    pub stamps: Vec<Stamp>,
+    /// the body the player is on: surface data, local site frame, terrain edits
+    pub world: Option<(Arc<BodyData>, Site, Arc<Vec<Stamp>>)>,
+    /// true while the player is on the home planet (entities spawned there need no body name)
+    pub home_body: bool,
     pub commands: Vec<String>,
     pub logs: Vec<String>,
     pub next_id: u32,
@@ -144,9 +147,91 @@ impl Scripts {
         r.register_fn("terrain_height", move |x: f64, z: f64| -> f64 {
             let c = c.borrow();
             match &c.world {
-                Some(w) => noise::terrain_height(Vec2::new(x as f32, z as f32), w, &c.stamps) as f64,
+                Some((body, site, stamps)) => body.height_dir(site.dir(x, z), stamps) as f64,
                 None => 0.0,
             }
+        });
+        // ---- procedural generation helpers (site-local x, z on the body the player is on)
+        let c = ctx.clone();
+        r.register_fn("noise", move |x: f64, z: f64, wavelength: f64, octaves: i64, seed: i64| -> f64 {
+            let c = c.borrow();
+            match &c.world {
+                Some((_, site, _)) => {
+                    let (k, n) = procgen::wavelength_to_kn(wavelength as f32);
+                    procgen::fbm3(procgen::WPos::from_d(site.dir(x, z) * site.radius), k, n, octaves.clamp(1, 12) as u32, seed as u32) as f64
+                }
+                None => 0.0,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("slope_deg", move |x: f64, z: f64| -> f64 {
+            let c = c.borrow();
+            match &c.world {
+                Some((body, site, stamps)) => {
+                    let dir = site.dir(x, z);
+                    (body.normal_dir(dir, stamps, 1.0).dot(dir.as_vec3()).clamp(-1.0, 1.0).acos() as f64).to_degrees()
+                }
+                None => 0.0,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("forest_density", move |x: f64, z: f64| -> f64 {
+            let c = c.borrow();
+            match &c.world {
+                Some((body, site, stamps)) => {
+                    let dir = site.dir(x, z);
+                    let up = dir.as_vec3();
+                    let h = body.height_dir(dir, stamps);
+                    body.forest_density(procgen::WPos::from_d(dir * body.radius), up, h, 1.0 - body.normal_dir(dir, stamps, 1.0).dot(up)) as f64
+                }
+                None => 0.0,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("biome", move |x: f64, z: f64| -> String {
+            let c = c.borrow();
+            match &c.world {
+                Some((body, site, stamps)) => {
+                    let dir = site.dir(x, z);
+                    let up = dir.as_vec3();
+                    let h = body.height_dir(dir, stamps);
+                    body.biome_name(procgen::WPos::from_d(dir * body.radius), up, h, 1.0 - body.normal_dir(dir, stamps, 1.0).dot(up)).to_string()
+                }
+                None => String::new(),
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("is_water", move |x: f64, z: f64| -> bool {
+            let c = c.borrow();
+            match &c.world {
+                Some((body, site, stamps)) => body.has_water && body.height_dir(site.dir(x, z), stamps) < body.sea_level,
+                None => false,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("scatter", move |mesh: &str, count: i64, x: f64, z: f64, radius: f64, seed: i64| -> Array {
+            let mut c = c.borrow_mut();
+            let Some((body, site, stamps)) = c.world.clone() else { return Array::new() };
+            let pts = procgen::scatter(&body, &stamps, site.dir(x, z), radius, count.clamp(0, 2000) as usize, &procgen::ScatterRule::default(), seed as u64);
+            let home = c.home_body;
+            let mut ids = Array::new();
+            for q in pts {
+                let l = site.to_local(q.dir * site.radius);
+                c.next_id += 1;
+                let id = c.next_id;
+                c.entities.push(Entity {
+                    id,
+                    name: format!("{mesh}_{id}"),
+                    mesh: mesh.to_string(),
+                    position: [l.x as f32, 0.0, l.z as f32],
+                    rotation: [q.yaw_deg, 0.0, 0.0],
+                    snap_to_ground: true,
+                    body: if home { String::new() } else { body.name.clone() },
+                    ..Default::default()
+                });
+                ids.push(Dynamic::from_int(id as i64));
+            }
+            ids
         });
         let c = ctx.clone();
         r.register_fn("time", move || -> f64 { c.borrow().time });
@@ -167,7 +252,11 @@ impl Scripts {
             let mut c = c.borrow_mut();
             c.next_id += 1;
             let id = c.next_id;
-            c.entities.push(Entity { id, name: format!("{mesh}_{id}"), mesh: mesh.to_string(), position: [x as f32, y as f32, z as f32], ..Default::default() });
+            let body = match (&c.world, c.home_body) {
+                (Some((b, _, _)), false) => b.name.clone(),
+                _ => String::new(),
+            };
+            c.entities.push(Entity { id, name: format!("{mesh}_{id}"), mesh: mesh.to_string(), position: [x as f32, y as f32, z as f32], body, ..Default::default() });
             id as i64
         });
         let c = ctx.clone();

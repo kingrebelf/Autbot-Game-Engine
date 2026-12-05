@@ -13,7 +13,6 @@ mod forest;
 mod mcp;
 mod noise;
 mod player;
-#[allow(dead_code)]
 mod procgen;
 mod renderer;
 mod scene;
@@ -21,11 +20,9 @@ mod script;
 mod settings;
 mod terrain;
 mod treegen;
-#[allow(dead_code)]
 mod universe;
 
 use engine::Engine;
-use glam::Vec3;
 use player::Mode;
 use renderer::Renderer;
 use settings::Settings;
@@ -155,13 +152,7 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
         }
     }
     if let Some([x, z, hgt, yaw, pitch]) = o.cam {
-        let g = e.ground(x, z);
-        e.player.pos = Vec3::new(x, g + hgt, z);
-        e.player.yaw = yaw.to_radians();
-        e.player.pitch = pitch.to_radians();
-        if hgt > 2.0 {
-            e.player.mode = Mode::Fly;
-        }
+        e.place_camera(x, z, hgt, yaw, pitch);
     }
     log::info!("engine ready in {:.2}s", t0.elapsed().as_secs_f32());
     e
@@ -223,18 +214,15 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
     });
     let view = tex.create_view(&Default::default());
     e.player.mode = Mode::Fly;
-    let start = e.player.pos;
+    let start = e.player_local();
     e.settle(120.0);
     let mut times = vec![];
     for i in 0..o.frames {
         // fly a straight line low over the canopy at 25 m/s, turning slowly
         let t = i as f32 / 60.0;
-        let x = start.x + t * 25.0;
-        let z = start.z + (t * 0.2).sin() * 200.0;
-        let g = e.ground(x, z);
-        e.player.pos = Vec3::new(x, g + 35.0, z);
-        e.player.yaw = 1.2 + (t * 0.1).sin() * 0.6;
-        e.player.pitch = -0.12;
+        let x = start.x as f32 + t * 25.0;
+        let z = start.z as f32 + (t * 0.2).sin() * 200.0;
+        e.place_camera(x, z, 35.0, (1.2 + (t * 0.1).sin() * 0.6f32).to_degrees(), (-0.12f32).to_degrees());
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, o.width, o.height);
@@ -350,8 +338,7 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta } = event {
             if st.captured && !st.engine.console.open {
                 let sens = 0.0022 * (st.engine.settings.fov / 70.0);
-                st.engine.player.yaw += delta.0 as f32 * sens;
-                st.engine.player.pitch = (st.engine.player.pitch - delta.1 as f32 * sens).clamp(-1.55, 1.55);
+                st.engine.player.turn(delta.0 as f32 * sens, -delta.1 as f32 * sens);
             }
         }
     }
@@ -382,7 +369,7 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                st.engine.player.fly_speed = (st.engine.player.fly_speed * 1.2f32.powf(d)).clamp(2.0, 2000.0);
+                st.engine.player.fly_speed = (st.engine.player.fly_speed * 1.2f32.powf(d)).clamp(2.0, 20000.0);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };

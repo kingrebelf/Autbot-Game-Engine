@@ -7,20 +7,25 @@ struct Globals {
     view_proj: mat4x4f,        // camera-relative (camera at origin)
     inv_view_proj: mat4x4f,
     cascade_vp: array<mat4x4f, 4>, // camera-relative light matrices
-    cam_pos: vec4f,            // xyz world position, w = time (s)
+    cam_pos: vec4f,            // xyz camera position in the local tangent frame (y = height above the datum, +Y is up), w = time (s)
     sun_dir: vec4f,            // xyz towards sun, w = sun intensity
     sun_color: vec4f,          // rgb, w = ambient intensity
     fog: vec4f,                // x density, y height falloff, z exposure, w wind strength
     screen: vec4f,             // w, h, 1/w, 1/h
     lod: vec4f,                // x lod0->1, y lod1->2, z lod2->3, w tree max distance
-    world: vec4f,              // x size, y water level, z seed (as float bits), w stamp count
+    world: vec4f,              // x planet radius, y water level, z seed (as float bits), w stamp count
     cascade_splits: vec4f,
     misc: vec4f,               // x canopy height, y grass radius, z shadow strength, w debug
     frustum: array<vec4f, 6>,
+    // --- planet additions (see planet.wgsl) ---
+    planet: vec4f,             // xyz centre of the body the camera is on, camera-relative; w = its datum radius
+    space: vec4f,              // x camera altitude above the datum, y atmosphere (0 airless..1), z body count, w 0..1 "in space" factor
+    inertial0: vec4f,          // rows of the render -> star-system rotation (fixed stars)
+    inertial1: vec4f,
+    inertial2: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
-@group(0) @binding(1) var<storage, read> stamps: array<vec4f>;   // pairs: (x,z,r,h),(kind,falloff,_,_)
 @group(0) @binding(2) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
 @group(0) @binding(4) var sky_lut: texture_2d<f32>;
@@ -93,78 +98,8 @@ fn erosion_fbm(p_in: vec2f, octaves: u32, s: u32) -> f32 {
     return a;
 }
 
-fn terrain_height_base(p: vec2f) -> f32 {
-    let s = seed();
-    let wl = G.world.y;
-    let continental = fbm(p / 21000.0, 3u, s ^ 0x11u);
-    let mmask = smoothstep(-0.15, 0.45, fbm(p / 9000.0 + vec2f(17.3), 3u, s ^ 0x22u));
-    let e = erosion_fbm(p / 2600.0, 9u, s ^ 0x33u) * 0.5 + 0.5;
-    let hills = erosion_fbm(p / 420.0, 5u, s ^ 0x44u);
-    let mid = erosion_fbm(p / 1500.0, 4u, s ^ 0x4au);
-    let detail = fbm(p / 38.0, 3u, s ^ 0x55u);
-    var h = 95.0 + continental * 120.0 + mmask * pow(max(e, 0.0), 1.7) * 1250.0
-        + hills * (40.0 + 40.0 * mmask) + mid * 75.0
-        + detail * 1.2;
-    let r = abs(fbm(p / 7000.0 + vec2f(91.7), 4u, s ^ 0x66u));
-    let carve = (1.0 - smoothstep(0.0, 0.045, r)) * (1.0 - mmask * 0.6);
-    h = mix(h, wl - 5.0, carve * smoothstep(wl - 10.0, wl + 60.0, h));
-    let half = G.world.x * 0.5;
-    let edge = (max(abs(p.x), abs(p.y)) - half) / 3000.0;
-    let border = smoothstep(-1.0, 0.6, edge);
-    return mix(h, wl - 60.0, border);
-}
-
-fn terrain_height(p: vec2f) -> f32 {
-    var h = terrain_height_base(p);
-    let n = u32(G.world.w);
-    for (var i = 0u; i < n; i++) {
-        let a = stamps[i * 2u];
-        let b = stamps[i * 2u + 1u];
-        let d = length(p - a.xy);
-        let t = 1.0 - smoothstep(a.z, a.z + max(b.y, 0.01), d);
-        if (t <= 0.0) { continue; }
-        if (b.x < 0.5) { h = mix(h, a.w, t); } else { h += a.w * t; }
-    }
-    return h;
-}
-
-fn terrain_normal(p: vec2f, eps: f32) -> vec3f {
-    let hx0 = terrain_height(p - vec2f(eps, 0.0));
-    let hx1 = terrain_height(p + vec2f(eps, 0.0));
-    let hz0 = terrain_height(p - vec2f(0.0, eps));
-    let hz1 = terrain_height(p + vec2f(0.0, eps));
-    return normalize(vec3f(hx0 - hx1, 2.0 * eps, hz0 - hz1));
-}
-
-// 1 where vegetation may grow, 0 inside flatten/clear edits.
-fn vegetation_mask(p: vec2f) -> f32 {
-    var m = 1.0;
-    let n = u32(G.world.w);
-    for (var i = 0u; i < n; i++) {
-        let a = stamps[i * 2u];
-        let b = stamps[i * 2u + 1u];
-        if (b.x > 0.5 && b.x < 1.5) { continue; }
-        let extra = select(b.y * 0.5, 0.0, b.x >= 1.5);
-        m = min(m, smoothstep(a.z + extra * 0.6, a.z + extra + 2.0, length(p - a.xy)));
-    }
-    return m;
-}
-
-fn forest_density(p: vec2f, h: f32, slope: f32) -> f32 {
-    let n = fbm(p / 1700.0 + vec2f(3.1), 4u, seed() ^ 0x77u) * 0.5 + 0.5;
-    var d = smoothstep(0.30, 0.52, n);
-    d *= 1.0 - smoothstep(1050.0, 1300.0, h);
-    d *= smoothstep(G.world.y + 1.5, G.world.y + 5.0, h);
-    d *= 1.0 - smoothstep(0.45, 0.75, slope);
-    let half = G.world.x * 0.5;
-    if (abs(p.x) > half || abs(p.y) > half) { d = 0.0; }
-    return d * vegetation_mask(p);
-}
-
-fn conifer_factor(p: vec2f, h: f32) -> f32 {
-    let n = fbm(p / 2300.0 + vec2f(41.0), 3u, seed() ^ 0x88u);
-    return clamp(smoothstep(260.0, 650.0, h) + n * 0.6, 0.0, 1.0);
-}
+// The procedural world functions (terrain height, forest density, stamps)
+// live in planet.wgsl, which is appended to this file for every module.
 
 // ----------------------------------------------------------------- lighting
 
@@ -214,24 +149,33 @@ fn shadow_factor(rel_pos: vec3f, n: vec3f, view_dist: f32) -> f32 {
     return mix(mix(1.0, s, G.misc.z), 1.0, fade);
 }
 
+// Mean density of an exponential atmosphere (falloff per metre) between two
+// altitudes, relative to the density at altitude 0.
+fn atmo_mean(a0: f32, a1: f32, falloff: f32) -> f32 {
+    let d = (a1 - a0) * falloff;
+    if (abs(d) < 1e-3) { return exp(-falloff * a0); }
+    return (exp(-falloff * a0) - exp(-falloff * a1)) / d;
+}
+
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     let dist = length(rel_pos);
     let dir = rel_pos / max(dist, 1e-4);
-    let density = G.fog.x;
+    let density = G.fog.x * G.space.y;
     let falloff = G.fog.y;
-    let cam_h = G.cam_pos.y;
-    // Analytic integral of exponential height fog along the ray.
-    let dy = rel_pos.y;
-    var fog_amt = density * exp(-falloff * max(cam_h - G.world.y, 0.0)) * dist;
-    if (abs(dy) > 0.01) {
-        fog_amt *= (1.0 - exp(-falloff * dy)) / (falloff * dy);
-    }
+    // Exponential height fog integrated between the altitudes of the camera
+    // and the shaded point (altitudes follow the curve of the planet).
+    let a0 = max(G.space.x - G.world.y, 0.0);
+    let a1 = max(altitude(rel_pos) - G.world.y, 0.0);
+    let fog_amt = density * dist * atmo_mean(a0, a1, falloff);
     let ext = 1.0 - exp(-fog_amt);
     let sun_amt = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 8.0);
-    let horizon = sky_radiance(normalize(vec3f(dir.x, max(dir.y, 0.02), dir.z)));
+    var horizon = sky_radiance(normalize(vec3f(dir.x, max(dir.y, 0.02), dir.z)));
+    // Far side of the globe seen from altitude: haze is only lit where the sun is up.
+    let far = smoothstep(30000.0, 300000.0, dist);
+    if (far > 0.0) { horizon *= mix(1.0, smoothstep(-0.15, 0.25, dot(local_up(rel_pos), G.sun_dir.xyz)), far); }
     let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * 0.25, sun_amt);
     // Rayleigh-ish blue extinction at very long range (aerial perspective).
-    let aerial = 1.0 - exp(-dist * vec3f(0.8e-5, 1.3e-5, 2.2e-5));
+    let aerial = 1.0 - exp(-dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(0.8e-5, 1.3e-5, 2.2e-5));
     let c = mix(col, horizon, aerial * 0.7);
     return mix(c, inscatter, ext);
 }
