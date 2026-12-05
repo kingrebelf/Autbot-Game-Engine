@@ -125,7 +125,7 @@ fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
     let leaf = vec3f(0.50, 0.62, 0.22);
-    return (1.0 - sky_vis) * leaf * (sun * 0.26 + up * 0.55);
+    return (1.0 - sky_vis) * leaf * (sun * 0.15 + up * 0.38);
 }
 
 // Full shading for an opaque or foliage surface. `rel` is camera-relative

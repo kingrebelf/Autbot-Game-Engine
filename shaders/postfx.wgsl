@@ -368,8 +368,8 @@ fn agx(c: vec3f) -> vec3f {
     v = agx_contrast(v);
     // look: slope / power / saturation
     let l = luma(v);
-    v = pow(max(v, vec3f(0.0)), vec3f(1.22));
-    v = l + 1.25 * (v - l);
+    v = pow(max(v, vec3f(0.0)), vec3f(1.12));
+    v = l + 1.3 * (v - l);
     v = mi * v;
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
