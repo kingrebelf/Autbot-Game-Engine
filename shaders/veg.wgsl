@@ -30,6 +30,8 @@ const TILE_CAP: u32 = 1024u;
 @group(3) @binding(4) var imp_a: texture_2d_array<f32>;
 @group(3) @binding(5) var imp_b: texture_2d_array<f32>;
 @group(3) @binding(6) var veg_samp: sampler;
+// impostor depth in front of the card plane: r = 0.5 + depth / (2 * card half-width) (src/impostor.rs)
+@group(3) @binding(7) var imp_c: texture_2d_array<f32>;
 
 const MAT_BARK: u32 = 0u;
 const MAT_LEAF: u32 = 1u;
@@ -64,6 +66,7 @@ struct VOut {
     @location(10) @interpolate(flat) imp: vec4f,  // impostor: frame a, frame b, blend, view elevation
     @location(11) @interpolate(flat) dither: vec2f, // keep fragment when noise is inside [x, y)
     @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
+    @location(13) @interpolate(flat) imp_r: f32,    // impostor: half-width of the card in metres
 };
 
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -128,6 +131,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     var o: VOut;
     o.imp = vec4f(0.0);
+    o.imp_r = abs(lp.x);
     o.basis = vec3f(cs, 0.0, sn);
     if (mat == MAT_IMPOSTOR) {
         // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
@@ -208,6 +212,7 @@ struct VegMaterial {
     ao: f32,
     alpha: f32,          // coverage before alpha-to-coverage sharpening
     foliage: f32,        // 1 for leaves, needles, fronds and impostors of them
+    depth: vec3f,        // impostors: from the card to the real crown surface (render frame, metres)
 };
 
 // Tangent frame from screen-space derivatives (no vertex tangents needed).
@@ -244,6 +249,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     m.ao = i.ao;
     m.alpha = 1.0;
     m.foliage = 0.0;
+    m.depth = vec3f(0.0);
     var ng = normalize(cross(dp1, dp2));
     if (dot(ng, view) < 0.0) { ng = -ng; }
 
@@ -265,7 +271,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
         let algae = i.color.g * north * (1.0 - smoothstep(0.5, 5.0, i.opos.y)) * (0.4 + 0.6 * patch_n);
-        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.006, 0.0), algae * 0.3);
+        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.006, 0.0), algae * 0.18);
         if (moss > 0.01) {
             let muv = i.uv * 1.7;
             let ma = textureSampleGrad(surf_a, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
@@ -287,7 +293,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = layer == 4 || layer == 5;
-        let thr = mix(0.5, select(0.26, 0.36, needle), smoothstep(12.0, 90.0, dist));
+        // the mips keep the coverage of the full image (vegtex.rs), so the cut stays near one half
+        let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
         let tn = unpack_normal(b, 1.0);
         let card_n = perturb(ng, dp1, dp2, duv1, duv2, vec3f(tn.xy * select(-1.0, 1.0, front), tn.z));
@@ -318,6 +325,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let g2 = duv2 * vec2f(0.25, 0.375);
             a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), i.imp.z);
             b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), i.imp.z);
+            let dz = mix(textureSampleGrad(imp_c, veg_samp, u0, layer, g1, g2).r, textureSampleGrad(imp_c, veg_samp, u1, layer, g1, g2).r, i.imp.z);
+            m.depth = fwd * ((dz - 0.5) * 2.0 * i.imp_r);
             // seen from above the upright card thins out and the cap takes over
             m.alpha = 1.0 - smoothstep(0.82, 0.97, abs(i.imp.w));
         } else {
@@ -325,6 +334,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let u0 = vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25);
             a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
             b = textureSampleGrad(imp_b, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
+            m.depth = vec3f(0.0, (textureSampleGrad(imp_c, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25).r - 0.5) * 2.0 * i.imp_r, 0.0);
             right = i.basis;                               // rotated +X
             up = vec3f(-i.basis.z, 0.0, i.basis.x);        // rotated +Z
             fwd = vec3f(0.0, 1.0, 0.0);
@@ -413,7 +423,9 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
     }
-    let col = lit(s, i.rel, i.clip.xy);
+    // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
+    // puts the sunward half of the crown in light and the far half in its own shade.
+    let col = lit(s, i.rel + m.depth, i.clip.xy);
     return apply_fog(col, i.rel);
 }
 
@@ -429,7 +441,7 @@ fn veg_alpha(i: VOut) -> f32 {
     var a = 1.0;
     if (mat == MAT_LEAF) {
         let needle = layer == 4 || layer == 5;
-        let thr = mix(0.5, select(0.26, 0.36, needle), smoothstep(12.0, 90.0, length(i.rel)));
+        let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
     } else if (mat == MAT_IMPOSTOR) {
         let g1 = duv1 * vec2f(0.25, 0.375);
@@ -442,8 +454,9 @@ fn veg_alpha(i: VOut) -> f32 {
         a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.12, 0.55, ta) - 0.5;
     }
     if (a <= 0.0) { return 0.0; }
-    // spatial noise only: the LOD cross-fade must not shimmer, and both LODs must agree
-    let noise = fract(52.9829189 * fract(dot(i.clip.xy, vec2f(0.06711056, 0.00583715))));
+    // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,
+    // so temporal anti-aliasing resolves the cross-fade to a blend instead of a fixed stipple.
+    let noise = ign(i.clip.xy + vec2f(17.0, 43.0));
     if (noise < i.dither.x || noise >= i.dither.y) { return 0.0; }
     if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
     return 1.0;

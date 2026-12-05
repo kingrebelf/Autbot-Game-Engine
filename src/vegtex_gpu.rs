@@ -125,3 +125,22 @@ fn dump(dir: &str, name: &str, layers: &[vegtex::Layer]) {
         let _ = b.save(format!("{dir}/{name}_{i}_b.png"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The vegetation and culling shaders must parse and validate (assembled as renderer.rs does).
+    #[test]
+    fn vegetation_shaders_validate() {
+        use wgpu::naga;
+        let common = format!("{}
+{}
+{}
+", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
+        let shared = include_str!("../shaders/cull_shared.wgsl");
+        for (name, src) in [("veg", format!("{common}{}", include_str!("../shaders/veg.wgsl"))), ("cull", format!("{common}{shared}
+{}", include_str!("../shaders/cull.wgsl")))] {
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{name}.wgsl: {e:?}"));
+        }
+    }
+}
