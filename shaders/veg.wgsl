@@ -457,13 +457,6 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.
     var col = lit(s, i.rel + m.depth, i.clip.xy);
-    if (!foliage && (i.mat & 0xffu) == MAT_BARK) {
-        // sunlight thrown back up by the forest floor: without it the shaded side of a trunk has only the
-        // blue of the sky and reads as painted blue
-        let sun_up = max(dot(s.up, G.sun_dir.xyz), 0.0);
-        let side = 0.5 - 0.5 * dot(s.n, s.up);
-        col += s.albedo * G.sun_color.rgb * G.sun_dir.w * sun_up * vec3f(0.085, 0.095, 0.045) * side * s.ao;
-    }
     return apply_fog(col, i.rel);
 }
 
