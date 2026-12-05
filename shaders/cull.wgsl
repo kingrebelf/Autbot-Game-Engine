@@ -70,11 +70,12 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let base_r = a.bound.y * scale;
     if (dist - base_r > a.lod_d.w) { return; }
     // Far thinning: drop a stable random subset, the survivors are drawn larger (see veg_thin).
-    let boost = veg_thin(length(rel), base_r, a.thin.xy, id);
+    let boost = veg_thin(length(rel), base_r, a.thin.xy, veg_seed(inst.pos, inst.packed));
     if (boost <= 0.0) { return; }
-    let r = base_r * boost;
+    // trees vary in build from one instance to the next (veg.wgsl): up to 1.42 times as wide as the archetype
+    let r = base_r * boost * select(1.0, 1.3, a.bound.z >= 3.0);
     let nl = u32(a.bound.z);
-    let ds = veg_lod_ds(dist, scale, id, a.thin.zw);
+    let ds = veg_lod_ds(dist, scale, veg_seed(inst.pos, inst.packed), a.thin.zw);
     let main_lod = min(pick_lod(a, ds), nl - 1u);
 
     for (var v = 0u; v < C.counts.y; v++) {

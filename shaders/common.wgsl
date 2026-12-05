@@ -223,6 +223,15 @@ fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
     return dist * select(px, sqrt(px), px > 1.0) / max(scale, 0.5) * jitter;
 }
 
+// The seed of everything that is random about one plant (its tint, its build, where it changes LOD): made from
+// the instance itself, never from the buffer slot it happens to occupy. Tiles are loaded into whichever slot is
+// free, so a slot-based seed would give the same tree another colour and shape after flying away and back.
+fn veg_seed(pos: vec3f, packed: u32) -> u32 {
+    var h = bitcast<u32>(pos.x) * 2654435761u ^ (bitcast<u32>(pos.z) * 2246822519u + 374761393u) ^ (packed * 3266489917u);
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    return (h ^ (h >> 13u)) & 0xffffffu;
+}
+
 fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
     if (thin.x <= 0.0) { return 1.0; }
     let px = 2.0 * radius / max(dist * G.screen.w, 1e-6);
