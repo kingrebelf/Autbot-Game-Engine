@@ -819,7 +819,7 @@ Returns: `{identical, entities: {added, removed, changed}, settings, terrain_edi
 
 ### `make_map`
 
-Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.
+Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch, minimap) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -860,18 +860,19 @@ Returns: `{presets: [{name, about}], fields, usage}`
 
 ### `set_minimap`
 
-The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size.
+The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size, labels.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `enabled` | boolean | no | Show it. |
-| `style` | any | no | Style name or object, as for make_map (default minimal). |
-| `radius_m` | number | no | Metres from the centre to the edge (default 300). Range 20 to 200000. |
-| `size` | number | no | Fraction of the screen height (default 0.26). Range 0.08 to 0.9. |
+| `style` | any | no | Style name or object, as for make_map (default minimap). |
+| `radius_m` | number | no | Metres from the centre to the edge (default 250; houses are named below 180). Range 20 to 200000. |
+| `size` | number | no | Fraction of the screen height (default 0.2). Range 0.08 to 0.9. |
 | `rotate` | boolean | no | Heading up instead of north up. |
 | `round` | boolean | no | Round (default) or square. |
 | `corner` | string | no | Where on screen. One of: top-right, top-left, bottom-right, bottom-left. |
-| `cells` | integer | no | Detail: cells across (16-96, default 64). Range 16 to 96. |
+| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-192, default 160). Range 16 to 192. |
+| `labels` | boolean | no | Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true). |
 
 Returns: `the minimap settings`
 

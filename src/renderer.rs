@@ -19,6 +19,8 @@ pub const MAX_STAMPS: usize = 128;
 pub const PLANETS_SIZE: u64 = 8 * 240 + 96 * 64 + 64 + 16 + 8 * (crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4 * 16) as u64; // (ground agent) + climate fields per body and the biome table
 const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
+/// side of the minimap texture: the most cells a minimap can have
+pub const MINIMAP_TEX: u32 = 192;
 const MAX_ENTS: usize = 4096;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
@@ -137,6 +139,8 @@ pub struct FrameData<'a> {
     pub rebase: Option<(Mat4, Vec3)>,
     pub entities: &'a [EntityDraw],
     pub glyphs: &'a [Glyph],
+    /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR)
+    pub minimap: Option<(u64, u32, &'a [u32])>,
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
@@ -250,6 +254,9 @@ pub struct Renderer {
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
     bg_text: wgpu::BindGroup,
+    /// the minimap image (MINIMAP_TEX square; the minimap uses the top-left cells x cells)
+    minimap_tex: wgpu::Texture,
+    minimap_ver: u64,
     // pipelines
     p_cull: wgpu::ComputePipeline,
     p_finalize: wgpu::ComputePipeline,
@@ -712,7 +719,19 @@ impl Renderer {
         let fs = wgpu::ShaderStages::FRAGMENT;
         let atlas = Self::font_atlas(&device, &queue);
         let glyph_buf = buf(&device, "glyphs", (MAX_GLYPHS * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
-        let text_screen_buf = buf(&device, "text screen", 16, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let text_screen_buf = buf(&device, "text screen", 32, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let minimap_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("minimap"),
+            size: wgpu::Extent3d { width: MINIMAP_TEX, height: MINIMAP_TEX, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let minimap_view = minimap_tex.create_view(&Default::default());
+        let minimap_sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("minimap"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let bgl_text = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("text"),
             entries: &[
@@ -723,7 +742,14 @@ impl Renderer {
                     count: None,
                 },
                 storage_entry(1, true, wgpu::ShaderStages::VERTEX),
-                uniform_entry(2, false, wgpu::ShaderStages::VERTEX),
+                uniform_entry(2, false, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 4, visibility: fs, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
         let bg_text = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -733,6 +759,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas) },
                 wgpu::BindGroupEntry { binding: 1, resource: glyph_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: text_screen_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&minimap_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&minimap_sampler) },
             ],
         });
 
@@ -924,6 +952,8 @@ impl Renderer {
             glyph_buf,
             text_screen_buf,
             bg_text,
+            minimap_tex,
+            minimap_ver: 0,
             p_cull,
             p_finalize,
             p_skybake,
@@ -1330,7 +1360,20 @@ impl Renderer {
         if n_glyphs > 0 {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
         }
-        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32]));
+        let srgb = if self.out_format.is_srgb() { 1.0f32 } else { 0.0 };
+        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, 0.0, 0.0, 0.0]));
+        if let Some((ver, n, px)) = f.minimap {
+            let n = n.min(MINIMAP_TEX);
+            if ver != self.minimap_ver && px.len() >= (n * n) as usize {
+                self.minimap_ver = ver;
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.minimap_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    bytemuck::cast_slice(&px[..(n * n) as usize]),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+                    wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+                );
+            }
+        }
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
@@ -1713,3 +1756,100 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
     p
 }
 
+
+/// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
+/// background picture, into an sRGB target like the game window. For previews in tests.
+#[cfg(test)]
+pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>) -> image::RgbaImage {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: None,
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("device");
+    let (w, h) = bg.dimensions();
+    let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture_with_data(
+        &queue,
+        &wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bg.as_raw(),
+    );
+    let atlas = Renderer::font_atlas(&device, &queue);
+    let mm = device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: MINIMAP_TEX, height: MINIMAP_TEX, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+    if let Some((n, px)) = minimap {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &mm, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&px[..(n * n) as usize]),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+            wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        );
+    }
+    let gb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(glyphs), usage: wgpu::BufferUsages::STORAGE });
+    let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, 1.0, 0.0, 0.0, 0.0]), usage: wgpu::BufferUsages::UNIFORM });
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+    let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("text"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/text.wgsl").into()) });
+    let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &m, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: fmt, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let mv = mm.create_view(&Default::default());
+    let bg_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipe.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas) },
+            wgpu::BindGroupEntry { binding: 1, resource: gb.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: sb.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&mv) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    });
+    let view = target.create_view(&Default::default());
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipe);
+        pass.set_bind_group(0, &bg_group, &[]);
+        pass.draw(0..6, 0..glyphs.len() as u32);
+    }
+    let bpr = (w * 4).div_ceil(256) * 256;
+    let rb = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (bpr * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture: &target, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo { buffer: &rb, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit(Some(enc.finish()));
+    let slice = rb.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let data = slice.get_mapped_range().expect("map");
+    let mut img = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * bpr + x * 4) as usize;
+            img.put_pixel(x, y, image::Rgba([data[o], data[o + 1], data[o + 2], 255]));
+        }
+    }
+    img
+}

@@ -1098,8 +1098,9 @@ impl Engine {
         };
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let mut glyphs = vec![];
+        let mut minimap = None;
         if with_hud {
-            crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
             glyphs.extend(self.hud_glyphs(width, height));
         }
         let srgb = self.renderer.out_format.is_srgb();
@@ -1116,6 +1117,7 @@ impl Engine {
             tile_xf,
             entities: ents,
             glyphs,
+            minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
             grass_radius,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
@@ -2924,6 +2926,7 @@ pub struct FrameOwned {
     pub tile_xf: Vec<TileXf>,
     pub entities: Vec<EntityDraw>,
     pub glyphs: Vec<Glyph>,
+    pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>)>,
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
@@ -2948,6 +2951,7 @@ impl FrameOwned {
             tile_xf: &self.tile_xf,
             entities: &self.entities,
             glyphs: &self.glyphs,
+            minimap: self.minimap.as_ref().map(|(v, n, px)| (*v, *n, px.as_slice())),
             post: self.post,
             grass_radius: self.grass_radius,
             lod_d: self.lod_d,
