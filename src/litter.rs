@@ -460,6 +460,15 @@ pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
     mesh
 }
 
+/// A stone no moss settles on, bleached a little by the sun (vertex colour: r tone up, g = 0).
+fn dry(mut m: Mesh) -> Mesh {
+    for v in m.vertices.iter_mut() {
+        let r = ((v.color & 0xff) as f32 * 1.12).min(255.0) as u32;
+        v.color = (v.color & !0xffff) | r;
+    }
+    m
+}
+
 /// A rock outcrop for steep faces: a stack of level beds, each a jointed block of its
 /// own size, the upper ones stepping back or jutting out as a lip. It is placed upright
 /// and half buried in the slope, so what shows is a set of ledges with real silhouettes
@@ -606,6 +615,9 @@ pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {
         "turf" => (vec![tuft(sp, 0), tuft(sp, 1)], LITTER_DRAW, false),
         "drift" => (vec![drift(sp, 0).lies(), drift(sp, 1).lies()], LITTER_DRAW * 2.0, false),
         "outcrop" => (vec![outcrop(sp, 0), outcrop(sp, 1)], 1.0, true),
+        // the stones of deserts and dry grassland: the same blocks, but nothing grows on them
+        "drystone" => (vec![dry(boulder(sp, 2, 0)).lies(), dry(boulder(sp, 1, 1)).lies()], 0.7, true),
+        "dryboulder" => (vec![dry(boulder(sp, 3, 0)).lies(), dry(boulder(sp, 2, 1)).lies()], 1.0, true),
         _ => (vec![mound(sp, 0).lies(), mound(sp, 1).lies()], 1.0, true),
     }
 }

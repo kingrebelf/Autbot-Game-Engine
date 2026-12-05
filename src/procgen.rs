@@ -412,13 +412,13 @@ pub struct BodyData {
 impl BodyData {
     /// Place biomes from the library on this body (see biomes.rs). The tree, conifer and snow
     /// lines of `biome` no longer apply: the climate decides.
-    pub fn with_biomes(mut self, sel: &crate::biomes::BiomeSel) -> Result<BodyData, String> {
+    pub fn with_biomes(mut self, sel: &crate::biomes::BiomeSel, rules: &crate::biomes::ClimateRules, tilt_deg: f32) -> Result<BodyData, String> {
         self.biome.vegetation = true;
         self.biome.polar = 0.0;
         self.biome.treeline = [1.0e9, 1.1e9];
         self.biome.snow_line = [1.0e9, 1.1e9];
         self.climate = None;
-        let c = crate::biomes::Climate::build(&self, sel)?;
+        let c = crate::biomes::Climate::build(&self, sel, rules, tilt_deg)?;
         self.climate = Some(std::sync::Arc::new(c));
         Ok(self)
     }
@@ -504,6 +504,17 @@ impl BodyData {
     /// Height (metres above the datum radius) at `p`, a point on the datum
     /// sphere, with `up` = normalised p. Twin of `terrain_height_base` in planet.wgsl.
     pub fn height_base(&self, p: WPos, up: Vec3) -> f32 {
+        self.height_octaves(p, up, u32::MAX)
+    }
+
+    /// The broad shape of the land: every layer with its two largest octaves only. Cheap, and
+    /// enough to tell a mountain range from a plain (the climate uses it for the rain shadow).
+    /// Twin of terrain_height_base with g_octcap = 2 in planet.wgsl.
+    pub fn height_macro(&self, p: WPos, up: Vec3) -> f32 {
+        self.height_octaves(p, up, 2)
+    }
+
+    fn height_octaves(&self, p: WPos, up: Vec3, cap: u32) -> f32 {
         let mut h = self.base;
         let mut reg = [0.0f32; MAX_LAYERS];
         for (i, l) in self.layers.iter().enumerate() {
@@ -518,7 +529,7 @@ impl BodyData {
             if mf == 0.0 {
                 continue;
             }
-            let (k, n, oct, seed) = (l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+            let (k, n, oct, seed) = (l.u[1] as i32, l.u[2], l.u[3].min(cap), l.x[2].to_bits());
             let mut v = match noise {
                 1 => erosion3(p, k, n, oct, seed, up),
                 2 => ridged3(p, k, n, oct, seed),
@@ -581,20 +592,30 @@ impl BodyData {
 
     /// Forest density in [0,1] from position, height and slope (1 - normal.up).
     pub fn forest_density(&self, p: WPos, up: Vec3, h: f32, slope: f32) -> f32 {
+        self.forest_density_bs(p, up, h, slope, self.biome_at(p, up, h, slope).as_ref())
+    }
+
+    /// The same with the biome blend of the place already known (None on bodies without biomes).
+    pub fn forest_density_bs(&self, p: WPos, up: Vec3, h: f32, slope: f32, bs: Option<&crate::biomes::BiomeSample>) -> f32 {
         if !self.biome.vegetation {
             return 0.0;
         }
         let b = &self.biome;
         let n = fbm3(p, self.forest_kn.0, self.forest_kn.1, 4, self.seed ^ 0x77) * 0.5 + 0.5;
-        let mut d = match self.biome_at(p, up, h, slope) {
+        let mut glades = 1.0;
+        let mut d = match bs {
             // the biome moves the thresholds: 0.5 is the woods-and-clearings default, 1 closed forest, 0 none
-            Some(bs) => smoothstep(b.forest_lo + (0.5 - bs.forest) * 0.8, b.forest_hi + (0.5 - bs.forest) * 0.8, n) * smoothstep(0.0, 0.12, bs.forest),
+            Some(bs) => {
+                // (closed forest has no glades: they fill in as the biome's tree cover goes from 0.7 to 0.95)
+                glades = 1.0 - smoothstep(0.7, 0.95, bs.forest);
+                smoothstep(b.forest_lo + (0.5 - bs.forest) * 0.8, b.forest_hi + (0.5 - bs.forest) * 0.8, n) * smoothstep(0.0, 0.12, bs.forest)
+            }
             None => smoothstep(b.forest_lo, b.forest_hi, n),
         };
         d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
         d *= smoothstep(self.sea_level + 1.5, self.sea_level + 5.0, h);
         d *= 1.0 - smoothstep(0.45, 0.75, slope);
-        d *= 1.0 - self.clearing(p);
+        d *= 1.0 - self.clearing(p) * glades;
         d
     }
 
@@ -605,9 +626,13 @@ impl BodyData {
 
     /// 0 = broadleaf, 1 = conifer mix factor.
     pub fn conifer_factor(&self, p: WPos, up: Vec3, h: f32) -> f32 {
+        self.conifer_factor_bs(p, up, h, self.biome_at(p, up, h, 0.0).as_ref())
+    }
+
+    pub fn conifer_factor_bs(&self, p: WPos, up: Vec3, h: f32, bs: Option<&crate::biomes::BiomeSample>) -> f32 {
         let b = &self.biome;
         let n = fbm3(p, self.conifer_kn.0, self.conifer_kn.1, 3, self.seed ^ 0x88);
-        if let Some(bs) = self.biome_at(p, up, h, 0.0) {
+        if let Some(bs) = bs {
             return (bs.conifer + n * 0.3).clamp(0.0, 1.0);
         }
         (smoothstep(b.conifer_line[0], b.conifer_line[1], self.climate_height(h, up)) + n * 0.6).clamp(0.0, 1.0)

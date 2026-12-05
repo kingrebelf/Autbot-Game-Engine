@@ -820,6 +820,7 @@ fn build() -> Vec<Tool> {
             .param(any("biome", "Biome rules; null removes them."))
             .param(int("seed", "Terrain seed.").min(0.0))
             .param(any("biomes", "Biomes from the library (list_biomes), placed by climate: \"all\", one name, a list of names, or weights such as {\"forest\": 3, \"tundra\": 1, \"hot_desert\": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call."))
+            .param(any("climate", "The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules."))
             .returns("the body, as get_body"),
         Tool::new("list_biomes", "universe and procgen", "The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.")
             .returns("{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], usage}"),

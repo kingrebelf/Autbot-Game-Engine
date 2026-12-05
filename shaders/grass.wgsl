@@ -76,6 +76,13 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         let pn = fbm3(wp, 3, 6u, 2u, 23u) * 0.275 + fbm3(wp, 5, 5u, 2u, 22u) * 0.225 + 0.5;
         let tb = bs.a.w * 1.4 - 0.2;
         amount *= (1.0 - smoothstep(tb - 0.2, tb + 0.2, pn)) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
+        // open water of the pools carries no grass (reeds stand in the shallow rim), and where heather
+        // or sage covers the ground the grass is thin (the same fields terrain.wgsl paints them with)
+        if (bs.e.z > 0.0) { amount *= 1.0 - smoothstep(0.83 - 0.5 * bs.e.z, 0.88 - 0.5 * bs.e.z, pn) * (1.0 - smoothstep(0.02, 0.07, slope)); }
+        if (bs.f.w > 0.0) {
+            let st = 0.5 + (0.5 - bs.f.w) * 0.6;
+            amount *= 1.0 - 0.75 * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
+        }
     }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
     if (rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { tufts_w[ii] = out; return; }
@@ -171,7 +178,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.45);
-    o.color = grass_albedo(p, bseed, t) * tb.tint;
+    o.color = grass_tinted(grass_albedo(p, bseed, t), tb.tint);
     o.t = t;
     o.side = s;
     return o;
@@ -223,7 +230,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    o.color = grass_albedo(p, cseed, 0.45) * tb.tint;
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint);
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
@@ -232,6 +239,13 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
 
 // ------------------------------------------------------------------ material
 // Blade colour: meadow-scale drift, per-blade variation, dry straw, pale tips.
+// The biome's tint on a blade. In straw-coloured biomes most blades are cured: dead straw, not
+// green blades seen through yellow glass.
+fn grass_tinted(c: vec3f, tint: vec3f) -> vec3f {
+    let dry = smoothstep(1.02, 1.30, tint.r / max(tint.g, 0.01));
+    return mix(c * tint, vec3f(0.21, 0.18, 0.09) * (0.7 + 2.5 * c.g) * mix(vec3f(1.0), tint, 0.3), dry * 0.8);
+}
+
 fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     let var1 = vnoise_d(p * 0.02, 21u).x * 0.5 + 0.5;
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;

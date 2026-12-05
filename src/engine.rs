@@ -895,13 +895,17 @@ impl Engine {
                 tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], 0.0],
                 tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
                 clim: match &d.climate {
-                    Some(c) => [1.0, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
+                    Some(c) => [1.0 + c.grad, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
                     None => [0.0; 4],
                 },
                 az: {
                     let mut a = [0.0f32; 12];
                     if let Some(c) = &d.climate {
                         a[..crate::biomes::AZONAL.len()].copy_from_slice(&c.azonal);
+                        a[9] = c.shadow_d; // (ground agent) az2.y: reach of the rain shadow; z, w: the planet's temperature and wetness offsets
+                        a[10] = c.t0;
+                        a[11] = c.wet0;
+
                     }
                     a
                 },
@@ -1432,16 +1436,45 @@ impl Engine {
             }
             "planet" => {
                 self.need_admin()?;
-                let usage = "usage: planet new <seed> [biome[:weight] ...]   e.g. planet new 42 forest:3 tundra:1 desert:1   |   planet biomes";
+                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet biomes";
+                // (ground agent) words such as tilt:35 temp:0.8 are the planet's climate rules, the rest are biomes
+                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:"].iter().any(|k| w.starts_with(k));
+                let rules_of = |words: &[&str]| -> Result<serde_json::Map<String, Value>, String> {
+                    let mut m = serde_json::Map::new();
+                    for w in words.iter().filter(|w| is_rule(w)) {
+                        let (k, v) = w.split_once(':').unwrap();
+                        m.insert(k.to_string(), json!(v.parse::<f64>().map_err(|_| format!("'{w}': expected a number after ':'"))?));
+                    }
+                    Ok(m)
+                };
                 match args.first().copied() {
+                    Some("climate") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let m = rules_of(&args[1..])?;
+                        if args.len() > 1 && m.len() != args.len() - 1 {
+                            return Err(usage.into());
+                        }
+                        if !m.is_empty() {
+                            self.api("set_terrain", &json!({"body": name, "climate": m}))?;
+                        }
+                        match &self.cosmos.bodies[self.frame_body].data.climate {
+                            Some(c) => Ok(format!("{name}: {}", c.describe()["summary"].as_str().unwrap_or(""))),
+                            None => Ok(format!("{name} has no biome mix, so no climate rules are in use (start with: planet new <seed> all)")),
+                        }
+                    }
                     Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
                     Some("new") => {
                         let seed: u64 = args.get(1).ok_or(usage)?.parse().map_err(|_| usage.to_string())?;
-                        let words: Vec<&str> = args[2..].to_vec();
+                        let rules = rules_of(&args[2..])?;
+                        let words: Vec<&str> = args[2..].iter().copied().filter(|w| !is_rule(w)).collect();
                         let sel = if words.is_empty() { crate::biomes::BiomeSel::Name("all".into()) } else { crate::biomes::BiomeSel::parse_words(&words)? };
                         let name = self.cosmos.bodies[self.frame_body].def.name.clone();
                         let t0 = std::time::Instant::now();
-                        self.api("set_terrain", &json!({"body": name, "seed": seed, "biomes": sel}))?;
+                        let mut call = json!({"body": name, "seed": seed, "biomes": sel});
+                        if !rules.is_empty() {
+                            call["climate"] = Value::Object(rules);
+                        }
+                        self.api("set_terrain", &call)?;
                         Ok(format!("{name}: new planet from seed {seed} in {:.2} s, biomes {}", t0.elapsed().as_secs_f32(), serde_json::to_string(&sel).unwrap_or_default()))
                     }
                     _ => Err(usage.into()),
@@ -2581,6 +2614,10 @@ impl Engine {
                     }
                 }
                 v["sea_level_in_effect"] = if rt.data.has_water { json!(rt.data.sea_level) } else { Value::Null };
+                // (ground agent) the climate rules in effect on a body with biomes
+                if let Some(c) = &rt.data.climate {
+                    v["climate_in_effect"] = c.describe();
+                }
                 // everything that follows from the definition (read-only; define_body ignores it)
                 let ph = rt.def.physical();
                 let gm = universe::G_CONST * rt.mass;
@@ -2678,6 +2715,32 @@ impl Engine {
                             sel.weights()?;
                             Some(sel)
                         };
+                    }
+                    // (ground agent) the planet's own climate rules: {tilt, temperature, contrast, wetness}, each optional
+                    if let Some(t) = patch.get("climate") {
+                        if t.is_null() {
+                            body.climate = None;
+                        } else {
+                            let o = t.as_object().ok_or("climate: expected {tilt, temperature, contrast, wetness} (each optional) or null")?;
+                            let mut r = body.climate.unwrap_or_default();
+                            for (k, v) in o {
+                                let x = v.as_f64().ok_or(format!("climate.{k}: expected a number"))?;
+                                match k.as_str() {
+                                    "tilt" | "axial_tilt" => {
+                                        if !(0.0..=90.0).contains(&x) {
+                                            return Err(format!("climate.tilt must be 0 to 90 degrees, got {x}"));
+                                        }
+                                        body.axial_tilt = x
+                                    }
+                                    "temperature" | "temp" => r.temperature = x as f32,
+                                    "contrast" => r.contrast = x as f32,
+                                    "wetness" | "wet" => r.wetness = x as f32,
+                                    _ => return Err(format!("climate: unknown field '{k}' (use tilt, temperature, contrast, wetness)")),
+                                }
+                            }
+                            r.check()?;
+                            body.climate = Some(r);
+                        }
                     }
                     Ok(())
                 })?;
@@ -2869,7 +2932,7 @@ view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straig
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
-planet new <seed> [biome[:weight] ...] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1
+planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1] | planet climate [tilt:.. temp:.. contrast:.. wet:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1; its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
