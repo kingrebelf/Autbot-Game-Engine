@@ -676,6 +676,11 @@ impl Climate {
         }
     }
 
+    /// Density a species has in the biome whose climate holds this point; 0 where it is not listed.
+    pub fn listed_density(&self, cp: ClimatePoint, species: &str) -> f32 {
+        BIOMES[self.zonal_at(cp)].vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.0)
+    }
+
     /// How common a kind of ground cover or litter (fern, bush, tallgrass, pebbles, cones, ...) is
     /// at a place, relative to the temperate forest (1). `zonal` from `zonal_at`, `w` from
     /// `azonal_weights`: the biomes that rule there are blended by their weights; a biome that

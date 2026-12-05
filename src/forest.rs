@@ -635,6 +635,17 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                         w.1 *= c.species_weight(cp, name);
                     }
                 }
+                // species of the biome library: present only where the biome there lists them
+                let mut weights = weights.to_vec();
+                if let Some(c) = body.climate.as_ref() {
+                    let cp = c.point(body, p, up, h);
+                    for (a, name) in LIBRARY_TREES {
+                        let w = c.listed_density(cp, name);
+                        if w > 0.0 {
+                            weights.push((*a, w));
+                        }
+                    }
+                }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
                 let mut pick = r2 * total;
                 let mut arch = ARCH_OAK;
@@ -1220,3 +1231,14 @@ mod site_tests {
         }
     }
 }
+
+/// Trees and tall plants of the biome library, placed by the tree layer where a biome lists them.
+const LIBRARY_TREES: &[(u32, &str)] = &[
+    (ARCH_FIR, "fir"), (ARCH_LARCH, "larch"), (ARCH_SCOTS_PINE, "scots_pine"), (ARCH_WILLOW, "willow"),
+    (ARCH_KAPOK, "kapok"), (ARCH_MAHOGANY, "mahogany"), (ARCH_FIG, "fig"), (ARCH_COCONUT_PALM, "coconut_palm"),
+    (ARCH_DATE_PALM, "date_palm"), (ARCH_FAN_PALM, "fan_palm"), (ARCH_TREE_FERN, "tree_fern"), (ARCH_BANANA, "banana"),
+    (ARCH_BAMBOO, "bamboo"), (ARCH_MANGROVE, "mangrove"), (ARCH_ACACIA, "acacia"), (ARCH_BAOBAB, "baobab"),
+    (ARCH_SAGUARO, "saguaro"), (ARCH_PRICKLY_PEAR, "prickly_pear"), (ARCH_BARREL_CACTUS, "barrel_cactus"),
+    (ARCH_JOSHUA_TREE, "joshua_tree"), (ARCH_YUCCA, "yucca"), (ARCH_DWARF_BIRCH, "dwarf_birch"),
+    (ARCH_DWARF_WILLOW, "dwarf_willow"), (ARCH_HEATHER, "heather"),
+];
