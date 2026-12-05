@@ -24,7 +24,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(7) var<storage, read> tile_list: array<u32>;   // [0] = number of visible tiles, then their slots
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
 
-const MAX_ARCH: u32 = 32u;   // must match renderer.rs
+const MAX_ARCH: u32 = 48u;   // must match renderer.rs
 const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
 
 // LOD for an instance at equivalent distance `ds` (see veg_lod_ds in common.wgsl).

@@ -141,10 +141,12 @@ fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;
     var base = mix(vec3f(0.036, 0.082, 0.024), vec3f(0.075, 0.120, 0.036), var1);
     base = mix(base, vec3f(0.058, 0.108, 0.030), rand_u(bseed + 9u) * 0.6);
+    // no two blades alike: yellower or bluer, brighter or duller
+    base = mix(base, mix(vec3f(0.090, 0.115, 0.028), vec3f(0.034, 0.082, 0.040), rand_u(bseed + 12u)), 0.35) * (0.78 + 0.44 * rand_u(bseed + 11u));
     let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
     base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
     let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
-    return mix(base * 0.55, tip, smoothstep(0.0, 0.85, t));
+    return mix(base * 0.78, tip, smoothstep(0.0, 0.85, t));
 }
 
 @fragment
@@ -154,7 +156,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.n = normalize(i.normal);
     s.rough = 0.5;
     s.wrap = 0.5;
-    s.ao = 0.35 + 0.65 * smoothstep(0.0, 0.7, i.t);           // roots sit in the thatch
+    s.ao = 0.55 + 0.45 * smoothstep(0.0, 0.7, i.t);           // roots sit in the thatch
     s.trans = i.color * vec3f(0.9, 1.1, 0.4) * 0.7 * i.t;
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
