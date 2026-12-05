@@ -200,13 +200,13 @@ impl PostFx {
     }
 
     /// Feedback pair (bounce light + AO, view distance) written on frames of the given parity.
-    pub fn feedback(&self, parity: usize) -> (&wgpu::TextureView, &wgpu::TextureView) {
-        (&self.t.gi[parity], &self.t.gid[parity])
+    pub fn feedback(&self, parity: usize) -> (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView) {
+        (&self.t.gi[parity], &self.t.gid[parity], &self.t.hist[parity])
     }
 
     /// Views bound where no feedback is available (shadow and compute passes).
-    pub fn dummy_feedback(&self) -> (&wgpu::TextureView, &wgpu::TextureView) {
-        (&self.dummy, &self.dummy_dist)
+    pub fn dummy_feedback(&self) -> (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView) {
+        (&self.dummy, &self.dummy_dist, &self.dummy)
     }
 
     /// Index written this frame.
