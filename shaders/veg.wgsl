@@ -459,8 +459,9 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
         if (layer == 1) {
             // torn-up soil of a root plate: crumbs, grit and fine root hairs instead of smooth clay
-            let g1 = fbm(i.opos.zy * 9.0 + i.opos.x * 5.0, 3u, 95u);
-            let g2 = fbm(i.opos.zy * 47.0 + i.opos.x * 31.0, 2u, 96u);
+            // three planar noises averaged: a single projection smears into stripes along its own axis
+            let g1 = (fbm(i.opos.zy * 9.0, 3u, 95u) + fbm(i.opos.xz * 9.0 + vec2f(17.0, 5.0), 3u, 97u) + fbm(i.opos.xy * 9.0 + vec2f(3.0, 41.0), 3u, 98u)) * 0.58;
+            let g2 = (fbm(i.opos.zy * 43.0, 2u, 96u) + fbm(i.opos.xz * 43.0 + vec2f(9.0, 23.0), 2u, 99u) + fbm(i.opos.xy * 43.0 + vec2f(31.0, 7.0), 2u, 100u)) * 0.58;
             m.albedo *= (0.55 + 0.55 * (g1 * 0.5 + 0.5)) * (0.70 + 0.60 * (g2 * 0.5 + 0.5));
             m.albedo = mix(m.albedo, vec3f(0.19, 0.15, 0.10), smoothstep(0.35, 0.6, g2) * 0.35);
             m.ao = i.ao * (0.55 + 0.45 * smoothstep(-0.4, 0.3, g1));
