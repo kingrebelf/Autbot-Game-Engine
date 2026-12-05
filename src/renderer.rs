@@ -203,6 +203,8 @@ pub struct Renderer {
     p_terrain_shadow: wgpu::RenderPipeline,
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
+    p_veg_pre: wgpu::RenderPipeline,
+    p_veg_equal: wgpu::RenderPipeline,
     p_veg_shadow_opaque: wgpu::RenderPipeline,
     p_grass: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
@@ -481,15 +483,15 @@ impl Renderer {
                         _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
                         _ if v > 0 && dominated(a, l) => 0,
                         (0, true, 0) => 24_000,
-                        (0, true, 1) => 96_000,
-                        (0, true, 2) => 220_000,
-                        (0, true, 3) => 900_000,
+                        (0, true, 1) => 160_000,
+                        (0, true, 2) => 400_000,
+                        (0, true, 3) => 3_000_000,
                         (0, false, _) => 80_000,
                         (1, true, 0) => 12_000,
                         (_, true, 0) => 0,
-                        (_, true, 1) => 40_000,
-                        (_, true, 2) => 90_000,
-                        (_, true, 3) => 200_000,
+                        (_, true, 1) => 120_000,
+                        (_, true, 2) => 120_000,
+                        (_, true, 3) => 400_000,
                         (_, false, _) => 24_000,
                         _ => 0,
                     };
@@ -691,6 +693,10 @@ impl Renderer {
         let p_terrain_shadow = render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
+        // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
+        let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
+        let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true));
+        let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
         let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
@@ -783,6 +789,8 @@ impl Renderer {
             p_terrain_shadow,
             p_veg,
             p_veg_shadow,
+            p_veg_pre,
+            p_veg_equal,
             p_veg_shadow_opaque,
             p_grass,
             p_sky,
@@ -1186,19 +1194,33 @@ impl Renderer {
             pass.set_bind_group(0, &self.bg_main, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[0]);
             // vegetation first (big occluders)
-            self.perf.gpu_mark_rp(&mut pass, "vegetation");
-            pass.set_pipeline(&self.p_veg);
+            self.perf.gpu_mark_rp(&mut pass, if f.cull.prepass_lods > 0 { "veg near depth" } else { "vegetation" });
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for a in 0..self.lod_ranges.len() {
-                for l in 0..self.lod_ranges[a].len() {
-                    let slot = a * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
-                        continue;
+            // The nearest LODs cover most of the screen in many overlapping layers: lay down
+            // their depth first, then shade each pixel once (depth-equal). Farther LODs are
+            // drawn normally afterwards and are rejected early behind the near ones.
+            let pre = f.cull.prepass_lods as usize;
+            for stage in 0..3 {
+                if stage < 2 && pre == 0 {
+                    continue;
+                }
+                if stage == 1 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg near colour");
+                } else if stage == 2 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg far");
+                }
+                pass.set_pipeline([&self.p_veg_pre, &self.p_veg_equal, &self.p_veg][stage]);
+                for a in 0..self.lod_ranges.len() {
+                    for l in 0..self.lod_ranges[a].len() {
+                        let slot = a * 4 + l;
+                        if self.args_template[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                            continue;
+                        }
+                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                        draws += 1;
                     }
-                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                    draws += 1;
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "entities");

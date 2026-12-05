@@ -36,6 +36,8 @@ pub struct CullFrame {
     pub thin_pixels: f32,
     /// Never thin below this fraction of the instances.
     pub thin_min_keep: f32,
+    /// Number of nearest vegetation LODs that get a depth pre-pass (0 = none).
+    pub prepass_lods: u32,
 }
 
 impl CullFrame {
@@ -47,6 +49,6 @@ impl CullFrame {
             let bias = (s.shadow_lod_bias * if c == 3 { s.shadow_far_lod_bias } else { 1.0 }).max(0.05);
             views[c + 1] = ViewCull { mpp_per_metre: 0.0, mpp_const: shadows.texel[c] * bias, min_pixels: s.shadow_min_texels / bias, active: shadows.render[c] };
         }
-        CullFrame { views, lod_jitter: s.lod_jitter, occlusion: s.occlusion_culling, thin_pixels: s.tree_thin_pixels, thin_min_keep: s.tree_thin_min_keep }
+        CullFrame { views, lod_jitter: s.lod_jitter, occlusion: s.occlusion_culling, thin_pixels: s.tree_thin_pixels, thin_min_keep: s.tree_thin_min_keep, prepass_lods: s.depth_prepass_lods.min(4) }
     }
 }

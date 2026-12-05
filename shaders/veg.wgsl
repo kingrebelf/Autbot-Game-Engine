@@ -18,7 +18,8 @@ struct VIn {
 };
 
 struct VOut {
-    @builtin(position) clip: vec4f,
+    // invariant: the depth pre-pass and the depth-equal colour pass must get identical positions
+    @invariant @builtin(position) clip: vec4f,
     @location(0) rel: vec3f,
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
@@ -149,8 +150,9 @@ fn shade(i: VOut, front: bool) -> vec3f {
     return apply_fog(col, i.rel);
 }
 
-@fragment
-fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+// Coverage of a fragment. The one place that decides which pixels vegetation
+// covers: used by the colour pass and by the depth pre-pass, which must agree.
+fn veg_alpha(i: VOut) -> f32 {
     var a = leaf_mask(i.uv, i.mat, i.seed);
     if (i.mat == 1u || i.mat == 2u || i.mat == 4u) {
         if (G.misc.w > 0.5) {
@@ -160,9 +162,28 @@ fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
             a = select(0.0, 1.0, a > 0.0);
         }
     }
-    a *= i.fade;
+    return a * i.fade;
+}
+
+@fragment
+fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+    let a = veg_alpha(i);
     if (a < 0.02) { discard; }
     return FOut(vec4f(shade(i, front), a));
+}
+
+// Depth pre-pass: coverage only (colour writes are masked off by the pipeline).
+@fragment
+fn fs_depth(i: VOut) -> FOut {
+    let a = veg_alpha(i);
+    if (a < 0.02) { discard; }
+    return FOut(vec4f(0.0, 0.0, 0.0, a));
+}
+
+// Colour pass after the pre-pass: depth test is EQUAL, so coverage is already decided.
+@fragment
+fn fs_equal(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+    return FOut(vec4f(shade(i, front), 1.0));
 }
 
 @fragment

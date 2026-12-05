@@ -45,6 +45,8 @@ pub struct Settings {
     /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
     pub tree_thin_pixels: f32,
     pub tree_thin_min_keep: f32,
+    /// Depth pre-pass for this many of the nearest vegetation LODs (0 = off): each pixel is shaded once.
+    pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
     // output
@@ -86,6 +88,7 @@ impl Default for Settings {
             occlusion_culling: true,
             tree_thin_pixels: 3.0,
             tree_thin_min_keep: 0.08,
+            depth_prepass_lods: 3,
             render_scale: 1.0,
             msaa: 4,
             fov: 70.0,
