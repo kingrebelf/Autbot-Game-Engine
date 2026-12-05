@@ -24,7 +24,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(7) var<storage, read> tile_list: array<u32>;   // [0] = number of visible tiles, then their slots
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
 
-const MAX_ARCH: u32 = 24u;   // must match renderer.rs
+const MAX_ARCH: u32 = 32u;   // must match renderer.rs
 const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
 
 // LOD for an instance at equivalent distance `ds` (see veg_lod_ds in common.wgsl).
@@ -49,8 +49,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let id = tile * per_tile + local;
 
     let inst = instances[id];
-    let arch_i = inst.packed & 0xffu;
-    let scale = f32(inst.packed >> 16u) / 16383.75;
+    // packed: arch 0-5, yaw 6-11, tilt 12-25, scale 26-31 (see forest.rs)
+    let arch_i = inst.packed & 0x3fu;
+    let scale = 0.25 * exp2(f32(inst.packed >> 26u) / 15.75);
     let a = archs[arch_i];
     // camera-relative sphere (instances are stored in their tile's local frame)
     let T = tile_xf[tile];

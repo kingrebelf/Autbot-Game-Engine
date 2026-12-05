@@ -9,7 +9,7 @@ use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
-pub const MAX_ARCH: usize = 24; // must match cull.wgsl
+pub const MAX_ARCH: usize = 32; // must match cull.wgsl
 pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;

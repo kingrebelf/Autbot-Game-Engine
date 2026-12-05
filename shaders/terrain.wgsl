@@ -293,7 +293,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         let dome = (1.0 - crown.x) * sharp;
         m.normal = normalize(mix(m.normal, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), m.canopy * 0.7));
         m.ao = mix(m.ao, 0.3 + 0.35 * dome, m.canopy);
-        m.roughness = mix(m.roughness, 0.6, m.canopy);
+        m.roughness = mix(m.roughness, 0.97, m.canopy);
     }
     return m;
 }
