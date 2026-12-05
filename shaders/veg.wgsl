@@ -309,8 +309,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 // how much of the sun the relief around it hides. Nothing here is noise: the result is a function of
 // the view ray only, so it holds still under TAA and moves correctly with the camera.
 fn relief_depth(layer: i32) -> f32 {
-    var d = array<f32, 17>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018);
-    return d[clamp(layer, 0, 16)];
+    var d = array<f32, 18>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018, 0.009);
+    return d[clamp(layer, 0, 17)];
 }
 
 struct Relief {
