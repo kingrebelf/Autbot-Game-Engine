@@ -42,7 +42,8 @@ pub struct Orbit {
     pub arg_periapsis: f64,
     /// mean anomaly at universe time 0
     pub mean_anomaly: f64,
-    /// seconds; 0 = derive from the parent's mass
+    /// seconds. Always derived from the parent's mass and the semi-major axis
+    /// (Kepler's third law); a value typed here is ignored when the system is compiled.
     pub period: f64,
 }
 
@@ -57,9 +58,10 @@ pub struct Body {
     pub radius: f64,
     /// kg; 0 = derive from surface_gravity
     pub mass: f64,
-    /// m/s^2 at the datum radius, used when mass is 0
+    /// m/s^2 at the datum radius (g = G M / r^2); 0 = derive from mass
     pub surface_gravity: f64,
-    /// seconds per turn (0 = does not spin)
+    /// seconds per turn against the stars (sidereal; 0 = does not spin, negative = retrograde).
+    /// The day from noon to noon is a little longer, see `Cosmos::solar_day`.
     pub rotation_period: f64,
     /// degrees between the spin axis and the system's +Y
     pub axial_tilt: f64,
@@ -107,6 +109,144 @@ impl Body {
     pub fn mass_kg(&self) -> f64 {
         if self.mass > 0.0 { self.mass } else { self.surface_gravity * self.radius * self.radius / G_CONST }
     }
+
+    /// Mass, radius, mean density, surface gravity and escape velocity, all consistent.
+    pub fn physical(&self) -> Physical {
+        Physical::from_radius_mass(self.radius, self.mass_kg())
+    }
+}
+
+/// The bulk properties of a spherical body. Any two fix the other three.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Physical {
+    /// m
+    pub radius: f64,
+    /// kg
+    pub mass: f64,
+    /// kg/m^3
+    pub density: f64,
+    /// m/s^2 at the datum radius
+    pub surface_gravity: f64,
+    /// m/s from the datum radius
+    pub escape_velocity: f64,
+}
+
+/// What a caller knows about a body (`None` = not given).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PhysicalInput {
+    pub radius: Option<f64>,
+    pub mass: Option<f64>,
+    pub density: Option<f64>,
+    pub surface_gravity: Option<f64>,
+    pub escape_velocity: Option<f64>,
+}
+
+impl Physical {
+    pub fn from_radius_mass(radius: f64, mass: f64) -> Physical {
+        let r = radius.max(1e-9);
+        Physical {
+            radius,
+            mass,
+            density: mass / (4.0 / 3.0 * std::f64::consts::PI * r * r * r),
+            surface_gravity: G_CONST * mass / (r * r),
+            escape_velocity: (2.0 * G_CONST * mass / r).sqrt(),
+        }
+    }
+
+    /// Work out a body from any sufficient subset of radius, mass, density,
+    /// surface gravity and escape velocity. Two independent values are needed;
+    /// extra ones must agree with them to within 1%.
+    pub fn solve(i: PhysicalInput) -> Result<Physical, String> {
+        use std::f64::consts::PI;
+        let names = ["radius", "mass", "density", "surface_gravity", "escape_velocity"];
+        let vals = [i.radius, i.mass, i.density, i.surface_gravity, i.escape_velocity];
+        for (n, v) in names.iter().zip(vals) {
+            if let Some(v) = v
+                && !(v.is_finite() && v > 0.0) {
+                    return Err(format!("{n} must be a positive number (got {v})"));
+                }
+        }
+        let given: Vec<&str> = names.iter().zip(vals).filter(|(_, v)| v.is_some()).map(|(n, _)| *n).collect();
+        let need = "pass any two of radius (m), mass (kg), density (kg/m^3), surface_gravity (m/s^2) and escape_velocity (m/s); the rest is derived";
+        if given.len() < 2 {
+            return Err(format!("not enough to fix the body: got {}; {need}", if given.is_empty() { "nothing".to_string() } else { given.join(", ") }));
+        }
+        let g4 = 4.0 / 3.0 * PI * G_CONST;
+        let r = match (i.radius, i.mass, i.density, i.surface_gravity, i.escape_velocity) {
+            (Some(r), ..) => r,
+            (_, Some(m), _, Some(g), _) => (G_CONST * m / g).sqrt(),
+            (_, Some(m), Some(d), ..) => (3.0 * m / (4.0 * PI * d)).cbrt(),
+            (_, Some(m), _, _, Some(ve)) => 2.0 * G_CONST * m / (ve * ve),
+            (_, _, Some(d), Some(g), _) => g / (g4 * d),
+            (_, _, _, Some(g), Some(ve)) => ve * ve / (2.0 * g),
+            (_, _, Some(d), _, Some(ve)) => ve / (2.0 * g4 * d).sqrt(),
+            _ => return Err(format!("not enough to fix the body; {need}")),
+        };
+        let m = match (i.mass, i.surface_gravity, i.density, i.escape_velocity) {
+            (Some(m), ..) => m,
+            (_, Some(g), ..) => g * r * r / G_CONST,
+            (_, _, Some(d), _) => d * 4.0 / 3.0 * PI * r * r * r,
+            (_, _, _, Some(ve)) => ve * ve * r / (2.0 * G_CONST),
+            _ => return Err(format!("not enough to fix the body; {need}")),
+        };
+        let p = Physical::from_radius_mass(r, m);
+        let derived = [p.radius, p.mass, p.density, p.surface_gravity, p.escape_velocity];
+        for ((n, v), d) in names.iter().zip(vals).zip(derived) {
+            if let Some(v) = v
+                && (v - d).abs() > 0.01 * d.abs().max(1e-300) {
+                    return Err(format!(
+                        "the values contradict each other: {} give {n} = {d:.6e}, but {n} = {v:.6e} was passed. Pass only two of radius, mass, density, surface_gravity and escape_velocity, or make them agree (g = G M / r^2, density = M / (4/3 pi r^3), escape velocity = sqrt(2 G M / r)).",
+                        given.iter().filter(|x| *x != n).take(2).cloned().collect::<Vec<_>>().join(" and ")
+                    ));
+                }
+        }
+        Ok(p)
+    }
+}
+
+/// Fraction (0 to 1) of a disc of angular radius `rs` hidden behind a disc of
+/// angular radius `rb` whose centre is `d` radians away.
+pub fn disc_overlap(rs: f64, rb: f64, d: f64) -> f64 {
+    if rs <= 0.0 || rb <= 0.0 || d >= rs + rb {
+        return 0.0;
+    }
+    if d <= (rb - rs).abs() {
+        return if rb >= rs { 1.0 } else { (rb * rb) / (rs * rs) };
+    }
+    let a = ((d * d + rs * rs - rb * rb) / (2.0 * d * rs)).clamp(-1.0, 1.0).acos();
+    let b = ((d * d + rb * rb - rs * rs) / (2.0 * d * rb)).clamp(-1.0, 1.0).acos();
+    let k = ((-d + rs + rb) * (d + rs - rb) * (d - rs + rb) * (d + rs + rb)).max(0.0).sqrt();
+    ((rs * rs * a + rb * rb * b - 0.5 * k) / (std::f64::consts::PI * rs * rs)).clamp(0.0, 1.0)
+}
+
+/// One body as seen from a point (see `Cosmos::sky`).
+#[derive(Clone, Debug, Serialize)]
+pub struct SkyBody {
+    pub name: String,
+    pub kind: BodyKind,
+    /// unit vector towards it, in the observer body's fixed frame
+    #[serde(skip)]
+    pub dir: DVec3,
+    pub distance: f64,
+    /// degrees
+    pub angular_diameter: f64,
+    /// lit fraction of its disc as seen from here (1 = full, 0 = new); 1 for stars
+    pub phase: f64,
+    /// fraction of the star's disc hidden from that body by another one (1 = it is in full shadow)
+    pub in_shadow: f64,
+}
+
+/// The sky from a point on or near a body.
+#[derive(Clone, Debug, Serialize)]
+pub struct Sky {
+    /// unit vector towards the star, in the observer body's fixed frame
+    #[serde(skip)]
+    pub sun_dir: DVec3,
+    pub sun_distance: f64,
+    /// fraction of the star's disc covered by another body (a solar eclipse), 0 to 1
+    pub eclipse: f64,
+    pub eclipsed_by: Option<String>,
+    pub bodies: Vec<SkyBody>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -163,15 +303,18 @@ impl Universe {
             atmosphere: 0.0,
             ..Default::default()
         };
+        // Terra's day from noon to noon is 24 hours; it spins a little faster than that
+        // against the stars because it also goes around Helion (once in about 100 days)
+        let terra_axis = 1.5e10;
         let planet = Body {
             name: "Terra".into(),
             kind: BodyKind::Planet,
             parent: "Helion".into(),
             radius,
             surface_gravity: 9.81,
-            rotation_period: 86_400.0,
+            rotation_period: sidereal_from_solar(86_400.0, kepler_period(terra_axis, star.mass)),
             axial_tilt: 20.8,
-            orbit: Orbit { semi_major_axis: 1.5e10, mean_anomaly: 40.0, ..Default::default() },
+            orbit: Orbit { semi_major_axis: terra_axis, mean_anomaly: 40.0, ..Default::default() },
             seed,
             preset: "earthlike".into(),
             atmosphere: 1.0,
@@ -221,6 +364,22 @@ impl Universe {
     pub fn system_mut(&mut self) -> Option<&mut StarSystem> {
         self.galaxies.get_mut(self.active[0])?.systems.get_mut(self.active[1])
     }
+}
+
+/// Kepler's third law: seconds for one orbit of semi-major axis `a` (m) around a mass (kg).
+pub fn kepler_period(a: f64, parent_mass: f64) -> f64 {
+    std::f64::consts::TAU * (a * a * a / (G_CONST * parent_mass.max(1e-30))).sqrt()
+}
+
+/// The semi-major axis (m) of an orbit that takes `period` seconds around a mass (kg).
+pub fn kepler_axis(period: f64, parent_mass: f64) -> f64 {
+    (G_CONST * parent_mass * (period / std::f64::consts::TAU).powi(2)).cbrt()
+}
+
+/// Sidereal spin period (s) that gives a day of `solar` seconds from noon to noon on a
+/// body that goes around its star once every `year` seconds (0 = no star), both prograde.
+pub fn sidereal_from_solar(solar: f64, year: f64) -> f64 {
+    if year > 0.0 { 1.0 / (1.0 / solar + 1.0 / year) } else { solar }
 }
 
 // ------------------------------------------------------------------ geometry helpers
@@ -323,6 +482,7 @@ pub struct BodyRt {
     pub mass: f64,
     /// sphere of influence radius (infinite for the root)
     pub soi: f64,
+    /// orbital period around the parent in seconds, from Kepler's third law (0 = does not orbit)
     pub period: f64,
     pub data: Arc<BodyData>,
 }
@@ -346,6 +506,30 @@ impl Cosmos {
         let names: Vec<String> = sys.bodies.iter().map(|b| b.name.clone()).collect();
         let home = names.iter().position(|n| *n == home_name).or_else(|| sys.bodies.iter().position(|b| b.kind != BodyKind::Star)).unwrap_or(0);
         sys.bodies[home].seed = home_seed;
+        // one source of truth for the bulk properties: fill in whichever of mass and
+        // surface gravity was left to be derived, and refuse a pair that disagrees
+        for b in sys.bodies.iter_mut() {
+            if !(b.radius.is_finite() && b.radius > 0.0) {
+                return Err(format!("body '{}': radius must be a positive number of metres", b.name));
+            }
+            let from_g = b.surface_gravity * b.radius * b.radius / G_CONST;
+            if b.mass > 0.0 && b.surface_gravity > 0.0 && (b.mass - from_g).abs() > 0.01 * b.mass {
+                return Err(format!(
+                    "body '{}': mass {:.4e} kg and surface_gravity {} m/s^2 contradict each other at radius {} m (that mass gives {:.4} m/s^2). Set one of them to 0 to have it derived.",
+                    b.name, b.mass, b.surface_gravity, b.radius, G_CONST * b.mass / (b.radius * b.radius)
+                ));
+            }
+            if b.mass > 0.0 {
+                if b.surface_gravity <= 0.0 {
+                    b.surface_gravity = G_CONST * b.mass / (b.radius * b.radius);
+                }
+            } else if b.surface_gravity > 0.0 {
+                b.mass = from_g;
+            } else {
+                return Err(format!("body '{}': give it a mass or a surface_gravity", b.name));
+            }
+            b.orbit.period = 0.0;
+        }
         let mut bodies: Vec<BodyRt> = vec![];
         for (i, def) in sys.bodies.iter().enumerate() {
             if names[..i].contains(&def.name) {
@@ -382,7 +566,7 @@ impl Cosmos {
                 let a = bodies[i].def.orbit.semi_major_axis;
                 let pm = bodies[pi].mass.max(1.0);
                 bodies[i].soi = (a * (bodies[i].mass / pm).powf(0.4)).max(bodies[i].def.radius * 2.5);
-                bodies[i].period = if bodies[i].def.orbit.period > 0.0 { bodies[i].def.orbit.period } else if a > 0.0 { std::f64::consts::TAU * (a * a * a / (G_CONST * pm)).sqrt() } else { 0.0 };
+                bodies[i].period = if a > 0.0 { kepler_period(a, pm) } else { 0.0 };
             }
         }
         Ok(Cosmos { universe, bodies, home })
@@ -424,9 +608,19 @@ impl Cosmos {
         }
         let e = o.eccentricity.clamp(0.0, 0.95);
         let m = o.mean_anomaly.to_radians() + if b.period > 0.0 { std::f64::consts::TAU * t / b.period } else { 0.0 };
+        // Kepler's equation. Circular orbits need no solving; eccentric ones start
+        // from a guess that Newton's method converges from for every e below 1.
         let mut ea = m;
-        for _ in 0..8 {
-            ea -= (ea - e * ea.sin() - m) / (1.0 - e * ea.cos());
+        if e > 0.0 {
+            let mw = (m + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+            ea = m - mw + if e > 0.8 { std::f64::consts::PI.copysign(mw) } else { mw };
+            for _ in 0..30 {
+                let d = (ea - e * ea.sin() - m) / (1.0 - e * ea.cos());
+                ea -= d;
+                if d.abs() < 1e-14 {
+                    break;
+                }
+            }
         }
         let (px, py) = (o.semi_major_axis * (ea.cos() - e), o.semi_major_axis * (1.0 - e * e).sqrt() * ea.sin());
         let q = rot_y(o.ascending_node.to_radians()) * DQuat::from_rotation_x(o.inclination.to_radians()) * rot_y(o.arg_periapsis.to_radians());
@@ -460,14 +654,162 @@ impl Cosmos {
         }
     }
 
-    /// Gravitational acceleration magnitude of body `i` at distance `r` from its centre.
+    /// Gravitational acceleration magnitude of body `i` at distance `r` from its centre:
+    /// G M / r^2 outside, falling linearly to zero at the centre inside (a uniform sphere).
     pub fn gravity(&self, i: usize, r: f64) -> f64 {
         let b = &self.bodies[i];
-        G_CONST * b.mass / r.max(b.def.radius * 0.5).powi(2)
+        let rad = b.def.radius;
+        if r >= rad { G_CONST * b.mass / (r * r) } else { G_CONST * b.mass * r.max(0.0) / (rad * rad * rad) }
+    }
+
+    /// Velocity of every body in the system frame at time `t` (m/s).
+    pub fn velocities(&self, t: f64) -> Vec<DVec3> {
+        let h = 4.0;
+        let (a, b) = (self.positions(t - h), self.positions(t + h));
+        a.iter().zip(&b).map(|(a, b)| (*b - *a) / (2.0 * h)).collect()
+    }
+
+    /// Spin of body `i` as a vector in its own fixed frame (rad/s, along +Y for a prograde body).
+    pub fn spin(&self, i: usize) -> DVec3 {
+        let p = self.bodies[i].def.rotation_period;
+        if p.abs() > 1e-9 { DVec3::Y * (std::f64::consts::TAU / p) } else { DVec3::ZERO }
+    }
+
+    /// Gravitational acceleration at system-frame point `p` from every body (m/s^2, system frame).
+    pub fn gravity_at(&self, pos: &[DVec3], p: DVec3) -> DVec3 {
+        (0..self.bodies.len()).map(|j| self.pull(j, pos[j], p)).sum()
+    }
+
+    /// Acceleration towards body `j` (centre at `c`) felt at `p`.
+    pub fn pull(&self, j: usize, c: DVec3, p: DVec3) -> DVec3 {
+        let d = c - p;
+        let r = d.length();
+        if r < 1e-6 { DVec3::ZERO } else { d / r * self.gravity(j, r) }
+    }
+
+    /// What the other bodies add to the gravity of body `i` at system-frame point `p`,
+    /// as felt by something that is tracked relative to body `i` (which falls towards
+    /// them too): the tide. Tiny on the ground, and what hands you over smoothly from
+    /// one body to the next on the way between them.
+    pub fn tide(&self, pos: &[DVec3], i: usize, p: DVec3) -> DVec3 {
+        (0..self.bodies.len()).filter(|&j| j != i).map(|j| self.pull(j, pos[j], p) - self.pull(j, pos[j], pos[i])).sum()
+    }
+
+    /// Length in seconds of the day from noon to noon on body `i`: its spin against
+    /// the stars combined with its trip around the star. `None` if the sun does not
+    /// move through its sky in any useful time (no spin, or locked to the star).
+    pub fn solar_day(&self, i: usize) -> Option<f64> {
+        let sid = self.bodies[i].def.rotation_period;
+        if sid.abs() < 1e-9 {
+            return None;
+        }
+        // the ancestor that circles the star carries the body around it
+        let (mut k, mut year) = (i, 0.0);
+        while let Some(p) = self.bodies[k].parent {
+            if self.bodies[p].def.kind == BodyKind::Star || self.bodies[p].parent.is_none() {
+                year = self.bodies[k].period;
+                break;
+            }
+            k = p;
+        }
+        let rate = 1.0 / sid - if year > 0.0 { 1.0 / year } else { 0.0 };
+        if rate.abs() < 1e-12 { None } else { Some((1.0 / rate).abs()) }
+    }
+
+    /// Seconds for the planet that carries body `i` to go once around the star (0 if it does not).
+    pub fn year(&self, i: usize) -> f64 {
+        let mut k = i;
+        while let Some(p) = self.bodies[k].parent {
+            if self.bodies[p].def.kind == BodyKind::Star || self.bodies[p].parent.is_none() {
+                return self.bodies[k].period;
+            }
+            k = p;
+        }
+        0.0
+    }
+
+    /// Fraction of the star's disc hidden at system-frame point `p` by any body except `skip`.
+    pub fn star_cover(&self, pos: &[DVec3], p: DVec3, skip: &[usize]) -> (f64, Option<usize>) {
+        let Some(st) = self.star() else { return (0.0, None) };
+        let to_star = pos[st] - p;
+        let ds = to_star.length();
+        if ds < 1e-6 {
+            return (0.0, None);
+        }
+        let rs = (self.bodies[st].def.radius / ds).min(1.0).asin();
+        let mut best = (0.0, None);
+        for j in 0..self.bodies.len() {
+            if j == st || skip.contains(&j) {
+                continue;
+            }
+            let to_b = pos[j] - p;
+            let db = to_b.length();
+            if db < 1e-6 || db > ds {
+                continue;
+            }
+            let rb = (self.bodies[j].def.radius / db).min(1.0).asin();
+            let sep = (to_star.dot(to_b) / (ds * db)).clamp(-1.0, 1.0).acos();
+            let f = disc_overlap(rs, rb, sep);
+            if f > best.0 {
+                best = (f, Some(j));
+            }
+        }
+        best
+    }
+
+    /// The sky at time `t` from `p`, a point in the fixed frame of body `i`: where the
+    /// star and the other bodies are, how big they look, their phase, and eclipses.
+    /// Everything follows from the positions; nothing is scripted.
+    pub fn sky(&self, t: f64, i: usize, p: DVec3) -> Sky {
+        let pos = self.positions(t);
+        let rot = self.orientation(i, t);
+        let ps = pos[i] + rot * p;
+        let to_frame = rot.transpose();
+        let star = self.star();
+        let mut sky = Sky { sun_dir: DVec3::Y, sun_distance: 0.0, eclipse: 0.0, eclipsed_by: None, bodies: vec![] };
+        if let Some(st) = star {
+            let d = pos[st] - ps;
+            sky.sun_dir = to_frame * d.normalize_or_zero();
+            sky.sun_distance = d.length();
+            let (f, by) = self.star_cover(&pos, ps, &[i]);
+            sky.eclipse = f;
+            sky.eclipsed_by = by.map(|j| self.bodies[j].def.name.clone());
+        }
+        for j in 0..self.bodies.len() {
+            if j == i {
+                continue;
+            }
+            let d = pos[j] - ps;
+            let dist = d.length().max(1e-6);
+            let (phase, in_shadow) = match star {
+                Some(st) if st != j => {
+                    // angle at the body between the star and the observer
+                    let c = (pos[st] - pos[j]).normalize_or_zero().dot((ps - pos[j]).normalize_or_zero());
+                    (0.5 * (1.0 + c), self.star_cover(&pos, pos[j], &[j]).0)
+                }
+                _ => (1.0, 0.0),
+            };
+            sky.bodies.push(SkyBody {
+                name: self.bodies[j].def.name.clone(),
+                kind: self.bodies[j].def.kind,
+                dir: to_frame * (d / dist),
+                distance: dist,
+                angular_diameter: 2.0 * (self.bodies[j].def.radius / dist).min(1.0).asin().to_degrees(),
+                phase,
+                in_shadow,
+            });
+        }
+        sky
     }
 
     pub fn site(&self, body: usize, lat: f64, lon: f64) -> Site {
         Site::new(body, self.bodies[body].def.radius, lat, lon)
+    }
+
+    /// Seconds that 24 hours of `time_of_day` stand for: the home body's day from
+    /// noon to noon (86,400 s when the home body does not turn under the sun).
+    pub fn clock_day(&self) -> f64 {
+        self.solar_day(self.home).filter(|d| *d < 1.0e9).unwrap_or(86_400.0)
     }
 
     /// Point the home body's axis and spin so that `time_of_day` hours is the
@@ -476,7 +818,7 @@ impl Cosmos {
     pub fn calibrate_home(&mut self, site_lon_deg: f64) {
         let Some(star) = self.star() else { return };
         let h = self.home;
-        let t_noon = 12.0 * 3600.0;
+        let t_noon = 0.5 * self.clock_day();
         let pos = self.positions(t_noon);
         let to_star = (pos[star] - pos[h]).normalize_or_zero();
         if to_star.length_squared() < 0.5 {
@@ -573,6 +915,277 @@ mod tests {
         let pos = c.positions(0.0);
         assert_eq!(c.dominant(&pos, pos[moon] + DVec3::new(0.0, c.bodies[moon].def.radius + 100.0, 0.0)), moon);
         assert_eq!(c.dominant(&pos, pos[c.home] + DVec3::new(c.bodies[c.home].def.radius + 100.0, 0.0, 0.0)), c.home);
+    }
+
+    fn cosmos() -> Cosmos {
+        let mut c = Cosmos::build(Universe::default(), 1337, 40.0).unwrap();
+        c.calibrate_home(30.0);
+        c
+    }
+
+    fn close(a: f64, b: f64, rel: f64) -> bool {
+        (a - b).abs() <= rel * b.abs().max(1e-300)
+    }
+
+    #[test]
+    fn bulk_properties_follow_from_any_two() {
+        // the Earth
+        let (r, m) = (6.371e6, 5.972e24);
+        let p = Physical::from_radius_mass(r, m);
+        assert!(close(p.surface_gravity, 9.82, 0.002) && close(p.density, 5513.0, 0.002) && close(p.escape_velocity, 11_186.0, 0.002), "{p:?}");
+        let s = |radius, mass, density, surface_gravity, escape_velocity| Physical::solve(PhysicalInput { radius, mass, density, surface_gravity, escape_velocity });
+        let all = [
+            s(Some(r), Some(m), None, None, None),
+            s(Some(r), None, Some(p.density), None, None),
+            s(Some(r), None, None, Some(p.surface_gravity), None),
+            s(Some(r), None, None, None, Some(p.escape_velocity)),
+            s(None, Some(m), Some(p.density), None, None),
+            s(None, Some(m), None, Some(p.surface_gravity), None),
+            s(None, Some(m), None, None, Some(p.escape_velocity)),
+            s(None, None, Some(p.density), Some(p.surface_gravity), None),
+            s(None, None, Some(p.density), None, Some(p.escape_velocity)),
+            s(None, None, None, Some(p.surface_gravity), Some(p.escape_velocity)),
+            s(Some(r), Some(m), Some(p.density), Some(p.surface_gravity), Some(p.escape_velocity)),
+        ];
+        for (k, q) in all.iter().enumerate() {
+            let q = q.as_ref().unwrap_or_else(|e| panic!("pair {k}: {e}"));
+            assert!(close(q.radius, r, 1e-9) && close(q.mass, m, 1e-9), "pair {k}: {q:?}");
+        }
+        let e = s(Some(r), Some(m), None, Some(20.0), None).unwrap_err();
+        assert!(e.contains("contradict") && e.contains("surface_gravity"), "{e}");
+        assert!(s(Some(r), None, None, None, None).unwrap_err().contains("any two"));
+        assert!(s(Some(-1.0), Some(m), None, None, None).unwrap_err().contains("positive"));
+        // every body of the default system is consistent with itself
+        let c = cosmos();
+        for b in &c.bodies {
+            let p = b.def.physical();
+            assert!(close(p.mass, b.mass, 1e-12) && close(p.surface_gravity, b.def.surface_gravity, 1e-9), "{}", b.def.name);
+            assert!(close(c.gravity(c.find(&b.def.name).unwrap(), b.def.radius), p.surface_gravity, 1e-12));
+            assert!(close(p.escape_velocity, (2.0 * p.surface_gravity * p.radius).sqrt(), 1e-12));
+        }
+        let terra = &c.bodies[c.home];
+        assert!(close(terra.def.surface_gravity, 9.81, 1e-12) && close(terra.mass, 9.81 * 320_000.0f64.powi(2) / G_CONST, 1e-12));
+        // gravity falls off with the square of the distance, and to zero at the centre
+        assert!(close(c.gravity(c.home, 640_000.0), 9.81 / 4.0, 1e-12));
+        assert!(close(c.gravity(c.home, 160_000.0), 9.81 / 2.0, 1e-12));
+        // a contradiction in a scene is refused with the numbers
+        let mut u = Universe::default();
+        u.system_mut().unwrap().bodies[1].mass = 5.0e24;
+        let e = Cosmos::build(u, 1, 40.0).err().unwrap();
+        assert!(e.contains("Terra") && e.contains("contradict"), "{e}");
+    }
+
+    #[test]
+    fn orbits_obey_kepler() {
+        let c = cosmos();
+        let (terra, moon, star) = (c.home, c.find("Selene").unwrap(), c.star().unwrap());
+        // the period comes from the parent's mass and the size of the orbit, nothing else
+        for i in [terra, moon, c.find("Rust").unwrap()] {
+            let b = &c.bodies[i];
+            let pm = c.bodies[b.parent.unwrap()].mass;
+            assert!(close(b.period, std::f64::consts::TAU * (b.def.orbit.semi_major_axis.powi(3) / (G_CONST * pm)).sqrt(), 1e-12));
+            // after one period it is back where it started, and half a period earlier it was opposite
+            let rel = |t: f64| {
+                let p = c.positions(t);
+                p[i] - p[b.parent.unwrap()]
+            };
+            let a = b.def.orbit.semi_major_axis;
+            assert!((rel(1000.0 + b.period) - rel(1000.0)).length() < a * 1e-9, "{}", b.def.name);
+            assert!((rel(1000.0 + b.period * 0.5) + rel(1000.0)).length() < a * 1e-9, "{}", b.def.name);
+            // circular speed
+            let v = c.velocities(1000.0);
+            assert!(close((v[i] - v[b.parent.unwrap()]).length(), (G_CONST * pm / a).sqrt(), 1e-6), "{}", b.def.name);
+        }
+        // a typed period is ignored: the orbit is not on a timer
+        let mut u = Universe::default();
+        u.system_mut().unwrap().bodies[2].orbit.period = 5.0;
+        let c2 = Cosmos::build(u, 1337, 40.0).unwrap();
+        assert_eq!(c2.bodies[2].period, c.bodies[moon].period);
+        assert!(close(kepler_axis(c.bodies[moon].period, c.bodies[terra].mass), c.bodies[moon].def.orbit.semi_major_axis, 1e-12));
+        let _ = star;
+    }
+
+    #[test]
+    fn eccentric_orbit_conserves_energy_and_angular_momentum() {
+        let mut u = Universe::default();
+        {
+            let b = &mut u.system_mut().unwrap().bodies;
+            b.push(Body { name: "Comet".into(), parent: "Helion".into(), radius: 5000.0, surface_gravity: 0.01, preset: "moon".into(), atmosphere: 0.0, spawn: Some([0.0, 0.0]),
+                          orbit: Orbit { semi_major_axis: 2.0e10, eccentricity: 0.7, inclination: 30.0, ascending_node: 50.0, arg_periapsis: 110.0, mean_anomaly: 10.0, ..Default::default() }, ..Default::default() });
+        }
+        let c = Cosmos::build(u, 1337, 40.0).unwrap();
+        let (i, st) = (c.find("Comet").unwrap(), c.star().unwrap());
+        let mu = G_CONST * c.bodies[st].mass;
+        let a = 2.0e10;
+        let (e0, h0) = (-mu / (2.0 * a), (mu * a * (1.0 - 0.49)).sqrt());
+        let period = c.bodies[i].period;
+        let (mut rmin, mut rmax) = (f64::MAX, 0.0f64);
+        // 200 orbits, sampled at 37 uneven points each
+        for k in 0..200 * 37 {
+            let t = period * (k as f64 / 37.0 + 0.013 * (k % 7) as f64);
+            let (p, v) = (c.positions(t), c.velocities(t));
+            let (r, v) = (p[i] - p[st], v[i] - v[st]);
+            let energy = 0.5 * v.length_squared() - mu / r.length();
+            assert!(close(energy, e0, 1e-6), "orbit {}: energy {energy} vs {e0}", k / 37);
+            assert!(close(r.cross(v).length(), h0, 1e-6), "orbit {}: angular momentum", k / 37);
+            rmin = rmin.min(r.length());
+            rmax = rmax.max(r.length());
+        }
+        assert!(rmin >= a * 0.3 * (1.0 - 1e-9) && rmin < a * 0.31 && rmax <= a * 1.7 * (1.0 + 1e-9) && rmax > a * 1.69, "{rmin} {rmax}");
+    }
+
+    #[test]
+    fn a_day_is_one_turn_of_the_planet() {
+        let c = cosmos();
+        let h = c.home;
+        let site = c.site(h, 0.0, 30.0);
+        let star = c.star().unwrap();
+        let sun = |t: f64| {
+            let pos = c.positions(t);
+            let d = c.orientation(h, t).transpose() * (pos[star] - pos[h]).normalize();
+            DVec3::new(d.dot(site.east), d.dot(site.up), d.dot(site.south))
+        };
+        // against the stars the planet turns once per rotation period
+        let sid = c.bodies[h].def.rotation_period;
+        let (o0, o1) = (c.orientation(h, 5000.0), c.orientation(h, 5000.0 + sid));
+        assert!((o0.x_axis - o1.x_axis).length() < 1e-9 && (o0.z_axis - o1.z_axis).length() < 1e-9);
+        assert!((c.orientation(h, 5000.0 + sid * 0.5).x_axis + o0.x_axis).length() < 1e-9, "half a period later it faces the other way");
+        // from noon to noon takes a solar day: 24 h on Terra, slightly longer than the spin
+        let day = c.solar_day(h).unwrap();
+        assert!(close(day, 86_400.0, 1e-9) && sid < day && close(1.0 / sid - 1.0 / c.bodies[h].period, 1.0 / day, 1e-12), "{day} {sid}");
+        assert_eq!(c.clock_day(), day);
+        // the sun crosses the meridian at 12:00 every day of the year (give or take the
+        // equation of time, which the tilt makes a few minutes), rises in the east at 6 and sets in the west at 18
+        let year_days = (c.bodies[h].period / day) as usize;
+        for d in (0..year_days * 2).step_by(3) {
+            let t0 = d as f64 * day;
+            let noon = sun(t0 + 0.5 * day);
+            assert!(noon.y > 0.85 && noon.x.abs() < 0.06, "day {d}: noon sun {noon:?}");
+            let (am, pm, night) = (sun(t0 + 0.25 * day), sun(t0 + 0.75 * day), sun(t0));
+            assert!(am.x > 0.9 && am.y.abs() < 0.08, "day {d}: 6:00 sun {am:?}");
+            assert!(pm.x < -0.9 && pm.y.abs() < 0.08, "day {d}: 18:00 sun {pm:?}");
+            assert!(night.y < -0.85, "day {d}: midnight sun {night:?}");
+        }
+        // seasons: the tilt carries the noon sun from one side of the zenith to the other in half a year
+        let tilt = c.bodies[h].def.axial_tilt.to_radians();
+        let lat = |t: f64| {
+            let s = sun(t);
+            s.z.atan2(s.y) // angle south of the zenith
+        };
+        let (summer, winter) = (lat(0.5 * day), lat(0.5 * day + (year_days / 2) as f64 * day));
+        assert!((summer - tilt).abs() < 0.03 && (winter + tilt).abs() < 0.03, "noon sun {summer} then {winter}, tilt {tilt}");
+        // and it moves smoothly: no jump anywhere in three days
+        let mut prev = sun(0.0);
+        for k in 1..(3 * 1440) {
+            let s = sun(k as f64 * 60.0);
+            let step = prev.dot(s).clamp(-1.0, 1.0).acos().to_degrees();
+            assert!(step < 0.26 && step > 0.2, "minute {k}: the sun moved {step} degrees");
+            prev = s;
+        }
+        // a body that does not spin has no day; one that is slowed down has a longer one
+        assert!(c.solar_day(c.find("Selene").unwrap()).is_none());
+        assert!(close(sidereal_from_solar(1200.0, 0.0), 1200.0, 1e-12));
+    }
+
+    /// Terra with a moon in the plane of its orbit, so the three bodies line up twice a month.
+    fn eclipse_system() -> Cosmos {
+        let mut u = Universe::default();
+        {
+            let b = &mut u.system_mut().unwrap().bodies;
+            b[2].orbit.inclination = 0.0;
+            b[1].axial_tilt = 0.0;
+        }
+        let mut c = Cosmos::build(u, 1337, 40.0).unwrap();
+        c.calibrate_home(0.0);
+        c
+    }
+
+    #[test]
+    fn moon_phases_and_eclipses_come_from_the_geometry() {
+        let c = eclipse_system();
+        let (h, moon, star) = (c.home, c.find("Selene").unwrap(), c.star().unwrap());
+        let centre = DVec3::ZERO;
+        // one synodic month: the phase runs from new to full and back, smoothly
+        let month = 1.0 / (1.0 / c.bodies[moon].period - 1.0 / c.bodies[h].period);
+        let phase = |t: f64| c.sky(t, h, centre).bodies.iter().find(|b| b.name == "Selene").unwrap().phase;
+        let n = 2000;
+        let ph: Vec<f64> = (0..=n).map(|k| phase(month * k as f64 / n as f64)).collect();
+        let (lo, hi) = (ph.iter().cloned().fold(1.0, f64::min), ph.iter().cloned().fold(0.0, f64::max));
+        assert!(lo < 0.001 && hi > 0.999, "phase range {lo}..{hi}");
+        assert!(ph.windows(2).all(|w| (w[1] - w[0]).abs() < 0.004), "phase is continuous");
+        assert!((ph[0] - ph[n]).abs() < 1e-3, "and repeats after a synodic month");
+        let t_new = month * ph.iter().position(|p| *p == lo).unwrap() as f64 / n as f64;
+        let t_full = month * ph.iter().position(|p| *p == hi).unwrap() as f64 / n as f64;
+        assert!(close((t_full - t_new).abs(), month * 0.5, 0.01));
+        // at new moon the moon stands in front of the sun for whoever is under it: a solar eclipse
+        let pos = c.positions(t_new);
+        let under = c.orientation(h, t_new).transpose() * (pos[moon] - pos[h]).normalize() * c.bodies[h].def.radius;
+        let sky = c.sky(t_new, h, under);
+        assert!(sky.eclipse > 0.9 && sky.eclipsed_by.as_deref() == Some("Selene"), "{sky:?}");
+        assert!(sky.sun_dir.dot(under.normalize()) > 0.99);
+        // the shadow is small: a quarter of the way around the planet the moon is seen beside the sun,
+        // and a quarter month later nothing is covered anywhere
+        assert_eq!(c.sky(t_new, h, under.any_orthonormal_vector() * c.bodies[h].def.radius).eclipse, 0.0);
+        assert_eq!(c.sky(t_new + month * 0.25, h, under).eclipse, 0.0);
+        // at full moon the moon is in the planet's shadow: a lunar eclipse
+        let m = c.sky(t_full, h, centre).bodies.into_iter().find(|b| b.name == "Selene").unwrap();
+        assert!(m.in_shadow > 0.99 && m.phase > 0.999, "{m:?}");
+        assert!(c.sky(t_full + month * 0.25, h, centre).bodies.iter().all(|b| b.in_shadow == 0.0));
+        // with the real, inclined orbit most months pass without either
+        let d = cosmos();
+        let sm = d.find("Selene").unwrap();
+        let month = 1.0 / (1.0 / d.bodies[sm].period - 1.0 / d.bodies[d.home].period);
+        let dark = (0..4000).filter(|k| d.sky(month * 3.0 * *k as f64 / 4000.0, d.home, centre).bodies.iter().any(|b| b.in_shadow > 0.0)).count();
+        assert!(dark < 400, "lunar eclipses should be rare, got {dark}/4000 samples");
+        // sizes in the sky follow from radius and distance
+        let s = d.sky(0.0, d.home, centre);
+        let sun_deg = 2.0 * (d.bodies[star].def.radius / s.sun_distance).asin().to_degrees();
+        assert!(sun_deg > 0.4 && sun_deg < 0.7, "the sun is {sun_deg} degrees across");
+        assert!((disc_overlap(0.01, 0.01, 0.0) - 1.0).abs() < 1e-12 && disc_overlap(0.01, 0.005, 0.0) == 0.25 && disc_overlap(0.01, 0.01, 0.02) == 0.0);
+        assert!((disc_overlap(0.01, 0.01, 0.01) - 0.391).abs() < 0.001);
+    }
+
+    #[test]
+    fn gravity_hands_over_smoothly_between_bodies() {
+        let c = cosmos();
+        let (h, moon) = (c.home, c.find("Selene").unwrap());
+        let pos = c.positions(0.0);
+        let line = (pos[moon] - pos[h]).normalize();
+        let dist = (pos[moon] - pos[h]).length();
+        // on the ground the other bodies add almost nothing
+        let surface = pos[h] + line * c.bodies[h].def.radius;
+        let tide = c.tide(&pos, h, surface).length();
+        assert!(tide > 0.0 && tide < 1e-3 * 9.81, "tide on the ground {tide}");
+        // walking the line from the planet to the moon, the acceleration relative to the planet
+        // never jumps, also not where the sphere of influence ends, and it turns towards the moon on the way
+        let rel = |s: f64| {
+            let p = pos[h] + line * s;
+            (c.pull(h, pos[h], p) + c.tide(&pos, h, p)).dot(line)
+        };
+        let (r0, r1) = (c.bodies[h].def.radius, dist - c.bodies[moon].def.radius);
+        let n = 20_000;
+        let mut prev = rel(r0);
+        assert!(close(-prev, 9.81, 1e-3));
+        let mut flipped = None;
+        for k in 1..=n {
+            let s = r0 + (r1 - r0) * k as f64 / n as f64;
+            let a = rel(s);
+            assert!((a - prev).abs() < 0.02 * prev.abs().max(0.05), "jump at {s}: {prev} -> {a}");
+            if prev < 0.0 && a >= 0.0 {
+                flipped = Some(s);
+            }
+            prev = a;
+        }
+        let flip = flipped.expect("somewhere the moon wins");
+        assert!(flip > dist * 0.8 && flip < dist - c.bodies[moon].soi * 0.3, "balance point {flip} of {dist}");
+        assert!(close(prev, c.bodies[moon].def.surface_gravity, 0.04), "at the moon's surface its own gravity rules: {prev}");
+        // seen from the moon instead, the same physical pull: the two descriptions differ only by
+        // how fast each body itself falls
+        let p = pos[h] + line * (dist - c.bodies[moon].soi);
+        let from_planet = c.pull(h, pos[h], p) + c.tide(&pos, h, p);
+        let from_moon = c.pull(moon, pos[moon], p) + c.tide(&pos, moon, p);
+        let frames = (c.gravity_at(&pos, pos[moon]) - c.pull(moon, pos[moon], pos[moon])) - (c.gravity_at(&pos, pos[h]) - c.pull(h, pos[h], pos[h]));
+        assert!((from_planet - from_moon - frames).length() < 1e-9);
     }
 
     #[test]
