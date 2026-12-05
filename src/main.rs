@@ -650,9 +650,9 @@ impl WinState {
             up: (k(KeyCode::Space) as i32 - (k(KeyCode::ControlLeft) || k(KeyCode::KeyC)) as i32) as f32,
             run: k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight),
             jump: k(KeyCode::Space),
-            ..Default::default()
+            crouch: k(KeyCode::ControlLeft) || k(KeyCode::KeyC),
         };
-        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump;
+        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump || i.crouch;
         if active || self.kbd_active {
             self.engine.input = i;
         }

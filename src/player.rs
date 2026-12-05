@@ -257,7 +257,7 @@ impl Player {
                     // crouch, or swimming forward while looking down, dives. Under water the
                     // movement keys work along the view direction, jump swims up, and letting go
                     // lets buoyancy bring the swimmer slowly back to the surface.
-                    let vert = (input.jump as i32 - input.crouch as i32) as f64 + input.up as f64;
+                    let vert = ((input.jump as i32 - input.crouch as i32) as f64 + input.up as f64).clamp(-1.0, 1.0);
                     let head_under = depth > self.eye_height as f64;
                     let dive = vert < 0.0 || (input.forward > 0.0 && self.pitch < -0.35);
                     let speed = self.swim_speed as f64 * if input.run { 1.6 } else { 1.0 };

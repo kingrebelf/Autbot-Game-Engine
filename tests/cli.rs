@@ -52,7 +52,24 @@ fn rpc(port: u16, body: &Value) -> Value {
     write!(s, "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
-    let text = out.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+    let (head, text) = out.split_once("\r\n\r\n").unwrap_or(("", ""));
+    // long replies come in chunks: "<hex length>\r\n<data>\r\n" ... "0\r\n\r\n"
+    let joined;
+    let text = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        let (mut rest, mut body) = (text, String::new());
+        while let Some((len, tail)) = rest.split_once("\r\n") {
+            let n = usize::from_str_radix(len.trim(), 16).unwrap_or(0);
+            if n == 0 || tail.len() < n {
+                break;
+            }
+            body.push_str(&tail[..n]);
+            rest = tail[n..].trim_start_matches("\r\n");
+        }
+        joined = body;
+        joined.as_str()
+    } else {
+        text
+    };
     let start = text.find(['{', '[']).unwrap_or(0);
     let end = text.rfind(['}', ']']).map(|i| i + 1).unwrap_or(text.len());
     serde_json::from_str(&text[start..end]).unwrap_or_else(|e| panic!("bad reply ({e}): {out}"))
@@ -244,4 +261,150 @@ fn gpu_headless_rpc_round_trip() {
     assert!(std::fs::metadata(&png).unwrap().len() > 2000);
     let p = call(port, "profile", json!({"frames": 5, "warmup": 1, "width": 320, "height": 200}));
     assert!(p["result"]["render"]["draw_calls"].as_u64().unwrap_or(0) > 0, "render stats are empty: {p}");
+}
+
+/// The simulation core through the tools: the clock, bodies from physical values,
+/// gravity, floating and sinking entities, and a player that swims, dives and surfaces.
+#[test]
+fn gpu_simulation_core() {
+    if !gpu() {
+        return;
+    }
+    let port = 47203;
+    let child = Command::new(exe())
+        .args(["headless", "--preset", "low", "--size", "320x200", "--port", &port.to_string()])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _guard = Kill(child);
+    wait_for_port(port);
+    let ok = |v: Value| -> Value {
+        assert_eq!(v["ok"], true, "{v}");
+        v["result"].clone()
+    };
+    let num = |v: &Value| v.as_f64().unwrap_or_else(|| panic!("not a number: {v}"));
+    let close = |a: f64, b: f64, rel: f64| (a - b).abs() <= rel * b.abs();
+
+    // ---- the clock runs by default, can be frozen, sped up, and given a day length
+    let st = ok(call(port, "get_state", json!({})));
+    assert_eq!(st["clock"]["running"], true, "{}", st["clock"]);
+    assert!(close(num(&st["clock"]["rate"]), 1.0, 1e-9) && close(num(&st["clock"]["day_length_s"]), 86_400.0, 1e-6));
+    // from here on only `step` advances the simulation, so every number is exact
+    ok(call(port, "set_paused", json!({"paused": true})));
+    ok(call(port, "set_settings", json!({"time_scale": 0, "time_of_day": 12})));
+    ok(call(port, "step", json!({"seconds": 5})));
+    let sky = ok(call(port, "get_sky", json!({})));
+    assert!(close(num(&sky["clock"]["time_of_day"]), 12.0, 1e-6), "frozen clock moved: {}", sky["clock"]);
+    assert!(num(&sky["sun"]["elevation_deg"]) > 55.0, "noon sun at {}", sky["sun"]["elevation_deg"]);
+    ok(call(port, "set_settings", json!({"time_scale": 3600})));
+    ok(call(port, "step", json!({"seconds": 6})));
+    let later = ok(call(port, "get_sky", json!({})));
+    assert!(close(num(&later["clock"]["time_of_day"]), 18.0, 1e-3), "{}", later["clock"]);
+    assert!(num(&later["sun"]["elevation_deg"]).abs() < 6.0, "sunset sun at {}", later["sun"]["elevation_deg"]);
+    let az = num(&later["sun"]["azimuth_deg"]);
+    assert!(az > 225.0 && az < 315.0, "the sun sets in the west, azimuth {az}");
+    ok(call(port, "step", json!({"seconds": 8})));
+    let st = ok(call(port, "get_state", json!({})));
+    assert!(num(&st["day"]) == 1.0 && close(num(&st["time_of_day"]), 2.0, 1e-3), "day {} time {}", st["day"], st["time_of_day"]);
+    assert!(num(&st["sun"]["elevation_deg"]) < -20.0);
+    ok(call(port, "set_settings", json!({"time_scale": 1, "day_length_minutes": 24})));
+    ok(call(port, "step", json!({"seconds": 60})));
+    let st = ok(call(port, "get_state", json!({})));
+    assert!(close(num(&st["clock"]["rate"]), 60.0, 1e-9) && close(num(&st["time_of_day"]), 3.0, 1e-3), "{} {}", st["clock"], st["time_of_day"]);
+    ok(call(port, "set_settings", json!({"time_scale": 0, "day_length_minutes": 0, "time_of_day": 10})));
+
+    // ---- bodies: consistent, derived, and contradictions refused
+    let terra = ok(call(port, "get_body", json!({"body": "Terra"})));
+    let ph = &terra["physical"];
+    assert!(close(num(&ph["surface_gravity"]), 9.81, 1e-9) && close(num(&ph["day_length"]), 86_400.0, 1e-6), "{ph}");
+    let g_const = 6.674e-11;
+    assert!(close(num(&ph["mass"]) * g_const / num(&ph["radius"]).powi(2), 9.81, 1e-9));
+    assert!(close(num(&ph["escape_velocity"]), (2.0 * 9.81 * num(&ph["radius"])).sqrt(), 1e-9));
+    let pebble = ok(call(port, "define_body", json!({"name": "Pebble", "kind": "moon", "parent": "Terra", "radius": 20000, "density": 3000, "orbit": {"period": 36000}, "preset": "moon", "atmosphere": 0, "seed": 5, "day_length": 7200})));
+    let expect_g = 4.0 / 3.0 * std::f64::consts::PI * g_const * 3000.0 * 20000.0;
+    assert!(close(num(&pebble["physical"]["surface_gravity"]), expect_g, 1e-9), "{}", pebble["physical"]);
+    assert!(close(num(&pebble["physical"]["orbit_period"]), 36000.0, 1e-9) && close(num(&pebble["physical"]["day_length"]), 7200.0, 1e-6), "{}", pebble["physical"]);
+    let axis = num(&pebble["orbit"]["semi_major_axis"]);
+    assert!(close(axis, (g_const * num(&ph["mass"]) * (36000.0f64 / std::f64::consts::TAU).powi(2)).cbrt(), 1e-9), "axis {axis}");
+    let bad = call(port, "define_body", json!({"name": "Pebble", "radius": 20000, "mass": 1e18, "surface_gravity": 5}));
+    assert!(bad["ok"] == false && bad.to_string().contains("contradict"), "{bad}");
+    let bad = call(port, "define_body", json!({"name": "Pebble", "orbit": {"period": 36000, "semi_major_axis": 9.0e6}}));
+    assert!(bad["ok"] == false && bad.to_string().contains("Kepler"), "{bad}");
+    let bad = call(port, "define_body", json!({"name": "Nowhere", "radius": 20000}));
+    assert!(bad["ok"] == false && bad.to_string().contains("orbit"), "{bad}");
+    // one value changes that value and keeps the size
+    let heavier = ok(call(port, "define_body", json!({"name": "Pebble", "surface_gravity": 2.0})));
+    assert!(close(num(&heavier["radius"]), 20000.0, 1e-12) && close(num(&heavier["physical"]["density"]), 3000.0 * 2.0 / expect_g, 1e-9), "{}", heavier["physical"]);
+    assert!(close(num(&heavier["orbit"]["semi_major_axis"]), axis, 1e-12), "the orbit stays");
+    ok(call(port, "remove_body", json!({"name": "Pebble"})));
+
+    // ---- gravity falls off with distance
+    let r = num(&ph["radius"]);
+    let g0 = ok(call(port, "gravity_at", json!({"lat": 0, "lon": 0})));
+    let g1 = ok(call(port, "gravity_at", json!({"lat": 0, "lon": 0, "alt": r})));
+    assert!(close(num(&g0["gravity"]), 9.81, 0.02), "{g0}");
+    assert!(close(num(&g1["gravity"]), 9.81 * (r / num(&g1["distance_from_centre"])).powi(2), 1e-3), "{g1}");
+    assert!(num(&g1["air_density"]) == 0.0 && num(&g0["air_density"]) > 0.5);
+
+    // ---- find deep water on the equator
+    let lons: Vec<[f64; 2]> = (0..7200).map(|i| [0.0, -180.0 + i as f64 * 0.05]).collect();
+    let pts = ok(call(port, "query_terrain", json!({"latlon": lons})));
+    let sea = num(&st["body"]["sea_level"]);
+    let (k, bed) = pts.as_array().unwrap().iter().enumerate().map(|(i, p)| (i, num(&p["height"]))).find(|(_, h)| *h < sea - 8.0 && *h > sea - 60.0).expect("deep water on the equator");
+    let lon = -180.0 + k as f64 * 0.05;
+    let depth = sea - bed;
+
+    // ---- matter: wood floats, stone sinks, both have weight
+    let spawn = |mesh: &str, material: &str, height: f64| num(&ok(call(port, "spawn_entity", json!({"mesh": mesh, "material": material, "dynamic": true, "lat": 0, "lon": lon, "height": height})))["id"]) as u64;
+    let (wood, stone) = (spawn("cube", "wood", depth + 2.0), spawn("cube", "stone", depth + 2.0));
+    let w = ok(call(port, "get_entity", json!({"id": wood})));
+    assert!(close(num(&w["physics"]["mass"]), 650.0, 1e-9) && close(num(&w["physics"]["weight"]), 650.0 * 9.81, 0.01) && w["physics"]["floats_in_water"] == true, "{}", w["physics"]);
+    ok(call(port, "step", json!({"seconds": 40})));
+    let w = ok(call(port, "get_entity", json!({"id": wood})));
+    let s = ok(call(port, "get_entity", json!({"id": stone})));
+    assert!(close(num(&w["physics"]["submerged"]), 0.65, 0.03), "wood floats 65% under: {}", w["physics"]);
+    assert!((num(&w["position"][1]) - (sea + 0.5 - 0.65)).abs() < 0.05, "wood at {} (sea {sea})", w["position"][1]);
+    assert!(s["physics"]["on_ground"] == true && num(&s["physics"]["submerged"]) == 1.0, "stone lies on the bed: {}", s["physics"]);
+    assert!(num(&s["position"][1]) < sea - depth + 3.0, "stone at {} (bed {bed})", s["position"][1]);
+    // a push needs a dynamic entity, and changes the velocity by impulse / mass
+    let fixed = num(&ok(call(port, "spawn_entity", json!({"mesh": "cube", "lat": 0, "lon": lon, "height": depth + 50.0})))["id"]) as u64;
+    let no = call(port, "apply_impulse", json!({"id": fixed, "impulse": [100, 0, 0]}));
+    assert!(no["ok"] == false && no.to_string().contains("static"), "{no}");
+    let pushed = ok(call(port, "apply_impulse", json!({"id": wood, "impulse": [650, 0, 0]})));
+    assert!(close(num(&pushed["velocity"][0]), 1.0, 1e-3), "{pushed}");
+    let mass = ok(call(port, "run_script", json!({"source": format!("[get_mass({wood}), get_weight({stone}), gravity_at(0.0)]")})));
+    assert!(mass.to_string().contains("650"), "{mass}");
+    assert!(ok(call(port, "list_materials", json!({})))["materials"].as_array().unwrap().iter().any(|m| m["name"] == "iron"));
+    let bad = call(port, "spawn_entity", json!({"mesh": "cube", "material": "woood"}));
+    assert!(bad["ok"] == false && bad.to_string().contains("wood"), "{bad}");
+
+    // ---- the player in water: float, dive, come back up
+    let seq = num(&ok(call(port, "poll_events", json!({})))["next_seq"]) as u64;
+    ok(call(port, "set_camera", json!({"lat": 0, "lon": lon, "alt": depth - 1.45, "mode": "walk", "pitch": 0})));
+    ok(call(port, "step", json!({"seconds": 5})));
+    let st = ok(call(port, "get_state", json!({})));
+    let pl = &st["player"];
+    assert!(pl["in_water"] == true && pl["swimming"] == true && pl["head_under_water"] == false && st["camera"]["underwater"] == false, "floating: {pl} {}", st["camera"]);
+    assert!(num(&st["camera"]["water_depth"]) < -0.1, "eyes above the water: {}", st["camera"]);
+    ok(call(port, "set_input", json!({"crouch": true})));
+    ok(call(port, "step", json!({"seconds": 3})));
+    let st = ok(call(port, "get_state", json!({})));
+    assert!(st["player"]["head_under_water"] == true && st["camera"]["underwater"] == true && num(&st["camera"]["water_depth"]) > 1.5, "dived: {} {}", st["player"], st["camera"]);
+    assert!(num(&st["player"]["height_above_ground"]) >= -0.01, "not through the bed");
+    ok(call(port, "set_input", json!({"jump": true})));
+    ok(call(port, "step", json!({"seconds": 6})));
+    ok(call(port, "set_input", json!({})));
+    ok(call(port, "step", json!({"seconds": 2})));
+    let st = ok(call(port, "get_state", json!({})));
+    assert!(st["player"]["head_under_water"] == false && st["player"]["swimming"] == true && st["camera"]["underwater"] == false, "surfaced: {}", st["player"]);
+    let ev = ok(call(port, "poll_events", json!({"since": seq, "types": ["entered_water", "submerged", "surfaced"]})));
+    let kinds: Vec<&str> = ev["events"].as_array().unwrap().iter().filter_map(|e| e["type"].as_str()).collect();
+    assert_eq!(kinds, ["entered_water", "submerged", "surfaced"], "{ev}");
+    // physics presets are settings
+    let s = ok(call(port, "set_settings", json!({"physics": "realistic"})));
+    assert!(s["player_gravity_scale"] == 1.0 && s["air_drag"] == true && s["time_scale"] == 1.0);
+    let s = ok(call(port, "set_settings", json!({"physics": "arcade"})));
+    assert!(s["player_gravity_scale"] == 2.0 && s["air_drag"] == false && s["day_length_minutes"] == 20.0);
 }

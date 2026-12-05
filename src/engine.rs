@@ -2452,6 +2452,7 @@ impl Engine {
                 self.input.up = num("up").unwrap_or(0.0);
                 self.input.run = p["run"].as_bool().unwrap_or(false);
                 self.input.jump = p["jump"].as_bool().unwrap_or(false);
+                self.input.crouch = p["crouch"].as_bool().unwrap_or(false);
                 Ok(json!({"ok": true}))
             }
             // ---- universe and procedural generation

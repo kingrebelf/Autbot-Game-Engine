@@ -1187,7 +1187,7 @@ fn apply_look(e: &mut Engine, v: &Value) {
 }
 
 pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
-    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "yaw", "pitch", "look_at", "command", "label"];
+    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "crouch", "yaw", "pitch", "look_at", "command", "label"];
     let steps = p["steps"].as_array().ok_or("steps must be an array")?;
     if steps.is_empty() || steps.len() > 500 {
         return Err("play_test: needs 1 to 500 steps".into());
@@ -1203,7 +1203,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 return Err(format!("steps[{i}]: unknown key '{k}'.{hint} Allowed: {}", STEP_KEYS.join(", ")));
             }
             let ok = match k.as_str() {
-                "run" | "jump" => v.is_boolean(),
+                "run" | "jump" | "crouch" => v.is_boolean(),
                 "command" | "label" => v.is_string(),
                 "look_at" => v3(s, "look_at").is_some(),
                 _ => v.as_f64().is_some_and(|x| x.is_finite()),
@@ -1274,7 +1274,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 Err(err) => json!(format!("error: {err}")),
             };
         }
-        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), ..Default::default() };
+        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), crouch: s["crouch"].as_bool().unwrap_or(false) };
         let from = ppos(e);
         let n = (f(s, "seconds").unwrap_or(0.0) / dt).round() as usize;
         for _ in 0..n {

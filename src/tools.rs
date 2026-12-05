@@ -706,7 +706,8 @@ fn build() -> Vec<Tool> {
             .param(num("right", "1 right, -1 left.").range(-1.0, 1.0))
             .param(num("up", "Fly mode: 1 up, -1 down.").range(-1.0, 1.0))
             .param(boolean("run", "Hold run."))
-            .param(boolean("jump", "Hold jump."))
+            .param(boolean("jump", "Hold jump. In water: swim up."))
+            .param(boolean("crouch", "Hold crouch. In water: dive and swim down."))
             .returns("{ok}"),
         Tool::new("wait", "play-testing", "Let the simulation run for N seconds of real time, then reply.")
             .param(num("seconds", "How long to wait.").range(0.0, 300.0).req())
@@ -720,7 +721,7 @@ fn build() -> Vec<Tool> {
             .run(a::step),
         Tool::new("play_test", "play-testing", "Scripted play-test: hold inputs for a time, step by step, with fixed time steps, then check the outcome. Returns the recorded path, the console output and pass/fail for every check.")
             .param(obj("start", "Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is."))
-            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
+            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
             .param(arr("checks", "Checks to run at the end (same format as assert_state)."))
             .param(num("dt", "Step length in seconds (default 1/60).").range(0.001, 0.1))
             .param(num("sample_hz", "Path samples per simulated second (default 4).").range(0.1, 60.0))

@@ -448,7 +448,8 @@ Hold movement input like a player. Inputs you leave out are released, so {} stop
 | `right` | number | no | 1 right, -1 left. Range -1 to 1. |
 | `up` | number | no | Fly mode: 1 up, -1 down. Range -1 to 1. |
 | `run` | boolean | no | Hold run. |
-| `jump` | boolean | no | Hold jump. |
+| `jump` | boolean | no | Hold jump. In water: swim up. |
+| `crouch` | boolean | no | Hold crouch. In water: dive and swim down. |
 
 Returns: `{ok}`
 
@@ -481,7 +482,7 @@ Scripted play-test: hold inputs for a time, step by step, with fixed time steps,
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `start` | object | no | Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is. |
-| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
+| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
 | `checks` | array | no | Checks to run at the end (same format as assert_state). |
 | `dt` | number | no | Step length in seconds (default 1/60). Range 0.001 to 0.1. |
 | `sample_hz` | number | no | Path samples per simulated second (default 4). Range 0.1 to 60. |
