@@ -239,7 +239,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.albedo = alb;
     s.n = normalize(i.normal);
     // matt: a sward looked at towards a low sun must not glare white
-    s.rough = 0.92;
+    s.rough = 0.74;
     s.f0 = 0.025;
     s.wrap = 0.5;
     s.ao = 0.55 + 0.45 * smoothstep(0.0, 0.7, tt);            // roots sit in the thatch

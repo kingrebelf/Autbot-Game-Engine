@@ -312,18 +312,21 @@ fn terrain_material(i: VOut) -> GroundMat {
     // canopy of blades, paler and yellower than the thatch between them), or the meadow changes
     // tone where the blades thin out; right under the camera the thatch is darker so blades read
     let blade_w = smoothstep(G.misc.y * 0.3, G.misc.y * 0.95, dist) * (1.0 - smoothstep(0.13, 0.23, slope));
-    // a far meadow is never one tone: 6 m mottling of thin and rank sward, 20 m patches gone to straw
-    var canopy_c = mix(vec3f(0.050, 0.098, 0.028), vec3f(0.088, 0.128, 0.040), var1) * 1.12 * mix(0.70, 1.24, smoothstep(0.30, 0.70, var2));
-    canopy_c = mix(canopy_c, vec3f(0.135, 0.128, 0.062) * (0.8 + 0.4 * var2), smoothstep(0.52, 0.80, patch_n) * 0.55);
-    // meso scale, from noise already at hand: 50 m swells of rank and thin sward, slopes that drain
-    // and bleach (sunny side most), worn bare patches, and winding wet flushes of dark rushy green
-    let flush = (1.0 - smoothstep(0.015, 0.075, abs(moist_n))) * (1.0 - smoothstep(0.07, 0.16, slope));
-    let dry_slope = smoothstep(0.035, 0.13, slope) * (1.0 - 0.6 * shady);
-    canopy_c *= mix(0.80, 1.17, smoothstep(0.30, 0.70, var1)) * mix(0.91, 1.06, smoothstep(0.34, 0.62, patch_n));
-    canopy_c = mix(canopy_c, vec3f(0.128, 0.120, 0.060), dry_slope * 0.45);
-    canopy_c = mix(canopy_c, vec3f(0.090, 0.084, 0.050), smoothstep(0.84, 0.95, patch_n + (var2 - 0.5) * 0.3) * 0.35);
-    canopy_c = mix(canopy_c, vec3f(0.030, 0.068, 0.024), flush * 0.62);
-    g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)) * mix(vec3f(1.0), vec3f(0.70, 0.84, 0.74), flush), canopy_c, blade_w * 0.80), g.a.a);
+    // A far meadow takes its tone from the land, not from blots of noise: slopes drain and bleach
+    // (the sunny side most), convex brows and high ground are thin and pale, hollows and the
+    // shaded side stay rank and dark, wet ground is lush. Noise only adds a faint grain on top:
+    // five octaves from 50 m down to 3 m, already evaluated above.
+    let grain = (var1 - 0.5) * 0.9 + (patch_n - 0.5) * 0.6 + (var2 - 0.5) * 0.45;
+    let cdx = dpdx(i.rel);
+    let cdy = dpdy(i.rel);
+    // mean curvature from the interpolated normal: + on brows and ridges, - in hollows (about 40 m radius = 1)
+    let curv = clamp((dot(dpdx(geo_n), cdx) / max(dot(cdx, cdx), 1e-6) + dot(dpdy(geo_n), cdy) / max(dot(cdy, cdy), 1e-6)) * 40.0, -1.0, 1.0);
+    let sunny = smoothstep(0.0, 0.2, -geo_n.z) * smoothstep(0.01, 0.08, slope);
+    let dryness = clamp(smoothstep(0.015, 0.16, slope) * (0.42 + 0.38 * sunny - 0.30 * shady) + 0.30 * curv + 0.22 * smoothstep(wl + 30.0, wl + 320.0, h) - (moist - 0.5) * 0.55 + grain * 0.30 + 0.12, 0.0, 1.0);
+    var canopy_c = mix(vec3f(0.044, 0.092, 0.028), vec3f(0.118, 0.126, 0.058), dryness) * (1.0 + 0.32 * grain);
+    // worn ground: rare and small
+    canopy_c = mix(canopy_c, vec3f(0.092, 0.086, 0.052), smoothstep(0.90, 0.98, patch_n + (var2 - 0.5) * 0.3) * 0.3);
+    g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.80), g.a.a);
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }
@@ -333,7 +336,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         }
         // weathered leaves are dull grey-brown: most of the orange has gone by the time they lie flat
         let fl_l = dot(fl.a.rgb, vec3f(0.3, 0.6, 0.1));
-        fl.a = vec4f(mix(vec3f(fl_l) * vec3f(1.10, 1.0, 0.84), fl.a.rgb, 0.55) * 1.12, fl.a.a);
+        fl.a = vec4f(mix(vec3f(fl_l) * vec3f(1.20, 1.0, 0.66), fl.a.rgb, 0.40) * 1.12, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
@@ -347,7 +350,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     let moss_raw = moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5;
     // ragged edge: the carpet keeps to the hollows and breaks off on the crowns of the 2 m lumps;
     // closer in, the relief of the litter itself frays it into bays and outlying cushions
-    let rag = -0.10 * crown_w;
+    var rag = -0.10 * crown_w;
+    // (one octave of 80 cm noise, only in the thin band where the carpet ends and only in the middle distance)
+    if (dist < 45.0 && abs(moss_raw - 0.75) < 0.14) { rag += vnoise3(wp, 5, 2u, 31u).x * 0.22; }
     let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest);
     // ... and on the ledges and tops of damp rock
     let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
@@ -472,7 +477,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     m.albedo = mix(m.albedo, mix(canopy_c * 0.75, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
-    m.roughness = mix(m.roughness, 1.0, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
+    m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
     m.ao = mix(1.0, g.b.w, near_w);
     // wet darkening near water
     let wet = select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world);

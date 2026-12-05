@@ -526,16 +526,17 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
             let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
             let ch = body.climate_height(h, up);
+            // the rim of a moss carpet (same fields as moss_raw in terrain.wgsl, without the
+            // metre-scale hollows): cushions, grass, herbs and ferns grow out over the edge there
+            let moss_raw = moist2 * 0.35 + f2raw(5, 5, 2, 22) * 0.45 - slope * 0.5;
+            let rim0 = (1.0 - ((moss_raw - 0.74) / 0.07).abs()).clamp(0.0, 1.0);
             if key.layer == 2 {
                 // ---- fine litter and ground cover (see litter.rs for the meshes)
                 // (the same band where terrain.wgsl lets litter take over from turf)
                 let forest = procgen::smoothstep(0.24, 0.62, dens);
                 let broad = 1.0 - conif;
                 let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
-                // the rim of a moss carpet (same fields as moss_raw in terrain.wgsl, without the
-                // metre-scale hollows): cushions, grass and herbs grow out over the litter there
-                let moss_raw = moist2 * 0.35 + f2raw(5, 5, 2, 22) * 0.45 - slope * 0.5;
-                let rim = if barren { 0.0 } else { (1.0 - ((moss_raw - 0.74) / 0.07).abs()).clamp(0.0, 1.0) * (0.35 + 0.65 * forest) };
+                let rim = if barren { 0.0 } else { rim0 * (0.35 + 0.65 * forest) };
                 let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
                 let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
                 let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
@@ -669,11 +670,11 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 // (archetype, probability, sink into the ground, min scale, max scale)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
                     (ARCH_ROCK, (0.010 + 0.07 * talus + 0.05 * rocky) * rests, 0.26, 0.5, 2.2),
-                    (ARCH_FERN, if steep { 0.0 } else { forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 }, 0.03, 0.7, 1.5),
+                    (ARCH_FERN, if steep { 0.0 } else { forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22 }, 0.03, 0.7, 1.5),
                     (ARCH_BUSH, if steep { 0.0 } else { forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.22 + (1.0 - forest) * 0.006 }, 0.05, 0.6, 1.4),
                     (ARCH_SAPLING, if steep { 0.0 } else { forest * (0.02 + 0.05 * thick) + edge * 0.05 }, 0.0, 0.5, 1.4),
                     (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 }, 0.0, 0.7, 1.6),
-                    (ARCH_HERB, if steep { 0.0 } else { forest * broad * 0.10 + (1.0 - forest) * 0.05 }, 0.0, 0.7, 1.5),
+                    (ARCH_HERB, if steep { 0.0 } else { forest * broad * 0.10 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12 }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06 }, 0.0, 0.8, 1.3),
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 }, 0.0, 0.7, 1.6),
                     (ARCH_TALLGRASS, if steep { 0.0 } else { (1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 }, 0.0, 0.7, 1.5),
