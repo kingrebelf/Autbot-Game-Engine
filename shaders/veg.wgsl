@@ -310,15 +310,21 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.albedo = a.rgb * i.color.r * 1.5; // 1 / BARK_TINT (treegen.rs)
         // tone that does not tile: broad lighter and darker reaches of bark, different on every tree,
         // paler and drier up the stem
-        let tone_n = fbm(vec2f(i.opos.y * 0.9 + i.opos.x * 0.8 + f32(i.seed % 31u), i.opos.z * 0.8), 3u, 81u);
+        let tone_n = fbm(vec2f(i.opos.y * 0.9 + i.opos.x * 0.8 + f32(i.seed % 31u), i.opos.z * 0.8), 2u, 81u);
         let tree_n = rand_u(i.seed * 3u + 11u);
-        m.albedo *= (0.86 + 0.30 * (tone_n * 0.5 + 0.5)) * (0.90 + 0.20 * tree_n) * mix(0.93, 1.06, smoothstep(1.0, 9.0, i.opos.y));
+        let wn = m.normal;
+        // vertex colour blue: below a half it marks the rain track under a fork, above it young, thin wood
+        let young = max(i.color.b * 2.0 - 1.0, 0.0);
+        let rain_v = select(0.0, i.color.b / 0.49, i.color.b < 0.497);
+        // a stem is not one tone: dark and damp at the foot, bleached on the side the sun reaches,
+        // duller to the north, paler and drier up towards the crown
+        m.albedo *= (0.84 + 0.34 * (tone_n * 0.5 + 0.5)) * (0.90 + 0.20 * tree_n) * mix(0.80, 1.08, smoothstep(0.2, 7.0, i.opos.y + tone_n * 1.5)) * (1.0 - 0.07 * wn.z + 0.04 * wn.x);
         m.albedo = mix(m.albedo, m.albedo * vec3f(1.07, 1.0, 0.90), (tree_n - 0.5) * 0.8 + tone_n * 0.25);
-        var tn = unpack_normal(b, 1.0);
+        // young bark has not yet split as deep as the trunk's
+        var tn = unpack_normal(b, 1.0 - 0.45 * young);
         m.roughness = b.z;
         var cavity = b.w;
         // Moss and algae: near the ground, on the north side (+Z) and on top of leaning wood.
-        let wn = m.normal;
         let patch_n = fbm(i.opos.xz * 2.3 + vec2f(i.opos.y * 1.7, f32(i.seed % 13u)), 3u, 77u) * 0.5 + 0.5;
         let patch2 = fbm(i.opos.xz * 9.0 + vec2f(i.opos.y * 6.0, 3.0), 2u, 79u) * 0.5 + 0.5;
         let low = 1.0 - smoothstep(0.05, 1.5, i.opos.y + (patch_n - 0.5) * 1.4);
@@ -327,9 +333,35 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0);
         moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
-        let algae = i.color.g * (0.25 + 0.75 * north) * (1.0 - smoothstep(0.3, 4.5, i.opos.y + (patch_n - 0.5) * 2.0)) * (0.35 + 0.65 * patch2);
-        m.albedo = mix(m.albedo, m.albedo * vec3f(0.60, 0.95, 0.40) + vec3f(0.0, 0.006, 0.0), algae * 0.42);
+        let algae = i.color.g * (0.25 + 0.75 * north) * (1.0 - smoothstep(0.3, 6.0, i.opos.y + (patch_n - 0.5) * 3.0)) * (0.35 + 0.65 * patch2);
+        m.albedo = mix(m.albedo, mix(m.albedo * vec3f(0.60, 0.95, 0.40), vec3f(0.070, 0.105, 0.040), 0.45), smoothstep(0.12, 0.62, algae) * 0.62);
+        // crustose lichen: sharp-edged pale grey-green crusts, flat and matt, more of them on the shaded side
+        // (noise taken on the two upright planes and blended by facing, so the blotches are round on every side)
+        let cz = smoothstep(0.3, 0.7, wn.z * wn.z / max(wn.x * wn.x + wn.z * wn.z, 1e-4));
+        let sd = f32(i.seed % 17u);
+        let crust_n = mix(fbm(i.opos.zy * 7.0 + sd, 2u, 85u), fbm(i.opos.xy * 7.0 + sd, 2u, 87u), cz) * 0.5 + 0.5;
+        let crust = smoothstep(0.705, 0.73, crust_n * 0.72 + patch_n * 0.20 + (a.a - 0.5) * 0.10 + 0.06 * north) * (1.0 - young);
+        m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.42);
+        m.roughness = mix(m.roughness, 0.96, crust);
+        tn = normalize(vec3f(tn.xy * (1.0 - 0.5 * crust), tn.z));
+        // rain track below a fork: dark, damp, a little green at its edges, broken into runnels
+        if (rain_v > 0.02) {
+            let run = fbm(vec2f(i.uv.x * 7.0, i.uv.y * 0.35 + f32(i.seed % 7u)), 2u, 83u);
+            let wet = smoothstep(0.30, 0.85, rain_v * (0.70 + 0.9 * run));
+            m.albedo = mix(m.albedo, m.albedo * vec3f(0.60, 0.63, 0.56), wet);
+            m.albedo = mix(m.albedo, m.albedo * vec3f(0.70, 0.98, 0.50), wet * (1.0 - wet) * 1.2 * i.color.g);
+            m.roughness = mix(m.roughness, 0.55, wet * 0.6);
+        }
         if (moss > 0.01) {
+            // the cushion stands proud of the bark: its rim turns the normal outward and shades the bark beside it
+            let mdx = dpdx(moss);
+            let mdy = dpdy(moss);
+            let r1 = cross(dp2, wn);
+            let r2 = cross(wn, dp1);
+            let det = dot(dp1, r1);
+            let grad = sign(det) * (mdx * r1 + mdy * r2) * 0.014;
+            m.normal = normalize(abs(det) * wn - grad);
+            m.albedo *= 1.0 - 0.45 * moss * (1.0 - moss) * 4.0;
             let muv = i.uv * 1.7;
             let ma = textureSampleGrad(surf_a, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
             let mb = textureSampleGrad(surf_b, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
