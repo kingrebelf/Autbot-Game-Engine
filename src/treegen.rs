@@ -739,7 +739,7 @@ const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 8.5;
-const NEAR_LEAF_SPRAYS: usize = 400;
+const NEAR_LEAF_SPRAYS: usize = 250;
 const FLAT_CARD_HEIGHT: f32 = 10.0;
 
 const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
@@ -1180,7 +1180,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
-                emit_spray(&mut mesh, c, layer, c.len * frac * 0.86, 13, false, Some((&st, 2)), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, Some((&st, 2)), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
