@@ -171,14 +171,13 @@ fn find_entity(e: &Engine, id: u32) -> Option<Entity> {
 
 /// The room a "go to this building" trip ends in: where the front door opens.
 fn front_room(b: &Building) -> Option<(i32, usize, P2)> {
-    for (lvl, di, _) in b.entrances() {
-        let f = b.floor(lvl)?;
-        let d = &f.doors[di];
-        let name = d.rooms.iter().find(|r| *r != "outside")?;
-        let ri = f.rooms.iter().position(|r| &r.name == name)?;
-        return Some((lvl, ri, f.rooms[ri].clamp_inside(d.pos, 1.5)));
-    }
-    None
+    // the first entrance (the front door)
+    let (lvl, di, _) = b.entrances().into_iter().next()?;
+    let f = b.floor(lvl)?;
+    let d = &f.doors[di];
+    let name = d.rooms.iter().find(|r| *r != "outside")?;
+    let ri = f.rooms.iter().position(|r| &r.name == name)?;
+    Some((lvl, ri, f.rooms[ri].clamp_inside(d.pos, 1.5)))
 }
 
 /// Turn a target description into a trip end. Returns the end and a label.
