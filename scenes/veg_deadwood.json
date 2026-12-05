@@ -1,0 +1,367 @@
+{
+ "engine": "autbot",
+ "version": "0.1.0",
+ "entities": [
+  {
+   "id": 1,
+   "name": "oak",
+   "mesh": "tree:oak",
+   "position": [
+    -710.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 2,
+   "name": "oak2",
+   "mesh": "tree:oak2",
+   "position": [
+    -688.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 3,
+   "name": "birch",
+   "mesh": "tree:birch",
+   "position": [
+    -666.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 4,
+   "name": "birch2",
+   "mesh": "tree:birch2",
+   "position": [
+    -644.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 5,
+   "name": "beech",
+   "mesh": "tree:beech",
+   "position": [
+    -622.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 6,
+   "name": "maple",
+   "mesh": "tree:maple",
+   "position": [
+    -600.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 7,
+   "name": "pine",
+   "mesh": "tree:pine",
+   "position": [
+    -578.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 8,
+   "name": "pine2",
+   "mesh": "tree:pine2",
+   "position": [
+    -556.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 9,
+   "name": "spruce",
+   "mesh": "tree:spruce",
+   "position": [
+    -534.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 10,
+   "name": "spruce2",
+   "mesh": "tree:spruce2",
+   "position": [
+    -512.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 11,
+   "name": "snag",
+   "mesh": "tree:snag",
+   "position": [
+    -490.0,
+    0.0,
+    -900.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 20,
+   "name": "bush",
+   "mesh": "tree:bush",
+   "position": [
+    -618.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 21,
+   "name": "sapling",
+   "mesh": "tree:sapling",
+   "position": [
+    -615.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 22,
+   "name": "fern",
+   "mesh": "tree:fern",
+   "position": [
+    -612.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 23,
+   "name": "tallgrass",
+   "mesh": "tree:tallgrass",
+   "position": [
+    -609.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 24,
+   "name": "flower",
+   "mesh": "tree:flower",
+   "position": [
+    -606.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 25,
+   "name": "flower2",
+   "mesh": "tree:flower2",
+   "position": [
+    -603.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 26,
+   "name": "herb",
+   "mesh": "tree:herb",
+   "position": [
+    -600.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 27,
+   "name": "mushroom",
+   "mesh": "tree:mushroom",
+   "position": [
+    -597.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 28,
+   "name": "rock",
+   "mesh": "tree:rock",
+   "position": [
+    -594.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 29,
+   "name": "boulder",
+   "mesh": "tree:boulder",
+   "position": [
+    -591.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 30,
+   "name": "log",
+   "mesh": "tree:log",
+   "position": [
+    -588.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 31,
+   "name": "stump",
+   "mesh": "tree:stump",
+   "position": [
+    -585.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 32,
+   "name": "twigs",
+   "mesh": "tree:twigs",
+   "position": [
+    -582.0,
+    0.0,
+    -860.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 33,
+   "name": "fallen",
+   "mesh": "tree:fallen",
+   "position": [
+    -560.0,
+    0.0,
+    -850.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 34,
+   "name": "windthrow",
+   "mesh": "tree:windthrow",
+   "position": [
+    -545.0,
+    0.0,
+    -850.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  }
+ ],
+ "scripts": [],
+ "settings": {
+  "canopy_height": 1.0,
+  "exposure": 0.6000000238418579,
+  "fog_density": 4.999999873689376e-05,
+  "fog_falloff": 0.0017999999690800905,
+  "fov": 70.0,
+  "grass_distance": 40.0,
+  "ground_distance": 160.0,
+  "hud": true,
+  "lod0": 35.0,
+  "lod1": 130.0,
+  "lod2": 450.0,
+  "msaa": 4,
+  "saturation": 1.0499999523162842,
+  "seed": 1337,
+  "shadow_distance": 500.0,
+  "shadow_resolution": 2048,
+  "shadow_strength": 1.0,
+  "time_of_day": 8.199999809265137,
+  "time_scale": 0.0,
+  "tree_distance": 2000.0,
+  "vsync": false,
+  "water_level": 40.0,
+  "wind": 1.0,
+  "world_size": 80000.0
+ },
+ "player": {
+  "mode": "fly",
+  "pitch": 0.0,
+  "yaw": 0.0,
+  "position": [
+   -600.0,
+   200,
+   -840.0
+  ]
+ },
+ "terrain_edits": [
+  {
+   "x": -600.0,
+   "z": -900.0,
+   "radius": 170.0,
+   "height": 0.0,
+   "kind": 2.0,
+   "falloff": 40.0,
+   "_pad0": 0.0,
+   "_pad1": 0.0
+  }
+ ]
+}

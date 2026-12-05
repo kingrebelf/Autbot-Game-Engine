@@ -45,7 +45,8 @@ pub const LEAF_BIRCH1: u32 = 14;
 pub const LEAF_BEECH1: u32 = 15;
 pub const LEAF_MAPLE1: u32 = 16;
 pub const LEAF_SHRUB1: u32 = 17;
-pub const LEAF_COUNT: u32 = 18;
+pub const LEAF_SPRUCE1: u32 = 18;
+pub const LEAF_COUNT: u32 = 19;
 
 /// The single-leaf layer that belongs to a twig-cluster layer, with the length of one
 /// leaf (blade and petiole) as a fraction of the cluster card.
@@ -418,10 +419,10 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let streak = smoothstep(0.2, 0.6, pfbm(u, v, 18, 1, 3, 53));
     c *= 1.0 - streak * 0.14; // rain tracks
     // crustose lichens: sharp-edged pale and dark blotches
-    let (f1, _, lid) = pworley(u + mott * 0.03, v + wrinkle * 0.02, 7, 7, 58);
-    let blot = (1.0 - smoothstep(0.10 + 0.22 * lid, 0.22 + 0.26 * lid, f1 + 0.16 * pfbm(u, v, 22, 22, 3, 59))) * smoothstep(0.66, 0.72, lid);
-    let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.10, 0.105, 0.085), smoothstep(0.88, 0.90, lid));
-    c = mix3(c, pale, blot * 0.30);
+    let ln = pfbm(u + mott * 0.05, v + wrinkle * 0.02, 5, 4, 4, 58) + 0.45 * pfbm(u, v, 19, 15, 3, 59) + 0.2 * pfbm(u, v, 60, 60, 2, 153);
+    let blot = smoothstep(0.34, 0.42, ln);
+    let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.115, 0.125, 0.095), smoothstep(-0.05, 0.10, pfbm(u, v, 3, 3, 3, 157)));
+    c = mix3(c, pale, blot * 0.42);
     let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
     let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
     c = mix3(c, mix3(Vec3::new(0.16, 0.19, 0.13), Vec3::new(0.20, 0.20, 0.18), id), patch * 0.40);
@@ -713,7 +714,7 @@ impl Canvas {
         let (x0, x1) = ((cx.x - ext).floor() as i32, (cx.x + ext).ceil() as i32);
         let (y0, y1) = ((cx.y - ext).floor() as i32, (cx.y + ext).ceil() as i32);
         let phase = hashf(seed as i32, 3, 77);
-        let blem = hashf(seed as i32, 5, 77);
+        let blem = if len > self.n as f32 * 0.45 { 0.0 } else { hashf(seed as i32, 5, 77) };
         for py in y0..=y1 {
             for px in x0..=x1 {
                 let p = Vec2::new(px as f32 + 0.5, py as f32 + 0.5) - base;
@@ -736,7 +737,7 @@ impl Canvas {
                 // the blade is a little paler and yellower between the veins, darker along the midrib
                 col *= 1.0 + 0.08 * leaf_relief(st, x, y, phase) / 0.005;
                 let fs = 512.0 / self.n as f32;
-                if blem > 0.80 {
+                if blem > 0.90 {
                     // a few dry spots with a dark rim, and browning that starts at the margin
                     let sn = pvn(px as f32 * 0.11 * fs, py as f32 * 0.11 * fs, 4096, 4096, seed ^ 0x99);
                     let spot = smoothstep(0.62, 0.70, sn) * if blem > 0.9 { 1.0 } else { 0.0 };
@@ -1052,6 +1053,34 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
     cv.into_cutout()
 }
 
+/// One spruce shoot for a strip 0.22 times as wide as long: a straight twig with needles standing
+/// off it all round. Two of these crossed make a bottle-brush (treegen.rs, emit_shoots).
+fn needle_shoot(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let m = |w: Vec2| Vec2::new(nf * (0.5 + w.x / 0.22), nf * w.y);
+    let twig = Vec3::new(0.13, 0.085, 0.05);
+    cv.seg(m(Vec2::new(0.0, 0.0)), m(Vec2::new(0.0, 0.97)), nf * 0.030, nf * 0.014, twig, twig * 1.2, 0.0, 0.0);
+    let count = 1100;
+    for i in 0..count {
+        let f = i as f32 / count as f32;
+        let base = Vec2::new(0.0, 0.01 + 0.95 * f);
+        let fresh = smoothstep(0.70, 1.0, f);
+        let turn = rng.range(-1.0f32, 1.0);
+        let lean = rng.range(0.75, 1.25) * (1.0 - 0.35 * fresh);
+        let nl = rng.range(0.060, 0.085) * (0.3 + 0.7 * turn.abs().sqrt()) * (1.0 - 0.3 * smoothstep(0.9, 1.0, f));
+        let tip = base + Vec2::new(turn.signum() * turn.abs().sqrt() * lean.sin(), lean.cos()) * nl;
+        if tip.x.abs() > 0.105 || tip.y > 0.995 {
+            continue;
+        }
+        let shade = 0.7 + 0.6 * rng.next();
+        let c = Vec3::new(0.020, 0.052, 0.026).lerp(Vec3::new(0.040, 0.085, 0.036), rng.next()).lerp(Vec3::new(0.075, 0.135, 0.045), fresh * 0.55) * shade;
+        cv.seg(m(base), m(tip), nf * 0.0065, nf * 0.003, c * 0.85, c * 1.2, 0.4, 0.0);
+    }
+    cv.into_cutout()
+}
+
 fn fern_frond(n: usize, seed: u64) -> Layer {
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
@@ -1248,11 +1277,12 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 }, 0.86, 0.10, 33)),
         Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 }, 0.74, 0.02, 34)),
         Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.066, 0.14, 0.032), vein: Vec3::new(0.13, 0.20, 0.07), fold: 0.2, veins: 7.0 }, 0.86, 0.10, 35)),
+        Box::new(move || needle_shoot(n, 31)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Needles are darker and bluer than broad leaves; this is what makes a
     // conifer read as one once the sprays have merged into tufts in the mips.
-    for i in [LEAF_PINE, LEAF_SPRUCE] {
+    for i in [LEAF_PINE, LEAF_SPRUCE, LEAF_SPRUCE1] {
         for p in layers[i as usize].a.iter_mut() {
             p[0] *= 0.50;
             p[1] *= 0.58;

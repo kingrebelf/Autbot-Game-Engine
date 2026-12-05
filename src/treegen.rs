@@ -1133,7 +1133,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         }
     }
     for (c, n, r) in &sk.caps {
-        disc(&mut mesh, *c, *n, *r, if d.lod == 0 { 8 } else { 5 }, d.lod, 0.9);
+        broken_end(&mut mesh, &Rng::new(sp.seed), *c, *n, *r, if d.lod == 0 { 8 } else { 5 }, d.lod, *r * 3.5 + 0.1, 1.0);
     }
     // leaf-by-leaf sprays: the lowest cards only, and no more than the budget allows
     let near_y = {
@@ -1164,11 +1164,11 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
-                emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
-                // the lowest spruce sprays get a second, crossed card: seen edge-on they are still a brush, not a sheet
                 if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < near_y {
-                    let crossed = LeafCard { base: c.base, along: c.along, side: face, len: c.len, width: c.width, tint: (c.tint * 3.7).fract() };
-                    emit_card(&mut mesh, &crossed, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
+                    emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
+                } else {
+                    emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 }
             }
         }
@@ -1406,27 +1406,204 @@ fn rock(sp: &Species, subdiv: u32, lod: u32) -> Mesh {
 /// recessed core, instead of a flat saw cut.
 #[allow(clippy::too_many_arguments)]
 fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32, lod: u32, spike: f32, tint: f32) {
+    let _ = rng;
+    let tau = std::f32::consts::TAU;
     let n = dir.normalize_or_zero();
     let a = perp_to(n, 0.0);
     let b = n.cross(a);
-    let col = Vec3::new(tint * BARK_TINT / 1.15, 0.15, 0.0);
-    let mut outer = vec![];
-    let mut tips = vec![];
-    for s in 0..=sides {
-        let k = s % sides;
-        let ang = k as f32 / sides as f32 * std::f32::consts::TAU;
-        let d = a * ang.cos() + b * ang.sin();
-        outer.push(mesh.vert_ex(c + d * r, d, col, 0.0, [k as f32 * 0.37, 0.0], MAT_BARK, 0.85, lod, SURF_DEAD));
-        // deterministic per-shard height (the seam vertex must match the first one)
-        let hh = ((k as f32 * 12.9898 + r * 78.233).sin() * 43758.547).fract().abs();
-        let h = spike * (0.08 + 0.92 * hh * hh) * if k % 2 == 0 { 1.0 } else { 0.35 };
-        tips.push(mesh.vert_ex(c + d * r * (0.55 + 0.25 * hh) + n * h, (d * 0.6 + n * 0.8).normalize(), col * 1.15, 0.0, [k as f32 * 0.37, 0.4 + h], MAT_BARK, 0.7, lod, SURF_DEAD));
+    let hs = |k: f32| ((k * 12.9898 + r * 78.233).sin() * 43758.547).fract().abs();
+    let wood = |t: f32, moss: f32| Vec3::new((tint * t * BARK_TINT).min(1.0), moss, 0.0);
+    let dirv = |x: f32| a * x.cos() + b * x.sin();
+    // the stem tore on one side and hinged on the other: the longest shards stand along the hinge
+    let hinge = hs(3.0) * tau;
+    let layers: &[(f32, f32, f32)] = if lod == 0 { &[(0.99, 2.0, 1.0), (0.80, 1.5, 0.7), (0.58, 1.0, 0.45)] } else { &[(0.99, 1.0, 1.0)] };
+    for (li, &(rf, dens, hf)) in layers.iter().enumerate() {
+        let m = ((sides as f32 * dens) as u32).max(4);
+        for k in 0..m {
+            let kf = k as f32 + li as f32 * 31.0;
+            let ang = (k as f32 + hs(kf) * 0.6) / m as f32 * tau;
+            let half = tau / m as f32 * (0.35 + 0.5 * hs(kf + 0.5));
+            let d = dirv(ang);
+            let side = 0.30 + 0.70 * (0.5 + 0.5 * (ang - hinge).cos()).powf(1.5);
+            let hh = hs(kf + 1.7);
+            let h = spike * hf * side * (0.12 + 0.88 * hh * hh);
+            let rr = r * rf;
+            let lean = (hs(kf + 2.9) - 0.6) * 0.25;
+            let down = n * r * 0.12;
+            let u = ang * 0.8;
+            let v0 = mesh.vert_ex(c + dirv(ang - half) * rr - down, d, wood(0.85, 0.12), 0.0, [u - 0.1, 0.0], MAT_BARK, 0.55, lod, SURF_DEAD);
+            let v1 = mesh.vert_ex(c + dirv(ang + half) * rr - down, d, wood(0.85, 0.12), 0.0, [u + 0.1, 0.0], MAT_BARK, 0.55, lod, SURF_DEAD);
+            let vi = mesh.vert_ex(c + d * rr * 0.80 - down, -d, wood(0.6, 0.0), 0.0, [u, 0.0], MAT_BARK, 0.4, lod, SURF_DEAD);
+            // split wood is pale and fibrous: the grain of the dead-wood texture runs up the shard
+            let vt = mesh.vert_ex(c + d * rr * (1.0 + lean) + n * h, (d + n * 0.4).normalize(), wood(1.15 + 0.3 * hh, 0.0), 0.0, [u, h * 2.5], MAT_BARK, 0.9, lod, SURF_DEAD);
+            mesh.tri(v0, v1, vt);
+            if lod == 0 {
+                mesh.tri(v1, vi, vt);
+                mesh.tri(vi, v0, vt);
+            }
+        }
     }
-    let _ = rng;
-    let core = mesh.vert_ex(c - n * spike * 0.12, n, col * 0.6, 0.0, [0.5, 0.9], MAT_BARK, 0.45, lod, SURF_DEAD);
-    for s in 0..sides as usize {
-        mesh.quad(outer[s], outer[s + 1], tips[s + 1], tips[s]);
-        mesh.tri(tips[s], tips[s + 1], core);
+    // the break surface between the shards; thick stems are hollow with heart rot
+    let depth = if r > 0.12 { spike * 0.55 + r } else { spike * 0.1 };
+    let rings: [(f32, f32, f32, f32); 2] = [(0.97, 0.02, 0.75, 0.6), (0.5, 0.35, 0.40, 0.3)];
+    let base = mesh.vertices.len() as u32;
+    for &(rf, df, t, ao) in &rings {
+        for k in 0..=sides {
+            let ang = (k % sides) as f32 / sides as f32 * tau;
+            let d = dirv(ang);
+            mesh.vert_ex(c + d * r * rf - n * depth * df, (n + d * 0.5).normalize(), wood(t, 0.1), 0.0, [ang * 0.8, rf], MAT_BARK, ao, lod, SURF_DEAD);
+        }
+    }
+    let core = mesh.vert_ex(c - n * depth, n, wood(0.16, 0.0), 0.0, [0.5, 0.0], MAT_BARK, 0.12, lod, SURF_DEAD);
+    let stride = sides + 1;
+    for k in 0..sides {
+        if lod == 0 {
+            mesh.quad(base + k, base + k + 1, base + stride + k + 1, base + stride + k);
+            mesh.tri(base + stride + k, base + stride + k + 1, core);
+        } else {
+            mesh.tri(base + k, base + k + 1, core);
+        }
+    }
+}
+
+/// The ragged edge of a bark shell: where bark has let go of dead wood it ends in loose tongues
+/// that stand a little proud of the paler, shrunken wood beneath.
+#[allow(clippy::too_many_arguments)]
+fn bark_fringe(mesh: &mut Mesh, c: Vec3, dir: Vec3, r: f32, sides: u32, lod: u32, layer: u32, tile: f32, len: f32) {
+    if lod > 0 {
+        return;
+    }
+    let tau = std::f32::consts::TAU;
+    let n = dir.normalize_or_zero();
+    let a = perp_to(n, 0.0);
+    let b = n.cross(a);
+    let hs = |k: f32| ((k * 7.233 + r * 31.7 + c.x * 3.1).sin() * 43758.547).fract().abs();
+    let m = if lod == 0 { sides * 2 } else { sides };
+    let rep = (tau * r / tile).round().max(1.0);
+    let col = Vec3::new(0.85 * BARK_TINT, 0.6, 0.0);
+    for k in 0..m {
+        let kf = k as f32;
+        let a0 = kf / m as f32 * tau;
+        let a1 = (kf + 1.0) / m as f32 * tau;
+        let am = (a0 + a1) * 0.5 + (hs(kf) - 0.5) * (a1 - a0);
+        let hh = hs(kf + 0.3);
+        let l = len * (0.15 + 0.85 * hh * hh);
+        let dv = |x: f32| a * x.cos() + b * x.sin();
+        let v0 = mesh.vert_ex(c + dv(a0) * r * 1.012, dv(a0), col, 0.0, [a0 / tau * rep, 0.0], MAT_BARK, 0.8, lod, layer);
+        let v1 = mesh.vert_ex(c + dv(a1) * r * 1.012, dv(a1), col, 0.0, [a1 / tau * rep, 0.0], MAT_BARK, 0.8, lod, layer);
+        let vt = mesh.vert_ex(c + dv(am) * r * (1.03 + 0.14 * hs(kf + 0.7)) + n * l, dv(am), col * 0.9, 0.0, [am / tau * rep, l / tile], MAT_BARK, 0.9, lod, layer);
+        mesh.tri(v0, v1, vt);
+    }
+}
+
+/// A bracket fungus: a zoned half-shelf growing out of dead wood, pale underneath.
+fn bracket(mesh: &mut Mesh, p: Vec3, out: Vec3, size: f32, lod: u32) {
+    if lod > 0 {
+        return;
+    }
+    let out = Vec3::new(out.x, 0.0, out.z).normalize_or_zero();
+    let t = out.cross(Vec3::Y);
+    let segs = if lod == 0 { 6 } else { 3 };
+    let top_c = Vec3::new(0.15, 0.095, 0.055);
+    let band = Vec3::new(0.30, 0.20, 0.11);
+    let margin = Vec3::new(0.50, 0.43, 0.30);
+    let under = Vec3::new(0.52, 0.47, 0.36);
+    let ct = mesh.vert_ex(p + Vec3::Y * size * 0.30, Vec3::Y, top_c, 0.0, [0.0, 0.0], MAT_CAP, 0.8, lod, 0);
+    let cb = mesh.vert_ex(p - Vec3::Y * size * 0.18, -Vec3::Y, under * 0.7, 0.0, [0.0, 0.0], MAT_CAP, 0.5, lod, 0);
+    let base = mesh.vertices.len() as u32;
+    for k in 0..=segs {
+        let th = k as f32 / segs as f32 * std::f32::consts::PI;
+        let d = t * th.cos() + out * th.sin() * 0.85;
+        let wob = 1.0 + 0.12 * (k as f32 * 2.3 + size * 40.0).sin();
+        mesh.vert_ex(p + d * size * 0.55 * wob + Vec3::Y * size * 0.20, (Vec3::Y + d * 0.3).normalize(), band, 0.0, [0.0, 0.0], MAT_CAP, 0.9, lod, 0);
+        mesh.vert_ex(p + d * size * wob + Vec3::Y * size * 0.02, (Vec3::Y * 0.6 + d).normalize(), margin, 0.0, [0.0, 0.0], MAT_CAP, 1.0, lod, 0);
+        mesh.vert_ex(p + d * size * 0.97 * wob - Vec3::Y * size * 0.04, (d - Vec3::Y).normalize(), under, 0.0, [0.0, 0.0], MAT_CAP, 0.6, lod, 0);
+    }
+    for k in 0..segs {
+        let i = base + k * 3;
+        mesh.tri(ct, i + 3, i);
+        mesh.quad(i, i + 3, i + 4, i + 1);
+        mesh.quad(i + 1, i + 4, i + 5, i + 2);
+        mesh.tri(cb, i + 2, i + 5);
+    }
+}
+
+/// One spruce bough end built shoot by shoot: every shoot is a pair of crossed strips of needles, so
+/// from any side it is a bottle-brush and never a flat fan.
+#[allow(clippy::too_many_arguments)]
+fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+    let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
+    let face = c.side.cross(c.along).normalize_or_zero();
+    let axis = |t: f32| c.base + c.along * c.len * t - Vec3::Y * t * t * c.len * 0.10;
+    let pts: Vec<(Vec3, f32)> = (0..=3).map(|j| (axis(j as f32 / 3.0 * 0.9), 0.006 - 0.004 * j as f32 / 3.0)).collect();
+    tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
+    let mut shoot = |p: Vec3, dir: Vec3, len: f32, k: f32| {
+        let dir = dir.normalize_or_zero();
+        let s0 = dir.cross(face + c.side * (h(k + 0.5) - 0.5)).normalize_or_zero();
+        let s1 = dir.cross(s0);
+        let w = len * 0.11;
+        let shade = 0.70 + 0.30 * h(k + 1.5);
+        let tint = Vec3::new(shade * (0.9 + 0.2 * h(k + 2.5)), shade, shade * (0.85 + 0.15 * h(k + 3.5)));
+        let tip = p + dir * len - Vec3::Y * len * 0.08;
+        for s in [s0, s1] {
+            let b = mesh.vertices.len() as u32;
+            let n2 = (nrm + s.cross(dir) * 0.6).normalize_or_zero();
+            mesh.vert_ex(p - s * w, n2, tint, wind * 0.7, [0.0, 0.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + s * w, n2, tint, wind * 0.7, [1.0, 0.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(tip + s * w, n2, tint, wind, [1.0, 1.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(tip - s * w, n2, tint, wind, [0.0, 1.0], MAT_LEAF, ao, lod, layer);
+            mesh.quad(b, b + 1, b + 2, b + 3);
+        }
+    };
+    // the leader, clothed along its whole length
+    for j in 0..4 {
+        let t = j as f32 * 0.24;
+        shoot(axis(t), axis(t + 0.26) - axis(t), c.len * 0.30, j as f32 + 50.0);
+    }
+    // side shoots, alternate, angled forward and hanging a little
+    let nside = 10;
+    for j in 0..nside {
+        let jf = j as f32;
+        let t = 0.06 + 0.86 * (jf + 0.6 * h(jf)) / nside as f32;
+        let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
+        let dir = c.along * (0.55 + 0.3 * h(jf + 3.0)) + c.side * sgn * (0.6 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.5) * 0.7 - Vec3::Y * 0.25;
+        shoot(axis(t), dir, c.len * (0.20 + 0.20 * (1.0 - t)) * (0.8 + 0.4 * h(jf + 9.0)), jf);
+    }
+}
+
+/// Papery curls of birch bark: strips that have peeled free at one end and rolled back.
+fn birch_curls(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species) {
+    let tau = std::f32::consts::TAU;
+    let hs = |k: f32| ((k * 12.9898 + sp.seed as f32).sin() * 43758.547).fract().abs();
+    let top = (sp.height * 0.5).min(7.0);
+    let total = trunk.last().map(|p| p.0.y).unwrap_or(1.0) - trunk[0].0.y;
+    let col = Vec3::new(BARK_TINT, 0.0, 0.0);
+    for k in 0..22 {
+        let kf = k as f32;
+        let y = 0.25 + (top - 0.25) * hs(kf);
+        let (p, r, d) = sample_path(trunk, ((y - trunk[0].0.y) / total.max(0.1)).clamp(0.0, 1.0));
+        let ang = hs(kf + 0.3) * tau;
+        let a = perp_to(d, 0.0);
+        let b = d.cross(a);
+        let out = a * ang.cos() + b * ang.sin();
+        let tang = d.cross(out) * if hs(kf + 0.5) > 0.5 { 1.0 } else { -1.0 };
+        let len = 0.035 + 0.06 * hs(kf + 0.7);
+        let hw = 0.010 + 0.022 * hs(kf + 0.9);
+        let base = mesh.vertices.len() as u32;
+        let u0 = ang / tau * 2.0;
+        for j in 0..4 {
+            // rolls outward and back on itself
+            let th = j as f32 / 3.0 * (1.6 + 1.6 * hs(kf + 1.1));
+            let q = p + out * (r * 1.006 + len * 0.45 * (1.0 - th.cos())) + tang * len * 0.45 * th.sin();
+            let nn = (out * th.cos() + tang * th.sin()).normalize_or_zero();
+            let v = y / sp.bark_tile;
+            mesh.vert_ex(q - d * hw, nn, col, 0.0, [u0 + j as f32 * 0.02, v], MAT_BARK, 0.9, 0, sp.bark);
+            mesh.vert_ex(q + d * hw * (1.0 - 0.25 * j as f32), nn, col, 0.0, [u0 + j as f32 * 0.02, v + hw * 2.0 / sp.bark_tile], MAT_BARK, 0.9, 0, sp.bark);
+        }
+        for j in 0..3 {
+            let i = base + j * 2;
+            mesh.quad(i, i + 1, i + 3, i + 2);
+        }
     }
 }
 
@@ -1454,12 +1631,24 @@ fn lying_trunk(mesh: &mut Mesh, g: &mut Gen, sp: &Species, lod: u32, x0: f32, le
         let sect: Vec<(Vec3, f32)> = pts[a..=b].iter().map(|&(p, r)| (p, if bare { r * 0.93 } else { r })).collect();
         let st = TubeStyle { layer: if bare { SURF_DEAD } else { sp.bark }, tile: sp.bark_tile, lod, moss: if bare { 0.55 } else { 1.0 }, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: if bare { 0.8 } else { 0.85 }, ..TS };
         tube(mesh, &sect, sides, &st, &ao, &nowind);
+        if bare {
+            let (d0, d1) = ((pts[a + 1].0 - pts[a].0).normalize_or_zero(), (pts[b].0 - pts[b - 1].0).normalize_or_zero());
+            bark_fringe(mesh, pts[a].0, d0, pts[a].1, sides, lod, sp.bark, sp.bark_tile, 0.45);
+            bark_fringe(mesh, pts[b].0, -d1, pts[b].1, sides, lod, sp.bark, sp.bark_tile, 0.45);
+        } else {
+            // shelf fungi on the shaded flank of the sections that still hold their bark
+            for j in 0..2 {
+                let (q, qr, _) = sample_path(&sect, 0.25 + 0.5 * j as f32 + 0.1 * k as f32);
+                let sgn = if (k + j) % 2 == 0 { 1.0 } else { -1.0 };
+                bracket(mesh, q + Vec3::new(0.0, qr * 0.15 * j as f32, sgn * qr * 0.93), Vec3::Z * sgn, 0.07 + 0.05 * ((k * 3 + j) % 3) as f32, lod);
+            }
+        }
     }
     let (a, ar, ad) = sample_path(&pts, 0.0);
     let (b, br, bd) = sample_path(&pts, 1.0);
     broken_end(mesh, &g.rng, a, -ad, ar, sides, lod, ar * 2.2, 0.9);
     broken_end(mesh, &g.rng, b, bd, br, sides, lod, br * 3.0, 0.9);
-    let st2 = TubeStyle { layer: SURF_DEAD, tile: 0.5, lod, moss: 0.5, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: 0.8, ..TS };
+    let st2 = TubeStyle { layer: SURF_DEAD, tile: 0.5, lod, moss: 0.5, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: 1.2, ..TS };
     for k in 0..stubs {
         let t = 0.15 + 0.8 * (k as f32 + g.rng.next()) / stubs as f32;
         let (p, pr, _) = sample_path(&pts, t);
@@ -1525,32 +1714,58 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     // root plate: a lumpy disc of soil and roots perpendicular to the trunk
     let c = Vec3::new(0.2, r, 0.0);
     let pr = 1.55;
-    let rings = if lod == 0 { 4 } else { 2 };
-    let sides = if lod == 0 { 18 } else { 9 };
-    let soil = Vec3::new(0.8 * BARK_TINT / 1.25, 0.1, 0.0);
+    let rings = if lod == 0 { 7 } else { 3 };
+    let sides = if lod == 0 { 26 } else { 10 };
+    let hs = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+    // a ragged outline: the plate breaks where the big roots let go
+    let outline = |ang: f32| 0.78 + 0.16 * (ang * 3.0 + 1.3).sin() + 0.10 * (ang * 5.0 + 0.4).sin() + 0.07 * (ang * 11.0).sin();
     for face in [-1.0f32, 1.0] {
+        // face -1 is the underside of the soil, torn out of the ground; face +1 was the forest floor
         let base = mesh.vertices.len() as u32;
-        let centre = mesh.vert_ex(c + Vec3::X * (face * 0.28 - 0.25), Vec3::X * face, soil, 0.0, [0.5, 0.5], MAT_BARK, 0.6, lod, SURF_DEAD);
+        let floor = face > 0.0;
+        let earth = |n: f32| if floor { Vec3::new(0.085, 0.075, 0.035).lerp(Vec3::new(0.06, 0.10, 0.03), n) } else { Vec3::new(0.075, 0.05, 0.03).lerp(Vec3::new(0.16, 0.115, 0.07), n) };
+        let centre = mesh.vert_ex(c + Vec3::X * (if floor { 0.10 } else { -0.75 }), Vec3::X * face, earth(0.5), 0.0, [0.5, 0.5], MAT_CAP, 0.6, lod, 1);
         for ring in 1..=rings {
             let f = ring as f32 / rings as f32;
             for s in 0..=sides {
-                let k = s % sides;
-                let ang = k as f32 / sides as f32 * std::f32::consts::TAU;
-                let lump = ((k as f32 * 3.7 + ring as f32 * 1.3).sin() * 0.5 + 0.5) * 0.22;
-                let rad = pr * f * (0.82 + 0.3 * ((k as f32 * 1.9).sin() * 0.5 + 0.5));
-                let thick = (0.30 * (1.0 - f * f) + 0.04) * face + lump * face * (1.0 - f) - 0.25;
-                let p = c + Vec3::new(thick, ang.sin() * rad, ang.cos() * rad);
-                let nn = Vec3::new(face, ang.sin() * f * 0.8, ang.cos() * f * 0.8);
-                mesh.vert_ex(p, nn, soil * (0.8 + lump), 0.0, [0.5 + 0.5 * f * ang.cos(), 0.5 + 0.5 * f * ang.sin()], MAT_BARK, 0.45 + 0.4 * f, lod, SURF_DEAD);
+                let k = (s % sides) as f32;
+                let ang = k / sides as f32 * std::f32::consts::TAU;
+                let n1 = hs(k, ring as f32 + if floor { 7.0 } else { 0.0 });
+                let rad = pr * f * outline(ang) * (1.0 + 0.06 * (n1 - 0.5) * (1.0 - f));
+                // clods and hollows; the underside bulges where the root ball held the soil
+                let lump = (n1 - 0.4) * 0.16 * (1.0 - f * f) + 0.06 * (ang * 7.0 + ring as f32).sin() * (1.0 - f);
+                let x = if floor { 0.08 * (1.0 - f * f) + lump * 0.5 } else { -(0.62 * (1.0 - f * f).sqrt() + lump) - 0.12 } * 1.0 - 0.02;
+                let p = c + Vec3::new(x, ang.sin() * rad, ang.cos() * rad);
+                let nn = Vec3::new(face * (1.0 - 0.6 * f), ang.sin() * f, ang.cos() * f);
+                mesh.vert_ex(p, nn, earth(n1) * (0.75 + 0.5 * hs(k + 3.0, ring as f32)), 0.0, [0.0, 0.0], MAT_CAP, 0.35 + 0.5 * f, lod, 1);
             }
         }
         let stride = sides + 1;
         for s in 0..sides {
             let (a, b) = (base + 1 + s, base + 2 + s);
-            if face > 0.0 { mesh.tri(centre, a, b) } else { mesh.tri(centre, b, a) }
+            if floor { mesh.tri(centre, a, b) } else { mesh.tri(centre, b, a) }
             for ring in 0..rings - 1 {
                 let (a0, a1) = (base + 1 + ring * stride + s, base + 1 + (ring + 1) * stride + s);
-                if face > 0.0 { mesh.quad(a0, a1, a1 + 1, a0 + 1) } else { mesh.quad(a0, a0 + 1, a1 + 1, a1) }
+                if floor { mesh.quad(a0, a1, a1 + 1, a0 + 1) } else { mesh.quad(a0, a0 + 1, a1 + 1, a1) }
+            }
+        }
+    }
+    // stones the roots had grown round, still held in the soil
+    if lod == 0 {
+        for k in 0..9 {
+            let kf = k as f32;
+            let ang = hs(kf, 1.0) * std::f32::consts::TAU;
+            let rr = pr * (0.15 + 0.6 * hs(kf, 2.0));
+            let sc = 0.06 + 0.10 * hs(kf, 3.0);
+            let o = c + Vec3::new(-(0.62 * (1.0 - (rr / pr).powi(2)).max(0.0).sqrt()) - 0.14, ang.sin() * rr, ang.cos() * rr);
+            let b = mesh.vertices.len() as u32;
+            let ax = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
+            for (i, d) in ax.iter().enumerate() {
+                let q = o + *d * sc * (0.7 + 0.6 * hs(kf, 4.0 + i as f32));
+                mesh.vert_ex(q, *d, Vec3::new(0.8, 0.0, 0.0), 0.0, [q.y, q.z], MAT_TRIPLANAR, 0.6, lod, SURF_ROCK);
+            }
+            for (i, j, l) in [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)] {
+                mesh.tri(b + i, b + j, b + l);
             }
         }
     }
@@ -1558,13 +1773,22 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     let nowind = |_: Vec3| 0.0;
     let ao = |_: Vec3| 0.6;
     let st = TubeStyle { layer: SURF_DEAD, tile: 0.4, lod, moss: 0.2, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 0.75, ..TS };
-    let nroots = if lod == 0 { 11 } else { 5 };
+    let nroots = if lod == 0 { 16 } else { 5 };
     for k in 0..nroots {
         let ang = k as f32 / nroots as f32 * std::f32::consts::TAU + g.rng.range(-0.2, 0.2);
         let radial = Vec3::new(0.0, ang.sin(), ang.cos());
         let start = c + radial * r * 0.8 - Vec3::X * 0.3;
         let pts = g.path(start, radial + Vec3::X * g.rng.range(-0.9, -0.2), g.rng.range(1.1, 2.1), r * g.rng.range(0.2, 0.42), 0.012, if lod == 0 { 5 } else { 2 }, 0.22, 0.0, 0.0, 1.0);
         tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
+        if lod == 0 {
+            // side roots and the fine tangle that hangs from them
+            for j in 0..3 {
+                let (q, qr, qd) = sample_path(&pts, 0.3 + 0.25 * j as f32);
+                let sd = qd * 0.4 + perp_to(qd, k as f32 * 1.7 + j as f32 * 2.3) - Vec3::Y * 0.5 * j as f32;
+                let sub = g.path(q, sd, g.rng.range(0.35, 0.9), qr * 0.5, 0.004, 3, 0.4, 0.0, -0.6, 1.0);
+                tube(&mut mesh, &sub, 3, &st, &ao, &nowind);
+            }
+        }
     }
     mesh
 }
@@ -1581,7 +1805,14 @@ fn stump_mesh(sp: &Species, lod: u32) -> Mesh {
     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 1.0, flare: sp.flare, flare_seed: 2.0, base_r: r, tint: 0.9, ..TS };
     tube(&mut mesh, &pts, sides, &st, &ao, &nowind);
     let (e, er, ed) = sample_path(&pts, 1.0);
-    broken_end(&mut mesh, &g.rng, e, ed, er, sides, lod, 0.75, 0.95);
+    broken_end(&mut mesh, &g.rng, e, ed, er * 0.95, sides, lod, 0.6, 1.0);
+    bark_fringe(&mut mesh, e - ed * 0.02, ed, er, sides, lod, sp.bark, sp.bark_tile, 0.30);
+    for k in 0..4 {
+        let (q, qr, _) = sample_path(&pts, 0.45 + 0.13 * k as f32);
+        let az = 2.0 + k as f32 * 0.55;
+        let out = Vec3::new(az.cos(), 0.0, az.sin());
+        bracket(&mut mesh, q + out * qr * 0.95, out, 0.06 + 0.035 * ((k * 2) % 3) as f32, lod);
+    }
     mesh
 }
 
@@ -1653,7 +1884,12 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         Form::Conifer => g.conifer(),
                         _ => g.snag(),
                     }
-                    let l0 = mesh_skeleton(&sp, &g.sk, LOD0);
+                    let mut l0 = mesh_skeleton(&sp, &g.sk, LOD0);
+                    if sp.bark == SURF_BIRCH {
+                        if let Some(tr) = g.sk.brs.iter().find(|b| b.level == 0) {
+                            birch_curls(&mut l0, &tr.pts, &sp);
+                        }
+                    }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
                     let l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE { Detail { card_keep: 3, card_scale: 1.45, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();

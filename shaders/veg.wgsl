@@ -321,7 +321,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.albedo = a.rgb * i.color;
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
-        let needle = layer == 4 || layer == 5;
+        let needle = layer == 4 || layer == 5 || layer == 18;
         // the mips keep the coverage of the full image (vegtex.rs), so the cut stays near one half
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
@@ -427,6 +427,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     } else {
         // MAT_CAP and anything else: plain vertex colour
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
+        if (layer == 1) {
+            // torn-up soil of a root plate: crumbs, grit and fine root hairs instead of smooth clay
+            let g1 = fbm(i.opos.zy * 9.0 + i.opos.x * 5.0, 3u, 95u);
+            let g2 = fbm(i.opos.zy * 47.0 + i.opos.x * 31.0, 2u, 96u);
+            m.albedo *= (0.55 + 0.55 * (g1 * 0.5 + 0.5)) * (0.70 + 0.60 * (g2 * 0.5 + 0.5));
+            m.albedo = mix(m.albedo, vec3f(0.19, 0.15, 0.10), smoothstep(0.35, 0.6, g2) * 0.35);
+            m.ao = i.ao * (0.55 + 0.45 * smoothstep(-0.4, 0.3, g1));
+            m.roughness = 0.95;
+        }
     }
     return m;
 }
@@ -481,7 +490,7 @@ fn veg_alpha(i: VOut) -> f32 {
     let layer = i32(i.mat >> 8u);
     var a = 1.0;
     if (mat == MAT_LEAF) {
-        let needle = layer == 4 || layer == 5;
+        let needle = layer == 4 || layer == 5 || layer == 18;
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
         // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
