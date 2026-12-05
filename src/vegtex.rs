@@ -51,11 +51,11 @@ pub const LEAF_COUNT: u32 = 18;
 /// leaf (blade and petiole) as a fraction of the cluster card.
 pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
     match cluster {
-        LEAF_OAK => Some((LEAF_OAK1, 0.21)),
+        LEAF_OAK => Some((LEAF_OAK1, 0.18)),
         LEAF_BIRCH => Some((LEAF_BIRCH1, 0.17)),
         LEAF_BEECH => Some((LEAF_BEECH1, 0.22)),
-        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.30)),
-        LEAF_SHRUB => Some((LEAF_SHRUB1, 0.34)),
+        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.26)),
+        LEAF_SHRUB => Some((LEAF_SHRUB1, 0.30)),
         _ => None,
     }
 }
@@ -336,17 +336,18 @@ struct Furrow {
     seed: u32,
 }
 
-const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.20, blocks: 0.6, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.050, 0.038, 0.030), seed: 100 };
-const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.045, 0.038, 0.032), seed: 300 };
+const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.20, blocks: 0.6, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.072, 0.056, 0.044), seed: 100 };
+const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.068, 0.058, 0.048), seed: 300 };
 
 fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     let s = p.seed;
     // the furrows wander sideways and the plates slip against each other
-    let wu = pfbm(u, v, 4, 3, 3, s + 11) * 0.035 + pfbm(u, v, 13, 9, 2, s + 13) * 0.008;
+    let wu = pfbm(u, v, 4, 3, 3, s + 11) * 0.050 + pfbm(u, v, 13, 9, 2, s + 13) * 0.014;
     let wv = pfbm(u, v, 5, 2, 3, s + 12) * 0.10;
     let (f1, f2, id, _) = pworley_v(u + wu, v + wv, p.fx, p.fy, s + 22);
-    let edge = f2 - f1;
-    let wide = p.furrow * (0.7 + 0.6 * (pfbm(u, v, 5, 4, 2, s + 27) * 0.5 + 0.5));
+    let edge = f2 - f1 + pfbm(u, v, 30, 22, 2, s + 29) * 0.045;
+    // furrows open and pinch shut along their length, so the plates do not form an even net
+    let wide = p.furrow * (0.22 + 1.25 * smoothstep(-0.35, 0.45, pfbm(u, v, 6, 4, 3, s + 27)));
     // V-shaped furrow, shoulder, then a nearly flat plate
     let plate = smoothstep(0.0, wide, edge);
     let top = 1.0 - (1.0 - plate) * (1.0 - plate);
@@ -397,7 +398,7 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     c = mix3(c, Vec3::new(0.50, 0.36, 0.26), under * 0.55) * (1.0 - under * 0.30);
     // black, cracked scars
     let scar_n = pfbm(u, v, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
-    let scar = smoothstep(0.32, 0.42, scar_n);
+    let scar = smoothstep(0.50, 0.57, scar_n);
     let (k1, k2, _) = pworley(u, v, 14, 9, 49);
     let cracks = smoothstep(0.0, 0.18, k2 - k1);
     c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.9 * cracks), scar);
@@ -412,7 +413,7 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let wrinkle = pfbm(u, v, 2, 44, 2, 52);
     let wr2 = pfbm(u, v, 5, 140, 2, 57);
     let streak = smoothstep(0.2, 0.6, pfbm(u, v, 18, 1, 3, 53));
-    c *= 1.0 - streak * 0.30; // rain tracks
+    c *= 1.0 - streak * 0.14; // rain tracks
     // crustose lichens: sharp-edged pale and dark blotches
     let (f1, _, lid) = pworley(u + mott * 0.03, v + wrinkle * 0.02, 7, 7, 58);
     let blot = (1.0 - smoothstep(0.10 + 0.22 * lid, 0.22 + 0.26 * lid, f1 + 0.16 * pfbm(u, v, 22, 22, 3, 59))) * smoothstep(0.66, 0.72, lid);
@@ -424,8 +425,13 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let fine = pfbm(u, v, 64, 64, 2, 56);
     // branch-scar "eyes": a few lens-shaped wrinkle sets
     let (e1, _, eid, eo) = pworley_v(u, v, 3, 3, 60);
-    let eye = if eid > 0.6 { let q = Vec2::new(eo.x * 3.2, eo.y * 7.0 + eo.x.abs() * 3.0).length(); (q * 9.0).sin() * (1.0 - smoothstep(0.3, 0.9, q)) } else { 0.0 * e1 };
-    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10;
+    // one or two old branch scars: a faint chevron of wrinkles, no hard rings
+    let eye = if eid > 0.82 { let q = Vec2::new(eo.x * 3.2, eo.y * 7.0 + eo.x.abs() * 3.0).length(); (q * 7.0).sin() * (1.0 - smoothstep(0.2, 0.8, q)) * 0.35 } else { 0.0 * e1 };
+    // short hairline fissures running up the stem, in loose groups
+    let fz = pfbm(u + wrinkle * 0.004, v, 70, 6, 3, 151);
+    let fiss = smoothstep(0.30, 0.46, fz) * smoothstep(-0.1, 0.35, pfbm(u, v, 5, 3, 3, 152));
+    c *= 1.0 - fiss * 0.26;
+    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.14;
     c *= 1.0 - eye.max(0.0) * 0.25;
     (c * (0.94 + 0.10 * fine + 0.06 * wr2), h.clamp(0.0, 1.0), 0.70 + 0.12 * blot)
 }
@@ -954,64 +960,68 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
 }
 
 fn spruce_spray(n: usize, seed: u64) -> Layer {
+    // A drooping shoot system, drawn for a card half as wide as it is long: x is stretched 2x here so
+    // that it comes out right on the card. Shoots point forward at a narrow angle and carry needles all
+    // round, so the spray is a bundle of bottle-brushes and not a flat fern frond.
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
     let nf = n as f32;
-    let twig = Vec3::new(0.15, 0.10, 0.06);
-    let mut twigs: Vec<(Vec2, Vec2, f32)> = vec![];
-    let main_len = nf * 0.93;
-    let up = std::f32::consts::FRAC_PI_2;
-    twigs.push((Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5 + rng.range(-8.0, 8.0), main_len), nf * 0.009));
-    let rows = 16;
-    for k in 1..rows {
-        let t = k as f32 / rows as f32;
-        let p = Vec2::new(nf * 0.5, main_len * t);
-        let len = nf * 0.46 * (1.0 - t).powf(0.75) * rng.range(0.8, 1.05) * smoothstep(0.0, 0.25, t + 0.12);
-        for sgn in [-1.0f32, 1.0] {
-            let a = up + sgn * rng.range(0.85, 1.05);
-            let e = p + Vec2::new(a.cos(), a.sin()) * len;
-            if e.x < 8.0 || e.x > nf - 8.0 {
-                continue;
-            }
-            twigs.push((p, e, nf * 0.005));
-            // secondary twiglets on the longer side shoots
-            let subs = (len / nf * 17.0) as i32;
-            for j in 1..subs {
-                let st = j as f32 / subs as f32;
-                let sp = p.lerp(e, st);
-                let sl = len * 0.27 * (1.0 - st * 0.6);
-                for s2 in [-1.0f32, 1.0] {
-                    let sa = a + s2 * 0.7 - sgn * 0.12;
-                    let se = sp + Vec2::new(sa.cos(), sa.sin()) * sl;
-                    if se.x > 8.0 && se.x < nf - 8.0 && se.y > 6.0 && se.y < nf - 6.0 {
-                        twigs.push((sp, se, nf * 0.003));
-                    }
-                }
-            }
+    let m = |w: Vec2| Vec2::new(nf * (0.5 + 2.0 * w.x), nf * w.y);
+    let twig = Vec3::new(0.13, 0.085, 0.05);
+    // (start, end, order) in card units: length 1, width 0.5
+    let mut shoots: Vec<(Vec2, Vec2, u32)> = vec![];
+    let tip = Vec2::new(rng.range(-0.02, 0.02), 0.95);
+    shoots.push((Vec2::new(0.0, 0.0), tip, 0));
+    let rows = 24;
+    for k in 0..rows {
+        let t = 0.04 + 0.86 * (k as f32 + rng.range(0.0, 0.6)) / rows as f32;
+        let p = Vec2::new(0.0, 0.0).lerp(tip, t);
+        let sgn = if k % 2 == 0 { 1.0f32 } else { -1.0 };
+        let a = sgn * rng.range(0.50, 0.78);
+        let len = 0.36 * (1.0 - t).powf(0.7) * rng.range(0.7, 1.05) + 0.04;
+        let e = p + Vec2::new(a.sin(), a.cos()) * len;
+        shoots.push((p, e, 1));
+        let subs = (len / 0.045) as i32;
+        for j in 1..subs {
+            let st = (j as f32 + rng.range(-0.2, 0.2)) / subs as f32;
+            let sp = p.lerp(e, st);
+            let s2 = if j % 2 == 0 { 1.0f32 } else { -1.0 };
+            let sa = a + s2 * rng.range(0.5, 0.8);
+            let sl = (len * rng.range(0.28, 0.46) * (1.0 - st * 0.5)).max(0.05);
+            shoots.push((sp, sp + Vec2::new(sa.sin(), sa.cos()) * sl, 2));
         }
     }
-    for (a, b, w) in &twigs {
-        cv.seg(*a, *b, *w, *w * 0.6, twig, twig * 1.2, 0.0, 0.0);
+    let inside = |w: Vec2| w.x.abs() < 0.243 && w.y > 0.004 && w.y < 0.996;
+    for (a, b, o) in &shoots {
+        if inside(*b) {
+            let w = nf * [0.0065, 0.004, 0.0028][*o as usize];
+            cv.seg(m(*a), m(*b), w, w * 0.5, twig, twig * 1.2, 0.0, 0.0);
+        }
     }
-    for (a, b, w) in &twigs {
+    for (a, b, _) in &shoots {
+        if !inside(*b) {
+            continue;
+        }
         let d = (*b - *a).normalize_or_zero();
-        let ang = d.y.atan2(d.x);
+        let side = Vec2::new(d.y, -d.x);
         let len = (*b - *a).length();
-        let step = nf * 0.0085;
-        let count = (len / step) as u32;
+        let count = (len / 0.0022) as u32;
         for i in 0..=count {
-            let base = *a + d * (i as f32 * step);
-            let fresh = smoothstep(0.75, 1.0, i as f32 / count.max(1) as f32);
-            for sgn in [-1.0f32, 1.0] {
-                let na = ang + sgn * rng.range(0.55, 1.0);
-                let nl = nf * rng.range(0.026, 0.038) * if *w > nf * 0.006 { 0.8 } else { 1.0 };
-                let tip = base + Vec2::new(na.cos(), na.sin()) * nl;
-                if tip.x < 4.0 || tip.x > nf - 4.0 || tip.y < 4.0 || tip.y > nf - 4.0 {
-                    continue;
-                }
-                let c = Vec3::new(0.020, 0.055, 0.028).lerp(Vec3::new(0.045, 0.095, 0.04), rng.next()).lerp(Vec3::new(0.08, 0.15, 0.05), fresh * 0.6);
-                cv.seg(base, tip, nf * 0.0024, nf * 0.0012, c * 0.85, c * 1.2, 0.4, 0.0);
+            let f = i as f32 / count.max(1) as f32;
+            let base = *a + d * (len * f);
+            // this year's growth at the shoot ends is paler and yellower
+            let fresh = smoothstep(0.72, 1.0, f);
+            // needles stand all round the shoot: seen flat, most lie to the sides, some are foreshortened on top
+            let turn = rng.range(-1.0f32, 1.0);
+            let lean = rng.range(0.45, 0.9);
+            let nl = rng.range(0.024, 0.036) * (0.35 + 0.65 * turn.abs().sqrt());
+            let t2 = base + (d * lean.cos() + side * turn.signum() * turn.abs().sqrt() * lean.sin()) * nl;
+            if !inside(t2) {
+                continue;
             }
+            let shade = 0.75 + 0.5 * rng.next();
+            let c = Vec3::new(0.020, 0.052, 0.026).lerp(Vec3::new(0.040, 0.085, 0.036), rng.next()).lerp(Vec3::new(0.075, 0.135, 0.045), fresh * 0.55) * shade;
+            cv.seg(m(base), m(t2), nf * 0.0034, nf * 0.0016, c * 0.85, c * 1.2, 0.4, 0.0);
         }
     }
     cv.into_cutout()
