@@ -1127,11 +1127,13 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
     let wet_all = max(wet, mud_rim);
     m.albedo *= 1.0 - 0.35 * wet_all;
+    // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
+    if (bio) { m.albedo *= 1.0 - 0.8 * bs.d.w * forest; }
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
-        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), vec3f(0.30, 0.37, 0.44), 0.06 + 0.80 * fres);
+        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), 0.04 + 0.55 * fres);
         m.albedo = mix(m.albedo, water, pool_w);
         m.roughness = mix(m.roughness, 0.04, pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);

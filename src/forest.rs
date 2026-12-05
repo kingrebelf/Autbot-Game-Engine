@@ -502,7 +502,9 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 }
             }
             let h = body.height(p, up, stamps);
-            if h < body.sea_level + 0.5 {
+            // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline)
+            let wading = key.layer == 0 && body.climate.is_some() && h > body.sea_level - 0.7;
+            if h < body.sea_level + 0.5 && !wading {
                 continue;
             }
             let nrm = body.normal_dir(dir, stamps, 1.0);
@@ -525,6 +527,15 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             let (arid, stones, scrub, pools) = bsamp.as_ref().map(|b| (b.arid, b.stones, b.scrub, b.pools)).unwrap_or((0.0, 0.0, 0.0, 0.0));
             let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
             let dens = body.forest_density_bs(p, up, h, slope, bsamp.as_ref());
+            // how closed the woods of the biomes here are, and how often a lone tree or shrub stands outside them
+            let (stand_k, open) = match (&clim, &zw) {
+                (Some((c, _)), Some((z, w))) => c.stand(*z, w),
+                _ => (1.0, 0.0),
+            };
+            let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
+            if h < body.sea_level + 0.5 && az_mangrove < 0.5 {
+                continue;
+            }
             if procgen::cleared(p, stamps) {
                 continue;
             }
@@ -600,11 +611,20 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             }
             if key.layer == 0 {
                 // Stand density: open mature stands (trees ~8 m apart) to young thickets (~4.5 m).
-                let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge);
+                let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge) * stand_k;
+                // lone trees, cacti and dwarf shrubs of the open biomes: evenly scattered, woods or not
+                let lw = |name: &str| match (&clim, &zw) {
+                    (Some((c, _)), Some((z, w))) => c.lone_weight(*z, w, name),
+                    _ => 0.0,
+                };
+                let lone = open * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
                 // nothing roots on faces steeper than about 45 degrees
-                if r1 > stand * (1.0 - procgen::smoothstep(0.22, 0.30, slope)) {
+                let roots = 1.0 - procgen::smoothstep(0.22, 0.30, slope);
+                if r1 > stand.max(lone) * roots {
                     continue;
                 }
+                // a plant that stands outside the woods is one the biome lists: no strays, no boreal takeover
+                let is_lone = r1 > stand * roots;
                 let beech_stand = procgen::smoothstep(0.45, 0.65, f2(5, 11, 2, 0x99));
                 let low = 1.0 - procgen::smoothstep(350.0, 700.0, ch);
                 let dry_ridge = procgen::smoothstep(0.12, 0.35, slope) * (1.0 - moist);
@@ -621,7 +641,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 // (ground agent) biomes: each biome lists its species; the others are rare strays there
                 let mut weights = weights;
                 if let Some(c) = body.climate.as_ref() {
-                    let cp = c.point(body, p, up, h);
+                    let cp = clim.as_ref().unwrap().1;
+                    let az = zw.as_ref().map(|(_, w)| w.iter().sum::<f32>().clamp(0.0, 1.0)).unwrap_or(0.0);
                     for w in weights.iter_mut() {
                         let name = match w.0 {
                             ARCH_OAK => "oak",
@@ -632,21 +653,36 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                             ARCH_PINE => "pine",
                             _ => "",
                         };
-                        w.1 *= c.species_weight(cp, name);
+                        // (along rivers and coasts the azonal biome's own list takes over)
+                        if !name.is_empty() {
+                            w.1 = if is_lone { lw(name) } else { w.1 * (c.species_weight(cp, name) * (1.0 - az) + cw(name) * az) };
+                        }
                     }
                 }
                 // species of the biome library: present only where the biome there lists them
                 let mut weights = weights.to_vec();
-                if let Some(c) = body.climate.as_ref() {
-                    let cp = c.point(body, p, up, h);
+                if let Some((_, cp)) = clim.as_ref() {
                     for (a, name) in LIBRARY_TREES {
-                        let w = c.listed_density(cp, name);
+                        // listed by the zonal biome here or by the azonal one that rules the spot
+                        // (mangroves on tidal mud, willows on floodplains, palms on beaches)
+                        let mut w = if is_lone { lw(name) } else { cw(name) };
+                        if *a == ARCH_COCONUT_PALM {
+                            w *= procgen::smoothstep(0.66, 0.76, cp.temp); // beaches are everywhere, coconuts are tropical
+                        }
                         if w > 0.0 {
                             weights.push((*a, w));
                         }
                     }
+                    // dead trees in proportion to the living ones (a desert has almost none of either)
+                    let living: f32 = weights.iter().filter(|x| x.0 != ARCH_SNAG).map(|x| x.1).sum();
+                    for w in weights.iter_mut().filter(|x| x.0 == ARCH_SNAG) {
+                        w.1 *= if is_lone { 0.0 } else { living.min(1.0) }; // (and none out on the open heath or savanna)
+                    }
                 }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
+                if total <= 1e-5 {
+                    continue; // nothing on the biome's list grows here
+                }
                 let mut pick = r2 * total;
                 let mut arch = ARCH_OAK;
                 for (a, wgt) in weights {
@@ -716,7 +752,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
-                let table: [(u32, f32, f32, f32, f32); 10] = [
+                let table: [(u32, f32, f32, f32, f32); 13] = [
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
                     (if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
@@ -729,6 +765,10 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
                     (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
+                    // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
+                    (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
+                    (ARCH_DWARF_BIRCH, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * fern_patch) * cw("dwarf_birch") }, 0.0, 0.7, 1.4),
+                    (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow") }, 0.0, 0.7, 1.4),
                 ];
                 let mut pick = (r1 - BIG_SLICE) / (1.0 - BIG_SLICE);
                 for (arch, prob, sink, s0, s1) in table {
@@ -1175,7 +1215,69 @@ fn rest_on_ground(ground: &dyn Fn(f32, f32) -> Vec3, off: Vec2, axis: Vec2, span
 
 #[cfg(test)]
 mod site_tests {
+    /// Every plant a biome lists must be something the engine can place; names without a model are printed.
+    #[test]
+    fn every_listed_species_exists() {
+        let old = ["oak", "oak2", "beech", "maple", "birch", "birch2", "spruce", "spruce2", "pine", "pine2"];
+        let cover = crate::biomes::COVER_KINDS;
+        let is_tree = |n: &str| old.contains(&n) || super::LIBRARY_TREES.iter().any(|(_, k)| *k == n);
+        let mut unknown: Vec<String> = vec![];
+        let mut thin: Vec<String> = vec![];
+        for d in crate::biomes::BIOMES {
+            for (n, _) in d.vegetation {
+                if !is_tree(n) && !cover.contains(n) {
+                    unknown.push(format!("{}:{}", d.name, n));
+                }
+            }
+            let trees = d.vegetation.iter().filter(|(n, _)| is_tree(n)).count();
+            println!("{:28} forest {:.2} stand {:.2} open {:.3}  {} tree species", d.name, d.forest, d.stand, d.open, trees);
+            if (d.forest * d.stand > 0.05 || d.open > 0.0) && trees < 2 && d.name != "mangrove" && d.name != "marsh" {
+                thin.push(d.name.to_string());
+            }
+        }
+        println!("species names without a model: {:?}", unknown);
+        assert!(unknown.is_empty(), "biomes list plants nothing can place: {unknown:?}");
+        assert!(thin.is_empty(), "biomes with trees but fewer than two species: {thin:?}");
+    }
+
     use super::*;
+
+    /// Prints which tree-layer plants stand around a biome's review site: `cargo test --release census_at -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn census_at() {
+        use crate::universe::{Cosmos, Universe};
+        let (lat, lon): (f64, f64) = match std::env::var("SITE") { Ok(v) => { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) } _ => (-40.2273630499236, 113.16202357358416) };
+        let mut u = Universe::default_system(7, 320_000.0);
+        u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap().biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
+        let home = cosmos.home;
+        let site = cosmos.site(home, lat, lon);
+        let body = cosmos.bodies[home].data.clone();
+        let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
+        let d0 = site.dir(0.0, 0.0);
+        let (face, u0, v0) = crate::terrain::dir_to_face_uv(d0);
+        let s = 2.0 / (1u64 << depth) as f64;
+        let (tx, ty) = (((u0 + 1.0) / s) as i64, ((v0 + 1.0) / s) as i64);
+        let mut n = std::collections::BTreeMap::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let key = TileKey { layer: 0, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
+                for i in generate_tile(key, depth, cells, &body, &[]) {
+                    *n.entry(i.arch()).or_insert(0u32) += 1;
+                }
+            }
+        }
+        let c = body.climate.as_ref().unwrap();
+        let up = d0.as_vec3();
+        let p = crate::procgen::WPos::from_d(d0 * body.radius);
+        let h = body.height_dir(d0, &[]);
+        let cp = c.point(&body, p, up, h);
+        let z = c.zonal_at(cp);
+        let w = c.azonal_weights(cp, (h - body.zero_level()).max(0.0), 0.0);
+        println!("zonal {} azonal {:?} stand/open {:?} forest {:.2}", crate::biomes::BIOMES[z].name, w, c.stand(z, &w), c.sample(cp, (h - body.zero_level()).max(0.0), 0.0).forest);
+        println!("per archetype on 9 tree tiles (384 m square): {:?}", n);
+    }
 
     /// Prints where the streamed deadwood and boulders lie around the review sites, in
     /// site coordinates, so cameras can be pointed at them:
@@ -1233,7 +1335,7 @@ mod site_tests {
 }
 
 /// Trees and tall plants of the biome library, placed by the tree layer where a biome lists them.
-const LIBRARY_TREES: &[(u32, &str)] = &[
+pub(crate) const LIBRARY_TREES: &[(u32, &str)] = &[
     (ARCH_FIR, "fir"), (ARCH_LARCH, "larch"), (ARCH_SCOTS_PINE, "scots_pine"), (ARCH_WILLOW, "willow"),
     (ARCH_KAPOK, "kapok"), (ARCH_MAHOGANY, "mahogany"), (ARCH_FIG, "fig"), (ARCH_COCONUT_PALM, "coconut_palm"),
     (ARCH_DATE_PALM, "date_palm"), (ARCH_FAN_PALM, "fan_palm"), (ARCH_TREE_FERN, "tree_fern"), (ARCH_BANANA, "banana"),
