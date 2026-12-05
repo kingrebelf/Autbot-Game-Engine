@@ -5,3 +5,8 @@ autbot.exe
 .worktrees/
 autbot_settings.json
 autbot_crash.log
+
+# Documentation images are part of the repository.
+!docs/images/
+!docs/images/*.png
+!docs/images/*.jpg

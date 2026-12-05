@@ -1,0 +1,5 @@
+# The engine builds with the stable Rust toolchain.
+# The 2024 edition and the dependencies need Rust 1.88 or newer.
+# On Windows use the MSVC host (x86_64-pc-windows-msvc), which is rustup's default there.
+[toolchain]
+channel = "stable"
