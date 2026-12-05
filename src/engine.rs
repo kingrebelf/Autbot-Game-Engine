@@ -195,7 +195,9 @@ impl Engine {
         let dens = noise::forest_density(Vec2::new(eye.x, eye.z), gh, 1.0 - n.y, &w);
         let target = 1.0 + 1.3 * dens * (1.0 - noise::smoothstep(8.0, 30.0, eye.y - gh));
         self.exposure_adapt += (target - self.exposure_adapt) * (dt * 1.5).min(1.0);
+        let t = crate::perf::Stopwatch::new();
         self.stream(48);
+        self.renderer.perf.cpu("stream", t.ms());
         // deferred API replies (wait)
         let now = self.time;
         self.deferred.retain(|d| {
@@ -212,7 +214,10 @@ impl Engine {
         let cam = self.player.eye();
         let uploads = self.forest.update(cam, self.world(), &self.stamps, max_uploads);
         let cleared = std::mem::take(&mut self.forest.cleared_slots);
+        let t = crate::perf::Stopwatch::new();
         self.renderer.upload_tiles(&uploads, &cleared);
+        self.renderer.perf.cpu("tile upload", t.ms());
+        self.renderer.stats.tiles_uploaded = uploads.len() as u32;
     }
 
     /// Stream until every tile in view distance is resident (for screenshots/headless).
@@ -406,10 +411,14 @@ impl Engine {
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
         let hud = self.settings.hud;
+        let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
+        self.renderer.perf.cpu("build frame", t.ms());
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
+        let t = crate::perf::Stopwatch::new();
         self.renderer.render(&f.as_frame(), out);
+        self.renderer.perf.cpu("render encode", t.ms());
     }
 
     pub fn screenshot(&mut self, w: u32, h: u32, hud: bool) -> image::RgbaImage {
@@ -476,12 +485,26 @@ impl Engine {
             Mode::Noclip => "NOCLIP",
         };
         let tod = self.settings.time_of_day;
-        let lines = [
+        let mut lines = vec![
             format!("AUTBOT ENGINE {VERSION}  {:.0} FPS  {:.2} ms", self.fps, self.frame_ms),
             format!("pos {:.0} {:.0} {:.0}  {}  speed {:.1} m/s", p.x, p.y, p.z, mode, self.player.vel.length()),
             format!("time {:02}:{:02}  trees to {:.1} km  world {:.0} km", tod as u32, ((tod.fract()) * 60.0) as u32, self.forest.layer_radius(0) / 1000.0, self.settings.world_size / 1000.0),
             format!("tiles {}  instances {}  nodes {}  draws {}", self.forest.resident_tiles(), self.forest.instance_count(), self.renderer.stats.terrain_nodes, self.renderer.stats.draw_calls),
         ];
+        // per-stage timings, wrapped to the panel width
+        for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
+            let mut line = String::from(tag);
+            for (k, ms) in list {
+                let item = format!("  {k} {ms:.2}");
+                if line.len() + item.len() > 60 {
+                    lines.push(std::mem::replace(&mut line, String::from("   ")));
+                }
+                line.push_str(&item);
+            }
+            if line.trim().len() > 3 {
+                lines.push(line);
+            }
+        }
         panel(6.0, 6.0, cw * 62.0, lh * lines.len() as f32 + 8.0, 0x8000_0000, &mut g);
         for (i, l) in lines.iter().enumerate() {
             text(12.0, 12.0 + i as f32 * lh, l, if i == 0 { yellow } else { white }, &mut g);
@@ -817,6 +840,7 @@ impl Engine {
             "resolution": [self.renderer.width, self.renderer.height],
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
+            "perf": self.renderer.perf.json(),
             "entities": self.scripts.ctx.borrow().entities.len(),
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,

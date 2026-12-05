@@ -12,6 +12,7 @@ mod engine;
 mod forest;
 mod mcp;
 mod noise;
+mod perf;
 mod player;
 mod renderer;
 mod scene;
@@ -50,6 +51,8 @@ struct Opts {
     hud: bool,
     frames: u32,
     sets: Vec<(String, String)>,
+    path: String,
+    speed: Option<f32>,
 }
 
 fn parse_opts(args: &[String]) -> Opts {
@@ -69,6 +72,8 @@ fn parse_opts(args: &[String]) -> Opts {
         hud: false,
         frames: 600,
         sets: vec![],
+        path: "cruise".into(),
+        speed: None,
     };
     let mut i = 0;
     let next = |i: &mut usize| -> String {
@@ -94,6 +99,8 @@ fn parse_opts(args: &[String]) -> Opts {
             "--no-api" => o.no_api = true,
             "--hud" => o.hud = true,
             "--frames" => o.frames = next(&mut i).parse().unwrap_or(600),
+            "--path" => o.path = next(&mut i),
+            "--speed" => o.speed = next(&mut i).parse().ok(),
             "--time" => o.time = next(&mut i).parse().ok(),
             "--set" => {
                 let kv = next(&mut i);
@@ -221,14 +228,26 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
     e.player.mode = Mode::Fly;
     let start = e.player.pos;
     e.settle(120.0);
+    // paths: "cruise" = 25 m/s low over the canopy (the reference number);
+    // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
+    let fast = o.path == "fastfly";
+    let speed = o.speed.unwrap_or(if fast { 400.0 } else { 25.0 });
+    let height = if fast { 150.0 } else { 35.0 };
+    // warm up pipelines and the timer read-back ring, then start clean
+    for _ in 0..8 {
+        e.update(1.0 / 60.0);
+        e.render_to(&view, o.width, o.height);
+        let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+    e.renderer.perf.reset();
     let mut times = vec![];
+    let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     for i in 0..o.frames {
-        // fly a straight line low over the canopy at 25 m/s, turning slowly
         let t = i as f32 / 60.0;
-        let x = start.x + t * 25.0;
+        let x = start.x + t * speed;
         let z = start.z + (t * 0.2).sin() * 200.0;
         let g = e.ground(x, z);
-        e.player.pos = Vec3::new(x, g + 35.0, z);
+        e.player.pos = Vec3::new(x, g + height, z);
         e.player.yaw = 1.2 + (t * 0.1).sin() * 0.6;
         e.player.pitch = -0.12;
         let f0 = Instant::now();
@@ -236,12 +255,17 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         e.render_to(&view, o.width, o.height);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
+        let p = e.forest.pending_count();
+        pending_max = pending_max.max(p);
+        pending_sum += p;
+        uploads += e.renderer.stats.tiles_uploaded as u64;
     }
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let avg = times.iter().sum::<f32>() / times.len() as f32;
-    let p99 = times[(times.len() as f32 * 0.99) as usize - 1];
+    let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
     println!(
-        "bench {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, instances resident {}",
+        "bench {} {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, worst {:.2} ms, instances resident {}",
+        o.path,
         o.width,
         o.height,
         e.renderer.adapter_name,
@@ -249,8 +273,25 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         1000.0 / avg,
         times[times.len() / 2],
         p99,
+        times[times.len() - 1],
         e.forest.instance_count()
     );
+    println!(
+        "  settings: preset {} trees {:.0} m, ground {:.0} m, grass {:.0} m, shadows {} to {:.0} m, msaa {}",
+        o.preset.as_deref().unwrap_or("-"),
+        e.settings.tree_distance,
+        e.settings.ground_distance,
+        e.settings.grass_distance,
+        e.settings.shadow_resolution,
+        e.settings.shadow_distance,
+        e.settings.msaa
+    );
+    println!("  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}", speed, uploads, pending_sum as f32 / o.frames.max(1) as f32, pending_max, e.forest.resident_tiles());
+    let (gpu, cpu) = e.renderer.perf.report();
+    for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
+        let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
+        println!("  {name} ms: {}", cells.join(" | "));
+    }
     Ok(())
 }
 

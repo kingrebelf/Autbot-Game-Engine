@@ -202,6 +202,7 @@ pub struct Renderer {
     p_text: wgpu::RenderPipeline,
     targets: Targets,
     pub stats: RenderStats,
+    pub perf: crate::perf::Perf,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize)]
@@ -210,6 +211,7 @@ pub struct RenderStats {
     pub resident_tiles: u32,
     pub resident_instances: u32,
     pub draw_calls: u32,
+    pub tiles_uploaded: u32,
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
@@ -262,7 +264,7 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
             apply_limit_buckets: false,
         })
         .await?;
-    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL);
+    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES);
     if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
         anyhow::bail!("GPU does not support INDIRECT_FIRST_INSTANCE (needed for GPU-driven rendering)");
     }
@@ -673,7 +675,9 @@ impl Renderer {
 
         let targets = Self::make_targets(&device, width, height, msaa, &bgl_post, &lin_sampler, &post_buf);
 
+        let perf = crate::perf::Perf::new(&device, &queue);
         let mut r = Renderer {
+            perf,
             device,
             queue,
             adapter_name,
@@ -1009,11 +1013,13 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
+            self.perf.gpu_mark_cp(&mut cpass, "sky bake");
             cpass.set_pipeline(&self.p_skybake);
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
             cpass.set_bind_group(1, &self.bg_sky_out, &[]);
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
 
+            self.perf.gpu_mark_cp(&mut cpass, "cull");
             cpass.set_pipeline(&self.p_cull);
             cpass.set_bind_group(0, &self.bg_shadow, &[]);
             cpass.set_bind_group(1, &self.bg_cull, &[]);
@@ -1021,6 +1027,7 @@ impl Renderer {
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
+            self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 {
                 cpass.set_pipeline(&self.p_grass_prep);
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
@@ -1030,6 +1037,7 @@ impl Renderer {
         }
         // shadow cascades
         for c in 0..4 {
+            self.perf.gpu_mark(&mut enc, ["shadow 0", "shadow 1", "shadow 2", "shadow 3"][c]);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -1077,6 +1085,7 @@ impl Renderer {
             }
         }
         // main pass
+        self.perf.gpu_mark(&mut enc, "main begin");
         {
             let (view, resolve) = match &self.targets.hdr_msaa {
                 Some(m) => (m, Some(&self.targets.hdr)),
@@ -1102,6 +1111,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.bg_main, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[0]);
             // vegetation first (big occluders)
+            self.perf.gpu_mark_rp(&mut pass, "vegetation");
             pass.set_pipeline(&self.p_veg);
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
@@ -1116,6 +1126,7 @@ impl Renderer {
                     draws += 1;
                 }
             }
+            self.perf.gpu_mark_rp(&mut pass, "entities");
             if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
@@ -1126,22 +1137,28 @@ impl Renderer {
                 }
                 draws += n_ents as u32;
             }
+            self.perf.gpu_mark_rp(&mut pass, "terrain");
             pass.set_pipeline(&self.p_terrain);
             pass.set_bind_group(2, &self.bg_terrain, &[]);
             pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
+            self.perf.gpu_mark_rp(&mut pass, "grass");
             if n_tufts > 0 {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
                 pass.draw(0..27, 0..n_tufts);
             }
+            self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);
             pass.draw(0..3, 0..1);
+            self.perf.gpu_mark_rp(&mut pass, "water");
             pass.set_pipeline(&self.p_water);
             pass.draw(0..64 * 32 * 6, 0..1);
             draws += 5;
+            self.perf.gpu_mark_rp(&mut pass, "main end");
         }
         // post
+        self.perf.gpu_mark(&mut enc, "post");
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post"),
@@ -1165,7 +1182,9 @@ impl Renderer {
                 pass.draw(0..6, 0..n_glyphs as u32);
             }
         }
+        self.perf.gpu_end(&mut enc);
         self.queue.submit(Some(enc.finish()));
+        self.perf.gpu_after_submit(&self.device);
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.draw_calls = draws;
     }
