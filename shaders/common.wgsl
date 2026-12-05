@@ -24,6 +24,8 @@ struct Globals {
     light: vec4f,              // x ao strength, y bounce strength, z mist density, w feedback valid
     light2: vec4f,             // x bloom, y contrast, z sharpen, w exposure adapt rate (1 = snap)
     light3: vec4f,             // x ground height under camera, y tonemapper, z taa on, w white balance
+    sky_vp: mat4x4f,           // camera-relative -> top-down sky occlusion map
+    sky_occ: vec4f,            // x half extent (m), y map valid, z texel size (m), w strength
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -34,6 +36,7 @@ struct Globals {
 @group(0) @binding(5) var lin_sampler: sampler;
 @group(0) @binding(6) var fb_gi: texture_2d<f32>;     // last frame: rgb bounce light, a ambient occlusion
 @group(0) @binding(7) var fb_depth: texture_2d<f32>;  // last frame: view distance per pixel
+@group(0) @binding(8) var sky_map: texture_depth_2d;  // vegetation seen from straight above
 
 const PI: f32 = 3.14159265;
 

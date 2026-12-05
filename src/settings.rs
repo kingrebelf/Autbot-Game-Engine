@@ -31,6 +31,8 @@ pub struct Settings {
     // image quality (see docs: lighting)
     /// Screen-space ambient occlusion strength, 0..1.
     pub ao: f32,
+    /// Canopy sky occlusion from the top-down vegetation map, 0..1 (0 disables the map).
+    pub sky_occlusion: f32,
     /// Screen-space bounce light strength.
     pub bounce: f32,
     /// Forest mist density per metre (drives sun shafts). 0 disables volumetrics.
@@ -80,6 +82,7 @@ impl Default for Settings {
             shadow_distance: 700.0,
             shadow_strength: 1.0,
             ao: 1.0,
+            sky_occlusion: 1.0,
             bounce: 1.0,
             mist: 0.0018,
             bloom: 0.05,

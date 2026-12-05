@@ -369,6 +369,7 @@ impl Engine {
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
+            sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
             ..bytemuck::Zeroable::zeroed()
         };
         let glyphs = if with_hud { self.hud_glyphs(width, height) } else { vec![] };

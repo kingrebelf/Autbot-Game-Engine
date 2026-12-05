@@ -21,6 +21,10 @@ const MAX_ENTS: usize = 4096;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
+/// Top-down sky occlusion map: resolution and half extent in metres.
+const SKY_MAP_RES: u32 = 1024;
+const SKY_MAP_HALF: f32 = 160.0;
+const SKY_MAP_TOP: f32 = 400.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -47,6 +51,9 @@ pub struct Globals {
     pub light: [f32; 4],
     pub light2: [f32; 4],
     pub light3: [f32; 4],
+    // --- filled by the renderer (sky occlusion map)
+    pub sky_vp: [[f32; 4]; 4],
+    pub sky_occ: [f32; 4],
 }
 
 #[repr(C)]
@@ -144,6 +151,11 @@ pub struct Renderer {
     /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge).
     pub capture_frames: u32,
     force_adapt: f32,
+    // top-down vegetation depth for sky occlusion
+    sky_map_view: wgpu::TextureView,
+    dummy_depth2d_view: wgpu::TextureView,
+    sky_center: Vec3,
+    sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     bg_sky_out: wgpu::BindGroup,
     bg_pass: wgpu::BindGroup,
@@ -398,18 +410,40 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let m_postfx = module(&device, "postfx", include_str!("../shaders/postfx.wgsl"), true);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView)| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb)
+        let depth2d = |label: &str, size: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: DEPTH_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
         };
-        let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0)), make_g(&shadow_array_view, &sky_view, postfx.feedback(1))];
-        let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback());
-        let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback());
-        let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback());
+        let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
+        let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
+        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ)
+        };
+        let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
+        let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
 
         let bgl_pass = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("pass"), entries: &[uniform_entry(0, true, ALL)] });
         let bg_pass = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -692,6 +726,10 @@ impl Renderer {
             prev_cam: Vec3::ZERO,
             capture_frames: 24,
             force_adapt: 0.0,
+            sky_map_view,
+            dummy_depth2d_view,
+            sky_center: Vec3::splat(1e9),
+            sky_age: 0,
             bg_skybake,
             bg_sky_out,
             bg_pass,
@@ -817,6 +855,7 @@ impl Renderer {
         sky: &wgpu::TextureView,
         lin_sampler: &wgpu::Sampler,
         feedback: (&wgpu::TextureView, &wgpu::TextureView),
+        sky_map: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals bg"),
@@ -830,15 +869,16 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(lin_sampler) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(feedback.0) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(feedback.1) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky_map) },
             ],
         })
     }
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb);
-        self.bg_main = [g(self.postfx.feedback(0)), g(self.postfx.feedback(1))];
-        self.bg_post = g(self.postfx.dummy_feedback());
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ);
+        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
+        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -981,12 +1021,36 @@ impl Renderer {
         self.prev_vp = f.main_vp;
         self.prev_cam = cam;
         let jitter_m = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(j[0], j[1], 0.0, 1.0));
+        // Sky occlusion map: anchored in the world, re-rendered when the camera has moved
+        // away from its centre or the trees have swayed for a while.
+        let sky_on = globals.sky_occ[3] > 0.0;
+        let texel = 2.0 * SKY_MAP_HALF / SKY_MAP_RES as f32;
+        self.sky_age += 1;
+        let sky_redraw = sky_on && ((cam - self.sky_center).length() > SKY_MAP_HALF * 0.3 || self.sky_age >= 20 || frame == 0);
+        if sky_redraw {
+            self.sky_center = Vec3::new((cam.x / texel).round() * texel, cam.y, (cam.z / texel).round() * texel);
+            self.sky_age = 0;
+        }
+        let c = self.sky_center - cam;
+        let depth_range = 2.0 * SKY_MAP_TOP;
+        let sky_vp = Mat4::from_cols(
+            Vec4::new(1.0 / SKY_MAP_HALF, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, -1.0 / depth_range, 0.0),
+            Vec4::new(0.0, 1.0 / SKY_MAP_HALF, 0.0, 0.0),
+            Vec4::new(-c.x / SKY_MAP_HALF, -c.z / SKY_MAP_HALF, (c.y + SKY_MAP_TOP) / depth_range, 1.0),
+        );
+        globals.sky_vp = sky_vp.to_cols_array_2d();
+        globals.sky_occ = [SKY_MAP_HALF, if sky_on { 1.0 } else { 0.0 }, texel, globals.sky_occ[3]];
         q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         // pass uniforms: 0 = main, 1..4 = cascades
-        let mut passes = vec![0u8; (PASS_STRIDE * 5) as usize];
-        for i in 0..5 {
-            let vp = if i == 0 { jitter_m * f.main_vp } else { f.cascade_vp[i - 1] };
-            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i as u32, (i > 0) as u32, 0, 0], _pad: [0; 44] };
+        let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
+        for i in 0..6 {
+            let vp = match i {
+                0 => jitter_m * f.main_vp,
+                5 => sky_vp,
+                _ => f.cascade_vp[i - 1],
+            };
+            let pu = PassU { view_proj: vp.to_cols_array_2d(), params: [i.min(4) as u32, (i > 0) as u32, 0, 0], _pad: [0; 44] };
             passes[i * PASS_STRIDE as usize..(i + 1) * PASS_STRIDE as usize].copy_from_slice(bytemuck::bytes_of(&pu));
         }
         q.write_buffer(&self.pass_buf, 0, &passes);
@@ -1096,6 +1160,37 @@ impl Renderer {
                     pass.draw_indexed(e.mesh.first_index..e.mesh.first_index + e.mesh.index_count, e.mesh.base_vertex, i as u32..i as u32 + 1);
                 }
                 draws += n_ents as u32;
+            }
+        }
+        // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
+        if sky_redraw {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sky occlusion"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.sky_map_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bg_shadow, &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[(5 * PASS_STRIDE) as u32]);
+            pass.set_pipeline(&self.p_veg_shadow);
+            pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
+            pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            for a in 0..self.lod_ranges.len() {
+                for l in 0..self.lod_ranges[a].len() {
+                    let slot = (4 * MAX_ARCH + a) * 4 + l;
+                    if self.args_template[slot * 5] == 0 {
+                        continue;
+                    }
+                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                    draws += 1;
+                }
             }
         }
         // main pass
