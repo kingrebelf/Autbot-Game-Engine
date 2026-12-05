@@ -146,6 +146,13 @@ impl Terrain {
         b
     }
 
+    /// Order nodes nearest first, so that near ground fills the depth buffer before the ground
+    /// behind it is drawn and hidden pixels are rejected before they are shaded.
+    pub fn sort_front_to_back(nodes: &mut [Node]) {
+        let key = |n: &Node| glam::Vec3::from(n.center_rel).length() - n.cell * GRID as f32 * 0.71;
+        nodes.sort_by(|a, b| key(a).total_cmp(&key(b)));
+    }
+
     /// Select the nodes of one body. Appends to `out`.
     pub fn select(&mut self, v: &BodyView, out: &mut Vec<Node>, max_nodes: usize) {
         let d = v.data;

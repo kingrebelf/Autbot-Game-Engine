@@ -708,6 +708,7 @@ impl Engine {
         gpu_stamps.truncate(renderer::MAX_STAMPS);
         self.renderer.write_stamps(&gpu_stamps);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
+        crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
 
         // the grass lattice: cells on the camera's cube face, origin snapped so it rarely moves
         let data = self.cosmos.bodies[fb].data.clone();

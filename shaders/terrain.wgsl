@@ -26,56 +26,269 @@ fn canopy_fade(dist: f32) -> f32 {
     return smoothstep(G.lod.w * 0.8, G.lod.w * 0.97, dist);
 }
 
+// ---------------------------------------------------------------- three heights at once
+// A vertex needs the terrain height at its own position and at two points one cell away
+// (for the normal). Evaluating the recipe three times repeats most of the work: every noise
+// octave whose lattice is much coarser than a cell finds all three points in the same lattice
+// cell, with the same eight corner values. terrain_height3 walks the recipe once for the
+// three points and hashes each octave's corners once when they share a cell (and separately
+// when they do not), so the results are the same as three calls of terrain_height.
+// Keep in step with terrain_height in planet.wgsl and BodyData::height in src/procgen.rs.
+
+struct Corners { a: vec4f, b: vec4f };   // v000 v100 v010 v110 | v001 v101 v011 v111
+
+fn hash_fin(h_in: vec4u) -> vec4f {
+    var h = h_in;
+    h ^= h >> vec4u(15u);
+    h *= 0x2c1b3c6du;
+    h ^= h >> vec4u(12u);
+    h *= 0x297a2d39u;
+    h ^= h >> vec4u(15u);
+    return vec4f(h >> vec4u(8u)) * (1.0 / 16777216.0) * 2.0 - 1.0;
+}
+
+// The eight corner values of a lattice cell: the same numbers as hashf3 * 2 - 1 on each corner
+// ((c + 1) * K = c * K + K in wrapping arithmetic, so the multiplies are shared).
+fn noise_corners(c: vec3i, s: u32) -> Corners {
+    let u = bitcast<vec3u>(c);
+    let x0 = u.x * 0x8da6b343u;
+    let x1 = x0 + 0x8da6b343u;
+    let y0 = (u.y * 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let y1 = (u.y * 0xd8163841u + 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let z0 = u.z * 0xcb1ab31fu;
+    let z1 = z0 + 0xcb1ab31fu;
+    let q = vec4u(x0 ^ y0, x1 ^ y0, x0 ^ y1, x1 ^ y1);
+    return Corners(hash_fin(q ^ vec4u(z0)), hash_fin(q ^ vec4u(z1)));
+}
+
+// vnoise3_raw's interpolation on given corners: (value, gradient per cell).
+fn noise_at(q: Corners, f: vec3f) -> vec4f {
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    let x00 = q.a.x + (q.a.y - q.a.x) * u.x;
+    let x10 = q.a.z + (q.a.w - q.a.z) * u.x;
+    let x01 = q.b.x + (q.b.y - q.b.x) * u.x;
+    let x11 = q.b.z + (q.b.w - q.b.z) * u.x;
+    let y0 = x00 + (x10 - x00) * u.y;
+    let y1 = x01 + (x11 - x01) * u.y;
+    let v = y0 + (y1 - y0) * u.z;
+    let ax = (q.a.y - q.a.x) + ((q.a.w - q.a.z) - (q.a.y - q.a.x)) * u.y;
+    let bx = (q.b.y - q.b.x) + ((q.b.w - q.b.z) - (q.b.y - q.b.x)) * u.y;
+    let dx = du.x * (ax + (bx - ax) * u.z);
+    let ay = x10 - x00;
+    let dy = du.y * (ay + ((x11 - x01) - ay) * u.z);
+    let dz = du.z * (y1 - y0);
+    return vec4f(v, dx, dy, dz);
+}
+
+fn octave_lattice(p: WPos, k: i32, n: u32, o: u32) -> Lattice {
+    var ko = k;
+    var no = 0u;
+    if (n >= o) { no = n - o; } else { ko = k << (o - n); }
+    let unit = (1i << no) >> 4u;
+    let shift = vec3i(unit * i32((o * 6u) & 15u), unit * i32((o * 11u) & 15u), unit * i32((o * 13u) & 15u));
+    return lattice(p, ko, no, shift);
+}
+
+struct Oct3 { p: vec4f, q: vec4f, r: vec4f };
+
+fn noise_octave3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, o: u32, s: u32) -> Oct3 {
+    let l0 = octave_lattice(p0, k, n, o);
+    let l1 = octave_lattice(p1, k, n, o);
+    let l2 = octave_lattice(p2, k, n, o);
+    let c0 = noise_corners(l0.c, s + o);
+    var c1 = c0;
+    var c2 = c0;
+    if (any(l1.c != l0.c)) { c1 = noise_corners(l1.c, s + o); }
+    if (any(l2.c != l0.c)) { c2 = noise_corners(l2.c, s + o); }
+    return Oct3(noise_at(c0, l0.f), noise_at(c1, l1.f), noise_at(c2, l2.f));
+}
+
+fn fbm3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32, ridged: bool) -> vec3f {
+    var a = vec3f(0.0);
+    var b = 0.5;
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let t = noise_octave3(p0, p1, p2, k, n, o, s);
+        var v = vec3f(t.p.x, t.q.x, t.r.x);
+        if (ridged) { v = 1.0 - 2.0 * abs(v); }
+        a += b * w * v;
+        b *= 0.5;
+    }
+    return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
+}
+
+fn erosion3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> vec3f {
+    var a = vec3f(0.0);
+    var b = 1.0;
+    var d0 = vec3f(0.0);
+    var d1 = vec3f(0.0);
+    var d2 = vec3f(0.0);
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let t = noise_octave3(p0, p1, p2, k, n, o, s);
+        let n0 = t.p * w;
+        let n1 = t.q * w;
+        let n2 = t.r * w;
+        d0 += n0.yzw - up * dot(n0.yzw, up);
+        d1 += n1.yzw - up * dot(n1.yzw, up);
+        d2 += n2.yzw - up * dot(n2.yzw, up);
+        a += vec3f(b * n0.x / (1.0 + dot(d0, d0)), b * n1.x / (1.0 + dot(d1, d1)), b * n2.x / (1.0 + dot(d2, d2)));
+        b *= 0.5;
+    }
+    return a;
+}
+
+fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
+    var h = h_in;
+    let n = u32(G.world.w);
+    for (var i = 0u; i < n; i++) {
+        let st = stamps[i];
+        if (st.ci.w != i32(b)) { continue; }
+        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
+        if (t <= 0.0) { continue; }
+        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
+    }
+    return h;
+}
+
+// (terrain_height at p0, at p1, at p2), all with the same `up`.
+fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
+    var h = vec3f(PL.bodies[b].cam_f.w);
+    let sea = body_sea(b);
+    let first = PL.bodies[b].layers.x;
+    let count = PL.bodies[b].layers.y;
+    var reg: array<vec3f, 12>;
+    for (var i = 0u; i < count; i++) {
+        let l = PL.layers[first + i];
+        let noise = l.u.x & 0xffu;
+        let remap = (l.u.x >> 8u) & 0xffu;
+        let op = (l.u.x >> 16u) & 0xffu;
+        let mask = l.u.x >> 24u;
+        var mf = vec3f(1.0);
+        if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
+        // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
+        let live = mf != vec3f(0.0);
+        if (!any(live)) { continue; }
+        let k = i32(l.u.y);
+        let n = l.u.z;
+        let oct = l.u.w;
+        let s = bitcast<u32>(l.x.z);
+        var v = vec3f(0.0);
+        if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
+        else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
+        else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
+        else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
+        if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
+        else if (remap == 2u) { v = max(v * 0.5 + 0.5, vec3f(0.0)); }
+        else if (remap == 3u) { v = 1.0 - smoothstep(vec3f(l.v.y), vec3f(l.v.z), abs(v)); }
+        if (l.v.w != 1.0) { v = pow(max(v, vec3f(0.0)), vec3f(l.v.w)); }
+        if (op == 1u) {
+            reg[i] = v * mf;
+        } else if (op == 2u) {
+            reg[i] = select(vec3f(0.0), v, live);
+            var t = v * mf;
+            if (l.x.y > l.x.x) { t *= smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h); }
+            h = select(h, mix(h, vec3f(sea + l.w.w), clamp(t, vec3f(0.0), vec3f(1.0))), live);
+        } else {
+            reg[i] = select(vec3f(0.0), v, live);
+            h = select(h, h + l.v.x * (v + l.w.x) * mf, live);
+        }
+    }
+    return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
     let node = nodes[ni];
     let b = (node.info >> 4u) & 15u;
     let rot = body_rot(b);
-    var g = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
+    let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
+    var g = g0;
     var gp = node_grid(node, g);
     // Fade noise detail finer than the grid can show at this distance (a
     // function of position only, so neighbouring nodes agree on shared edges).
     g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
-    var h = terrain_height(b, gp.wp, gp.dir);
-    // CDLOD morph towards the next coarser grid with distance.
-    let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
-    let k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
-    if (k > 0.0) {
-        g = g - fract(g * 0.5) * 2.0 * k;
-        gp = node_grid(node, g);
-        g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
-        h = terrain_height(b, gp.wp, gp.dir);
-    }
+    let is_shadow = P.params.y == 1u;
     // Border vertices reach a little into the neighbouring node. Neighbours compute the
     // shared edge from different origins, so without the overlap rounding leaves hairline
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
-    let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
     let is_edge = edge.x != 0.0 || edge.y != 0.0;
-    if (is_edge && P.params.y == 1u) {
-        gp = node_grid(node, g + edge * 0.04);
-        g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
-        h = terrain_height(b, gp.wp, gp.dir);
-    }
-    var o: VOut;
-    let is_shadow = P.params.y == 1u;
+    var h = 0.0;
+    var k = 0.0;
     var n = gp.dir;
-    if (!is_shadow) {
-        let eps = max(node.cell * (1.0 + k), 0.5);
-        let t1 = tangent_x(gp.dir);
-        let t2 = cross(gp.dir, t1);
-        let hx1 = terrain_height(b, wpos_add(gp.wp, t1 * eps), gp.dir);
-        let hz1 = terrain_height(b, wpos_add(gp.wp, t2 * eps), gp.dir);
+    if (is_shadow) {
+        h = terrain_height(b, gp.wp, gp.dir);
+        // CDLOD morph towards the next coarser grid with distance.
+        let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
+        k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
+        let gm = g - fract(g * 0.5) * 2.0 * k;
+        // (even vertices do not move: nothing to evaluate again)
+        if (k > 0.0 && any(gm != g)) {
+            g = gm;
+            gp = node_grid(node, g);
+            g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            h = terrain_height(b, gp.wp, gp.dir);
+        }
+        if (is_edge) {
+            gp = node_grid(node, g + edge * 0.04);
+            g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            h = terrain_height(b, gp.wp, gp.dir);
+        }
+        n = gp.dir;
+    } else {
+        // The height and its two neighbours for the normal are evaluated together (see
+        // terrain_height3). Which grid point a vertex sits on depends on the CDLOD morph, and
+        // the morph on the height, so: where the vertex cannot be morphing yet (judged from its
+        // horizontal distance alone, which is never more than the real one) the three heights
+        // are taken at once and are final if the morph factor comes out as zero.
+        var t1 = tangent_x(gp.dir);
+        var t2 = cross(gp.dir, t1);
+        var eps = max(node.cell, 0.5);
+        var h3 = vec3f(0.0);
+        let x0 = node.center_rel + rot * gp.off;
+        let upr = rot * gp.dir;
+        let hd = x0 - upr * dot(x0, upr);
+        if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
+            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir);
+            h = h3.x;
+        } else {
+            h = terrain_height(b, gp.wp, gp.dir);
+            k = -1.0;
+        }
+        let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
+        let k0 = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
+        if (k0 > 0.0 || k < 0.0) {
+            k = k0;
+            let gm = g - fract(g * 0.5) * 2.0 * k;
+            if (any(gm != g)) {
+                g = gm;
+                gp = node_grid(node, g);
+                g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+                t1 = tangent_x(gp.dir);
+                t2 = cross(gp.dir, t1);
+            }
+            eps = max(node.cell * (1.0 + k), 0.5);
+            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir);
+            h = h3.x;
+        }
+        let hx1 = h3.y;
+        let hz1 = h3.z;
         n = normalize(gp.dir * eps + t1 * (h - hx1) + t2 * (h - hz1));
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
-            // normal instead of evaluating the whole terrain recipe a fourth time.
+            // normal instead of evaluating the whole terrain recipe again.
             let ge = node_grid(node, g + edge * 0.04);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
             gp = ge;
         }
     }
+    var o: VOut;
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
     let dist = length(rel);
