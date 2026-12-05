@@ -694,6 +694,11 @@ const NEAR_TRUNK_SPACING: f32 = 0.024;
 const NEAR_TRUNK_MAX_SIDES: u32 = 128;
 const NEAR_TRUNK_TOP: f32 = 2.1;
 
+/// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
+const NEAR_LEAF_HEIGHT: f32 = 6.5;
+const NEAR_LEAF_SPRAYS: usize = 160;
+const FLAT_CARD_HEIGHT: f32 = 10.0;
+
 const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
 const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], card_keep: 2, card_scale: 1.42, bent: false };
 
@@ -743,7 +748,7 @@ fn root_lobes(seed: f32) -> Vec<(f32, f32, f32)> {
 /// Radius multiplier of a trunk at angle `a`, `hgt` metres above the ground: a general
 /// widening of the butt plus buttress ridges that run out into the root lobes.
 fn flare_mul(lobes: &[(f32, f32, f32)], a: f32, hgt: f32, st: &TubeStyle) -> f32 {
-    let hn = hgt.max(0.0) / st.base_r;
+    let hn = hgt.max(0.0) / st.base_r.max(0.3);
     let base = st.flare * (0.55 * (-hn / 1.6).exp() + 0.25 * (-hn / 0.5).exp());
     let root = st.flare * (1.5 * (-hn / 0.55).exp() + 0.35 * (-hn / 1.8).exp());
     let mut lobe = 0.0f32;
@@ -769,7 +774,9 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
     let stride = sides + 1;
     let base = mesh.vertices.len() as u32;
     let r_ref = if st.r_ref > 0.0 { st.r_ref } else { pts[n / 3].1.max(0.004) };
-    let rep = (std::f32::consts::TAU * r_ref / st.tile).round().max(1.0);
+    // whole repeats around a stem; twigs thinner than one repeat take a slice of the texture (the seam is a hair wide)
+    let around = std::f32::consts::TAU * r_ref / st.tile;
+    let rep = if around < 0.7 { around.max(0.05) } else { around.round().max(1.0) };
     let v_scale = rep / (std::f32::consts::TAU * r_ref);
     let mut tan = (pts[1].0 - pts[0].0).normalize_or_zero();
     let mut nrm = perp_to(tan, 0.0);
@@ -935,6 +942,53 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
     }
 }
 
+/// Foliage one can walk up to is built leaf by leaf: a twiglet with single leaves on
+/// petioles, alternating left and right and crowding towards the tip, each with its own
+/// tilt and droop. Replaces one twig-cluster card.
+#[allow(clippy::too_many_arguments)]
+fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, curl: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+    let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
+    let face = c.side.cross(c.along).normalize_or_zero();
+    let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
+    if let Some((st, segs)) = twig {
+        let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), 0.0045 - 0.003 * j as f32 / segs as f32)).collect();
+        tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
+    }
+    for j in 0..leaves {
+        let jf = j as f32;
+        let last = j + 1 == leaves;
+        // crowded towards the tip, as on a real shoot
+        let t = if last { 1.0 } else { ((jf + 0.5 + 0.3 * h(jf)) / leaves as f32).powf(0.8) };
+        let p = axis(t);
+        let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
+        let dir = if last { c.along + face * (h(jf + 7.0) - 0.5) * 0.4 } else { c.along * (0.35 + 0.4 * h(jf + 3.0)) + c.side * sgn * (0.75 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.45) * 0.7 };
+        let dir = (dir - Vec3::Y * 0.12).normalize_or_zero();
+        let mut lside = dir.cross(face + c.side * sgn * (h(jf + 9.0) - 0.5) * 0.9 + c.along * (h(jf + 11.0) - 0.5) * 0.5).normalize_or_zero();
+        if lside == Vec3::ZERO {
+            lside = c.side;
+        }
+        let lface = lside.cross(dir).normalize_or_zero();
+        let len = leaf_len * (0.72 + 0.4 * h(jf + 13.0)) * if last { 1.1 } else { 1.0 };
+        let w = len * 0.5;
+        let shade = 0.74 + 0.26 * h(jf + 15.0);
+        let tint = Vec3::new(shade * (0.92 + 0.16 * h(jf + 17.0)), shade, shade * (0.85 + 0.15 * h(jf + 19.0)));
+        let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -0.5 } else { 0.5 }).normalize_or_zero();
+        let base = mesh.vertices.len() as u32;
+        let rows: &[f32] = if curl { &[0.0, 0.55, 1.0] } else { &[0.0, 1.0] };
+        let droop = 0.10 + 0.25 * h(jf + 21.0);
+        for &v in rows {
+            let q = p + dir * len * v - lface * len * droop * v * v + Vec3::Y * (-0.04 * len * v);
+            let wv = wind * (0.7 + 0.5 * v);
+            mesh.vert_ex(q - lside * w, ln, tint, wv, [0.0, v], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(q + lside * w, ln, tint, wv, [1.0, v], MAT_LEAF, ao, lod, layer);
+        }
+        for r in 0..rows.len() as u32 - 1 {
+            let a = base + r * 2;
+            mesh.quad(a, a + 1, a + 3, a + 2);
+        }
+    }
+}
+
 fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let mut mesh = Mesh::default();
     let occ = Occ::build(&sk.cards);
@@ -978,7 +1032,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             b.pts.clone()
         };
         // young wood is paler and smoother than the trunk
-        let tint = [1.0, 1.0, 1.15, 1.35][lvl];
+        let tint = [1.0, 1.0, 1.05, 1.2][lvl];
         let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
             // The butt of the trunk, the part one stands next to, is meshed finely: buttresses running
@@ -1031,6 +1085,12 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     for (c, n, r) in &sk.caps {
         disc(&mut mesh, *c, *n, *r, if d.lod == 0 { 8 } else { 5 }, d.lod, 0.9);
     }
+    // leaf-by-leaf sprays: the lowest cards only, and no more than the budget allows
+    let near_y = {
+        let mut ys: Vec<f32> = sk.cards.iter().map(|c| c.base.y).collect();
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT)
+    };
     for (i, c) in sk.cards.iter().enumerate() {
         if i % d.card_keep != 0 {
             continue;
@@ -1040,7 +1100,20 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let out = (mid - center).normalize_or_zero();
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
         let ao = occ.ao(mid, center) * ground_shade(mid);
-        emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+        let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
+        match single {
+            // trees: only the boughs that hang down to where one can stand under them
+            Some((layer, frac)) if !small && c.base.y < near_y => {
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
+                emit_spray(&mut mesh, c, layer, c.len * frac, 9, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
+            }
+            Some((layer, frac)) if small => {
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
+                emit_spray(&mut mesh, c, layer, c.len * frac, 6, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+            }
+            // high in the crown nobody sees the cupping: half the triangles
+            _ => emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3)),
+        }
     }
     mesh
 }

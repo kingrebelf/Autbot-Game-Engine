@@ -39,7 +39,26 @@ pub const LEAF_FLOWER_W: u32 = 9;
 pub const LEAF_FLOWER_Y: u32 = 10;
 pub const LEAF_HERB: u32 = 11;
 pub const LEAF_DEADTWIG: u32 = 12;
-pub const LEAF_COUNT: u32 = 13;
+// single leaves (blade + petiole filling the layer) for the foliage one can walk up to
+pub const LEAF_OAK1: u32 = 13;
+pub const LEAF_BIRCH1: u32 = 14;
+pub const LEAF_BEECH1: u32 = 15;
+pub const LEAF_MAPLE1: u32 = 16;
+pub const LEAF_SHRUB1: u32 = 17;
+pub const LEAF_COUNT: u32 = 18;
+
+/// The single-leaf layer that belongs to a twig-cluster layer, with the length of one
+/// leaf (blade and petiole) as a fraction of the cluster card.
+pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
+    match cluster {
+        LEAF_OAK => Some((LEAF_OAK1, 0.21)),
+        LEAF_BIRCH => Some((LEAF_BIRCH1, 0.17)),
+        LEAF_BEECH => Some((LEAF_BEECH1, 0.19)),
+        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.30)),
+        LEAF_SHRUB => Some((LEAF_SHRUB1, 0.25)),
+        _ => None,
+    }
+}
 
 /// One float image pair. `b` is stored already encoded to 0..1.
 #[derive(Clone)]
@@ -682,13 +701,26 @@ impl Canvas {
                 let mut col = st.col * tint * (0.86 + 0.20 * nz + 0.08 * nz2) * Vec3::new(0.80, 0.76, 0.86);
                 let rel = (y.abs() / w.max(1e-3)).min(1.0);
                 col *= 1.0 - 0.18 * smoothstep(0.75, 1.0, rel); // darker margin
-                col = col.lerp(st.vein * tint.max_element() * 0.7, vein * 0.3);
-                if blem > 0.86 {
-                    // insect damage / dry spots on some leaves
-                    let spot = smoothstep(0.45, 0.7, pvn(px as f32 * 0.16, py as f32 * 0.16, 4096, 4096, seed ^ 0x99));
-                    col = col.lerp(Vec3::new(0.13, 0.10, 0.035), spot * 0.5);
+                col = col.lerp(st.vein * tint.max_element() * 0.8, vein * 0.45);
+                // the blade is a little paler and yellower between the veins, darker along the midrib
+                col *= 1.0 + 0.08 * leaf_relief(st, x, y, phase) / 0.005;
+                let fs = 512.0 / self.n as f32;
+                if blem > 0.80 {
+                    // a few dry spots with a dark rim, and browning that starts at the margin
+                    let sn = pvn(px as f32 * 0.11 * fs, py as f32 * 0.11 * fs, 4096, 4096, seed ^ 0x99);
+                    let spot = smoothstep(0.62, 0.70, sn) * if blem > 0.9 { 1.0 } else { 0.0 };
+                    let rim = smoothstep(0.52, 0.62, sn) * (1.0 - spot) * if blem > 0.9 { 1.0 } else { 0.0 };
+                    col = col.lerp(Vec3::new(0.16, 0.115, 0.045), spot * 0.85).lerp(Vec3::new(0.035, 0.03, 0.012), rim * 0.5);
+                    let tipburn = smoothstep(0.80, 1.0, rel) * smoothstep(0.1, 0.5, sn + (blem - 0.8) * 3.0) * smoothstep(0.3, 0.9, x);
+                    col = col.lerp(Vec3::new(0.15, 0.10, 0.035), tipburn * 0.6);
                 }
-                let nl = Vec2::new(bulge * 0.35, y.signum() * st.fold + (y / w.max(0.02)).clamp(-1.0, 1.0) * 0.22);
+                // surface relief: the blade is quilted between the side veins and the veins lie in grooves
+                let _ = bulge;
+                let e = (0.8 / len).max(0.003);
+                let gx = (leaf_relief(st, x + e, y, phase) - leaf_relief(st, x - e, y, phase)) / (2.0 * e);
+                let gy = (leaf_relief(st, x, y + e, phase) - leaf_relief(st, x, y - e, phase)) / (2.0 * e);
+                let nl = Vec2::new(-gx, -gy + y.signum() * st.fold * 0.7 + (y / w.max(0.02)).clamp(-1.0, 1.0) * 0.10);
+                let nl = nl * (0.8 / nl.length().max(0.8));
                 let nrm = ax * nl.x + ay * nl.y;
                 self.plot(px, py, d_px, col, nrm, 0.92 - 0.5 * vein, h0 + (1.0 - rel) * 0.004);
             }
@@ -708,6 +740,20 @@ impl Canvas {
         }
         Layer { n, a, b }
     }
+}
+
+/// Height of the upper leaf surface in leaf lengths (see `Canvas::leaf`).
+fn leaf_relief(st: &LeafStyle, x: f32, y: f32, phase: f32) -> f32 {
+    let (d, vein, _, _) = leaf_eval(st, x, y, phase);
+    let inside = smoothstep(0.0, 0.06, d);
+    let quilt = if st.veins > 0.5 {
+        let slant = if st.kind == LeafKind::Pinna { 0.4 } else { 0.85 };
+        let fr = ((x - y.abs() * slant) * st.veins).fract();
+        0.5 - 0.5 * (fr * std::f32::consts::TAU).cos()
+    } else {
+        0.5
+    };
+    (quilt * 0.005 - vein * 0.006) * inside
 }
 
 fn tri(x: f32) -> f32 {
@@ -753,8 +799,8 @@ fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32)
         LeafKind::Birch => shape(0.5, 1.05, 0.37) * (1.0 + 0.09 * tri(x * 15.0 + phase) * smoothstep(0.1, 0.3, x)),
         LeafKind::Ovate => shape(0.8, 0.8, 0.27) * (1.0 + 0.06 * tri(x * 13.0 + phase)),
         LeafKind::Oak => {
-            let lobe = 0.5 + 0.5 * (std::f32::consts::TAU * (x * 3.6 + phase * 0.3)).cos();
-            shape(0.95, 0.55, 0.37) * (0.48 + 0.52 * lobe * smoothstep(0.0, 0.2, x) + 0.3 * (1.0 - smoothstep(0.0, 0.2, x)))
+            let lobe = (0.5 + 0.5 * (std::f32::consts::TAU * (x * 3.4 + phase * 0.3 + if y < 0.0 { 0.38 } else { 0.0 })).cos()).powf(0.8);
+            shape(1.15, 0.50, 0.34) * (0.50 + 0.50 * lobe * smoothstep(0.0, 0.2, x) + 0.3 * (1.0 - smoothstep(0.0, 0.2, x)))
         }
         LeafKind::Lance => shape(0.6, 0.9, 0.13),
         LeafKind::Pinna => shape(0.25, 0.9, 0.062) * (0.35 + 0.65 * (std::f32::consts::PI * x * 11.0).sin().abs().powf(0.7)),
@@ -820,7 +866,7 @@ fn grow_twig(cv: &mut Canvas, rng: &Rng, cfg: &TwigCfg, start: Vec2, ang0: f32, 
             if tip.x < margin || tip.x > n - margin || tip.y < margin || tip.y > n - margin {
                 continue;
             }
-            cv.seg(p, base, 1.4, 1.0, cfg.twig_col * 1.3, cfg.style.vein, 0.3, 0.0);
+            cv.seg(p, base, n * 0.0030, n * 0.0022, cfg.style.vein * 0.75, cfg.style.vein, 0.3, 0.0);
             let v = rng.range(-1.0, 1.0) * cfg.hue_var;
             let tint = Vec3::new(1.0 + v * 0.9, 1.0 + v * 0.35, 1.0 - v * 0.5) * rng.range(0.82, 1.12);
             out.push(LeafSpec { base, ang: la + rng.range(-0.15, 0.15), len, tint, order: rng.next() });
@@ -853,6 +899,16 @@ fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
     cv.into_cutout()
 }
 
+/// One leaf with its petiole, pointing up the layer. `len` is the blade length as a fraction of the layer.
+fn single_leaf(n: usize, st: LeafStyle, len: f32, petiole: f32, seed: u32) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let nf = n as f32;
+    let base = Vec2::new(nf * 0.5, nf * petiole);
+    cv.seg(Vec2::new(nf * 0.5, 0.0), base + Vec2::new(0.0, nf * 0.02), nf * 0.011, nf * 0.008, st.vein * 0.7, st.vein, 0.3, 0.0);
+    cv.leaf(base, std::f32::consts::FRAC_PI_2, nf * len, &st, Vec3::ONE, 0.0, seed);
+    cv.into_cutout()
+}
+
 fn pine_spray(n: usize, seed: u64) -> Layer {
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
@@ -869,7 +925,7 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
         let dir = Vec2::new(ang.cos(), ang.sin());
         let end = start + dir * len;
         cv.seg(start, end, nf * 0.012, nf * 0.007, twig, twig * 1.2, 0.0, 0.0);
-        let count = (len / nf * 190.0) as u32 + 46;
+        let count = (len / nf * 120.0) as u32 + 30;
         for i in 0..count {
             let t = (0.35 + 0.65 * (i as f32 / count as f32)).min(1.0);
             let base = start + dir * len * t.powf(0.8);
@@ -877,7 +933,11 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
             let off = rng.range(0.25, 1.15) * (1.0 - tipness * 0.75) * if rng.next() > 0.5 { 1.0 } else { -1.0 };
             let na = ang + off + rng.range(-0.1, 0.1);
             let nl = nf * rng.range(0.13, 0.2);
-            needles.push((base, na, nl, rng.next()));
+            // a fascicle: two needles from one sheath, slightly spread
+            let spread = rng.range(0.05, 0.11);
+            let tone = rng.next();
+            needles.push((base, na - spread, nl, tone));
+            needles.push((base, na + spread, nl * rng.range(0.92, 1.0), tone));
         }
     }
     for (base, na, nl, r) in needles {
@@ -886,7 +946,7 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
             continue;
         }
         let c = Vec3::new(0.030, 0.075, 0.028).lerp(Vec3::new(0.055, 0.11, 0.035), r);
-        cv.seg(base, tip, nf * 0.0034, nf * 0.0016, c * 0.8, c * 1.25 + Vec3::new(0.01, 0.01, 0.0), 0.55, 0.0);
+        cv.seg(base, tip, nf * 0.0028, nf * 0.0013, c * 0.8, c * 1.25 + Vec3::new(0.01, 0.01, 0.0), 0.55, 0.0);
     }
     cv.into_cutout()
 }
@@ -1146,6 +1206,11 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || flower_plant(n, Vec3::new(0.80, 0.60, 0.04), 5, Vec3::new(0.55, 0.35, 0.03), 21)),
         Box::new(move || herb_rosette(n, 22)),
         Box::new(move || dead_twigs(n, 23)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 }, 0.90, 0.06, 31)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Birch, col: Vec3::new(0.085, 0.165, 0.034), vein: Vec3::new(0.15, 0.22, 0.07), fold: 0.18, veins: 8.0 }, 0.70, 0.27, 32)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 }, 0.86, 0.10, 33)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 }, 0.74, 0.02, 34)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.066, 0.14, 0.032), vein: Vec3::new(0.13, 0.20, 0.07), fold: 0.2, veins: 7.0 }, 0.86, 0.10, 35)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Needles are darker and bluer than broad leaves; this is what makes a
