@@ -1,102 +1,133 @@
 # Playing
 
-Controls, movement rules, the console and every console command.
+Every control, the menu, and every console command.
 
-<!-- UPDATE-AFTER-MERGE: the audit branch adds an in-game help overlay and an Esc menu, and the
-     planet branch changes gravity and "up". Re-check the key table, the Esc behaviour, the movement
-     numbers and the command list (run `help` in the merged build and compare). -->
+## Contents
+
+- [Controls](#controls)
+- [The menu](#the-menu)
+- [Movement modes](#movement-modes)
+- [To orbit, the moon and other planets](#to-orbit-the-moon-and-other-planets)
+- [The console](#the-console)
+- [Command reference](#command-reference)
+- [Things worth knowing](#things-worth-knowing)
 
 ## Controls
 
-| Key | On foot | Flying / noclip |
+| Key | Action |
+| --- | --- |
+| Mouse | look around |
+| `W` `A` `S` `D` | move |
+| `Shift` | run on foot; 6x speed when flying |
+| `Space` | jump on foot; up when flying |
+| `Ctrl` or `C` | down when flying |
+| Mouse wheel | flying speed |
+| `F` | fly on / off |
+| `N` | noclip on / off (fly through everything) |
+| `Esc` | menu; `Esc` again resumes |
+| `F1` or `H` | controls screen |
+| `F2` | screenshot to `screenshots\` |
+| `F3` | statistics display (HUD) on / off |
+| `F11` | fullscreen on / off |
+| `` ` `` (backtick) or `T` | console; Enter runs a command, `Esc` closes it |
+
+The controls screen is shown at every start until you turn that off in the menu ("Show controls at startup")
+or start with `--no-help`.
+
+## The menu
+
+`Esc` opens the menu and releases the mouse. Use the arrow keys to select and change values and Enter to choose.
+
+| Entry | What it does |
+| --- | --- |
+| Resume | back to the game |
+| Quality | low, medium, high, ultra, extreme |
+| Resolution | window size |
+| Fullscreen | on / off (same as `F11`) |
+| Time of day | hour at the home site |
+| Field of view | degrees |
+| VSync | on / off; takes effect after a restart |
+| Stats HUD | on / off (same as `F3`) |
+| Show controls at startup | on / off |
+| Controls and commands... | the controls screen |
+| Quit | close the engine |
+
+Choices are saved to `autbot_settings.json` and used at the next start.
+
+## Movement modes
+
+| Mode | Enter with | Behaviour |
 | --- | --- | --- |
-| Mouse | look | look |
-| W / S | forward / back | forward / back along the view direction |
-| A / D | left / right | left / right |
-| Shift (left or right) | run | 6x speed |
-| Space | jump | up |
-| Left Ctrl or C | | down |
-| Mouse wheel | | change flying speed (2 to 2000 m/s, 20 % per notch) |
-| F | switch to flying | switch back to walking |
-| N | switch to noclip | switch back to walking |
-| ` (backtick) or T | open the console | |
-| F1 | HUD on / off | |
-| F2 | save a screenshot | |
-| Esc | release the mouse | |
-| Left click | capture the mouse again | |
+| walk | default; `F` again; `walk` | Walk 4 m/s, run 9 m/s, jump. Gravity of the body you are on. You collide with the ground, tree trunks, rocks and entities, and swim in water. |
+| fly | `F`; `fly` | No gravity. Base speed 40 m/s, changed with the mouse wheel or `speed N`; 6x with `Shift`. Above 1,500 m the speed grows with height, so space is seconds away. |
+| noclip | `N`; `noclip` | Fly, without collision. |
+| orbit | `orbit` | Free fall on a circular orbit. The movement keys are thrusters. Touching the ground puts you back on foot. |
 
-The mouse is captured when the game starts and released when the window loses focus.
-Mouse sensitivity scales with the field of view, so zooming in (`set fov 30`) also slows the look speed.
+## To orbit, the moon and other planets
 
-## Movement
+**Up by hand.** Press `F`, look up, hold `Space` and `Shift`. Measured on the home planet: 60 km up after 30
+seconds (black sky, curved horizon), 300 km after 40 seconds, 1,400 km after 50 seconds (the whole globe in
+view). `Ctrl` and `Shift` bring you back down; slow down with the mouse wheel near the ground.
 
-| | Value | Change it with |
-| --- | --- | --- |
-| Walk speed | 4 m/s | `speed walk 5` |
-| Run speed | 9 m/s | `speed run 12` |
-| Jump speed | 6 m/s upward (about 0.9 m high) | `speed jump 8` |
-| Flying speed | 40 m/s | `speed 100` or the mouse wheel |
-| Gravity | 19.6 m/s2 | fixed |
-| Eye height | 1.72 m | fixed |
+**Orbit by command.** `orbit` places you 80 km above Terra at 1,585 m/s; one lap takes 26 minutes. `orbit 20000`
+orbits at 20 km. `fly` leaves orbit.
 
-- **Walk mode** follows the terrain. Tree trunks, rocks and solid entities block you. Slopes steeper than about
-  52 degrees slide you back down. In water deeper than 1.2 m you float at the surface and move more slowly.
-- **Fly mode** ignores gravity but still cannot go below the ground or far below the water surface.
-- **Noclip mode** is flying with no limits; you can pass through the ground.
+**Other bodies.** `bodies` lists them. `goto Selene` puts you on the moon (a sixth of the gravity, no air, black
+sky), `goto Rust` on the desert planet, `goto Terra` back home. `goto Selene 10 20 5000` goes to latitude 10,
+longitude 20, 5 km above the ground. You can also fly to the moon by hand; it is about 5,000 km away.
 
-The position shown on the HUD and used by commands is the position of your feet.
+**Home.** `respawn`.
+
+More about the star system: [UNIVERSE.md](UNIVERSE.md).
+
+![The desert planet Rust](images/desert_planet.jpg)
 
 ## The console
 
-Press `` ` `` or `T`. The game keeps running but your movement keys are ignored while it is open.
+Press `` ` `` or `T`, type a command, press Enter. `Esc` closes the console. A leading `/` is allowed
+(`/time 12`), and command names are not case-sensitive. `help` lists the commands.
 
-| Key | Action |
-| --- | --- |
-| Enter | run the line |
-| Up / Down | previous / next line from the history |
-| Backspace | delete a character |
-| Esc or ` | close the console |
-
-Commands are words separated by spaces. A leading `/` is allowed (`/time 12`). The command name is not
-case-sensitive. The last 14 lines of output are visible; older output can be read through the agent API (`console_log`).
-
-Every command here can also be sent by an agent (`command {line}`), by a script (`cmd("...")`) and from a shell:
+Every command can also be sent by an agent (`command {line}`), by a script (`cmd("...")`) and from a shell:
 
     autbot.exe call command "{\"line\":\"time 18\"}"
 
-## Admin commands
+### Admin commands
 
-The game starts in admin mode. `admin off` disables the commands marked **admin** below until `admin on`.
-The `F` and `N` keys run `fly` and `noclip`, so they stop working too.
+The game starts in admin mode. `admin off` disables the commands marked **admin** below until `admin on`;
+the `F` and `N` keys stop working too. This only limits the console and keys, not the agent API.
 
 ## Command reference
 
-### Movement
+### Movement and travel
 
 | Command | Admin | What it does | Example |
 | --- | --- | --- | --- |
 | `fly` | yes | Toggle fly mode. | `fly` |
 | `noclip` | yes | Toggle noclip mode. | `noclip` |
-| `walk` | | Back to walk mode. | `walk` |
-| `speed <m/s>` | yes | Set the flying speed and print all four speeds. | `speed 120` |
+| `walk` | | Back to walking. | `walk` |
+| `speed <m/s>` | yes | Set the flying speed. | `speed 120` |
 | `speed walk\|run\|jump <v>` | yes | Set the walk, run or jump speed. | `speed run 14` |
-| `tp <x> <z> [y]` (also `teleport`) | yes | Move to world x, z. Without `y` you land 1 m above the ground. | `tp 920 60` |
+| `tp <x> <z> [y]` (also `teleport`) | yes | Move to a position in metres east (`x`) and south (`z`) of the body's spawn site. Without `y` you land on the ground. | `tp 1484 2825` |
+| `tp ll <lat> <lon> [alt]` | yes | Move to a latitude and longitude in degrees, `alt` metres above the ground. | `tp ll 45 10 1000` |
+| `goto <body> [lat lon [alt]]` | yes | Travel to a planet or moon; its spawn site by default. | `goto Selene` |
+| `orbit [alt]` | yes | Free fall on a circular orbit `alt` metres up (default: a quarter of the body's radius). | `orbit 20000` |
+| `bodies` | | List the bodies of the star system with radius, gravity and distance. | `bodies` |
 | `up [metres]` | yes | Rise by that many metres (default 100) and switch to fly mode. | `up 300` |
-| `look <yaw> [pitch]` | | Face a direction in degrees. Yaw 0 is north (-Z), 90 is east (+X). | `look 90 -10` |
-| `pos` | | Print position, facing and the ground height under you. | `pos` |
-| `respawn` | | Return to the default spawn point near the world centre. | `respawn` |
+| `look <yaw> [pitch]` | | Face a direction in degrees. Yaw 0 is north, 90 east. | `look 90 -10` |
+| `pos` | | Print body, position, latitude and longitude, facing and ground height. | `pos` |
+| `respawn` | | Return to the start position. | `respawn` |
 
 ### Time, quality and settings
 
 | Command | What it does | Example |
 | --- | --- | --- |
-| `time [hours]` | Set the time of day (0 to 24); without a number, print it. | `time 18.5` |
+| `time [hours]` | Set the time of day at the home site (0 to 24); without a number, print it. | `time 18.5` |
 | `timescale <x>` | Game seconds per real second for the day cycle. 0 stops the sun; 3600 is one hour per second. | `timescale 600` |
-| `preset <name>` | Apply `low`, `medium`, `high` or `ultra`. | `preset ultra` |
+| `preset <name>` | Apply `low`, `medium`, `high`, `ultra` or `extreme`. | `preset ultra` |
 | `set <key> <value>` | Change one setting. | `set tree_distance 6000` |
 | `get <key>` | Print one setting. | `get fov` |
-| `settings` | Print all settings as JSON. | `settings` |
-| `seed <n>` | Generate a different world and respawn. Terrain edits and entities stay where they were. | `seed 42` |
+| `settings` | Print all settings. | `settings` |
+| `seed <n>` | Generate a different world. | `seed 42` |
 | `hud` | Toggle the HUD. | `hud` |
 
 The settings are listed in [SETTINGS.md](SETTINGS.md).
@@ -105,32 +136,29 @@ The settings are listed in [SETTINGS.md](SETTINGS.md).
 
 | Command | Admin | What it does | Example |
 | --- | --- | --- | --- |
-| `spawn <mesh> [x y z]` | | Create an entity. Without coordinates it appears 5 m in front of you, half a metre above the ground. With coordinates, `y` is the absolute height. | `spawn sphere` |
+| `spawn <mesh> [x y z]` | | Create an entity, in front of you or at the given position. | `spawn sphere` |
 | `delete <id>` (also `despawn`) | | Remove an entity. | `delete 12` |
 | `entities` | | List entities: id, name, mesh, position. | `entities` |
-| `flatten [radius] [height]` | yes | Flatten the ground around you (default radius 20 m, default height: where you stand) and remove vegetation there. | `flatten 30` |
-| `raise [radius] [height]` | yes | Raise the ground around you (default 20 m radius, 5 m high). A negative height digs. | `raise 15 -3` |
+| `flatten [radius] [height]` | yes | Flatten the ground around you and remove vegetation there. | `flatten 30` |
+| `raise [radius] [height]` | yes | Raise the ground around you. A negative height digs. | `raise 15 -3` |
 | `clear [radius]` | yes | Remove vegetation around you without changing the ground. | `clear 40` |
 | `undo_terrain` | | Remove the most recent terrain edit. | `undo_terrain` |
 
-Meshes: `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:oak`, `tree:birch`, `tree:pine`, `tree:spruce`,
-`tree:bush`, `tree:fern`, `tree:rock`, or the path of a `.gltf` / `.glb` file.
-Terrain edits made from the console blend out over a distance of half the radius.
+Meshes: `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:<species>` (for example `tree:beech`; the 24 names
+are in [VEGETATION.md](VEGETATION.md#the-24-archetypes)), or the path of a `.gltf` / `.glb` file.
 
 ### World information
 
 | Command | What it does | Example |
 | --- | --- | --- |
-| `census [radius]` | Count vegetation by species within the radius (default 100 m). Only tiles that are currently loaded are counted. | `census 50` |
-
-Example output: `within 50 m: oak 427, birch 0, pine 0, spruce 0, bush 320, fern 904, rock 22`
+| `census [radius]` | Count vegetation by species within the radius (default 100 m). Only loaded tiles are counted. | `census 50` |
 
 ### Scripts and scenes
 
 | Command | What it does | Example |
 | --- | --- | --- |
 | `script <code>` (also `eval`) | Run one line of Rhai and print the result. | `script terrain_height(0.0, 0.0)` |
-| `save <file.json>` | Save settings, terrain edits, entities, scripts and the player to a file. The folder must exist. | `save my_world.json` |
+| `save <file.json>` | Save the universe, settings, terrain edits, entities, scripts and the player to a file. Folders are created. | `save scenes/my_world.json` |
 | `load <file.json>` | Load a scene file. | `load examples/village_meadow.json` |
 
 See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
@@ -139,8 +167,12 @@ See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
 
 | Command | What it does |
 | --- | --- |
-| `screenshot [path]` (also `shot`) | Save the current view at the window size, without the HUD. Default: `screenshots\shot_<n>.png`. |
+| `screenshot [path.png]` (also `shot`) | Save the current view. Default: a new file in `screenshots\`. |
+| `controls` (also `keys`) | Show the controls screen. |
+| `menu` | Open the menu. |
+| `pause`, `resume` | Stop and continue the simulation. |
 | `admin on\|off` | Enable or disable the admin commands. |
+| `version` | Engine version and the graphics card in use. |
 | `cls` (also `clearlog`) | Clear the console output. |
 | `help` | List the commands. |
 | `quit` (also `exit`) | Close the engine. |
@@ -148,9 +180,11 @@ See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
 ## Things worth knowing
 
 - File paths cannot contain spaces in console commands, because the line is split at spaces.
-- `set msaa <n>` is stored but has no effect while the engine is running. Anti-aliasing is fixed at start-up;
-  use `--set msaa=1` on the command line instead.
-- `seed` keeps your terrain edits and entities, which will usually no longer fit the new landscape. Load an
-  empty scene or restart to begin clean.
-- At night the picture is brightened heavily so the world stays visible; it looks more like fog than darkness.
-  The lighting rebuild will replace this.
+- `set msaa <n>` and VSync take effect after a restart; the console says so.
+- `seed` and `set planet_radius` keep your terrain edits and entities, which will usually no longer fit the new
+  landscape.
+- `load` with a scene that contains settings replaces your current settings, including quality. Choose the
+  quality again afterwards (`preset high`).
+- With the `ultra` or `extreme` quality, `goto` another body can stop the engine. Switch to `high` first; see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
+- `time` sets the hour at the home site. Elsewhere on the planet, and on other bodies, the local time of day differs.

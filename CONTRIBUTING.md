@@ -2,12 +2,8 @@
 
 Thank you for looking. This page explains how to report problems and how to make changes that fit the project.
 
-<!-- UPDATE-AFTER-MERGE: the audit branch adds automated tests and CI. Add `cargo test` (and any
-     lint or format check CI enforces) to "Before you commit", and link the workflow file.
-     Also update the licence note below once the owner has chosen a licence. -->
-
-**Licence note.** The project has no licence yet. Until one is added, please open an issue before sending
-substantial code, so the terms your contribution would be under are clear first.
+**Licence.** The project is under the MIT licence (see [LICENSE](LICENSE)). By contributing you agree that your
+contribution is published under the same licence.
 
 ## Reporting a problem
 
@@ -15,9 +11,13 @@ Include:
 
 - what you ran (the full command line) and what you expected;
 - the complete terminal output; it names the GPU, the graphics backend and the driver;
+- `autbot_crash.log` if the engine stopped;
 - your Windows version;
-- for visual problems, a screenshot (`F2` in the game, or `autbot.exe shot --out problem.png --cam x,z,h,yaw,pitch`)
-  together with the position (`pos` in the console) and the seed if you changed it.
+- for visual problems, a screenshot (`F2` in the game, or `autbot.exe shot --out problem.png --cam x,z,height,yaw,pitch`)
+  together with the output of `pos` in the console (body, position, latitude and longitude) and the seed if you
+  changed it.
+
+Check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-problems) first: known faults are listed there.
 
 Reports from Linux and macOS are especially useful, because those platforms are untested.
 
@@ -30,30 +30,37 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing engine code.
 
 ## Rules the code relies on
 
-1. **World functions exist twice.** `src/noise.rs` (CPU) and the first part of `shaders/common.wgsl` (GPU) must
-   compute the same values. Change both together, line for line, or the terrain you see and the terrain you walk
-   on will disagree.
-2. **One command path.** Console commands, JSON-RPC methods and MCP tools all go through `src/engine.rs`. A new
-   capability should be reachable from all three, and listed in the output of `describe`.
-3. **No asset files.** Meshes, materials and the world are generated in code. Do not add binary assets to the
+1. **The generator exists twice.** `src/procgen.rs` (CPU) and `shaders/planet.wgsl` (GPU) must compute the same
+   values. Change both together, or the terrain you see and the terrain you walk on will disagree. The unit
+   tests pin exact noise values: the generator is the save format, and changing its output moves every hill
+   and tree in every saved scene.
+2. **One tool table.** Everything an agent can call is declared once in `src/tools.rs`; HTTP, MCP, `describe`
+   and the generated reference all read that table. Add a tool there, not in a transport.
+3. **No asset files.** Meshes, textures and the world are generated in code. Do not add binary assets to the
    repository. Example assets must be produced by a script that is committed with them.
-4. **Performance is a feature.** The `high` preset should stay near 120 fps at 2560 x 1440 on the reference
-   hardware. Put expensive features behind a setting or a higher preset, and measure before and after
+4. **Performance is a feature.** The `high` preset runs at about 7 ms per frame at 2560 x 1440 on the reference
+   hardware (RTX 4090). Put expensive features behind a setting or a higher preset, and measure before and after
    ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 5. **Everything stays local.** The API server binds to `127.0.0.1` only. The engine makes no outgoing connections.
+6. **Positions are f64 until the GPU.** Simulation code works in body-fixed f64 frames; only camera-relative
+   values are converted to f32 ([docs/UNIVERSE.md](docs/UNIVERSE.md#why-f64-and-the-floating-origin)).
 
 ## Before you commit
 
     cargo build --release
-    target\release\autbot.exe shot --out test.png --port 7790
+    cargo test --release
+    cargo clippy --release --all-targets -- -A clippy::approx_constant
+    target\release\autbot.exe shot --out test.png
     target\release\autbot.exe bench --frames 300
 
-- The build must pass without new warnings.
+- The build, the tests and clippy must pass; the CI (`.github/workflows/ci.yml`) runs the same three on every push.
 - The engine must start and render: look at `test.png`.
+- If you have a graphics card, also run the GPU tests: `set AUTBOT_GPU_TESTS=1`, then `cargo test --release`.
 - If you touched rendering, streaming or world generation, compare the benchmark with a run from before your
   change.
-- If you touched the API or scripting, run `examples\agent_playtest.ps1` against a headless engine; it must end
-  with all checks passing.
+- If you touched a tool or scripting, run `python tests\agent_smoke.py http --port N` against a headless engine
+  started with `--port N`, and regenerate the reference:
+  `target\release\autbot.exe tools --markdown > docs\tools-reference.md` (a test fails if it is stale).
 - Use a port other than 7777 for test instances if you also have a game running.
 
 ## Documentation
@@ -61,8 +68,9 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing engine code.
 Documentation is part of the change:
 
 - A new or changed console command: [docs/PLAYING.md](docs/PLAYING.md), and the summary in `README.md`.
-- A new or changed API method or MCP tool: [docs/AGENT_API.md](docs/AGENT_API.md), and `AGENTS.md` if agents need
-  to know about it up front.
+- A new or changed tool: its entry in `src/tools.rs` is its reference (regenerate `docs/tools-reference.md`);
+  add it to [docs/AGENT_API.md](docs/AGENT_API.md) if it needs explaining, and to `AGENTS.md` if agents need to
+  know about it up front.
 - A new setting or preset: [docs/SETTINGS.md](docs/SETTINGS.md).
 - A change to the scene format: [docs/SCENES.md](docs/SCENES.md).
 - A user-visible change of any kind: a line in `CHANGELOG.md`.
@@ -70,12 +78,12 @@ Documentation is part of the change:
 Things to know:
 
 - `AGENTS.md` and `CLAUDE.md` must stay identical. Edit one and copy it over the other.
-- The first 60 lines of `README.md` are compiled into the executable and printed by `autbot.exe help`. Keep them
-  readable as plain text in a terminal, and rebuild after editing them.
+- `docs/tools-reference.md` is generated. Do not edit it by hand.
 - Write for two readers: someone who has never programmed, and an AI agent that takes every sentence literally.
-  State what the engine does today. Planned features belong under "Roadmap" in the README, nowhere else.
+  State what the engine does today.
 - Only document behaviour you have run. If the engine does something surprising, document the surprise and report it.
-- Regenerate the images after visual changes: `powershell -ExecutionPolicy Bypass -File docs\capture_screenshots.ps1`.
+- Regenerate the images after visual changes: `powershell -ExecutionPolicy Bypass -File docs\capture_screenshots.ps1`
+  (add `-Only name,name` for single pictures), and look at each one.
 
 ## Style
 

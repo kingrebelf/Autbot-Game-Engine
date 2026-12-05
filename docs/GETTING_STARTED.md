@@ -1,143 +1,143 @@
 # Getting started
 
-This page takes you from nothing to walking around the world, then shows the other ways to run the engine.
+This page takes you from nothing to walking around the planet, then shows the other ways to run the engine.
 It assumes Windows 10 or 11. For other systems see [BUILDING.md](BUILDING.md).
+
+## Contents
+
+- [1. What you need](#1-what-you-need)
+- [2. Get it](#2-get-it)
+- [3. Start it](#3-start-it)
+- [4. Move around](#4-move-around)
+- [5. A ten-minute tour](#5-a-ten-minute-tour)
+- [6. Other ways to run it](#6-other-ways-to-run-it)
+- [7. Where files go](#7-where-files-go)
+- [Next steps](#next-steps)
 
 ## 1. What you need
 
-- A PC with a graphics card that supports DirectX 12 or Vulkan, with a current driver.
-  A discrete GPU from the last several years is recommended. The default `high` preset is tuned on an RTX 4090;
-  use `--preset low` or `medium` on smaller cards.
-- About 20 MB of disk space for the engine itself. It has no data files: the world is generated while it runs.
+- A PC with a graphics card that supports DirectX 12 or Vulkan, with a current driver. A dedicated graphics card
+  is recommended; on integrated graphics the engine starts on a lower quality level.
+- To build from source: the Rust tools and the Microsoft C++ build tools (`setup.bat` checks for them).
+- No data files and no internet connection: the world, the models and the textures are generated when the
+  engine starts.
 
-## 2. Get the engine
+## 2. Get it
 
-The game is a single file, `autbot.exe`, that must sit in the same folder as `play.bat`.
+    git clone https://github.com/kingrebelf/Autbot-Game-Engine.git
 
-**Option A: a ready-made build.** Copy `autbot.exe` into the project folder.
+or download the repository as a zip file and unpack it. (The repository is private at the time of writing, so
+you need access to it.)
 
-<!-- UPDATE-AFTER-MERGE: once a GitHub release exists, say "download autbot-windows.zip from the
-     Releases page and unzip it" and link it here. -->
-
-**Option B: build it.** You need the Rust toolchain and the Microsoft C++ build tools.
-
-1. Double-click `setup.bat`. It checks your PC and prints what is missing with the exact command to install it.
-   It does not install or download anything.
-2. When the check passes, open a terminal in the folder and run `setup.bat -Build`. It asks before it starts,
-   then compiles the engine (a few minutes the first time) and copies `autbot.exe` next to `play.bat`.
-
-Details and manual steps: [BUILDING.md](BUILDING.md).
+The game is a single program, `autbot.exe`. If you were given a ready-made `autbot.exe`, put it in the folder
+next to `Play Autbot.bat`. Otherwise the launcher builds it in the next step.
 
 ## 3. Start it
 
-Double-click `play.bat`.
+Double-click **`Play Autbot.bat`**.
 
-A window titled "Autbot Engine" opens and you are standing in a forest clearing next to a small cabin.
-The mouse is captured by the window straight away.
+- **If there is no `autbot.exe` yet**, the launcher builds one with `cargo build --release`. That takes a few
+  minutes the first time. If the Rust tools are missing it tells you; double-click `setup.bat` to see exactly
+  what to install (`setup.bat` only checks, it installs nothing; `setup.bat -Build` checks and then builds after
+  you confirm). Manual steps are in [BUILDING.md](BUILDING.md).
+- **The first start is fullscreen**, with the quality level picked for your graphics card (`--preset auto`:
+  `high` on a dedicated card, `medium` on integrated graphics, `low` otherwise).
+- A screen with the controls appears. Press any key, and you are standing in a forest clearing next to a small
+  cabin (the scene `scenes\vertical_slice.json`).
 
-`play.bat` runs this command:
+![The clearing you start in](images/camp.jpg)
 
-    autbot.exe --scene scenes\vertical_slice.json --preset high --size 2560x1440
-
-If your screen is smaller than 2560 x 1440, start the engine yourself with a size that fits, or full screen:
-
-    autbot.exe --scene scenes\vertical_slice.json --size 1600x900
-    autbot.exe --scene scenes\vertical_slice.json --fullscreen
-
-Running `autbot.exe` with no arguments also works: you get the bare procedural world in a 1600 x 900 window.
-
-<!-- UPDATE-AFTER-MERGE: the audit branch adds "Play Autbot.bat", an Esc menu and a help overlay.
-     Update the launcher name, the command it runs, and the description of what the player first sees. -->
+What you change in the menu is remembered in `autbot_settings.json`; from the second start on the launcher uses
+those choices instead of fullscreen and `auto`. Delete the file to start fresh. `play.bat` does the same as
+`Play Autbot.bat`.
 
 ## 4. Move around
 
 | Key | Action |
 | --- | --- |
 | Mouse | look |
-| W A S D | move |
-| Shift | run |
-| Space | jump |
-| F | fly (Space up, Ctrl or C down, mouse wheel changes speed, Shift is 6x) |
-| Esc | release the mouse; click the window to capture it again |
-| F1 | HUD on / off |
-| F2 | screenshot into the `screenshots` folder |
-| ` or T | console |
+| `W` `A` `S` `D` | move |
+| `Shift` | run (flying: 6x speed) |
+| `Space` | jump (flying: up) |
+| `Ctrl` or `C` | flying: down |
+| Mouse wheel | flying speed |
+| `F` | fly on / off |
+| `N` | noclip on / off |
+| `F1` or `H` | the controls screen |
+| `Esc` | menu: quality, resolution, fullscreen, time of day, field of view, quit |
+| `F2` | screenshot into the `screenshots` folder |
+| `F3` | statistics display (HUD) on / off |
+| `F11` | fullscreen on / off |
+| `` ` `` or `T` | console |
 
-Things to try in the first five minutes:
+![The HUD shows frame rate, position and streaming statistics](images/hud.jpg)
 
-1. Press `F` and hold `Space` to rise above the trees. Scroll the mouse wheel up to fly faster.
-2. Press `` ` ``, type `time 18.5` and press Enter for evening light. `timescale 600` makes the sun move.
-3. Type `tp 920 60` to jump to a lakeside meadow, or `seed 42` for a completely different world.
-4. Type `preset ultra` to draw individual trees out to 5 km (needs a strong GPU).
-5. Type `help` to list every command.
+## 5. A ten-minute tour
 
-![The HUD shows frame rate, position, time and streaming statistics](images/hud.jpg)
+1. **Walk** into the forest. Trunks and rocks are solid; you can swim.
+2. **Fly:** press `F`, hold `Space` to rise above the trees, scroll the mouse wheel up to go faster.
+3. **Evening light:** press `` ` ``, type `time 17.5` and press Enter. `timescale 600` makes the sun move;
+   `timescale 0` stops it.
+4. **Go to orbit:** look up and hold `Space` and `Shift`. After about 30 seconds you are 60 km up and the sky is
+   black. Or type `orbit` in the console to be placed on a circular orbit 80 km up. `fly` gives you back control.
+5. **Visit the moon:** type `goto Selene`. Jump. Then `goto Rust` for the desert planet and `goto Terra` to come home.
+6. **Go somewhere else on the planet:** `tp ll 45 10` (latitude, longitude), or `tp 1484 2825` (metres east and
+   south of the start).
+7. **A different world:** `seed 42`.
+8. **Come back:** `respawn`.
+9. Type `help` for every command, or see [PLAYING.md](PLAYING.md).
 
-The four HUD lines are: engine version and frame rate; your position, movement mode and speed; time of day, the
-distance to which individual trees are drawn, and the world size; and renderer statistics (loaded vegetation
-tiles, instances, terrain nodes, draw calls).
+![Low orbit over Terra](images/low_orbit.jpg)
 
-All controls and commands: [PLAYING.md](PLAYING.md).
+## 6. Other ways to run it
 
-## 5. Other ways to run it
-
-`autbot.exe` takes an optional mode word followed by flags.
+Open a terminal in the folder. After a build the program is `target\release\autbot.exe`; the examples below
+write `autbot.exe`.
 
 | Command | What it does |
 | --- | --- |
-| `autbot.exe` | Play in a window. Also serves the agent API on `http://127.0.0.1:7777/rpc`. |
-| `autbot.exe headless` | No window. The engine simulates and serves the API; it renders only when asked for a screenshot. |
-| `autbot.exe mcp` | MCP server on stdin/stdout for AI clients. Starts a windowed engine if none is running on the port. Add `--headless` to start a headless one instead. |
+| `autbot.exe` or `autbot.exe play` | Play in a window. Also serves the agent API on `http://127.0.0.1:7777/rpc`. |
+| `autbot.exe headless` | No window. The engine simulates and serves the API; it renders only when asked. |
+| `autbot.exe mcp` | MCP server on stdin/stdout for AI clients. Starts an engine if none is running on the port; with `--headless` a windowless one. Other options are passed on to that engine. |
+| `autbot.exe call <tool> [json]` | Call one tool on the running engine and print the result. |
+| `autbot.exe tools` | List every agent tool as JSON; `--markdown` prints the reference in [tools-reference.md](tools-reference.md). |
 | `autbot.exe shot --out a.png` | Render one screenshot and exit. |
-| `autbot.exe bench` | Fly a fixed path for `--frames` frames and print the average frame time. |
-| `autbot.exe call <method> [json]` | Send one API call to the running engine and print the result. |
-| `autbot.exe help` | Print the first 60 lines of `README.md`. |
+| `autbot.exe bench` | Fly a fixed path and print frame times. See [PERFORMANCE.md](PERFORMANCE.md). |
+| `autbot.exe help` | Commands and options. |
+| `autbot.exe version` | Prints `autbot 0.1.0`. |
 
-### Flags
+### Options
 
-| Flag | Default | Meaning |
+| Option | Default | Meaning |
 | --- | --- | --- |
+| `--scene FILE.json` | none | Scene to load at start. |
+| `--preset NAME` | `high` values | `low`, `medium`, `high`, `ultra`, `extreme` or `auto`. See [SETTINGS.md](SETTINGS.md). |
 | `--size WxH` | `1600x900` | Window size, or image size for `shot`, `bench` and `headless`. |
-| `--fullscreen` | off | Borderless full screen (window mode only). |
-| `--preset NAME` | `high` values | `low`, `medium`, `high` or `ultra`. See [SETTINGS.md](SETTINGS.md). |
-| `--scene FILE` | none | Load a scene JSON file at start. |
-| `--set key=value` | | Change one setting. Repeat the flag for more. |
+| `--fullscreen` | off | Borderless fullscreen at the desktop resolution. |
+| `--windowed` | | Start in a window even if fullscreen was saved. |
+| `--port N` | 7777 | Port of the agent API (to serve on, or to call). When playing, a busy port falls back to the next free one of the following 20, and the game says which. |
+| `--no-api` | off | Do not start the agent API. |
+| `--set key=value` | | Change one setting. Repeat for more. |
 | `--time HOURS` | 9.5 | Time of day, 0 to 24. |
-| `--settings FILE` | `autbot_settings.json` | Settings file to read at start, if it exists. |
-| `--port N` | 7777 | Port of the agent API (to serve on, or to call). |
-| `--no-api` | off | Window mode only: do not start the agent API. |
-| `--cam x,z,h,yaw,pitch` | spawn point | Start position: world x and z, height above the ground in metres, yaw and pitch in degrees. Above 2 m the player starts in fly mode. |
-| `--out FILE` | `shot.png` | Output file for `shot`. |
-| `--hud` | off | Draw the HUD in the `shot` image. |
-| `--frames N` | 600 | Number of frames for `bench`. |
-| `--headless` | off | With `mcp`: start the engine without a window. |
+| `--settings FILE.json` | `autbot_settings.json` | Settings file to use. |
+| `--no-help` | off | Do not show the controls screen at start. |
+| `--out FILE.png` | `shot.png` | `shot`: output file. `bench`: also save the last frame. |
+| `--cam x,z,height,yaw,pitch` | spawn point | `shot`: camera position in metres east and south of the spawn site, height above the ground, and direction in degrees. |
+| `--hud` | off | `shot`: draw the HUD into the image. |
+| `--frames N`, `--path cruise\|fastfly`, `--speed M/S` | | `bench` only. |
 
-Unknown flags are ignored without a message, so check the spelling if a flag seems to do nothing.
+An unknown option is an error: the engine prints `unknown option '--bogus'` and does not start.
 
-### Order of precedence at start
-
-Settings are applied in this order, and later steps win:
-
-1. Built-in defaults (the `high` preset).
-2. The settings file (`autbot_settings.json` in the working directory, or `--settings FILE`).
-3. `--preset`.
-4. `--set key=value`.
-5. `--time`.
-6. The `settings` block of the `--scene` file, which replaces **all** settings.
-
-Step 6 matters: a scene saved by the engine always contains a full settings block, so
-`autbot.exe --scene scenes\vertical_slice.json --preset ultra --time 18` shows the scene's own quality and time
-of day (medium distances, 08:12), not ultra at 18:00. To override a scene, change the setting after loading
-(`preset ultra` in the console, or `set_settings` over the API), or delete the `settings` block from the scene file.
-
-<!-- UPDATE-AFTER-MERGE: if the scene/preset order is changed so that command-line flags win,
-     rewrite this section and the matching notes in SCENES.md, SETTINGS.md and PERFORMANCE.md. -->
+Which setting wins when several sources set it is described in
+[SETTINGS.md](SETTINGS.md#what-is-saved-and-what-wins-at-start-up). In short: command-line options beat the
+player's saved choices, which beat the scene.
 
 ### Examples
 
     autbot.exe --preset low --size 1280x720
-    autbot.exe --set tree_distance=4000 --set fov=80 --time 6.5
-    autbot.exe shot --out meadow.png --size 1920x1080 --cam 0,0,60,30,-8 --time 9
+    autbot.exe --scene examples\village_meadow.json --time 15
+    autbot.exe --set tree_distance=3000 --set fov=80 --time 6.5
+    autbot.exe shot --out meadow.png --size 1920x1080 --cam 2972,-1355,2,180,-5 --time 10
     autbot.exe headless --port 7800
     autbot.exe call get_state --port 7800
     autbot.exe call command "{\"line\":\"time 18\"}"
@@ -150,22 +150,24 @@ Quoting JSON on the command line depends on the shell:
 | Windows PowerShell | `.\autbot.exe call command '{\"line\":\"pos\"}'` |
 | Git Bash, Linux, macOS | `./autbot.exe call command '{"line":"pos"}'` |
 
-If the JSON cannot be parsed, `call` sends empty parameters instead of reporting an error. A message such as
-`params.line required` usually means the quoting was wrong.
+If the JSON cannot be parsed, `call` says so and exits with an error.
 
-## 6. Where files go
+## 7. Where files go
 
 | File | Location |
 | --- | --- |
-| Screenshots from `F2` or the `screenshot` command | `screenshots\shot_<n>.png` in the working directory |
+| `autbot_settings.json` | The working directory. Your quality, display and window choices; written when you change them in the menu or the console. |
+| Screenshots from `F2` or the `screenshot` command | `screenshots\` in the working directory |
 | Scenes from `save <file>` | the path you typed, relative to the working directory |
-| Settings file read at start | `autbot_settings.json` in the working directory (optional, never written by the engine) |
+| `autbot_crash.log` | The working directory; written if the engine stops unexpectedly. |
 | Log output | the terminal the engine was started from |
 
-The working directory is the folder the engine was started in. `play.bat` switches to its own folder first.
+The working directory is the folder the engine was started in. The launchers switch to their own folder first.
 
 ## Next steps
 
+- Everything you can do as a player: [PLAYING.md](PLAYING.md).
+- How the star system works: [UNIVERSE.md](UNIVERSE.md).
 - Build something: [examples/README.md](../examples/README.md).
 - Connect an AI agent: [AGENT_API.md](AGENT_API.md).
-- Understand what you are looking at: [ARCHITECTURE.md](ARCHITECTURE.md).
+- Something does not work: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

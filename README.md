@@ -1,54 +1,103 @@
 # Autbot Engine
 
 An open-world game engine that people can play and AI agents can build in.
-The default world is a star system: a 320 km radius procedural planet with forests, mountains, lakes and seas, a moon and a desert planet, all of which you can walk on, fly over and orbit.
-Nothing is stored on disk: terrain and trees are generated from a seed while you move.
 
-![Aerial view of the default world](docs/images/hero.jpg)
+The world is a small star system: a forested planet 640 km across with mountains, rivers and seas, a cratered
+moon and a desert planet. You can walk through the forest, fly up until the horizon curves, orbit, and land on
+the moon. Nothing is stored on disk: terrain, trees and whole planets are generated from a seed while you move.
 
-## Play in three steps (Windows)
+![A river valley on the home planet](docs/images/hero.jpg)
 
-1. **Get it.** Put `autbot.exe` in this folder. Either download a release build, or
-   build it yourself: double-click `setup.bat` to check your PC, then run `setup.bat -Build`.
-2. **Start it.** Double-click `play.bat`. A window opens in the forest.
-3. **Move.** Mouse to look, `W` `A` `S` `D` to walk, `Shift` to run, `Space` to jump,
-   `F` to fly. `Esc` frees the mouse, a click takes it back. Close the window to quit.
+| | |
+| --- | --- |
+| ![On the forest floor at noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
+| ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet and its moon from space](docs/images/globe.jpg) |
 
-<!-- UPDATE-AFTER-MERGE: step 1 - add the GitHub Releases link once a release exists.
-     step 2 - the audit branch adds "Play Autbot.bat", an Esc menu and an in-game help
-     overlay; rename the launcher here and in docs/GETTING_STARTED.md and re-check Esc. -->
+Every picture in this repository was rendered by the engine itself and can be regenerated with one command
+(`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
+version 0.1.0 and runs on Windows.
 
-## Controls
+## Play it in 60 seconds
+
+You need Windows 10 or 11 and a graphics card with a current driver (DirectX 12 or Vulkan).
+
+1. **Get the folder.** `git clone https://github.com/kingrebelf/Autbot-Game-Engine.git`, or download and unpack it.
+2. **Double-click `Play Autbot.bat`.**
+   - If the folder has no `autbot.exe` yet, the launcher builds one. That needs the Rust tools and takes a few
+     minutes the first time; if they are missing it says so. `setup.bat` checks your PC and prints what to install.
+   - The first start is fullscreen, with the quality level picked for your graphics card (`--preset auto`).
+3. **Play.** A screen with all controls appears; press any key.
+
+| Key | Action |
+| --- | --- |
+| Mouse, `W` `A` `S` `D` | look and move |
+| `Shift` | run (flying: 6x speed) |
+| `Space` | jump (flying: go up) |
+| `F` | fly on / off |
+| `F1` or `H` | show the controls again |
+| `Esc` | menu: quality, resolution, fullscreen, time of day, quit |
+| `F2` | save a screenshot to `screenshots\` |
+| `F3` | statistics display (HUD) on / off |
+| `F11` | fullscreen on / off |
+| `` ` `` (backtick) or `T` | console: type a command, press Enter |
+
+What you choose in the menu is remembered in `autbot_settings.json`. Delete that file to start fresh.
+
+### To orbit and back
+
+- **By hand:** press `F` to fly, look up, and hold `Space` and `Shift`. Flying gets faster the higher you are:
+  after about 30 seconds you are 60 km up, where the sky is black and the planet curves away below; after 50
+  seconds you see the whole globe. Hold `Ctrl` and `Shift` to come back down.
+- **By command:** open the console (`` ` ``) and type `orbit`. You are placed in free fall on a circular orbit 80 km
+  up and circle the planet once every 26 minutes. `orbit 20000` orbits at 20 km. The movement keys are thrusters.
+  `fly` leaves orbit and lets you steer again.
+- **Home:** `respawn` puts you back where you started.
+
+### Visit the moon
+
+Open the console and type `goto Selene`. You stand on the moon, where gravity is a sixth of the planet's: jumps
+are long and slow. `orbit` works there too. `goto Rust` takes you to the desert planet, `goto Terra` home, and
+`bodies` lists every body with its distance. You can also fly to the moon by hand: it is about 5,000 km away,
+under two minutes of flying with `Shift` held.
+
+![The moon Selene from 20 km up](docs/images/moon.jpg)
+
+## All controls
 
 | Key | Action |
 | --- | --- |
 | Mouse | look around |
 | W A S D | move |
-| Shift | run (on foot), 6x speed (flying) |
-| Space | jump (on foot), go up (flying) |
-| Ctrl or C | go down (flying) |
+| Shift | run on foot; 6x speed when flying |
+| Space | jump on foot; up when flying |
+| Ctrl or C | down when flying |
+| Mouse wheel | flying speed |
 | F | fly on / off |
 | N | noclip on / off (fly through everything) |
-| Mouse wheel | flying speed |
-| ` (backtick) or T | open the console; Enter runs a command, Esc closes it |
-| F1 | show / hide the HUD |
-| F2 | save a screenshot to `screenshots\` |
-| Esc | release the mouse (click the window to take it back) |
+| Esc | menu and settings; Esc again resumes |
+| F1 or H | controls screen |
+| F2 | screenshot |
+| F3 | HUD on / off |
+| F11 | fullscreen on / off |
+| ` or T | console; Enter runs a command, Esc closes it |
+
+More in [docs/PLAYING.md](docs/PLAYING.md).
 
 ## Command line
 
-    autbot.exe                     play in a window; agent API on http://127.0.0.1:7777/rpc
-    autbot.exe --preset ultra      quality preset: low, medium, high (default), ultra
-    autbot.exe --scene FILE.json   load a scene at start (its settings replace the preset)
-    autbot.exe headless            no window; agents render on demand
-    autbot.exe mcp                 MCP server on stdio (starts the engine if needed)
-    autbot.exe shot --out a.png --cam 0,0,60,30,-8     one screenshot, then exit
-    autbot.exe bench               timed fly-through, prints ms per frame
-    autbot.exe call get_state      call the running engine from a shell
-    autbot.exe help                print the top of this file
+    autbot.exe                      play in a window (same as: autbot.exe play)
+    autbot.exe --preset ultra       quality: low, medium, high, ultra, extreme, or auto
+    autbot.exe --scene FILE.json    load a scene at start
+    autbot.exe headless             no window; agents render on demand
+    autbot.exe mcp                  MCP server on stdio (starts an engine if none is running)
+    autbot.exe call get_state       call a tool on the running engine from a shell
+    autbot.exe tools                list every agent tool (add --markdown for a reference)
+    autbot.exe shot --out a.png     render one screenshot and exit
+    autbot.exe bench                timed fly-through, prints frame times
+    autbot.exe help                 everything above, with all options
 
-Flags: `--size 1920x1080`, `--fullscreen`, `--port N`, `--set key=value`, `--time 18.5`,
-`--settings FILE.json`, `--no-api`, `--hud`, `--frames N`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+Options include `--size 1920x1080`, `--fullscreen`, `--windowed`, `--port N`, `--set key=value`, `--time 18.5`
+and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Documentation
 
@@ -56,97 +105,97 @@ Flags: `--size 1920x1080`, `--fullscreen`, `--port N`, `--set key=value`, `--tim
 | --- | --- |
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
-| drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md) |
+| understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
+| make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
+| drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
-| understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/WORLD_GENERATION.md](docs/WORLD_GENERATION.md) |
-| measure performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
-| build from source | [docs/BUILDING.md](docs/BUILDING.md) |
+| understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
+| measure and tune performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| build from source, run the tests | [docs/BUILDING.md](docs/BUILDING.md) |
 | fix a problem | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/FAQ.md](docs/FAQ.md) |
 | see worked examples | [examples/README.md](examples/README.md) |
 
 ## What it is
 
-Autbot Engine is written from scratch in Rust on [wgpu](https://wgpu.rs) (Vulkan or DirectX 12 on Windows).
-It is about 6,400 lines: `src/*.rs` and `shaders/*.wgsl`. The approach was inspired by the dense forest renderers
-shown in "The Next Generation Of Open Worlds" (PredCaliber), such as Toni Macaroni's Chlorophyll.
+Autbot Engine is about 21,000 lines of Rust and WGSL (`src/*.rs`, `shaders/*.wgsl`) with no art assets at all:
+every mesh, texture and planet is generated by code when the engine starts or while you move. The approach to
+dense forest was inspired by the renderers shown in "The Next Generation Of Open Worlds" (PredCaliber), such as
+Toni Macaroni's Chlorophyll.
 
 Two things set it apart:
 
-- **The world is a function, not a file.** Terrain height, rivers, forest density and tree placement are computed
-  from the seed by the same code on the CPU and the GPU. A whole planet costs no disk space, and a scene file
-  only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available over a local JSON-RPC
-  API and as MCP tools: look (screenshots), move, query the terrain, edit it, place objects, attach scripts, save and
-  load scenes. The in-game console, the API and MCP all run the same commands.
-
-Honest status: this is version 0.1.0, a vertical slice. The look is stylised, not photoreal, and the engine is in
-the middle of a rebuild (see [Roadmap](#roadmap)). The screenshots in this repository show the current build.
-
-| | |
-| --- | --- |
-| ![Forest floor at noon](docs/images/forest_floor.jpg) | ![Meadow in the morning](docs/images/meadow.jpg) |
-| ![A village built through the agent API](docs/images/village.jpg) | ![Imported glTF models](docs/images/gltf_import.jpg) |
-
-<!-- UPDATE-AFTER-MERGE: regenerate all images with
-     powershell -ExecutionPolicy Bypass -File docs\capture_screenshots.ps1
-     after the lighting, vegetation, planet and performance branches are merged, and re-read the
-     "Honest status" paragraph and the feature table below. -->
-
-### How it draws that much forest
+- **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
+  density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
+  A scene file only stores what was changed.
+- **Agents are first-class users.** Everything a player or developer can do is also available through 54 tools,
+  over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
+  planets, place objects, attach scripts, run play-tests, save and load scenes.
 
 | System | Technique |
 | --- | --- |
-| Terrain | CDLOD quadtree, 12 levels (32 m to 65 km nodes), one shared 32 x 32 grid. Heights are evaluated in the vertex shader; CPU physics uses the same functions. |
-| Vegetation streaming | 128 m tree tiles and 64 m ground-cover tiles are generated on worker threads around the camera and copied into a fixed pool of GPU slots. |
-| GPU-driven culling | One compute pass tests every loaded instance against the camera and four shadow cascades, picks a level of detail and fills indirect draw arguments. |
-| Level of detail | LOD0 full branches and leaf cards, LOD1 reduced, LOD2 a voxel crown, LOD3 a 12-triangle crown. |
-| Far forest | Past the tree distance the forest is a canopy layer in the terrain shader, so it reaches the horizon at no per-tree cost. |
-| Lighting | Four shadow cascades, a single-scattering sky baked into a lookup texture every frame, height fog, wrap lighting and translucency on foliage. |
-| Also | Procedural grass, wind, water with Fresnel reflection, clouds, stars, MSAA 4x, ACES tone mapping, eye adaptation under the canopy. |
+| Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
+| Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
+| Vegetation | 24 kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
+| Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
+| Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
+| Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/RENDERING.md](docs/RENDERING.md).
+Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
+The look is semi-realistic, not photoreal. Known problems are listed in
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-problems).
+
+| | |
+| --- | --- |
+| ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 
 ## Console commands
 
-Press `` ` `` or `T` in the game, type a command, press Enter. `help` lists them all.
+Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
 
-    fly | noclip | walk            movement mode
-    speed <m/s>                    flying speed; speed walk|run|jump <v> for the others
-    tp <x> <z> [y]                 teleport; up [metres]; pos; look <yaw> <pitch>; respawn
-    time <hours>                   time of day, 0 to 24; timescale <x> runs the day cycle
-    preset low|medium|high|ultra   quality preset
-    set <key> <value>              change one setting; get <key>; settings
-    seed <n>                       generate a different world
-    spawn <mesh> [x y z]           place an object; delete <id>; entities
-    flatten [r] [h]                flatten the ground at your feet; raise [r] [h]; clear [r]; undo_terrain
-    census [r]                     count the vegetation around you
-    script <rhai code>             run a line of script
-    save <file.json>               save the scene; load <file.json>
-    screenshot [path]              also: admin on|off, hud, cls, quit
+    fly | noclip | walk             movement mode
+    speed <m/s>                     flying speed; speed walk|run|jump <v> for the others
+    tp <x> <z> [y]                  teleport, in metres east and south of the spawn site
+    tp ll <lat> <lon> [alt]         teleport to a latitude and longitude
+    goto <body> [lat lon [alt]]     travel to a planet or moon
+    orbit [alt]                     free-fall in a circular orbit
+    bodies                          list the star system
+    up [metres] | pos | look <yaw> <pitch> | respawn
+    time <hours>                    time of day, 0 to 24; timescale <x> runs the day cycle
+    preset low|medium|high|ultra|extreme
+    set <key> <value>               change one setting; get <key>; settings
+    seed <n>                        generate a different world
+    spawn <mesh> [x y z]            place an object; delete <id>; entities
+    flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain
+    census [r]                      count the vegetation around you
+    script <rhai code>              run a line of script
+    save <file.json> | load <file.json>
+    screenshot [path.png] | admin on|off | hud | cls | quit
+    controls | menu | pause | resume | version
 
 Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 
 ## Quality presets
 
-| Preset | Individual trees to | Shadows | MSAA | Measured at 2560 x 1440 on an RTX 4090 |
+| Preset | Individual trees to | Shadows | Anti-aliasing | Frame time at 2560 x 1440 on an RTX 4090 |
 | --- | --- | --- | --- | --- |
-| `low` | 1.2 km | 1024, 300 m | off | 3.7 ms (272 fps) |
-| `medium` | 2 km | 2048, 500 m | 4x | 5.8 ms (172 fps) |
-| `high` (default) | 3 km | 2048, 700 m | 4x | 7.6 ms (132 fps) |
-| `ultra` | 5 km | 4096, 1000 m | 4x | 13.8 ms (72 fps) |
+| `low` | 1.5 km | 1024 px, 300 m | TAA | 5.6 ms (180 fps) |
+| `medium` | 3 km | 2048 px, 500 m | TAA + 4x MSAA | 6.3 ms (159 fps) |
+| `high` (default) | 5 km | 2048 px, 700 m | TAA + 4x MSAA | 7.1 ms (140 fps) |
+| `ultra` | 10 km | 4096 px, 1000 m | TAA + 4x MSAA | 10.2 ms (98 fps) |
+| `extreme` | 16 km | 4096 px, 1400 m | TAA + 4x MSAA | 12.6 ms (79 fps) |
 
-Change it with `--preset ultra`, the console command `preset ultra`, or any single value with `set`.
-All values: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-
-<!-- UPDATE-AFTER-MERGE: the perf branch adds new presets and a render scale setting; update this
-     table, docs/SETTINGS.md and docs/PERFORMANCE.md from src/settings.rs and fresh bench runs. -->
+`--preset auto` picks `high` for a dedicated graphics card, `medium` for integrated graphics and `low` otherwise.
+Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
+value with `set`. `render_scale` below 1 renders at a lower resolution for more speed.
+All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Connecting an AI agent
 
-The engine speaks the Model Context Protocol (MCP) over stdio and plain JSON over HTTP.
-Start with [AGENTS.md](AGENTS.md); the full reference is [docs/AGENT_API.md](docs/AGENT_API.md).
+The engine speaks the Model Context Protocol (MCP) over stdio and JSON-RPC over HTTP on your own machine.
+Start with [AGENTS.md](AGENTS.md); the guide is [docs/AGENT_API.md](docs/AGENT_API.md).
 
 **Claude Code.** Run `claude mcp add autbot -- C:\path\to\autbot.exe mcp`, or put this in `.mcp.json`
 in your project (see `mcp.example.json`):
@@ -164,25 +213,27 @@ args = ["mcp"]
 ```
 
 **Any other MCP client.** Launch `autbot.exe mcp` as a stdio server. Use `["mcp", "--headless"]` if the agent
-should work without a window, and `--port N` to use a port other than 7777.
+should work without a window, and add `--port N` to use a port other than 7777.
 
 **No MCP.** POST JSON to `http://127.0.0.1:7777/rpc`:
 
-    curl -s http://127.0.0.1:7777/rpc -d "{\"method\":\"command\",\"params\":{\"line\":\"fly\"}}"
+    curl -s http://127.0.0.1:7777/rpc -d "{\"method\":\"command\",\"params\":{\"line\":\"orbit\"}}"
 
-The MCP server starts the engine if it is not already running, so if you are playing in a window the agent
-joins your session and you can watch it work.
+The MCP server joins an engine that is already running, so if you are playing in a window the agent works in your
+session and you can watch it. If none is running it starts one.
 
 ## Building from source
 
 You need the Rust toolchain (stable, 1.88 or newer) and, on Windows, the Microsoft C++ build tools.
 `setup.bat` checks both and tells you exactly what to install; it installs nothing itself.
 
+    git clone https://github.com/kingrebelf/Autbot-Game-Engine.git
+    cd Autbot-Game-Engine
     cargo build --release
-    copy target\release\autbot.exe autbot.exe
+    target\release\autbot.exe
 
-The first build downloads the crates listed in `Cargo.lock` and takes a few minutes. Shaders are embedded at
-build time. Step-by-step instructions: [docs/BUILDING.md](docs/BUILDING.md).
+The first build downloads the crates listed in `Cargo.lock` and takes a few minutes. `cargo test --release` runs
+the tests. Step-by-step instructions: [docs/BUILDING.md](docs/BUILDING.md).
 
 Platform status: Windows 10/11 with the MSVC toolchain is the only platform that has been built and tested.
 The code uses only cross-platform crates, so Linux and macOS may work, but nobody has verified them.
@@ -191,56 +242,51 @@ The code uses only cross-platform crates, so Linux and macOS may work, but nobod
 
 | Problem | Try |
 | --- | --- |
-| The window does not open, or closes at once | Update the graphics driver. Run `autbot.exe` from a terminal to read the error. |
+| The launcher says the build tools are missing | Run `setup.bat`; it prints what to install. Or put a prebuilt `autbot.exe` next to `Play Autbot.bat`. |
+| The game stops with an error at start | Update the graphics driver. The message, and `autbot_crash.log`, say what went wrong. |
 | Black or garbled picture | Force the other graphics backend: `set WGPU_BACKEND=dx12` (or `vulkan`), then start again. |
-| "cannot bind 127.0.0.1:7777" or "API disabled" | Another copy is running. Close it, or start with `--port 7778`. |
-| Too slow | `autbot.exe --preset low`, or a smaller window: `--size 1280x720`. |
-| The window is larger than the screen | `play.bat` asks for 2560 x 1440. Run `autbot.exe --fullscreen` or pass `--size`. |
+| Too slow | Esc, then lower "Quality"; or `"Play Autbot.bat" --windowed --preset low --size 1280x720`. |
+| Settings are in a bad state | Delete `autbot_settings.json`. |
 | The mouse is stuck in the window | Press `Esc`. |
 
 More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Project layout
 
-    src/main.rs        entry point, command line, window and input
-    src/engine.rs      engine core: update loop, console commands, JSON-RPC methods
-    src/renderer.rs    wgpu renderer: pipelines, passes, screenshots
-    src/noise.rs       procedural world functions (mirrored in shaders/common.wgsl)
-    src/terrain.rs     CDLOD quadtree selection
-    src/forest.rs      vegetation tiles: streaming, placement, collision, census
-    src/treegen.rs     procedural tree, bush, fern and rock meshes with LODs
-    src/player.rs      first-person controller: walk, run, jump, fly, noclip
-    src/scene.rs       entities, primitive meshes, glTF import
-    src/script.rs      Rhai scripting API
-    src/settings.rs    settings and quality presets
-    src/api.rs         local HTTP JSON-RPC server and client
-    src/mcp.rs         MCP stdio server
-    shaders/           WGSL shaders, embedded at build time
-    scenes/            scenes shipped with the engine
-    examples/          tested example scenes and scripts
-    docs/              documentation and docs/images
-    play.bat           start the game        bench.bat    run the benchmark
-    setup.bat          check your PC         install.ps1  the check itself
+    Play Autbot.bat     start the game (builds it first if needed)
+    setup.bat           check your PC for the build tools (install.ps1 does the work)
+    bench.bat           run the benchmark
+    src/main.rs         command line, window, input, launch modes
+    src/engine.rs       engine core: update loop, console commands, frames of reference
+    src/universe.rs     star system, bodies, orbits, sites
+    src/procgen.rs      noise, terrain recipes, biomes, scatter rules (mirrored in shaders/planet.wgsl)
+    src/terrain.rs      cube-sphere CDLOD quadtree
+    src/forest.rs       vegetation tiles: streaming, placement, collision
+    src/treegen.rs      plant, rock and deadwood meshes with LODs
+    src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
+    src/renderer.rs     wgpu renderer: pipelines and passes
+    src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
+    src/player.rs       first-person controller: walk, fly, noclip, orbit
+    src/scene.rs        entities, primitive meshes, glTF import
+    src/script.rs       Rhai scripting API
+    src/settings.rs     settings, ranges, presets, the user settings file
+    src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
+    src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
+    src/ui.rs           controls screen and Esc menu
+    shaders/            WGSL shaders, embedded at build time
+    scenes/             scenes shipped with the engine
+    examples/           tested example scenes and scripts
+    tests/              integration tests and the agent smoke test
+    docs/               documentation and docs/images
 
-<!-- UPDATE-AFTER-MERGE: add the new modules (planet/universe hierarchy, procgen, lighting,
-     vegetation, occlusion culling, tests, CI workflow) and any renamed launchers. -->
+## Not in this build
 
-## Roadmap
-
-These are planned or in progress. None of them is in this build.
-
-- A spherical planet as the default world, with 64-bit coordinates and a floating origin, planetary gravity, and a
-  Universe > Galaxy > Star system > Body hierarchy for multiple planets.
-- Procedural generation as a first-class system that agents and scripts can drive directly.
-- A lighting rewrite: global illumination, physically based materials, atmosphere, volumetric fog, temporal anti-aliasing.
-- Rebuilt, more realistic vegetation.
-- Hi-Z occlusion culling, more presets and a render scale setting.
-- More agent tools, automated tests and CI, an in-game help overlay and an Esc menu.
+So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
+models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
+Linux or macOS support.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-No licence has been chosen yet. Until one is added, all rights are reserved by the author.
-
-<!-- UPDATE-AFTER-MERGE: replace this section once the owner picks a licence and adds LICENSE. -->
+MIT. See [LICENSE](LICENSE).
