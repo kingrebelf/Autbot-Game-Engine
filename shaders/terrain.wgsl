@@ -340,7 +340,8 @@ fn terrain_material(i: VOut) -> GroundMat {
             let v = -i.rel / max(dist, 1e-3);
             let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
             let va = select(abs(v.z), abs(v.x), use_x);
-            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w / tile_far);
+            // at grazing angles the few steps would show as stairs: let the relief sink back there
+            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w * smoothstep(0.22, 0.5, va) / tile_far);
             let gdx = select(d3x.xy, d3x.zy, use_x);
             let gdy = select(d3y.xy, d3y.zy, use_x);
             var t0 = 0.0;
@@ -369,6 +370,12 @@ fn terrain_material(i: VOut) -> GroundMat {
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.30 * smoothstep(0.55, 0.9, moist)) * mix(0.58, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
         if (dist > 150.0) { rk.a = vec4f(mix(rk.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_ROCK, 9.0).rgb * mix(0.62, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(150.0, 700.0, dist) * 0.8), rk.a.a); }
+        // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
+        let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
+        if (blk_w > 0.0) {
+            let blk = cellular3(wp, 1, 3u, 44u);
+            rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.62, 1.12, blk.y) * (1.0 - 0.45 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
+        }
         // from a distance ledges carry grass and scrub: a face is never clean stone
         let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
         rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);

@@ -390,7 +390,7 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
 /// g = how readily moss settles (see MAT_TRIPLANAR in veg.wgsl).
 pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
-    block(&mut mesh, seed_of(sp), Vec3::splat(sp.height), Vec3::ZERO, 0.36, subdiv, lod);
+    block(&mut mesh, seed_of(sp), Vec3::splat(sp.height), Vec3::ZERO, 0.36, subdiv, lod, SURF_ROCK);
     mesh
 }
 
@@ -409,7 +409,7 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
         let thick = h * rng.range(0.30, 0.50);
         let wide = h * rng.range(0.55, 0.95);
         let off = Vec3::new(rng.range(-0.22, 0.22) * h, y + thick * 0.5, rng.range(-0.3, 0.3) * h);
-        block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick * 1.05, wide * rng.range(0.7, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod);
+        block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick * 1.05, wide * rng.range(0.7, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod, crate::vegtex::SURF_BEDROCK);
         y += thick * rng.range(0.55, 0.8);
     }
     mesh
@@ -418,7 +418,7 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
 /// One jointed block appended to `mesh`: `size` scales the unit shape, `at` moves it,
 /// `lift` raises it by that fraction of its height (a boulder sits a third proud).
 #[allow(clippy::too_many_arguments)]
-fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: usize, lod: u32) {
+fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: usize, lod: u32, layer: u32) {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let mut verts: Vec<Vec3> = [
         (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.), (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t), (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
@@ -504,7 +504,7 @@ fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: us
         // the foot sits in shade and damp; fresh breaks are paler and carry less moss
         let ao = 0.30 + 0.70 * smoothstep(0.0, 0.35, hgt);
         let tone = if flat[i] { 1.06 } else { 0.94 } + f(verts[i].x * 2.0, verts[i].z * 2.0, 5) * 0.10;
-        mesh.vert_ex(pos[i], n, Vec3::new(tone, if flat[i] { 0.75 } else { 1.0 }, 0.0), 0.0, [pos[i].x, pos[i].z], MAT_TRIPLANAR, ao, lod, SURF_ROCK);
+        mesh.vert_ex(pos[i], n, Vec3::new(tone, if flat[i] { 0.75 } else { 1.0 }, 0.0), 0.0, [pos[i].x, pos[i].z], MAT_TRIPLANAR, ao, lod, layer);
     }
     for fc in &faces {
         mesh.tri(base + fc[0] as u32, base + fc[1] as u32, base + fc[2] as u32);

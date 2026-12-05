@@ -500,7 +500,7 @@ fn smoothstep01(x: f32) -> f32 {
 /// terrain.wgsl, so beds are bands of constant `v`: each bed has its own
 /// hardness (harder beds stand proud as ledges), is cut by its own vertical
 /// joints, and weathers with pits, iron staining and crustose lichen.
-fn rock(n: usize) -> Layer {
+pub(crate) fn rock(n: usize) -> Layer {
     const BEDS: i32 = 9;
     surface(n, 9.0, |u, v| {
         let big = pfbm(u, v, 3, 3, 5, 620);
