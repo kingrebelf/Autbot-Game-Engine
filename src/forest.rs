@@ -697,7 +697,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
 
 /// Fraction of the ground-cover lattice cells reserved for large props (boulders, deadwood, stumps).
 const BIG_SLICE: f32 = 0.035;
-const OUTCROP_SLICE: f32 = 0.16;
+const OUTCROP_SLICE: f32 = 0.24;
 
 /// Lattices of the streaming layers (must match `Forest::configure`).
 const TREE_TILE: f64 = 128.0;
@@ -891,7 +891,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.2 * scale) {
                                 break 'prop;
                             }
-                            out.push(Instance::new(here, arch, rot, scale));
+                            out.push(Instance::new(here - Vec3::Y * 0.45 * scale, arch, rot, scale));
                             keep_clear.push((to_body(here), to_body(here), 2.4 * scale));
                         }
                         ARCH_STUMP => {

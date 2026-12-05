@@ -40,6 +40,7 @@ const MAT_IMPOSTOR_TOP: u32 = 3u;
 const MAT_TRIPLANAR: u32 = 4u;
 const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
+const SURF_BEDROCK: i32 = 10;
 const LOD_BAND: f32 = 0.86; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
@@ -384,26 +385,49 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.roughness = 0.6;
     } else if (mat == MAT_TRIPLANAR) {
         // Rocks: three planar projections in object space, blended by the normal.
-        let on = normalize(i.onormal);
+        var on = normalize(i.onormal);
+        let s = 0.42;
+        var px = i.opos.zy * s;
+        var py = i.opos.xz * s;
+        var pz = i.opos.xy * s;
+        var gx1 = do1.zy * s; var gx2 = do2.zy * s;
+        var gy1 = do1.xz * s; var gy2 = do2.xz * s;
+        var gz1 = do1.xy * s; var gz2 = do2.xy * s;
+        let bedrock = layer == SURF_BEDROCK;
+        if (bedrock) {
+            // (ground agent) outcrops are the terrain's own rock: same world-anchored side
+            // projections, tile and dip as the rock layer in terrain.wgsl, so beds run through
+            let tf = 15.3;
+            let wpp = (i.rel + (G.cam_pos.xyz - floor(G.cam_pos.xyz / tf) * tf)) / tf;
+            let wq = vec3f(wpp.x, wpp.y + wpp.x * 0.17 - wpp.z * 0.11, wpp.z);
+            let e1 = dp1 / tf; let e2 = dp2 / tf;
+            let f1 = vec3f(e1.x, e1.y + e1.x * 0.17 - e1.z * 0.11, e1.z);
+            let f2 = vec3f(e2.x, e2.y + e2.x * 0.17 - e2.z * 0.11, e2.z);
+            on = m.normal;
+            px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
+            gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
+        }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
-        let s = 0.42;
-        let px = i.opos.zy * s;
-        let py = i.opos.xz * s;
-        let pz = i.opos.xy * s;
-        let gx1 = do1.zy * s; let gx2 = do2.zy * s;
-        let gy1 = do1.xz * s; let gy2 = do2.xz * s;
-        let gz1 = do1.xy * s; let gz2 = do2.xy * s;
-        let a = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
+        let a0 = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
         let bx = textureSampleGrad(surf_b, veg_samp, px, layer, gx1, gx2);
         let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
         let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
-        let b = bx * w.x + by * w.y + bz * w.z;
+        var b = bx * w.x + by * w.y + bz * w.z;
+        var a = a0;
+        if (bedrock) {
+            // (ground agent) the terrain's near tile (1.7 m) carries the close grain: without it
+            // a 3 m outcrop shows a blurred corner of the 15 m tile and reads as putty
+            let s9 = vec2f(0.37, 0.61);
+            let an = textureSampleGrad(surf_a, veg_samp, (px - s9) * 9.0, layer, gx1 * 9.0, gx2 * 9.0) * w.x + textureSampleGrad(surf_a, veg_samp, py * 3.0, layer, gy1 * 3.0, gy2 * 3.0) * w.y + textureSampleGrad(surf_a, veg_samp, (pz - s9) * 9.0, layer, gz1 * 9.0, gz2 * 9.0) * w.z;
+            let nw = 0.6 * (1.0 - smoothstep(18.0, 70.0, length(i.rel)));
+            a = vec4f(a.rgb * mix(vec3f(1.0), vec3f(dot(an.rgb, vec3f(0.333)) / max(dot(a.rgb, vec3f(0.333)), 0.02)), nw), mix(a.a, an.a, nw));
+        }
         // (ground agent) rock tone: per-vertex tone, a broad object-space drift so the 2.4 m tile
         // never reads as a pattern, darker rain-streaked sides and paler bleached tops
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
-        m.albedo = a.rgb * i.color.r * 0.50 * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, 1.1, smoothstep(0.2, 0.9, on.y));
+        m.albedo = a.rgb * i.color.r * select(0.50, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, 1.1, smoothstep(0.2, 0.9, on.y));
         m.roughness = b.z;
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
