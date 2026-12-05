@@ -408,9 +408,13 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let cl = sqrt(max(1.0 - lat * lat, 0.0));
     let wind = 3.0 * cl - 4.0 * cl * cl * cl;
     let east = vec3f(up.z, 0.0, -up.x);
+    // (the broad shape of the land is the same from any distance: its octaves are never faded)
+    let keep_l = g_lmin;
+    g_lmin = f32(0);
     g_octcap = 2u;
     let hu = max(terrain_height_base(b, wpos_add(p, east * (-wind * PL.bodies[b].az2.y)), up), zl);
     g_octcap = 99u;
+    g_lmin = keep_l;
     let hh = max(h, zl);
     let lee = smoothstep(120.0, 600.0, hu - hh) * min(abs(wind) * 2.0, 1.0);
     let lift = smoothstep(100.0, 500.0, hh - hu) * min(abs(wind) * 2.0, 1.0);
@@ -419,13 +423,11 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     return vec4f(clamp(temp, 0.0, 1.0), clamp(moist, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
 }
 
-// The climate never loses octaves with distance (a biome border must not move as the camera does).
+// The climate at a vertex. The fraying of the borders (3 km down to 400 m) fades where the terrain
+// grid is too coarse to carry it (g_lmin, from about 100 km away): from orbit the borders are smooth
+// lines instead of a speckle of single vertices; nearer than that nothing moves as the camera does.
 fn climate_at(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
-    let keep = g_lmin;
-    g_lmin = 0.0;
-    let c = climate_point(b, p, up, h);
-    g_lmin = keep;
-    return c;
+    return climate_point(b, p, up, h);
 }
 
 // Weights of the azonal rows at a place. Twin of Climate::azonal_weights.
