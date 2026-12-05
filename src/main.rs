@@ -22,6 +22,10 @@ mod tests_noise;
 mod tools;
 mod treegen;
 mod ui;
+mod vegtex;
+mod groundtex;
+mod impostor;
+mod vegtex_gpu;
 
 use engine::Engine;
 use glam::Vec3;

@@ -172,11 +172,17 @@ pub fn forest_density(p: Vec2, h: f32, slope: f32, w: &WorldParams) -> f32 {
     d *= 1.0 - smoothstep(1050.0, 1300.0, h);
     d *= smoothstep(w.water_level + 1.5, w.water_level + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
+    d *= 1.0 - clearing(p, w.seed);
     let half = w.size * 0.5;
     if p.x.abs() > half || p.y.abs() > half {
         d = 0.0;
     }
     d
+}
+
+/// Natural clearings and glades inside the forest (1 = open ground).
+pub fn clearing(p: Vec2, seed: u32) -> f32 {
+    smoothstep(0.60, 0.72, fbm(p / 170.0 + Vec2::splat(7.7), 3, seed ^ 0x79) * 0.5 + 0.5)
 }
 
 /// 0 = broadleaf, 1 = conifer mix factor.

@@ -10,8 +10,8 @@
 struct Instance { pos: vec3f, packed: u32 };
 struct Arch {
     lod_d: vec4f,      // distance thresholds at the reference pixel size: lod0->1, lod1->2, lod2->3, max distance
-    bound: vec4f,      // x center y, y radius, z num lods, w casts shadow
-    thin: vec4f,       // x thin below this many pixels (0 = never), y minimum keep fraction
+    bound: vec4f,      // x center y, y radius, z num lods, w shadow: 1 all cascades, 0.5 near cascades, 0 none
+    thin: vec4f,       // x thin below this many pixels (0 = never), y minimum keep fraction, z 1 / reference pixel angle, w LOD jitter
 };
 struct SlotInfo { offset: u32, capacity: u32 };
 
@@ -23,11 +23,11 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(5) var<storage, read_write> visible: array<u32>;
 @group(1) @binding(7) var<storage, read> tile_list: array<u32>;   // [0] = number of visible tiles, then their slots
 
+const MAX_ARCH: u32 = 24u;   // must match renderer.rs
+const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
 
-// LOD for an instance seen at `mpp` metres per pixel.
-fn pick_lod(a: Arch, mpp: f32, scale: f32, jitter: f32) -> u32 {
-    // Equivalent distance at the reference pixel size; big trees keep detail longer.
-    let ds = mpp * C.lod.x / max(scale, 0.5) * jitter;
+// LOD for an instance at equivalent distance `ds` (see veg_lod_ds in common.wgsl).
+fn pick_lod(a: Arch, ds: f32) -> u32 {
     var lod = 0u;
     if (ds > a.lod_d.x) { lod = 1u; }
     if (ds > a.lod_d.y) { lod = 2u; }
@@ -62,8 +62,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     if (boost <= 0.0) { return; }
     let r = base_r * boost;
     let nl = u32(a.bound.z);
-    let jitter = 1.0 + C.lod.y * (rand_u(id * 5u + 2u) - 0.5);
-    let main_lod = min(pick_lod(a, dist * C.view[0].x, scale, jitter), nl - 1u);
+    let ds = veg_lod_ds(dist, scale, id, a.thin.zw);
+    let main_lod = min(pick_lod(a, ds), nl - 1u);
 
     for (var v = 0u; v < C.counts.y; v++) {
         let vi = C.view[v];
@@ -73,13 +73,14 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         if (v > 0u) {
             if (a.bound.w < 0.5) { continue; }
             // Shadows never need more detail than the camera sees, and less when texels are coarse.
-            l = min(max(main_lod, pick_lod(a, mpp, scale, 1.0)), nl - 1u);
+            l = min(max(main_lod, pick_lod(a, mpp * C.lod.x / max(scale, 0.5))), nl - 1u);
+            if (v >= 3u && a.bound.w < 0.75) { continue; } // no ground cover in far cascades
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view
         if (!sphere_visible(v, c, r)) { continue; }
         // nearby instances are few and would pop visibly when they come out from behind something
         if (v == 0u && main_lod > 0u && occluded(c, r)) { continue; }
-        var slot = (v * 8u + arch_i) * 4u + l;
+        var slot = (v * MAX_ARCH + arch_i) * 4u + l;
         // No list for this LOD in this view. Shadow views drop LODs that cost more than the
         // finer one before them (use that one); otherwise take the next coarser LOD.
         if (slots[slot].capacity == 0u && l > 0u && slots[slot - 1u].capacity > 0u) { l--; slot--; }
@@ -88,6 +89,16 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         let k = atomicAdd(&args[slot * 5u + 1u], 1u);
         if (k < s.capacity) {
             visible[s.offset + k] = id;
+        }
+        // Main view: inside the cross-fade band the next LOD is drawn as well
+        // (veg.wgsl dithers between the two).
+        if (v == 0u && l == main_lod && l + 1u < nl && ds > a.lod_d[l] * LOD_BAND && slots[slot + 1u].capacity > 0u) {
+            let slot2 = slot + 1u;
+            let s2 = slots[slot2];
+            let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);
+            if (k2 < s2.capacity) {
+                visible[s2.offset + k2] = id;
+            }
         }
     }
 }

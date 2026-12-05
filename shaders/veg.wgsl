@@ -1,13 +1,38 @@
-// Vegetation and rocks: GPU-instanced via the culled visible lists.
+// Vegetation, deadwood and rocks: GPU-instanced via the culled visible lists.
+//
+// Layout of this file:
+//   vs                 instance transform, wind, impostor billboarding, LOD cross-fade
+//   veg_material()     ALL surface appearance: albedo, normal, roughness,
+//                      translucency, AO, alpha (textures from src/vegtex.rs)
+//   shade()            lighting only; consumes a VegMaterial
+//   fs / fs_shadow     alpha handling + the two calls above
 
 struct PassU { view_proj: mat4x4f, params: vec4u }; // params.x view index, y is_shadow
 struct Instance { pos: vec3f, packed: u32 };
-struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f };
+struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f }; // thin: x pixels, y min keep, z 1/reference pixel angle, w LOD jitter
 
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
 @group(2) @binding(1) var<storage, read> visible: array<u32>;
 @group(2) @binding(2) var<storage, read> archs: array<Arch>;
+
+// Procedural texture arrays (A = albedo + height/alpha, B = normal.xy + 2 params).
+@group(3) @binding(0) var surf_a: texture_2d_array<f32>;
+@group(3) @binding(1) var surf_b: texture_2d_array<f32>;
+@group(3) @binding(2) var leaf_a: texture_2d_array<f32>;
+@group(3) @binding(3) var leaf_b: texture_2d_array<f32>;
+@group(3) @binding(4) var imp_a: texture_2d_array<f32>;
+@group(3) @binding(5) var imp_b: texture_2d_array<f32>;
+@group(3) @binding(6) var veg_samp: sampler;
+
+const MAT_BARK: u32 = 0u;
+const MAT_LEAF: u32 = 1u;
+const MAT_IMPOSTOR: u32 = 2u;
+const MAT_IMPOSTOR_TOP: u32 = 3u;
+const MAT_TRIPLANAR: u32 = 4u;
+const MAT_CAP: u32 = 5u;
+const SURF_MOSS: i32 = 9;
+const LOD_BAND: f32 = 0.86; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
     @location(0) pos: vec3f,
@@ -24,10 +49,15 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
     @location(3) uv: vec2f,
-    @location(4) @interpolate(flat) mat: u32,
+    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer
     @location(5) ao: f32,
     @location(6) fade: f32,
     @location(7) @interpolate(flat) seed: u32,
+    @location(8) opos: vec3f,                     // object-space position (metres)
+    @location(9) onormal: vec3f,                  // object-space normal
+    @location(10) @interpolate(flat) imp: vec4f,  // impostor: frame a, frame b, blend, view elevation
+    @location(11) @interpolate(flat) dither: vec2f, // keep fragment when noise is inside [x, y)
+    @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
 };
 
 fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
@@ -35,7 +65,7 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let s = G.fog.w;
     let gust = 0.6 + 0.4 * sin(t * 0.35 + world.x * 0.004 + world.z * 0.003);
     let sway = sin(t * 1.3 + phase) * 0.6 + sin(t * 2.7 + phase * 1.7) * 0.25;
-    let flutter = sin(t * 7.0 + phase * 5.0 + world.y * 2.0) * 0.08;
+    let flutter = sin(t * 7.0 + phase * 5.0 + world.y * 2.0 + world.x * 3.0) * 0.08;
     let dir = normalize(vec3f(1.0, 0.0, 0.35));
     return (dir * (sway * gust) + vec3f(0.0, flutter, 0.0) + dir.zxy * flutter) * weight * s;
 }
@@ -52,134 +82,370 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let ang = f32((inst.packed >> 8u) & 0xffu) / 255.0 * 6.2831853;
     let cs = cos(ang);
     let sn = sin(ang);
+    let mat = v.flags & 0xffu;
+    let lod = (v.flags >> 16u) & 0xfu;
+    let layer = (v.flags >> 20u) & 0xffu;
+    let is_shadow = P.params.y == 1u;
     let lp = v.pos * scale;
-    let rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
-    let n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
+    var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
+    var n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
+    var o: VOut;
+    o.imp = vec4f(0.0);
+    o.basis = vec3f(cs, 0.0, sn);
+    if (mat == MAT_IMPOSTOR) {
+        // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
+        var to_cam = G.cam_pos.xyz - inst.pos;
+        if (is_shadow) { to_cam = G.sun_dir.xyz; }
+        let hc = normalize(to_cam.xz + vec2f(1e-5, 0.0));
+        let right = vec3f(hc.y, 0.0, -hc.x);
+        let elev = to_cam.y / max(length(to_cam), 1e-3);
+        let tilt = clamp(elev, 0.0, 0.8) * 0.55;
+        let up = normalize(vec3f(0.0, 1.0, 0.0) - vec3f(hc.x, 0.0, hc.y) * tilt);
+        rp = right * lp.x + up * lp.y;
+        n = normalize(vec3f(hc.x, 0.6, hc.y));
+        // atlas frame from the view azimuth in object space
+        let co = vec2f(hc.x * cs + hc.y * sn, -hc.x * sn + hc.y * cs);
+        let f = fract(atan2(co.y, co.x) / 6.2831853 + 1.0) * 8.0;
+        let f0 = floor(f);
+        o.imp = vec4f(f0 % 8.0, (f0 + 1.0) % 8.0, f - f0, elev);
+        o.basis = vec3f(hc.x, 0.0, hc.y);
+    } else if (mat == MAT_IMPOSTOR_TOP) {
+        let to_cam = G.cam_pos.xyz - inst.pos;
+        o.imp = vec4f(0.0, 0.0, 0.0, to_cam.y / max(length(to_cam), 1e-3));
+    }
     let phase = f32(id % 97u) * 0.37;
     let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
     let rel = world - G.cam_pos.xyz;
-    var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = n;
-    let tint = 0.88 + 0.24 * rand_u(id * 3u + 1u);
-    o.color = v.color.rgb * tint;
+    // Per-instance variation: brightness for everything, a little hue drift for foliage.
+    let r1 = rand_u(id * 3u + 1u);
+    let r2 = rand_u(id * 7u + 5u);
+    var tint = vec3f(0.86 + 0.26 * r1);
+    if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
+        tint *= vec3f(1.0 + 0.16 * (r2 - 0.5), 1.0 + 0.05 * (r2 - 0.5), 1.0 - 0.12 * (r2 - 0.5));
+    }
+    o.color = v.color.rgb;
+    if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
-    o.mat = v.flags & 0xffu;
+    o.mat = mat | (layer << 8u);
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
+    o.seed = id;
+    o.opos = lp;
+    o.onormal = v.normal.xyz;
     // Far trees dissolve into the terrain canopy layer.
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
-    o.seed = id;
+    // LOD cross-fade: inside the band before each switch distance the culler
+    // emits the instance in both LODs; complementary dither ranges blend them.
+    o.dither = vec2f(-1.0, 2.0);
+    if (!is_shadow) {
+        // must match the culler's LOD choice exactly (veg_lod_ds in common.wgsl)
+        let dc = length(inst.pos - G.cam_pos.xyz + vec3f(0.0, arch.bound.x * base_scale, 0.0));
+        let ds = veg_lod_ds(dc, base_scale, id, arch.thin.zw);
+        let nl = u32(arch.bound.z);
+        var t_in = 0.0;
+        if (lod == 1u) { t_in = arch.lod_d.x; } else if (lod == 2u) { t_in = arch.lod_d.y; } else if (lod == 3u) { t_in = arch.lod_d.z; }
+        var t_out = arch.lod_d.x;
+        if (lod == 1u) { t_out = arch.lod_d.y; } else if (lod >= 2u) { t_out = arch.lod_d.z; }
+        if (lod > 0u) {
+            o.dither.y = smoothstep(t_in * LOD_BAND, t_in, ds);
+            if (o.dither.y >= 1.0) { o.dither.y = 2.0; }
+        }
+        if (lod + 1u < nl) {
+            o.dither.x = smoothstep(t_out * LOD_BAND, t_out, ds);
+            if (o.dither.x <= 0.0) { o.dither.x = -1.0; }
+        }
+    }
     return o;
 }
 
-fn leaf_mask(uv: vec2f, mat: u32, seed: u32) -> f32 {
-    let p = uv - 0.5;
-    if (mat == 1u) {
-        // cluster of 6 leaves radiating from the centre
-        var m = 0.0;
-        let rot = rand_u(seed) * 6.28;
-        for (var i = 0u; i < 6u; i++) {
-            let a = f32(i) * 1.047 + rot;
-            let dir = vec2f(cos(a), sin(a));
-            let q = p - dir * 0.22;
-            let along = dot(q, dir);
-            let across = dot(q, vec2f(-dir.y, dir.x));
-            let e = (along * along) / 0.045 + (across * across) / 0.012;
-            m = max(m, 1.0 - e);
-        }
-        return m;
-    } else if (mat == 2u) {
-        // needle spray: a twig with angled needles
-        let x = abs(p.x);
-        let r = length(p);
-        if (r > 0.5) { return 0.0; }
-        let stem = 1.0 - x / 0.03;
-        let needle = 1.0 - abs(fract((uv.y + x * 1.2) * 11.0) - 0.5) / 0.18;
-        return max(stem, needle * (1.0 - smoothstep(0.35, 0.5, r)));
-    } else if (mat == 4u) {
-        // fern frond: leaflets across the width
-        let x = abs(uv.x - 0.5);
-        let stem = 1.0 - x / 0.04;
-        let leaflet = 1.0 - abs(fract(uv.y * 14.0 + x * 2.0) - 0.5) / 0.3;
-        return max(stem, leaflet * (1.0 - smoothstep(0.38, 0.5, x)));
-    }
-    return 1.0;
+// ------------------------------------------------------------------ material
+
+struct VegMaterial {
+    albedo: vec3f,
+    normal: vec3f,       // world space, facing the viewer for two-sided surfaces
+    roughness: f32,
+    translucency: f32,   // 0 = opaque wood/stone, 1 = thin leaf
+    ao: f32,
+    alpha: f32,          // coverage before alpha-to-coverage sharpening
+    foliage: f32,        // 1 for leaves, needles, fronds and impostors of them
+};
+
+// Tangent frame from screen-space derivatives (no vertex tangents needed).
+fn perturb(n: vec3f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, tn: vec3f) -> vec3f {
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    let t = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b = dp2perp * duv1.y + dp1perp * duv2.y;
+    let inv = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+    return normalize(t * inv * tn.x + b * inv * tn.y + n * tn.z);
 }
+
+fn unpack_normal(b: vec4f, strength: f32) -> vec3f {
+    let xy = (b.xy * 2.0 - 1.0) * strength;
+    return vec3f(xy, sqrt(max(1.0 - dot(xy, xy), 0.05)));
+}
+
+// Impostor atlas: eight 0.25 x 0.375 side tiles, one 0.25 x 0.25 top tile below.
+fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
+    let cuv = clamp(vec2f(uv.x, uv.y), vec2f(0.012), vec2f(0.988));
+    return (vec2f(frame % 4.0, floor(frame / 4.0)) + cuv) * vec2f(0.25, 0.375);
+}
+
+fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, do1: vec3f, do2: vec3f) -> VegMaterial {
+    let mat = i.mat & 0xffu;
+    let layer = i32(i.mat >> 8u);
+    let dist = length(i.rel);
+    let view = -i.rel / max(dist, 1e-3);
+    var m: VegMaterial;
+    m.albedo = i.color;
+    m.normal = normalize(i.normal);
+    m.roughness = 0.8;
+    m.translucency = 0.0;
+    m.ao = i.ao;
+    m.alpha = 1.0;
+    m.foliage = 0.0;
+    var ng = normalize(cross(dp1, dp2));
+    if (dot(ng, view) < 0.0) { ng = -ng; }
+
+    if (mat == MAT_BARK) {
+        let a = textureSampleGrad(surf_a, veg_samp, i.uv, layer, duv1, duv2);
+        let b = textureSampleGrad(surf_b, veg_samp, i.uv, layer, duv1, duv2);
+        m.albedo = a.rgb * i.color.r;
+        var tn = unpack_normal(b, 1.0);
+        m.roughness = b.z;
+        var cavity = b.w;
+        // Moss and algae: near the ground, on the north side (+Z) and on top of leaning wood.
+        let wn = m.normal;
+        let patch_n = fbm(i.opos.xz * 2.3 + vec2f(i.opos.y * 1.7, f32(i.seed % 13u)), 3u, 77u) * 0.5 + 0.5;
+        let patch2 = fbm(i.opos.xz * 9.0 + vec2f(i.opos.y * 6.0, 3.0), 2u, 79u) * 0.5 + 0.5;
+        let low = 1.0 - smoothstep(0.05, 1.5, i.opos.y + (patch_n - 0.5) * 1.4);
+        let north = 0.12 + 0.88 * smoothstep(-0.2, 0.8, wn.z);
+        let top = smoothstep(0.45, 0.9, wn.y);
+        var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0);
+        moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
+        // green algae film reaches higher than the moss cushions
+        let algae = i.color.g * north * (1.0 - smoothstep(0.5, 5.0, i.opos.y)) * (0.4 + 0.6 * patch_n);
+        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.006, 0.0), algae * 0.3);
+        if (moss > 0.01) {
+            let muv = i.uv * 1.7;
+            let ma = textureSampleGrad(surf_a, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
+            let mb = textureSampleGrad(surf_b, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);
+            m.albedo = mix(m.albedo, mix(vec3f(dot(ma.rgb, vec3f(0.3, 0.6, 0.1))), ma.rgb, 0.7) * 0.6, moss);
+            tn = normalize(mix(tn, unpack_normal(mb, 1.0), moss));
+            m.roughness = mix(m.roughness, 0.95, moss);
+            cavity = mix(cavity, mb.w, moss);
+        }
+        // damp, dirty foot of the trunk
+        m.albedo *= mix(0.62, 1.0, smoothstep(-0.05, 0.45, i.opos.y)) ;
+        m.normal = perturb(m.normal, dp1, dp2, duv1, duv2, tn);
+        // a stem stands under its own crown: most of the sky is hidden from it
+        m.ao = i.ao * cavity * 0.62;
+    } else if (mat == MAT_LEAF) {
+        let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
+        let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
+        m.albedo = a.rgb * i.color;
+        // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
+        // (needle sprays keep a firmer threshold or they fatten into solid blobs)
+        let needle = layer == 4 || layer == 5;
+        let thr = mix(0.5, select(0.26, 0.36, needle), smoothstep(12.0, 90.0, dist));
+        m.alpha = a.a - thr;
+        let tn = unpack_normal(b, 1.0);
+        let card_n = perturb(ng, dp1, dp2, duv1, duv2, vec3f(tn.xy * select(-1.0, 1.0, front), tn.z));
+        // Blend the true leaf normal with the smooth crown normal: detail up close, calm shading far away.
+        var crown = m.normal;
+        if (dot(crown, view) < -0.25) { crown = normalize(crown + view * 0.6); }
+        m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist))));
+        m.translucency = b.z * select(1.0, 0.45, needle);
+        m.foliage = 1.0;
+        m.roughness = 0.45;
+        if (!front && !needle) {
+            // paler, matte underside
+            let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+            m.albedo = mix(m.albedo, vec3f(l * 1.25, l * 1.4, l * 0.9), 0.4);
+            m.roughness = 0.75;
+        }
+    } else if (mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
+        var a: vec4f;
+        var b: vec4f;
+        var right = vec3f(i.basis.z, 0.0, -i.basis.x);
+        var up = vec3f(0.0, 1.0, 0.0);
+        var fwd = i.basis;
+        if (mat == MAT_IMPOSTOR) {
+            let u0 = imp_uv(i.imp.x, i.uv);
+            let u1 = imp_uv(i.imp.y, i.uv);
+            let g1 = duv1 * vec2f(0.25, 0.375);
+            let g2 = duv2 * vec2f(0.25, 0.375);
+            a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), i.imp.z);
+            b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), i.imp.z);
+            // seen from above the upright card thins out and the cap takes over
+            m.alpha = 1.0 - smoothstep(0.82, 0.97, abs(i.imp.w));
+        } else {
+            let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
+            let u0 = vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25);
+            a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
+            b = textureSampleGrad(imp_b, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
+            right = i.basis;                               // rotated +X
+            up = vec3f(-i.basis.z, 0.0, i.basis.x);        // rotated +Z
+            fwd = vec3f(0.0, 1.0, 0.0);
+            m.alpha = smoothstep(0.30, 0.62, abs(i.imp.w));
+        }
+        let tn = unpack_normal(b, 1.0);
+        m.normal = normalize(right * tn.x + up * tn.y + fwd * tn.z);
+        m.albedo = a.rgb * i.color;
+        m.alpha *= smoothstep(0.12, 0.55, a.a);
+        m.alpha -= 0.5;
+        m.translucency = b.z;
+        m.foliage = smoothstep(0.05, 0.4, b.z);
+        m.ao = b.w;
+        m.roughness = 0.6;
+    } else if (mat == MAT_TRIPLANAR) {
+        // Rocks: three planar projections in object space, blended by the normal.
+        let on = normalize(i.onormal);
+        var w = pow(abs(on), vec3f(4.0));
+        w /= (w.x + w.y + w.z);
+        let s = 0.42;
+        let px = i.opos.zy * s;
+        let py = i.opos.xz * s;
+        let pz = i.opos.xy * s;
+        let gx1 = do1.zy * s; let gx2 = do2.zy * s;
+        let gy1 = do1.xz * s; let gy2 = do2.xz * s;
+        let gz1 = do1.xy * s; let gz2 = do2.xy * s;
+        let a = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
+        let bx = textureSampleGrad(surf_b, veg_samp, px, layer, gx1, gx2);
+        let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
+        let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
+        let b = bx * w.x + by * w.y + bz * w.z;
+        m.albedo = a.rgb * i.color.r * 0.46;
+        m.roughness = b.z;
+        // whiteout-style detail: add the tangent-plane bumps of the dominant projections
+        let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
+        let ny = perturb(m.normal, dp1, dp2, gy1, gy2, unpack_normal(by, 1.0));
+        let nz = perturb(m.normal, dp1, dp2, gz1, gz2, unpack_normal(bz, 1.0));
+        let geo = m.normal;
+        m.normal = normalize(nx * w.x + ny * w.y + nz * w.z);
+        // moss cushions on the upward faces, thicker on the north side
+        let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
+        var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
+        moss = smoothstep(0.62, 0.82, moss * 0.8 + patch_n * 0.45 + (0.5 - a.a) * 0.3);
+        if (moss > 0.01) {
+            let ma = textureSampleGrad(surf_a, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
+            let mb = textureSampleGrad(surf_b, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
+            m.albedo = mix(m.albedo, mix(vec3f(dot(ma.rgb, vec3f(0.3, 0.6, 0.1))), ma.rgb, 0.7) * 0.6, moss);
+            m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
+            m.roughness = mix(m.roughness, 0.95, moss);
+        }
+        m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y));
+        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
+    } else {
+        // MAT_CAP and anything else: plain vertex colour
+        m.roughness = 0.5;
+    }
+    return m;
+}
+
+// ------------------------------------------------------------------ lighting
 
 struct FOut { @location(0) color: vec4f };
 
-fn shade(i: VOut, front: bool) -> vec3f {
-    let dist = length(i.rel);
-    var n = normalize(i.normal);
-    let foliage = i.mat == 1u || i.mat == 2u || i.mat == 3u || i.mat == 4u || i.mat == 6u;
-    var albedo = i.color;
-    if (i.mat == 0u) {
-        // procedural bark
-        let b = fbm(vec2f(i.uv.x * 6.0, i.uv.y * 1.5), 3u, 7u);
-        albedo *= 0.75 + 0.35 * b;
-    } else if (i.mat == 5u) {
-        let wp = i.rel + G.cam_pos.xyz;
-        let b = fbm(wp.xz * 1.3 + vec2f(wp.y), 3u, 9u);
-        albedo *= 0.8 + 0.3 * b;
-        // moss on top
-        albedo = mix(albedo, vec3f(0.16, 0.24, 0.07), smoothstep(0.55, 0.9, n.y) * 0.7);
-    }
+fn shade(m: VegMaterial, i: VOut) -> vec3f {
     // Material -> shared lighting model (shaders/lighting.wgsl).
+    let foliage = m.foliage > 0.5;
     let height01 = clamp(i.ao, 0.0, 1.0);
     var s = surface_default();
-    s.albedo = albedo;
-    s.n = n;
-    s.ao = mix(0.35, 1.0, i.ao);
+    s.albedo = m.albedo;
+    s.n = m.normal;
+    s.rough = m.roughness;
+    s.ao = mix(0.35, 1.0, m.ao);
     if (foliage) {
-        s.rough = 0.55;
         s.wrap = 0.35;
-        s.trans = albedo * vec3f(0.85, 1.05, 0.45) * 0.8;
+        s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * 0.8 * m.translucency;
         // leaves deep in the crown or near the ground see little open sky
         s.sky_vis = mix(0.3, 1.0, height01 * height01);
     } else {
-        s.rough = 0.9;
         s.f0 = 0.03;
         // trunks stand under the canopy
-        s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), i.mat == 0u);
+        s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
     }
     let col = lit(s, i.rel, i.clip.xy);
     return apply_fog(col, i.rel);
 }
 
-// Coverage of a fragment. The one place that decides which pixels vegetation
-// covers: used by the colour pass and by the depth pre-pass, which must agree.
+// Coverage of a fragment (1 or 0). The one place that decides which pixels
+// vegetation covers: used by the colour pass and by the depth pre-pass, which
+// must agree. Hard cut-out; temporal anti-aliasing resolves the edges, and the
+// LOD cross-fade and distance fade are dithers.
 fn veg_alpha(i: VOut) -> f32 {
-    let a = leaf_mask(i.uv, i.mat, i.seed);
-    // Hard cut-out; temporal anti-aliasing resolves the edge. The distance
-    // fade is a dither so far trees dissolve instead of popping.
+    let duv1 = dpdx(i.uv);
+    let duv2 = dpdy(i.uv);
+    let mat = i.mat & 0xffu;
+    let layer = i32(i.mat >> 8u);
+    var a = 1.0;
+    if (mat == MAT_LEAF) {
+        let needle = layer == 4 || layer == 5;
+        let thr = mix(0.5, select(0.26, 0.36, needle), smoothstep(12.0, 90.0, length(i.rel)));
+        a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
+    } else if (mat == MAT_IMPOSTOR) {
+        let g1 = duv1 * vec2f(0.25, 0.375);
+        let g2 = duv2 * vec2f(0.25, 0.375);
+        let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.12, 0.55, ta) - 0.5;
+    } else if (mat == MAT_IMPOSTOR_TOP) {
+        let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
+        let ta = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a;
+        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.12, 0.55, ta) - 0.5;
+    }
     if (a <= 0.0) { return 0.0; }
+    // spatial noise only: the LOD cross-fade must not shimmer, and both LODs must agree
+    let noise = fract(52.9829189 * fract(dot(i.clip.xy, vec2f(0.06711056, 0.00583715))));
+    if (noise < i.dither.x || noise >= i.dither.y) { return 0.0; }
     if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
     return 1.0;
 }
+
+fn veg_shaded(i: VOut, front: bool) -> vec3f {
+    let m = veg_material(i, front, dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos));
+    return shade(m, i);
+}
+
 @fragment
 fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     let a = veg_alpha(i);
-    if (a < 0.02) { discard; }
-    return FOut(vec4f(shade(i, front), a));
+    let col = veg_shaded(i, front);
+    if (a < 0.5) { discard; }
+    return FOut(vec4f(col, 1.0));
 }
 
 // Depth pre-pass: coverage only (colour writes are masked off by the pipeline).
 @fragment
 fn fs_depth(i: VOut) -> FOut {
     let a = veg_alpha(i);
-    if (a < 0.02) { discard; }
-    return FOut(vec4f(0.0, 0.0, 0.0, a));
+    if (a < 0.5) { discard; }
+    return FOut(vec4f(0.0, 0.0, 0.0, 1.0));
 }
 
 // Colour pass after the pre-pass: depth test is EQUAL, so coverage is already decided.
 @fragment
 fn fs_equal(i: VOut, @builtin(front_facing) front: bool) -> FOut {
-    return FOut(vec4f(shade(i, front), 1.0));
+    return FOut(vec4f(veg_shaded(i, front), 1.0));
 }
 
 @fragment
 fn fs_shadow(i: VOut) {
-    let a = leaf_mask(i.uv, i.mat, i.seed);
+    let duv1 = dpdx(i.uv);
+    let duv2 = dpdy(i.uv);
+    let mat = i.mat & 0xffu;
+    let layer = i32(i.mat >> 8u);
+    var a = 1.0;
+    if (mat == MAT_LEAF) {
+        a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - 0.4;
+    } else if (mat == MAT_IMPOSTOR) {
+        let u0 = imp_uv(i.imp.x, i.uv);
+        a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * vec2f(0.25, 0.375), duv2 * vec2f(0.25, 0.375)).a - 0.3;
+    } else if (mat == MAT_IMPOSTOR_TOP) {
+        let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
+        a = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a - 0.3;
+    }
     if (a < 0.0 || i.fade < 0.5) { discard; }
 }

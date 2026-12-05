@@ -162,12 +162,18 @@ fn vegetation_mask(p: vec2f) -> f32 {
     return m;
 }
 
+// Natural clearings and glades inside the forest (1 = open ground).
+fn clearing(p: vec2f) -> f32 {
+    return smoothstep(0.60, 0.72, fbm(p / 170.0 + vec2f(7.7), 3u, seed() ^ 0x79u) * 0.5 + 0.5);
+}
+
 fn forest_density(p: vec2f, h: f32, slope: f32) -> f32 {
     let n = fbm(p / 1700.0 + vec2f(3.1), 4u, seed() ^ 0x77u) * 0.5 + 0.5;
     var d = smoothstep(0.30, 0.52, n);
     d *= 1.0 - smoothstep(1050.0, 1300.0, h);
     d *= smoothstep(G.world.y + 1.5, G.world.y + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
+    d *= 1.0 - clearing(p);
     let half = G.world.x * 0.5;
     if (abs(p.x) > half || abs(p.y) > half) { d = 0.0; }
     return d * vegetation_mask(p);
@@ -260,6 +266,15 @@ fn rand_u(x: u32) -> f32 {
 // survivors are scaled up so the covered area stays the same. Returns the
 // scale factor for a surviving instance, or 0 when it is dropped. Used by
 // both the culling pass and the vertex shader, which must agree.
+// Equivalent distance of an instance at the reference pixel size, with a
+// per-instance jitter so a stand of trees does not switch LOD along a line.
+// `dist` is the distance to the bounding-sphere centre, `lodp` = Arch.thin.zw.
+// Used by the culler and by the vertex shader's cross-fade, which must agree.
+fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
+    let jitter = 1.0 + lodp.y * (rand_u(id * 5u + 2u) - 0.5);
+    return dist * G.screen.w * lodp.x / max(scale, 0.5) * jitter;
+}
+
 fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
     if (thin.x <= 0.0) { return 1.0; }
     let px = 2.0 * radius / max(dist * G.screen.w, 1e-6);
