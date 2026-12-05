@@ -437,7 +437,11 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let fz = pfbm(u + wrinkle * 0.004, v, 70, 6, 3, 151);
     let fiss = smoothstep(0.30, 0.46, fz) * smoothstep(-0.1, 0.35, pfbm(u, v, 5, 3, 3, 152));
     c *= 1.0 - fiss * 0.48;
-    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.30;
+    // broad swellings and sinews under the skin: what stops a beech stem reading as a pipe
+    let swell = pfbm(u, v, 3, 2, 3, 154);
+    let sinew = pfbm(u + swell * 0.03, v, 9, 1, 3, 155);
+    c *= 1.0 + 0.10 * sinew + 0.06 * swell;
+    let h = 0.5 + swell * 0.16 + sinew * 0.12 + wrinkle * 0.13 + wr2 * 0.06 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.30;
     c *= 1.0 - eye.max(0.0) * 0.25;
     (c * (0.94 + 0.10 * fine + 0.06 * wr2), h.clamp(0.0, 1.0), 0.70 + 0.12 * blot)
 }
@@ -592,7 +596,7 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
         bark(SURF_OAK, 9.0),
         bark(SURF_BIRCH, 3.4),
-        bark(SURF_BEECH, 3.2),
+        bark(SURF_BEECH, 5.5),
         bark(SURF_MAPLE, 6.0),
         bark(SURF_PINE, 8.0),
         bark(SURF_SPRUCE, 6.0),
@@ -741,14 +745,15 @@ impl Canvas {
                 // the blade is a little paler and yellower between the veins, darker along the midrib
                 col *= 1.0 + 0.08 * leaf_relief(st, x, y, phase) / 0.005;
                 let fs = 512.0 / self.n as f32;
-                if blem > 0.90 {
+                if blem > 0.93 {
                     // a few dry spots with a dark rim, and browning that starts at the margin
                     let sn = pvn(px as f32 * 0.11 * fs, py as f32 * 0.11 * fs, 4096, 4096, seed ^ 0x99);
-                    let spot = smoothstep(0.62, 0.70, sn) * if blem > 0.9 { 1.0 } else { 0.0 };
-                    let rim = smoothstep(0.52, 0.62, sn) * (1.0 - spot) * if blem > 0.9 { 1.0 } else { 0.0 };
-                    col = col.lerp(Vec3::new(0.16, 0.115, 0.045), spot * 0.85).lerp(Vec3::new(0.035, 0.03, 0.012), rim * 0.5);
+                    let spot = smoothstep(0.71, 0.75, sn);
+                    let rim = smoothstep(0.64, 0.71, sn) * (1.0 - spot);
+                    // dead tissue is dull grey-brown and mottled, with a narrow yellowed halo: never a flat orange dot
+                    col = col.lerp(Vec3::new(0.075, 0.055, 0.032) * (0.7 + 0.6 * nz2), spot * 0.9).lerp(Vec3::new(0.12, 0.125, 0.035), rim * 0.55);
                     let tipburn = smoothstep(0.80, 1.0, rel) * smoothstep(0.1, 0.5, sn + (blem - 0.8) * 3.0) * smoothstep(0.3, 0.9, x);
-                    col = col.lerp(Vec3::new(0.15, 0.10, 0.035), tipburn * 0.6);
+                    col = col.lerp(Vec3::new(0.095, 0.068, 0.03) * (0.8 + 0.4 * nz2), tipburn * 0.6);
                 }
                 // surface relief: the blade is quilted between the side veins and the veins lie in grooves
                 let _ = bulge;
@@ -835,7 +840,9 @@ fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32)
         LeafKind::Birch => shape(0.5, 1.05, 0.37) * (1.0 + 0.09 * tri(x * 15.0 + phase) * smoothstep(0.1, 0.3, x)),
         LeafKind::Ovate => shape(0.8, 0.8, 0.27) * (1.0 + 0.06 * tri(x * 13.0 + phase)),
         LeafKind::Oak => {
-            let lobe = (0.5 + 0.5 * (std::f32::consts::TAU * (x * 3.4 + phase * 0.3 + if y < 0.0 { 0.38 } else { 0.0 })).cos()).powf(0.8);
+            // lobes point forward towards the tip (the sinus between two is a rounded bay, not a step)
+            let xs = x - ya * 0.75;
+            let lobe = (0.5 + 0.5 * (std::f32::consts::TAU * (xs * 3.4 + phase * 0.3 + if y < 0.0 { 0.38 } else { 0.0 })).cos()).powf(1.3);
             shape(1.15, 0.50, 0.34) * (0.50 + 0.50 * lobe * smoothstep(0.0, 0.2, x) + 0.3 * (1.0 - smoothstep(0.0, 0.2, x)))
         }
         LeafKind::Lance => shape(0.6, 0.9, 0.13),
@@ -1233,7 +1240,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 },
-                leaf_len: (0.17, 0.23), spacing: 0.058, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.45, twig_col: twig, hue_var: 0.10,
+                leaf_len: (0.125, 0.170), spacing: 0.042, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.75, twig_col: twig, hue_var: 0.10,
             }, 11)
         }),
         Box::new(move || {
@@ -1245,13 +1252,13 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 },
-                leaf_len: (0.15, 0.20), spacing: 0.054, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.55, twig_col: twig, hue_var: 0.08,
+                leaf_len: (0.115, 0.150), spacing: 0.040, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.8, twig_col: twig, hue_var: 0.08,
             }, 13)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 },
-                leaf_len: (0.22, 0.28), spacing: 0.12, spread: (0.7, 1.1), petiole: 0.08, opposite: true, side_twigs: 0.3, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
+                leaf_len: (0.17, 0.215), spacing: 0.09, spread: (0.7, 1.1), petiole: 0.07, opposite: true, side_twigs: 0.5, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
             }, 14)
         }),
         Box::new(move || pine_spray(n, 15)),

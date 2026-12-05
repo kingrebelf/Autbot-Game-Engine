@@ -250,7 +250,7 @@ pub fn species_catalog() -> Vec<Species> {
     };
     let beech = Species {
         height: 24.0, trunk_radius: 0.40, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.36, trunk_frac: 0.68,
-        limbs: 10, limb_angle: 0.95, limb_len: 0.40, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.6, seed: 303,
+        limbs: 10, limb_angle: 0.95, limb_len: 0.40, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.8, relief: 0.006, seed: 303,
         ..b("beech", Broadleaf)
     };
     let maple = Species {
@@ -753,6 +753,8 @@ struct TubeStyle {
     moss: f32,
     flare: f32,
     flare_seed: f32,
+    /// smooth-barked stems: buttress ridges run on up the trunk as flutes, and the stem swells and narrows
+    flute: f32,
     base_r: f32,
     /// albedo multiplier (rotting, soil-stained wood is darker)
     tint: f32,
@@ -770,7 +772,7 @@ struct TubeStyle {
     r_ref: f32,
 }
 
-const TS: TubeStyle = TubeStyle { layer: 0, tile: 1.0, lod: 0, moss: 0.0, flare: 0.0, flare_seed: 0.0, base_r: 1.0, tint: 1.0, collar: 0.0, relief: 0.0, coarse: 0, fade: (0.0, 0.0), cont: None, r_ref: 0.0 };
+const TS: TubeStyle = TubeStyle { layer: 0, tile: 1.0, lod: 0, moss: 0.0, flare: 0.0, flare_seed: 0.0, flute: 0.0, base_r: 1.0, tint: 1.0, collar: 0.0, relief: 0.0, coarse: 0, fade: (0.0, 0.0), cont: None, r_ref: 0.0 };
 
 /// The main surface roots of a tree: (angle around the trunk, strength, angular half-width).
 fn root_lobes(seed: f32) -> Vec<(f32, f32, f32)> {
@@ -799,7 +801,8 @@ fn flare_mul(lobes: &[(f32, f32, f32)], a: f32, hgt: f32, st: &TubeStyle) -> f32
         lobe = lobe.max(w * (-(d / sg) * (d / sg)).exp());
     }
     // gentle out-of-round higher up
-    (1.0 + base + root * lobe) * (1.0 + 0.035 * (a * 2.0 + st.flare_seed + hgt * 0.3).cos() + 0.02 * (a * 3.0 + hgt * 0.9).cos())
+    let flute = st.flute * (0.16 * lobe * (-hn / 9.0).exp() + 0.045 * (hgt * 1.7 + st.flare_seed).sin() * (a + hgt * 0.6 + st.flare_seed * 2.0).cos() + 0.03 * (a * 4.0 - hgt * 0.5 + st.flare_seed).cos() * (-hn / 14.0).exp());
+    (1.0 + base + root * lobe + flute) * (1.0 + 0.035 * (a * 2.0 + st.flare_seed + hgt * 0.3).cos() + 0.02 * (a * 3.0 + hgt * 0.9).cos())
 }
 
 /// Sweep rings along a path with a rotation-minimising frame. Vertices are
@@ -1086,16 +1089,16 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         };
         // young wood is paler and smoother than the trunk
         let tint = [1.0, 1.0, 1.05, 1.2][lvl];
-        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
+        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, flute: if sp.bark == SURF_BEECH { 1.0 } else if sp.bark == SURF_BIRCH { 0.5 } else { 0.0 }, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
             // The butt of the trunk, the part one stands next to, is meshed finely: buttresses running
             // out into the roots and the bark furrows as real relief. Above head height the ordinary tube continues.
             let furrowed = sp.relief >= 0.01;
-            let top = if furrowed { NEAR_TRUNK_TOP } else { 1.3 };
+            let top = if furrowed { NEAR_TRUNK_TOP } else { 2.3 };
             let r_ref = b.pts[b.pts.len() / 3].1.max(0.004);
             let around = std::f32::consts::TAU * sp.trunk_radius * 1.25;
-            let fine = if furrowed { (((around / NEAR_TRUNK_SPACING) / sides as f32).round() as u32).clamp(2, NEAR_TRUNK_MAX_SIDES / sides) * sides } else { sides * 2 };
-            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 2.5 } else { 0.09 });
+            let fine = if furrowed { (((around / NEAR_TRUNK_SPACING) / sides as f32).round() as u32).clamp(2, NEAR_TRUNK_MAX_SIDES / sides) * sides } else { sides * 3 };
+            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 2.5 } else { 0.10 });
             foot.insert(0, b.pts[0]);
             let (jp, jr, _) = {
                 // the joint: where the path crosses `top`
@@ -1422,7 +1425,8 @@ fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32
     let a = perp_to(n, 0.0);
     let b = n.cross(a);
     let hs = |k: f32| ((k * 12.9898 + r * 78.233).sin() * 43758.547).fract().abs();
-    let wood = |t: f32, moss: f32| Vec3::new((tint * t * BARK_TINT).min(1.0), moss, 0.0);
+    // freshly split wood: pale straw at the tips of the shards, browner and damper down in the break
+    let wood = |t: f32, _moss: f32| Vec3::new(0.50, 0.40, 0.25).lerp(Vec3::new(0.16, 0.11, 0.065), (1.0 - t).clamp(0.0, 1.0)) * (0.55 + 0.45 * tint.min(1.0));
     let dirv = |x: f32| a * x.cos() + b * x.sin();
     // the stem tore on one side and hinged on the other: the longest shards stand along the hinge
     let hinge = hs(3.0) * tau;
@@ -1441,11 +1445,11 @@ fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32
             let lean = (hs(kf + 2.9) - 0.6) * 0.25;
             let down = n * r * 0.12;
             let u = ang * 0.8;
-            let v0 = mesh.vert_ex(c + dirv(ang - half) * rr - down, d, wood(0.85, 0.12), 0.0, [u - 0.1, 0.0], MAT_BARK, 0.55, lod, SURF_DEAD);
-            let v1 = mesh.vert_ex(c + dirv(ang + half) * rr - down, d, wood(0.85, 0.12), 0.0, [u + 0.1, 0.0], MAT_BARK, 0.55, lod, SURF_DEAD);
-            let vi = mesh.vert_ex(c + d * rr * 0.80 - down, -d, wood(0.6, 0.0), 0.0, [u, 0.0], MAT_BARK, 0.4, lod, SURF_DEAD);
+            let v0 = mesh.vert_ex(c + dirv(ang - half) * rr - down, d, wood(0.55, 0.12), 0.0, [u - 0.1, 0.0], MAT_CAP, 0.55, lod, 0);
+            let v1 = mesh.vert_ex(c + dirv(ang + half) * rr - down, d, wood(0.55, 0.12), 0.0, [u + 0.1, 0.0], MAT_CAP, 0.55, lod, 0);
+            let vi = mesh.vert_ex(c + d * rr * 0.80 - down, -d, wood(0.35, 0.0), 0.0, [u, 0.0], MAT_CAP, 0.4, lod, 0);
             // split wood is pale and fibrous: the grain of the dead-wood texture runs up the shard
-            let vt = mesh.vert_ex(c + d * rr * (1.0 + lean) + n * h, (d + n * 0.4).normalize(), wood(1.15 + 0.3 * hh, 0.0), 0.0, [u, h * 2.5], MAT_BARK, 0.9, lod, SURF_DEAD);
+            let vt = mesh.vert_ex(c + d * rr * (1.0 + lean) + n * h, (d + n * 0.4).normalize(), wood(0.8 + 0.3 * hh, 0.0), 0.0, [u, h * 2.5], MAT_CAP, 0.9, lod, 0);
             mesh.tri(v0, v1, vt);
             if lod == 0 {
                 mesh.tri(v1, vi, vt);
@@ -1461,10 +1465,10 @@ fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32
         for k in 0..=sides {
             let ang = (k % sides) as f32 / sides as f32 * tau;
             let d = dirv(ang);
-            mesh.vert_ex(c + d * r * rf - n * depth * df, (n + d * 0.5).normalize(), wood(t, 0.1), 0.0, [ang * 0.8, rf], MAT_BARK, ao, lod, SURF_DEAD);
+            mesh.vert_ex(c + d * r * rf - n * depth * df, (n + d * 0.5).normalize(), wood(t * 0.6, 0.1), 0.0, [ang * 0.8, rf], MAT_CAP, ao, lod, 0);
         }
     }
-    let core = mesh.vert_ex(c - n * depth, n, wood(0.16, 0.0), 0.0, [0.5, 0.0], MAT_BARK, 0.12, lod, SURF_DEAD);
+    let core = mesh.vert_ex(c - n * depth, n, wood(0.0, 0.0) * 0.5, 0.0, [0.5, 0.0], MAT_CAP, 0.12, lod, 0);
     let stride = sides + 1;
     for k in 0..sides {
         if lod == 0 {
