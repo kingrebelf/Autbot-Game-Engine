@@ -146,7 +146,7 @@ fn clouds(dir: vec3f, sky: vec3f, jitter: f32) -> vec4f {
     var col = vec3f(0.0);
     var t_mean = 0.0;
     for (var k = 0; k < CLOUD_STEPS; k++) {
-        let f = (f32(k) + jitter) / f32(CLOUD_STEPS);
+        let f = (f32(k) + 0.35 + 0.3 * jitter) / f32(CLOUD_STEPS); // a little jitter only: full-step jitter showed as a dot pattern
         let t = t0 + (t1 - t0) * f;
         // world-anchored (body space) so the clouds stay put as the camera moves
         let p = wpos_add(wpos_from_rel(0u, dir * t), drift);
