@@ -316,7 +316,7 @@ fn humus_canvas(n: usize, s: u32, tint: Vec3) -> Canvas {
     cv
 }
 
-fn leaf_litter(n: usize) -> Layer {
+pub(crate) fn leaf_litter(n: usize) -> Layer {
     let mut cv = humus_canvas(n, 500, Vec3::ONE);
     let rng = Rng::new(501);
     // True scale on the 1.7 m near tile: beech and oak leaves 5 to 10 cm, birch 3 to 5 cm, maple up to 12 cm.

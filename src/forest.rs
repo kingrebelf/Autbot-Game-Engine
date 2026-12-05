@@ -868,19 +868,24 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             // What gathers at the foot of a stone: drifted leaves or cones under trees,
                             // ranker grass in the open where nothing grazes or mows right up to it.
                             if !barren {
-                                let n = (7.0 * scale) as usize + 4;
+                                let n = (9.0 * scale) as usize + 6;
                                 for k in 0..n {
                                     let ang = (k as f32 + rnd(0x110 + k as u32)) / n as f32 * std::f32::consts::TAU;
-                                    let rr = (1.75 + 0.7 * rnd(0x130 + k as u32)) * scale;
+                                    let rr = (2.35 + 0.45 * rnd(0x130 + k as u32)) * scale; // the stone itself reaches 1.8 to 2.5 x scale
                                     let g = ground(ang.cos() * rr, ang.sin() * rr);
                                     let pick = rnd(0x150 + k as u32);
                                     let yaw = rnd(0x170 + k as u32);
                                     if forest > 0.5 {
-                                        if pick < 0.7 {
+                                        // heaps of leaves in the angle between stone and ground, most on the uphill side
+                                        let uphill = 0.5 - 0.5 * (Vec2::new(ang.cos(), ang.sin()).dot(tilt_n.normalize_or_zero()));
+                                        if conif < 0.6 && pick < 0.45 + 0.4 * uphill {
+                                            out.push(Instance::tilted(g, ARCH_DRIFT, yaw, 1.0 + 0.8 * pick, tilt_n));
+                                        } else if pick < 0.8 {
                                             out.push(Instance::tilted(g + Vec3::Y * 0.02, if conif < 0.6 { ARCH_LEAFLITTER } else { ARCH_CONES }, yaw, 1.0 + 0.4 * pick, tilt_n));
                                         }
-                                    } else if pick < 0.8 {
-                                        out.push(Instance::tilted(g, ARCH_TURF, yaw, 1.2 + 0.9 * pick, tilt_n));
+                                    } else {
+                                        // nothing grazes right up to a stone: a collar of rank, taller grass
+                                        out.push(Instance::tilted(g, ARCH_TURF, yaw, 1.7 + 1.1 * pick, tilt_n));
                                     }
                                 }
                             }
@@ -982,7 +987,12 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                         let d = (trunk_r * scale + gap) * side;
                                         let q = Vec2::new(pos.x, pos.z) + axis * x + perp * d;
                                         let g = ground(q.x - here.x, q.y - here.z);
-                                        out.push(Instance::tilted(g + Vec3::Y * lift * banked.max(0.3), ARCH_LEAFLITTER, rnd(0xa0 + (k * 2 + ri) as u32), sc, tilt_n));
+                                        // the row against the trunk is a heap with depth, the outer row loose leaves
+                                        if gap < 0.3 {
+                                            out.push(Instance::tilted(g, ARCH_DRIFT, rnd(0xa0 + (k * 2 + ri) as u32), sc * (0.9 + 0.5 * banked), tilt_n));
+                                        } else {
+                                            out.push(Instance::tilted(g + Vec3::Y * lift * banked.max(0.3), ARCH_LEAFLITTER, rnd(0xa0 + (k * 2 + ri) as u32), sc, tilt_n));
+                                        }
                                     }
                                 }
                             }
@@ -1132,7 +1142,9 @@ mod site_tests {
                 for dx in -1..=1 {
                     let key = TileKey { layer: 1, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
                     let geo = tile_geo(face, depth, key.x, key.y, body.radius);
-                    for inst in generate_tile(key, depth, cells, &body, &[]) {
+                    let all = generate_tile(key, depth, cells, &body, &[]);
+                    let near = |q: [f32; 3], r: f32, arch: u32| all.iter().filter(|i| i.arch() == arch && (Vec3::from(i.pos) - Vec3::from(q)).length() < r).count();
+                    for inst in all.iter().copied() {
                         let name = match inst.arch() {
                             ARCH_BOULDER => "boulder",
                             ARCH_LOG => "log",
@@ -1147,7 +1159,7 @@ mod site_tests {
                         if (x - x0).abs() < 70.0 && (z - z0).abs() < 70.0 {
                             let up = p.normalize();
                             let n = body.normal_dir(up, &[], 2.0);
-                            println!("{:9} x {:7.1} z {:7.1} scale {:.2} slope {:4.1} deg", name, x, z, inst.scale(), n.dot(up.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees());
+                            println!("{:9} x {:7.1} z {:7.1} scale {:.2} slope {:4.1} deg | within 4 m: leaflitter {} drift {} turf {} forest {:.2}", name, x, z, inst.scale(), n.dot(up.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees(), near(inst.pos, 4.0, ARCH_LEAFLITTER), near(inst.pos, 4.0, ARCH_DRIFT), near(inst.pos, 4.0, ARCH_TURF), body.forest_density(crate::procgen::WPos::from_d(up * body.radius), up.as_vec3(), body.height_dir(up, &[]), 0.0));
                         }
                     }
                 }

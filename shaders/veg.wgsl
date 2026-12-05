@@ -41,6 +41,7 @@ const MAT_TRIPLANAR: u32 = 4u;
 const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
 const SURF_BEDROCK: i32 = 10;
+const SURF_LITTER: i32 = 11;
 const LOD_BAND: f32 = 0.86; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
@@ -433,7 +434,28 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
         m.albedo = a.rgb * i.color.r * select(0.50, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, 1.1, smoothstep(0.2, 0.9, on.y));
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
-        if (bedrock) { m.albedo = a.rgb * vec3f(0.66, 0.69, 0.66) * (0.94 + 0.12 * drift); }
+        if (bedrock) {
+            // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)
+            let wp = wpos_from_rel(0u, i.rel);
+            let var1 = fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5;
+            let var2 = fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5;
+            let patch_w = fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5;
+            let wth = clamp(patch_w * 1.3 - var1 * 0.3, 0.0, 1.0);
+            // strongly coloured beds of the far tile would paint a whole slab face one hue: keep them faint
+            let grey = vec3f(dot(a.rgb, vec3f(0.3, 0.6, 0.1)));
+            m.albedo = mix(a.rgb, grey * vec3f(1.02, 1.0, 0.96), 0.55) * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * mix(0.58, 1.05, smoothstep(0.25, 0.75, wth)) * 0.9;
+        }
+        if (!bedrock && layer != SURF_LITTER) {
+            // (ground agent) crisp crystal grain within a few metres: the 2.4 m tile alone goes soft at arm's length
+            let dw = 1.0 - smoothstep(3.0, 9.0, length(i.rel));
+            if (dw > 0.0) {
+                let ad = textureSampleGrad(surf_a, veg_samp, px * 6.0, layer, gx1 * 6.0, gx2 * 6.0) * w.x + textureSampleGrad(surf_a, veg_samp, py * 6.0, layer, gy1 * 6.0, gy2 * 6.0) * w.y + textureSampleGrad(surf_a, veg_samp, pz * 6.0, layer, gz1 * 6.0, gz2 * 6.0) * w.z;
+                let avg = textureSampleLevel(surf_a, veg_samp, vec2f(0.5), layer, 9.0);
+                m.albedo *= mix(1.0, clamp(dot(ad.rgb, vec3f(0.333)) / max(dot(avg.rgb, vec3f(0.333)), 0.02), 0.55, 1.5), dw * 0.7);
+            }
+        }
+        // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
+        if (layer == SURF_LITTER) { m.albedo = a.rgb * i.color.r; }
         m.roughness = b.z;
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
@@ -444,6 +466,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // moss cushions on the upward faces, thicker on the north side
         let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
         var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
+        if (layer == SURF_LITTER) { moss = 0.0; } // (ground agent)
         moss = smoothstep(0.62, 0.86, moss * 0.42 + patch_n * 0.62 + (0.5 - a.a) * 0.5); // (ground agent) patchy, in the hollows of the grain
         if (moss > 0.01) {
             let ma = textureSampleGrad(surf_a, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
@@ -452,7 +475,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }
-        if (!bedrock) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
+        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
     } else {
         // MAT_CAP and anything else: plain vertex colour

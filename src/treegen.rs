@@ -226,7 +226,8 @@ pub const ARCH_MOSSPAD: u32 = 29;
 pub const ARCH_TURF: u32 = 30;
 pub const ARCH_MOUND: u32 = 31;
 pub const ARCH_OUTCROP: u32 = 32; // (ground agent) rock ledges on steep faces
-pub const ARCH_COUNT: usize = 33;
+pub const ARCH_DRIFT: u32 = 33; // (ground agent) heap of drifted leaves against logs and stones
+pub const ARCH_COUNT: usize = 34;
 /// Length along local +X of the lying deadwood meshes at scale 1 (x0, x1), used to rest them on the ground.
 pub const LOG_SPAN: (f32, f32) = (-3.25, 3.25);
 pub const FALLEN_SPAN: (f32, f32) = (0.0, 11.0);
@@ -301,6 +302,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.30, ..b("turf", Litter) },
         Species { height: 0.35, ..b("mound", Litter) },
         Species { height: 3.4, ..b("outcrop", Litter) },
+        Species { height: 0.11, ..b("drift", Litter) },
     ]
 }
 
