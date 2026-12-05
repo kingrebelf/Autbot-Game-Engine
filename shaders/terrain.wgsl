@@ -210,6 +210,22 @@ fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
     return GroundTex(mix(base.a, top.a, m), mix(base.b, top.b, m), mix(base.w, top.w, m));
 }
 
+// The same blend with a harder height term, for layers that stand proud of what they lie on
+// (stones, moss cushions). Returns (mask, unclamped blend value): stone by stone the top layer
+// wins where it is high, and whatever lies between shows through.
+fn hmask(base: GroundTex, top: GroundTex, w: f32, sharp: f32) -> vec2f {
+    let kraw = (w * 2.0 - 1.0) * 1.4 + (top.a.a - base.a.a) * sharp + 0.5;
+    let k = smoothstep(0.0, 1.0, clamp(kraw, 0.0, 1.0));
+    return vec2f(select(k, w, w <= 0.0 || w >= 1.0), kraw);
+}
+fn hproud(base: GroundTex, top: GroundTex, hm: vec2f, near_w: f32) -> GroundTex {
+    // what lies between raised stones or beside a cushion sits in their shade
+    let shade = 1.0 - 0.5 * (1.0 - hm.x) * smoothstep(-0.9, 0.05, hm.y) * near_w * 0.7;
+    let ba = vec4f(base.a.rgb * shade, base.a.a);
+    let bb = vec4f(base.b.xyz, base.b.w * shade);
+    return GroundTex(mix(ba, top.a, hm.x), mix(bb, top.b, hm.x), mix(base.w, top.w, hm.x));
+}
+
 fn terrain_material(i: VOut) -> GroundMat {
     let dist = length(i.rel);
     let b = i.body;
@@ -257,7 +273,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     var crown_w = 0.0;
     if (lump_fade > 0.0) {
         let l1 = vnoise3(wp, 7, 4u, 17u);
-        lump_g = l1.yzw * 0.18 + vnoise3(wp, 2, 0u, 18u).yzw * 0.05;
+        lump_g = l1.yzw * 0.18;
+        // the half-metre lumps are below a pixel's reach long before the big ones
+        if (dist < 40.0) { lump_g += vnoise3(wp, 2, 0u, 18u).yzw * (0.05 * (1.0 - smoothstep(25.0, 40.0, dist))); }
         hollow = smoothstep(0.05, 0.6, -l1.x) * lump_fade;
         crown_w = smoothstep(0.25, 0.75, l1.x) * lump_fade;
     }
@@ -321,11 +339,26 @@ fn terrain_material(i: VOut) -> GroundMat {
         ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
         ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.6) * 0.72, ms.a.a);
     }
-    if (moss_w > 0.0) { g = hblend(g, ms, moss_w); }
+    // height (metres) by which moss cushions and stones stand above the floor: shaded as relief below
+    var proud = 0.0;
+    let close = 1.0 - smoothstep(14.0, 30.0, dist);   // where that relief is worth shading
+    var moss_m = 0.0;
+    if (moss_w > 0.0) {
+        let hm = hmask(g, ms, moss_w, 2.2);
+        g = hproud(g, ms, hm, near_w);
+        moss_m = hm.x;
+        proud += clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.035 + 0.03 * ms.a.a);
+        // inside the carpet: cushions a hand or two across, lit on their crowns and dark between
+        if (close > 0.0 && hm.x > 0.0) {
+            let cu = vnoise3(wp, 3, 0u, 29u);
+            lump_g += cu.yzw * (0.035 * hm.x * close);
+            g.a = vec4f(g.a.rgb * mix(1.0, 0.74 + 0.5 * smoothstep(-0.6, 0.6, cu.x), hm.x * close), g.a.a);
+        }
+    }
     // Scree and stream gravel.
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
-    let peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(0.42, 0.62, var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
-    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); pb.a = vec4f(mix(pb.a.rgb * 0.62, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a); g = hblend(g, pb, peb_w); }
+    let peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(0.50, 0.66, var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
+    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); pb.a = vec4f(mix(pb.a.rgb * 0.62, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
     if (rock_w > 0.0) {
@@ -413,6 +446,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // From far away the eye sees understorey and crowns rather than litter.
     m.albedo = mix(m.albedo, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest * smoothstep(70.0, 260.0, length(i.rel)) * 0.85);
     m.roughness = g.b.z;
+    // turf is a mat of blades, not a surface: no sheen towards a low sun
+    m.roughness = mix(m.roughness, 1.0, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
     m.ao = mix(1.0, g.b.w, near_w);
     // wet darkening near water
     let wet = select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world);
@@ -430,7 +465,16 @@ fn terrain_material(i: VOut) -> GroundMat {
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt * 0.7)));
     if (lump_fade > 0.0) {
         let dg = rot * lump_g;
-        n = normalize(n - (dg - up * dot(dg, up)) * lump_fade);
+        // moss swells into cushions over the lumps it grows on
+        n = normalize(n - (dg - up * dot(dg, up)) * (lump_fade * (1.0 + 1.6 * moss_m)));
+    }
+    // edges of moss cushions and stones: the step up from the floor catches light and shade
+    if (close > 0.0 && proud > 0.0) {
+        let ax = dpdx(i.rel);
+        let ay = dpdy(i.rel);
+        var gw = ax * (dpdx(proud) / max(dot(ax, ax), 1e-9)) + ay * (dpdy(proud) / max(dot(ay, ay), 1e-9));
+        gw -= geo_n * dot(gw, geo_n);
+        n = normalize(n - gw * (min(1.0, 1.1 / max(length(gw), 1e-4)) * close * (1.0 - snow_amt)));
     }
     // damp hollows: darker, slightly glossier litter
     m.albedo *= 1.0 - 0.18 * hollow * (1.0 - snow_amt);

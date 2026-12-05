@@ -259,6 +259,7 @@ pub struct Renderer {
     p_veg_equal: wgpu::RenderPipeline,
     p_veg_shadow_opaque: wgpu::RenderPipeline,
     p_grass: wgpu::RenderPipeline,
+    p_grass_card: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     p_ent: wgpu::RenderPipeline,
@@ -791,6 +792,7 @@ impl Renderer {
         let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
         let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
+        let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
         let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
@@ -905,6 +907,7 @@ impl Renderer {
             p_veg_equal,
             p_veg_shadow_opaque,
             p_grass,
+            p_grass_card,
             p_sky,
             p_water,
             p_ent,
@@ -1501,6 +1504,12 @@ impl Renderer {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
                 pass.draw(0..105, 0..n_tufts); // 5 blades x 21 vertices, see grass.wgsl
+                // short under-layer cards (9 x 6 vertices) for the square of cells around the camera
+                let n_near = ((n_side * 38 / 200) * 2 + 2).min(n_side);
+                if n_near * n_near <= n_tufts {
+                    pass.set_pipeline(&self.p_grass_card);
+                    pass.draw(0..54, 0..n_near * n_near);
+                }
             }
             self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);

@@ -6,7 +6,11 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 
 const SPACING: f32 = 0.42;
 const BLADES: u32 = 5u;
-const VERTS_PER_BLADE: u32 = 21u; // 4 segments: three quads and a tip triangle (renderer draws BLADES * 21 vertices)
+const VERTS_PER_BLADE: u32 = 21u; // 4 segments: three quads and a tip triangle
+// Under-layer: short cards, each cut into a row of fine blades in the fragment shader (thatch,
+// dead straw, the mat that hides the ground between the tall blades). Near the camera only.
+const CARDS: u32 = 9u;
+const CARD_TEETH: f32 = 8.0;
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -15,6 +19,7 @@ struct VOut {
     @location(2) color: vec3f,
     @location(3) t: f32,
     @location(4) side: f32,
+    @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
 };
 
 struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.xyz, keep
@@ -63,7 +68,8 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let tl = PL.bodies[0].biome0.zw;
     amount *= smoothstep(body_sea(0u) + 1.0, body_sea(0u) + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
-    if (rand_u(h0) > amount) { tufts_w[ii] = out; return; }
+    // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
+    if (rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.1, 0.6, dens_forest))) { tufts_w[ii] = out; return; }
     // stored in the camera's tangent frame (x, height, z), like G.cam_pos
     out.a = vec4f(flat + rot * (sp.dir * h) + G.cam_pos.xyz, amount);
     out.b = vec4f(rot * nb, keep);
@@ -87,6 +93,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
         if (dot(pl.xyz, relc) + pl.w < -1.0) { return o; }
     }
     let h0 = ii * 2654435761u + 12345u;
+    o.card = 0u;
     let blade = vid / VERTS_PER_BLADE;
     let k = vid % VERTS_PER_BLADE;
     // fewer, wider blades with distance
@@ -101,7 +108,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n);
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
-    let width = (0.011 + 0.014 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
+    let width = (0.007 + 0.011 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip
     var seg_t = array<f32, 5>(0.0, 0.3, 0.6, 0.85, 1.0);
     var t = 1.0;
@@ -134,6 +141,58 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     return o;
 }
 
+// The under-layer is drawn for the square of cells around the camera only (see the renderer).
+@vertex
+fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) -> VOut {
+    var o: VOut;
+    o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
+    o.card = 1u;
+    let n_side = min(u32(2.0 * G.misc.y / SPACING), 600u);
+    let n_near = min((n_side * 38u / 200u) * 2u + 2u, n_side);
+    let m = (n_side - n_near) / 2u;
+    let ii = (ci % n_near + m) + (ci / n_near + m) * n_side;
+    let tuft = tufts[ii];
+    let amount = tuft.a.w;
+    if (amount < 0.0) { return o; }
+    let p = tuft.a.xz;
+    let h = tuft.a.y;
+    let n = tuft.b.xyz;
+    let relc = vec3f(p.x, h + 0.1, p.y) - G.cam_pos.xyz;
+    for (var i = 0u; i < 6u; i++) {
+        let pl = G.frustum[i];
+        if (dot(pl.xyz, relc) + pl.w < -0.5) { return o; }
+    }
+    let h0 = ii * 2654435761u + 12345u;
+    let fade = 1.0 - smoothstep(G.misc.y * 0.24, G.misc.y * 0.38, length(relc));
+    if (fade <= 0.0) { return o; }
+    let cv = vid;
+    let cseed = h0 + (cv / 6u) * 104729u + 77u;
+    let c = cv % 6u;
+    let s = select(-1.0, 1.0, c == 1u || c == 4u || c == 5u);
+    let t = select(0.0, 1.0, c == 2u || c == 3u || c == 5u);
+    let ang = rand_u(cseed) * 6.283;
+    let dir = vec2f(cos(ang), sin(ang));
+    let perp = vec2f(-dir.y, dir.x);
+    let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
+    let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
+    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade);
+    let time = G.cam_pos.w;
+    let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + 0.4) * G.fog.w;
+    let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
+    let q = d + perp * s * 0.085 + top * t;
+    // the root follows the slope of the ground under the tuft
+    let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * 0.085) + n.z * (d.y + perp.y * s * 0.085)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
+    let rel = wp - G.cam_pos.xyz;
+    o.clip = P.view_proj * vec4f(rel, 1.0);
+    o.rel = rel;
+    o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
+    o.color = grass_albedo(p, cseed, 0.45);
+    o.t = t;
+    o.side = s;
+    o.card = cseed | 1u;
+    return o;
+}
+
 // ------------------------------------------------------------------ material
 // Blade colour: meadow-scale drift, per-blade variation, dry straw, pale tips.
 fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
@@ -152,12 +211,39 @@ fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     var s = surface_default();
-    s.albedo = i.color * (1.0 - 0.12 * i.side * i.side);      // faint midrib/edge shading
+    var alb = i.color * (1.0 - 0.12 * i.side * i.side);       // faint midrib/edge shading
+    var tt = i.t;
+    if (i.card != 0u) {
+        // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
+        let x = (i.side * 0.5 + 0.5) * CARD_TEETH;
+        var hit = false;
+        for (var r = 0u; r < 2u; r++) {
+            let xr = x + f32(r) * 0.5;
+            let cell = floor(xr);
+            let ts = i.card + u32(cell) * 2246822519u + r * 3266489917u;
+            let hg = 0.22 + 0.78 * rand_u(ts);
+            let u = i.t / hg;
+            let c = 0.5 + (rand_u(ts + 1u) - 0.5) * 0.4 + (rand_u(ts + 2u) - 0.5) * 1.6 * u * u;
+            if (u < 1.0 && abs(xr - cell - c) < 0.26 * (1.0 - u * 0.85)) {
+                hit = true;
+                tt = u;
+                alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));
+                // dead straw and thatch among the green
+                alb = mix(alb, vec3f(0.15, 0.135, 0.07) * (0.45 + 0.6 * rand_u(ts + 5u)), step(0.80, rand_u(ts + 4u)));
+                alb *= mix(0.50, 1.15, u);
+                break;
+            }
+        }
+        if (!hit) { discard; }
+    }
+    s.albedo = alb;
     s.n = normalize(i.normal);
-    s.rough = 0.5;
+    // matt: a sward looked at towards a low sun must not glare white
+    s.rough = 0.92;
+    s.f0 = 0.025;
     s.wrap = 0.5;
-    s.ao = 0.55 + 0.45 * smoothstep(0.0, 0.7, i.t);           // roots sit in the thatch
-    s.trans = i.color * vec3f(0.9, 1.1, 0.4) * 0.7 * i.t;
+    s.ao = 0.55 + 0.45 * smoothstep(0.0, 0.7, tt);            // roots sit in the thatch
+    s.trans = alb * vec3f(0.9, 1.1, 0.4) * 0.7 * tt * select(1.0, 0.5, i.card != 0u);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
