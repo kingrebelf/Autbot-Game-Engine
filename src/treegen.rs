@@ -20,7 +20,7 @@ use glam::{Mat3, Quat, Vec3};
 pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: u32, // snorm8x4
-    pub color: u32,  // unorm8x4: rgb tint (bark: r tint, g moss, b unused), a = wind weight
+    pub color: u32,  // unorm8x4: rgb tint (bark: r tint, g moss, b below 0.5 rain track, above 0.5 young wood), a = wind weight
     pub uv: [f32; 2],
     pub flags: u32, // bits 0-7 material, 8-15 ambient occlusion, 16-19 lod, 20-27 texture layer
 }
@@ -739,7 +739,10 @@ const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 8.5;
-const NEAR_LEAF_SPRAYS: usize = 250;
+const NEAR_LEAF_SPRAYS: usize = 400;
+/// The lowest of those, the ones a face can come right up to, have leaves folded along the midrib (four
+/// triangles); the rest get one bent quad per leaf, which is what pays for the larger number of boughs.
+const NEAR_LEAF_FOLDED: usize = 110;
 const FLAT_CARD_HEIGHT: f32 = 10.0;
 
 const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
@@ -821,16 +824,26 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
     let base = mesh.vertices.len() as u32;
     let r_ref = if st.r_ref > 0.0 { st.r_ref } else { pts[n / 3].1.max(0.004) };
     // whole repeats around a stem; twigs thinner than one repeat take a slice of the texture (the seam is a hair wide)
-    let around = std::f32::consts::TAU * r_ref / st.tile;
+    // bark features shrink with the stem that carries them: a limb a quarter as thick as the trunk
+    // has plates about half as wide, not the trunk's plates wrapped round it
+    let thin = r_ref / st.base_r.max(0.01);
+    let tile = st.tile * (thin / 0.8).powf(0.55).clamp(0.3, 1.0);
+    let young = 1.0 - smooth01((thin - 0.08) / 0.5);
+    let around = std::f32::consts::TAU * r_ref / tile;
     let rep = if around < 0.7 { around.max(0.05) } else { around.round().max(1.0) };
-    let v_scale = rep / (std::f32::consts::TAU * r_ref);
+    // v advances by the local girth, so the texture keeps its proportions where the stem tapers or flares
+    let v_step = |r: f32, hgt: f32| {
+        let hn = hgt.max(0.0) / st.base_r.max(0.3);
+        let fl = 1.0 + st.flare * (0.55 * (-hn / 1.6).exp() + 0.25 * (-hn / 0.5).exp() + 0.5 * (-hn / 0.55).exp());
+        rep / (std::f32::consts::TAU * (r * fl).clamp(0.3 * r_ref, 2.5 * r_ref))
+    };
     let mut tan = (pts[1].0 - pts[0].0).normalize_or_zero();
     let mut nrm = perp_to(tan, 0.0);
     let mut vlen = 0.0;
     if let Some((cn, ct, cv)) = st.cont {
         nrm = cn;
         tan = ct;
-        vlen = cv / v_scale;
+        vlen = cv;
     }
     let lobes = if st.flare > 0.0 { root_lobes(st.flare_seed) } else { vec![] };
     let mut ring_pos: Vec<Vec3> = Vec::with_capacity(n * stride as usize);
@@ -850,10 +863,10 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
         let bin = tan.cross(nrm);
         if i > 0 {
             let d = (pts[i].0 - pts[i - 1].0).length();
-            vlen += d;
+            vlen += d * v_step(0.5 * (pts[i].1 + pts[i - 1].1), 0.5 * (pts[i].0.y + pts[i - 1].0.y) + 0.05);
             arc += d;
         }
-        vs.push(vlen * v_scale);
+        vs.push(vlen);
         let (c, mut r) = pts[i];
         if st.collar > 0.0 {
             r *= 1.0 + 0.85 * (-(arc - st.collar).max(0.0) / (2.4 * pts[0].1.max(0.01))).exp();
@@ -906,7 +919,7 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
             }
             // moss gathers near the ground and on the upper side of leaning wood
             let moss = st.moss;
-            mesh.vert_ex(p, nv, Vec3::new(st.tint * BARK_TINT, moss, 0.0), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
+            mesh.vert_ex(p, nv, Vec3::new(st.tint * BARK_TINT, moss, if young > 0.0 { 0.5 + 0.5 * young } else { 0.0 }), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
         }
     }
     for i in 0..n - 1 {
@@ -999,7 +1012,7 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
 /// petioles, alternating left and right and crowding towards the tip, each with its own
 /// tilt and droop. Replaces one twig-cluster card.
 #[allow(clippy::too_many_arguments)]
-fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, curl: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
@@ -1031,7 +1044,9 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let base = mesh.vertices.len() as u32;
         // A leaf is not a flat card: it is folded along the midrib, arches along its length, twists a
         // little and its margins curl. Three columns (edge, midrib, edge) by two or three rows.
+        // (`flat`: boughs above head height get one bent quad per leaf; the fold is left to the normal map)
         let rows: &[f32] = if curl { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
+        let cols: &[f32] = if flat { &[-1.0, 1.0] } else { &[-1.0, 0.0, 1.0] };
         let droop = 0.10 + 0.30 * h(jf + 21.0);
         let fold = 0.10 + 0.24 * h(jf + 23.0);
         let twist = (h(jf + 25.0) - 0.5) * 0.9;
@@ -1039,18 +1054,19 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         for &v in rows {
             let q = p + dir * len * v - lface * len * droop * v * v + Vec3::Y * (-0.04 * len * v);
             let wv = wind * (0.7 + 0.5 * v);
-            for s in [-1.0f32, 0.0, 1.0] {
+            for &s in cols {
                 // the fold is deepest mid-leaf; the tip half twists and the margins roll
-                let lift = s.abs() * (fold * (0.6 + 0.8 * v * (1.0 - v) * 2.0) + cup * v) + s * twist * v * 0.5;
+                let lift = if flat { s * twist * v * 0.8 } else { s.abs() * (fold * (0.6 + 0.8 * v * (1.0 - v) * 2.0) + cup * v) + s * twist * v * 0.5 };
                 let pos = q + lside * w * s * (1.0 - 0.12 * fold) + lface * w * lift;
                 let vn = (ln - lside * s * fold * 0.9 * if lface.dot(ln) < 0.0 { -1.0 } else { 1.0 }).normalize_or_zero();
                 mesh.vert_ex(pos, vn, tint, wv, [0.5 + 0.5 * s, v], MAT_LEAF, ao, lod, layer);
             }
         }
+        let nc = cols.len() as u32;
         for r in 0..rows.len() as u32 - 1 {
-            for k in 0..2 {
-                let a = base + r * 3 + k;
-                mesh.quad(a, a + 1, a + 4, a + 3);
+            for k in 0..nc - 1 {
+                let a = base + r * nc + k;
+                mesh.quad(a, a + 1, a + nc + 1, a + nc);
             }
         }
     }
@@ -1080,9 +1096,13 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let wind_wood = |p: Vec3| -> f32 { wind(p) * 0.4 };
     for b in &sk.brs {
         let lvl = b.level.min(3);
-        let sides = d.sides[lvl];
+        let mut sides = d.sides[lvl];
         if sides < 3 {
             continue;
+        }
+        // limbs high in the crown are never seen from closer than their height: fewer sides there
+        if d.lod == 0 && lvl >= 1 && sides > 3 && b.pts[0].0.y > 9.0 && !small {
+            sides = sides * 3 / 4 + (sides % 4 != 0) as u32;
         }
         let step = d.step[lvl];
         let pts: Vec<(Vec3, f32)> = if step > 1 {
@@ -1120,10 +1140,34 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             };
             foot.push((jp, jr));
             let lower = TubeStyle { relief: sp.relief, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
+            let trunk_v0 = mesh.vertices.len();
             let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
             let mut upper = vec![(jp, jr)];
             upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
             tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
+            // Rain gathers in every fork and runs down the stem below it: a dark, damp track on that side.
+            let forks: Vec<(Vec3, Vec3, f32)> = sk.brs.iter().filter(|c| c.level == 1 && c.pts.len() > 1 && c.collar > 0.0).map(|c| {
+                let o = c.pts[1].0 - c.pts[0].0;
+                (c.pts[0].0, Vec3::new(o.x, 0.0, o.z).normalize_or_zero(), (c.pts[0].1 / sp.trunk_radius.max(0.01) * 2.5).min(1.0))
+            }).collect();
+            for v in &mut mesh.vertices[trunk_v0..] {
+                let p = Vec3::from(v.pos);
+                let mut rain = 0.0f32;
+                // the stem's axis at this height
+                let k = b.pts.iter().position(|q| q.0.y > p.y).unwrap_or(b.pts.len() - 1).max(1);
+                let (a0, a1) = (b.pts[k - 1].0, b.pts[k].0);
+                let ax = a0.lerp(a1, ((p.y - a0.y) / (a1.y - a0.y).max(1e-3)).clamp(0.0, 1.0));
+                for &(q, o, w) in &forks {
+                    let dy = q.y - p.y;
+                    if dy < -0.05 { continue; }
+                    let out = Vec3::new(p.x - ax.x, 0.0, p.z - ax.z).normalize_or_zero();
+                    let ang = out.dot(o).clamp(-1.0, 1.0).acos();
+                    // the track fades over several metres
+                    rain = rain.max(w * (-(ang / 0.32) * (ang / 0.32)).exp() * (-dy.max(0.0) / 4.5).exp());
+                }
+                let b = (rain.min(1.0) * 0.49 * 255.0).round() as u32;
+                v.color = (v.color & 0xff00ffff) | (b << 16);
+            }
             // surface roots continue the buttresses along the ground and dive into it
             let tan = (b.pts[1].0 - b.pts[0].0).normalize_or_zero();
             let (fa, fb) = (perp_to(tan, 0.0), tan.cross(perp_to(tan, 0.0)));
@@ -1156,8 +1200,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let near_y = {
         let mut ys: Vec<f32> = sk.cards.iter().map(|c| c.base.y).collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT)
+        (ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT), ys.get(NEAR_LEAF_FOLDED).copied().unwrap_or(f32::MAX))
     };
+    let (near_y, fold_y) = near_y;
     for (i, c) in sk.cards.iter().enumerate() {
         if i % d.card_keep != 0 {
             continue;
@@ -1180,7 +1225,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, Some((&st, 2)), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
@@ -1192,7 +1237,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.35, 6, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.35, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {

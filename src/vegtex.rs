@@ -382,26 +382,38 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let band = pfbm(u, v, 2, 9, 3, 41);
     let fine = pfbm(u, v, 24, 96, 2, 42);
     let silk = pfbm(u, v, 6, 220, 2, 40); // the papery skin has a fine horizontal grain
-    let mut c = Vec3::new(0.60, 0.585, 0.54) * (0.88 + 0.12 * band + 0.05 * fine + 0.05 * silk);
+    let mut c = Vec3::new(0.60, 0.585, 0.54) * (0.86 + 0.14 * band + 0.05 * fine + 0.07 * silk);
     c = mix3(c, Vec3::new(0.58, 0.47, 0.38), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.30); // cream/pink flush
-    c = mix3(c, Vec3::new(0.40, 0.42, 0.36), smoothstep(0.25, 0.7, pfbm(u, v, 4, 3, 3, 39)) * 0.22); // grey-green weathering
-    let mut h = 0.6 + fine * 0.03 + silk * 0.02;
+    c = mix3(c, Vec3::new(0.40, 0.42, 0.36), smoothstep(0.25, 0.7, pfbm(u, v, 4, 3, 3, 39)) * 0.26); // grey-green weathering
+    let mut h = 0.62 + fine * 0.03 + silk * 0.035 + band * 0.03;
     let mut rough = 0.46;
-    // lenticels: thin dark horizontal dashes
+    // lenticels: thin dark horizontal dashes, each a shallow slot with a raised rim
     let (f1, _, id) = pworley(u, v, 5, 34, 44);
     let dash = (1.0 - smoothstep(0.07, 0.17, f1)) * smoothstep(0.30, 0.45, id);
+    let rim = (1.0 - smoothstep(0.17, 0.30, f1)) * smoothstep(0.30, 0.45, id) - dash;
     c = mix3(c, Vec3::new(0.055, 0.045, 0.04), dash * 0.92);
-    h -= dash * 0.10;
+    h += rim.max(0.0) * 0.05 - dash * 0.12;
     let (g1, _, gid) = pworley(u, v, 13, 80, 45);
     let dash2 = (1.0 - smoothstep(0.08, 0.2, g1)) * smoothstep(0.45, 0.6, gid);
     c = mix3(c, Vec3::new(0.19, 0.16, 0.13), dash2 * 0.75);
-    h -= dash2 * 0.04;
-    // peeling: the skin lifts along horizontal tears; under the lifted edge it is shaded and pinkish
-    let pn = pfbm(u, v, 2, 13, 3, 46) + 0.3 * pfbm(u, v, 9, 40, 2, 38);
-    let lip = smoothstep(0.0, 0.07, pn) * (1.0 - smoothstep(0.07, 0.30, pn));
-    let under = (1.0 - smoothstep(0.0, 0.035, pn.abs())) * smoothstep(-0.2, 0.3, band);
-    h += lip * 0.16 - under * 0.10;
-    c = mix3(c, Vec3::new(0.50, 0.36, 0.26), under * 0.55) * (1.0 - under * 0.30);
+    h -= dash2 * 0.05;
+    // Peeling: in horizontal bands the white outer skin has come away. The layer below lies a paper's
+    // thickness lower and is salmon to tan; the torn skin curls up along the band's edges and shades it.
+    let pn = pfbm(u, v, 2, 7, 3, 46) + 0.30 * pfbm(u, v, 8, 34, 2, 38) + 0.08 * pfbm(u, v, 40, 90, 2, 37);
+    let peeled = smoothstep(0.16, 0.19, pn);
+    let curl = smoothstep(0.02, 0.15, pn) * (1.0 - smoothstep(0.15, 0.19, pn));
+    let shade = smoothstep(0.17, 0.20, pn) * (1.0 - smoothstep(0.20, 0.30, pn));
+    let under = mix3(Vec3::new(0.50, 0.37, 0.27), Vec3::new(0.56, 0.50, 0.42), smoothstep(-0.3, 0.4, pfbm(u, v, 5, 11, 3, 36)));
+    c = mix3(c, under * (0.9 + 0.2 * silk), peeled * 0.85);
+    c = mix3(c, Vec3::new(0.66, 0.65, 0.61), curl * 0.6) * (1.0 - shade * 0.45);
+    h += curl * curl * 0.26 - peeled * 0.16;
+    rough += peeled * 0.2 - curl * 0.08;
+    // a second, older generation of thin tears: hairline lips only
+    let pn2 = pfbm(u, v, 3, 19, 3, 146);
+    let lip2 = smoothstep(0.0, 0.05, pn2) * (1.0 - smoothstep(0.05, 0.16, pn2)) * (1.0 - peeled);
+    let under2 = (1.0 - smoothstep(0.0, 0.025, pn2.abs())) * (1.0 - peeled);
+    h += lip2 * 0.10 - under2 * 0.08;
+    c = mix3(c, Vec3::new(0.50, 0.36, 0.26), under2 * 0.5) * (1.0 - under2 * 0.25);
     // black, cracked scars
     let scar_n = pfbm(u, v, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
     let scar = smoothstep(0.47, 0.61, scar_n + 0.05 * pfbm(u, v, 40, 30, 2, 149));
@@ -410,18 +422,25 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.9 * cracks), scar);
     h = h * (1.0 - scar) + scar * (0.40 + 0.55 * cracks);
     rough = rough * (1.0 - scar) + 0.95 * scar;
-    (c, h.clamp(0.0, 1.0), rough)
+    (c, h.clamp(0.0, 1.0), rough.clamp(0.3, 1.0))
 }
 
 fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let mott = pfbm(u, v, 3, 3, 4, 51);
-    let mut c = Vec3::new(0.165, 0.160, 0.148) * (0.84 + 0.30 * mott);
-    let wrinkle = pfbm(u, v, 2, 44, 2, 52);
-    let wr2 = pfbm(u, v, 5, 140, 2, 57);
-    let streak = smoothstep(0.2, 0.6, pfbm(u, v, 18, 1, 3, 53));
-    c *= 1.0 - streak * 0.14; // rain tracks
+    let mut c = Vec3::new(0.165, 0.160, 0.148) * (0.82 + 0.34 * mott);
+    // Elephant skin: the bark is a thin skin that wrinkles across the stem as it thickens. Fine
+    // creases everywhere, deeper ones gathered in bands, none of them running far.
+    let gather = smoothstep(-0.25, 0.35, pfbm(u, v, 3, 5, 3, 150));
+    let w1 = pfbm(u + mott * 0.02, v, 3, 34, 3, 52);
+    let crease = (1.0 - smoothstep(0.0, 0.16, w1.abs())) * (0.25 + 0.75 * gather);
+    let w2 = pfbm(u, v, 7, 110, 2, 57);
+    let crease2 = 1.0 - smoothstep(0.0, 0.22, w2.abs());
+    let w3 = pfbm(u, v, 20, 260, 2, 156);
+    // lenticels: small raised horizontal pimples, in loose rows
+    let (l1, _, lid) = pworley(u, v, 16, 46, 158);
+    let lent = (1.0 - smoothstep(0.10, 0.30, l1)) * smoothstep(0.42, 0.55, lid);
     // crustose lichens: sharp-edged pale and dark blotches
-    let ln = pfbm(u + mott * 0.05, v + wrinkle * 0.02, 5, 4, 4, 58) + 0.45 * pfbm(u, v, 19, 15, 3, 59) + 0.2 * pfbm(u, v, 60, 60, 2, 153);
+    let ln = pfbm(u + mott * 0.05, v + w1 * 0.02, 5, 4, 4, 58) + 0.45 * pfbm(u, v, 19, 15, 3, 59) + 0.2 * pfbm(u, v, 60, 60, 2, 153);
     let blot = smoothstep(0.34, 0.42, ln);
     let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.115, 0.125, 0.095), smoothstep(-0.05, 0.10, pfbm(u, v, 3, 3, 3, 157)));
     c = mix3(c, pale, blot * 0.42);
@@ -429,21 +448,19 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
     c = mix3(c, mix3(Vec3::new(0.16, 0.19, 0.13), Vec3::new(0.20, 0.20, 0.18), id), patch * 0.40);
     let fine = pfbm(u, v, 64, 64, 2, 56);
-    // branch-scar "eyes": a few lens-shaped wrinkle sets
-    let (e1, _, eid, eo) = pworley_v(u, v, 3, 3, 60);
     // one or two old branch scars: a faint chevron of wrinkles, no hard rings
+    let (e1, _, eid, eo) = pworley_v(u, v, 3, 3, 60);
     let eye = if eid > 0.82 { let q = Vec2::new(eo.x * 3.2, eo.y * 7.0 + eo.x.abs() * 3.0).length(); (q * 7.0).sin() * (1.0 - smoothstep(0.2, 0.8, q)) * 0.35 } else { 0.0 * e1 };
-    // short hairline fissures running up the stem, in loose groups
-    let fz = pfbm(u + wrinkle * 0.004, v, 70, 6, 3, 151);
-    let fiss = smoothstep(0.30, 0.46, fz) * smoothstep(-0.1, 0.35, pfbm(u, v, 5, 3, 3, 152));
-    c *= 1.0 - fiss * 0.48;
-    // broad swellings and sinews under the skin: what stops a beech stem reading as a pipe
-    let swell = pfbm(u, v, 3, 2, 3, 154);
-    let sinew = pfbm(u + swell * 0.03, v, 9, 1, 3, 155);
-    c *= 1.0 + 0.10 * sinew + 0.06 * swell;
-    let h = 0.5 + swell * 0.16 + sinew * 0.12 + wrinkle * 0.13 + wr2 * 0.06 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.30;
+    // a few short hairline fissures where the skin has split
+    let fz = pfbm(u + w1 * 0.004, v, 60, 12, 3, 151);
+    let fiss = smoothstep(0.36, 0.50, fz) * smoothstep(0.1, 0.45, pfbm(u, v, 5, 4, 3, 152));
+    c *= 1.0 - fiss * 0.40;
+    // broad swellings under the skin: what stops a beech stem reading as a pipe
+    let swell = pfbm(u, v, 3, 3, 3, 154);
+    c *= (1.0 + 0.07 * swell) * (1.0 - crease * 0.14) * (1.0 - crease2 * 0.06) * (1.0 + lent * 0.10);
+    let h = 0.56 + swell * 0.16 - crease * 0.13 - crease2 * 0.05 + w3 * 0.035 + fine * 0.04 + lent * 0.08 + patch * 0.03 + blot * 0.04 + eye * 0.10 - fiss * 0.22;
     c *= 1.0 - eye.max(0.0) * 0.25;
-    (c * (0.94 + 0.10 * fine + 0.06 * wr2), h.clamp(0.0, 1.0), 0.70 + 0.12 * blot)
+    (c * (0.94 + 0.10 * fine + 0.06 * w3), h.clamp(0.0, 1.0), 0.66 + 0.16 * blot + 0.08 * crease)
 }
 
 fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
@@ -595,8 +612,8 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
         bark(SURF_OAK, 9.0),
-        bark(SURF_BIRCH, 3.4),
-        bark(SURF_BEECH, 5.5),
+        bark(SURF_BIRCH, 4.6),
+        bark(SURF_BEECH, 6.0),
         bark(SURF_MAPLE, 6.0),
         bark(SURF_PINE, 8.0),
         bark(SURF_SPRUCE, 6.0),
