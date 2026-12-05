@@ -143,7 +143,8 @@ fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: 
 fn leaves(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
-    let n = if lod == 0 { 16 } else { 7 };
+    // (up close a patch is a real pile: leaves on leaves, with twig ends and mast between them)
+    let n = if lod == 0 { 21 } else { 7 };
     for k in 0..n {
         let a = rng.range(0.0, std::f32::consts::TAU);
         let rad = 0.36 * rng.next().sqrt();
@@ -158,7 +159,7 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
         let lift = 0.012 + 0.5 * len * pitch.abs().sin() + 0.007 * (k % 5) as f32;
         leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod);
     }
-    for _ in 0..if lod == 0 { 2 } else { 1 } {
+    for _ in 0..if lod == 0 { 3 } else { 1 } {
         let a = rng.range(0.0, std::f32::consts::TAU);
         let start = Vec3::new(rng.range(-0.3, 0.3), 0.006, rng.range(-0.3, 0.3));
         stick(&mut mesh, &rng, start, Vec3::new(a.cos(), 0.0, a.sin()), rng.range(0.12, 0.34), rng.range(0.0025, 0.005), lod, rng.range(0.7, 1.0));

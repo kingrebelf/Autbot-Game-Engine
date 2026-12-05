@@ -539,17 +539,20 @@ pub(crate) fn rock(n: usize) -> Layer {
         // hairline fractures running across the beds
         let (f1, f2, _) = pworley(u + mid * 0.02, v * 0.6 + big * 0.02, 4, 3, 623);
         let frac = 1.0 - smoothstep01((f2 - f1) / 0.012);
-        let crack = seam.max(joint * 0.8).max(frac * 0.6);
+        // Joints and fractures are not drawn into the tile: a few distinctive cracks repeating every
+        // tile read as a stamped motif across a whole cliff. The shader draws them in world space.
+        let _ = (joint, frac);
+        let crack = seam;
         // rounded arrises: blocks fall away towards their edges
-        let round = (-(d_bed.min(d_joint * 1.5)) / 0.012).exp();
+        let round = (-d_bed / 0.012).exp();
         let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
         // blocks stand proud or have dropped out; each face is slightly out of true
         let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
-        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.30 + skew * 0.16 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
+        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
         // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
         let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
         c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);
-        c *= 0.88 + 0.03 * block_id + 0.22 * mid + 0.16 * big + 0.08 * speck;
+        c *= 0.895 + 0.22 * mid + 0.16 * big + 0.08 * speck;
         // iron staining seeping down from seams, dark damp streaks below ledges
         let seep = smoothstep01((pfbm(u, v * 0.25, 26, 3, 3, 638) - 0.15) * 2.5) * (1.0 - smoothstep01((vv - e0) / 0.9));
         c = mix3(c, Vec3::new(0.200, 0.120, 0.060), seep * 0.35 * smoothstep01((big + 0.3) * 2.0));
@@ -559,9 +562,9 @@ pub(crate) fn rock(n: usize) -> Layer {
         // crustose lichen: pale grey-green rosettes, a few mustard ones
         let lich = pworley(u + mid * 0.012, v + big * 0.012, 14, 14, 626);
         let rad = 0.42 * lich.2;
-        let spot = (1.0 - smoothstep01((lich.0 + fine * 0.06 - rad * 0.55) / (rad * 0.35).max(0.01))) * smoothstep01((lich.2 - 0.5) / 0.12) * smoothstep01((big + mid * 0.5 + 0.15) / 0.4) * (1.0 - crack);
+        let spot = (1.0 - smoothstep01((lich.0 + fine * 0.06 - rad * 0.55) / (rad * 0.35).max(0.01))) * smoothstep01((lich.2 - 0.74) / 0.10) * smoothstep01((big + mid * 0.5 + 0.15) / 0.4) * (1.0 - crack);
         let lc = if lich.2 > 0.94 { Vec3::new(0.40, 0.29, 0.085) } else { mix3(Vec3::new(0.33, 0.36, 0.29), Vec3::new(0.43, 0.44, 0.39), (lich.2 * 9.0).fract()) };
-        c = mix3(c, lc * (0.8 + 0.3 * speck), spot * 0.7);
+        c = mix3(c, lc * (0.8 + 0.3 * speck), spot * 0.45);
         (c, h, 0.82 - 0.12 * hb + 0.08 * spot)
     })
 }
@@ -667,6 +670,89 @@ mod tests {
                 let (hx, hz) = (body.height_dir(site.dir(x + e, z), &[]) - h, body.height_dir(site.dir(x, z + e), &[]) - h);
                 let yaw_down = (-hx as f64).atan2(hz as f64).to_degrees();
                 println!("{:13} x {:7.0} z {:7.0} h {:6.1} slope {:4.1} deg dens {:.2} conif {:.2} downhill yaw {:5.0}", names[kind], x, z, h, deg, dens, conif, yaw_down);
+            }
+        }
+    }
+
+    /// Cameras that look square at a steep rock face from 30 m and 80 m with open ground between
+    /// (for ground_shots.sh): `cargo test --release find_cliff_cameras -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn find_cliff_cameras() {
+        use crate::procgen::WPos;
+        use crate::universe::{Cosmos, Universe};
+        let mut cosmos = Cosmos::build(Universe::default_system(1337, 320_000.0), 1337, 40.0).unwrap();
+        let home = cosmos.home;
+        let sp = match cosmos.bodies[home].def.spawn {
+            Some(sp) => sp,
+            None => cosmos.pick_spawn(home),
+        };
+        cosmos.bodies[home].def.spawn = Some(sp);
+        let site = cosmos.site(home, sp[0], sp[1]);
+        let body = cosmos.bodies[home].data.clone();
+        let hgt = |x: f64, z: f64| body.height_dir(site.dir(x, z), &[]);
+        let dens = |x: f64, z: f64| {
+            let dir = site.dir(x, z);
+            let up = dir.as_vec3();
+            let n = body.normal_dir(dir, &[], 2.0);
+            body.forest_density(WPos::from_d(dir * body.radius), up, body.height_dir(dir, &[]), 1.0 - n.dot(up))
+        };
+        let mut found = 0;
+        'grid: for zi in -150..150 {
+            for xi in -150..150 {
+                let (x, z) = (xi as f64 * 12.0 + 5.0, zi as f64 * 12.0 + 1.0);
+                let h = hgt(x, z);
+                if h < body.sea_level + 8.0 {
+                    continue;
+                }
+                let (gx, gz) = ((hgt(x + 2.0, z) - hgt(x - 2.0, z)) as f64 / 4.0, (hgt(x, z + 2.0) - hgt(x, z - 2.0)) as f64 / 4.0);
+                let g = (gx * gx + gz * gz).sqrt();
+                if g < 1.4 {
+                    continue; // under about 55 degrees
+                }
+                let (dx, dz) = (-gx / g, -gz / g); // downhill
+                // the face has to stay steep for at least 14 m of height around this point
+                let mut rise = 0.0;
+                for s in -6..=6 {
+                    let (a, b) = (hgt(x + dx * (s as f64 - 0.5) * 2.0, z + dz * (s as f64 - 0.5) * 2.0), hgt(x + dx * (s as f64 + 0.5) * 2.0, z + dz * (s as f64 + 0.5) * 2.0));
+                    if a - b > 2.2 {
+                        rise += a - b;
+                    }
+                }
+                if rise < 14.0 {
+                    continue;
+                }
+                let mut cams = vec![];
+                for dist in [30.0f64, 80.0] {
+                    let (cx, cz) = (x + dx * dist, z + dz * dist);
+                    let ch = hgt(cx, cz);
+                    if ch < body.sea_level + 1.0 || ch > h - 2.0 {
+                        break;
+                    }
+                    let eye = ch + 1.7;
+                    let mut clear = dens(cx, cz) < 0.03;
+                    let steps = (dist / 4.0) as i32;
+                    for s in 1..steps {
+                        let t = s as f64 / steps as f64;
+                        let (px, pz) = (cx - dx * dist * t, cz - dz * dist * t);
+                        if dens(px, pz) > 0.03 || hgt(px, pz) > eye + (h - eye) * t as f32 - 0.5 {
+                            clear = false;
+                        }
+                    }
+                    if !clear {
+                        break;
+                    }
+                    let yaw = (-dx).atan2(dz).to_degrees();
+                    let pitch = ((h - eye) as f64).atan2(dist).to_degrees();
+                    cams.push(format!("{:.0},{:.0},1.7,{:.0},{:.0}", cx, cz, yaw, pitch));
+                }
+                if cams.len() == 2 {
+                    println!("face x {x:.0} z {z:.0} h {h:.0} rise {rise:.0} m: 30 m \"{}\"  80 m \"{}\"", cams[0], cams[1]);
+                    found += 1;
+                    if found >= 12 {
+                        break 'grid;
+                    }
+                }
             }
         }
     }
