@@ -419,13 +419,22 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // leaves deep in the crown or near the ground see little open sky
         s.sky_vis = mix(0.3, 1.0, height01 * height01);
     } else {
-        s.f0 = 0.03;
+        // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
+        // shaded trunks turn blue
+        s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
         // trunks stand under the canopy
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.
-    let col = lit(s, i.rel + m.depth, i.clip.xy);
+    var col = lit(s, i.rel + m.depth, i.clip.xy);
+    if (!foliage && (i.mat & 0xffu) == MAT_BARK) {
+        // sunlight thrown back up by the forest floor: without it the shaded side of a trunk has only the
+        // blue of the sky and reads as painted blue
+        let sun_up = max(dot(s.up, G.sun_dir.xyz), 0.0);
+        let side = 0.5 - 0.5 * dot(s.n, s.up);
+        col += s.albedo * G.sun_color.rgb * G.sun_dir.w * sun_up * vec3f(0.085, 0.095, 0.045) * side * s.ao;
+    }
     return apply_fog(col, i.rel);
 }
 

@@ -1614,7 +1614,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     }
                     let l0 = mesh_skeleton(&sp, &g.sk, LOD0);
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.cards >= 8 || sp.leaf == LEAF_SPRUCE { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
+                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE { Detail { card_keep: 3, card_scale: 1.45, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let mut ysum = 0.0;

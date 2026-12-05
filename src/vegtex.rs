@@ -431,10 +431,10 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
 }
 
 fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
-    let wu = pfbm(u, v, 4, 4, 3, 61) * 0.04;
-    let wv = pfbm(u, v, 4, 3, 3, 65) * 0.06;
+    let wu = pfbm(u, v, 4, 4, 3, 61) * 0.05 + pfbm(u, v, 17, 13, 2, 67) * 0.022;
+    let wv = pfbm(u, v, 4, 3, 3, 65) * 0.09 + pfbm(u, v, 15, 11, 2, 68) * 0.03;
     let (f1, f2, id, _) = pworley_v(u + wu, v + wv, 9, 4, 62);
-    let plate = smoothstep(0.0, 0.26, f2 - f1);
+    let plate = smoothstep(0.0, 0.26, f2 - f1 + pfbm(u, v, 34, 26, 2, 69) * 0.07);
     // each plate is a stack of thin flakes: terraces stepping down towards its edge
     let q = pfbm(u, v, 9, 13, 3, 63) * 0.35 + (1.0 - f1) * 0.9 + id * 0.7;
     let steps = 5.0;
@@ -448,7 +448,7 @@ fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let mut c = mix3(Vec3::new(0.105, 0.078, 0.066), Vec3::new(0.135, 0.118, 0.112), tone);
     c = mix3(c, Vec3::new(0.17, 0.10, 0.06), smoothstep(0.55, 0.95, pfbm(u, v, 14, 14, 3, 64) * 0.5 + 0.5 + 0.3 * edge) * 0.30);
     c *= (1.0 - edge * 0.30) * (0.9 + 0.2 * fine);
-    c = mix3(Vec3::new(0.042, 0.026, 0.020), mix3(Vec3::new(0.12, 0.062, 0.036), c, smoothstep(0.15, 0.5, plate)), smoothstep(0.0, 0.45, plate));
+    c = mix3(Vec3::new(0.060, 0.040, 0.030), mix3(Vec3::new(0.12, 0.062, 0.036), c, smoothstep(0.15, 0.5, plate)), smoothstep(0.0, 0.45, plate));
     (c, h, 0.86)
 }
 
@@ -463,7 +463,7 @@ fn spruce_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let h = (scale * (0.38 + 0.42 * lift + 0.15 * id) + fine * 0.05).clamp(0.0, 1.0);
     let mut c = mix3(Vec3::new(0.105, 0.080, 0.070), Vec3::new(0.160, 0.135, 0.125), id) * (0.88 + 0.24 * fine);
     c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.28 * (1.0 - id)); // freshly exposed, reddish
-    c = mix3(Vec3::new(0.040, 0.028, 0.024), c, scale);
+    c = mix3(Vec3::new(0.070, 0.054, 0.046), c, scale);
     let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale * smoothstep(0.3, 0.6, id);
     c = mix3(c, Vec3::new(0.17, 0.19, 0.16), lichen * 0.28);
     (c, h, 0.9)
