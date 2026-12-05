@@ -195,14 +195,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (tr > 0.0) {
         let back = clamp(-ndl_raw * 0.7 + 0.3, 0.0, 1.0);
         let fwd = pow(max(dot(-v, L), 0.0), 3.0);
-        col += s.trans * sun * sh * (back * 0.55 + fwd * 0.9);
+        col += s.trans * sun * sh * (back * 0.8 + fwd * 1.5);
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
     let occ = s.ao * ss.a;
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.90, 1.0, 0.78), vec3f(1.0), sky_vis);
-    var amb = sky_ambient(nu) * sky_vis * sky_tint + canopy_light(sky_vis);
+    // A surface that does not face straight up sees ground instead of sky over part of
+    // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
+    let down = 0.5 - 0.5 * nu.y;
+    let ground_alb = vec3f(0.17, 0.15, 0.085);
+    let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
+        + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
+    var amb = sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
+        + canopy_light(sky_vis) + ground_alb * ground_irr * down;
     col += s.albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5;

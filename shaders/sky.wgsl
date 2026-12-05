@@ -102,46 +102,80 @@ fn vs(@builtin(vertex_index) vid: u32) -> VOut {
     return o;
 }
 
-fn cloud_density(p: WPos) -> f32 {
-    let base = fbm3(p, 5, 14u, 5u, 101u) * 0.5 + 0.5;
+// Cloud density at a point `h` (0 base .. 1 top) of the way up the cloud slab:
+// flat bases, and tops that thin out into rounded towers.
+fn cloud_density(p: WPos, h: f32) -> f32 {
+    let base = fbm3(p, 4, 14u, 5u, 101u) * 0.5 + 0.5;
     let detail = fbm3(p, 3, 11u, 4u, 102u) * 0.5 + 0.5;
-    return smoothstep(0.50, 0.78, base + (detail - 0.5) * 0.22);
+    let rise = h * h * 0.24;
+    let d = smoothstep(0.60 + rise, 0.78 + rise, base + (detail - 0.5) * (0.16 + 0.22 * h));
+    return d * smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.85, 1.0, h));
 }
 
-// One cumulus layer, lit with a short march towards the sun (Beer + powder),
-// forward scattering for silver linings and sky light from above and below.
-fn clouds(dir: vec3f, sky: vec3f) -> vec4f {
+fn cloud_coarse(p: WPos, h: f32) -> f32 {
+    let base = fbm3(p, 3, 14u, 5u, 101u) * 0.5 + 0.5;
+    let rise = h * h * 0.24;
+    return smoothstep(0.60 + rise, 0.78 + rise, base) * smoothstep(0.0, 0.10, h);
+}
+
+const CLOUD_BASE: f32 = 1900.0;
+const CLOUD_TOP: f32 = 3100.0;
+const CLOUD_STEPS: i32 = 5;
+
+// A cumulus slab marched front to back, each sample lit with a short march
+// towards the sun (Beer + powder), forward scattering for silver linings and
+// sky light that is brighter towards the tops.
+fn clouds(dir: vec3f, sky: vec3f, jitter: f32) -> vec4f {
     if (dir.y <= 0.01 || G.space.y < 0.5) { return vec4f(0.0); }
-    let t = (2200.0 - G.cam_pos.y) / dir.y;
-    if (t < 0.0) { return vec4f(0.0); } // above the cloud layer
-    // world-anchored (body space) so the clouds stay put as the camera moves
-    let p = wpos_add(wpos_from_rel(0u, dir * t), vec3f(G.cam_pos.w * 6.0, 0.0, G.cam_pos.w * 2.0));
-    let d = cloud_density(p);
-    if (d <= 0.001) { return vec4f(0.0); }
+    let t0 = (CLOUD_BASE - G.cam_pos.y) / dir.y;
+    if (t0 < 0.0) { return vec4f(0.0); } // inside or above the cloud layer
+    let t1 = (CLOUD_TOP - G.cam_pos.y) / dir.y;
+    let dt = (t1 - t0) / f32(CLOUD_STEPS);
+    let drift = vec3f(G.cam_pos.w * 6.0, 0.0, G.cam_pos.w * 2.0);
     let L = G.sun_dir.xyz;
-    // optical depth towards the sun through a slab ~500 m thick
-    let step = (L * body_rot(0u)) / max(L.y, 0.12) * 120.0;
-    var od = 0.0;
-    for (var k = 1; k <= 4; k++) {
-        od += cloud_density(wpos_add(p, step * f32(k))) * 0.55;
-    }
-    od += d * 0.5;
-    // multiple scattering keeps thick cloud from going black
-    let beer = 0.42 + 0.58 * exp(-od * 0.7);
-    let powder = 1.0 - exp(-d * 5.0);
+    let Lb = L * body_rot(0u);
+    let lstep = 260.0;
+    let lrise = L.y * lstep / (CLOUD_TOP - CLOUD_BASE);
     let mu = dot(dir, L);
     let g = 0.75;
     let hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.25;
     let sun = G.sun_color.rgb * G.sun_dir.w;
     let zen = sky_radiance(vec3f(0.0, 1.0, 0.0));
-    var col = sun * (beer * (1.0 + 0.7 * powder) * (1.1 + hg));
-    col += zen * (1.1 + 0.5 * (1.0 - d));          // sky light from above and the sides
-    col += sun * max(L.y, 0.0) * 0.06 * d;          // ground bounce on the base
-    let alpha = smoothstep(0.0, 0.5, d) * smoothstep(0.01, 0.12, dir.y);
+    let sigma = 0.007;
+    var trans = 1.0;
+    var col = vec3f(0.0);
+    var t_mean = 0.0;
+    for (var k = 0; k < CLOUD_STEPS; k++) {
+        let f = (f32(k) + jitter) / f32(CLOUD_STEPS);
+        let t = t0 + (t1 - t0) * f;
+        // world-anchored (body space) so the clouds stay put as the camera moves
+        let p = wpos_add(wpos_from_rel(0u, dir * t), drift);
+        let d = cloud_density(p, f);
+        if (d <= 0.002) { continue; }
+        var od = d * 0.5;
+        // one cheap tap towards the sun, plus the cloud's own depth above this sample
+        let hq = f + lrise;
+        if (hq < 1.0) { od += cloud_coarse(wpos_add(p, Lb * lstep), hq) * 2.2; }
+        od += d * (1.0 - f) * 1.6;
+        // multiple scattering keeps thick cloud from going black
+        let beer = 0.20 + 0.80 * exp(-od * 0.9);
+        let powder = 1.0 - exp(-d * 5.0);
+        var lum = sun * (beer * (1.0 + 0.7 * powder) * (1.1 + hg));
+        lum += zen * (0.5 + 1.0 * f);                       // sky light, stronger near the tops
+        lum += sun * max(L.y, 0.0) * 0.07 * (1.0 - f);        // ground bounce on the base
+        let a = 1.0 - exp(-d * dt * sigma);
+        col += lum * a * trans;
+        t_mean += t * a * trans;
+        trans *= 1.0 - a;
+        if (trans < 0.03) { break; }
+    }
+    let alpha = (1.0 - trans) * smoothstep(0.01, 0.12, dir.y);
+    if (alpha <= 0.001) { return vec4f(0.0); }
+    col /= max(1.0 - trans, 1e-4);
     // aerial perspective on distant clouds
-    let far = 1.0 - exp(-t * 2.2e-5);
+    let far = 1.0 - exp(-(t_mean / max(1.0 - trans, 1e-4)) * 2.2e-5);
     col = mix(col, sky * 1.1, far);
-    return vec4f(col, alpha * 0.97);
+    return vec4f(col, alpha * 0.98);
 }
 
 @fragment
@@ -183,7 +217,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let h = hash2(i32(floor(s.x)), i32(floor(s.y)), 77u + fid);
         col += vec3f(select(0.0, 0.6, (h & 0xfffu) < 3u) * star_vis);
     }
-    let cl = clouds(dir, col);
+    let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
+    let cl = clouds(dir, col, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
     col = mix(col, cl.rgb, cl.a);
     return vec4f(col, 1.0);
 }
