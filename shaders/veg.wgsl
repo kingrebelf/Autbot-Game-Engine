@@ -456,7 +456,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // never reads as a pattern, darker rain-streaked sides and paler bleached tops
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
-        m.albedo = a.rgb * i.color.r * select(0.50, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, 1.1, smoothstep(0.2, 0.9, on.y));
+        m.albedo = a.rgb * i.color.r * select(0.36, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
         if (bedrock) {
             // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)
