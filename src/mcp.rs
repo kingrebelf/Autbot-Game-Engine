@@ -64,12 +64,11 @@ impl EngineBackend {
             return Ok(());
         }
         // did an engine we started die?
-        if let Some(c) = self.child.as_mut() {
-            if let Ok(Some(status)) = c.try_wait() {
+        if let Some(c) = self.child.as_mut()
+            && let Ok(Some(status)) = c.try_wait() {
                 self.child = None;
                 log::warn!("the engine exited ({status}); starting it again");
             }
-        }
         if self.child.is_none() {
             if api::port_in_use(self.port) {
                 return Err(unavailable(format!("port {} is used by another program that is not an Autbot engine. Pick another with: autbot mcp --port <n>", self.port)));
@@ -90,12 +89,11 @@ impl EngineBackend {
             if api::health(self.port) {
                 return Ok(());
             }
-            if let Some(c) = self.child.as_mut() {
-                if let Ok(Some(status)) = c.try_wait() {
+            if let Some(c) = self.child.as_mut()
+                && let Ok(Some(status)) = c.try_wait() {
                     self.child = None;
                     return Err(unavailable(format!("the engine stopped while starting ({status}). Run 'autbot{} --port {}' in a terminal to see why (a missing or outdated GPU driver is the usual cause).", if self.headless { " headless" } else { "" }, self.port)));
                 }
-            }
         }
         Err(unavailable("the engine did not start within 120 s".into()))
     }
@@ -112,8 +110,8 @@ impl Drop for EngineBackend {
     /// A headless engine we started has no other owner: stop it when the client
     /// goes away. A windowed one is left running for the person at the screen.
     fn drop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            if self.headless {
+        if let Some(mut c) = self.child.take()
+            && self.headless {
                 let _ = api::call(self.port, "command", json!({"line": "quit"}));
                 for _ in 0..20 {
                     if matches!(c.try_wait(), Ok(Some(_))) {
@@ -124,7 +122,6 @@ impl Drop for EngineBackend {
                 let _ = c.kill();
                 let _ = c.wait();
             }
-        }
     }
 }
 

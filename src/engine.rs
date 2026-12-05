@@ -320,13 +320,12 @@ impl Engine {
         let list: Vec<Entity> = self.scripts.ctx.borrow().entities.clone();
         let mut extra = vec![];
         for e in &list {
-            if let Some(sp) = e.mesh.strip_prefix("tree:") {
-                if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
+            if let Some(sp) = e.mesh.strip_prefix("tree:")
+                && let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
                     let wp = self.entity_world_pos(e);
                     extra.push(crate::forest::Instance::new(wp, ai as u32, (e.rotation[0] / 360.0).rem_euclid(1.0), e.scale[1]));
                     continue;
                 }
-            }
             let Some(mesh) = self.mesh_for(&e.mesh) else { continue };
             let wp = self.entity_world_pos(e);
             ents.push(EntityDraw {
@@ -386,12 +385,11 @@ impl Engine {
         if self.mesh_failures.contains_key(name) {
             return None;
         }
-        if let Some(sp) = name.strip_prefix("tree:") {
-            if let Some(a) = self.archetypes.iter().find(|a| a.species.name == sp) {
+        if let Some(sp) = name.strip_prefix("tree:")
+            && let Some(a) = self.archetypes.iter().find(|a| a.species.name == sp) {
                 let m = a.lods[0].clone();
                 return Some(self.renderer.add_entity_mesh(name, &m));
             }
-        }
         if let Err(e) = crate::agent::check_path(name, None) {
             self.console.print(format!("mesh '{name}' refused: {e}"));
             self.mesh_failures.insert(name.to_string(), e);
@@ -465,11 +463,10 @@ impl Engine {
                 self.screenshot_dir.join(format!("shot_{}.png", self.started.elapsed().as_millis()))
             }
         };
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-        }
         img.save(&path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
         let full = std::fs::canonicalize(&path).unwrap_or(path).display().to_string();
         Ok(full.strip_prefix(r"\\?\").map(String::from).unwrap_or(full))
@@ -1175,11 +1172,10 @@ impl Engine {
                 let old = self.settings.clone();
                 // work on a copy: if any value is bad, nothing changes
                 let mut next = self.settings.clone();
-                if let Some(preset) = p.get("preset").and_then(|v| v.as_str()) {
-                    if !next.apply_preset(preset) {
+                if let Some(preset) = p.get("preset").and_then(|v| v.as_str())
+                    && !next.apply_preset(preset) {
                         return Err(format!("unknown preset '{preset}' (low, medium, high, ultra)"));
                     }
-                }
                 for (k, v) in p.as_object().ok_or("object expected")? {
                     if k != "preset" {
                         next.set_checked(k, v.clone())?;

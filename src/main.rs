@@ -154,8 +154,8 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         passthrough: vec![],
     };
     let mut i = 0;
-    if let Some(first) = args.first() {
-        if !first.starts_with('-') {
+    if let Some(first) = args.first()
+        && !first.starts_with('-') {
             if !COMMANDS.contains(&first.as_str()) {
                 let hint = settings::suggest(first, COMMANDS.iter().copied()).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
                 return Err(format!("unknown command '{first}'.{hint} Commands: {}", COMMANDS.join(", ")));
@@ -163,7 +163,6 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             o.command = first.clone();
             i = 1;
         }
-    }
     while i < args.len() {
         let a = args[i].as_str();
         let start = i;
@@ -594,7 +593,7 @@ impl WinState {
         self.surface.configure(&self.engine.renderer.device, &self.config);
         self.engine.renderer.resize(w, h);
         self.engine.ui.window_size = (w, h);
-        if self.window.fullscreen().is_none() && self.window.is_maximized() == false {
+        if self.window.fullscreen().is_none() && !self.window.is_maximized() {
             self.windowed_size = (w, h);
         }
     }
@@ -970,13 +969,12 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: DeviceEvent) {
         let Some(st) = self.state.as_mut() else { return };
-        if let DeviceEvent::MouseMotion { delta } = event {
-            if st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
+        if let DeviceEvent::MouseMotion { delta } = event
+            && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let sens = 0.0022 * (st.engine.settings.fov / 70.0);
                 st.engine.player.yaw = (st.engine.player.yaw + delta.0 as f32 * sens).rem_euclid(std::f32::consts::TAU);
                 st.engine.player.pitch = (st.engine.player.pitch - delta.1 as f32 * sens).clamp(-1.55, 1.55);
             }
-        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -998,11 +996,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 st.cursor = (position.x as f32, position.y as f32);
-                if st.engine.ui.menu_open && !st.engine.ui.help_open {
-                    if let Some((row, _)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                if st.engine.ui.menu_open && !st.engine.ui.help_open
+                    && let Some((row, _)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
                         st.engine.ui.menu_sel = row;
                     }
-                }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 if st.engine.ui.help_open {

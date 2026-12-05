@@ -269,11 +269,10 @@ impl Settings {
         if cur.is_number() && !value.is_number() {
             return Err(format!("{key} expects a number"));
         }
-        if key == "time_of_day" {
-            if let Some(x) = value.as_f64().filter(|x| x.is_finite()) {
+        if key == "time_of_day"
+            && let Some(x) = value.as_f64().filter(|x| x.is_finite()) {
                 value = serde_json::json!(x.rem_euclid(24.0));
             }
-        }
         check_range(key, &value)?;
         self.set_field(key, value)
     }
@@ -302,11 +301,10 @@ impl Settings {
                 map.insert(i.key.to_string(), if was_int { serde_json::json!(fixed as u64) } else { serde_json::json!(fixed) });
             }
         }
-        if !notes.is_empty() {
-            if let Ok(s) = serde_json::from_value(obj) {
+        if !notes.is_empty()
+            && let Ok(s) = serde_json::from_value(obj) {
                 *self = s;
             }
-        }
         notes
     }
 

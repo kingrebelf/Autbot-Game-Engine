@@ -249,11 +249,10 @@ impl Scripts {
         let c = ctx.clone();
         r.register_fn("add_tag", move |id: i64, tag: &str| {
             let mut c = c.borrow_mut();
-            if let Some(i) = c.find(id) {
-                if !c.entities[i].tags.iter().any(|t| t == tag) {
+            if let Some(i) = c.find(id)
+                && !c.entities[i].tags.iter().any(|t| t == tag) {
                     c.entities[i].tags.push(tag.to_string());
                 }
-            }
         });
         let c = ctx.clone();
         r.register_fn("cmd", move |s: &str| c.borrow_mut().commands.push(s.to_string()));
@@ -325,11 +324,10 @@ impl Scripts {
     }
 
     fn compile(&mut self, key: &str, src: &str) -> Option<AST> {
-        if let Some((s, ast)) = self.cache.get(key) {
-            if s == src {
+        if let Some((s, ast)) = self.cache.get(key)
+            && s == src {
                 return ast.clone();
             }
-        }
         let ast = match self.rhai.compile(src) {
             Ok(a) => {
                 // new source: forget the old error so the same message is reported again if it comes back

@@ -93,11 +93,10 @@ pub fn check_path(path: &str, write_exts: Option<&[&str]>) -> Result<PathBuf, St
 }
 
 fn ensure_parent(path: &Path) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
         }
-    }
     Ok(())
 }
 
@@ -606,9 +605,9 @@ fn ray_entity(ent: &Entity, wp: Vec3, o: Vec3, d: Vec3, max_t: f32) -> Option<Ra
     let inv = m.inverse();
     let lo = inv.transform_point3(o);
     let ld = inv.transform_vector3(d);
-    let local_n;
+    
     let t;
-    if ent.mesh == "sphere" {
+    let local_n = if ent.mesh == "sphere" {
         // |lo + t ld|^2 = 0.25
         let a = ld.length_squared();
         let b = 2.0 * lo.dot(ld);
@@ -624,7 +623,7 @@ fn ray_entity(ent: &Entity, wp: Vec3, o: Vec3, d: Vec3, max_t: f32) -> Option<Ra
         if t < 0.0 || t > max_t {
             return None;
         }
-        local_n = (lo + ld * t).normalize_or_zero();
+        (lo + ld * t).normalize_or_zero()
     } else {
         let mut tmin = 0.0f32;
         let mut tmax = max_t;
@@ -657,8 +656,8 @@ fn ray_entity(ent: &Entity, wp: Vec3, o: Vec3, d: Vec3, max_t: f32) -> Option<Ra
         t = tmin;
         let mut n = Vec3::ZERO;
         n[axis] = sign;
-        local_n = n;
-    }
+        n
+    };
     let normal = inv.transpose().transform_vector3(local_n).normalize_or_zero();
     Some(RayHit { t, normal })
 }

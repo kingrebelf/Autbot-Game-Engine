@@ -381,8 +381,8 @@ pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcEr
 /// Entry point for requests from the HTTP server.
 pub fn handle(e: &mut Engine, req: ApiRequest) {
     let ApiRequest { method, params, reply } = req;
-    if let Some(tool) = find(&method) {
-        if let Handler::Deferred(f) = tool.handler {
+    if let Some(tool) = find(&method)
+        && let Handler::Deferred(f) = tool.handler {
             match tool.validate(&params) {
                 Ok(()) => f(e, &params, reply),
                 Err(m) => {
@@ -391,7 +391,6 @@ pub fn handle(e: &mut Engine, req: ApiRequest) {
             }
             return;
         }
-    }
     let r = call(e, &method, &params);
     let _ = reply.send(r);
 }

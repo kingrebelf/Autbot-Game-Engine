@@ -191,7 +191,7 @@ fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], mes
                 Some(idx) => idx.into_u32().collect(),
                 None => (0..count).collect(),
             };
-            if indices.iter().any(|i| *i >= count) || indices.len() % 3 != 0 {
+            if indices.iter().any(|i| *i >= count) || !indices.len().is_multiple_of(3) {
                 *skipped += 1;
                 continue;
             }

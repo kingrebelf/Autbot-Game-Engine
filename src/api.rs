@@ -461,7 +461,7 @@ mod tests {
         assert!(post("", r#"{"method":"x"}"#).starts_with("HTTP/1.1 200"));
         assert!(post("Origin: https://evil.example\r\n", r#"{"method":"x"}"#).starts_with("HTTP/1.1 403"));
         assert!(post("Origin: http://localhost:5173\r\n", r#"{"method":"x"}"#).starts_with("HTTP/1.1 200"));
-        assert!(raw(format!("POST /rpc HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")).starts_with("HTTP/1.1 403"));
+        assert!(raw("POST /rpc HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string()).starts_with("HTTP/1.1 403"));
         assert!(raw(format!("DELETE /rpc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")).starts_with("HTTP/1.1 405"));
         assert!(raw(format!("GET /nope HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")).starts_with("HTTP/1.1 404"));
         assert!(raw(format!("GET /tools HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")).contains("describe_engine"));
