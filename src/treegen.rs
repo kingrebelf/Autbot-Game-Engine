@@ -279,7 +279,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
         Species { height: 2.1, trunk_radius: 0.022, bark: SURF_MAPLE, bark_tile: 0.3, leaf: LEAF_SHRUB, card: 0.42, limbs: 6, branch_n: 5, cards: 8, seed: 808, ..b("bush", Bush) },
-        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 14, cards: 7, seed: 909, ..b("sapling", Sapling) },
+        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 13, cards: 7, seed: 909, ..b("sapling", Sapling) },
         Species { height: 0.85, leaf: LEAF_FERN, limbs: 11, seed: 1010, ..b("fern", Fern) },
         Species { height: 0.75, leaf: LEAF_GRASS, limbs: 4, card: 0.7, seed: 1111, ..b("tallgrass", Card) },
         Species { height: 0.34, leaf: LEAF_FLOWER_W, limbs: 5, card: 0.34, seed: 1212, ..b("flower", Card) },
@@ -508,6 +508,13 @@ impl<'a> Gen<'a> {
                 self.card(ep, ed, Vec3::Y, sp.card);
                 // pendulous branchlets: curtains of spray hanging from the bough. Seen from the side
                 // they are what closes the crown; the flat sprays above are edge-on from there.
+                // short sprays right at the trunk hide the bare pole, and the leader's whorls are filled out
+                self.card(p + hz * 0.05, hz * 0.55 - Vec3::Y * 0.8, hz.cross(Vec3::Y), sp.card * 0.8);
+                if tt > 0.6 {
+                    let (mp, _, md) = sample_path(&pts, 0.3);
+                    self.card(mp, md + Vec3::Y * 0.2, Vec3::Y, sp.card * 0.7);
+                    self.card(mp, md - Vec3::Y * 0.9, hz.cross(Vec3::Y), sp.card * 0.7);
+                }
                 let hang = (len / 0.24).ceil() as u32;
                 for j in 0..hang {
                     let bt = 0.18 + 0.8 * (j as f32 + self.rng.next()) / hang as f32;
@@ -978,7 +985,7 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
     if let Some((st, segs)) = twig {
-        let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), 0.0045 - 0.003 * j as f32 / segs as f32)).collect();
+        let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), 0.0032 - 0.0020 * j as f32 / segs as f32)).collect();
         tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
     }
     for j in 0..leaves {
@@ -998,21 +1005,34 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         // leaves on one shoot differ a good deal in size; the ones nearest the base are the smallest
         let len = leaf_len * (0.48 + 0.62 * h(jf + 13.0)) * (0.8 + 0.2 * t) * if last { 1.1 } else { 1.0 };
         let w = len * 0.5;
-        let shade = 0.74 + 0.26 * h(jf + 15.0);
-        let tint = Vec3::new(shade * (0.92 + 0.16 * h(jf + 17.0)), shade, shade * (0.85 + 0.15 * h(jf + 19.0)));
+        // no two leaves the same green: young ones paler and yellower, old ones dark and dull
+        let shade = 0.62 + 0.38 * h(jf + 15.0);
+        let tint = Vec3::new(shade * (0.82 + 0.30 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
         let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -1.1 } else { 1.1 }).normalize_or_zero();
         let base = mesh.vertices.len() as u32;
-        let rows: &[f32] = if curl { &[0.0, 0.55, 1.0] } else { &[0.0, 1.0] };
-        let droop = 0.10 + 0.25 * h(jf + 21.0);
+        // A leaf is not a flat card: it is folded along the midrib, arches along its length, twists a
+        // little and its margins curl. Three columns (edge, midrib, edge) by two or three rows.
+        let rows: &[f32] = if curl { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
+        let droop = 0.10 + 0.30 * h(jf + 21.0);
+        let fold = 0.10 + 0.24 * h(jf + 23.0);
+        let twist = (h(jf + 25.0) - 0.5) * 0.9;
+        let cup = (h(jf + 27.0) - 0.35) * 0.35;
         for &v in rows {
             let q = p + dir * len * v - lface * len * droop * v * v + Vec3::Y * (-0.04 * len * v);
             let wv = wind * (0.7 + 0.5 * v);
-            mesh.vert_ex(q - lside * w, ln, tint, wv, [0.0, v], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(q + lside * w, ln, tint, wv, [1.0, v], MAT_LEAF, ao, lod, layer);
+            for s in [-1.0f32, 0.0, 1.0] {
+                // the fold is deepest mid-leaf; the tip half twists and the margins roll
+                let lift = s.abs() * (fold * (0.6 + 0.8 * v * (1.0 - v) * 2.0) + cup * v) + s * twist * v * 0.5;
+                let pos = q + lside * w * s * (1.0 - 0.12 * fold) + lface * w * lift;
+                let vn = (ln - lside * s * fold * 0.9 * if lface.dot(ln) < 0.0 { -1.0 } else { 1.0 }).normalize_or_zero();
+                mesh.vert_ex(pos, vn, tint, wv, [0.5 + 0.5 * s, v], MAT_LEAF, ao, lod, layer);
+            }
         }
         for r in 0..rows.len() as u32 - 1 {
-            let a = base + r * 2;
-            mesh.quad(a, a + 1, a + 3, a + 2);
+            for k in 0..2 {
+                let a = base + r * 3 + k;
+                mesh.quad(a, a + 1, a + 4, a + 3);
+            }
         }
     }
 }
@@ -1132,13 +1152,13 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         match single {
             // trees: only the boughs that hang down to where one can stand under them
             Some((layer, frac)) if !small && c.base.y < near_y => {
-                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                 // leaves at their true size (a beech leaf is 8 cm, not 18): more of them per shoot instead
-                emit_spray(&mut mesh, c, layer, c.len * frac * 0.72, 13, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 0.76, 11, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
             }
             Some((layer, frac)) if small => {
-                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.15, if sp.form == Form::Bush { 13 } else { 9 }, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.35, 6, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {

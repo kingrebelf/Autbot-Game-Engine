@@ -354,16 +354,19 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     // cross cracks cut the plates into blocks; they never reach the furrow floor
     let (g1, g2, gid, _) = pworley_v(u + wu * 1.6, v + wv * 0.6, p.fx * 2, p.fy * 5, s + 33);
     let crack = (1.0 - smoothstep(0.0, 0.09, g2 - g1)) * p.blocks * smoothstep(0.25, 0.6, gid + 0.3 * id);
-    let fib = pfbm(u, v, p.fx * 9, 7, 3, s + 23); // vertical fibres
+    let fib = pfbm(u, v, p.fx * 9, 7, 3, s + 23) * 0.6 + pfbm(u + wu * 0.5, v, 230, 12, 2, s + 41) * 0.7; // vertical fibres, coarse and hair-fine
     let flake = pfbm(u, v, 40, 56, 3, s + 24);
     let fine = pfbm(u, v, 160, 200, 2, s + 28);
     let big = pfbm(u, v, 3, 3, 3, s + 25);
-    let h = (top * (0.66 + 0.22 * id + 0.10 * big) - crack * 0.20 * top + (fib * 0.045 + flake * 0.05 + fine * 0.02) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
+    // plates are stacks of flakes whose edges lift: terraces that step down towards the furrow
+    let lam = top * 2.6 + flake * 0.55 + id * 3.0;
+    let lip = smoothstep(0.0, 0.25, lam.fract()) * (1.0 - smoothstep(0.25, 1.0, lam.fract()));
+    let h = (top * (0.60 + 0.22 * id + 0.10 * big) + lip * 0.09 * smoothstep(0.15, 0.6, top) - crack * 0.20 * top + (fib * 0.075 + flake * 0.06 + fine * 0.025) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
     let mut c = mix3(p.deep, p.ridge * (0.82 + 0.36 * id), smoothstep(0.06, 0.62, h));
     // weathered, paler plate tops; the shoulders keep the warmer inner bark
     c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
     c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.30);
-    c *= (0.86 + 0.20 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.35);
+    c *= (0.84 + 0.30 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.35) * (0.90 + 0.22 * lip);
     // crustose lichen and a green algae film in patches, on the plate tops only
     let lichen = smoothstep(0.18, 0.5, pfbm(u, v, 4, 4, 4, s + 31)) * smoothstep(0.6, 0.85, h) * smoothstep(-0.1, 0.4, flake);
     c = mix3(c, Vec3::new(0.25, 0.27, 0.22), lichen * 0.45);
@@ -430,8 +433,8 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     // short hairline fissures running up the stem, in loose groups
     let fz = pfbm(u + wrinkle * 0.004, v, 70, 6, 3, 151);
     let fiss = smoothstep(0.30, 0.46, fz) * smoothstep(-0.1, 0.35, pfbm(u, v, 5, 3, 3, 152));
-    c *= 1.0 - fiss * 0.26;
-    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.14;
+    c *= 1.0 - fiss * 0.48;
+    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10 - fiss * 0.30;
     c *= 1.0 - eye.max(0.0) * 0.25;
     (c * (0.94 + 0.10 * fine + 0.06 * wr2), h.clamp(0.0, 1.0), 0.70 + 0.12 * blot)
 }
@@ -994,7 +997,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
     let mut shoots: Vec<(Vec2, Vec2, u32)> = vec![];
     let tip = Vec2::new(rng.range(-0.02, 0.02), 0.95);
     shoots.push((Vec2::new(0.0, 0.0), tip, 0));
-    let rows = 24;
+    let rows = 17;
     for k in 0..rows {
         let t = 0.04 + 0.86 * (k as f32 + rng.range(0.0, 0.6)) / rows as f32;
         let p = Vec2::new(0.0, 0.0).lerp(tip, t);
@@ -1003,7 +1006,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
         let len = 0.36 * (1.0 - t).powf(0.7) * rng.range(0.7, 1.05) + 0.04;
         let e = p + Vec2::new(a.sin(), a.cos()) * len;
         shoots.push((p, e, 1));
-        let subs = (len / 0.045) as i32;
+        let subs = (len / 0.10) as i32;
         for j in 1..subs {
             let st = (j as f32 + rng.range(-0.2, 0.2)) / subs as f32;
             let sp = p.lerp(e, st);
@@ -1027,7 +1030,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
         let d = (*b - *a).normalize_or_zero();
         let side = Vec2::new(d.y, -d.x);
         let len = (*b - *a).length();
-        let count = (len / 0.0022) as u32;
+        let count = (len / 0.0015) as u32;
         for i in 0..=count {
             let f = i as f32 / count.max(1) as f32;
             let base = *a + d * (len * f);
@@ -1035,8 +1038,8 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
             let fresh = smoothstep(0.72, 1.0, f);
             // needles stand all round the shoot: seen flat, most lie to the sides, some are foreshortened on top
             let turn = rng.range(-1.0f32, 1.0);
-            let lean = rng.range(0.45, 0.9);
-            let nl = rng.range(0.024, 0.036) * (0.35 + 0.65 * turn.abs().sqrt());
+            let lean = rng.range(0.7, 1.25);
+            let nl = rng.range(0.032, 0.046) * (0.35 + 0.65 * turn.abs().sqrt());
             let t2 = base + (d * lean.cos() + side * turn.signum() * turn.abs().sqrt() * lean.sin()) * nl;
             if !inside(t2) {
                 continue;
