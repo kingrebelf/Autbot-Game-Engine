@@ -292,13 +292,13 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (soil_w > 0.0) { g = hblend(g, ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT), soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
-    let moss_w = smoothstep(0.62, 0.78, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.15 - slope * 0.5) * (0.35 + 0.65 * forest);
+    let moss_w = smoothstep(0.64, 0.84, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5) * (0.35 + 0.65 * forest);
     // ... and on the ledges and tops of damp rock
     let rock_moss = smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope));
     var ms: GroundTex;
     if (moss_w > 0.0 || rock_moss > 0.0) {
         ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
-        ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.7) * 0.62, ms.a.a);
+        ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.6) * 0.72, ms.a.a);
     }
     if (moss_w > 0.0) { g = hblend(g, ms, moss_w); }
     // Scree and stream gravel.
