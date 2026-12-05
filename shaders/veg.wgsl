@@ -366,7 +366,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
         let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
         let b = bx * w.x + by * w.y + bz * w.z;
-        m.albedo = a.rgb * i.color.r * 0.46;
+        // (ground agent) rock tone: per-vertex tone, a broad object-space drift so the 2.4 m tile
+        // never reads as a pattern, darker rain-streaked sides and paler bleached tops
+        let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
+        let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
+        m.albedo = a.rgb * i.color.r * 0.50 * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, 1.1, smoothstep(0.2, 0.9, on.y));
         m.roughness = b.z;
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
@@ -377,7 +381,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // moss cushions on the upward faces, thicker on the north side
         let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
         var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
-        moss = smoothstep(0.62, 0.82, moss * 0.8 + patch_n * 0.45 + (0.5 - a.a) * 0.3);
+        moss = smoothstep(0.62, 0.86, moss * 0.42 + patch_n * 0.62 + (0.5 - a.a) * 0.5); // (ground agent) patchy, in the hollows of the grain
         if (moss > 0.01) {
             let ma = textureSampleGrad(surf_a, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
             let mb = textureSampleGrad(surf_b, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
@@ -389,7 +393,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
     } else {
         // MAT_CAP and anything else: plain vertex colour
-        m.roughness = 0.5;
+        m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
     }
     return m;
 }

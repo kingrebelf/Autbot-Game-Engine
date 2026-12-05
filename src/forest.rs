@@ -547,7 +547,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_LEAFLITTER, fl * broad * 0.62, 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16, 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.12 + riparian * 0.05) * rests }, 0.7, 1.6, 0.05),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.03 + riparian * 0.02) * rests }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08) * rests, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012, 0.7, 1.4, 0.15),
                     (ARCH_TURF, fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10, 0.7, 1.4, 0.15),
@@ -847,11 +847,30 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     match arch {
                         ARCH_BOULDER => {
                             let scale = Instance::quantize_scale(0.5 + 1.0 * t);
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.6 * scale) {
+                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 2.3 * scale) {
                                 break 'prop;
                             }
                             out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, arch, rot, scale, tilt_n));
-                            keep_clear.push((to_body(here), to_body(here), 1.5 * scale));
+                            keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
+                            // What gathers at the foot of a stone: drifted leaves or cones under trees,
+                            // ranker grass in the open where nothing grazes or mows right up to it.
+                            if !barren {
+                                let n = (7.0 * scale) as usize + 4;
+                                for k in 0..n {
+                                    let ang = (k as f32 + rnd(0x110 + k as u32)) / n as f32 * std::f32::consts::TAU;
+                                    let rr = (1.75 + 0.7 * rnd(0x130 + k as u32)) * scale;
+                                    let g = ground(ang.cos() * rr, ang.sin() * rr);
+                                    let pick = rnd(0x150 + k as u32);
+                                    let yaw = rnd(0x170 + k as u32);
+                                    if forest > 0.5 {
+                                        if pick < 0.7 {
+                                            out.push(Instance::tilted(g + Vec3::Y * 0.02, if conif < 0.6 { ARCH_LEAFLITTER } else { ARCH_CONES }, yaw, 1.0 + 0.4 * pick, tilt_n));
+                                        }
+                                    } else if pick < 0.8 {
+                                        out.push(Instance::tilted(g, ARCH_TURF, yaw, 1.2 + 0.9 * pick, tilt_n));
+                                    }
+                                }
+                            }
                         }
                         ARCH_STUMP => {
                             let scale = Instance::quantize_scale(0.7 + 0.7 * t);
@@ -1042,4 +1061,60 @@ fn rest_on_ground(ground: &dyn Fn(f32, f32) -> Vec3, off: Vec2, axis: Vec2, span
     let cross = -tilt_n.dot(perp);
     let grad = axis * b + perp * cross;
     Some((Vec3::new(origin.x, y0, origin.z), -grad))
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::*;
+
+    /// Prints where the streamed deadwood and boulders lie around the review sites, in
+    /// site coordinates, so cameras can be pointed at them:
+    /// `cargo test --release find_deadwood -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn find_deadwood() {
+        use crate::terrain::dir_to_face_uv;
+        use crate::universe::{Cosmos, Universe};
+        let mut cosmos = Cosmos::build(Universe::default_system(1337, 320_000.0), 1337, 40.0).unwrap();
+        let home = cosmos.home;
+        let sp = match cosmos.bodies[home].def.spawn {
+            Some(sp) => sp,
+            None => cosmos.pick_spawn(home),
+        };
+        cosmos.bodies[home].def.spawn = Some(sp);
+        let site = cosmos.site(home, sp[0], sp[1]);
+        let body = cosmos.bodies[home].data.clone();
+        let (depth, cells) = lattice_of(body.radius, GROUND_TILE, GROUND_CELL);
+        for (x0, z0) in [(-653.0f64, -797.0f64), (-693.0, -797.0), (-433.0, -797.0), (-233.0, -797.0)] {
+            let d0 = site.dir(x0, z0);
+            let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
+            let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
+            let (face, u, v) = dir_to_face_uv(d0);
+            let s = 2.0 / (1u64 << depth) as f64;
+            let (tx, ty) = (((u + 1.0) / s) as i64, ((v + 1.0) / s) as i64);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let key = TileKey { layer: 1, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
+                    let geo = tile_geo(face, depth, key.x, key.y, body.radius);
+                    for inst in generate_tile(key, depth, cells, &body, &[]) {
+                        let name = match inst.arch() {
+                            ARCH_BOULDER => "boulder",
+                            ARCH_LOG => "log",
+                            ARCH_FALLEN => "fallen",
+                            ARCH_WINDTHROW => "windthrow",
+                            _ => continue,
+                        };
+                        let p = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
+                        let rel = p - d0 * body.radius;
+                        let (x, z) = (x0 + rel.dot(east), z0 + rel.dot(south));
+                        if (x - x0).abs() < 70.0 && (z - z0).abs() < 70.0 {
+                            let up = p.normalize();
+                            let n = body.normal_dir(up, &[], 2.0);
+                            println!("{:9} x {:7.1} z {:7.1} scale {:.2} slope {:4.1} deg", name, x, z, inst.scale(), n.dot(up.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
