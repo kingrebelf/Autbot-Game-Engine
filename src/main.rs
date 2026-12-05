@@ -224,7 +224,7 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
@@ -262,6 +262,12 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         pending_max = pending_max.max(p);
         pending_sum += p;
         uploads += e.renderer.stats.tiles_uploaded as u64;
+    }
+    // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
+    // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
+    if o.out != "shot.png" {
+        e.renderer.read_texture(&tex).save(&o.out)?;
+        println!("saved {}", o.out);
     }
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let avg = times.iter().sum::<f32>() / times.len() as f32;

@@ -123,3 +123,49 @@ pub fn sort_casters<T: Copy>(items: &mut Vec<T>, spheres: &[Vec4], planes: &[[Ve
     items.extend(keyed.into_iter().map(|k| k.1));
     counts
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_cascades_are_throttled_and_follow_the_camera() {
+        let mut s = ShadowScheduler::new();
+        let splits = [0.1, 25.0, 80.0, 220.0, 700.0];
+        let sun = Vec3::new(0.3, 0.8, 0.2).normalize();
+        let first = s.plan(Vec3::ZERO, sun, &splits, 2048, [1, 2, 2, 4], false);
+        assert_eq!(first.render, [true; 4]);
+        let mut renders = [0; 4];
+        for i in 1..=40 {
+            let eye = Vec3::new(i as f32 * 0.4, 0.0, 0.0); // 24 m/s at 60 fps
+            let p = s.plan(eye, sun, &splits, 2048, [1, 2, 2, 4], false);
+            for c in 0..4 {
+                renders[c] += p.render[c] as u32;
+                // a world point must land on the same shadow texel whether the cascade was reused or not
+                if !p.render[c] {
+                    let k = s.cache[c];
+                    let world = Vec3::new(10.0, 2.0, -30.0);
+                    let a = p.vp[c].project_point3(world - eye);
+                    let b = k.vp.project_point3(world - k.eye);
+                    assert!((a - b).length() < 1e-4, "cascade {c}: {a} vs {b}");
+                }
+            }
+        }
+        assert_eq!(renders[0], 40);
+        assert!(renders[1] <= 21 && renders[2] <= 21 && renders[3] <= 11, "{renders:?}");
+        // a jump further than the slack forces a re-render of everything
+        let p = s.plan(Vec3::new(5000.0, 0.0, 0.0), sun, &splits, 2048, [1, 2, 2, 4], false);
+        assert_eq!(p.render, [true; 4]);
+    }
+
+    #[test]
+    fn casters_are_sorted_into_nested_prefixes() {
+        let boxp = |r: f32| [Vec4::new(1.0, 0.0, 0.0, r), Vec4::new(-1.0, 0.0, 0.0, r), Vec4::new(0.0, 1.0, 0.0, r), Vec4::new(0.0, -1.0, 0.0, r), Vec4::new(0.0, 0.0, 1.0, r), Vec4::new(0.0, 0.0, -1.0, r)];
+        let planes = [boxp(10.0), boxp(30.0), boxp(100.0), boxp(300.0)];
+        let mut items = vec![0u32, 1, 2, 3, 4];
+        let spheres = [Vec4::new(250.0, 0.0, 0.0, 1.0), Vec4::new(5.0, 0.0, 0.0, 1.0), Vec4::new(1000.0, 0.0, 0.0, 1.0), Vec4::new(50.0, 0.0, 0.0, 1.0), Vec4::new(20.0, 0.0, 0.0, 1.0)];
+        let counts = sort_casters(&mut items, &spheres, &planes);
+        assert_eq!(items, vec![1, 4, 3, 0]);
+        assert_eq!(counts, [1, 2, 3, 4]);
+    }
+}

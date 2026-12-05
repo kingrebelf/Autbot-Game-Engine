@@ -167,6 +167,14 @@ pub struct Renderer {
     bgl_veg: wgpu::BindGroupLayout,
     slots_buf: wgpu::Buffer,
     visible_buf: wgpu::Buffer,
+    // cluster (tile) culling
+    tile_bounds_buf: wgpu::Buffer,
+    tile_list_buf: wgpu::Buffer,
+    tile_dispatch_buf: wgpu::Buffer,
+    bgl_tiles: wgpu::BindGroupLayout,
+    bg_tiles: wgpu::BindGroup,
+    p_cull_tiles: wgpu::ComputePipeline,
+    p_finalize_tiles: wgpu::ComputePipeline,
     // terrain
     grid_ibuf: wgpu::Buffer,
     grid_index_count: u32,
@@ -528,14 +536,22 @@ impl Renderer {
                 storage_entry(4, false, cs),
                 storage_entry(5, false, cs),
                 uniform_entry(6, false, cs),
+                storage_entry(7, true, cs),
             ],
         });
+        let bgl_tiles = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cull tiles"),
+            entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs), storage_entry(3, false, cs), uniform_entry(6, false, cs)],
+        });
+        let tile_dispatch_buf = buf(&device, "tile dispatch", 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let (tile_bounds_buf, tile_list_buf) = Self::make_tile_buffers(&device, total_slots);
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
             entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf);
+        let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf);
 
         // --- terrain
         let mut grid_idx = vec![];
@@ -623,7 +639,9 @@ impl Renderer {
 
         // --- pipelines
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
-        let m_cull = module(&device, "cull", include_str!("../shaders/cull.wgsl"), true);
+        let cull_shared = include_str!("../shaders/cull_shared.wgsl");
+        let m_cull = module(&device, "cull", &format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl")), true);
+        let m_cull_tiles = module(&device, "cull tiles", &format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl")), true);
         let m_sky = module(&device, "sky", include_str!("../shaders/sky.wgsl"), true);
         let m_terrain = module(&device, "terrain", include_str!("../shaders/terrain.wgsl"), true);
         let m_veg = module(&device, "veg", include_str!("../shaders/veg.wgsl"), true);
@@ -641,6 +659,9 @@ impl Renderer {
         let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
+        let l_tiles = layout(&[Some(&bgl_globals), Some(&bgl_tiles), Some(&hiz.bgl_cull)]);
+        let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
+        let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
         let p_grass_prep = compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep");
 
@@ -758,6 +779,13 @@ impl Renderer {
             bgl_veg,
             slots_buf,
             visible_buf,
+            tile_bounds_buf,
+            tile_list_buf,
+            tile_dispatch_buf,
+            bgl_tiles,
+            bg_tiles,
+            p_cull_tiles,
+            p_finalize_tiles,
             grid_ibuf,
             grid_index_count: grid_idx.len() as u32,
             nodes_buf,
@@ -842,6 +870,7 @@ impl Renderer {
         args: &wgpu::Buffer,
         visible: &wgpu::Buffer,
         cull: &wgpu::Buffer,
+        tile_list: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -849,10 +878,23 @@ impl Renderer {
         let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull bg"),
             layout: bgl_cull,
-            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull)],
+            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list)],
         });
         let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch)] });
         (bg_cull, bg_veg)
+    }
+
+    fn make_tile_buffers(device: &wgpu::Device, total_slots: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let bounds = buf(device, "tile bounds", total_slots as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let list = buf(device, "tile list", (total_slots as u64 + 1) * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        (bounds, list)
+    }
+
+    fn make_tile_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, counts: &wgpu::Buffer, bounds: &wgpu::Buffer, list: &wgpu::Buffer, dispatch: &wgpu::Buffer, cull: &wgpu::Buffer) -> wgpu::BindGroup {
+        fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cull tiles bg"), layout, entries: &[e(0, counts), e(1, bounds), e(2, list), e(3, dispatch), e(6, cull)] })
     }
 
     fn make_targets(device: &wgpu::Device, w: u32, h: u32, msaa: u32, bgl_post: &wgpu::BindGroupLayout, samp: &wgpu::Sampler, post_buf: &wgpu::Buffer) -> Targets {
@@ -944,7 +986,11 @@ impl Renderer {
         self.total_slots = total_slots;
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf);
+        let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
+        self.tile_bounds_buf = tb;
+        self.tile_list_buf = tl;
+        self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -970,6 +1016,17 @@ impl Renderer {
                 self.queue.write_buffer(&self.inst_buf, u.slot as u64 * TILE_CAP as u64 * 16, bytemuck::cast_slice::<Instance, u8>(&u.instances[..n]));
             }
             self.queue.write_buffer(&self.counts_buf, u.slot as u64 * 4, bytemuck::bytes_of(&(n as u32)));
+            // bounding sphere of the tile's instances (each with its archetype's own sphere) for cluster culling
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for i in &u.instances[..n] {
+                let a = self.arch_cpu.get(i.arch() as usize).map(|a| a.bound).unwrap_or([0.0, 30.0, 0.0, 0.0]);
+                let c = Vec3::from(i.pos) + Vec3::Y * a[0] * i.scale();
+                let r = Vec3::splat(a[1] * i.scale());
+                lo = lo.min(c - r);
+                hi = hi.max(c + r);
+            }
+            let sphere = if n > 0 { ((lo + hi) * 0.5).extend((hi - lo).length() * 0.5) } else { Vec4::ZERO };
+            self.queue.write_buffer(&self.tile_bounds_buf, u.slot as u64 * 16, bytemuck::bytes_of(&sphere.to_array()));
         }
     }
 
@@ -1046,10 +1103,12 @@ impl Renderer {
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
         q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
         let total_threads = self.total_slots * TILE_CAP as u32;
-        let groups = total_threads.div_ceil(64);
-        let gx = groups.min(32768);
-        let gy = groups.div_ceil(gx);
-        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, gx * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, 0.0, 0.0] };
+        // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
+        let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
+        let tile_slack = if f.cull.thin_pixels > 0.0 { max_r * (1.0 / f.cull.thin_min_keep.clamp(0.01, 1.0).sqrt() - 1.0) } else { 0.0 };
+        let max_dist = self.arch_cpu.iter().map(|a| a.lod_d[3]).fold(0.0, f32::max);
+        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, 1024 * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, tile_slack, max_dist] };
+        q.write_buffer(&self.tile_list_buf, 0, bytemuck::bytes_of(&0u32));
         for v in 0..NUM_VIEWS {
             let c = f.cull.views[v];
             // the main view's pixel size comes from the globals (already at internal resolution)
@@ -1095,11 +1154,17 @@ impl Renderer {
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
 
             self.perf.gpu_mark_cp(&mut cpass, "cull");
-            cpass.set_pipeline(&self.p_cull);
+            // clusters first: tiles that survive get one thread per instance
+            cpass.set_pipeline(&self.p_cull_tiles);
             cpass.set_bind_group(0, &self.bg_shadow, &[]);
-            cpass.set_bind_group(1, &self.bg_cull, &[]);
+            cpass.set_bind_group(1, &self.bg_tiles, &[]);
             cpass.set_bind_group(2, &self.hiz.bg_cull, &[]);
-            cpass.dispatch_workgroups(gx, gy, 1);
+            cpass.dispatch_workgroups(self.total_slots.div_ceil(64), 1, 1);
+            cpass.set_pipeline(&self.p_finalize_tiles);
+            cpass.dispatch_workgroups(1, 1, 1);
+            cpass.set_pipeline(&self.p_cull);
+            cpass.set_bind_group(1, &self.bg_cull, &[]);
+            cpass.dispatch_workgroups_indirect(&self.tile_dispatch_buf, 0);
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 

@@ -306,7 +306,7 @@ impl Engine {
         };
         let _ = &corners;
         let force_shadows = std::mem::take(&mut self.shadow_force);
-        let shadow_plan = self.shadow_sched.plan(eye, sun_dir, &splits, self.renderer.shadow_res, [1, 1, s.shadow_update_mid, s.shadow_update_far], force_shadows);
+        let shadow_plan = self.shadow_sched.plan(eye, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
         let cascades = shadow_plan.vp;
         let main_planes = renderer::frustum_planes(&vp, false, true);
         let mut cull_planes = [[Vec4::ZERO; 6]; NUM_VIEWS];
@@ -333,8 +333,10 @@ impl Engine {
             .iter()
             .map(|n| {
                 let (cx, cz) = (n.origin[0] + n.size * 0.5, n.origin[1] + n.size * 0.5);
-                let c = Vec3::new(cx, self.ground(cx, cz), cz) - eye;
-                c.extend(n.size * 1.25 + 20.0)
+                match self.terrain.cached_bounds(n) {
+                    Some((lo, hi)) => (Vec3::new(cx, (lo + hi) * 0.5, cz) - eye).extend(Vec2::new(n.size * 0.71, (hi - lo) * 0.5).length()),
+                    None => (Vec3::new(cx, self.ground(cx, cz), cz) - eye).extend(n.size * 1.25 + 20.0),
+                }
             })
             .collect();
         let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
@@ -521,7 +523,7 @@ impl Engine {
         ];
         let st = &self.renderer.stats;
         lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
-        lines.push(format!("shadow casters {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
         // per-stage timings, wrapped to the panel width
         for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
             let mut line = String::from(tag);
@@ -691,7 +693,7 @@ impl Engine {
             "preset" => {
                 let old = self.settings.clone();
                 if !self.settings.apply_preset(args.first().copied().unwrap_or("")) {
-                    return Err("presets: low medium high ultra".into());
+                    return Err("presets: low medium high ultra extreme".into());
                 }
                 self.apply_settings_change(&old);
                 Ok(format!("preset {}", args[0]))
@@ -1178,7 +1180,7 @@ fly | noclip | walk            change movement mode (admin)
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y] | up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x>   time of day / speed of the day cycle
-preset low|medium|high|ultra   quality presets
+preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000
 seed <n>                       new world
 spawn <mesh> [x y z] | delete <id> | entities

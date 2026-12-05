@@ -228,7 +228,7 @@ impl Perf {
     }
 
     pub fn json(&self) -> serde_json::Value {
-        let m = |v: Vec<(&'static str, f32)>| v.into_iter().map(|(k, ms)| (k.to_string(), serde_json::json!((ms * 1000.0).round() / 1000.0))).collect::<serde_json::Map<_, _>>();
+        let m = |v: Vec<(&'static str, f32)>| v.into_iter().map(|(k, ms)| (k.to_string(), serde_json::json!((ms as f64 * 1000.0).round() / 1000.0))).collect::<serde_json::Map<_, _>>();
         serde_json::json!({"gpu_ms": m(self.gpu_ms()), "cpu_ms": m(self.cpu_ms()), "gpu_timers": self.gpu_available()})
     }
 }
