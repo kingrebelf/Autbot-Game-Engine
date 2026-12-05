@@ -162,6 +162,18 @@ fn vnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
     return vnoise3_raw(p, k, n, s, vec3i(0));
 }
 
+// Detail limit for the current shader invocation: noise octaves with a
+// wavelength below this many metres are faded out (0 = full detail). The
+// terrain vertex shader sets it from the distance to the camera, so far
+// terrain does not pay for (or alias on) detail its grid cannot show.
+var<private> g_lmin: f32 = 0.0;
+
+fn octave_weight(k: i32, n: u32, o: u32) -> f32 {
+    if (g_lmin <= 0.0) { return 1.0; }
+    let wl = exp2(f32(n) - f32(o)) / f32(k);
+    return clamp(wl / g_lmin - 1.0, 0.0, 1.0);
+}
+
 fn noise_octave(p: WPos, k: i32, n: u32, o: u32, s: u32) -> vec4f {
     var ko = k;
     var no = 0u;
@@ -175,7 +187,9 @@ fn fbm3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 0.5;
     for (var o = 0u; o < octaves; o++) {
-        a += b * noise_octave(p, k, n, o, s).x;
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        a += b * w * noise_octave(p, k, n, o, s).x;
         b *= 0.5;
     }
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
@@ -185,7 +199,9 @@ fn ridged3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 0.5;
     for (var o = 0u; o < octaves; o++) {
-        a += b * (1.0 - 2.0 * abs(noise_octave(p, k, n, o, s).x));
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        a += b * w * (1.0 - 2.0 * abs(noise_octave(p, k, n, o, s).x));
         b *= 0.5;
     }
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
@@ -196,7 +212,9 @@ fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> f32 {
     var b = 1.0;
     var d = vec3f(0.0);
     for (var o = 0u; o < octaves; o++) {
-        let nz = noise_octave(p, k, n, o, s);
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let nz = noise_octave(p, k, n, o, s) * w;
         let g = nz.yzw;
         d += g - up * dot(g, up);
         a += b * nz.x / (1.0 + dot(d, d));
@@ -209,6 +227,8 @@ fn craters3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 1.0;
     for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
         var ko = k;
         var no = 0u;
         if (n >= o) { no = n - o; } else { ko = k << (o - n); }
@@ -228,7 +248,7 @@ fn craters3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
         }
         let bowl = select(0.0, best * best - 1.0, best < 1.0);
         let rim = 0.3 * (1.0 - smoothstep(1.0, 1.5, best)) * smoothstep(0.7, 1.0, best);
-        a += b * (bowl + rim);
+        a += b * w * (bowl + rim);
         b *= 0.5;
     }
     return a;

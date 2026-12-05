@@ -381,6 +381,10 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
         return;
     }
     if depth == layer.depth {
+        // a tile is wanted when its centre is in range (what is beyond the range is culled per instance anyway)
+        if c.distance(cam) > layer.cfg.radius as f64 {
+            return;
+        }
         let key = TileKey { layer: li, face: face as u8, x, y };
         if !layer.resident.contains_key(&key) {
             out.push((d as f32 * prio, key));

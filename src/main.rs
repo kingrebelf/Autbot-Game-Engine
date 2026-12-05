@@ -217,6 +217,7 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
     let start = e.player_local();
     e.settle(120.0);
     let mut times = vec![];
+    let mut prof = [0.0f32; 3];
     for i in 0..o.frames {
         // fly a straight line low over the canopy at 25 m/s, turning slowly
         let t = i as f32 / 60.0;
@@ -225,10 +226,17 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         e.place_camera(x, z, 35.0, (1.2 + (t * 0.1).sin() * 0.6f32).to_degrees(), (-0.12f32).to_degrees());
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
+        let f1 = Instant::now();
         e.render_to(&view, o.width, o.height);
+        let f2 = Instant::now();
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
+        prof[0] += (f1 - f0).as_secs_f32() * 1000.0;
+        prof[1] += (f2 - f1).as_secs_f32() * 1000.0;
+        prof[2] += f2.elapsed().as_secs_f32() * 1000.0;
     }
+    let nf = times.len().max(1) as f32;
+    println!("cpu update {:.2} ms, build+submit {:.2} ms, gpu wait {:.2} ms, terrain nodes {}", prof[0] / nf, prof[1] / nf, prof[2] / nf, e.renderer.stats.terrain_nodes);
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let avg = times.iter().sum::<f32>() / times.len() as f32;
     let p99 = times[(times.len() as f32 * 0.99) as usize - 1];

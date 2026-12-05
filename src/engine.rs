@@ -632,6 +632,7 @@ impl Engine {
         let mut gpu_stamps: Vec<GpuStamp> = vec![];
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
+        let mut shadow_ranges = [(0u32, 0u32); 4];
         let mut frames: Vec<(usize, DMat3, DVec3)> = vec![]; // body, body -> render, centre
         for gi in 0..MAX_GPU_BODIES {
             let Some(&i) = order.get(gi) else {
@@ -672,9 +673,14 @@ impl Engine {
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
-                view.planes = None;
+                // each cascade draws only the nodes inside its own volume
                 view.max_dist = sd as f64 * 1.1;
-                self.terrain.select(&view, &mut shadow_nodes, 8192);
+                for c in 0..4 {
+                    let first = shadow_nodes.len();
+                    view.planes = Some(cull_planes[c + 1].map(|p| p.as_dvec4()));
+                    self.terrain.select(&view, &mut shadow_nodes, 8192);
+                    shadow_ranges[c] = (first as u32, shadow_nodes.len() as u32);
+                }
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
@@ -797,6 +803,7 @@ impl Engine {
             cull_planes,
             nodes,
             shadow_nodes,
+            shadow_ranges,
             water_nodes,
             planets,
             tile_xf,
@@ -1887,6 +1894,7 @@ pub struct FrameOwned {
     pub cull_planes: [[Vec4; 6]; NUM_VIEWS],
     pub nodes: Vec<Node>,
     pub shadow_nodes: Vec<Node>,
+    pub shadow_ranges: [(u32, u32); 4],
     pub water_nodes: Vec<Node>,
     pub planets: Vec<u8>,
     pub tile_xf: Vec<TileXf>,
@@ -1907,6 +1915,7 @@ impl FrameOwned {
             cull_planes: self.cull_planes,
             nodes: &self.nodes,
             shadow_nodes: &self.shadow_nodes,
+            shadow_ranges: self.shadow_ranges,
             water_nodes: &self.water_nodes,
             planets: &self.planets,
             tile_xf: &self.tile_xf,

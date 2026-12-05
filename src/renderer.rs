@@ -105,6 +105,8 @@ pub struct FrameData<'a> {
     pub cull_planes: [[Vec4; 6]; NUM_VIEWS],
     pub nodes: &'a [Node],
     pub shadow_nodes: &'a [Node],
+    /// first and one-past-last shadow node of each cascade
+    pub shadow_ranges: [(u32, u32); 4],
     /// nodes that need the sea-level surface drawn
     pub water_nodes: &'a [Node],
     /// the `Planets` uniform block (see shaders/planet.wgsl)
@@ -1087,11 +1089,12 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bg_shadow, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[((c + 1) as u64 * PASS_STRIDE) as u32]);
-            if n_snodes > 0 {
+            let (s0, s1) = (f.shadow_ranges[c].0.min(n_snodes as u32), f.shadow_ranges[c].1.min(n_snodes as u32));
+            if s1 > s0 {
                 pass.set_pipeline(&self.p_terrain_shadow);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_snodes as u32);
+                pass.draw_indexed(0..self.grid_index_count, 0, s0..s1);
                 draws += 1;
             }
             pass.set_pipeline(&self.p_veg_shadow);

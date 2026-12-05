@@ -32,6 +32,9 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     let rot = body_rot(b);
     var g = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     var gp = node_grid(node, g);
+    // Fade noise detail finer than the grid can show at this distance (a
+    // function of position only, so neighbouring nodes agree on shared edges).
+    g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
     var h = terrain_height(b, gp.wp, gp.dir);
     // CDLOD morph towards the next coarser grid with distance.
     let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
@@ -39,6 +42,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     if (k > 0.0) {
         g = g - fract(g * 0.5) * 2.0 * k;
         gp = node_grid(node, g);
+        g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
         h = terrain_height(b, gp.wp, gp.dir);
     }
     var o: VOut;
@@ -48,11 +52,9 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         let eps = max(node.cell * (1.0 + k), 0.5);
         let t1 = tangent_x(gp.dir);
         let t2 = cross(gp.dir, t1);
-        let hx0 = terrain_height(b, wpos_add(gp.wp, -t1 * eps), gp.dir);
         let hx1 = terrain_height(b, wpos_add(gp.wp, t1 * eps), gp.dir);
-        let hz0 = terrain_height(b, wpos_add(gp.wp, -t2 * eps), gp.dir);
         let hz1 = terrain_height(b, wpos_add(gp.wp, t2 * eps), gp.dir);
-        n = normalize(gp.dir * (2.0 * eps) + t1 * (hx0 - hx1) + t2 * (hz0 - hz1));
+        n = normalize(gp.dir * eps + t1 * (h - hx1) + t2 * (h - hz1));
     }
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
