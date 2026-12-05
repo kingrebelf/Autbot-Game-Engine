@@ -512,7 +512,8 @@ impl<'a> Gen<'a> {
                 // they are what closes the crown; the flat sprays above are edge-on from there.
                 // short sprays right at the trunk hide the bare pole, and the leader's whorls are filled out
                 self.card(p + hz * 0.05, hz * 0.55 - Vec3::Y * 0.8, hz.cross(Vec3::Y), sp.card * 0.8);
-                if tt > 0.6 {
+                if tt > 0.5 {
+                    self.card(p + Vec3::Y * 0.15, hz * 0.4 + Vec3::Y * 0.5, hz.cross(Vec3::Y), sp.card * 0.75);
                     let (mp, _, md) = sample_path(&pts, 0.3);
                     self.card(mp, md + Vec3::Y * 0.2, Vec3::Y, sp.card * 0.7);
                     self.card(mp, md - Vec3::Y * 0.9, hz.cross(Vec3::Y), sp.card * 0.7);
@@ -846,7 +847,7 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
         vs.push(vlen * v_scale);
         let (c, mut r) = pts[i];
         if st.collar > 0.0 {
-            r *= 1.0 + 0.55 * (-(arc - st.collar).max(0.0) / (1.5 * pts[0].1.max(0.01))).exp();
+            r *= 1.0 + 0.85 * (-(arc - st.collar).max(0.0) / (2.4 * pts[0].1.max(0.01))).exp();
         }
         let hgt = c.y + 0.05;
         let settle = if st.coarse > 0 { smooth01((c.y - st.fade.0) / (st.fade.1 - st.fade.0).max(1e-3)) } else { 0.0 };
@@ -1416,15 +1417,15 @@ fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32
     let dirv = |x: f32| a * x.cos() + b * x.sin();
     // the stem tore on one side and hinged on the other: the longest shards stand along the hinge
     let hinge = hs(3.0) * tau;
-    let layers: &[(f32, f32, f32)] = if lod == 0 { &[(0.99, 2.0, 1.0), (0.80, 1.5, 0.7), (0.58, 1.0, 0.45)] } else { &[(0.99, 1.0, 1.0)] };
+    let layers: &[(f32, f32, f32)] = if lod == 0 { &[(0.99, 1.1, 1.0), (0.80, 0.8, 0.7), (0.58, 0.6, 0.45)] } else { &[(0.99, 1.0, 1.0)] };
     for (li, &(rf, dens, hf)) in layers.iter().enumerate() {
         let m = ((sides as f32 * dens) as u32).max(4);
         for k in 0..m {
             let kf = k as f32 + li as f32 * 31.0;
             let ang = (k as f32 + hs(kf) * 0.6) / m as f32 * tau;
-            let half = tau / m as f32 * (0.35 + 0.5 * hs(kf + 0.5));
+            let half = tau / m as f32 * (0.25 + 0.9 * hs(kf + 0.5));
             let d = dirv(ang);
-            let side = 0.30 + 0.70 * (0.5 + 0.5 * (ang - hinge).cos()).powf(1.5);
+            let side = 0.10 + 0.90 * (0.5 + 0.5 * (ang - hinge).cos()).powf(3.0);
             let hh = hs(kf + 1.7);
             let h = spike * hf * side * (0.12 + 0.88 * hh * hh);
             let rr = r * rf;
@@ -1615,7 +1616,7 @@ fn lying_trunk(mesh: &mut Mesh, g: &mut Gen, sp: &Species, lod: u32, x0: f32, le
     let nowind = |_: Vec3| 0.0;
     let segs = if lod == 0 { (len * 1.6) as usize + 4 } else { 5 };
     let sides = if lod == 0 { 12 } else { 6 };
-    let pts = g.path(Vec3::new(x0, r0 * (1.0 - sink), 0.0), Vec3::X, len, r0, r1, segs, 0.03, 0.0, -0.02, 1.0);
+    let pts = g.path(Vec3::new(x0, r0 * (1.0 - sink), 0.0), Vec3::X, len, r0, r1, segs, 0.10, 0.0, -0.02, 1.0);
     // keep the top end on the ground too
     let pts: Vec<(Vec3, f32)> = pts.iter().map(|&(p, r)| (Vec3::new(p.x, p.y.max(r * (1.0 - sink)) - (r0 - r) * 0.0, p.z), r)).collect();
     let ao = move |p: Vec3| 0.35 + 0.65 * smooth01(p.y / (r0 * 1.6));
@@ -1640,7 +1641,7 @@ fn lying_trunk(mesh: &mut Mesh, g: &mut Gen, sp: &Species, lod: u32, x0: f32, le
             for j in 0..2 {
                 let (q, qr, _) = sample_path(&sect, 0.25 + 0.5 * j as f32 + 0.1 * k as f32);
                 let sgn = if (k + j) % 2 == 0 { 1.0 } else { -1.0 };
-                bracket(mesh, q + Vec3::new(0.0, qr * 0.15 * j as f32, sgn * qr * 0.93), Vec3::Z * sgn, 0.07 + 0.05 * ((k * 3 + j) % 3) as f32, lod);
+                bracket(mesh, q + Vec3::new(0.0, qr * 0.15 * j as f32, sgn * qr * 0.93), Vec3::Z * sgn, 0.12 + 0.09 * ((k * 3 + j) % 3) as f32, lod);
             }
         }
     }
@@ -1659,10 +1660,10 @@ fn lying_trunk(mesh: &mut Mesh, g: &mut Gen, sp: &Species, lod: u32, x0: f32, le
         if lod > 0 && sl < 0.45 {
             continue;
         }
-        let stub = g.path(p, dir, sl, pr * 0.32, pr * 0.2, 2, 0.1, 0.0, 0.0, 1.0);
+        let stub = g.path(p, dir, sl, pr * 0.34, pr * 0.10, 3, 0.2, 0.0, 0.0, 1.0);
         tube(mesh, &stub, if lod == 0 { 6 } else { 4 }, &st2, &ao, &nowind);
         let (e, er, ed) = sample_path(&stub, 1.0);
-        broken_end(mesh, &g.rng, e, ed, er, if lod == 0 { 6 } else { 4 }, lod, er * 2.5, 0.95);
+        broken_end(mesh, &g.rng, e, ed, er, if lod == 0 { 6 } else { 4 }, lod, er * 6.0, 1.1);
     }
     for k in 0..limbs {
         let t = 0.45 + 0.45 * (k as f32 + g.rng.next()) / limbs as f32;
@@ -1734,7 +1735,8 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
                 let rad = pr * f * outline(ang) * (1.0 + 0.06 * (n1 - 0.5) * (1.0 - f));
                 // clods and hollows; the underside bulges where the root ball held the soil
                 let lump = (n1 - 0.4) * 0.16 * (1.0 - f * f) + 0.06 * (ang * 7.0 + ring as f32).sin() * (1.0 - f);
-                let x = if floor { 0.08 * (1.0 - f * f) + lump * 0.5 } else { -(0.62 * (1.0 - f * f).sqrt() + lump) - 0.12 } * 1.0 - 0.02;
+                let edge = 1.0 - smooth01((f - 0.9) * 10.0);
+                let x = if floor { 0.08 * (1.0 - f * f) + lump * 0.5 } else { -((0.30 + 0.25 * hs(k * 0.37, 9.0)) * edge + 0.45 * (1.0 - f * f).sqrt() + lump) } * 1.0 - 0.02;
                 let p = c + Vec3::new(x, ang.sin() * rad, ang.cos() * rad);
                 let nn = Vec3::new(face * (1.0 - 0.6 * f), ang.sin() * f, ang.cos() * f);
                 mesh.vert_ex(p, nn, earth(n1) * (0.75 + 0.5 * hs(k + 3.0, ring as f32)), 0.0, [0.0, 0.0], MAT_CAP, 0.35 + 0.5 * f, lod, 1);
@@ -1778,7 +1780,7 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
         let ang = k as f32 / nroots as f32 * std::f32::consts::TAU + g.rng.range(-0.2, 0.2);
         let radial = Vec3::new(0.0, ang.sin(), ang.cos());
         let start = c + radial * r * 0.8 - Vec3::X * 0.3;
-        let pts = g.path(start, radial + Vec3::X * g.rng.range(-0.9, -0.2), g.rng.range(1.1, 2.1), r * g.rng.range(0.2, 0.42), 0.012, if lod == 0 { 5 } else { 2 }, 0.22, 0.0, 0.0, 1.0);
+        let pts = g.path(start, radial + Vec3::X * g.rng.range(-0.9, -0.2), g.rng.range(1.2, 2.4), r * g.rng.range(0.3, 0.75), 0.008, if lod == 0 { 5 } else { 2 }, 0.22, 0.0, 0.0, 1.0);
         tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
         if lod == 0 {
             // side roots and the fine tangle that hangs from them
@@ -1811,7 +1813,7 @@ fn stump_mesh(sp: &Species, lod: u32) -> Mesh {
         let (q, qr, _) = sample_path(&pts, 0.45 + 0.13 * k as f32);
         let az = 2.0 + k as f32 * 0.55;
         let out = Vec3::new(az.cos(), 0.0, az.sin());
-        bracket(&mut mesh, q + out * qr * 0.95, out, 0.06 + 0.035 * ((k * 2) % 3) as f32, lod);
+        bracket(&mut mesh, q + out * qr * 0.95, out, 0.10 + 0.07 * ((k * 2) % 3) as f32, lod);
     }
     mesh
 }
@@ -1887,7 +1889,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let mut l0 = mesh_skeleton(&sp, &g.sk, LOD0);
                     if sp.bark == SURF_BIRCH {
                         if let Some(tr) = g.sk.brs.iter().find(|b| b.level == 0) {
-                            birch_curls(&mut l0, &tr.pts, &sp);
+                            if false { birch_curls(&mut l0, &tr.pts, &sp); }
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
