@@ -23,6 +23,15 @@ pub struct Settings {
     // lighting
     pub time_of_day: f32,
     pub time_scale: f32,
+    /// Real minutes that one day on the home planet takes; 0 = as long as the planet really turns.
+    pub day_length_minutes: f32,
+    // physics
+    /// Multiplier on all gravity (1 = what the masses give).
+    pub gravity_scale: f32,
+    /// Extra multiplier on gravity for the walking player (2 = snappy arcade jumps, 1 = realistic).
+    pub player_gravity_scale: f32,
+    /// Air and water slow moving things down (terminal velocity, decaying low orbits).
+    pub air_drag: bool,
     pub fog_density: f32,
     pub fog_falloff: f32,
     pub exposure: f32,
@@ -99,7 +108,11 @@ impl Default for Settings {
             lod2: 600.0,
             canopy_height: 1.0,
             time_of_day: 9.5,
-            time_scale: 0.0,
+            time_scale: 1.0,
+            day_length_minutes: 0.0,
+            gravity_scale: 1.0,
+            player_gravity_scale: 2.0,
+            air_drag: true,
             fog_density: 0.00005,
             fog_falloff: 0.0018,
             exposure: 1.0,
@@ -164,6 +177,21 @@ impl Settings {
         self.shadow_distance = p.7;
         self.msaa = p.8;
         self.tree_thin_pixels = p.9;
+        true
+    }
+
+    /// Physics presets (see `PHYSICS_PRESETS`). They set gravity scales, drag and the pace of time.
+    pub fn apply_physics_preset(&mut self, name: &str) -> bool {
+        let (player_gravity, drag, day_minutes) = match name {
+            "realistic" => (1.0, true, 0.0),
+            "arcade" => (2.0, false, 20.0),
+            _ => return false,
+        };
+        self.gravity_scale = 1.0;
+        self.player_gravity_scale = player_gravity;
+        self.air_drag = drag;
+        self.time_scale = 1.0;
+        self.day_length_minutes = day_minutes;
         true
     }
 
@@ -236,8 +264,12 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
     info("lod2", 1.0, 20_000.0, "m", Scope::Quality, "Distance up to which trees use the simplified mesh; impostor cards beyond."),
     info("canopy_height", 0.0, 5.0, "x", Scope::World, "Height multiplier for the far canopy layer."),
-    info("time_of_day", 0.0, 24.0, "h", Scope::World, "Hour of the day, 0-24. Values outside wrap around."),
-    info("time_scale", -100_000.0, 100_000.0, "x", Scope::World, "Game seconds per real second for the day cycle. 0 freezes the sun."),
+    info("time_of_day", 0.0, 24.0, "h", Scope::World, "Hour of the day at the home planet's spawn site, 0-24: reads the simulation clock, and setting it moves the clock within the current day. Values outside wrap around."),
+    info("time_scale", -100_000.0, 100_000.0, "x", Scope::World, "Speed of the simulation clock (spin and orbits of every body). 1 = running, 0 freezes the sky, 60 = sixty times faster."),
+    info("day_length_minutes", 0.0, 100_000.0, "min", Scope::World, "Real minutes that one day on the home planet takes at time_scale 1, for example 20. 0 = real time: as long as the planet really takes to turn (24 hours on Terra)."),
+    info("gravity_scale", 0.0, 100.0, "x", Scope::World, "Multiplier on all gravity. 1 = what the masses of the bodies give."),
+    info("player_gravity_scale", 0.0, 100.0, "x", Scope::World, "Extra multiplier on gravity for the walking player: 2 gives firm arcade jumps (default), 1 is realistic."),
+    info("air_drag", 0.0, 1.0, "", Scope::World, "Air and water slow moving things down: terminal velocity when falling, low orbits decay. false = no drag from air (water still resists)."),
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
@@ -277,6 +309,10 @@ pub const SETTING_INFO: &[SettingInfo] = &[
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
+
+/// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
+/// keeps the firm jump, drops air drag and makes a day last twenty minutes.
+pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
 
 pub fn setting_info(key: &str) -> Option<&'static SettingInfo> {
     SETTING_INFO.iter().find(|i| i.key == key)

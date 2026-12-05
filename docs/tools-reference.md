@@ -32,11 +32,11 @@ Returns: `{name, description, signature, input_schema}`
 
 ### `get_state`
 
-Player position and mode, time of day, FPS, GPU, streaming and render stats, pause state.
+Player position and mode (with in_water, swimming, head_under_water, water_depth), the body and its gravity here, the simulation clock (day, time of day, rate), the sun, whether the camera is under water, FPS, GPU, streaming and render stats, pause state.
 
 No parameters.
 
-Returns: `{player, ground_height, time_of_day, sim_time, fps, frame_ms, gpu, resolution, streaming, render, entities, paused}`
+Returns: `{player, ground_height, body: {name, radius, gravity, sea_level, air_density}, camera: {underwater, water_depth}, sun: {elevation_deg, eclipse}, clock: {universe_time, rate, running, day_length_s, year_s}, time_of_day, day, sim_time, fps, frame_ms, gpu, resolution, streaming, render, entities, paused}`
 
 ### `command`
 
@@ -246,6 +246,13 @@ Also accepted as `spawn`.
 | `data` | any | no | Any JSON you want to keep on the entity (health, quest state...). |
 | `collider` | boolean | no | Whether the player collides with it (default true). |
 | `body` | string | no | Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame. |
+| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
+| `material` | string | no | What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees. |
+| `density` | number | no | Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale. Range 0 to 1000000. |
+| `mass` | number | no | Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape). Range 0 to 1000000000000000. |
+| `velocity` | [number, number, number] | no | [x,y,z] in m/s (dynamic entities). |
+| `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
+| `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -272,8 +279,35 @@ Change fields of one entity. Only the fields you pass change.
 | `data` | any | no | Any JSON you want to keep on the entity (health, quest state...). |
 | `collider` | boolean | no | Whether the player collides with it (default true). |
 | `body` | string | no | Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame. |
+| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
+| `material` | string | no | What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees. |
+| `density` | number | no | Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale. Range 0 to 1000000. |
+| `mass` | number | no | Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape). Range 0 to 1000000000000000. |
+| `velocity` | [number, number, number] | no | [x,y,z] in m/s (dynamic entities). |
+| `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
+| `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
 
 Returns: `{id}`
+
+### `apply_impulse`
+
+Push a dynamic entity: add momentum (impulse, in newton seconds = kg m/s; the velocity changes by impulse / mass) and/or add velocity directly.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity id. Minimum 0. |
+| `impulse` | [number, number, number] | no | [x,y,z] in newton seconds, site frame (y up). |
+| `velocity` | [number, number, number] | no | [x,y,z] in m/s to add, whatever the mass. |
+
+Returns: `{id, velocity, mass}`
+
+### `list_materials`
+
+The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.
+
+No parameters.
+
+Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}`
 
 ### `delete_entity`
 
@@ -511,7 +545,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water. With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -547,6 +581,7 @@ Change settings, for example {"tree_distance": 5000, "time_of_day": 19} or {"pre
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `preset` | string | no | Quality preset to apply first. One of: low, medium, high, ultra, extreme. |
+| `physics` | string | no | Physics preset to apply first: realistic (gravity as the masses give it, air drag, real-time days) or arcade (firm jumps, no air drag, 20-minute days). One of: realistic, arcade. |
 
 Other parameters are accepted (see description).
 
@@ -584,11 +619,40 @@ Full definition of one body, including the terrain recipe and biome in effect.
 | --- | --- | --- | --- |
 | `body` | string | no | Body name (default: the one the player is on). |
 
-Returns: `{name, kind, parent, radius, surface_gravity, orbit, preset, terrain, biome, atmosphere, seed, spawn}`
+Returns: `{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, atmosphere, seed, spawn, physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}`
+
+### `gravity_at`
+
+Gravity at a point: the total from every body's mass, each body's share, the tide, air density, escape velocity and circular orbit speed there. Without a position: where the player is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `body` | string | no | Body the point is given on (default: the one the player is on). |
+| `lat` | number | no | Latitude in degrees (with lon). Range -90 to 90. |
+| `lon` | number | no | Longitude in degrees. Range -360 to 360. |
+| `alt` | number | no | Metres above the ground (default 0). |
+| `x` | number | no | Site-frame x (with z) instead of lat/lon. |
+| `y` | number | no | Site-frame height above the datum (default: on the ground). |
+| `z` | number | no | Site-frame z. |
+
+Returns: `{body, altitude, gravity, by_body: [{name, acceleration}], tide, air_density, escape_velocity, circular_orbit_speed, circular_orbit_period}`
+
+### `get_sky`
+
+The sky from a place, worked out from where the bodies are on the simulation clock: sun elevation and azimuth, each planet and moon with its position, size, phase and whether it is in shadow, and solar eclipses. Without a position: where the player is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `body` | string | no | Body to stand on (default: the one the player is on). |
+| `lat` | number | no | Latitude in degrees (with lon). Range -90 to 90. |
+| `lon` | number | no | Longitude in degrees. Range -360 to 360. |
+| `alt` | number | no | Metres above the ground (default 0). |
+
+Returns: `{body, lat, lon, clock: {universe_time, day, time_of_day, rate, day_length_s, year_s, year_fraction}, sun: {elevation_deg, azimuth_deg, up, eclipse, eclipsed_by}, bodies: [{name, elevation_deg, azimuth_deg, angular_diameter, phase, in_shadow}]}`
 
 ### `define_body`
 
-Add a planet or moon, or change fields of an existing one (matched by name). The universe is rebuilt; the player stays in place when possible.
+Add a planet or moon, or change fields of an existing one (matched by name). Size and weight: pass any two of radius, mass, density, surface_gravity and escape_velocity and the rest is derived (g = G M / r^2); values that contradict each other are refused. The orbital period always follows from the parent's mass and the orbit's size. The universe is rebuilt; the player stays in place when possible.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -597,7 +661,13 @@ Add a planet or moon, or change fields of an existing one (matched by name). The
 | `parent` | string | no | Body it orbits (default: the star). |
 | `radius` | number | no | Radius in metres. Range 1000 to 100000000. |
 | `surface_gravity` | number | no | Gravity at the surface in m/s^2. Range 0 to 1000. |
-| `orbit` | object | no | Orbit elements, see get_body for the fields. |
+| `mass` | number | no | Mass in kg. Range 0 to 10000000000000000000000000000000000000000. |
+| `density` | number | no | Mean density in kg/m^3 (Earth 5,514; the default bodies are small and much denser). Range 0 to 1000000000000. |
+| `escape_velocity` | number | no | Escape velocity from the surface in m/s. Range 0 to 300000000. |
+| `rotation_period` | number | no | Seconds for one turn against the stars (sidereal). 0 = no spin, negative = backwards. Range -1000000000000 to 1000000000000. |
+| `day_length` | number | no | Seconds from noon to noon, instead of rotation_period (which is then derived from it and the year). Range 1 to 1000000000000. |
+| `axial_tilt` | number | no | Degrees between the spin axis and the orbit's axis: the cause of seasons. Range -180 to 180. |
+| `orbit` | object | no | Orbit elements: semi_major_axis (m) or period (s; the other one follows from the parent's mass), eccentricity, inclination, ascending_node, arg_periapsis, mean_anomaly (degrees). Only the fields you pass change. |
 | `preset` | string | no | Terrain preset name (see procgen_presets). |
 | `terrain` | any | no | Terrain recipe: {base, sea_level, layers: [...]}. null returns to the preset. |
 | `biome` | any | no | Biome rules (forest, tree line, snow line, tints). null returns to the preset. |

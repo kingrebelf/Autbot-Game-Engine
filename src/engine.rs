@@ -111,8 +111,14 @@ pub struct Engine {
     /// render-frame anchor on the frame body: (up, east)
     anchor: Option<(DVec3, DVec3)>,
     prev_eye: DVec3,
-    /// whole days elapsed (universe time = day * 24 h + time_of_day)
+    /// whole days of the home planet elapsed on the simulation clock (see `utime`)
     pub day: f64,
+    /// The hour of the day in full precision. `settings.time_of_day` is its f32 copy;
+    /// when someone sets that to another value, the clock follows (see `tod`).
+    tod_exact: f64,
+    tod_synced: f32,
+    /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
+    rigid: HashMap<u32, RigidState>,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
     pub terrain: Terrain,
@@ -140,6 +146,16 @@ pub struct Engine {
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
+}
+
+#[derive(Default, Clone)]
+struct RigidState {
+    /// position in f64, valid while the entity's f32 position is still `pos`
+    exact: DVec3,
+    pos: [f32; 3],
+    still: f64,
+    asleep: bool,
+    contact: crate::physics::Contact,
 }
 
 /// Compile a universe and choose a site for every body.
@@ -188,6 +204,9 @@ impl Engine {
             anchor: None,
             prev_eye: DVec3::ZERO,
             day: 0.0,
+            tod_exact: 0.0,
+            tod_synced: f32::NAN,
+            rigid: HashMap::new(),
             archetypes,
             forest,
             terrain: Terrain::new(),
@@ -236,9 +255,62 @@ impl Engine {
         Ok(())
     }
 
-    /// Universe time in seconds.
+    /// The hour of the home planet's day, 0 to 24, in full precision.
+    fn tod(&self) -> f64 {
+        if self.settings.time_of_day.to_bits() == self.tod_synced.to_bits() { self.tod_exact } else { self.settings.time_of_day as f64 }
+    }
+
+    /// The simulation clock: universe time in seconds. Every body's spin and place
+    /// in its orbit, and so the sun, the seasons and the moon, are functions of it.
+    /// `day` and `time_of_day` are this clock read in days of the home planet
+    /// (noon to noon), which is also how it is set.
     pub fn utime(&self) -> f64 {
-        (self.day * 24.0 + self.settings.time_of_day as f64) * 3600.0
+        (self.day + self.tod() / 24.0) * self.cosmos.clock_day()
+    }
+
+    /// Clock seconds that pass per real second: `time_scale`, times the factor that
+    /// makes a day of the home planet last `day_length_minutes`.
+    pub fn clock_rate(&self) -> f64 {
+        let s = &self.settings;
+        let day = if s.day_length_minutes > 0.0 { self.cosmos.clock_day() / (s.day_length_minutes as f64 * 60.0) } else { 1.0 };
+        s.time_scale as f64 * day
+    }
+
+    fn advance_clock(&mut self, dt: f64) {
+        let tod = self.tod() + dt * self.clock_rate() / self.cosmos.clock_day() * 24.0;
+        self.day += (tod / 24.0).floor();
+        self.tod_exact = tod.rem_euclid(24.0);
+        self.tod_synced = (self.tod_exact as f32).min(23.999_998);
+        self.settings.time_of_day = self.tod_synced;
+    }
+
+    /// Gravity felt at a point in the frame of body `b`: the pull of every body's mass
+    /// (m/s^2, body frame), times the `gravity_scale` setting.
+    pub fn gravity_vec(&self, b: usize, p: DVec3) -> DVec3 {
+        let t = self.utime();
+        let pos = self.cosmos.positions(t);
+        let rot = self.cosmos.orientation(b, t);
+        let sys = pos[b] + rot * p;
+        rot.transpose() * (self.cosmos.pull(b, pos[b], sys) + self.cosmos.tide(&pos, b, sys)) * self.settings.gravity_scale as f64
+    }
+
+    /// Metres of water above the camera: positive when the eye is under the surface of
+    /// a sea or lake, negative above it, None where there is no water under the camera.
+    pub fn camera_water_depth(&self) -> Option<f64> {
+        let d = self.body();
+        let eye = self.player.eye();
+        if !d.has_water || eye.length_squared() < 1.0 {
+            return None;
+        }
+        if d.height_dir(eye.normalize(), &self.body_stamps[self.frame_body]) >= d.sea_level {
+            return None;
+        }
+        Some(d.sea_level as f64 - (eye.length() - d.radius))
+    }
+
+    /// True when the camera is under water (any mode).
+    pub fn camera_underwater(&self) -> bool {
+        self.camera_water_depth().is_some_and(|d| d > 0.0)
     }
 
     /// Index of a body by name ("" = the home planet).
@@ -375,8 +447,11 @@ impl Engine {
         let rf = self.cosmos.orientation(from, t);
         let rt = self.cosmos.orientation(to, t).transpose();
         let sys = pos[from] + rf * self.player.pos;
+        // carry the velocity over as it is seen from outside: each body moves and turns
+        let vel = self.cosmos.velocities(t);
+        let v_sys = vel[from] + rf * (self.player.vel + self.cosmos.spin(from).cross(self.player.pos));
         self.player.pos = rt * (sys - pos[to]);
-        self.player.vel = rt * (rf * self.player.vel);
+        self.player.vel = rt * (v_sys - vel[to]) - self.cosmos.spin(to).cross(self.player.pos);
         self.player.heading = rt * (rf * self.player.heading);
         self.player.reorient();
         self.frame_body = to;
@@ -430,9 +505,7 @@ impl Engine {
             return;
         }
         self.time += dt as f64;
-        let tod = self.settings.time_of_day + dt * self.settings.time_scale / 3600.0;
-        self.day += (tod / 24.0).floor() as f64;
-        self.settings.time_of_day = tod.rem_euclid(24.0);
+        self.advance_clock(dt as f64);
         self.frame_times.push(dt);
         if self.frame_times.len() > 60 {
             self.frame_times.remove(0);
@@ -459,8 +532,24 @@ impl Engine {
             c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect()
         };
         let input = if self.console.open { Input::default() } else { self.input };
-        let env = Env { body: &data, stamps: &stamps, gm: universe::G_CONST * self.cosmos.bodies[fb].mass, forest: &self.forest, colliders: &colliders };
+        let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
+        let rot = self.cosmos.orientation(fb, t);
+        let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
+        let env = Env {
+            body: &data,
+            stamps: &stamps,
+            gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
+            forest: Some(&self.forest),
+            colliders: &colliders,
+            tide,
+            spin: self.cosmos.spin(fb),
+            gravity_scale: self.settings.gravity_scale as f64,
+            air: crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64,
+            air_drag: self.settings.air_drag,
+        };
+        self.player.gravity_mult = self.settings.player_gravity_scale;
         self.player.update(dt, input, &env);
+        self.step_entities(dt as f64);
 
         // scripts
         {
@@ -469,6 +558,17 @@ impl Engine {
             c.player_pos = [local.x as f32, local.y as f32, local.z as f32];
             c.time = self.time;
             c.world = Some((data.clone(), self.sites[fb], stamps.clone()));
+            let star_dir = self.cosmos.star().filter(|s| *s != fb).map(|s| (rot.transpose() * (pos[s] - pos[fb] - rot * self.player.pos)).normalize_or_zero());
+            c.phys = crate::script::ScriptPhys {
+                gm: env_gm * self.settings.gravity_scale as f64,
+                radius: data.radius,
+                air: crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64,
+                time_of_day: self.tod_exact,
+                day: self.day,
+                sun_elevation: star_dir.map(|d| d.dot(self.player.up).clamp(-1.0, 1.0).asin().to_degrees()).unwrap_or(90.0),
+                player_in_water: self.player.in_water,
+                player_underwater: self.player.head_under_water,
+            };
             c.home_body = fb == self.cosmos.home;
             let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0);
             c.next_id = c.next_id.max(max_id);
@@ -508,6 +608,96 @@ impl Engine {
         self.renderer.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
+    }
+
+    /// One physics step for every entity with `dynamic: true` (see physics.rs). Each is
+    /// simulated in the site frame of its own body; entities at rest are skipped until
+    /// something moves them or gives them a velocity.
+    fn step_entities(&mut self, dt: f64) {
+        use crate::physics::{Rigid, World};
+        if dt <= 0.0 {
+            return;
+        }
+        let mut states = std::mem::take(&mut self.rigid);
+        {
+            let mut c = self.scripts.ctx.borrow_mut();
+            if states.len() > 64 && states.len() > c.entities.len() * 2 {
+                let ids: HashSet<u32> = c.entities.iter().map(|e| e.id).collect();
+                states.retain(|id, _| ids.contains(id));
+            }
+            for e in c.entities.iter_mut().filter(|e| e.dynamic) {
+                let b = self.body_or_home(&e.body);
+                let rt = &self.cosmos.bodies[b];
+                if rt.def.kind == BodyKind::Star {
+                    continue;
+                }
+                let (site, data, stamps) = (self.sites[b], &rt.data, &self.body_stamps[b]);
+                let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), stamps) as f64;
+                if e.snap_to_ground {
+                    // a dynamic entity has a height of its own
+                    e.position[1] += ground(e.position[0] as f64, e.position[2] as f64) as f32;
+                    e.snap_to_ground = false;
+                }
+                let st = states.entry(e.id).or_default();
+                let moved = e.position != st.pos;
+                if st.asleep && (moved || e.velocity != [0.0; 3]) {
+                    st.asleep = false;
+                    st.still = 0.0;
+                }
+                if st.asleep {
+                    continue;
+                }
+                let normal = |x: f64, z: f64| {
+                    let d = site.dir(x, z);
+                    let n = data.normal_dir(d, stamps, 0.5).as_dvec3();
+                    let (ex, up, ez) = site.axes_at(d * site.radius);
+                    DVec3::new(n.dot(ex), n.dot(up), n.dot(ez)).normalize_or(DVec3::Y)
+                };
+                let w = World {
+                    ground: &ground,
+                    normal: &normal,
+                    sea_level: data.has_water.then_some(data.sea_level as f64),
+                    gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
+                    radius: rt.def.radius,
+                    air: crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
+                    drag: self.settings.air_drag,
+                };
+                let mut r = Rigid::from_entity(e);
+                if !moved {
+                    r.pos = st.exact;
+                }
+                let contact = r.step(&w, dt);
+                let resting = r.vel.length() < 0.02 && (contact.on_ground || contact.submerged > 0.0);
+                st.still = if resting { st.still + dt } else { 0.0 };
+                if st.still > 1.0 {
+                    st.asleep = true;
+                    r.vel = DVec3::ZERO;
+                }
+                e.position = [r.pos.x as f32, r.pos.y as f32, r.pos.z as f32];
+                e.velocity = [r.vel.x as f32, r.vel.y as f32, r.vel.z as f32];
+                st.exact = r.pos;
+                st.pos = e.position;
+                st.contact = contact;
+            }
+        }
+        self.rigid = states;
+    }
+
+    /// Mass, weight and what the physics is doing with an entity, for `get_entity` and scripts.
+    fn entity_physics(&self, e: &Entity) -> Value {
+        let b = self.body_or_home(&e.body);
+        let rt = &self.cosmos.bodies[b];
+        let p = crate::physics::mass_props(e);
+        let y = if e.snap_to_ground { self.ground_on(b, e.position[0] as f64, e.position[2] as f64) as f64 + e.position[1] as f64 } else { e.position[1] as f64 };
+        let g = self.cosmos.gravity(b, (rt.def.radius + y).max(1.0)) * self.settings.gravity_scale as f64;
+        let st = self.rigid.get(&e.id);
+        let m = crate::physics::material(p.material).unwrap();
+        json!({
+            "dynamic": e.dynamic, "material": p.material, "mass": p.mass, "volume": p.volume, "density": p.density,
+            "gravity": g, "weight": p.mass * g, "floats_in_water": p.mass / crate::physics::Rigid::from_entity(e).volume < crate::physics::WATER_DENSITY,
+            "restitution": e.restitution.map(|x| x as f64).unwrap_or(m.restitution), "friction": e.friction.map(|x| x as f64).unwrap_or(m.friction),
+            "on_ground": st.map(|s| s.contact.on_ground), "submerged": st.map(|s| s.contact.submerged), "asleep": st.map(|s| s.asleep),
+        })
     }
 
     pub fn stream(&mut self, max_uploads: usize) {
@@ -1210,13 +1400,22 @@ impl Engine {
                 let r0 = b.def.radius;
                 let alt = args.first().and_then(|v| v.parse::<f64>().ok()).unwrap_or(r0 * 0.25).max(b.data.max_height as f64 + 500.0);
                 let r = r0 + alt;
-                let v = (universe::G_CONST * b.mass / r).sqrt();
+                let v = (universe::G_CONST * b.mass * self.settings.gravity_scale as f64 / r).sqrt();
+                let thin_air = self.settings.air_drag && crate::physics::air_density(b.def.atmosphere as f64, alt) > 0.0;
                 let period = std::f64::consts::TAU * r / v.max(1e-6);
                 let dir = self.player.up;
                 self.set_player_body_pos(dir * r);
-                self.player.vel = self.player.heading * v;
+                // the speed is against the stars; the player's frame turns with the body
+                self.player.vel = self.player.heading * v - self.cosmos.spin(self.frame_body).cross(self.player.pos);
                 self.player.mode = Mode::Orbit;
-                Ok(format!("circular orbit {:.1} km above {}: {:.0} m/s, one lap every {:.1} min (movement keys are thrusters; 'fly' to leave)", alt / 1000.0, name, v, period / 60.0))
+                Ok(format!(
+                    "circular orbit {:.1} km above {}: {:.0} m/s, one lap every {:.1} min (movement keys are thrusters; 'fly' to leave){}",
+                    alt / 1000.0,
+                    name,
+                    v,
+                    period / 60.0,
+                    if thin_air { ". There is still air at this height: drag will bring you down (orbit above 60 km, or 'set air_drag false')" } else { "" }
+                ))
             }
             "bodies" => {
                 let t = self.utime();
@@ -1276,11 +1475,23 @@ impl Engine {
                 if let Ok(t) = f(0) {
                     self.settings.time_of_day = t.rem_euclid(24.0);
                 }
-                Ok(format!("time of day {:.2}", self.settings.time_of_day))
+                Ok(format!("day {:.0}, time of day {:.2} (clock runs at {}x)", self.day, self.settings.time_of_day, self.clock_rate()))
             }
             "timescale" => {
-                self.settings.time_scale = f(0)?;
-                Ok(format!("time scale {} (game seconds per real second)", self.settings.time_scale))
+                self.settings.set_checked("time_scale", json!(f(0)?))?;
+                Ok(format!("time scale {} (the clock runs at {}x real time; 0 freezes the sky)", self.settings.time_scale, self.clock_rate()))
+            }
+            "daylength" => {
+                self.settings.set_checked("day_length_minutes", json!(f(0)?))?;
+                let m = self.settings.day_length_minutes;
+                Ok(if m > 0.0 { format!("a day on {} now takes {m} real minutes (the clock runs at {:.1}x)", self.cosmos.bodies[self.cosmos.home].def.name, self.clock_rate()) } else { format!("real time: a day takes {:.2} hours", self.cosmos.clock_day() / 3600.0) })
+            }
+            "physics" => {
+                let name = args.first().copied().unwrap_or("");
+                if !self.settings.apply_physics_preset(name) {
+                    return Err("usage: physics realistic|arcade   (sets gravity_scale, player_gravity_scale, air_drag, time_scale, day_length_minutes)".into());
+                }
+                Ok(format!("physics {name}: player gravity x{}, air drag {}, day length {}", self.settings.player_gravity_scale, if self.settings.air_drag { "on" } else { "off" }, if self.settings.day_length_minutes > 0.0 { format!("{} min", self.settings.day_length_minutes) } else { "real".into() }))
             }
             "set" => {
                 let key = args.first().ok_or("usage: set <key> <value>")?;
@@ -1442,6 +1653,8 @@ impl Engine {
             "mode": self.player.mode, "on_ground": self.player.on_ground, "velocity": round3(DVec3::new(v.dot(ex), v.dot(up), v.dot(ez))),
             "body": self.cosmos.bodies[self.frame_body].def.name, "lat": lat, "lon": lon, "altitude": local.y, "height_above_ground": local.y - g,
             "body_position": round3(p),
+            "in_water": self.player.in_water, "swimming": self.player.swimming, "head_under_water": self.player.head_under_water,
+            "water_depth": self.player.water_depth, "depth": self.player.eye_depth.max(0.0),
         })
     }
 
@@ -1677,11 +1890,17 @@ impl Engine {
         let up = dir.as_vec3();
         let h = data.height_dir(dir, &self.body_stamps[fb]);
         let n = data.normal_dir(dir, &self.body_stamps[fb], 1.0);
+        let sky = self.cosmos.sky(self.utime(), fb, self.player.eye());
         json!({
             "player": self.player_json(),
             "ground_height": h,
             "forest_density_here": data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up)),
-            "body": {"name": data.name, "radius": data.radius, "gravity": self.cosmos.gravity(fb, self.player.pos.length()), "sea_level": if data.has_water { json!(data.sea_level) } else { Value::Null }},
+            "body": {"name": data.name, "radius": data.radius, "gravity": self.gravity_vec(fb, self.player.pos).length(), "sea_level": if data.has_water { json!(data.sea_level) } else { Value::Null },
+                     "air_density": crate::physics::air_density(crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64, self.player.pos.length() - data.radius)},
+            "camera": {"underwater": self.camera_underwater(), "water_depth": self.camera_water_depth()},
+            "sun": {"elevation_deg": sky.sun_dir.dot(dir).clamp(-1.0, 1.0).asin().to_degrees(), "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
+            "clock": {"universe_time": self.utime(), "rate": self.clock_rate(), "running": self.clock_rate() != 0.0 && !self.agent.paused,
+                      "day_length_s": self.cosmos.clock_day(), "year_s": self.cosmos.year(self.cosmos.home)},
             "time_of_day": self.settings.time_of_day,
             "day": self.day,
             "sim_time": self.time,
@@ -1810,6 +2029,127 @@ impl Engine {
         Ok(())
     }
 
+    /// A point for `gravity_at` / `get_sky`: body + lat/lon/alt, or site-local x/y/z,
+    /// or (with neither) where the player is. Returns the body and the point in its frame.
+    fn api_point(&self, p: &Value) -> Result<(usize, DVec3), String> {
+        let b = self.api_body(p)?;
+        if self.cosmos.bodies[b].def.kind == BodyKind::Star {
+            return Err("that is a star; pick a planet or moon".into());
+        }
+        let num = |k: &str| p.get(k).and_then(|v| v.as_f64());
+        let r = self.cosmos.bodies[b].def.radius;
+        let on_ground = |dir: DVec3, alt: f64| dir * (r + self.cosmos.bodies[b].data.height_dir(dir, &self.body_stamps[b]) as f64 + alt);
+        if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {
+            return Ok((b, on_ground(universe::dir_from_latlon(lat, lon), num("alt").unwrap_or(0.0))));
+        }
+        if let (Some(x), Some(z)) = (num("x"), num("z")) {
+            let dir = self.sites[b].dir(x, z);
+            return Ok((b, match num("y") {
+                Some(y) => dir * (r + y),
+                None => on_ground(dir, num("alt").unwrap_or(0.0)),
+            }));
+        }
+        if b == self.frame_body {
+            let pp = self.player.pos;
+            return Ok((b, pp + pp.normalize_or_zero() * num("alt").unwrap_or(0.0)));
+        }
+        Ok((b, on_ground(self.sites[b].up, num("alt").unwrap_or(0.0))))
+    }
+
+    /// Turn what `define_body` was given into a consistent definition: the bulk properties
+    /// from any sufficient subset, the orbit from its size or its period, the spin from a
+    /// sidereal period or a day length. Contradictions are refused with the numbers.
+    fn resolve_body_patch(&self, name: &str, patch: &mut Value) -> Result<(), String> {
+        use universe::{Physical, PhysicalInput};
+        let existing = self.cosmos.find(name).map(|i| self.cosmos.bodies[i].def.clone());
+        let star = self.cosmos.star().map(|s| self.cosmos.bodies[s].def.name.clone()).unwrap_or_default();
+        let m = patch.as_object_mut().ok_or("params must be an object")?;
+        m.remove("physical");
+        m.remove("sea_level_in_effect");
+        // 0 means "derive it", like in scene files
+        let pos = |m: &serde_json::Map<String, Value>, k: &str| m.get(k).and_then(|v| v.as_f64()).filter(|v| *v != 0.0);
+        let mut inp = PhysicalInput { radius: pos(m, "radius"), mass: pos(m, "mass"), density: pos(m, "density"), surface_gravity: pos(m, "surface_gravity"), escape_velocity: pos(m, "escape_velocity") };
+        let n = [inp.radius, inp.mass, inp.density, inp.surface_gravity, inp.escape_velocity].iter().flatten().count();
+        if n > 0 || existing.is_none() {
+            if n < 2 {
+                // one value: keep the size, or (for a new size) the surface gravity, of what is there
+                let (r0, g0) = existing.as_ref().map(|b| (b.radius, b.physical().surface_gravity)).unwrap_or((universe::Body::default().radius, 9.81));
+                if inp.radius.is_some() {
+                    inp.surface_gravity = Some(g0);
+                } else {
+                    inp.radius = Some(r0);
+                    if n == 0 {
+                        inp.surface_gravity = Some(g0);
+                    }
+                }
+            }
+            let ph = Physical::solve(inp).map_err(|e| format!("define_body: {e}"))?;
+            if !(1000.0..=1.0e8).contains(&ph.radius) {
+                return Err(format!("define_body: these values give a radius of {:.4e} m; it must be between 1 km and 100,000 km", ph.radius));
+            }
+            m.insert("radius".into(), json!(ph.radius));
+            m.insert("mass".into(), json!(ph.mass));
+            m.insert("surface_gravity".into(), json!(ph.surface_gravity));
+            m.remove("density");
+            m.remove("escape_velocity");
+        }
+        // orbit: only the fields that are passed change; the period follows from the size (or the size from a period)
+        let is_star = m.get("kind").and_then(|k| k.as_str()).map(|k| k == "star").unwrap_or(existing.as_ref().is_some_and(|b| b.kind == BodyKind::Star));
+        let parent_name = m.get("parent").and_then(|v| v.as_str()).map(String::from).or(existing.as_ref().map(|b| b.parent.clone())).unwrap_or(if is_star { String::new() } else { star });
+        let parent = if parent_name.is_empty() { None } else { Some(self.body_index(&parent_name).map_err(|e| format!("define_body: parent: {e}"))?) };
+        if let Some(o) = m.get("orbit").cloned() {
+            let given = o.as_object().ok_or("define_body: orbit must be an object, for example {\"semi_major_axis\": 2500000}")?;
+            let mut orbit = existing.as_ref().map(|b| serde_json::to_value(&b.orbit).unwrap()).unwrap_or(json!({}));
+            for (k, v) in given {
+                orbit[k] = v.clone();
+            }
+            let period = pos(given, "period");
+            if let Some(period) = period {
+                let pi = parent.ok_or("define_body: orbit.period needs a parent to orbit")?;
+                let pm = self.cosmos.bodies[pi].mass;
+                if period < 0.0 {
+                    return Err("define_body: orbit.period must be positive".into());
+                }
+                match pos(given, "semi_major_axis") {
+                    Some(a) => {
+                        let derived = universe::kepler_period(a, pm);
+                        if (derived - period).abs() > 0.01 * derived {
+                            return Err(format!(
+                                "define_body: orbit.period is not a free choice. Around {} (mass {:.4e} kg) an orbit with semi_major_axis {} m takes {:.0} s (Kepler's third law), not {}. Pass only one of them (period alone gives semi_major_axis {:.0} m), or change the parent's mass.",
+                                self.cosmos.bodies[pi].def.name, pm, a, derived, period, universe::kepler_axis(period, pm)
+                            ));
+                        }
+                    }
+                    None => orbit["semi_major_axis"] = json!(universe::kepler_axis(period, pm)),
+                }
+            }
+            orbit["period"] = json!(0.0);
+            m.insert("orbit".into(), orbit);
+        }
+        let axis = m.get("orbit").and_then(|o| o["semi_major_axis"].as_f64()).or(existing.as_ref().map(|b| b.orbit.semi_major_axis)).unwrap_or(0.0);
+        if existing.is_none() && !is_star && axis <= 0.0 {
+            return Err("define_body: a new planet or moon needs an orbit: pass orbit.semi_major_axis (metres from the parent's centre) or orbit.period (seconds)".into());
+        }
+        // spin: day_length is noon to noon, rotation_period is against the stars
+        if let Some(day) = m.remove("day_length").and_then(|v| v.as_f64()) {
+            if !(day.is_finite() && day > 0.0) {
+                return Err("define_body: day_length must be a positive number of seconds".into());
+            }
+            let year = match parent {
+                Some(pi) if self.cosmos.bodies[pi].def.kind == BodyKind::Star || self.cosmos.bodies[pi].parent.is_none() => if axis > 0.0 { universe::kepler_period(axis, self.cosmos.bodies[pi].mass) } else { 0.0 },
+                Some(pi) => self.cosmos.year(pi),
+                None => 0.0,
+            };
+            let sidereal = universe::sidereal_from_solar(day, year);
+            if let Some(rp) = pos(m, "rotation_period")
+                && (rp - sidereal).abs() > 0.01 * sidereal {
+                    return Err(format!("define_body: rotation_period {rp} s (one turn against the stars) and day_length {day} s (noon to noon) contradict each other: with a year of {year:.0} s that day needs a rotation_period of {sidereal:.1} s. Pass only one."));
+                }
+            m.insert("rotation_period".into(), json!(sidereal));
+        }
+        Ok(())
+    }
+
     /// The core methods. Call through `tools::call`, which validates the
     /// parameters first; this function assumes `p` is a JSON object.
     pub fn api(&mut self, method: &str, p: &Value) -> Result<Value, String> {
@@ -1881,6 +2221,7 @@ impl Engine {
                 let mut e: Entity = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
                 e.sanitize();
                 self.check_mesh(&e.mesh)?;
+                crate::physics::check_material(&e.material)?;
                 if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES {
                     return Err(format!("entity limit reached ({}); delete some first", crate::script::MAX_SCRIPT_ENTITIES));
                 }
@@ -1911,6 +2252,11 @@ impl Engine {
                 if let Some(b) = p.get("body").and_then(|b| b.as_str()) {
                     self.body_index(b)?;
                 }
+                if let Some(m) = p.get("material").and_then(|m| m.as_str()) {
+                    crate::physics::check_material(m)?;
+                }
+                // any change wakes a resting body
+                self.rigid.remove(&id);
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
                 let mut v = serde_json::to_value(&*e).map_err(|e| e.to_string())?;
@@ -1938,7 +2284,88 @@ impl Engine {
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let c = self.scripts.ctx.borrow();
-                c.entities.iter().find(|e| e.id == id).map(|e| serde_json::to_value(e).unwrap()).ok_or(format!("no entity {id}"))
+                let e = c.entities.iter().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
+                let mut v = serde_json::to_value(e).unwrap();
+                v["physics"] = self.entity_physics(e);
+                Ok(v)
+            }
+            "apply_impulse" => {
+                let id = p["id"].as_u64().ok_or("id required")? as u32;
+                let vec = |k: &str| p.get(k).map(|v| serde_json::from_value::<[f64; 3]>(v.clone()).map_err(|_| format!("{k} must be [x, y, z]"))).transpose();
+                let (impulse, dv) = (vec("impulse")?, vec("velocity")?);
+                if impulse.is_none() && dv.is_none() {
+                    return Err("apply_impulse: pass impulse [x,y,z] in newton seconds (kg m/s) and/or velocity [x,y,z] in m/s to add".into());
+                }
+                let mut c = self.scripts.ctx.borrow_mut();
+                let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
+                if !e.dynamic {
+                    return Err(format!("entity {id} is static, so nothing can push it. Make it dynamic first: update_entity {{id: {id}, dynamic: true}}"));
+                }
+                let mass = crate::physics::mass_props(e).mass.max(1e-9);
+                for k in 0..3 {
+                    e.velocity[k] += (impulse.map(|i| i[k] / mass).unwrap_or(0.0) + dv.map(|v| v[k]).unwrap_or(0.0)) as f32;
+                }
+                e.sanitize();
+                Ok(json!({"id": id, "velocity": e.velocity, "mass": mass}))
+            }
+            "list_materials" => Ok(json!({
+                "materials": crate::physics::MATERIALS.iter().map(|m| json!({"name": m.name, "density": m.density, "restitution": m.restitution, "friction": m.friction, "floats_in_water": m.density < crate::physics::WATER_DENSITY})).collect::<Vec<_>>(),
+                "note": "density in kg/m^3. An entity's mass is density times the volume of its shape unless it has a mass or density of its own.",
+            })),
+            "gravity_at" => {
+                let (b, pt) = self.api_point(p)?;
+                let rt = &self.cosmos.bodies[b];
+                let t = self.utime();
+                let pos = self.cosmos.positions(t);
+                let rot = self.cosmos.orientation(b, t);
+                let sys = pos[b] + rot * pt;
+                let scale = self.settings.gravity_scale as f64;
+                let total = self.gravity_vec(b, pt);
+                let r = pt.length().max(1.0);
+                let up = pt / r;
+                let alt = r - rt.def.radius;
+                let gm = universe::G_CONST * rt.mass * scale;
+                let spin = self.cosmos.spin(b);
+                Ok(json!({
+                    "body": rt.def.name, "altitude": alt, "distance_from_centre": r,
+                    "gravity": total.length(), "down": -total.dot(up),
+                    "by_body": self.cosmos.bodies.iter().enumerate().map(|(j, o)| json!({"name": o.def.name, "acceleration": self.cosmos.pull(j, pos[j], sys).length() * scale})).collect::<Vec<_>>(),
+                    "tide": (self.cosmos.tide(&pos, b, sys) * scale).length(),
+                    "centrifugal": spin.cross(spin.cross(pt)).length(),
+                    "weight_of_1kg": total.length(),
+                    "air_density": crate::physics::air_density(crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64, alt),
+                    "escape_velocity": (2.0 * gm / r).sqrt(), "circular_orbit_speed": (gm / r).sqrt(), "circular_orbit_period": std::f64::consts::TAU * (r * r * r / gm.max(1e-30)).sqrt(),
+                    "gravity_scale": scale,
+                }))
+            }
+            "get_sky" => {
+                let (b, pt) = self.api_point(p)?;
+                let t = self.utime();
+                let sky = self.cosmos.sky(t, b, pt);
+                let up = pt.normalize_or(DVec3::Y);
+                let (east, north) = universe::east_north(up);
+                let look = |d: DVec3| (d.dot(up).clamp(-1.0, 1.0).asin().to_degrees(), d.dot(east).atan2(d.dot(north)).to_degrees().rem_euclid(360.0));
+                let (el, az) = look(sky.sun_dir);
+                let star = self.cosmos.star().map(|s| &self.cosmos.bodies[s]);
+                let (lat, lon) = universe::latlon_from_dir(up);
+                let year = self.cosmos.year(b);
+                Ok(json!({
+                    "body": self.cosmos.bodies[b].def.name, "lat": lat, "lon": lon,
+                    "clock": {"universe_time": t, "day": self.day, "time_of_day": self.settings.time_of_day, "rate": self.clock_rate(),
+                              "day_length_s": self.cosmos.solar_day(b), "year_s": year, "year_fraction": if year > 0.0 { json!((t / year).rem_euclid(1.0)) } else { Value::Null }},
+                    "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
+                            "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
+                            "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
+                    "bodies": sky.bodies.iter().filter(|o| o.kind != BodyKind::Star).map(|o| {
+                        let (el, az) = look(o.dir);
+                        let mut v = serde_json::to_value(o).unwrap();
+                        v["elevation_deg"] = json!(el);
+                        v["azimuth_deg"] = json!(az);
+                        v["up"] = json!(el > 0.0);
+                        v
+                    }).collect::<Vec<_>>(),
+                    "note": "azimuth: 0 north, 90 east. phase: lit fraction of the disc. eclipse / in_shadow: fraction of the star's disc hidden by another body.",
+                }))
             }
             "list_entities" => {
                 let c = self.scripts.ctx.borrow();
@@ -1978,8 +2405,12 @@ impl Engine {
                     && !next.apply_preset(preset) {
                         return Err(format!("unknown preset '{preset}' (low, medium, high, ultra, extreme)"));
                     }
+                if let Some(preset) = p.get("physics").and_then(|v| v.as_str())
+                    && !next.apply_physics_preset(preset) {
+                        return Err(format!("unknown physics preset '{preset}' (realistic, arcade)"));
+                    }
                 for (k, v) in p.as_object().ok_or("object expected")? {
-                    if k != "preset" {
+                    if k != "preset" && k != "physics" {
                         next.set_checked(k, v.clone())?;
                     }
                 }
@@ -2035,6 +2466,8 @@ impl Engine {
                         .enumerate()
                         .map(|(i, b)| {
                             json!({"name": b.def.name, "kind": b.def.kind, "parent": b.def.parent, "radius": b.def.radius, "surface_gravity": self.cosmos.gravity(i, b.def.radius),
+                                   "mass": b.mass, "density": b.def.physical().density, "escape_velocity": b.def.physical().escape_velocity,
+                                   "rotation_period": b.def.rotation_period, "day_length": self.cosmos.solar_day(i),
                                    "atmosphere": b.def.atmosphere, "preset": b.def.preset, "custom_terrain": b.def.terrain.is_some(), "has_water": b.data.has_water,
                                    "sea_level": if b.data.has_water { json!(b.data.sea_level) } else { Value::Null }, "vegetation": b.data.biome.vegetation,
                                    "height_range": [b.data.min_height, b.data.max_height], "spawn": b.def.spawn, "sphere_of_influence": if b.soi.is_finite() { json!(b.soi) } else { Value::Null },
@@ -2057,11 +2490,27 @@ impl Engine {
                     }
                 }
                 v["sea_level_in_effect"] = if rt.data.has_water { json!(rt.data.sea_level) } else { Value::Null };
+                // everything that follows from the definition (read-only; define_body ignores it)
+                let ph = rt.def.physical();
+                let gm = universe::G_CONST * rt.mass;
+                let sid = rt.def.rotation_period;
+                let a = rt.def.orbit.semi_major_axis;
+                v["physical"] = json!({
+                    "mass": ph.mass, "radius": ph.radius, "density": ph.density, "surface_gravity": ph.surface_gravity, "escape_velocity": ph.escape_velocity,
+                    "low_orbit_speed": (gm / ph.radius).sqrt(),
+                    "rotation_period": sid, "day_length": self.cosmos.solar_day(b),
+                    "synchronous_orbit_radius": if sid.abs() > 1e-9 { json!((gm * (sid / std::f64::consts::TAU).powi(2)).cbrt()) } else { Value::Null },
+                    "orbit_period": rt.period, "orbital_speed": if rt.period > 0.0 { json!(std::f64::consts::TAU * a / rt.period) } else { Value::Null },
+                    "year": self.cosmos.year(b),
+                    "sphere_of_influence": if rt.soi.is_finite() { json!(rt.soi) } else { Value::Null },
+                    "air_density": crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
+                });
                 Ok(v)
             }
             "define_body" => {
                 let name = p["name"].as_str().ok_or("name required")?.to_string();
-                let patch = p.clone();
+                let mut patch = p.clone();
+                self.resolve_body_patch(&name, &mut patch)?;
                 self.edit_bodies(move |bodies| {
                     match bodies.iter_mut().find(|b| b.name.eq_ignore_ascii_case(&name)) {
                         Some(b) => {
@@ -2299,7 +2748,8 @@ goto <body> [lat lon [alt]]    travel to a planet or moon (its spawn site by def
 orbit [alt]                    free-fall in a circular orbit alt metres up (default a quarter radius)
 bodies                         list the bodies of the star system
 up [metres] | pos | look <yaw> <pitch> | respawn
-time <hours> | timescale <x>   time of day at the home site / speed of the day cycle
+time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
+physics realistic|arcade       gravity, drag and day length presets
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
@@ -2318,6 +2768,9 @@ set_scale(id,x,y,z), set_color(id,r,g,b), player_pos(), distance_to_player(id), 
 spawn(mesh,x,y,z)->id (also spawn_entity(...)), despawn(id), exists(id), find(name)->id, tagged(tag)->[ids], has_tag(id,tag), add_tag(id,tag),
 get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strength), log(text), print(value),
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
+Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
+set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

@@ -27,6 +27,29 @@ pub struct ScriptCtx {
     pub rng: u64,
     /// Events raised with `emit(name, data)`, drained by the engine each frame.
     pub emitted: Vec<(String, serde_json::Value)>,
+    /// The physical world of the body the player is on, refreshed every frame.
+    pub phys: ScriptPhys,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct ScriptPhys {
+    /// G * mass of the body, times the gravity_scale setting
+    pub gm: f64,
+    pub radius: f64,
+    /// air density at the datum, kg/m^3
+    pub air: f64,
+    pub time_of_day: f64,
+    pub day: f64,
+    /// degrees above the horizon at the player
+    pub sun_elevation: f64,
+    pub player_in_water: bool,
+    pub player_underwater: bool,
+}
+
+impl ScriptPhys {
+    pub fn gravity(&self, y: f64) -> f64 {
+        if self.radius <= 0.0 { 0.0 } else { self.gm / (self.radius + y).max(self.radius * 0.5).powi(2) }
+    }
 }
 
 /// Scripts cannot create more entities than this (a runaway `spawn` in `update`
@@ -65,6 +88,20 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("add_tag", 2, "add_tag(id, tag)"),
     ("get_data", 2, "get_data(id, key)"),
     ("set_data", 3, "set_data(id, key, value)"),
+    ("get_mass", 1, "get_mass(id) -> kg (density of the material times the volume of the shape, unless set)"),
+    ("get_weight", 1, "get_weight(id) -> newtons: mass times gravity where the entity is"),
+    ("get_velocity", 1, "get_velocity(id) -> [x,y,z] m/s"),
+    ("set_velocity", 4, "set_velocity(id, x, y, z) for a dynamic entity"),
+    ("apply_impulse", 4, "apply_impulse(id, x, y, z) in newton seconds: velocity changes by impulse / mass"),
+    ("set_dynamic", 2, "set_dynamic(id, true/false): simulate the entity as a rigid body"),
+    ("set_material", 2, "set_material(id, name), for example \"wood\"; false if there is no such material"),
+    ("gravity_at", 1, "gravity_at(y) -> m/s^2 at height y above the datum"),
+    ("air_density", 1, "air_density(y) -> kg/m^3 at height y"),
+    ("time_of_day", 0, "time_of_day() -> hours, 0..24, at the home site"),
+    ("day", 0, "day() -> whole days since the start of the clock"),
+    ("sun_elevation", 0, "sun_elevation() -> degrees above the horizon at the player (negative at night)"),
+    ("player_in_water", 0, "player_in_water() -> bool"),
+    ("player_underwater", 0, "player_underwater() -> bool: the camera is below the surface"),
 ];
 
 impl ScriptCtx {
@@ -324,6 +361,75 @@ impl Scripts {
                 c.entities[i].emissive = v as f32;
             }
         });
+        // ---- matter
+        let c = ctx.clone();
+        r.register_fn("get_mass", move |id: i64| -> f64 {
+            let c = c.borrow();
+            c.find(id).map(|i| crate::physics::mass_props(&c.entities[i]).mass).unwrap_or(0.0)
+        });
+        let c = ctx.clone();
+        r.register_fn("get_weight", move |id: i64| -> f64 {
+            let c = c.borrow();
+            c.find(id).map(|i| crate::physics::mass_props(&c.entities[i]).mass * c.phys.gravity(c.entities[i].position[1] as f64)).unwrap_or(0.0)
+        });
+        let c = ctx.clone();
+        r.register_fn("get_velocity", move |id: i64| -> Array {
+            let c = c.borrow();
+            c.find(id).map(|i| arr3(c.entities[i].velocity)).unwrap_or_default()
+        });
+        let c = ctx.clone();
+        r.register_fn("set_velocity", move |id: i64, x: f64, y: f64, z: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].velocity = [x as f32, y as f32, z as f32];
+                c.entities[i].sanitize();
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("apply_impulse", move |id: i64, x: f64, y: f64, z: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                let m = crate::physics::mass_props(&c.entities[i]).mass.max(1e-9);
+                let v = &mut c.entities[i].velocity;
+                v[0] += (x / m) as f32;
+                v[1] += (y / m) as f32;
+                v[2] += (z / m) as f32;
+                c.entities[i].sanitize();
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("set_dynamic", move |id: i64, on: bool| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].dynamic = on;
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("set_material", move |id: i64, name: &str| -> bool {
+            let mut c = c.borrow_mut();
+            match (c.find(id), crate::physics::material(name)) {
+                (Some(i), Some(m)) => {
+                    c.entities[i].material = m.name.to_string();
+                    true
+                }
+                _ => false,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("gravity_at", move |y: f64| -> f64 { c.borrow().phys.gravity(y) });
+        let c = ctx.clone();
+        r.register_fn("air_density", move |y: f64| -> f64 { crate::physics::air_density(c.borrow().phys.air, y) });
+        let c = ctx.clone();
+        r.register_fn("time_of_day", move || -> f64 { c.borrow().phys.time_of_day });
+        let c = ctx.clone();
+        r.register_fn("day", move || -> f64 { c.borrow().phys.day });
+        let c = ctx.clone();
+        r.register_fn("sun_elevation", move || -> f64 { c.borrow().phys.sun_elevation });
+        let c = ctx.clone();
+        r.register_fn("player_in_water", move || -> bool { c.borrow().phys.player_in_water });
+        let c = ctx.clone();
+        r.register_fn("player_underwater", move || -> bool { c.borrow().phys.player_underwater });
+
         let c = ctx.clone();
         r.register_fn("exists", move |id: i64| -> bool { c.borrow().find(id).is_some() });
         let c = ctx.clone();
@@ -681,6 +787,9 @@ mod tests {
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
+                "set_dynamic" => vec!["1", "true"],
+                "set_material" => vec!["1", "\"wood\""],
+                "gravity_at" | "air_density" => vec!["0.0"],
                 _ => std::iter::once("1").chain(std::iter::repeat("0.0")).take(*argc).collect(),
             };
             assert_eq!(args.len(), *argc, "{name}");

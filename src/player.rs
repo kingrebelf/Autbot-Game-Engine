@@ -1,6 +1,11 @@
 //! First-person controller on a planet: walk / run / jump on the procedural
 //! terrain with gravity towards the body's centre, collide with trunks, rocks
-//! and entities; admin fly and noclip modes; free-fall "orbit" mode.
+//! and entities; wade, swim and dive in water; admin fly and noclip modes;
+//! free-fall "orbit" mode.
+//!
+//! Gravity is not a constant: it is the pull of the body's mass at the player's
+//! distance, plus the tide of the other bodies and the effects of the body's
+//! spin, all handed in through `Env`.
 //!
 //! The player lives in the body-fixed frame of the dominant body (f64). "Up"
 //! is the direction away from the body's centre. The view direction is kept
@@ -9,6 +14,7 @@
 //! camera does not twist while walking around the globe, poles included.
 
 use crate::forest::Forest;
+use crate::physics;
 use crate::procgen::{BodyData, Stamp};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -39,10 +45,34 @@ pub struct Env<'a> {
     pub stamps: &'a [Stamp],
     /// G * mass of the dominant body
     pub gm: f64,
-    pub forest: &'a Forest,
+    /// vegetation to collide with (None in tests)
+    pub forest: Option<&'a Forest>,
     /// (centre in the body frame, radius)
     pub colliders: &'a [(DVec3, f32)],
+    /// what the other bodies add to gravity at the player (m/s^2, body frame), see `Cosmos::tide`
+    pub tide: DVec3,
+    /// spin of the body in its own frame, rad/s
+    pub spin: DVec3,
+    /// the `gravity_scale` setting: multiplies all gravity
+    pub gravity_scale: f64,
+    /// air density at the datum radius, kg/m^3 (0 = no air)
+    pub air: f64,
+    /// the `air_drag` setting
+    pub air_drag: bool,
 }
+
+impl<'a> Env<'a> {
+    /// A body on its own: no neighbours, no spin, no air.
+    pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
+        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true }
+    }
+}
+
+/// Deeper than this (feet below the surface) the player floats instead of standing: chest height.
+const SWIM_START: f64 = 1.25;
+/// Drag area (Cd * A) of a person in air, falling flat, and in water, m^2.
+const AIR_DRAG_AREA: f64 = 0.45;
+const WATER_DRAG_AREA: f64 = 0.35;
 
 pub struct Player {
     /// feet, in the dominant body's frame
@@ -60,8 +90,24 @@ pub struct Player {
     pub eye_height: f32,
     pub radius: f32,
     pub jump_speed: f32,
-    /// walking uses the body's gravity times this (2 = the snappy jump of the flat world on a 1 g planet)
+    /// walking uses the body's gravity times this (2 = the snappy jump of the flat world on a 1 g planet;
+    /// the `player_gravity_scale` setting)
     pub gravity_mult: f32,
+    /// kg
+    pub mass: f32,
+    /// kg/m^3; a little less than water, so a person floats with the top of the head out
+    pub density: f32,
+    pub swim_speed: f32,
+    /// feet more than 0.5 m under the surface of a sea or lake
+    pub in_water: bool,
+    /// floating or swimming rather than standing (walk mode)
+    pub swimming: bool,
+    /// the eye (the camera) is below the water surface
+    pub head_under_water: bool,
+    /// metres from the water surface down to the feet (0 when not in water)
+    pub water_depth: f32,
+    /// metres from the water surface down to the eye: positive when the camera is under water
+    pub eye_depth: f32,
 }
 
 impl Player {
@@ -81,6 +127,14 @@ impl Player {
             radius: 0.35,
             jump_speed: 6.0,
             gravity_mult: 2.0,
+            mass: 75.0,
+            density: 985.0,
+            swim_speed: 2.2,
+            in_water: false,
+            swimming: false,
+            head_under_water: false,
+            water_depth: 0.0,
+            eye_depth: -1.0e9,
         };
         p.reorient();
         p
@@ -139,6 +193,45 @@ impl Player {
         }
     }
 
+    /// Gravity at the player: the body's own pull and the tide of the others, scaled by the setting.
+    pub fn gravity(&self, env: &Env) -> DVec3 {
+        let r = self.pos.length().max(1.0);
+        let r0 = env.body.radius;
+        let own = if r >= r0 { env.gm / (r * r) } else { env.gm * r / (r0 * r0 * r0) };
+        (env.tide - self.pos / r * own) * env.gravity_scale
+    }
+
+    /// Everything that accelerates a free body here as seen in the body's turning frame:
+    /// gravity, the centrifugal term and the Coriolis term of the current velocity.
+    pub fn acceleration(&self, env: &Env) -> DVec3 {
+        self.gravity(env) - env.spin.cross(env.spin.cross(self.pos)) - 2.0 * env.spin.cross(self.vel)
+    }
+
+    /// Where the player is relative to the water: (feet depth, eye depth), both
+    /// positive downwards from the surface. No water here = (0, very negative).
+    fn water(&self, env: &Env) -> (f64, f64) {
+        let body = env.body;
+        if !body.has_water || self.pos.length_squared() < 1.0 {
+            return (0.0, -1.0e9);
+        }
+        let dir = self.pos.normalize();
+        let sea = body.sea_level as f64;
+        if body.height_dir(dir, env.stamps) as f64 >= sea {
+            return (0.0, -1.0e9);
+        }
+        let alt = self.pos.length() - body.radius;
+        ((sea - alt).max(0.0), sea - alt - self.eye_height as f64)
+    }
+
+    fn update_water_state(&mut self, env: &Env) {
+        let (depth, eye) = self.water(env);
+        self.water_depth = depth as f32;
+        self.eye_depth = eye as f32;
+        self.in_water = depth > 0.5;
+        self.head_under_water = eye > 0.0;
+        self.swimming = self.mode == Mode::Walk && depth > SWIM_START;
+    }
+
     pub fn update(&mut self, dt: f32, input: Input, env: &Env) {
         self.reorient();
         let dt = dt as f64;
@@ -147,33 +240,69 @@ impl Player {
         let up = self.up;
         let right = self.right();
         let ground = |p: DVec3| body.height_dir(p.normalize(), env.stamps) as f64;
-        let g = env.gm / self.pos.length_squared().max(1.0);
+        let accel = self.acceleration(env);
+        let g = -accel.dot(up);
+        let air = if env.air_drag { physics::air_density(env.air, self.pos.length() - r0) } else { 0.0 };
+        let air_k = 0.5 * air * AIR_DRAG_AREA / self.mass as f64;
         match self.mode {
             Mode::Walk => {
-                let speed = if input.run { self.run_speed } else { self.walk_speed } as f64;
-                let wish = (self.heading * input.forward as f64 + right * input.right as f64).normalize_or_zero() * speed;
-                let accel = if self.on_ground { 14.0 } else { 2.5 };
-                let mut vv = self.vel.dot(up);
-                let horiz = self.vel - up * vv;
-                let new_h = horiz + (wish - horiz) * (accel * dt).min(1.0);
-                vv -= g * self.gravity_mult as f64 * dt;
-                if self.on_ground && input.jump {
-                    vv = self.jump_speed as f64;
+                let gw = g * self.gravity_mult as f64;
+                let (depth, _) = self.water(env);
+                // the part of the body under water is pushed up by the weight of the water it displaces
+                let sub = (depth / (self.eye_height as f64 + 0.1)).clamp(0.0, 1.0);
+                let buoy = gw * physics::WATER_DENSITY / self.density as f64 * sub;
+                let swimming = depth > SWIM_START;
+                if swimming {
+                    // Swimming. At the surface the swimmer treads water with the eyes above it;
+                    // crouch, or swimming forward while looking down, dives. Under water the
+                    // movement keys work along the view direction, jump swims up, and letting go
+                    // lets buoyancy bring the swimmer slowly back to the surface.
+                    let vert = (input.jump as i32 - input.crouch as i32) as f64 + input.up as f64;
+                    let head_under = depth > self.eye_height as f64;
+                    let dive = vert < 0.0 || (input.forward > 0.0 && self.pitch < -0.35);
+                    let speed = self.swim_speed as f64 * if input.run { 1.6 } else { 1.0 };
+                    let fwd = if head_under || dive { self.forward() } else { self.heading };
+                    let mut wish = (fwd * input.forward as f64 + right * input.right as f64 + up * vert).normalize_or_zero() * speed;
+                    let swim_depth = self.eye_height as f64 - 0.27;
+                    let tread = !dive && depth < swim_depth + 1.0 && self.vel.dot(up).abs() < 3.0;
+                    let mut v = self.vel;
+                    if tread {
+                        // hold the feet at swim_depth: the legs do the work gravity and buoyancy leave over
+                        wish += up * (((depth - swim_depth) * 3.0).clamp(-0.8, 1.2) - wish.dot(up));
+                    } else {
+                        v += up * (buoy - gw) * dt;
+                    }
+                    if tread || wish.length_squared() > 0.0 {
+                        v += (wish - v) * (4.0 * dt).min(1.0);
+                    }
+                    // water drag on whatever is faster than the stroke (a fall into the water, a current)
+                    let excess = (v.length() - wish.length()).max(0.0);
+                    v /= 1.0 + 0.5 * physics::WATER_DENSITY * WATER_DRAG_AREA / self.mass as f64 * sub * excess * dt;
+                    self.vel = v;
                     self.on_ground = false;
-                }
-                self.vel = new_h + up * vv;
-                let mut p = self.pos + self.vel * dt;
-                // water: swim at the surface
-                if body.has_water {
-                    let swim = body.sea_level as f64 - 1.2;
-                    if p.length() - r0 < swim && ground(p) < swim {
-                        let pd = p.normalize();
-                        p = pd * (r0 + swim);
-                        let v = self.vel.dot(pd);
-                        self.vel = (self.vel - pd * v) * 0.6 + pd * v.max(0.0);
+                } else {
+                    // wading slows the walk down
+                    let speed = if input.run { self.run_speed } else { self.walk_speed } as f64 * (1.0 - 0.55 * (depth / SWIM_START).min(1.0));
+                    let wish = (self.heading * input.forward as f64 + right * input.right as f64).normalize_or_zero() * speed;
+                    let accel = if self.on_ground { 14.0 } else { 2.5 };
+                    let mut vv = self.vel.dot(up);
+                    let horiz = self.vel - up * vv;
+                    let new_h = horiz + (wish - horiz) * (accel * dt).min(1.0);
+                    vv -= (gw - buoy) * dt;
+                    if self.on_ground && input.jump {
+                        vv = self.jump_speed as f64;
+                        self.on_ground = false;
+                    }
+                    self.vel = new_h + up * vv;
+                    if !self.on_ground {
+                        // falling through air: drag grows with the square of the speed, up to terminal velocity
+                        self.vel /= 1.0 + air_k * self.vel.length() * dt;
                     }
                 }
-                p = env.forest.collide(p, self.radius, self.eye_height);
+                let mut p = self.pos + self.vel * dt;
+                if let Some(forest) = env.forest {
+                    p = forest.collide(p, self.radius, self.eye_height);
+                }
                 for (c, cr) in env.colliders {
                     let d = p - *c;
                     let v = d.dot(up);
@@ -187,12 +316,13 @@ impl Player {
                 let pd = p.normalize();
                 let gh = ground(p);
                 let alt = p.length() - r0;
-                if alt <= gh + 0.05 {
+                // a walker within 5 cm of the ground stands on it; a swimmer only touches the bed when down on it
+                if alt <= gh + if swimming { 0.0 } else { 0.05 } {
                     p = pd * (r0 + gh);
                     // steep slopes push the player back down-hill
                     let n = body.normal_dir(pd, env.stamps, 0.5).as_dvec3();
                     let ny = n.dot(pd);
-                    if ny < 0.62 {
+                    if ny < 0.62 && !swimming {
                         p += (n - pd * ny) * 6.0 * dt;
                         p = p.normalize() * (r0 + ground(p));
                     }
@@ -201,7 +331,7 @@ impl Player {
                         self.vel -= pd * v;
                     }
                     self.on_ground = true;
-                } else if self.on_ground && alt - gh < 0.45 && self.vel.dot(pd) <= 0.0 {
+                } else if self.on_ground && !swimming && alt - gh < 0.45 && self.vel.dot(pd) <= 0.0 {
                     // stick to ground walking downhill
                     p = pd * (r0 + gh);
                 } else {
@@ -217,7 +347,8 @@ impl Player {
                 self.vel += (wish - self.vel) * (8.0 * dt).min(1.0);
                 let mut p = self.pos + self.vel * dt;
                 if self.mode == Mode::Fly {
-                    let floor = if body.has_water { ground(p).max(body.sea_level as f64 - 1.5) } else { ground(p) };
+                    // the ground stops a flyer; water does not (the camera can go under)
+                    let floor = ground(p);
                     if p.length() - r0 < floor {
                         p = p.normalize() * (r0 + floor);
                     }
@@ -227,8 +358,19 @@ impl Player {
             }
             Mode::Orbit => {
                 let thrust = (self.forward() * input.forward as f64 + right * input.right as f64 + up * input.up as f64).normalize_or_zero() * self.fly_speed as f64 * 0.5 * if input.run { 6.0 } else { 1.0 };
-                self.vel += (thrust - up * g) * dt;
-                let mut p = self.pos + self.vel * dt;
+                // Free fall is integrated as seen from outside (where only gravity acts) and then
+                // put back into the body's turning frame, so the spin costs no accuracy.
+                let w = env.spin;
+                let mut u = self.vel + w.cross(self.pos);
+                u += (thrust + self.gravity(env)) * dt;
+                // the upper air, which turns with the body, slows a low orbit down until it comes down
+                let rel = u - w.cross(self.pos);
+                u -= rel * (1.0 - 1.0 / (1.0 + air_k * rel.length() * dt));
+                let x = self.pos + u * dt;
+                let wl = w.length();
+                let back = if wl > 0.0 { glam::DQuat::from_axis_angle(w / wl, -wl * dt) } else { glam::DQuat::IDENTITY };
+                let mut p = back * x;
+                self.vel = back * u - w.cross(p);
                 let gh = ground(p);
                 if p.length() - r0 <= gh {
                     // touched down
@@ -241,5 +383,334 @@ impl Player {
             }
         }
         self.reorient();
+        self.update_water_state(env);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::universe::G_CONST;
+    use std::sync::OnceLock;
+
+    const R: f64 = 320_000.0;
+    const GM: f64 = 9.81 * R * R;
+    const DT: f32 = 1.0 / 60.0;
+
+    fn terra() -> &'static BodyData {
+        static B: OnceLock<BodyData> = OnceLock::new();
+        B.get_or_init(|| {
+            let (t, b) = crate::procgen::preset("earthlike", R).unwrap();
+            BodyData::compile("t", R, 1337, &t, &b).unwrap()
+        })
+    }
+
+    /// A place on a shore: (a point over water at least `deep` metres deep, the unit direction
+    /// along the surface from there towards land, metres to the waterline).
+    fn shore(deep: f64) -> (DVec3, DVec3, f64) {
+        static S: OnceLock<Vec<(DVec3, DVec3, f64, f64)>> = OnceLock::new();
+        let found = S.get_or_init(|| {
+            let b = terra();
+            let sea = b.sea_level as f64;
+            let mut out = vec![];
+            // walk great circles through the tropics in 10 m steps and note where sea turns to land
+            for k in 0..40 {
+                let lat = (k as f64 * 0.37).sin() * 0.3;
+                let step = 10.0 / R;
+                let at = |i: i64| DVec3::new(lat.cos() * (i as f64 * step).cos(), lat.sin(), -lat.cos() * (i as f64 * step).sin());
+                let mut i = k * 5000;
+                let end = i + 20_000;
+                while i < end {
+                    let h = b.height_dir(at(i), &[]) as f64;
+                    if h < sea - 9.0 {
+                        // deep water here: is there a beach within 400 m ahead?
+                        if let Some(j) = (1..40).find(|j| b.height_dir(at(i + j), &[]) as f64 > sea + 1.5) {
+                            let gentle = (0..=j).all(|m| b.normal_dir(at(i + m), &[], 2.0).as_dvec3().dot(at(i + m)) > 0.75);
+                            if gentle {
+                                let (p, q) = (at(i), at(i + 1));
+                                out.push((p, (q - p * q.dot(p)).normalize(), j as f64 * 10.0, sea - h));
+                                if out.len() >= 3 {
+                                    return out;
+                                }
+                            }
+                        }
+                        i += 60;
+                    }
+                    i += 1;
+                }
+            }
+            out
+        });
+        let s = found.iter().find(|s| s.3 >= deep).expect("the test planet has a gentle shore next to deep water");
+        (s.0, s.1, s.2)
+    }
+
+    fn env() -> Env<'static> {
+        Env { air: physics::AIR_DENSITY, ..Env::simple(terra(), &[], GM) }
+    }
+
+    fn player_at(dir: DVec3, alt: f64) -> Player {
+        let mut p = Player::new(dir * (R + alt));
+        p.pitch = 0.0;
+        p
+    }
+
+    fn alt(p: &Player) -> f64 {
+        p.pos.length() - R
+    }
+
+    fn run(p: &mut Player, input: Input, seconds: f32, mut each: impl FnMut(&Player)) {
+        let e = env();
+        for _ in 0..(seconds / DT) as usize {
+            p.update(DT, input, &e);
+            let floor = terra().height_dir(p.pos.normalize(), &[]) as f64;
+            assert!(alt(p) >= floor - 1e-3, "fell through the ground: {} below it", floor - alt(p));
+            assert!(p.pos.is_finite() && p.vel.is_finite());
+            each(p);
+        }
+    }
+
+    #[test]
+    fn gravity_comes_from_mass_and_distance() {
+        let e = env();
+        let mut p = player_at(DVec3::X, 0.0);
+        assert!((p.acceleration(&e).length() - 9.81).abs() < 1e-9);
+        assert!(p.acceleration(&e).normalize().dot(DVec3::X) < -0.999_999);
+        p.pos = DVec3::X * (2.0 * R);
+        assert!((p.acceleration(&e).length() - 9.81 / 4.0).abs() < 1e-9, "twice as far, a quarter of the pull");
+        // the gravity setting scales it, the tide of a neighbour adds to it
+        let half = Env { gravity_scale: 0.5, ..env() };
+        assert!((p.acceleration(&half).length() - 9.81 / 8.0).abs() < 1e-9);
+        let pulled = Env { tide: DVec3::X * 0.5, ..env() };
+        assert!((p.acceleration(&pulled).dot(DVec3::X) - (0.5 - 9.81 / 4.0)).abs() < 1e-9);
+        // a falling walker speeds up at g (times the walk multiplier) until the air stops that
+        let site = shore(4.0).0;
+        let mut p = player_at(site, 6000.0);
+        p.gravity_mult = 1.0;
+        let vacuum = Env::simple(terra(), &[], GM);
+        for _ in 0..120 {
+            p.update(DT, Input::default(), &vacuum);
+        }
+        let g_there = GM / (R + 6000.0f64).powi(2);
+        assert!((-p.vel.dot(p.up) - g_there * 2.0).abs() < 0.05, "2 s of free fall: {}", p.vel.dot(p.up));
+        let mut p = player_at(site, 6000.0);
+        p.gravity_mult = 1.0;
+        let mut v = 0.0;
+        for _ in 0..(40.0 / DT) as usize {
+            p.update(DT, Input::default(), &e);
+            v = -p.vel.dot(p.up);
+        }
+        let rho = physics::air_density(physics::AIR_DENSITY, alt(&p));
+        let terminal = physics::terminal_velocity(75.0, GM / p.pos.length_squared(), rho, 1.0, AIR_DRAG_AREA);
+        assert!(alt(&p) > 2000.0 && (v - terminal).abs() < terminal * 0.03 && terminal > 40.0 && terminal < 75.0, "falling at {v}, terminal {terminal}");
+        // without air drag there is no such limit
+        let mut p = player_at(site, 6000.0);
+        let nodrag = Env { air_drag: false, ..env() };
+        for _ in 0..(8.0 / DT) as usize {
+            p.update(DT, Input::default(), &nodrag);
+        }
+        assert!(-p.vel.dot(p.up) > 150.0);
+    }
+
+    #[test]
+    fn an_orbit_takes_the_kepler_period_and_keeps_its_energy() {
+        // a planet that turns once in two hours, so the turning frame matters
+        let spin = DVec3::Y * (std::f64::consts::TAU / 7200.0);
+        let e = Env { spin, ..Env::simple(terra(), &[], GM) };
+        let r = R + 80_000.0;
+        let v_circ = (GM / r).sqrt();
+        let period = std::f64::consts::TAU * (r * r * r / GM).sqrt();
+        assert!((period / 60.0 - 26.4).abs() < 0.1 && (v_circ - 1585.0).abs() < 2.0);
+        // start over the equator heading north-east, so the orbit is inclined to the spin
+        let mut p = Player::new(DVec3::X * r);
+        p.mode = Mode::Orbit;
+        let dir = (DVec3::Y + DVec3::NEG_Z).normalize();
+        p.vel = dir * v_circ - spin.cross(p.pos);
+        let dt = 0.05f32;
+        let inertial = |p: &Player, t: f64| {
+            // undo the planet's turn to see the orbit from outside
+            let q = glam::DQuat::from_rotation_y(spin.y * t);
+            (q * p.pos, q * (p.vel + spin.cross(p.pos)))
+        };
+        let energy = |x: DVec3, v: DVec3| 0.5 * v.length_squared() - GM / x.length();
+        let (x0, v0) = inertial(&p, 0.0);
+        let (e0, h0) = (energy(x0, v0), x0.cross(v0));
+        assert!((e0 + GM / (2.0 * r)).abs() < 1e-6 * e0.abs());
+        let laps = 10;
+        let steps_per_lap = (period / dt as f64).round() as usize;
+        let mut t = 0.0;
+        for lap in 1..=laps {
+            for _ in 0..steps_per_lap {
+                p.update(dt, Input::default(), &e);
+                t += dt as f64;
+            }
+            assert_eq!(p.mode, Mode::Orbit, "still in orbit after lap {lap}");
+            let (x, v) = inertial(&p, t);
+            assert!((energy(x, v) - e0).abs() < 2e-4 * e0.abs(), "lap {lap}: energy drifted by {}", (energy(x, v) - e0) / e0);
+            assert!((x.cross(v) - h0).length() < 2e-4 * h0.length(), "lap {lap}: angular momentum");
+            assert!((x.length() - r).abs() < 0.002 * r, "lap {lap}: radius {}", x.length());
+            // back over the starting point after each Kepler period (seen from outside)
+            let off = (x - x0).length() / r;
+            assert!(off < 0.004 * lap as f64, "lap {lap}: {off} rad from the start");
+        }
+        // seen from the turning ground it did not come back to the same place: the planet turned under it
+        assert!((p.pos - DVec3::X * r).length() > 0.1 * r);
+        // an eccentric orbit: the swing between low and high point matches the vis-viva equation
+        let mut p = Player::new(DVec3::X * r);
+        p.mode = Mode::Orbit;
+        let still = Env::simple(terra(), &[], GM);
+        p.vel = DVec3::NEG_Z * v_circ * 1.2;
+        let a = 1.0 / (2.0 / r - (v_circ * 1.2).powi(2) / GM);
+        let (mut rmax, mut steps) = (0.0f64, 0);
+        let t_ecc = std::f64::consts::TAU * (a * a * a / GM).sqrt();
+        while (steps as f64) * 0.05 < t_ecc {
+            p.update(0.05, Input::default(), &still);
+            rmax = rmax.max(p.pos.length());
+            steps += 1;
+        }
+        assert!((rmax - (2.0 * a - r)).abs() < 0.002 * a, "apoapsis {rmax} vs {}", 2.0 * a - r);
+        assert!((p.pos - DVec3::X * r).length() < 0.01 * r, "closed ellipse");
+        let _ = G_CONST;
+    }
+
+    #[test]
+    fn low_orbit_decays_in_the_air() {
+        let e = env();
+        let r = R + 30_000.0;
+        let mut p = Player::new(DVec3::X * r);
+        p.mode = Mode::Orbit;
+        p.vel = DVec3::NEG_Z * (GM / r).sqrt();
+        let mut t = 0.0;
+        while p.mode == Mode::Orbit && t < 3600.0 {
+            p.update(0.05, Input::default(), &e);
+            t += 0.05;
+        }
+        assert_eq!(p.mode, Mode::Walk, "air drag at 30 km brings an orbit down");
+        assert!(p.on_ground);
+    }
+
+    #[test]
+    fn floats_at_the_surface_with_the_eyes_above_water() {
+        let (water, _, _) = shore(6.0);
+        let sea = terra().sea_level as f64;
+        // dropped in from just above the surface
+        let mut p = player_at(water, sea + 0.5);
+        run(&mut p, Input::default(), 6.0, |_| {});
+        assert!(p.in_water && p.swimming && !p.head_under_water && !p.on_ground, "should be floating");
+        assert!(p.eye_depth < -0.15 && p.eye_depth > -0.45, "eyes {} m above the water", -p.eye_depth);
+        assert!((p.water_depth as f64 - (p.eye_height as f64 - 0.27)).abs() < 0.05);
+        assert!(p.vel.length() < 0.05, "at rest, not bobbing: {}", p.vel.length());
+        // swimming along the surface is slower than walking, and running does not change that much
+        let from = p.pos;
+        run(&mut p, Input { forward: 1.0, run: true, ..Default::default() }, 5.0, |q| assert!(!q.head_under_water));
+        let speed = (p.pos - from).length() / 5.0;
+        assert!(speed > 1.5 && speed < p.walk_speed as f64, "swam at {speed} m/s");
+    }
+
+    #[test]
+    fn dives_swims_under_water_and_comes_back_up() {
+        let (water, _, _) = shore(9.0);
+        let sea = terra().sea_level as f64;
+        let bed = terra().height_dir(water, &[]) as f64;
+        let mut p = player_at(water, sea - 1.4);
+        run(&mut p, Input::default(), 2.0, |_| {});
+        assert!(!p.head_under_water);
+        // crouch dives
+        run(&mut p, Input { crouch: true, ..Default::default() }, 2.5, |_| {});
+        assert!(p.head_under_water && p.eye_depth > 2.0 && p.swimming, "dived to {}", p.eye_depth);
+        let deep = p.eye_depth;
+        // under water the keys follow the view: level swimming holds depth, at swimming speed
+        let from = p.pos;
+        let mut top = 0.0f64;
+        run(&mut p, Input { forward: 1.0, run: true, ..Default::default() }, 3.0, |q| top = top.max(q.vel.length()));
+        assert!(p.head_under_water && top < p.walk_speed as f64, "under water at {top} m/s, walking is {}", p.walk_speed);
+        assert!((p.pos - from).length() > 4.0, "but it does move");
+        assert!((p.eye_depth - deep).abs() < 1.5);
+        // looking down and swimming goes down, to the bed and not through it
+        p.pitch = -1.2;
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 12.0, |_| {});
+        let here = terra().height_dir(p.pos.normalize(), &[]) as f64;
+        assert!(alt(&p) - here < 0.3 && p.head_under_water && here < sea - 4.0, "should be at the bed: {} above it (bed {} under the surface)", alt(&p) - here, sea - here);
+        // letting go: buoyancy brings the swimmer back to the surface
+        p.pitch = 0.0;
+        let mut t_up = None;
+        let mut t = 0.0;
+        run(&mut p, Input::default(), 60.0, |q| {
+            t += DT;
+            if !q.head_under_water && t_up.is_none() {
+                t_up = Some(t);
+            }
+        });
+        assert!(t_up.is_some() && !p.head_under_water && p.swimming, "floated back up");
+        assert!(t_up.unwrap() > 3.0, "slowly: took {:?} s", t_up);
+        // and jump swims up fast
+        run(&mut p, Input { crouch: true, ..Default::default() }, 3.0, |_| {});
+        assert!(p.eye_depth > 3.0);
+        let mut t_up = None;
+        let mut t = 0.0;
+        run(&mut p, Input { jump: true, ..Default::default() }, 8.0, |q| {
+            t += DT;
+            if !q.head_under_water && t_up.is_none() {
+                t_up = Some(t);
+            }
+        });
+        assert!(t_up.is_some_and(|t| t < 4.0) && !p.head_under_water, "surfaced with jump in {:?} s", t_up);
+        let _ = bed;
+        // a fall from 40 m goes under, stops well above a deep bed and comes back up
+        let mut p = player_at(water, sea + 40.0);
+        let mut deepest = 0.0f32;
+        run(&mut p, Input::default(), 12.0, |q| deepest = deepest.max(q.eye_depth));
+        assert!(deepest > 0.3 && deepest < 6.0 && !p.head_under_water && p.swimming, "plunged {deepest} m");
+    }
+
+    #[test]
+    fn swims_to_the_beach_and_walks_out() {
+        let (water, to_land, dist) = shore(6.0);
+        let sea = terra().sea_level as f64;
+        let mut p = player_at(water, sea - 1.4);
+        p.heading = to_land;
+        p.reorient();
+        run(&mut p, Input::default(), 1.0, |_| {});
+        assert!(p.swimming);
+        // hold forward: swim in, find the bed, wade, walk up the beach
+        let (mut waded, mut t, mut out_at) = (false, 0.0, None);
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, (dist as f32 / 2.2 + 60.0).min(400.0), |q| {
+            t += DT;
+            waded |= q.on_ground && q.in_water && !q.swimming;
+            if out_at.is_none() && !q.in_water && q.on_ground && q.water_depth == 0.0 {
+                out_at = Some(t);
+            }
+        });
+        assert!(waded, "should have waded through the shallows");
+        assert!(out_at.is_some(), "should have walked out; ended {} m from the water line, depth {}", alt(&p) - sea, p.water_depth);
+        assert!(p.on_ground && !p.in_water && !p.swimming && !p.head_under_water && alt(&p) > sea, "on the beach at {}", alt(&p) - sea);
+        // on land it walks at walking speed again
+        let from = p.pos;
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 1.0, |_| {});
+        assert!((p.pos - from).length() > 2.5);
+        // and back in: walking into the sea ends up swimming, not walking on the bottom
+        p.heading = -p.heading;
+        p.reorient();
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 120.0, |_| {});
+        assert!(p.swimming && !p.head_under_water && !p.on_ground, "walked in and floats: depth {}", p.water_depth);
+    }
+
+    #[test]
+    fn the_camera_can_fly_under_water_but_not_under_ground() {
+        let (water, _, _) = shore(9.0);
+        let sea = terra().sea_level as f64;
+        let mut p = player_at(water, sea + 5.0);
+        p.mode = Mode::Fly;
+        run(&mut p, Input { up: -1.0, ..Default::default() }, 6.0, |_| {});
+        assert!(p.head_under_water && p.eye_depth > 3.0 && !p.swimming, "flew down to {}", p.eye_depth);
+        // dry land has no water state
+        let land = shore(6.0);
+        let dry = (land.0 + land.1 * ((land.2 + 30.0) / R)).normalize();
+        let h = terra().height_dir(dry, &[]) as f64;
+        if h > sea {
+            let mut q = player_at(dry, h);
+            run(&mut q, Input::default(), 0.5, |_| {});
+            assert!(!q.in_water && !q.head_under_water && q.water_depth == 0.0 && q.eye_depth < -1.0e8);
+        }
     }
 }

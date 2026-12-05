@@ -43,6 +43,8 @@ pub struct Param {
     pub choices: &'static [&'static str],
     pub min: f64,
     pub max: f64,
+    /// Physical quantities (a planet's mass in kg) may exceed `MAX_MAGNITUDE`; they stay f64.
+    pub big: bool,
 }
 
 /// Largest number any tool accepts. The world is far smaller than this.
@@ -50,7 +52,7 @@ pub const MAX_MAGNITUDE: f64 = 1.0e9;
 
 impl Param {
     fn new(name: &'static str, ty: Ty, doc: &'static str) -> Self {
-        Param { name, ty, required: false, doc, choices: &[], min: f64::NEG_INFINITY, max: f64::INFINITY }
+        Param { name, ty, required: false, doc, choices: &[], min: f64::NEG_INFINITY, max: f64::INFINITY, big: false }
     }
     pub fn req(mut self) -> Self {
         self.required = true;
@@ -58,6 +60,10 @@ impl Param {
     }
     pub fn min(mut self, v: f64) -> Self {
         self.min = v;
+        self
+    }
+    pub fn big(mut self) -> Self {
+        self.big = true;
         self
     }
     pub fn range(mut self, a: f64, b: f64) -> Self {
@@ -133,7 +139,7 @@ impl Param {
         };
         let range = |x: f64| -> Result<(), String> {
             // anything bigger turns into infinity or loses all precision as an f32
-            if !x.is_finite() || x.abs() > MAX_MAGNITUDE {
+            if !x.is_finite() || (x.abs() > MAX_MAGNITUDE && !self.big) {
                 return Err(format!("'{n}' is too large (numbers must be within +/-1e9, got {x})"));
             }
             if x < self.min || x > self.max {
@@ -510,6 +516,13 @@ pub fn entity_fields() -> Vec<Param> {
         any("data", "Any JSON you want to keep on the entity (health, quest state...)."),
         boolean("collider", "Whether the player collides with it (default true)."),
         string("body", "Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame."),
+        boolean("dynamic", "Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free)."),
+        string("material", "What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees."),
+        num("density", "Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale.").range(0.0, 1.0e6),
+        num("mass", "Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape).").range(0.0, 1.0e15).big(),
+        vec3("velocity", "[x,y,z] in m/s (dynamic entities)."),
+        num("restitution", "Bounce, 0 (none) to 1 (perfect). Default: from the material.").range(0.0, 1.0),
+        num("friction", "Sliding friction coefficient. Default: from the material.").range(0.0, 10.0),
     ]
 }
 
@@ -541,7 +554,7 @@ fn build() -> Vec<Tool> {
                 let n = p["name"].as_str().unwrap_or("");
                 find(n).map(|t| t.describe()).ok_or_else(|| unknown(n).message)
             }),
-        Tool::new("get_state", "start here", "Player position and mode, time of day, FPS, GPU, streaming and render stats, pause state.").returns("{player, ground_height, time_of_day, sim_time, fps, frame_ms, gpu, resolution, streaming, render, entities, paused}"),
+        Tool::new("get_state", "start here", "Player position and mode (with in_water, swimming, head_under_water, water_depth), the body and its gravity here, the simulation clock (day, time of day, rate), the sun, whether the camera is under water, FPS, GPU, streaming and render stats, pause state.").returns("{player, ground_height, body: {name, radius, gravity, sea_level, air_density}, camera: {underwater, water_depth}, sun: {elevation_deg, eclipse}, clock: {universe_time, rate, running, day_length_s, year_s}, time_of_day, day, sim_time, fps, frame_ms, gpu, resolution, streaming, render, entities, paused}"),
         Tool::new("command", "start here", "Run an in-game console command, for example 'fly', 'tp 1200 -800', 'time 18.5', 'preset ultra' or 'help'.")
             .param(string("line", "The command line.").req())
             .returns("string (the command's output)"),
@@ -642,6 +655,12 @@ fn build() -> Vec<Tool> {
             .param(num("height", "With lat/lon: metres above the ground (default 0).").range(-10_000.0, 1.0e7))
             .returns("{id}"),
         Tool::new("update_entity", "entities", "Change fields of one entity. Only the fields you pass change.").param(int("id", "Entity id.").min(0.0).req()).param(string("mesh", "New mesh.")).params(entity_fields()).returns("{id}"),
+        Tool::new("apply_impulse", "entities", "Push a dynamic entity: add momentum (impulse, in newton seconds = kg m/s; the velocity changes by impulse / mass) and/or add velocity directly.")
+            .param(int("id", "Entity id.").min(0.0).req())
+            .param(vec3("impulse", "[x,y,z] in newton seconds, site frame (y up)."))
+            .param(vec3("velocity", "[x,y,z] in m/s to add, whatever the mass."))
+            .returns("{id, velocity, mass}"),
+        Tool::new("list_materials", "entities", "The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.").returns("{materials: [{name, density, restitution, friction, floats_in_water}]}"),
         Tool::new("delete_entity", "entities", "Delete one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("string"),
         Tool::new("get_entity", "entities", "Full JSON of one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
         Tool::new("list_entities", "entities", "Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
@@ -727,7 +746,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water. With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -741,6 +760,7 @@ fn build() -> Vec<Tool> {
             .run(|e, _| Ok(e.settings.describe())),
         Tool::new("set_settings", "settings and performance", "Change settings, for example {\"tree_distance\": 5000, \"time_of_day\": 19} or {\"preset\": \"ultra\"}. Values are range-checked; nothing changes if any value is bad.")
             .param(string("preset", "Quality preset to apply first.").choices(PRESET_NAMES))
+            .param(string("physics", "Physics preset to apply first: realistic (gravity as the masses give it, air drag, real-time days) or arcade (firm jumps, no air drag, 20-minute days).").choices(crate::settings::PHYSICS_PRESETS))
             .open()
             .returns("{key: value} (all settings)"),
         Tool::new("profile", "settings and performance", "Render a number of frames off-screen from the current camera and report frame times and render stats.")
@@ -754,14 +774,35 @@ fn build() -> Vec<Tool> {
         Tool::new("list_bodies", "universe and procgen", "Every star, planet and moon of the active star system, with radius, gravity, orbit and where it is now.").returns("[{name, kind, parent, radius, surface_gravity, ...}]"),
         Tool::new("get_body", "universe and procgen", "Full definition of one body, including the terrain recipe and biome in effect.")
             .param(string("body", "Body name (default: the one the player is on)."))
-            .returns("{name, kind, parent, radius, surface_gravity, orbit, preset, terrain, biome, atmosphere, seed, spawn}"),
-        Tool::new("define_body", "universe and procgen", "Add a planet or moon, or change fields of an existing one (matched by name). The universe is rebuilt; the player stays in place when possible.")
+            .returns("{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, atmosphere, seed, spawn, physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}"),
+        Tool::new("gravity_at", "universe and procgen", "Gravity at a point: the total from every body's mass, each body's share, the tide, air density, escape velocity and circular orbit speed there. Without a position: where the player is.")
+            .param(string("body", "Body the point is given on (default: the one the player is on)."))
+            .param(num("lat", "Latitude in degrees (with lon).").range(-90.0, 90.0))
+            .param(num("lon", "Longitude in degrees.").range(-360.0, 360.0))
+            .param(num("alt", "Metres above the ground (default 0)."))
+            .param(num("x", "Site-frame x (with z) instead of lat/lon."))
+            .param(num("y", "Site-frame height above the datum (default: on the ground)."))
+            .param(num("z", "Site-frame z."))
+            .returns("{body, altitude, gravity, by_body: [{name, acceleration}], tide, air_density, escape_velocity, circular_orbit_speed, circular_orbit_period}"),
+        Tool::new("get_sky", "universe and procgen", "The sky from a place, worked out from where the bodies are on the simulation clock: sun elevation and azimuth, each planet and moon with its position, size, phase and whether it is in shadow, and solar eclipses. Without a position: where the player is.")
+            .param(string("body", "Body to stand on (default: the one the player is on)."))
+            .param(num("lat", "Latitude in degrees (with lon).").range(-90.0, 90.0))
+            .param(num("lon", "Longitude in degrees.").range(-360.0, 360.0))
+            .param(num("alt", "Metres above the ground (default 0)."))
+            .returns("{body, lat, lon, clock: {universe_time, day, time_of_day, rate, day_length_s, year_s, year_fraction}, sun: {elevation_deg, azimuth_deg, up, eclipse, eclipsed_by}, bodies: [{name, elevation_deg, azimuth_deg, angular_diameter, phase, in_shadow}]}"),
+        Tool::new("define_body", "universe and procgen", "Add a planet or moon, or change fields of an existing one (matched by name). Size and weight: pass any two of radius, mass, density, surface_gravity and escape_velocity and the rest is derived (g = G M / r^2); values that contradict each other are refused. The orbital period always follows from the parent's mass and the orbit's size. The universe is rebuilt; the player stays in place when possible.")
             .param(string("name", "Body name.").req())
             .param(string("kind", "star, planet or moon."))
             .param(string("parent", "Body it orbits (default: the star)."))
             .param(num("radius", "Radius in metres.").range(1000.0, 1.0e8))
             .param(num("surface_gravity", "Gravity at the surface in m/s^2.").range(0.0, 1000.0))
-            .param(obj("orbit", "Orbit elements, see get_body for the fields."))
+            .param(num("mass", "Mass in kg.").range(0.0, 1.0e40).big())
+            .param(num("density", "Mean density in kg/m^3 (Earth 5,514; the default bodies are small and much denser).").range(0.0, 1.0e12).big())
+            .param(num("escape_velocity", "Escape velocity from the surface in m/s.").range(0.0, 3.0e8))
+            .param(num("rotation_period", "Seconds for one turn against the stars (sidereal). 0 = no spin, negative = backwards.").range(-1.0e12, 1.0e12).big())
+            .param(num("day_length", "Seconds from noon to noon, instead of rotation_period (which is then derived from it and the year).").range(1.0, 1.0e12).big())
+            .param(num("axial_tilt", "Degrees between the spin axis and the orbit's axis: the cause of seasons.").range(-180.0, 180.0))
+            .param(obj("orbit", "Orbit elements: semi_major_axis (m) or period (s; the other one follows from the parent's mass), eccentricity, inclination, ascending_node, arg_periapsis, mean_anomaly (degrees). Only the fields you pass change."))
             .param(string("preset", "Terrain preset name (see procgen_presets)."))
             .param(any("terrain", "Terrain recipe: {base, sea_level, layers: [...]}. null returns to the preset."))
             .param(any("biome", "Biome rules (forest, tree line, snow line, tints). null returns to the preset."))
@@ -910,7 +951,7 @@ mod tests {
     #[test]
     fn signature_and_markdown_cover_every_tool() {
         assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id} -> string");
-        assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, ...}"));
+        assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, physics?, ...}"));
         let md = markdown();
         for t in registry() {
             assert!(md.contains(&format!("### `{}`", t.name)), "{} missing from markdown", t.name);
