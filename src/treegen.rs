@@ -953,7 +953,14 @@ fn disc(mesh: &mut Mesh, c: Vec3, n: Vec3, r: f32, sides: u32, lod: u32, ao: f32
 fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let len = c.len * scale;
     let w = c.width * scale * 0.5;
-    let face = c.side.cross(c.along).normalize_or_zero();
+    // broadleaf sprays are rolled about their own axis, each by a different amount: a crown of
+    // parallel sheets reads as sheets, one of tilted sprays as foliage
+    let needle = layer == LEAF_PINE || layer == LEAF_SPRUCE || layer == LEAF_SPRUCE1;
+    let roll = if needle { 0.0 } else { ((c.tint * 5.37).fract() - 0.5) * 1.7 };
+    let face0 = c.side.cross(c.along).normalize_or_zero();
+    let side = (c.side * roll.cos() + face0 * roll.sin()).normalize_or_zero();
+    let face = side.cross(c.along).normalize_or_zero();
+    let nrm = (nrm + face * 0.55 * if face.dot(nrm) < 0.0 { -1.0 } else { 1.0 }).normalize_or_zero();
     let tint = Vec3::new(0.80 + 0.2 * c.tint, 0.84 + 0.16 * (c.tint * 7.3).fract(), 0.80 + 0.2 * (c.tint * 3.1).fract());
     let rows: &[f32] = if bent { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
     let base = mesh.vertices.len() as u32;
@@ -967,12 +974,12 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
             // so a spray is a shallow trough with a real silhouette instead of a flat sheet
             let cup = face * w * (0.22 + 0.3 * c.tint) * if c.tint > 0.72 { -1.0 } else { 1.0 };
             let twist = face * w * 0.25 * (c.tint - 0.5) * t;
-            mesh.vert_ex(p - c.side * w * 0.94 + cup + twist, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p - side * w * 0.94 + cup + twist, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
             mesh.vert_ex(p, nrm, tint, wv, [0.5, t], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(p + c.side * w * 0.94 + cup - twist, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + side * w * 0.94 + cup - twist, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
         } else {
-            mesh.vert_ex(p - c.side * w, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(p + c.side * w, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p - side * w, nrm, tint, wv, [0.0, t], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + side * w, nrm, tint, wv, [1.0, t], MAT_LEAF, ao, lod, layer);
         }
     }
     let cols = if bent { 3 } else { 2 };
