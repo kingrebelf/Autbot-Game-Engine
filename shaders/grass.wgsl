@@ -149,7 +149,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     // blades of one tuft share a root and splay outwards: reads as a clump
     let root = p + dir * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall;
+    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
     let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip

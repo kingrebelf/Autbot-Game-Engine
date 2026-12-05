@@ -711,6 +711,18 @@ impl Climate {
         v
     }
 
+    /// Per-biome grass heights of a `flora` block, relative to the body's own (which the shader applies everywhere).
+    pub fn scale_grass(&mut self, f: &Flora) {
+        let nz = GRID * GRID;
+        for j in 0..LUT_CELLS {
+            let i = if j < nz { self.cell_biome[j] as usize } else { find(AZONAL[j - nz]).unwrap() };
+            if let Some(p) = &f.per[i] {
+                let v = &mut self.lut[j * LUT_VEC4 + 2];
+                v.w = (v.w * p.grass_height / f.base.grass_height).clamp(0.3, 1.7);
+            }
+        }
+    }
+
     /// Density a species has in the biome whose climate holds this point; 0 where it is not listed.
     pub fn listed_density(&self, cp: ClimatePoint, species: &str) -> f32 {
         BIOMES[self.zonal_at(cp)].vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.0)
@@ -761,6 +773,329 @@ pub fn catalogue() -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flora knobs: how big and how dense the plants of a body are, outside what the biomes say.
+// ---------------------------------------------------------------------------------------------
+
+/// The dials of a `flora` block with their allowed range. All default to 1 (no change).
+pub const FLORA_KNOBS: [(&str, f32, f32, &str); 8] = [
+    ("tree_scale", 0.2, 6.0, "size of trees and tall plants (an instance can be at most 4 times its model, so big values level off)"),
+    ("tree_density", 0.0, 4.0, "how many trees stand per area"),
+    ("size_variance", 0.0, 3.0, "spread between small and veteran trees (0 = all the same size)"),
+    ("undergrowth_scale", 0.2, 6.0, "size of ferns, bushes, saplings, herbs, flowers, tall grass tufts and low shrubs"),
+    ("undergrowth_density", 0.0, 5.0, "how much of that undergrowth there is"),
+    ("grass_height", 0.2, 3.0, "height of the grass blades"),
+    ("rock_scale", 0.2, 6.0, "size of loose stones and boulders"),
+    ("rock_density", 0.0, 5.0, "how many loose stones lie about"),
+];
+
+/// Named sets of dials: (name, aliases, about, knobs, species weights). Add a row to add a preset.
+#[allow(clippy::type_complexity)]
+pub const FLORA_PRESETS: &[(&str, &[&str], &str, &[(&str, f32)], &[(&str, f32)])] = &[
+    ("earth", &["default", "normal"], "everything as the biomes say", &[], &[]),
+    ("jurassic", &["mesozoic", "dinosaur"], "trees and ferns about twice the size; tree ferns, conifers and palms favoured, flowering broadleaves and grass held back, no flowers",
+        &[("tree_scale", 2.0), ("undergrowth_scale", 2.0), ("size_variance", 1.3), ("grass_height", 0.5)],
+        &[("tree_fern", 6.0), ("fern", 3.0), ("fan_palm", 3.0), ("coconut_palm", 2.0), ("date_palm", 2.0), ("spruce", 2.0), ("pine", 2.0), ("fir", 2.0), ("larch", 1.5), ("scots_pine", 2.0),
+          ("oak", 0.25), ("beech", 0.2), ("maple", 0.2), ("birch", 0.2), ("willow", 0.3), ("mahogany", 0.4), ("fig", 0.4), ("kapok", 0.5), ("acacia", 0.4), ("banana", 0.0),
+          ("flower", 0.0), ("flower2", 0.0), ("tallgrass", 0.4), ("heather", 0.0)]),
+    ("carboniferous", &["coal_forest"], "giant ferns, tree ferns and cane thickets (the nearest thing to horsetails), few other trees, no grass to speak of; pair it with a wet climate for the swamp",
+        &[("tree_scale", 1.6), ("undergrowth_scale", 3.0), ("undergrowth_density", 2.0), ("grass_height", 0.3)],
+        &[("tree_fern", 10.0), ("bamboo", 6.0), ("fern", 5.0), ("spruce", 0.5), ("pine", 0.5), ("fir", 0.5), ("larch", 0.5), ("scots_pine", 0.5),
+          ("oak", 0.1), ("beech", 0.1), ("maple", 0.1), ("birch", 0.1), ("willow", 0.1), ("mahogany", 0.1), ("fig", 0.1), ("kapok", 0.1), ("acacia", 0.1), ("baobab", 0.0), ("banana", 0.0),
+          ("coconut_palm", 0.0), ("date_palm", 0.0), ("fan_palm", 0.0), ("flower", 0.0), ("flower2", 0.0), ("tallgrass", 0.2), ("bush", 0.3), ("heather", 0.0)]),
+    ("ice_age", &["glacial", "stunted"], "stunted and sparse, cold species favoured",
+        &[("tree_scale", 0.6), ("tree_density", 0.5), ("size_variance", 0.6), ("undergrowth_scale", 0.7), ("undergrowth_density", 0.6), ("grass_height", 0.6), ("rock_density", 1.6)],
+        &[("spruce", 2.0), ("pine", 2.0), ("larch", 2.0), ("scots_pine", 2.0), ("birch", 1.5), ("dwarf_birch", 3.0), ("dwarf_willow", 3.0), ("oak", 0.2), ("beech", 0.1), ("maple", 0.2),
+          ("coconut_palm", 0.0), ("date_palm", 0.0), ("fan_palm", 0.0), ("banana", 0.0), ("kapok", 0.2), ("mahogany", 0.2), ("fig", 0.2), ("tree_fern", 0.0)]),
+    ("miniature", &["bonsai", "mini"], "everything at 0.4 of its size",
+        &[("tree_scale", 0.4), ("undergrowth_scale", 0.4), ("grass_height", 0.4), ("rock_scale", 0.4)], &[]),
+    ("overgrown", &["lush", "jungle_gym"], "much denser trees and undergrowth, taller grass",
+        &[("tree_density", 2.0), ("undergrowth_density", 3.0), ("undergrowth_scale", 1.3), ("grass_height", 1.5)], &[("fern", 2.0), ("bush", 2.0), ("sapling", 2.0)]),
+];
+
+/// The six trees the engine began with (the others are `LIBRARY_TREES` in forest.rs).
+pub const OLD_TREES: [&str; 6] = ["oak", "beech", "maple", "birch", "spruce", "pine"];
+
+fn flora_species_known(n: &str) -> bool {
+    OLD_TREES.contains(&n) || COVER_KINDS.contains(&n) || crate::forest::LIBRARY_TREES.iter().any(|(_, k)| *k == n)
+}
+
+/// Some dials and species weights: the body's own, or one biome's overrides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FloraSet {
+    pub knobs: BTreeMap<String, f32>,
+    pub species: BTreeMap<String, f32>,
+}
+
+impl FloraSet {
+    /// Reads `{knob: number, ..., species: {name: weight}}`; `extra` names keys the caller handles itself.
+    fn merge(&mut self, v: &serde_json::Map<String, serde_json::Value>, what: &str, extra: &[&str]) -> Result<(), String> {
+        for (k, x) in v {
+            if extra.contains(&k.as_str()) {
+                continue;
+            }
+            if k == "species" {
+                if x.is_null() {
+                    self.species.clear();
+                    continue;
+                }
+                for (n, w) in x.as_object().ok_or(format!("{what}.species: expected {{name: weight, ...}}"))? {
+                    let n = n.trim().to_ascii_lowercase();
+                    if !flora_species_known(&n) {
+                        return Err(format!("{what}.species: unknown plant '{n}' (trees: {}, {}; undergrowth: {})", OLD_TREES.join(", "), crate::forest::LIBRARY_TREES.iter().map(|x| x.1).collect::<Vec<_>>().join(", "), COVER_KINDS.join(", ")));
+                    }
+                    let w = w.as_f64().ok_or(format!("{what}.species.{n}: expected a number"))? as f32;
+                    if !(0.0..=20.0).contains(&w) {
+                        return Err(format!("{what}.species.{n} must be 0 to 20 (0 removes it, 1 leaves it alone), got {w}"));
+                    }
+                    self.species.insert(n, w);
+                }
+                continue;
+            }
+            let (name, lo, hi, _) = FLORA_KNOBS.iter().find(|d| d.0 == k).ok_or(format!("{what}: unknown field '{k}' (use preset, {}, species, biomes, fauna_scale)", FLORA_KNOBS.iter().map(|d| d.0).collect::<Vec<_>>().join(", ")))?;
+            let x = x.as_f64().ok_or(format!("{what}.{k}: expected a number"))? as f32;
+            if !(*lo..=*hi).contains(&x) {
+                return Err(format!("{what}.{name} must be {lo} to {hi}, got {x}"));
+            }
+            self.knobs.insert(k.clone(), x);
+        }
+        Ok(())
+    }
+
+    fn to_map(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        for (k, v) in &self.knobs {
+            m.insert(k.clone(), serde_json::json!(v));
+        }
+        if !self.species.is_empty() {
+            m.insert("species".into(), serde_json::json!(self.species));
+        }
+        m
+    }
+}
+
+/// A body's `flora` block as it is written in scenes and tool calls:
+/// `{preset?, tree_scale?, ..., species?: {name: weight}, biomes?: {biome: {...}}, fauna_scale?}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Value", into = "serde_json::Value")]
+pub struct FloraRules {
+    pub preset: Option<String>,
+    pub set: FloraSet,
+    /// overrides by biome name: a dial given here replaces the body's value in that biome
+    pub biomes: BTreeMap<String, FloraSet>,
+    /// reserved: the engine has no animals yet; stored and returned, nothing reads it
+    pub fauna_scale: f32,
+}
+
+impl Default for FloraRules {
+    fn default() -> Self {
+        FloraRules { preset: None, set: FloraSet::default(), biomes: BTreeMap::new(), fauna_scale: 1.0 }
+    }
+}
+
+impl TryFrom<serde_json::Value> for FloraRules {
+    type Error = String;
+    fn try_from(v: serde_json::Value) -> Result<Self, String> {
+        let mut r = FloraRules::default();
+        r.patch(&v)?;
+        Ok(r)
+    }
+}
+
+impl From<FloraRules> for serde_json::Value {
+    fn from(r: FloraRules) -> Self {
+        let mut m = r.set.to_map();
+        if let Some(p) = &r.preset {
+            m.insert("preset".into(), serde_json::json!(p));
+        }
+        if !r.biomes.is_empty() {
+            m.insert("biomes".into(), serde_json::Value::Object(r.biomes.iter().map(|(k, s)| (k.clone(), serde_json::Value::Object(s.to_map()))).collect()));
+        }
+        if r.fauna_scale != 1.0 {
+            m.insert("fauna_scale".into(), serde_json::json!(r.fauna_scale));
+        }
+        serde_json::Value::Object(m)
+    }
+}
+
+impl FloraRules {
+    pub fn preset_row(name: &str) -> Option<usize> {
+        let n = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        FLORA_PRESETS.iter().position(|p| p.0 == n || p.1.contains(&n.as_str()))
+    }
+
+    /// Applies a tool call's `flora` value on top of these rules: a preset name, or an object.
+    /// Naming a preset starts again from that preset; other fields change only what they name.
+    pub fn patch(&mut self, v: &serde_json::Value) -> Result<(), String> {
+        let named = |n: &str| -> Result<String, String> {
+            Self::preset_row(n).map(|i| FLORA_PRESETS[i].0.to_string()).ok_or(format!("flora: unknown preset '{n}' (presets: {})", FLORA_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+        };
+        if let Some(n) = v.as_str() {
+            *self = FloraRules { preset: Some(named(n)?), ..Default::default() };
+            return Ok(());
+        }
+        let o = v.as_object().ok_or("flora: expected a preset name or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species, biomes, fauna_scale} (each optional), or null")?;
+        if let Some(p) = o.get("preset") {
+            *self = FloraRules { preset: if p.is_null() { None } else { Some(named(p.as_str().ok_or("flora.preset: expected a name")?)?) }, ..Default::default() };
+        }
+        self.set.merge(o, "flora", &["preset", "biomes", "fauna_scale"])?;
+        if let Some(f) = o.get("fauna_scale") {
+            let x = f.as_f64().ok_or("flora.fauna_scale: expected a number")? as f32;
+            if !(0.1..=10.0).contains(&x) {
+                return Err(format!("flora.fauna_scale must be 0.1 to 10, got {x}"));
+            }
+            self.fauna_scale = x;
+        }
+        if let Some(b) = o.get("biomes") {
+            if b.is_null() {
+                self.biomes.clear();
+            } else {
+                for (name, s) in b.as_object().ok_or("flora.biomes: expected {biome: {knobs}, ...}")? {
+                    let i = find(name).ok_or(format!("flora.biomes: unknown biome '{name}' (see list_biomes)"))?;
+                    let key = BIOMES[i].name.to_string();
+                    if s.is_null() {
+                        self.biomes.remove(&key);
+                        continue;
+                    }
+                    let what = format!("flora.biomes.{key}");
+                    self.biomes.entry(key).or_default().merge(s.as_object().ok_or(format!("{what}: expected an object"))?, &what, &[])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Console words such as `jurassic tree_scale:2 savanna.tree_density:0.3 fern:3` as a patch.
+    pub fn words_to_patch(words: &[&str]) -> Result<serde_json::Value, String> {
+        let mut m = serde_json::Map::new();
+        for w in words {
+            let Some((k, v)) = w.split_once(':') else {
+                m.insert("preset".into(), serde_json::json!(w));
+                continue;
+            };
+            let x: f64 = v.parse().map_err(|_| format!("'{w}': expected a number after ':'"))?;
+            let (biome, k) = match k.split_once('.') {
+                Some((b, k)) => (Some(b), k),
+                None => (None, k),
+            };
+            let target = match biome {
+                Some(b) => m.entry("biomes").or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap().entry(b).or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap(),
+                None => &mut m,
+            };
+            if FLORA_KNOBS.iter().any(|d| d.0 == k) || (k == "fauna_scale" && biome.is_none()) {
+                target.insert(k.to_string(), serde_json::json!(x));
+            } else {
+                target.entry("species").or_insert_with(|| serde_json::json!({})).as_object_mut().unwrap().insert(k.to_string(), serde_json::json!(x));
+            }
+        }
+        Ok(serde_json::Value::Object(m))
+    }
+}
+
+/// The dials in effect at one place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloraAt {
+    pub tree_scale: f32,
+    pub tree_density: f32,
+    pub size_variance: f32,
+    pub undergrowth_scale: f32,
+    pub undergrowth_density: f32,
+    pub grass_height: f32,
+    pub rock_scale: f32,
+    pub rock_density: f32,
+    pub species: BTreeMap<String, f32>,
+}
+
+impl FloraAt {
+    fn of(sets: &[&FloraSet], preset: Option<usize>) -> FloraAt {
+        let mut knobs: BTreeMap<String, f32> = BTreeMap::new();
+        let mut species: BTreeMap<String, f32> = BTreeMap::new();
+        if let Some(p) = preset {
+            knobs.extend(FLORA_PRESETS[p].3.iter().map(|(k, v)| (k.to_string(), *v)));
+            species.extend(FLORA_PRESETS[p].4.iter().map(|(k, v)| (k.to_string(), *v)));
+        }
+        for s in sets {
+            knobs.extend(s.knobs.iter().map(|(k, v)| (k.clone(), *v)));
+            species.extend(s.species.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        let k = |n: &str| knobs.get(n).copied().unwrap_or(1.0);
+        species.retain(|_, v| *v != 1.0);
+        FloraAt { tree_scale: k("tree_scale"), tree_density: k("tree_density"), size_variance: k("size_variance"), undergrowth_scale: k("undergrowth_scale"), undergrowth_density: k("undergrowth_density"), grass_height: k("grass_height"), rock_scale: k("rock_scale"), rock_density: k("rock_density"), species }
+    }
+
+    /// Weight of a plant by name (1 where the block does not mention it).
+    pub fn sp(&self, name: &str) -> f32 {
+        if self.species.is_empty() {
+            return 1.0;
+        }
+        self.species.get(name).copied().unwrap_or(1.0)
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({"tree_scale": self.tree_scale, "tree_density": self.tree_density, "size_variance": self.size_variance, "undergrowth_scale": self.undergrowth_scale, "undergrowth_density": self.undergrowth_density,
+            "grass_height": self.grass_height, "rock_scale": self.rock_scale, "rock_density": self.rock_density, "species": self.species})
+    }
+}
+
+/// A body's compiled flora dials (see `FloraRules`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flora {
+    pub rules: FloraRules,
+    pub base: FloraAt,
+    /// per row of `BIOMES`: the dials of a biome that has overrides
+    pub per: Vec<Option<FloraAt>>,
+}
+
+impl Flora {
+    pub fn build(rules: &FloraRules) -> Result<Flora, String> {
+        let preset = match &rules.preset {
+            Some(n) => Some(FloraRules::preset_row(n).ok_or(format!("flora: unknown preset '{n}'"))?),
+            None => None,
+        };
+        let mut per = vec![None; BIOMES.len()];
+        for (name, s) in &rules.biomes {
+            per[find(name).ok_or(format!("flora.biomes: unknown biome '{name}'"))?] = Some(FloraAt::of(&[&rules.set, s], preset));
+        }
+        Ok(Flora { rules: rules.clone(), base: FloraAt::of(&[&rules.set], preset), per })
+    }
+
+    /// The dials at a place: those of the azonal biome that rules it, else of its zonal biome, else the body's.
+    pub fn at(&self, zw: Option<&(usize, [f32; AZONAL.len()])>) -> &FloraAt {
+        if let Some((z, w)) = zw {
+            let nz = zonal_count();
+            if let Some((k, _)) = w.iter().enumerate().filter(|(_, x)| **x > 0.5).max_by(|a, b| a.1.total_cmp(b.1)) {
+                if let Some(f) = &self.per[nz + k] {
+                    return f;
+                }
+            }
+            if let Some(f) = &self.per[*z] {
+                return f;
+            }
+        }
+        &self.base
+    }
+
+    pub fn describe(&self) -> serde_json::Value {
+        let mut v = self.base.json();
+        v["preset"] = serde_json::json!(self.rules.preset);
+        v["fauna_scale"] = serde_json::json!(self.rules.fauna_scale);
+        v["fauna_note"] = serde_json::json!("reserved: the engine has no animals yet");
+        v["biomes"] = serde_json::Value::Object(self.per.iter().enumerate().filter_map(|(i, f)| f.as_ref().map(|f| (BIOMES[i].name.to_string(), f.json()))).collect());
+        v
+    }
+}
+
+/// What `list_biomes` and `describe_engine` say about the flora dials.
+pub fn flora_help() -> serde_json::Value {
+    serde_json::json!({
+        "usage": "set_terrain {body, flora: \"jurassic\"} or {flora: {preset?, tree_scale?, ..., species?: {tree_fern: 5, oak: 0}, biomes?: {savanna: {tree_density: 0.3}}}}; null removes it. Console: planet flora jurassic | planet flora tree_scale:2 savanna.tree_density:0.3 fern:3",
+        "knobs": FLORA_KNOBS.iter().map(|(n, lo, hi, about)| serde_json::json!({"name": n, "min": lo, "max": hi, "default": 1.0, "about": about})).collect::<Vec<_>>(),
+        "species": "weight per plant name: 0 removes it, 1 leaves it alone, more favours it; a tree weighted above 1 also turns up in woods whose biome does not list it",
+        "presets": FLORA_PRESETS.iter().map(|p| serde_json::json!({"name": p.0, "aliases": p.1, "about": p.2})).collect::<Vec<_>>(),
+        "fauna_scale": "reserved for animals (none exist yet): stored and returned, changes nothing",
+    })
 }
 
 #[cfg(test)]

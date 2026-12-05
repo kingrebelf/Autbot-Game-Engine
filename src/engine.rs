@@ -892,7 +892,7 @@ impl Engine {
                 layers: [(gi * procgen::MAX_LAYERS) as u32, d.layers.len() as u32, d.forest_kn.0 as u32 | d.forest_kn.1 << 16, d.conifer_kn.0 as u32 | d.conifer_kn.1 << 16],
                 biome0: [bi.forest_lo, bi.forest_hi, bi.treeline[0], bi.treeline[1]],
                 biome1: [bi.conifer_line[0], bi.conifer_line[1], bi.snow_line[0], bi.snow_line[1]],
-                tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], 0.0],
+                tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)],
                 tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
                 clim: match &d.climate {
                     Some(c) => [1.0 + c.grad, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
@@ -1436,13 +1436,16 @@ impl Engine {
             }
             "planet" => {
                 self.need_admin()?;
-                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet biomes";
+                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet flora [preset] [tree_scale:2 biome.knob:value plant:weight] (also: planet new ... flora:jurassic)   |   planet biomes";
                 // (ground agent) words such as tilt:35 temp:0.8 are the planet's climate rules, the rest are biomes
-                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:"].iter().any(|k| w.starts_with(k));
+                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:", "flora:"].iter().any(|k| w.starts_with(k));
                 let rules_of = |words: &[&str]| -> Result<serde_json::Map<String, Value>, String> {
                     let mut m = serde_json::Map::new();
                     for w in words.iter().filter(|w| is_rule(w)) {
                         let (k, v) = w.split_once(':').unwrap();
+                        if k == "flora" {
+                            continue; // a flora preset name, read by `planet new`
+                        }
                         m.insert(k.to_string(), json!(v.parse::<f64>().map_err(|_| format!("'{w}': expected a number after ':'"))?));
                     }
                     Ok(m)
@@ -1462,6 +1465,15 @@ impl Engine {
                             None => Ok(format!("{name} has no biome mix, so no climate rules are in use (start with: planet new <seed> all)")),
                         }
                     }
+                    Some("flora") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        if args.len() > 1 {
+                            let patch = if args[1] == "off" || args[1] == "none" { Value::Null } else { crate::biomes::FloraRules::words_to_patch(&args[1..])? };
+                            self.api("set_terrain", &json!({"body": name, "flora": patch}))?;
+                        }
+                        let v = self.api("get_body", &json!({"body": name}))?;
+                        Ok(format!("{name} flora: {}   (presets: {})", v["flora_in_effect"], crate::biomes::FLORA_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+                    }
                     Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
                     Some("new") => {
                         let seed: u64 = args.get(1).ok_or(usage)?.parse().map_err(|_| usage.to_string())?;
@@ -1473,6 +1485,9 @@ impl Engine {
                         let mut call = json!({"body": name, "seed": seed, "biomes": sel});
                         if !rules.is_empty() {
                             call["climate"] = Value::Object(rules);
+                        }
+                        if let Some(f) = args[2..].iter().find_map(|w| w.strip_prefix("flora:")) {
+                            call["flora"] = json!(f);
                         }
                         self.api("set_terrain", &call)?;
                         Ok(format!("{name}: new planet from seed {seed} in {:.2} s, biomes {}", t0.elapsed().as_secs_f32(), serde_json::to_string(&sel).unwrap_or_default()))
@@ -2618,6 +2633,11 @@ impl Engine {
                 if let Some(c) = &rt.data.climate {
                     v["climate_in_effect"] = c.describe();
                 }
+                // (ground agent) the flora dials in effect (all 1 without a flora block)
+                v["flora_in_effect"] = match &rt.data.flora {
+                    Some(f) => f.describe(),
+                    None => crate::biomes::Flora::build(&Default::default()).unwrap().describe(),
+                };
                 // everything that follows from the definition (read-only; define_body ignores it)
                 let ph = rt.def.physical();
                 let gm = universe::G_CONST * rt.mass;
@@ -2742,6 +2762,17 @@ impl Engine {
                             body.climate = Some(r);
                         }
                     }
+                    // (ground agent) dials for plant and stone size and density: a preset name, or {preset, knobs, species, biomes}
+                    if let Some(t) = patch.get("flora") {
+                        if t.is_null() {
+                            body.flora = None;
+                        } else {
+                            let mut r = body.flora.clone().unwrap_or_default();
+                            r.patch(t)?;
+                            crate::biomes::Flora::build(&r)?;
+                            body.flora = Some(r);
+                        }
+                    }
                     Ok(())
                 })?;
                 if reseed.is_some() && on_it {
@@ -2749,7 +2780,7 @@ impl Engine {
                 }
                 self.api("get_body", &json!({"body": name}))
             }
-            "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
+            "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "flora": crate::biomes::flora_help(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
             "procgen_presets" => {
                 let r = num("radius").map(|v| v as f64).unwrap_or(self.body().radius);
                 let mut m = serde_json::Map::new();
@@ -2849,6 +2880,7 @@ impl Engine {
             "settings": self.settings,
             "species": self.archetypes.iter().map(|a| a.species.name).collect::<Vec<_>>(),
             "primitives": ["cube", "sphere", "cylinder", "cone", "plane", "tree:<species>", "<path to .gltf/.glb>"],
+            "flora": crate::biomes::flora_help(),
             "scripting": SCRIPT_DOC,
             "procgen": PROCGEN_DOC,
             "bodies": self.cosmos.bodies.iter().map(|b| json!({"name": b.def.name, "kind": b.def.kind, "radius": b.def.radius, "preset": b.def.preset})).collect::<Vec<_>>(),
@@ -2932,7 +2964,8 @@ view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straig
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
-planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1] | planet climate [tilt:.. temp:.. contrast:.. wet:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1; its climate rules
+planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | planet flora off   size and density of plants (presets: earth jurassic carboniferous ice_age miniature overgrown)
+planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1] [flora:jurassic] | planet climate [tilt:.. temp:.. contrast:.. wet:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1; its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you

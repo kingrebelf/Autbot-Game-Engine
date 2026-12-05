@@ -76,6 +76,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
   `orbit.period`); a day from `rotation_period` or `day_length`.
   `remove_body {name}` removes a body. Look at the result with `screenshot {body, lat, lon, alt}`.
+- **Plants outside the usual:** `set_terrain {body, flora: "jurassic"}` or `{flora: {tree_scale: 2, tree_density: 0.5,
+  undergrowth_scale: 2, grass_height: 0.5, species: {tree_fern: 5, oak: 0}, biomes: {savanna: {tree_density: 0.3}}}}`.
+  Every dial is 1 by default. Presets: `earth`, `jurassic`, `carboniferous`, `ice_age`, `miniature`, `overgrown`
+  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 

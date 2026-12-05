@@ -675,6 +675,7 @@ Add a planet or moon, or change fields of an existing one (matched by name). Siz
 | `atmosphere` | number | no | 0 (none) to 1 (earth-like). Range 0 to 1. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `spawn` | array | no | [lat, lon] of the body's site frame origin, in degrees. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 
 Other parameters are accepted (see description).
 
@@ -703,6 +704,7 @@ Change how a body's terrain is generated: pick a preset, or pass a layered noise
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `biomes` | any | no | Biomes from the library (list_biomes), placed by climate: "all", one name, a list of names, or weights such as {"forest": 3, "tundra": 1, "hot_desert": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call. |
 | `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 
 Returns: `the body, as get_body`
 
@@ -712,7 +714,7 @@ The biome library: every Earth biome with its climate envelope, ground, grass an
 
 No parameters.
 
-Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], usage}`
+Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, usage}`
 
 ### `procgen_presets`
 

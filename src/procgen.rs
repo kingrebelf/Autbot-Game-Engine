@@ -407,6 +407,8 @@ pub struct BodyData {
     pub max_height: f32,
     /// biome placement by climate (None: the single-biome rules of `biome` alone, as before)
     pub climate: Option<std::sync::Arc<crate::biomes::Climate>>,
+    /// dials for the size and density of plants and stones (None: everything as the biomes say)
+    pub flora: Option<std::sync::Arc<crate::biomes::Flora>>,
 }
 
 impl BodyData {
@@ -420,6 +422,20 @@ impl BodyData {
         self.climate = None;
         let c = crate::biomes::Climate::build(&self, sel, rules, tilt_deg)?;
         self.climate = Some(std::sync::Arc::new(c));
+        Ok(self)
+    }
+
+    /// Apply a `flora` block (see biomes.rs). Call after `with_biomes`: per-biome grass heights go into the biome table.
+    pub fn with_flora(mut self, rules: &crate::biomes::FloraRules) -> Result<BodyData, String> {
+        let f = crate::biomes::Flora::build(rules)?;
+        if let Some(c) = &self.climate {
+            if f.per.iter().flatten().any(|p| p.grass_height != f.base.grass_height) {
+                let mut c2 = (**c).clone();
+                c2.scale_grass(&f);
+                self.climate = Some(std::sync::Arc::new(c2));
+            }
+        }
+        self.flora = Some(std::sync::Arc::new(f));
         Ok(self)
     }
 
@@ -498,6 +514,7 @@ impl BodyData {
             min_height: lo - 5.0,
             max_height: hi + 5.0,
             climate: None,
+            flora: None,
         })
     }
 
