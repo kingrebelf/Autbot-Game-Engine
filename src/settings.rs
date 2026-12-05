@@ -131,3 +131,462 @@ impl Settings {
         Ok(())
     }
 }
+
+// ---------------------------------------------------------------- metadata
+//
+// One row per setting: type, range, scope and a one-line doc. `describe_settings`,
+// validation (`set_field`, `sanitize`) and the pause menu all read this table, so
+// they cannot drift apart. A field without a row still works (no range check) and
+// is reported as undocumented by `describe()`.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Part of the world/scene (seed, time of day, fog...). Saved with scenes.
+    World,
+    /// Quality level; set by presets and kept in the user's settings file.
+    Quality,
+    /// Display preference; kept in the user's settings file.
+    Display,
+}
+
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::World => "world",
+            Scope::Quality => "quality",
+            Scope::Display => "display",
+        }
+    }
+}
+
+pub struct SettingInfo {
+    pub key: &'static str,
+    pub min: f64,
+    pub max: f64,
+    /// If not empty, the value must be one of these.
+    pub choices: &'static [f64],
+    pub unit: &'static str,
+    pub scope: Scope,
+    /// false = takes effect after a restart.
+    pub live: bool,
+    pub doc: &'static str,
+}
+
+const fn info(key: &'static str, min: f64, max: f64, unit: &'static str, scope: Scope, doc: &'static str) -> SettingInfo {
+    SettingInfo { key, min, max, choices: &[], unit, scope, live: true, doc }
+}
+
+pub const SETTING_INFO: &[SettingInfo] = &[
+    info("seed", 0.0, u32::MAX as f64, "", Scope::World, "World seed. Changing it generates a different world."),
+    info("world_size", 1000.0, 250_000.0, "m", Scope::World, "Edge length of the playable square, centred on (0,0)."),
+    info("water_level", -1000.0, 5000.0, "m", Scope::World, "Height of the water surface."),
+    info("tree_distance", 100.0, 12_000.0, "m", Scope::Quality, "Radius in which individual trees are streamed. Memory grows with the square of this."),
+    info("ground_distance", 16.0, 1000.0, "m", Scope::Quality, "Radius for ground cover (ferns, bushes, rocks)."),
+    info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
+    info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
+    info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
+    info("lod2", 1.0, 20_000.0, "m", Scope::Quality, "Distance up to which trees use the voxel crown; simpler crowns beyond."),
+    info("canopy_height", 0.0, 5.0, "x", Scope::World, "Height multiplier for the far canopy layer."),
+    info("time_of_day", 0.0, 24.0, "h", Scope::World, "Hour of the day, 0-24. Values outside wrap around."),
+    info("time_scale", -100_000.0, 100_000.0, "x", Scope::World, "Game seconds per real second for the day cycle. 0 freezes the sun."),
+    info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
+    info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
+    info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
+    info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
+    info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength for vegetation sway."),
+    info("shadow_resolution", 512.0, 8192.0, "px", Scope::Quality, "Size of each shadow cascade."),
+    info("shadow_distance", 10.0, 5000.0, "m", Scope::Quality, "How far shadows reach."),
+    info("shadow_strength", 0.0, 1.0, "", Scope::Quality, "0 = no shadows, 1 = full shadows."),
+    SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
+    info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
+    SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
+    info("hud", 0.0, 1.0, "", Scope::Display, "Show the stats HUD."),
+];
+
+pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra"];
+
+pub fn setting_info(key: &str) -> Option<&'static SettingInfo> {
+    SETTING_INFO.iter().find(|i| i.key == key)
+}
+
+/// Names closest to `key`, for "did you mean" messages.
+pub fn suggest<'a>(key: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    fn dist(a: &str, b: &str) -> usize {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut cur = vec![i; b.len() + 1];
+            for j in 1..=b.len() {
+                cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + (a[i - 1] != b[j - 1]) as usize);
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+    let key = key.to_lowercase();
+    candidates
+        .map(|c| (if c.contains(&key) || key.contains(c) { 1 } else { dist(&key, c) }, c))
+        .filter(|(d, c)| *d <= (c.len() / 3).max(2))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, c)| c)
+}
+
+fn check_range(key: &str, v: &serde_json::Value) -> Result<(), String> {
+    let Some(i) = setting_info(key) else { return Ok(()) };
+    let Some(x) = v.as_f64() else { return Ok(()) };
+    if !x.is_finite() {
+        return Err(format!("{key} must be a finite number"));
+    }
+    if !i.choices.is_empty() {
+        if !i.choices.contains(&x) {
+            return Err(format!("{key} must be one of {:?} (got {x})", i.choices));
+        }
+    } else if x < i.min || x > i.max {
+        return Err(format!("{key} must be between {} and {} {} (got {x})", i.min, i.max, i.unit).replace("  ", " "));
+    }
+    Ok(())
+}
+
+impl Settings {
+    /// Like `set_field`, with range checks and friendlier errors. `time_of_day` wraps.
+    pub fn set_checked(&mut self, key: &str, mut value: serde_json::Value) -> Result<(), String> {
+        let obj = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let Some(cur) = obj.get(key) else {
+            let keys: Vec<String> = obj.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+            let hint = suggest(key, keys.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
+            return Err(format!("unknown setting '{key}'{hint}. Call describe_settings for the list."));
+        };
+        // accept "true"/"12" strings from the console and --set
+        if let (Some(s), false) = (value.as_str(), cur.is_string()) {
+            value = serde_json::from_str(s).map_err(|_| format!("{key} expects a {}, got \"{s}\"", if cur.is_boolean() { "boolean (true/false)" } else { "number" }))?;
+        }
+        if cur.is_boolean() && !value.is_boolean() {
+            match value.as_f64() {
+                Some(x) if x == 0.0 || x == 1.0 => value = serde_json::Value::Bool(x == 1.0),
+                _ => return Err(format!("{key} expects true or false")),
+            }
+        }
+        if cur.is_number() && !value.is_number() {
+            return Err(format!("{key} expects a number"));
+        }
+        if key == "time_of_day" {
+            if let Some(x) = value.as_f64().filter(|x| x.is_finite()) {
+                value = serde_json::json!(x.rem_euclid(24.0));
+            }
+        }
+        check_range(key, &value)?;
+        self.set_field(key, value)
+    }
+
+    /// Clamp every out-of-range value (after loading a file). Returns what was changed.
+    pub fn sanitize(&mut self) -> Vec<String> {
+        let mut notes = vec![];
+        let Ok(mut obj) = serde_json::to_value(&*self) else { return notes };
+        let def = serde_json::to_value(Settings::default()).unwrap_or_default();
+        let Some(map) = obj.as_object_mut() else { return notes };
+        for i in SETTING_INFO {
+            let Some(v) = map.get(i.key).and_then(|v| v.as_f64()) else { continue };
+            let fixed = if !v.is_finite() {
+                def[i.key].as_f64().unwrap_or(i.min)
+            } else if i.key == "time_of_day" {
+                v.rem_euclid(24.0)
+            } else if !i.choices.is_empty() {
+                // nearest allowed value
+                i.choices.iter().copied().fold(i.choices[0], |a, c| if (c - v).abs() < (a - v).abs() { c } else { a })
+            } else {
+                v.clamp(i.min, i.max)
+            };
+            if fixed != v {
+                notes.push(format!("{} {} is out of range, using {}", i.key, v, fixed));
+                let was_int = def[i.key].is_u64() || def[i.key].is_i64();
+                map.insert(i.key.to_string(), if was_int { serde_json::json!(fixed as u64) } else { serde_json::json!(fixed) });
+            }
+        }
+        if !notes.is_empty() {
+            if let Ok(s) = serde_json::from_value(obj) {
+                *self = s;
+            }
+        }
+        notes
+    }
+
+    /// Parse settings from JSON without failing on a bad field: unknown keys and bad
+    /// values are skipped and reported, everything else is applied on top of `self`.
+    pub fn merge_lenient(&mut self, v: &serde_json::Value, only: Option<&[Scope]>) -> Vec<String> {
+        let mut notes = vec![];
+        let Some(map) = v.as_object() else {
+            notes.push("settings must be a JSON object".to_string());
+            return notes;
+        };
+        for (k, val) in map {
+            if let Some(scopes) = only {
+                match setting_info(k) {
+                    Some(i) if scopes.contains(&i.scope) => {}
+                    _ => continue,
+                }
+            }
+            let mut t = self.clone();
+            match t.set_field(k, val.clone()) {
+                Ok(()) => *self = t,
+                Err(e) => notes.push(e),
+            }
+        }
+        notes.extend(self.sanitize());
+        notes
+    }
+
+    /// The subset of settings that belongs in the user's settings file.
+    pub fn user_subset(&self) -> serde_json::Value {
+        let all = serde_json::to_value(self).unwrap_or_default();
+        let mut out = serde_json::Map::new();
+        for i in SETTING_INFO.iter().filter(|i| i.scope != Scope::World) {
+            if let Some(v) = all.get(i.key) {
+                out.insert(i.key.to_string(), v.clone());
+            }
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// Name of the preset the quality settings currently match, if any.
+    pub fn preset_name(&self) -> Option<&'static str> {
+        PRESETS.iter().copied().find(|p| {
+            let mut t = self.clone();
+            t.apply_preset(p);
+            serde_json::to_value(&t).ok() == serde_json::to_value(self).ok()
+        })
+    }
+
+    /// Every setting with its value, default, range, unit, scope and doc, plus the presets.
+    pub fn describe(&self) -> serde_json::Value {
+        use serde_json::json;
+        let cur = serde_json::to_value(self).unwrap_or_default();
+        let def = serde_json::to_value(Settings::default()).unwrap_or_default();
+        let mut list = vec![];
+        if let Some(map) = def.as_object() {
+            // table order first, then anything the table does not know yet
+            let mut keys: Vec<&str> = SETTING_INFO.iter().map(|i| i.key).filter(|k| map.contains_key(*k)).collect();
+            for k in map.keys() {
+                if !keys.contains(&k.as_str()) {
+                    keys.push(k);
+                }
+            }
+            for k in keys {
+                let d = &def[k];
+                let ty = if d.is_boolean() { "boolean" } else if d.is_u64() || d.is_i64() { "integer" } else if d.is_number() { "number" } else { "string" };
+                let mut e = json!({"key": k, "type": ty, "value": cur[k], "default": d});
+                match setting_info(k) {
+                    Some(i) => {
+                        if ty != "boolean" {
+                            if i.choices.is_empty() {
+                                e["min"] = json!(i.min);
+                                e["max"] = json!(i.max);
+                            } else {
+                                e["choices"] = json!(i.choices);
+                            }
+                        }
+                        e["unit"] = json!(i.unit);
+                        e["scope"] = json!(i.scope.name());
+                        e["live"] = json!(i.live);
+                        e["doc"] = json!(i.doc);
+                    }
+                    None => e["doc"] = json!("(undocumented)"),
+                }
+                list.push(e);
+            }
+        }
+        let mut presets = serde_json::Map::new();
+        for p in PRESETS {
+            let mut t = Settings::default();
+            t.apply_preset(p);
+            let tv = serde_json::to_value(&t).unwrap_or_default();
+            let mut diff = serde_json::Map::new();
+            for i in SETTING_INFO.iter().filter(|i| i.scope == Scope::Quality) {
+                if let Some(v) = tv.get(i.key) {
+                    diff.insert(i.key.to_string(), v.clone());
+                }
+            }
+            presets.insert(p.to_string(), serde_json::Value::Object(diff));
+        }
+        json!({
+            "settings": list,
+            "presets": presets,
+            "current_preset": self.preset_name(),
+            "scopes": {"world": "saved with scenes", "quality": "set by presets; kept in the user settings file", "display": "kept in the user settings file"},
+        })
+    }
+}
+
+// ---------------------------------------------------------------- user config file
+
+/// What `autbot_settings.json` holds: the player's quality/display choices and window.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UserConfig {
+    /// Quality and display settings only (see `Scope`).
+    pub settings: serde_json::Value,
+    pub window_width: u32,
+    pub window_height: u32,
+    pub fullscreen: bool,
+    pub show_help_on_start: bool,
+}
+
+impl Default for UserConfig {
+    fn default() -> Self {
+        UserConfig { settings: serde_json::json!({}), window_width: 0, window_height: 0, fullscreen: false, show_help_on_start: true }
+    }
+}
+
+impl UserConfig {
+    /// Read the file. A missing file is fine; a broken one is reported and ignored.
+    /// The old format (a flat settings object) is still accepted.
+    pub fn load(path: &str) -> (UserConfig, Vec<String>) {
+        let mut notes = vec![];
+        let Ok(text) = std::fs::read_to_string(path) else { return (UserConfig::default(), notes) };
+        let v: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                notes.push(format!("{path}: not valid JSON ({e}); using defaults"));
+                return (UserConfig::default(), notes);
+            }
+        };
+        if v.get("settings").is_some_and(|s| s.is_object()) {
+            match serde_json::from_value::<UserConfig>(v) {
+                Ok(c) => (c, notes),
+                Err(e) => {
+                    notes.push(format!("{path}: {e}; using defaults"));
+                    (UserConfig::default(), notes)
+                }
+            }
+        } else if v.is_object() {
+            (UserConfig { settings: v, ..Default::default() }, notes)
+        } else {
+            notes.push(format!("{path}: expected a JSON object; using defaults"));
+            (UserConfig::default(), notes)
+        }
+    }
+
+    /// Write atomically (temp file, then rename) so a crash cannot leave half a file.
+    pub fn save(&self, path: &str) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let tmp = format!("{path}.tmp");
+        std::fs::write(&tmp, text).map_err(|e| format!("{tmp}: {e}"))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("{path}: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn defaults_are_in_range() {
+        let mut s = Settings::default();
+        assert!(s.sanitize().is_empty(), "defaults must pass their own range checks");
+        for p in PRESETS {
+            let mut s = Settings::default();
+            assert!(s.apply_preset(p));
+            assert_eq!(s.sanitize(), Vec::<String>::new(), "preset {p}");
+            assert_eq!(s.preset_name(), Some(*p));
+        }
+        assert!(!Settings::default().apply_preset("nope"));
+    }
+
+    #[test]
+    fn every_table_row_names_a_real_field() {
+        let def = serde_json::to_value(Settings::default()).unwrap();
+        for i in SETTING_INFO {
+            assert!(def.get(i.key).is_some(), "SETTING_INFO row '{}' has no field", i.key);
+            assert!(!i.doc.is_empty());
+        }
+    }
+
+    #[test]
+    fn set_checked_validates() {
+        let mut s = Settings::default();
+        s.set_checked("tree_distance", json!(5000)).unwrap();
+        assert_eq!(s.tree_distance, 5000.0);
+        assert!(s.set_checked("tree_distance", json!(1e9)).unwrap_err().contains("between"));
+        assert!(s.set_checked("tree_distance", json!("far")).is_err());
+        assert!(s.set_checked("msaa", json!(3)).unwrap_err().contains("one of"));
+        s.set_checked("msaa", json!(1)).unwrap();
+        s.set_checked("vsync", json!("true")).unwrap();
+        assert!(s.vsync);
+        s.set_checked("hud", json!(0)).unwrap();
+        assert!(!s.hud);
+        s.set_checked("fov", json!("90")).unwrap();
+        assert_eq!(s.fov, 90.0);
+        s.set_checked("time_of_day", json!(25.5)).unwrap();
+        assert!((s.time_of_day - 1.5).abs() < 1e-4);
+        let e = s.set_checked("tree_distanse", json!(1)).unwrap_err();
+        assert!(e.contains("did you mean 'tree_distance'"), "{e}");
+        assert_eq!(s.tree_distance, 5000.0, "a failed set must not change anything");
+    }
+
+    #[test]
+    fn sanitize_clamps_bad_files() {
+        let mut s = Settings::default();
+        let notes = s.merge_lenient(&json!({"tree_distance": 1e12, "msaa": 3, "fov": -5, "bogus": 1, "hud": "yes", "time_of_day": 30.0}), None);
+        assert_eq!(s.tree_distance, 12_000.0);
+        assert_eq!(s.msaa, 4);
+        assert_eq!(s.fov, 10.0);
+        assert!((s.time_of_day - 6.0).abs() < 1e-4);
+        assert!(s.hud, "bad value skipped, default kept");
+        assert!(notes.iter().any(|n| n.contains("bogus")));
+    }
+
+    #[test]
+    fn merge_respects_scope() {
+        let mut s = Settings::default();
+        s.merge_lenient(&json!({"seed": 5, "fov": 90.0, "tree_distance": 1000.0}), Some(&[Scope::Quality, Scope::Display]));
+        assert_eq!(s.seed, 1337, "world settings are not taken from the user file");
+        assert_eq!(s.fov, 90.0);
+        assert_eq!(s.tree_distance, 1000.0);
+        let u = s.user_subset();
+        assert!(u.get("seed").is_none() && u.get("fov").is_some());
+    }
+
+    #[test]
+    fn json_round_trip_and_partial_files() {
+        let mut s = Settings::default();
+        s.apply_preset("ultra");
+        s.seed = 42;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&s).unwrap());
+        let partial: Settings = serde_json::from_str(r#"{"seed": 7}"#).unwrap();
+        assert_eq!(partial.seed, 7);
+        assert_eq!(partial.tree_distance, Settings::default().tree_distance);
+    }
+
+    #[test]
+    fn describe_lists_everything() {
+        let d = Settings::default().describe();
+        let n = serde_json::to_value(Settings::default()).unwrap().as_object().unwrap().len();
+        assert_eq!(d["settings"].as_array().unwrap().len(), n);
+        assert_eq!(d["current_preset"], "high");
+        assert_eq!(d["presets"]["ultra"]["tree_distance"], 5000.0);
+    }
+
+    #[test]
+    fn user_config_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("autbot_cfg_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.json");
+        let p = p.to_str().unwrap();
+        let c = UserConfig { settings: json!({"fov": 80.0}), window_width: 1920, window_height: 1080, fullscreen: true, show_help_on_start: false };
+        c.save(p).unwrap();
+        assert_eq!(UserConfig::load(p).0, c);
+        // old flat format
+        std::fs::write(p, r#"{"fov": 100.0, "seed": 3}"#).unwrap();
+        let (c, notes) = UserConfig::load(p);
+        assert!(notes.is_empty());
+        assert_eq!(c.settings["fov"], 100.0);
+        // broken file
+        std::fs::write(p, "{nope").unwrap();
+        let (c, notes) = UserConfig::load(p);
+        assert_eq!(c, UserConfig::default());
+        assert_eq!(notes.len(), 1);
+        assert_eq!(UserConfig::load("does/not/exist.json").0, UserConfig::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

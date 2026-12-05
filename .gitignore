@@ -3,3 +3,5 @@ screenshots/
 *.png
 autbot.exe
 .worktrees/
+autbot_settings.json
+autbot_crash.log

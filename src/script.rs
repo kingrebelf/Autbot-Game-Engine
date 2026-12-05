@@ -22,7 +22,47 @@ pub struct ScriptCtx {
     pub next_id: u32,
     pub despawned: Vec<u32>,
     pub rng: u64,
+    /// Events raised with `emit(name, data)`, drained by the engine each frame.
+    pub emitted: Vec<(String, serde_json::Value)>,
 }
+
+/// Scripts cannot create more entities than this (a runaway `spawn` in `update`
+/// would otherwise grow without bound).
+pub const MAX_SCRIPT_ENTITIES: usize = 20_000;
+/// Log lines a script may queue per frame before the rest are dropped.
+const MAX_LOGS_PER_FRAME: usize = 200;
+
+/// Every function scripts can call: (name, argument count, signature shown to agents).
+/// `lint` and the tests read this list, so add new functions here too.
+pub const API_FUNCS: &[(&str, usize, &str)] = &[
+    ("get_pos", 1, "get_pos(id) -> [x,y,z]"),
+    ("set_pos", 4, "set_pos(id, x, y, z)"),
+    ("move_by", 4, "move_by(id, dx, dy, dz)"),
+    ("get_rot", 1, "get_rot(id) -> [yaw,pitch,roll]"),
+    ("set_rot", 4, "set_rot(id, yaw, pitch, roll)"),
+    ("get_scale", 1, "get_scale(id) -> [x,y,z]"),
+    ("set_scale", 4, "set_scale(id, x, y, z)"),
+    ("set_color", 4, "set_color(id, r, g, b)"),
+    ("set_emissive", 2, "set_emissive(id, strength)"),
+    ("player_pos", 0, "player_pos() -> [x,y,z]"),
+    ("distance_to_player", 1, "distance_to_player(id) -> metres, or -1 if the entity is gone"),
+    ("terrain_height", 2, "terrain_height(x, z) -> metres"),
+    ("time", 0, "time() -> seconds since start"),
+    ("rand", 0, "rand() -> 0..1"),
+    ("log", 1, "log(text)"),
+    ("cmd", 1, "cmd(console_command)"),
+    ("emit", 2, "emit(name, data) raises a script_event for poll_events"),
+    ("spawn", 4, "spawn(mesh, x, y, z) -> id, or -1 at the entity limit"),
+    ("spawn_entity", 4, "spawn_entity(mesh, x, y, z) -> id (same as spawn)"),
+    ("despawn", 1, "despawn(id)"),
+    ("exists", 1, "exists(id) -> bool"),
+    ("find", 1, "find(name) -> id, or -1"),
+    ("tagged", 1, "tagged(tag) -> [ids]"),
+    ("has_tag", 2, "has_tag(id, tag) -> bool"),
+    ("add_tag", 2, "add_tag(id, tag)"),
+    ("get_data", 2, "get_data(id, key)"),
+    ("set_data", 3, "set_data(id, key, value)"),
+];
 
 impl ScriptCtx {
     fn find(&self, id: i64) -> Option<usize> {
@@ -76,8 +116,13 @@ impl Scripts {
     pub fn new() -> Self {
         let ctx = Rc::new(RefCell::new(ScriptCtx { rng: 0x1234_5678, ..Default::default() }));
         let mut r = Rhai::new();
+        // limits: a bad script must not hang the frame or eat all memory
         r.set_max_operations(2_000_000);
         r.set_max_call_levels(64);
+        r.set_max_expr_depths(128, 64);
+        r.set_max_string_size(1 << 20);
+        r.set_max_array_size(100_000);
+        r.set_max_map_size(100_000);
 
         let c = ctx.clone();
         r.register_fn("get_pos", move |id: i64| -> Array {
@@ -159,17 +204,92 @@ impl Scripts {
             (c.rng >> 11) as f64 / (1u64 << 53) as f64
         });
         let c = ctx.clone();
-        r.register_fn("log", move |s: &str| c.borrow_mut().logs.push(s.to_string()));
+        r.register_fn("log", move |s: &str| {
+            let mut c = c.borrow_mut();
+            if c.logs.len() < MAX_LOGS_PER_FRAME {
+                c.logs.push(s.chars().take(2000).collect());
+            } else if c.logs.len() == MAX_LOGS_PER_FRAME {
+                c.logs.push("(more log lines this frame were dropped)".to_string());
+            }
+        });
+        // anything printable can be logged, not only strings
+        let c = ctx.clone();
+        r.on_print(move |s| {
+            let mut c = c.borrow_mut();
+            if c.logs.len() < MAX_LOGS_PER_FRAME {
+                c.logs.push(s.chars().take(2000).collect());
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("emit", move |name: &str, data: Dynamic| {
+            let mut c = c.borrow_mut();
+            if c.emitted.len() < MAX_LOGS_PER_FRAME {
+                c.emitted.push((name.to_string(), dyn_to_json(&data)));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("get_scale", move |id: i64| -> Array {
+            let c = c.borrow();
+            c.find(id).map(|i| arr3(c.entities[i].scale)).unwrap_or_default()
+        });
+        let c = ctx.clone();
+        r.register_fn("set_emissive", move |id: i64, v: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].emissive = v as f32;
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("exists", move |id: i64| -> bool { c.borrow().find(id).is_some() });
+        let c = ctx.clone();
+        r.register_fn("has_tag", move |id: i64, tag: &str| -> bool {
+            let c = c.borrow();
+            c.find(id).is_some_and(|i| c.entities[i].tags.iter().any(|t| t == tag))
+        });
+        let c = ctx.clone();
+        r.register_fn("add_tag", move |id: i64, tag: &str| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                if !c.entities[i].tags.iter().any(|t| t == tag) {
+                    c.entities[i].tags.push(tag.to_string());
+                }
+            }
+        });
         let c = ctx.clone();
         r.register_fn("cmd", move |s: &str| c.borrow_mut().commands.push(s.to_string()));
         let c = ctx.clone();
-        r.register_fn("spawn", move |mesh: &str, x: f64, y: f64, z: f64| -> i64 {
+        // `spawn` is a reserved word in Rhai, so a plain function of that name can never
+        // be called. It is registered as custom syntax instead, which may use reserved
+        // words; `spawn_entity` is the same thing as an ordinary function.
+        fn do_spawn(c: &RefCell<ScriptCtx>, mesh: &str, x: f64, y: f64, z: f64) -> i64 {
             let mut c = c.borrow_mut();
+            if c.entities.len() >= MAX_SCRIPT_ENTITIES {
+                if c.logs.len() < MAX_LOGS_PER_FRAME {
+                    c.logs.push(format!("spawn error: entity limit ({MAX_SCRIPT_ENTITIES}) reached"));
+                }
+                return -1;
+            }
             c.next_id += 1;
             let id = c.next_id;
-            c.entities.push(Entity { id, name: format!("{mesh}_{id}"), mesh: mesh.to_string(), position: [x as f32, y as f32, z as f32], ..Default::default() });
+            let mut e = Entity { id, name: format!("{mesh}_{id}"), mesh: mesh.to_string(), position: [x as f32, y as f32, z as f32], ..Default::default() };
+            e.sanitize();
+            c.entities.push(e);
             id as i64
+        }
+        r.register_fn("spawn_entity", move |mesh: &str, x: f64, y: f64, z: f64| -> i64 { do_spawn(&c, mesh, x, y, z) });
+        let c = ctx.clone();
+        let syntax = r.register_custom_syntax(["spawn", "(", "$expr$", ",", "$expr$", ",", "$expr$", ",", "$expr$", ")"], false, move |context, inputs| {
+            let mesh = context.eval_expression_tree(&inputs[0])?.into_string().map_err(|t| format!("spawn: the mesh must be a string, not {t}"))?;
+            let mut v = [0.0f64; 3];
+            for (i, out) in v.iter_mut().enumerate() {
+                let d = context.eval_expression_tree(&inputs[i + 1])?;
+                *out = d.as_float().or_else(|_| d.as_int().map(|n| n as f64)).map_err(|t| format!("spawn: x, y and z must be numbers, not {t}"))?;
+            }
+            Ok(Dynamic::from_int(do_spawn(&c, &mesh, v[0], v[1], v[2])))
         });
+        if let Err(e) = syntax {
+            log::warn!("script function spawn() is unavailable: {e}");
+        }
         let c = ctx.clone();
         r.register_fn("despawn", move |id: i64| {
             let mut c = c.borrow_mut();
@@ -211,7 +331,11 @@ impl Scripts {
             }
         }
         let ast = match self.rhai.compile(src) {
-            Ok(a) => Some(a),
+            Ok(a) => {
+                // new source: forget the old error so the same message is reported again if it comes back
+                self.errors.remove(key);
+                Some(a)
+            }
             Err(e) => {
                 let msg = format!("script '{key}' compile error: {e}");
                 self.ctx.borrow_mut().logs.push(msg.clone());
@@ -246,6 +370,13 @@ impl Scripts {
             c.entities.iter().filter(|e| !e.script.is_empty()).map(|e| (format!("entity:{}", e.id), e.script.clone(), e.id as i64)).collect()
         };
         let globals = self.globals.clone();
+        // drop compiled scripts and errors of entities and globals that no longer exist
+        if self.cache.len() > jobs.len() + globals.len() {
+            let live: std::collections::HashSet<String> = jobs.iter().map(|j| j.0.clone()).chain(globals.iter().map(|(n, _)| format!("global:{n}"))).collect();
+            self.cache.retain(|k, _| live.contains(k));
+            self.errors.retain(|k, _| live.contains(k));
+            inited.retain(|k| live.contains(k));
+        }
         for (key, src, id) in jobs.into_iter().chain(globals.into_iter().map(|(n, s)| (format!("global:{n}"), s, -1))) {
             if let Some(ast) = self.compile(&key, &src) {
                 if !inited.contains(&key) {
@@ -261,5 +392,385 @@ impl Scripts {
         let mut scope = Scope::new();
         scope.push_constant("ID", -1i64);
         self.rhai.eval_with_scope::<Dynamic>(&mut scope, src).map(|d| dyn_to_json(&d).to_string()).map_err(|e| e.to_string())
+    }
+}
+
+impl Scripts {
+    /// The last compile or runtime error of a script ("entity:<id>" or "global:<name>").
+    pub fn last_error(&self, key: &str) -> Option<&str> {
+        self.errors.get(key).map(|s| s.as_str())
+    }
+}
+
+/// Functions that Rhai provides itself and scripts commonly use (not exhaustive;
+/// only used to avoid false "unknown function" warnings).
+const BUILTINS: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "ln", "log", "abs", "sign", "floor", "ceiling", "round", "int", "fraction", "min", "max", "hypot",
+    "to_int", "to_float", "to_string", "to_debug", "to_degrees", "to_radians", "parse_int", "parse_float", "is_nan", "is_finite", "is_infinite", "PI", "E",
+    "print", "debug", "type_of", "is_def_var", "is_def_fn", "is_shared", "eval", "curry", "call", "range", "timestamp", "elapsed",
+    "len", "push", "pop", "shift", "insert", "remove", "append", "clear", "contains", "index_of", "reverse", "sort", "truncate", "extract", "split", "join", "map", "filter", "reduce", "for_each",
+    "some", "all", "any", "drain", "retain", "splice", "dedup", "is_empty", "keys", "values", "get", "set", "mixin", "fill_with", "pad", "chop", "sub_string", "crop", "trim", "to_upper", "to_lower",
+    "starts_with", "ends_with", "replace", "chars", "bytes", "to_chars", "blob", "to_array", "to_blob", "bits", "take", "zip", "sum", "product", "first", "last", "tag", "set_tag",
+];
+const KEYWORDS: &[&str] = &["if", "else", "while", "for", "loop", "do", "until", "switch", "fn", "return", "let", "const", "in", "throw", "try", "catch", "import", "export", "as", "private", "true", "false", "break", "continue", "this", "global", "Fn", "is"];
+
+/// Calls `name(` in the source that are not method calls: (name, line, argument count if it could be counted).
+fn scan_calls(src: &str) -> Vec<(String, usize, Option<usize>)> {
+    let b: Vec<char> = src.chars().collect();
+    let mut out = vec![];
+    let (mut i, mut line) = (0, 1);
+    let mut prev_sig = ' ';
+    let mut prev_word = String::new();
+    while i < b.len() {
+        let c = b[i];
+        if c == '\n' {
+            line += 1;
+            i += 1;
+        } else if c == '/' && b.get(i + 1) == Some(&'/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && b.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+                if b[i] == '\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            i += 2;
+        } else if c == '"' || c == '`' {
+            i += 1;
+            while i < b.len() && b[i] != c {
+                if b[i] == '\\' {
+                    i += 1;
+                }
+                if b.get(i) == Some(&'\n') {
+                    line += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            prev_sig = c;
+        } else if c.is_alphabetic() || c == '_' {
+            let start = i;
+            while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') {
+                i += 1;
+            }
+            let word: String = b[start..i].iter().collect();
+            let mut j = i;
+            while j < b.len() && (b[j] == ' ' || b[j] == '\t') {
+                j += 1;
+            }
+            if b.get(j) == Some(&'(') && prev_sig != '.' && prev_word != "fn" && !KEYWORDS.contains(&word.as_str()) {
+                // count top-level commas up to the matching bracket
+                let (mut depth, mut k, mut commas, mut any) = (0i32, j, 0usize, false);
+                let mut counted = None;
+                while k < b.len() {
+                    match b[k] {
+                        '(' | '[' | '{' => depth += 1,
+                        ')' | ']' | '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                counted = Some(if any { commas + 1 } else { 0 });
+                                break;
+                            }
+                        }
+                        ',' if depth == 1 => commas += 1,
+                        '"' | '`' => {
+                            let q = b[k];
+                            k += 1;
+                            while k < b.len() && b[k] != q {
+                                if b[k] == '\\' {
+                                    k += 1;
+                                }
+                                k += 1;
+                            }
+                            any = true;
+                        }
+                        ch if !ch.is_whitespace() && depth >= 1 => any = true,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                out.push((word.clone(), line, counted));
+            }
+            prev_word = word;
+            prev_sig = 'a';
+        } else {
+            if !c.is_whitespace() {
+                prev_sig = c;
+                prev_word.clear();
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Check a script without running it. `kind` is "entity", "global" or "snippet".
+pub fn lint(rhai: &Rhai, src: &str, kind: &str) -> serde_json::Value {
+    use serde_json::json;
+    let mut errors = vec![];
+    let mut warnings = vec![];
+    let mut functions = vec![];
+    match rhai.compile(src) {
+        Err(e) => {
+            let pos = e.position();
+            let line = pos.line();
+            let text = line.and_then(|l| src.lines().nth(l - 1)).map(|t| t.trim_end().to_string());
+            errors.push(json!({"line": line, "column": pos.position(), "message": e.0.to_string(), "source_line": text}));
+        }
+        Ok(ast) => {
+            let defined: Vec<(String, usize)> = ast.iter_functions().map(|f| (f.name.to_string(), f.params.len())).collect();
+            for (n, a) in &defined {
+                functions.push(json!({"name": n, "params": a}));
+            }
+            if kind != "snippet" {
+                let has = |n: &str| defined.iter().find(|(name, _)| name == n).map(|(_, a)| *a);
+                match (has("init"), has("update")) {
+                    (None, None) => warnings.push(json!({"line": null, "message": "the script defines neither fn init() nor fn update(dt), so nothing will run. Code outside functions is not executed for entity and global scripts."})),
+                    (i, u) => {
+                        if i.is_some_and(|a| a != 0) {
+                            errors.push(json!({"line": null, "column": null, "message": "fn init must take no parameters: fn init() { ... }"}));
+                        }
+                        if u.is_some_and(|a| a != 1) {
+                            errors.push(json!({"line": null, "column": null, "message": "fn update must take exactly one parameter: fn update(dt) { ... }"}));
+                        }
+                    }
+                }
+            }
+            for (name, line, argc) in scan_calls(src) {
+                if let Some((_, want, sig)) = API_FUNCS.iter().find(|(n, _, _)| *n == name) {
+                    // `log` is also Rhai's logarithm with other argument counts
+                    if argc.is_some_and(|a| a != *want) && name != "log" {
+                        errors.push(json!({"line": line, "column": null, "message": format!("{name} takes {want} argument(s), got {}: {sig}", argc.unwrap_or(0))}));
+                    }
+                } else if !defined.iter().any(|(n, _)| *n == name) && !BUILTINS.contains(&name.as_str()) {
+                    let hint = crate::settings::suggest(&name, API_FUNCS.iter().map(|f| f.0)).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
+                    warnings.push(json!({"line": line, "message": format!("unknown function '{name}'.{hint}")}));
+                }
+            }
+        }
+    }
+    json!({"ok": errors.is_empty(), "errors": errors, "warnings": warnings, "functions": functions, "api": API_FUNCS.iter().map(|f| f.2).collect::<Vec<_>>()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn with_entity(script: &str) -> Scripts {
+        let s = Scripts::new();
+        {
+            let mut c = s.ctx.borrow_mut();
+            c.entities.push(Entity { id: 1, name: "box".into(), position: [1.0, 2.0, 3.0], tags: vec!["t".into()], data: json!({"hp": 5, "name": "bob", "list": [1, 2]}), script: script.into(), ..Default::default() });
+            c.next_id = 1;
+            c.world = Some(WorldParams { seed: 1337, size: 80_000.0, water_level: 40.0 });
+        }
+        s
+    }
+
+    #[test]
+    fn every_api_function_is_registered_and_documented() {
+        let mut s = with_entity("");
+        for (name, argc, sig) in API_FUNCS {
+            assert!(sig.starts_with(name), "{name}: signature should start with the name");
+            assert!(crate::engine::SCRIPT_DOC.contains(name), "{name} is missing from SCRIPT_DOC");
+            // call with plausible arguments; any error other than "function not found" is fine
+            let args: Vec<&str> = match *name {
+                "set_data" => vec!["1", "\"k\"", "1"],
+                "get_data" | "has_tag" | "add_tag" => vec!["1", "\"k\""],
+                "emit" => vec!["\"e\"", "1"],
+                "log" | "cmd" | "find" | "tagged" => vec!["\"x\""],
+                "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
+                "terrain_height" => vec!["0.0", "0.0"],
+                "set_emissive" => vec!["1", "1.0"],
+                _ => std::iter::once("1").chain(std::iter::repeat("0.0")).take(*argc).collect(),
+            };
+            assert_eq!(args.len(), *argc, "{name}");
+            let r = s.eval(&format!("{name}({})", args.join(", ")));
+            assert!(r.is_ok(), "{name}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn api_reads_and_writes_entities() {
+        let mut s = with_entity("");
+        assert_eq!(s.eval("get_pos(1)").unwrap(), "[1.0,2.0,3.0]");
+        s.eval("set_pos(1, 4.0, 5.0, 6.0); move_by(1, 1.0, 0.0, 0.0); set_rot(1, 90.0, 0.0, 0.0); set_scale(1, 2.0, 2.0, 2.0); set_color(1, 1.0, 0.0, 0.0)").unwrap();
+        {
+            let c = s.ctx.borrow();
+            assert_eq!(c.entities[0].position, [5.0, 5.0, 6.0]);
+            assert_eq!(c.entities[0].rotation, [90.0, 0.0, 0.0]);
+            assert_eq!(c.entities[0].scale, [2.0; 3]);
+            assert_eq!(c.entities[0].color, [1.0, 0.0, 0.0]);
+        }
+        assert_eq!(s.eval("find(\"box\")").unwrap(), "1");
+        assert_eq!(s.eval("find(\"nope\")").unwrap(), "-1");
+        assert_eq!(s.eval("tagged(\"t\")").unwrap(), "[1]");
+        assert_eq!(s.eval("has_tag(1, \"t\")").unwrap(), "true");
+        assert_eq!(s.eval("get_data(1, \"hp\") + 1").unwrap(), "6");
+        assert_eq!(s.eval("get_data(1, \"name\")").unwrap(), "\"bob\"");
+        assert_eq!(s.eval("get_data(1, \"list\")[1]").unwrap(), "2");
+        s.eval("set_data(1, \"hp\", 9); set_data(1, \"tags\", [\"a\", 2.5, true])").unwrap();
+        assert_eq!(s.ctx.borrow().entities[0].data["hp"], 9);
+        assert_eq!(s.ctx.borrow().entities[0].data["tags"], json!(["a", 2.5, true]));
+        // missing entities are harmless
+        assert_eq!(s.eval("get_pos(99)").unwrap(), "[]");
+        assert_eq!(s.eval("distance_to_player(99)").unwrap(), "-1.0");
+        s.eval("set_pos(99, 0.0, 0.0, 0.0); despawn(99); set_data(99, \"a\", 1)").unwrap();
+        assert_eq!(s.eval("exists(1)").unwrap(), "true");
+        assert_eq!(s.eval("exists(99)").unwrap(), "false");
+    }
+
+    #[test]
+    fn spawn_despawn_log_cmd_emit() {
+        let mut s = with_entity("");
+        assert_eq!(s.eval("spawn(\"sphere\", 1.0, 2.0, 3.0)").unwrap(), "2");
+        assert_eq!(s.ctx.borrow().entities.len(), 2);
+        s.eval("despawn(2); log(\"hi\"); cmd(\"time 6\"); emit(\"quest_done\", 3); print(42)").unwrap();
+        let mut c = s.ctx.borrow_mut();
+        assert_eq!(c.entities.len(), 1);
+        assert_eq!(c.despawned, vec![2]);
+        assert_eq!(c.logs, vec!["hi", "42"]);
+        assert_eq!(c.commands, vec!["time 6"]);
+        assert_eq!(c.emitted, vec![("quest_done".to_string(), json!(3))]);
+        c.logs.clear();
+    }
+
+    #[test]
+    fn rand_is_deterministic_and_in_range() {
+        let mut a = with_entity("");
+        let mut b = with_entity("");
+        for _ in 0..50 {
+            let (x, y) = (a.eval("rand()").unwrap(), b.eval("rand()").unwrap());
+            assert_eq!(x, y);
+            let v: f64 = x.parse().unwrap();
+            assert!((0.0..1.0).contains(&v));
+        }
+    }
+
+    #[test]
+    fn terrain_height_matches_the_engine_function() {
+        let mut s = with_entity("");
+        let h: f64 = s.eval("terrain_height(120.0, -340.0)").unwrap().parse().unwrap();
+        let w = WorldParams { seed: 1337, size: 80_000.0, water_level: 40.0 };
+        assert!((h - noise::terrain_height(Vec2::new(120.0, -340.0), &w, &[]) as f64).abs() < 1e-3);
+    }
+
+    #[test]
+    fn entity_scripts_run_init_once_and_update_each_frame() {
+        let mut s = with_entity("fn init() { set_data(ID, \"n\", 0); } fn update(dt) { set_data(ID, \"n\", get_data(ID, \"n\") + 1); move_by(ID, dt, 0.0, 0.0); }");
+        s.globals.push(("g".into(), "fn update(dt) { log(\"tick\"); }".into()));
+        let mut inited = std::collections::HashSet::new();
+        for _ in 0..3 {
+            s.update(0.5, &mut inited);
+        }
+        let c = s.ctx.borrow();
+        assert_eq!(c.entities[0].data["n"], 3, "ID is visible inside functions; init ran once");
+        assert!((c.entities[0].position[0] - 2.5).abs() < 1e-5);
+        assert_eq!(c.logs.len(), 3);
+        assert!(inited.contains("entity:1") && inited.contains("global:g"));
+    }
+
+    #[test]
+    fn errors_are_reported_once_and_do_not_stop_other_scripts() {
+        let mut s = with_entity("fn update(dt) { nope(); }");
+        s.globals.push(("bad".into(), "fn update(dt) { let x = ; }".into()));
+        s.globals.push(("good".into(), "fn update(dt) { log(\"ok\"); }".into()));
+        let mut inited = std::collections::HashSet::new();
+        for _ in 0..5 {
+            s.update(0.016, &mut inited);
+        }
+        let logs = std::mem::take(&mut s.ctx.borrow_mut().logs);
+        assert_eq!(logs.iter().filter(|l| l.contains("entity:1") && l.contains("error")).count(), 1, "{logs:?}");
+        assert_eq!(logs.iter().filter(|l| l.contains("global:bad") && l.contains("compile error")).count(), 1);
+        assert_eq!(logs.iter().filter(|l| *l == "ok").count(), 5);
+        assert!(s.last_error("entity:1").unwrap().contains("nope"));
+        assert!(s.last_error("global:good").is_none());
+        // fixing the script clears the error; breaking it the same way again reports again
+        s.ctx.borrow_mut().entities[0].script = "fn update(dt) { }".into();
+        s.update(0.016, &mut inited);
+        assert!(s.last_error("entity:1").is_none());
+        s.ctx.borrow_mut().entities[0].script = "fn update(dt) { nope(); }".into();
+        s.update(0.016, &mut inited);
+        assert_eq!(s.ctx.borrow().logs.iter().filter(|l| l.contains("entity:1")).count(), 1);
+    }
+
+    #[test]
+    fn runaway_scripts_are_stopped() {
+        let mut s = with_entity("");
+        assert!(s.eval("loop { }").unwrap_err().to_lowercase().contains("operations"));
+        assert!(s.eval("fn f() { f() } f()").is_err());
+        assert!(s.eval("let a = []; loop { a.push(1); }").is_err());
+        // spawn in a loop stops at the cap instead of growing forever
+        let r = s.eval(&format!("let n = 0; for i in 0..{} {{ if spawn(\"cube\", 0.0, 0.0, 0.0) > 0 {{ n += 1; }} }} n", MAX_SCRIPT_ENTITIES + 50));
+        assert!(r.is_ok() || r.as_ref().unwrap_err().to_lowercase().contains("operations"), "{r:?}");
+        assert!(s.ctx.borrow().entities.len() <= MAX_SCRIPT_ENTITIES);
+        // integers are accepted for coordinates, and a bad mesh type is a clear error
+        s.ctx.borrow_mut().entities.clear();
+        assert!(s.eval("spawn(\"cube\", 1, 2, 3)").is_ok());
+        assert!(s.eval("spawn(5, 1, 2, 3)").unwrap_err().contains("mesh must be a string"));
+        // log flooding is capped per frame
+        s.ctx.borrow_mut().logs.clear();
+        s.eval("for i in 0..5000 { log(\"x\"); }").unwrap();
+        assert!(s.ctx.borrow().logs.len() <= MAX_LOGS_PER_FRAME + 1);
+    }
+
+    #[test]
+    fn caches_are_pruned_when_entities_go_away() {
+        let mut s = with_entity("fn update(dt) { nope(); }");
+        let mut inited = std::collections::HashSet::new();
+        s.update(0.016, &mut inited);
+        assert!(s.last_error("entity:1").is_some());
+        s.ctx.borrow_mut().entities.clear();
+        s.update(0.016, &mut inited);
+        assert!(s.last_error("entity:1").is_none());
+        assert!(inited.is_empty());
+        assert!(s.cache.is_empty());
+    }
+
+    #[test]
+    fn lint_reports_syntax_errors_with_position() {
+        let s = Scripts::new();
+        let r = lint(&s.rhai, "fn update(dt) {\n  let x = ;\n}", "entity");
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["errors"][0]["line"], 2);
+        assert!(r["errors"][0]["column"].as_u64().is_some());
+        assert_eq!(r["errors"][0]["source_line"], "  let x = ;");
+    }
+
+    #[test]
+    fn lint_checks_entry_points_and_calls() {
+        let s = Scripts::new();
+        let ok = lint(&s.rhai, "fn init() { log(\"hi\"); }\nfn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], sin(time()), p[2]); helper(1); }\nfn helper(x) { x.abs() }", "entity");
+        assert_eq!(ok["ok"], true, "{ok}");
+        assert_eq!(ok["warnings"].as_array().unwrap().len(), 0, "{ok}");
+        assert_eq!(ok["functions"].as_array().unwrap().len(), 3);
+        let r = lint(&s.rhai, "fn update() { }", "entity");
+        assert!(r["errors"][0]["message"].as_str().unwrap().contains("exactly one parameter"));
+        let r = lint(&s.rhai, "fn init(a) { }", "global");
+        assert!(r["errors"][0]["message"].as_str().unwrap().contains("no parameters"));
+        let r = lint(&s.rhai, "let x = 1;", "entity");
+        assert!(r["warnings"][0]["message"].as_str().unwrap().contains("neither"));
+        assert_eq!(lint(&s.rhai, "let x = 1; x + 1", "snippet")["warnings"].as_array().unwrap().len(), 0);
+        let r = lint(&s.rhai, "fn update(dt) {\n  // set_poss(1) in a comment is fine\n  let s = \"get_poss(1)\";\n  set_poss(ID, 1.0, 2.0, 3.0);\n}", "entity");
+        assert_eq!(r["warnings"].as_array().unwrap().len(), 1, "{r}");
+        assert_eq!(r["warnings"][0]["line"], 4);
+        assert!(r["warnings"][0]["message"].as_str().unwrap().contains("Did you mean 'set_pos'"));
+        let r = lint(&s.rhai, "fn update(dt) { set_pos(ID, 1.0); }", "entity");
+        assert!(r["errors"][0]["message"].as_str().unwrap().contains("takes 4 argument(s), got 2"), "{r}");
+        let r = lint(&s.rhai, "fn update(dt) { player_pos(); let a = [1, 2]; a.push(3); move_by(ID, f(1, 2), [1, 2][0], 0.0); }\nfn f(a, b) { a }", "entity");
+        assert_eq!(r["ok"], true, "{r}");
+    }
+
+    #[test]
+    fn json_conversion_round_trips() {
+        for v in [json!(true), json!(3), json!(2.5), json!("s"), json!([1, "a", [2.5]])] {
+            assert_eq!(dyn_to_json(&json_to_dyn(&v)), v);
+        }
+        assert_eq!(dyn_to_json(&json_to_dyn(&json!(null))), json!(null));
     }
 }

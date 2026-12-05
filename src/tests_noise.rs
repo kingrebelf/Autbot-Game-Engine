@@ -1,0 +1,241 @@
+//! Tests for the procedural world functions (noise.rs) and tile generation
+//! (forest.rs). They live in their own file so the modules under test can be
+//! reworked without merge conflicts here.
+//!
+//! The world is generated, never stored: these functions ARE the save format.
+//! A change in their output moves every tree and hill in every saved scene, so
+//! the golden values below must only change on purpose.
+
+use crate::forest::{generate_tile, TileKey, TILE_CAP};
+use crate::noise::*;
+use glam::Vec2;
+
+fn world() -> WorldParams {
+    WorldParams { seed: 1337, size: 80_000.0, water_level: 40.0 }
+}
+
+fn stamp(kind: f32, height: f32) -> Stamp {
+    Stamp { x: 100.0, z: 200.0, radius: 30.0, height, kind, falloff: 10.0, _pad0: 0.0, _pad1: 0.0 }
+}
+
+#[test]
+fn hash_is_deterministic_and_well_spread() {
+    assert_eq!(hash2(0, 0, 0), hash2(0, 0, 0));
+    assert_ne!(hash2(1, 0, 0), hash2(0, 1, 0), "x and y are not interchangeable");
+    assert_ne!(hash2(0, 0, 1), hash2(0, 0, 2), "the seed matters");
+    assert_ne!(hash2(-3, 2, 7), hash2(3, 2, 7), "negative cells differ from positive ones");
+    // hashf stays in [0, 1) and averages near one half
+    let mut sum = 0.0f64;
+    let mut buckets = [0u32; 10];
+    let n = 20_000;
+    for i in 0..n {
+        let v = hashf(i % 173 - 86, i / 173 - 57, 42);
+        assert!((0.0..1.0).contains(&v), "{v}");
+        sum += v as f64;
+        buckets[(v * 10.0) as usize] += 1;
+    }
+    assert!((sum / n as f64 - 0.5).abs() < 0.02);
+    for b in buckets {
+        assert!((b as f64 - n as f64 / 10.0).abs() < n as f64 * 0.02, "uneven distribution: {buckets:?}");
+    }
+}
+
+#[test]
+fn golden_values_have_not_drifted() {
+    // integer hash: exact on every platform
+    assert_eq!(hash2(0, 0, 0), GOLDEN_HASH[0]);
+    assert_eq!(hash2(1, 2, 3), GOLDEN_HASH[1]);
+    assert_eq!(hash2(-5, 9, 1337), GOLDEN_HASH[2]);
+    // float results: allow for differences in fused multiply-add between CPUs
+    let w = world();
+    let pts = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 300.0), Vec2::new(-1234.5, 987.25), Vec2::new(15_000.0, -22_000.0)];
+    for (p, want) in pts.iter().zip(GOLDEN_HEIGHT) {
+        let h = terrain_height(*p, &w, &[]);
+        assert!((h - want).abs() < 0.05, "terrain_height({p}) = {h}, expected {want}");
+    }
+}
+const GOLDEN_HASH: [u32; 3] = [0, 152338128, 1174945866];
+const GOLDEN_HEIGHT: [f32; 4] = [89.90048, 50.76993, 218.50246, 692.032];
+
+#[test]
+fn noise_is_bounded_and_repeatable() {
+    for i in 0..2000 {
+        let p = Vec2::new(i as f32 * 0.37 - 300.0, i as f32 * -0.91 + 120.0);
+        let v = vnoise_d(p, 5);
+        assert!((-1.0..=1.0).contains(&v.x), "value noise out of range: {}", v.x);
+        assert_eq!(v, vnoise_d(p, 5));
+        let f = fbm(p, 5, 9);
+        // "roughly [-1, 1]": the normalisation overshoots a little
+        assert!(f.abs() <= 2.0, "fbm out of range: {f}");
+        assert_eq!(f, fbm(p, 5, 9));
+        assert!(erosion_fbm(p, 6, 9).is_finite());
+    }
+    assert_ne!(fbm(Vec2::new(3.3, 4.4), 4, 1), fbm(Vec2::new(3.3, 4.4), 4, 2));
+}
+
+#[test]
+fn noise_derivative_matches_finite_differences() {
+    for i in 0..200 {
+        let p = Vec2::new(i as f32 * 0.173 + 0.31, i as f32 * 0.291 - 7.77);
+        let v = vnoise_d(p, 3);
+        let e = 1e-3;
+        let dx = (vnoise_d(p + Vec2::X * e, 3).x - vnoise_d(p - Vec2::X * e, 3).x) / (2.0 * e);
+        let dy = (vnoise_d(p + Vec2::Y * e, 3).x - vnoise_d(p - Vec2::Y * e, 3).x) / (2.0 * e);
+        assert!((v.y - dx).abs() < 0.03 && (v.z - dy).abs() < 0.03, "at {p}: analytic ({}, {}) vs numeric ({dx}, {dy})", v.y, v.z);
+    }
+}
+
+#[test]
+fn smoothstep_edges() {
+    assert_eq!(smoothstep(0.0, 1.0, -5.0), 0.0);
+    assert_eq!(smoothstep(0.0, 1.0, 5.0), 1.0);
+    assert_eq!(smoothstep(0.0, 1.0, 0.5), 0.5);
+    assert_eq!(smoothstep(10.0, 20.0, 10.0), 0.0);
+}
+
+#[test]
+fn terrain_is_continuous_and_seeded() {
+    let w = world();
+    for i in 0..300 {
+        let p = Vec2::new(i as f32 * 211.3 - 30_000.0, i as f32 * -157.9 + 25_000.0);
+        let h = terrain_height(p, &w, &[]);
+        assert!(h.is_finite() && (-500.0..3000.0).contains(&h), "height {h} at {p}");
+        // no cliffs taller than the step: the ground can be walked on
+        let h2 = terrain_height(p + Vec2::new(0.25, 0.25), &w, &[]);
+        assert!((h - h2).abs() < 2.0, "discontinuity at {p}: {h} vs {h2}");
+        let n = terrain_normal(p, &w, &[], 1.0);
+        assert!((n.length() - 1.0).abs() < 1e-4 && n.y > 0.0, "normal {n} at {p}");
+    }
+    let p = Vec2::new(321.0, -654.0);
+    assert_eq!(terrain_height(p, &w, &[]), terrain_height(p, &w, &[]));
+    let other = WorldParams { seed: 1338, ..w };
+    assert_ne!(terrain_height(p, &w, &[]), terrain_height(p, &other, &[]));
+}
+
+#[test]
+fn the_world_ends_in_ocean() {
+    let w = world();
+    for p in [Vec2::new(60_000.0, 0.0), Vec2::new(0.0, -60_000.0), Vec2::new(-70_000.0, 70_000.0)] {
+        let h = terrain_height(p, &w, &[]);
+        assert!(h < w.water_level, "outside the world the ground is under water (got {h} at {p})");
+        assert_eq!(forest_density(p, h, 0.0, &w), 0.0, "no forest outside the world");
+    }
+}
+
+#[test]
+fn stamps_edit_the_ground() {
+    let w = world();
+    let c = Vec2::new(100.0, 200.0);
+    let base = terrain_height(c, &w, &[]);
+    // flatten: exact inside the radius, untouched beyond radius + falloff, blended between
+    let flat = [stamp(0.0, 77.0)];
+    assert_eq!(terrain_height(c, &w, &flat), 77.0);
+    assert_eq!(terrain_height(c + Vec2::new(29.0, 0.0), &w, &flat), 77.0);
+    let far = c + Vec2::new(41.0, 0.0);
+    assert_eq!(terrain_height(far, &w, &flat), terrain_height(far, &w, &[]));
+    let mid = c + Vec2::new(35.0, 0.0);
+    let (lo, hi) = (77.0f32.min(terrain_height(mid, &w, &[])), 77.0f32.max(terrain_height(mid, &w, &[])));
+    let m = terrain_height(mid, &w, &flat);
+    assert!(m >= lo - 1e-3 && m <= hi + 1e-3, "the blend ring stays between the two heights");
+    // raise adds, negative lowers
+    assert!((terrain_height(c, &w, &[stamp(1.0, 12.0)]) - (base + 12.0)).abs() < 1e-3);
+    assert!((terrain_height(c, &w, &[stamp(1.0, -4.0)]) - (base - 4.0)).abs() < 1e-3);
+    // clear (kind 2) only removes vegetation; the height is as before
+    // (apply_stamps treats every kind >= 0.5 as "raise", and clear stamps carry height 0)
+    assert_eq!(terrain_height(c, &w, &[stamp(2.0, 0.0)]), base);
+    // edits apply in order
+    assert!((terrain_height(c, &w, &[stamp(0.0, 50.0), stamp(1.0, 5.0)]) - 55.0).abs() < 1e-4);
+    // a zero falloff must not divide by zero
+    let hard = Stamp { falloff: 0.0, ..stamp(0.0, 60.0) };
+    assert!(terrain_height(c + Vec2::new(30.0, 0.0), &w, &[hard]).is_finite());
+}
+
+#[test]
+fn forest_density_is_a_probability() {
+    let w = world();
+    for i in 0..500 {
+        let p = Vec2::new(i as f32 * 97.1 - 20_000.0, i as f32 * 61.7 - 15_000.0);
+        let h = terrain_height(p, &w, &[]);
+        let n = terrain_normal(p, &w, &[], 1.0);
+        let d = forest_density(p, h, 1.0 - n.y, &w);
+        assert!((0.0..=1.0).contains(&d), "density {d}");
+        if h < w.water_level {
+            assert_eq!(d, 0.0, "no trees under water");
+        }
+        let c = conifer_factor(p, h, &w);
+        assert!((0.0..=1.0).contains(&c));
+    }
+    assert_eq!(forest_density(Vec2::ZERO, 100.0, 0.9, &w), 0.0, "no trees on cliffs");
+    assert_eq!(forest_density(Vec2::ZERO, 2000.0, 0.0, &w), 0.0, "no trees above the tree line");
+}
+
+#[test]
+fn tiles_are_deterministic_bounded_and_inside_their_square() {
+    let w = world();
+    let mut total = 0;
+    for (layer, ts, cell) in [(0u8, 128.0f32, 4.2f32), (1, 64.0, 2.1)] {
+        for (x, z) in [(0, 0), (3, -2), (-7, 5), (40, 40)] {
+            let key = TileKey { layer, x, z };
+            let a = generate_tile(key, ts, cell, &w, &[]);
+            let b = generate_tile(key, ts, cell, &w, &[]);
+            assert_eq!(a.len(), b.len());
+            assert!(a.iter().zip(&b).all(|(p, q)| p.pos == q.pos && p.packed == q.packed), "tile {key:?} is not deterministic");
+            assert!(a.len() <= TILE_CAP);
+            total += a.len();
+            for inst in &a {
+                let (px, pz) = (inst.pos[0], inst.pos[2]);
+                // jitter moves an instance by up to one cell past the grid origin
+                assert!(px >= x as f32 * ts - cell && px <= (x + 1) as f32 * ts + cell, "x {px} outside tile {key:?}");
+                assert!(pz >= z as f32 * ts - cell && pz <= (z + 1) as f32 * ts + cell, "z {pz} outside tile {key:?}");
+                assert!(inst.pos[1] > w.water_level - 1.0, "vegetation under water");
+                assert!((inst.arch() as usize) < 7);
+                assert!(inst.scale() > 0.0 && inst.scale() < 4.0);
+            }
+        }
+    }
+    assert!(total > 100, "the sample tiles near the origin should hold vegetation (got {total})");
+    // a different seed gives a different forest
+    let key = TileKey { layer: 1, x: 0, z: 0 };
+    let a = generate_tile(key, 64.0, 2.1, &w, &[]);
+    let b = generate_tile(key, 64.0, 2.1, &WorldParams { seed: 7, ..w }, &[]);
+    assert!(a.len() != b.len() || a.iter().zip(&b).any(|(p, q)| p.pos != q.pos));
+}
+
+#[test]
+fn clear_and_flatten_stamps_remove_vegetation() {
+    let w = world();
+    let key = TileKey { layer: 1, x: 0, z: 0 };
+    let before = generate_tile(key, 64.0, 2.1, &w, &[]);
+    assert!(!before.is_empty());
+    let clear = Stamp { x: 32.0, z: 32.0, radius: 200.0, height: 0.0, kind: 2.0, falloff: 0.0, _pad0: 0.0, _pad1: 0.0 };
+    assert!(generate_tile(key, 64.0, 2.1, &w, &[clear]).is_empty());
+    let small = Stamp { radius: 10.0, ..clear };
+    let after = generate_tile(key, 64.0, 2.1, &w, &[small]);
+    assert!(after.len() < before.len() && !after.is_empty());
+    assert!(after.iter().all(|i| Vec2::new(i.pos[0] - 32.0, i.pos[2] - 32.0).length() >= 10.0));
+}
+
+#[test]
+fn instance_packing_round_trips() {
+    use crate::forest::Instance;
+    for (arch, rot, scale) in [(0u32, 0.0f32, 1.0f32), (6, 0.5, 0.4), (3, 0.999, 3.9), (1, 0.25, 2.2)] {
+        let i = Instance::new(glam::Vec3::new(1.0, 2.0, 3.0), arch, rot, scale);
+        assert_eq!(i.arch(), arch);
+        assert!((i.scale() - scale).abs() < 1e-3);
+        assert_eq!(i.pos, [1.0, 2.0, 3.0]);
+    }
+    // out-of-range scales are clamped, not wrapped into another field
+    assert_eq!(Instance::new(glam::Vec3::ZERO, 2, 0.0, 100.0).arch(), 2);
+    assert!(Instance::new(glam::Vec3::ZERO, 2, 0.0, -5.0).scale() == 0.0);
+}
+
+/// Prints the golden values; run with `cargo test print_golden -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn print_golden() {
+    println!("HASH [{}, {}, {}]", hash2(0, 0, 0), hash2(1, 2, 3), hash2(-5, 9, 1337));
+    let w = world();
+    for p in [Vec2::new(0.0, 0.0), Vec2::new(200.0, 300.0), Vec2::new(-1234.5, 987.25), Vec2::new(15_000.0, -22_000.0)] {
+        println!("HEIGHT {:?}", terrain_height(p, &w, &[]));
+    }
+}

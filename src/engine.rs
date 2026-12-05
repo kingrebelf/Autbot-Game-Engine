@@ -25,6 +25,8 @@ pub struct Console {
     pub log: Vec<String>,
     pub history: Vec<String>,
     pub history_pos: usize,
+    /// Lines ever printed (the log itself is trimmed); gives every line a sequence number.
+    pub total: u64,
 }
 
 impl Console {
@@ -32,17 +34,16 @@ impl Console {
         for line in s.into().lines() {
             log::info!("{line}");
             self.log.push(line.to_string());
+            self.total += 1;
         }
         if self.log.len() > 400 {
             self.log.drain(0..100);
         }
+        if self.history.len() > 200 {
+            self.history.drain(0..100);
+            self.history_pos = self.history.len();
+        }
     }
-}
-
-struct Deferred {
-    until: f64,
-    reply: crossbeam_channel::Sender<Result<Value, String>>,
-    result: Value,
 }
 
 pub struct Engine {
@@ -65,10 +66,12 @@ pub struct Engine {
     pub exposure_adapt: f32,
     shadow_nodes: Vec<Node>,
     mesh_failures: HashMap<String, String>,
-    deferred: Vec<Deferred>,
+    /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
+    pub agent: crate::agent::AgentState,
+    /// Help overlay and pause menu (see ui.rs).
+    pub ui: crate::ui::Ui,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
-    pub pending_screenshot: Option<String>,
     started: Instant,
 }
 
@@ -87,7 +90,7 @@ impl Engine {
             player: Player::new(Vec3::ZERO),
             scripts: Scripts::new(),
             script_inited: HashSet::new(),
-            console: Console { open: false, input: String::new(), log: vec![], history: vec![], history_pos: 0 },
+            console: Console { open: false, input: String::new(), log: vec![], history: vec![], history_pos: 0, total: 0 },
             admin: true,
             time: 0.0,
             frame_ms: 0.0,
@@ -97,16 +100,16 @@ impl Engine {
             exposure_adapt: 1.0,
             shadow_nodes: vec![],
             mesh_failures: HashMap::new(),
-            deferred: vec![],
+            agent: Default::default(),
+            ui: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
-            pending_screenshot: None,
             settings,
             started: Instant::now(),
         };
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
-        e.console.print("Press ` (backtick) for the console, type 'help' for commands.");
+        e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
         e
     }
 
@@ -143,7 +146,13 @@ impl Engine {
     // ------------------------------------------------------------------ update
 
     pub fn update(&mut self, dt: f32) {
-        let dt = dt.min(0.1);
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
+        if self.agent.paused {
+            // paused: keep streaming and answering agents, but freeze the simulation
+            self.stream(48);
+            crate::agent::tick(self, dt);
+            return;
+        }
         self.time += dt as f64;
         self.settings.time_of_day = (self.settings.time_of_day + dt * self.settings.time_scale / 3600.0).rem_euclid(24.0);
         self.frame_times.push(dt);
@@ -196,16 +205,8 @@ impl Engine {
         let target = 1.0 + 1.3 * dens * (1.0 - noise::smoothstep(8.0, 30.0, eye.y - gh));
         self.exposure_adapt += (target - self.exposure_adapt) * (dt * 1.5).min(1.0);
         self.stream(48);
-        // deferred API replies (wait)
-        let now = self.time;
-        self.deferred.retain(|d| {
-            if now >= d.until {
-                let _ = d.reply.send(Ok(d.result.clone()));
-                false
-            } else {
-                true
-            }
-        });
+        // events, deferred API replies (wait, poll_events), recorder
+        crate::agent::tick(self, dt);
     }
 
     pub fn stream(&mut self, max_uploads: usize) {
@@ -391,6 +392,11 @@ impl Engine {
                 return Some(self.renderer.add_entity_mesh(name, &m));
             }
         }
+        if let Err(e) = crate::agent::check_path(name, None) {
+            self.console.print(format!("mesh '{name}' refused: {e}"));
+            self.mesh_failures.insert(name.to_string(), e);
+            return None;
+        }
         match scene::load_gltf(name) {
             Ok(m) => {
                 self.console.print(format!("loaded mesh {name}: {} triangles", m.triangles()));
@@ -402,6 +408,19 @@ impl Engine {
                 None
             }
         }
+    }
+
+    /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
+    /// loudly instead of creating an invisible entity.
+    fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+        self.mesh_failures.remove(name); // the file may have been written since the last try
+        if self.mesh_for(name).is_some() {
+            return Ok(());
+        }
+        let why = self.mesh_failures.get(name).cloned().unwrap_or_else(|| "unknown mesh".into());
+        Err(format!(
+            "mesh '{name}' cannot be used: {why}. Use cube, sphere, cylinder, cone, plane, tree:<species> or a .gltf/.glb path"
+        ))
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
@@ -417,7 +436,15 @@ impl Engine {
         if (w, h) != (ow, oh) {
             self.renderer.resize(w, h);
         }
+        if hud {
+            // The HUD shows numbers from the previous frame. A capture has no previous
+            // frame, so render a few first: that fills the render stats and gives a
+            // measured frame time (instead of zeros and the simulation tick rate).
+            let t = crate::agent::time_frames(self, w, h, 4);
+            self.agent.capture_ms = Some(t[1..].iter().sum::<f32>() / (t.len() - 1) as f32);
+        }
         let f = self.build_frame(w, h, hud);
+        self.agent.capture_ms = None;
         let img = self.renderer.render_to_image(&f.as_frame());
         if (w, h) != (ow, oh) {
             self.renderer.resize(ow, oh);
@@ -426,9 +453,13 @@ impl Engine {
     }
 
     fn save_screenshot(&mut self, path: Option<String>, w: u32, h: u32, hud: bool) -> Result<String, String> {
+        // check the path before spending time on the render
+        if let Some(p) = &path {
+            crate::agent::check_path(p, Some(&["png", "jpg", "jpeg"]))?;
+        }
         let img = self.screenshot(w, h, hud);
         let path = match path {
-            Some(p) => std::path::PathBuf::from(p),
+            Some(p) => crate::agent::check_path(&p, Some(&["png", "jpg", "jpeg"]))?,
             None => {
                 std::fs::create_dir_all(&self.screenshot_dir).map_err(|e| e.to_string())?;
                 self.screenshot_dir.join(format!("shot_{}.png", self.started.elapsed().as_millis()))
@@ -439,8 +470,9 @@ impl Engine {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
         }
-        img.save(&path).map_err(|e| e.to_string())?;
-        Ok(std::fs::canonicalize(&path).unwrap_or(path).display().to_string())
+        img.save(&path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
+        let full = std::fs::canonicalize(&path).unwrap_or(path).display().to_string();
+        Ok(full.strip_prefix(r"\\?\").map(String::from).unwrap_or(full))
     }
 
     // ------------------------------------------------------------------ HUD
@@ -450,7 +482,7 @@ impl Engine {
         let scale = if h >= 1300 { 3.0 } else { 2.0 };
         let cw = 8.0 * scale;
         let lh = 10.0 * scale;
-        let mut text = |x: f32, y: f32, s: &str, col: u32, g: &mut Vec<Glyph>| {
+        let text = |x: f32, y: f32, s: &str, col: u32, g: &mut Vec<Glyph>| {
             for (i, ch) in s.chars().enumerate() {
                 let c = ch as u32;
                 if c == 32 || c >= 128 {
@@ -476,8 +508,13 @@ impl Engine {
             Mode::Noclip => "NOCLIP",
         };
         let tod = self.settings.time_of_day;
+        // in a capture, show the frame time measured for this view (see `screenshot`)
+        let (fps, frame_ms) = match self.agent.capture_ms {
+            Some(ms) => (1000.0 / ms.max(1e-3), ms),
+            None => (self.fps, self.frame_ms),
+        };
         let lines = [
-            format!("AUTBOT ENGINE {VERSION}  {:.0} FPS  {:.2} ms", self.fps, self.frame_ms),
+            format!("AUTBOT ENGINE {VERSION}  {:.0} FPS  {:.2} ms{}", fps, frame_ms, if self.agent.paused { "  PAUSED" } else { "" }),
             format!("pos {:.0} {:.0} {:.0}  {}  speed {:.1} m/s", p.x, p.y, p.z, mode, self.player.vel.length()),
             format!("time {:02}:{:02}  trees to {:.1} km  world {:.0} km", tod as u32, ((tod.fract()) * 60.0) as u32, self.forest.layer_radius(0) / 1000.0, self.settings.world_size / 1000.0),
             format!("tiles {}  instances {}  nodes {}  draws {}", self.forest.resident_tiles(), self.forest.instance_count(), self.renderer.stats.terrain_nodes, self.renderer.stats.draw_calls),
@@ -487,7 +524,7 @@ impl Engine {
             text(12.0, 12.0 + i as f32 * lh, l, if i == 0 { yellow } else { white }, &mut g);
         }
         if !self.console.open {
-            let hint = "` console   F fly   N noclip   Shift run   Space jump   F1 hud   F2 screenshot";
+            let hint = "F1 help   Esc menu   ` console   F fly   F2 screenshot   F3 hud";
             text(12.0, h as f32 - lh - 6.0, hint, dim, &mut g);
         } else {
             let rows = 14usize;
@@ -495,7 +532,7 @@ impl Engine {
             panel(0.0, top, w as f32, h as f32 - top, 0xc010_0c08, &mut g);
             let start = self.console.log.len().saturating_sub(rows);
             for (i, l) in self.console.log[start..].iter().enumerate() {
-                let max = (w as f32 / cw) as usize - 2;
+                let max = ((w as f32 / cw) as usize).saturating_sub(2);
                 let l: String = l.chars().take(max).collect();
                 text(10.0, top + 6.0 + i as f32 * lh, &l, dim, &mut g);
             }
@@ -504,6 +541,8 @@ impl Engine {
         }
         // crosshair
         text(w as f32 * 0.5 - cw * 0.5, h as f32 * 0.5 - cw * 0.5, "+", 0xa0ff_ffff, &mut g);
+        // help overlay and pause menu
+        crate::ui::draw(self, w, h, &mut g);
         g
     }
 
@@ -522,6 +561,17 @@ impl Engine {
         self.renderer.write_stamps(&self.stamps);
         self.terrain.clear_cache();
         self.forest.invalidate();
+    }
+
+    /// The GPU reads at most this many terrain edits; more would make the ground the
+    /// player walks on differ from the ground that is drawn.
+    pub const MAX_TERRAIN_EDITS: usize = 128;
+
+    fn stamp_room(&self) -> Result<(), String> {
+        if self.stamps.len() >= Self::MAX_TERRAIN_EDITS {
+            return Err(format!("terrain edit limit reached ({}). Use undo_terrain, or cover the area with fewer, larger edits.", Self::MAX_TERRAIN_EDITS));
+        }
+        Ok(())
     }
 
     pub fn add_stamp(&mut self, st: Stamp) {
@@ -557,7 +607,10 @@ impl Engine {
         let parts: Vec<&str> = line.split_whitespace().collect();
         let cmd = parts[0].trim_start_matches('/').to_lowercase();
         let args = &parts[1..];
-        let f = |i: usize| -> Result<f32, String> { args.get(i).ok_or(format!("missing argument {}", i + 1))?.parse::<f32>().map_err(|e| e.to_string()) };
+        let f = |i: usize| -> Result<f32, String> {
+            let a = args.get(i).ok_or(format!("missing argument {} (try 'help')", i + 1))?;
+            a.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("'{a}' is not a number"))
+        };
         let p = self.player.pos;
         match cmd.as_str() {
             "help" => Ok(HELP.to_string()),
@@ -589,7 +642,7 @@ impl Engine {
                 self.need_admin()?;
                 let x = f(0)?;
                 let z = f(1)?;
-                let y = args.get(2).and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(|| self.ground(x, z) + 1.0);
+                let y = if args.len() > 2 { f(2)? } else { self.ground(x, z) + 1.0 };
                 self.player.pos = Vec3::new(x, y, z);
                 self.player.vel = Vec3::ZERO;
                 Ok(format!("teleported to {x:.0} {y:.0} {z:.0}"))
@@ -605,7 +658,7 @@ impl Engine {
             }
             "look" => {
                 self.player.yaw = f(0)?.to_radians();
-                self.player.pitch = f(1).unwrap_or(0.0).to_radians();
+                self.player.pitch = f(1).unwrap_or(0.0).clamp(-89.0, 89.0).to_radians();
                 Ok(String::new())
             }
             "pos" => Ok(format!("{:.1} {:.1} {:.1}  yaw {:.0} pitch {:.0}  ground {:.1}", p.x, p.y, p.z, self.player.yaw.to_degrees(), self.player.pitch.to_degrees(), self.ground(p.x, p.z))),
@@ -622,9 +675,12 @@ impl Engine {
             "set" => {
                 let key = args.first().ok_or("usage: set <key> <value>")?;
                 let raw = args[1..].join(" ");
+                if raw.is_empty() {
+                    return Err(format!("usage: set <key> <value>   ('get {key}' shows the current value)"));
+                }
                 let v: Value = serde_json::from_str(&raw).unwrap_or(Value::String(raw.clone()));
                 let old = self.settings.clone();
-                self.settings.set_field(key, v)?;
+                self.settings.set_checked(key, v)?;
                 self.apply_settings_change(&old);
                 Ok(format!("{key} = {}", serde_json::to_value(&self.settings).unwrap()[*key]))
             }
@@ -643,7 +699,7 @@ impl Engine {
             }
             "seed" => {
                 let old = self.settings.clone();
-                self.settings.seed = f(0)? as u32;
+                self.settings.seed = args.first().and_then(|a| a.parse::<u32>().ok()).ok_or("usage: seed <whole number 0..4294967295>")?;
                 self.apply_settings_change(&old);
                 self.spawn_player_default();
                 Ok(format!("world seed {}", self.settings.seed))
@@ -677,7 +733,8 @@ impl Engine {
             }
             "flatten" | "raise" | "clear" => {
                 self.need_admin()?;
-                let radius = f(0).unwrap_or(20.0);
+                self.stamp_room()?;
+                let radius = f(0).unwrap_or(20.0).clamp(0.1, 5000.0);
                 let (kind, height) = match cmd.as_str() {
                     "flatten" => (0.0, f(1).unwrap_or(self.ground(p.x, p.z))),
                     "raise" => (1.0, f(1).unwrap_or(5.0)),
@@ -688,12 +745,14 @@ impl Engine {
             }
             "undo_terrain" => {
                 let mut v = (*self.stamps).clone();
-                v.pop();
+                if v.pop().is_none() {
+                    return Ok("no terrain edits to undo".into());
+                }
                 self.set_stamps(v);
-                Ok("removed last terrain edit".into())
+                Ok(format!("removed last terrain edit ({} left)", self.stamps.len()))
             }
             "census" => {
-                let r = f(0).unwrap_or(100.0);
+                let r = f(0).unwrap_or(100.0).max(0.0);
                 let c = self.forest.census(p, r);
                 let names: Vec<String> = self.archetypes.iter().enumerate().map(|(i, a)| format!("{} {}", a.species.name, c[i])).collect();
                 Ok(format!("within {r} m: {}", names.join(", ")))
@@ -708,15 +767,13 @@ impl Engine {
             }
             "save" => {
                 let path = args.first().ok_or("usage: save <path.json>")?;
-                std::fs::write(path, serde_json::to_string_pretty(&self.scene_json()).unwrap()).map_err(|e| e.to_string())?;
+                self.save_scene_file(path)?;
                 Ok(format!("saved scene to {path}"))
             }
             "load" => {
                 let path = args.first().ok_or("usage: load <path.json>")?;
-                let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                self.load_scene(&v)?;
-                Ok(format!("loaded {path}"))
+                let warnings = self.load_scene_file(path)?;
+                Ok(std::iter::once(format!("loaded {path}")).chain(warnings.into_iter().map(|w| format!("warning: {w}"))).collect::<Vec<_>>().join("\n"))
             }
             "admin" => {
                 self.admin = !matches!(args.first(), Some(&"off") | Some(&"0") | Some(&"false"));
@@ -726,6 +783,19 @@ impl Engine {
                 self.settings.hud = !self.settings.hud;
                 Ok(String::new())
             }
+            "controls" | "keys" => {
+                self.ui.help_open = true;
+                Ok(String::new())
+            }
+            "menu" => {
+                self.ui.open_menu(&mut self.agent);
+                Ok(String::new())
+            }
+            "pause" | "resume" => {
+                self.agent.paused = cmd == "pause";
+                Ok(if self.agent.paused { "paused".into() } else { "resumed".into() })
+            }
+            "version" => Ok(format!("Autbot Engine {VERSION} on {}", self.renderer.adapter_name)),
             "clearlog" | "cls" => {
                 self.console.log.clear();
                 Ok(String::new())
@@ -763,18 +833,96 @@ impl Engine {
         })
     }
 
-    pub fn load_scene(&mut self, v: &Value) -> Result<(), String> {
-        if let Some(s) = v.get("settings") {
+    /// Write the scene to a .json file (temp file first, so a failure cannot truncate an existing scene).
+    pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
+        let pb = crate::agent::check_path(path, Some(&["json"]))?;
+        if let Some(parent) = pb.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
+        }
+        let text = serde_json::to_string_pretty(&self.scene_json()).map_err(|e| e.to_string())?;
+        let tmp = pb.with_extension("json.tmp");
+        std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &pb).map_err(|e| format!("cannot write {}: {e}", pb.display()))?;
+        Ok(pb.display().to_string())
+    }
+
+    /// Read and load a scene file. Returns warnings about things that were adjusted.
+    pub fn load_scene_file(&mut self, path: &str) -> Result<Vec<String>, String> {
+        let pb = crate::agent::check_path(path, None)?;
+        let meta = std::fs::metadata(&pb).map_err(|e| format!("cannot open scene '{path}': {e}"))?;
+        if meta.len() > 256 * 1024 * 1024 {
+            return Err(format!("scene '{path}' is too large ({} MB; limit 256 MB)", meta.len() / 1024 / 1024));
+        }
+        let text = std::fs::read_to_string(&pb).map_err(|e| format!("cannot read scene '{path}': {e}"))?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| format!("scene '{path}' is not valid JSON: {e}"))?;
+        self.load_scene(&v)
+    }
+
+    /// Load a scene object. Everything is parsed and checked first, so a bad scene
+    /// leaves the world untouched. Returns warnings about things that were adjusted.
+    pub fn load_scene(&mut self, v: &Value) -> Result<Vec<String>, String> {
+        if !v.is_object() {
+            return Err("a scene must be a JSON object with any of: settings, terrain_edits, entities, scripts, player".into());
+        }
+        let mut warnings = vec![];
+        let new_settings = match v.get("settings") {
+            Some(s) => {
+                // start from defaults so a scene always looks the same, whatever was set before
+                let mut st = Settings::default();
+                warnings.extend(st.merge_lenient(s, None).into_iter().map(|w| format!("settings: {w}")));
+                Some(st)
+            }
+            None => None,
+        };
+        let new_stamps = match v.get("terrain_edits") {
+            Some(st) => {
+                let mut stamps: Vec<Stamp> = serde_json::from_value(st.clone()).map_err(|e| format!("terrain_edits: {e}"))?;
+                let before = stamps.len();
+                stamps.retain(|s| [s.x, s.z, s.radius, s.height, s.kind, s.falloff].iter().all(|f| f.is_finite()) && s.radius > 0.0);
+                if stamps.len() != before {
+                    warnings.push(format!("terrain_edits: skipped {} edit(s) with missing or non-finite numbers", before - stamps.len()));
+                }
+                if stamps.len() > Self::MAX_TERRAIN_EDITS {
+                    warnings.push(format!("terrain_edits: only the first {} of {} edits were loaded", Self::MAX_TERRAIN_EDITS, stamps.len()));
+                    stamps.truncate(Self::MAX_TERRAIN_EDITS);
+                }
+                Some(stamps)
+            }
+            None => None,
+        };
+        let new_ents = match v.get("entities") {
+            Some(es) => {
+                let mut ents: Vec<Entity> = serde_json::from_value(es.clone()).map_err(|e| format!("entities: {e}"))?;
+                // ids must be unique and non-zero; scripts and the API address entities by id
+                let mut seen = HashSet::new();
+                let mut next = ents.iter().map(|e| e.id).max().unwrap_or(0);
+                let mut renumbered = 0;
+                for e in ents.iter_mut() {
+                    if e.id == 0 || !seen.insert(e.id) {
+                        next += 1;
+                        e.id = next;
+                        seen.insert(next);
+                        renumbered += 1;
+                    }
+                    e.sanitize();
+                }
+                if renumbered > 0 {
+                    warnings.push(format!("entities: gave new ids to {renumbered} entities with missing or duplicate ids"));
+                }
+                Some(ents)
+            }
+            None => None,
+        };
+        // nothing can fail from here on
+        if let Some(st) = new_settings {
             let old = self.settings.clone();
-            self.settings = serde_json::from_value(s.clone()).map_err(|e| format!("settings: {e}"))?;
+            self.settings = st;
             self.apply_settings_change(&old);
         }
-        if let Some(st) = v.get("terrain_edits") {
-            let stamps: Vec<Stamp> = serde_json::from_value(st.clone()).map_err(|e| format!("terrain_edits: {e}"))?;
+        if let Some(stamps) = new_stamps {
             self.set_stamps(stamps);
         }
-        if let Some(es) = v.get("entities") {
-            let ents: Vec<Entity> = serde_json::from_value(es.clone()).map_err(|e| format!("entities: {e}"))?;
+        if let Some(ents) = new_ents {
             self.scripts.ctx.borrow_mut().entities = ents;
             self.script_inited.clear();
         }
@@ -794,8 +942,19 @@ impl Engine {
             if let Some(m) = pl.get("mode").and_then(|m| serde_json::from_value::<Mode>(m.clone()).ok()) {
                 self.player.mode = m;
             }
+            if !self.player.pos.is_finite() || !self.player.yaw.is_finite() || !self.player.pitch.is_finite() {
+                warnings.push("player: position or angles were not finite; respawned".into());
+                self.player.yaw = 0.0;
+                self.player.pitch = 0.0;
+                self.spawn_player_default();
+            }
+            self.player.pitch = self.player.pitch.clamp(-1.55, 1.55);
+            self.player.vel = Vec3::ZERO;
         }
-        Ok(())
+        for w in &warnings {
+            self.console.print(format!("scene warning: {w}"));
+        }
+        Ok(warnings)
     }
 
     // ------------------------------------------------------------------ API
@@ -820,21 +979,19 @@ impl Engine {
             "entities": self.scripts.ctx.borrow().entities.len(),
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,
+            "paused": self.agent.paused,
+            "console_seq": self.console.total,
         })
     }
 
-    /// Handle an API request. Returns None when the reply is deferred.
+    /// Handle an API request: validated and dispatched through the tool registry
+    /// (tools.rs). Some tools (wait, poll_events) reply later.
     pub fn handle_api(&mut self, req: ApiRequest) {
-        let ApiRequest { method, params, reply } = req;
-        if method == "wait" {
-            let secs = params["seconds"].as_f64().unwrap_or(1.0);
-            self.deferred.push(Deferred { until: self.time + secs, reply, result: json!({"waited": secs}) });
-            return;
-        }
-        let r = self.api(&method, &params);
-        let _ = reply.send(r);
+        crate::tools::handle(self, req);
     }
 
+    /// The core methods. Call through `tools::call`, which validates the
+    /// parameters first; this function assumes `p` is a JSON object.
     pub fn api(&mut self, method: &str, p: &Value) -> Result<Value, String> {
         let num = |k: &str| p.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
         match method {
@@ -863,7 +1020,7 @@ impl Engine {
                     self.player.look_at(Vec3::from(t));
                 }
                 if let Some(t) = num("time_of_day") {
-                    self.settings.time_of_day = t;
+                    self.settings.time_of_day = t.rem_euclid(24.0);
                 }
                 let w = p["width"].as_u64().unwrap_or(1280).clamp(64, 7680) as u32;
                 let h = p["height"].as_u64().unwrap_or(720).clamp(64, 4320) as u32;
@@ -883,7 +1040,7 @@ impl Engine {
                     self.player.yaw = yaw.to_radians();
                 }
                 if let Some(pitch) = num("pitch") {
-                    self.player.pitch = pitch.to_radians();
+                    self.player.pitch = pitch.clamp(-89.0, 89.0).to_radians();
                 }
                 if let Some(t) = p.get("look_at").and_then(|v| serde_json::from_value::<[f32; 3]>(v.clone()).ok()) {
                     self.player.look_at(Vec3::from(t));
@@ -896,7 +1053,11 @@ impl Engine {
             "query_terrain" => {
                 let w = self.world();
                 let pts: Vec<[f32; 2]> = if let Some(a) = p.get("points") {
-                    serde_json::from_value(a.clone()).map_err(|e| e.to_string())?
+                    let pts: Vec<[f32; 2]> = serde_json::from_value(a.clone()).map_err(|e| format!("points must be a list of [x, z] pairs: {e}"))?;
+                    if pts.len() > 10_000 {
+                        return Err(format!("at most 10000 points per call (got {})", pts.len()));
+                    }
+                    pts
                 } else {
                     vec![[num("x").ok_or("x/z or points required")?, num("z").ok_or("z required")?]]
                 };
@@ -925,12 +1086,18 @@ impl Engine {
                 let radius = num("radius").unwrap_or(20.0);
                 let height = num("height").unwrap_or_else(|| if kind == 0.0 { self.ground(x, z) } else { 0.0 });
                 let falloff = num("falloff").unwrap_or(radius * 0.5);
+                self.stamp_room()?;
                 self.add_stamp(Stamp { x, z, radius, height, kind, falloff, _pad0: 0.0, _pad1: 0.0 });
                 Ok(json!({"edits": self.stamps.len()}))
             }
             "undo_terrain" => self.exec("undo_terrain").map(Value::String),
             "spawn" => {
                 let mut e: Entity = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
+                e.sanitize();
+                self.check_mesh(&e.mesh)?;
+                if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES {
+                    return Err(format!("entity limit reached ({}); delete some first", crate::script::MAX_SCRIPT_ENTITIES));
+                }
                 if p.get("position").is_none() {
                     let fw = self.player.forward();
                     let q = self.player.pos + Vec3::new(fw.x, 0.0, fw.z).normalize_or_zero() * 6.0;
@@ -942,15 +1109,19 @@ impl Engine {
             }
             "update_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
+                if let Some(m) = p.get("mesh").and_then(|m| m.as_str()) {
+                    self.check_mesh(m)?;
+                }
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
-                let mut v = serde_json::to_value(&*e).unwrap();
-                for (k, val) in p.as_object().unwrap() {
+                let mut v = serde_json::to_value(&*e).map_err(|e| e.to_string())?;
+                for (k, val) in p.as_object().ok_or("params must be an object")? {
                     if k != "id" {
                         v[k] = val.clone();
                     }
                 }
                 *e = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                e.sanitize();
                 let key = format!("entity:{id}");
                 drop(c);
                 if p.get("script").is_some() {
@@ -960,7 +1131,10 @@ impl Engine {
             }
             "delete_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
-                self.exec(&format!("delete {id}")).map(Value::String)
+                let mut c = self.scripts.ctx.borrow_mut();
+                let n = c.entities.len();
+                c.entities.retain(|e| e.id != id);
+                if c.entities.len() < n { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
             }
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
@@ -985,6 +1159,10 @@ impl Engine {
             "set_script" => {
                 let name = p["name"].as_str().ok_or("name required")?.to_string();
                 let src = p["source"].as_str().unwrap_or("").to_string();
+                if !src.is_empty() {
+                    // refuse a script that cannot compile instead of failing every frame
+                    self.scripts.rhai.compile(&src).map_err(|e| format!("script '{name}' does not compile: {e}"))?;
+                }
                 self.scripts.globals.retain(|(n, _)| n != &name);
                 self.script_inited.remove(&format!("global:{name}"));
                 if !src.is_empty() {
@@ -995,21 +1173,26 @@ impl Engine {
             "get_settings" => Ok(serde_json::to_value(&self.settings).unwrap()),
             "set_settings" => {
                 let old = self.settings.clone();
+                // work on a copy: if any value is bad, nothing changes
+                let mut next = self.settings.clone();
                 if let Some(preset) = p.get("preset").and_then(|v| v.as_str()) {
-                    self.settings.apply_preset(preset);
+                    if !next.apply_preset(preset) {
+                        return Err(format!("unknown preset '{preset}' (low, medium, high, ultra)"));
+                    }
                 }
                 for (k, v) in p.as_object().ok_or("object expected")? {
                     if k != "preset" {
-                        self.settings.set_field(k, v.clone())?;
+                        next.set_checked(k, v.clone())?;
                     }
                 }
+                self.settings = next;
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())
             }
             "census" => {
                 let x = num("x").unwrap_or(self.player.pos.x);
                 let z = num("z").unwrap_or(self.player.pos.z);
-                let r = num("radius").unwrap_or(100.0);
+                let r = num("radius").unwrap_or(100.0).max(0.0);
                 let c = self.forest.census(Vec3::new(x, 0.0, z), r);
                 let mut m = serde_json::Map::new();
                 for (i, a) in self.archetypes.iter().enumerate() {
@@ -1019,25 +1202,18 @@ impl Engine {
             }
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;
-                std::fs::write(path, serde_json::to_string_pretty(&self.scene_json()).unwrap()).map_err(|e| e.to_string())?;
-                Ok(json!({"path": path}))
+                let saved = self.save_scene_file(path)?;
+                Ok(json!({"path": saved, "entities": self.scripts.ctx.borrow().entities.len()}))
             }
             "load_scene" => {
-                if let Some(path) = p["path"].as_str() {
-                    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                    self.load_scene(&v)?;
+                let warnings = if let Some(path) = p["path"].as_str() {
+                    self.load_scene_file(path)?
                 } else {
-                    self.load_scene(p.get("scene").ok_or("path or scene required")?)?;
-                }
-                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len()}))
+                    self.load_scene(p.get("scene").ok_or("path or scene required")?)?
+                };
+                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len(), "warnings": warnings}))
             }
             "get_scene" => Ok(self.scene_json()),
-            "console_log" => {
-                let n = p["lines"].as_u64().unwrap_or(40) as usize;
-                let start = self.console.log.len().saturating_sub(n);
-                Ok(json!(self.console.log[start..]))
-            }
             "set_input" => {
                 // drive the player like a human would (for agent play-testing)
                 self.input.forward = num("forward").unwrap_or(0.0);
@@ -1057,7 +1233,8 @@ impl Engine {
             "version": VERSION,
             "summary": "Agent-native open-world engine. Procedural 80x80 km forest world (no stored heightmap), GPU-driven vegetation with 4 LODs incl. voxel crowns and a far canopy layer, CDLOD terrain, cascaded shadows, physical sky, water, Rhai scripting.",
             "coordinates": "metres; +Y up; world centred on (0,0); x,z in [-world_size/2, world_size/2]. Yaw 0 looks towards -Z, 90 towards +X.",
-            "methods": API_METHODS,
+            "tools": crate::tools::summary(),
+            "tool_help": "Every tool checks its parameters and explains what is wrong. describe_tool {name} gives the full schema of one tool; describe_settings gives ranges and docs for every setting.",
             "console_commands": HELP,
             "settings": self.settings,
             "species": self.archetypes.iter().map(|a| a.species.name).collect::<Vec<_>>(),
@@ -1113,7 +1290,7 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1 hud, F2 screenshot, ` console, Esc release mouse
+toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F11 fullscreen, ` or T console
 fly | noclip | walk            change movement mode (admin)
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y] | up [metres] | pos | look <yaw> <pitch> | respawn
@@ -1126,30 +1303,15 @@ flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at yo
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>
-screenshot [path] | admin on|off | hud | cls | quit";
-
-pub const API_METHODS: &str = "\
-describe {} -> engine overview (start here)
-command {line} -> run any console command
-get_state {} -> player, time, fps, streaming stats
-screenshot {x?,y?,z?,yaw?,pitch?,look_at?,time_of_day?,width?,height?,path?,hud?,settle?} -> {path}
-set_camera {x?,y?,z?,yaw?,pitch?,look_at?,mode?: walk|fly|noclip}
-set_input {forward,right,up,run,jump} -> drive the player like a human
-wait {seconds} -> let the simulation run
-query_terrain {x,z} | {points:[[x,z],...]} -> height, slope, forest density, biome
-edit_terrain {kind: flatten|raise|clear, x, z, radius, height?, falloff?} | undo_terrain {}
-spawn {mesh, position?, rotation?, scale?, color?, emissive?, snap_to_ground?, script?, tags?, data?, name?} -> {id}
-update_entity {id, ...fields} | delete_entity {id} | get_entity {id} | list_entities {tag?}
-run_script {source} | set_script {name, source} (global script with fn update(dt); empty source removes)
-get_settings {} | set_settings {key: value, ..., preset?}
-census {x?, z?, radius?} -> vegetation counts
-save_scene {path} | load_scene {path} | {scene} | get_scene {}
-console_log {lines?}";
+screenshot [path.png] | admin on|off | hud | cls | quit
+controls | menu | pause | resume | version   overlays and pausing";
 
 pub const SCRIPT_DOC: &str = "\
 Rhai scripts. Entity scripts: define fn init() and/or fn update(dt); the constant ID is the entity id.
 Functions: get_pos(id)->[x,y,z], set_pos(id,x,y,z), move_by(id,dx,dy,dz), get_rot(id), set_rot(id,yaw,pitch,roll),
 set_scale(id,x,y,z), set_color(id,r,g,b), player_pos(), distance_to_player(id), terrain_height(x,z), time(), rand(),
-spawn(mesh,x,y,z)->id, despawn(id), find(name)->id, tagged(tag)->[ids], get_data(id,key), set_data(id,key,value),
-log(text), cmd(console_command).
+spawn(mesh,x,y,z)->id (also spawn_entity(...)), despawn(id), exists(id), find(name)->id, tagged(tag)->[ids], has_tag(id,tag), add_tag(id,tag),
+get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strength), log(text), print(value),
+cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
+Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";
