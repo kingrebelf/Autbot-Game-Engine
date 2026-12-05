@@ -56,7 +56,7 @@ struct Planets {
     grass: Node,        // reference point of the grass lattice (the camera's cell)
     grass_cell: vec4i,  // camera cell x, y on its face; w = face
     // biome table per body: 64 climate cells (temperature across, moisture down) and 9 azonal rows, 5 values each
-    lut: array<vec4f, 2920>,
+    lut: array<vec4f, 3504>,
 };
 
 struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index), (fraction, radius), (height, kind, falloff, _)
@@ -173,6 +173,8 @@ fn vnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
 // terrain vertex shader sets it from the distance to the camera, so far
 // terrain does not pay for (or alias on) detail its grid cannot show.
 var<private> g_lmin: f32 = 0.0;
+// at most this many octaves per terrain layer (2 = the broad shape of the land only, see BodyData::height_macro)
+var<private> g_octcap: u32 = 99u;
 
 fn octave_weight(k: i32, n: u32, o: u32) -> f32 {
     if (g_lmin <= 0.0) { return 1.0; }
@@ -305,7 +307,7 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
         if (mf == 0.0) { continue; }
         let k = i32(l.u.y);
         let n = l.u.z;
-        let oct = l.u.w;
+        let oct = min(l.u.w, g_octcap);
         let s = bitcast<u32>(l.x.z);
         var v = 0.0;
         if (noise == 1u) { v = erosion3(p, k, n, oct, s, up); }
@@ -370,7 +372,7 @@ fn climate_height(b: u32, h: f32, up: vec3f) -> f32 {
 
 const BIOME_GRID: i32 = 8;
 const BIOME_AZONAL: i32 = 9;
-const BIOME_VEC4: i32 = 5;
+const BIOME_VEC4: i32 = 6;
 
 // What the ground and the plants are like at one place (the rows of biomes.rs rows_of).
 struct BiomeSample {
@@ -378,28 +380,42 @@ struct BiomeSample {
     b: vec4f,   // bare ground colour rgb, sand
     c: vec4f,   // rock tint rgb, grass height
     d: vec4f,   // forest, conifer share, snow, wetness
-    e: vec4f,   // stones, bare rock
+    e: vec4f,   // stones, bare rock, pools of standing water, aridity
+    f: vec4f,   // colour of the low woody cover (heather, sage, maquis) rgb, its share of the ground
 };
 
 fn biome_mode(b: u32) -> bool { return PL.bodies[b].clim.x > 0.5; }
+// temperature lost from the equator to the pole (see ClimateRules::gradient; stored with the mode flag)
+fn climate_gradient(b: u32) -> f32 { return PL.bodies[b].clim.x - 1.0; }
 
 // The level heights are counted from: the sea, or the base height of a dry body.
 fn zero_level(b: u32) -> f32 {
     return select(PL.bodies[b].cam_f.w, body_sea(b), (body_flags(b) & 1u) != 0u);
 }
 
-// (temperature, moisture, lava patches, local variation). Twin of Climate::point.
+// (temperature, moisture, lava patches, local variation). Twin of Climate::point (see there for the model).
 fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let seed = body_seed(b);
-    let cl = PL.bodies[b].clim;
-    let kt = bitcast<u32>(cl.z);
-    let km = bitcast<u32>(cl.w);
-    let alt = max(h - zero_level(b), 0.0);
+    let cl4 = PL.bodies[b].clim;
+    let kt = bitcast<u32>(cl4.z);
+    let km = bitcast<u32>(cl4.w);
+    let zl = zero_level(b);
+    let alt = max(h - zl, 0.0);
     let lat = abs(up.y);
     let d1 = fbm3(p, 5, 14u, 3u, seed ^ 0xc3u);
     let d2 = fbm3(p, 3, 13u, 3u, seed ^ 0xc4u);
-    let temp = 1.0 - pow(lat, 1.4) * 1.02 - alt * cl.y + 0.10 * fbm3(p, i32(kt & 0xffffu), kt >> 16u, 2u, seed ^ 0xc1u) + 0.035 * d1;
-    let moist = 0.5 + 0.60 * fbm3(p, i32(km & 0xffffu), km >> 16u, 3u, seed ^ 0xc2u) + 0.14 * cos(lat * 7.0) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) + 0.04 * d2;
+    let d3 = fbm3(p, 1, 15u, 4u, seed ^ 0xc6u);
+    let cl = sqrt(max(1.0 - lat * lat, 0.0));
+    let wind = 3.0 * cl - 4.0 * cl * cl * cl;
+    let east = vec3f(up.z, 0.0, -up.x);
+    g_octcap = 2u;
+    let hu = max(terrain_height_base(b, wpos_add(p, east * (-wind * PL.bodies[b].az2.y)), up), zl);
+    g_octcap = 99u;
+    let hh = max(h, zl);
+    let lee = smoothstep(120.0, 600.0, hu - hh) * min(abs(wind) * 2.0, 1.0);
+    let lift = smoothstep(100.0, 500.0, hh - hu) * min(abs(wind) * 2.0, 1.0);
+    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u) + 0.04 * d3 + 0.035 * d1;
+    let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u) + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
     return vec4f(clamp(temp, 0.0, 1.0), clamp(moist, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
 }
 
@@ -420,14 +436,15 @@ fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> array<f32, 9> {
     let a1 = PL.bodies[b].az1;
     let a2 = PL.bodies[b].az2;
     var f = array<f32, 9>(a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x);
+    let mire = max(1.0 - smoothstep(3.5, 8.0, low), smoothstep(0.80, 0.92, cp.y) * smoothstep(0.10, 0.40, cp.w)) * flat * smoothstep(0.38, 0.52, cp.y);
     var r = array<f32, 9>(
-        (1.0 - smoothstep(5.0, 11.0, low)) * flat * smoothstep(0.25, 0.35, cp.x),
-        (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.y) * smoothstep(0.32, 0.42, cp.x),
-        (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.y) * (1.0 - smoothstep(0.32, 0.42, cp.x)),
+        (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.x),
+        mire * smoothstep(0.32, 0.42, cp.x),
+        mire * (1.0 - smoothstep(0.32, 0.42, cp.x)) * smoothstep(0.08, 0.14, cp.x),
         (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
-        (1.0 - smoothstep(1.2, 3.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y),
+        (1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y),
         (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0),
-        (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w),
+        (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
         smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)),
         smoothstep(0.30, 0.38, cp.z));
     var w: array<f32, 9>;
@@ -451,10 +468,12 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let fx = smoothstep(0.25, 0.75, x - f32(x0));
     let fy = smoothstep(0.25, 0.75, y - f32(y0));
     let c = y0 * BIOME_GRID + x0;
-    var v: array<vec4f, 5>;
+    var v: array<vec4f, 6>;
     for (var k = 0; k < BIOME_VEC4; k++) {
         v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
     }
+    // inside one biome the forest still follows the temperature: more conifers towards the cold
+    v[3].y = clamp(v[3].y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
     let w = azonal_weights(b, cp, alt, slope);
     for (var k = 0; k < BIOME_AZONAL; k++) {
         let wk = w[k];
@@ -462,12 +481,12 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
             for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
         }
     }
-    return BiomeSample(v[0], v[1], v[2], v[3], v[4]);
+    return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
 }
 
 // The biome at a point, or a neutral sample (a.w < 0 marks "no biomes on this body").
 fn biome_here(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> BiomeSample {
-    if (!biome_mode(b)) { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0)); }
+    if (!biome_mode(b)) { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0)); }
     return biome_sample(b, climate_at(b, p, up, h), max(h - zero_level(b), 0.0), slope);
 }
 
@@ -483,8 +502,11 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
     let bi = PL.bodies[b].biome0;
     let n = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u) * 0.5 + 0.5;
     var d = smoothstep(bi.x, bi.y, n);
+    var glades = 1.0;
     if (bf >= 0.0) {
         // the biome moves the thresholds: 0.5 is the woods-and-clearings default, 1 closed forest, 0 none
+        // (closed forest has no glades: they fill in as the biome's tree cover goes from 0.7 to 0.95)
+        glades = 1.0 - smoothstep(0.7, 0.95, bf);
         let sh = (0.5 - bf) * 0.8;
         d = smoothstep(bi.x + sh, bi.y + sh, n) * smoothstep(0.0, 0.12, bf);
     }
@@ -492,7 +514,7 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
     d *= smoothstep(body_sea(b) + 1.5, body_sea(b) + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
     // natural clearings and glades inside the forest
-    d *= 1.0 - smoothstep(0.60, 0.72, fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u) * 0.5 + 0.5);
+    d *= 1.0 - smoothstep(0.60, 0.72, fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u) * 0.5 + 0.5) * glades;
     return d * vegetation_mask(b, p);
 }
 

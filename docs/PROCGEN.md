@@ -116,21 +116,55 @@ The same in the console: `planet new 42 forest:3 tundra:1 desert:1`. The planet 
 restart; a new seed also chooses a new spawn site. `define_body` takes the same `biomes` field, and scenes save it
 with the body. A body without `biomes` uses the single set of [biome rules](#biome-rules) above, as before.
 
-**Placement.** Every point has a temperature (falls with latitude and with height, 1 unit per 2,600 m, plus
-large-scale noise) and a moisture (large-scale noise, wet and dry latitude belts, wetter low ground near the sea).
+**Placement.** Every point has a temperature and a moisture, and both follow the planet first and noise second:
+
+- *Temperature* falls from the equator to the poles and with height (1 unit per 2,600 m). The poles are the ends
+  of the body's spin axis, so the band where the sun stands overhead is the equator, in both hemispheres.
+- *Moisture* follows the rain belts (wet at the equator, dry near 21 degrees, wet near 47, dry at the poles), one
+  continent-sized noise, and the low ground by the sea.
+- *Rain shadow.* The wind blows along the latitude: from the east in the tropics, from the west in the middle
+  latitudes. Where the land upwind (about 3% of the radius away, 10 km on Terra) stands more than a few hundred
+  metres higher than here, the air has lost its rain and the lee side is dry; slopes that face the wind are wetter.
+- Noise from 32 km down to 400 m frays every border, so borders are ragged at every scale and never straight.
+
 Each zonal biome has a climate envelope; a point gets the chosen biome whose envelope is nearest, so biomes that
 were left out are replaced by their nearest neighbour. With weights, the borders are shifted until the land areas
-follow the weights, but a biome is never pushed far outside its own climate. `"all"` keeps every biome in its
-natural climate. Borders wander with noise and blend over a band; there are no straight lines. Azonal biomes are
-laid over the zonal ones where the terrain asks for them: beaches and mangroves at the water line, marsh and bog on
-low flat wet ground, alpine rock above 900 m, salt flats in dry basins, lava fields in patches.
+follow the weights, but only inside the rules: a weight cannot move a biome more than about a quarter of the
+temperature scale, so rainforest never reaches the poles. A single biome still covers the whole planet. `"all"`
+keeps every biome in its natural climate. Azonal biomes are laid over the zonal ones where the terrain asks for
+them: beaches and mangroves at the water line, marsh and bog on level ground just above the water table or in
+level hollows where it rains nearly every day, alpine rock above 900 m, salt flats in dry basins, lava in patches.
+
+**Climate rules of a planet.** Every body can have its own rules, saved with the body:
+
+    autbot call set_terrain '{"body":"Terra","climate":{"tilt":35,"temperature":0.8,"contrast":1,"wetness":1.2}}'
+
+| Field | Meaning |
+| --- | --- |
+| `tilt` | axial tilt in degrees, 0 to 90 (this is the body's `axial_tilt`, the same axis the sun and the day use). An upright planet has the steepest fall of temperature from equator to pole; the more it leans, the more summer sun the poles get and the weaker the fall. |
+| `temperature` | 0 to 2, 1 = Earth-like. 0.8 is an ice-age world (ice from about 50 degrees), 1.3 a hothouse without ice. |
+| `contrast` | 0 to 2, 1 = Earth-like: how much colder the poles are than the equator. 0 = the same everywhere. |
+| `wetness` | 0 to 2, 1 = Earth-like: more or less rain everywhere. |
+
+In the console: `planet climate` shows the rules of the planet you are on and the latitudes of its bands,
+`planet climate tilt:35 temp:0.8 wet:1.2` changes them, and `planet new 42 all tilt:10 temp:1.2` makes a new
+planet with them. `get_body` returns the rules as `climate` and what follows from them as `climate_in_effect`
+(the latitude where the tropics end and where temperate, boreal, tundra and ice begin). `define_body` takes the
+same `climate` object (without `tilt`: use `axial_tilt`). Biomes do not move with the seasons.
+
+**Forests change with latitude inside one biome.** The share of conifers rises towards the cold, and the species
+follow the temperature: the cold end of any forest is spruce, pine and birch, the middle oak, beech and maple.
+Each biome lists its own species (`vegetation` in `list_biomes`); the tropical, dry and wetland species in those
+lists appear as soon as the tree catalogue has them, and are skipped until then.
 
 **What a biome sets.** Grass colour, cover and height; the colour of bare ground and whether it is sand; loose
-stones; rock pavement and rock colour; snow; wetness; forest density and the share of conifers; and a list of
-tree species by name with weights. A species name the engine does not have is skipped. `query_terrain` and the
-script function `biome(x, z)` return the biome's name.
-
-Rain shadows behind mountain ranges are not modelled yet.
+stones; rock pavement and rock colour; snow; wetness; pools of standing water (marsh, bog, tidal mud, thaw ponds);
+aridity (no moss on stones, sun-cracked mud, a salt crust in polygons, cured straw instead of green blades); low
+woody cover such as heather, sage and maquis with its own colour; forest density and the share of conifers; and
+a list of plants by name with weights. That list also covers the undergrowth and the litter (`fern`, `bush`,
+`sapling`, `tallgrass`, `flower`, `herb`, `mushroom`, `leaflitter`, `twigs`, `cones`, `mosspad`, `pebbles`): a
+biome that does not list a kind has none of it. A name the engine does not have is skipped. `query_terrain` and
+the script function `biome(x, z)` return the biome's name.
 
 ## The built-in presets
 

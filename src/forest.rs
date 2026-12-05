@@ -510,7 +510,21 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             // ground normal in the tile frame -> tilt (see Instance::tilted)
             let nl = (inv * nrm.as_dvec3()).as_vec3();
             let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
-            let dens = body.forest_density(p, up, h, slope);
+            // (ground agent) the biome blend of this spot, worked out once
+            let alt = (h - body.zero_level()).max(0.0);
+            let clim = body.climate.as_ref().map(|c| (c, c.point(body, p, up, h)));
+            let bsamp = clim.as_ref().map(|(c, cp)| c.sample(*cp, alt, slope));
+            let zw = clim.as_ref().map(|(c, cp)| (c.zonal_at(*cp), c.azonal_weights(*cp, alt, slope)));
+            // how common a kind of cover is here compared with the temperate forest (1 on bodies without biomes)
+            let cw = |kind: &str| match (&clim, &zw) {
+                (Some((c, _)), Some((z, w))) => c.cover_weight(*z, w, kind),
+                _ => 1.0,
+            };
+            // green plant meshes belong to green biomes: where the grass is straw they would stand out like plastic
+            let green = bsamp.as_ref().map(|b| 1.0 - procgen::smoothstep(1.02, 1.30, b.grass_tint.x / b.grass_tint.y.max(0.01))).unwrap_or(1.0);
+            let (arid, stones, scrub, pools) = bsamp.as_ref().map(|b| (b.arid, b.stones, b.scrub, b.pools)).unwrap_or((0.0, 0.0, 0.0, 0.0));
+            let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
+            let dens = body.forest_density_bs(p, up, h, slope, bsamp.as_ref());
             if procgen::cleared(p, stamps) {
                 continue;
             }
@@ -523,9 +537,9 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             // the shader's own two-octave fields, for rules that must follow what terrain.wgsl paints
             let moist2 = (procgen::fbm3(p, 13, 12, 2, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
             let f2raw = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, sd) * 0.5 + 0.5;
-            let conif = body.conifer_factor(p, up, h);
+            let conif = body.conifer_factor_bs(p, up, h, bsamp.as_ref());
             // (ground agent) biomes: how much of the ground carries plants at all (1 on bodies without biomes)
-            let cover = body.biome_at(p, up, h, slope).map(|b| b.grass_cover * (1.0 - b.snow).max(0.0) * (1.0 - b.bare_rock).max(0.0)).unwrap_or(1.0);
+            let cover = bsamp.as_ref().map(|b| b.grass_cover * (1.0 - b.snow).max(0.0) * (1.0 - b.bare_rock).max(0.0)).unwrap_or(1.0);
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
             let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
             let ch = body.climate_height(h, up);
@@ -554,18 +568,21 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
                 let damp = procgen::smoothstep(0.55, 0.85, moist);
                 let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok * cover) };
+                let bio_on = clim.is_some();
                 // (archetype, probability, min scale, max scale, clearance from large props in metres)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
-                    (ARCH_LEAFLITTER, fl * broad * 0.62, 0.8, 1.3, -0.1),
-                    (ARCH_CONES, fl * conif * 0.16, 0.8, 1.2, 0.0),
-                    (ARCH_TWIGS, fl * 0.05, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * rests }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08) * rests, 0.6, 1.8, 0.0),
-                    (ARCH_MUSHROOM, fl * moist * 0.012, 0.7, 1.4, 0.15),
-                    (ARCH_TURF, fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22, 0.7, 1.4, 0.15),
-                    (ARCH_HERB, fo * 0.06 + fl * broad * 0.03 + rim * 0.06, 0.7, 1.3, 0.15),
-                    (ARCH_FLOWER, fo * flower_patch * 0.025, 0.8, 1.2, 0.15),
-                    (ARCH_FLOWER2, fo * flower_patch * 0.025, 0.8, 1.2, 0.15),
+                    // (biomes: each lists its litter; cushions of moss and lichen cover open tundra and
+                    // bog, stones lie thick on desert pavement, scree and shingle, nothing green in the dry)
+                    (ARCH_LEAFLITTER, fl * broad * 0.62 * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
+                    (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
+                    (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests, 0.6, 1.8, 0.0),
+                    (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
+                    (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
+                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0), 0.7, 1.3, 0.15),
+                    (ARCH_FLOWER, fo * flower_patch * 0.025 * cw("flower"), 0.8, 1.2, 0.15),
+                    (ARCH_FLOWER2, fo * flower_patch * 0.025 * cw("flower2"), 0.8, 1.2, 0.15),
                 ];
                 let mut pick = r1;
                 for (arch, prob, s0, s1, pad) in table {
@@ -689,16 +706,18 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
-                    (ARCH_ROCK, (0.010 + 0.07 * talus + 0.05 * rocky) * rests, 0.26, 0.5, 2.2),
-                    (ARCH_FERN, if steep { 0.0 } else { forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22 }, 0.03, 0.7, 1.5),
-                    (ARCH_BUSH, if steep { 0.0 } else { forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.22 + (1.0 - forest) * 0.006 }, 0.05, 0.6, 1.4),
-                    (ARCH_SAPLING, if steep { 0.0 } else { forest * (0.02 + 0.05 * thick) + edge * 0.05 }, 0.0, 0.5, 1.4),
-                    (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 }, 0.0, 0.7, 1.6),
-                    (ARCH_HERB, if steep { 0.0 } else { forest * broad * 0.10 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12 }, 0.0, 0.7, 1.5),
-                    (ARCH_FLOWER, if steep { 0.0 } else { forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06 }, 0.0, 0.8, 1.3),
-                    (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 }, 0.0, 0.7, 1.6),
-                    (ARCH_TALLGRASS, if steep { 0.0 } else { (1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 }, 0.0, 0.7, 1.5),
-                    (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 }, 0.0, 0.8, 1.4),
+                    // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
+                    // every biome lists its undergrowth, see `vegetation` in biomes.rs)
+                    (if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
+                    (ARCH_FERN, if steep { 0.0 } else { (forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
+                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.22 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * cw("bush") }, 0.05, 0.6, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.02 + 0.05 * thick) + edge * 0.05) * cw("sapling") }, 0.0, 0.5, 1.4),
+                    (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 * cw("twigs") }, 0.0, 0.7, 1.6),
+                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.10 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
+                    (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
+                    (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) }, 0.0, 0.7, 1.5),
+                    (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                 ];
                 let mut pick = (r1 - BIG_SLICE) / (1.0 - BIG_SLICE);
                 for (arch, prob, sink, s0, s1) in table {
@@ -707,7 +726,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                         let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
                         // fronds and stems must not poke through deadwood anywhere along its length
                         let pad = match arch {
-                            ARCH_ROCK => -0.2,
+                            ARCH_ROCK | ARCH_DRYSTONE => -0.2,
                             ARCH_FERN | ARCH_BUSH | ARCH_SAPLING | ARCH_TALLGRASS => 0.35 * scale,
                             _ => 0.15,
                         };
@@ -855,13 +874,15 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     'prop: {
         {
                     let pick = if extra { 0.0 } else { r1 / BIG_SLICE };
+                    // (biomes) dry air: boulders without moss, nothing rank growing at their foot; stony biomes have more of them
+                    let dry_stones = body.biome_at(p, up, h, slope).map(|b| (b.arid > 0.4, b.stones)).unwrap_or((false, 0.0));
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
                     // rock faces (steeper than about 40 degrees) break into ledges every few metres
                     let cliff = procgen::smoothstep(0.22, 0.30, slope);
                     let big: [(u32, f32); 6] = [
                         (ARCH_OUTCROP, if extra { 1.0 } else { 0.0 * cliff }),
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky + 0.006 * dry_stones.1) * rests / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
                         (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
@@ -893,11 +914,11 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 2.3 * scale) {
                                 break 'prop;
                             }
-                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, arch, rot, scale, tilt_n));
+                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, if dry_stones.0 { ARCH_DRYBOULDER } else { arch }, rot, scale, tilt_n));
                             keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
                             // What gathers at the foot of a stone: drifted leaves or cones under trees,
                             // ranker grass in the open where nothing grazes or mows right up to it.
-                            if !barren {
+                            if !barren && !dry_stones.0 {
                                 let n = (9.0 * scale) as usize + 6;
                                 for k in 0..n {
                                     let ang = (k as f32 + rnd(0x110 + k as u32)) / n as f32 * std::f32::consts::TAU;

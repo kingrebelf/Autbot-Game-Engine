@@ -78,6 +78,9 @@ pub struct Body {
     /// biomes from the library placed by climate: "all", one name, a list, or {name: weight} (see biomes.rs)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub biomes: Option<crate::biomes::BiomeSel>,
+    /// (ground agent) the planet's own climate rules for placing those biomes; None = Earth-like
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub climate: Option<crate::biomes::ClimateRules>,
     /// 0 = airless, 1 = Earth-like sky and haze
     pub atmosphere: f32,
     /// default site [latitude, longitude] in degrees
@@ -103,6 +106,7 @@ impl Default for Body {
             terrain: None,
             biome: None,
             biomes: None,
+            climate: None,
             atmosphere: 1.0,
             spawn: None,
         }
@@ -555,7 +559,7 @@ impl Cosmos {
             }
             let mut data = BodyData::compile(&def.name, def.radius, def.seed, &recipe, &biome).map_err(|e| format!("body '{}': {e}", def.name))?;
             if let (Some(sel), false) = (&def.biomes, def.kind == BodyKind::Star) {
-                data = data.with_biomes(sel).map_err(|e| format!("body '{}': biomes: {e}", def.name))?;
+                data = data.with_biomes(sel, &def.climate.unwrap_or_default(), def.axial_tilt as f32).map_err(|e| format!("body '{}': biomes: {e}", def.name))?;
             }
             bodies.push(BodyRt { def: def.clone(), parent, mass: def.mass_kg(), soi: f64::INFINITY, period: 0.0, data: Arc::new(data) });
         }

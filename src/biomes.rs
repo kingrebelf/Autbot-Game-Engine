@@ -38,7 +38,7 @@ pub const GRID: usize = 8;
 pub const AZONAL: [&str; 9] = ["river_floodplain", "marsh", "bog", "sandy_beach", "mangrove", "rocky_coast", "salt_flat", "alpine", "lava_field"];
 /// Entries per body (climate cells + azonal rows) and values per entry.
 pub const LUT_CELLS: usize = GRID * GRID + AZONAL.len();
-pub const LUT_VEC4: usize = 5;
+pub const LUT_VEC4: usize = 6;
 
 /// One biome of the library.
 pub struct BiomeDef {
@@ -77,6 +77,13 @@ pub struct BiomeDef {
     pub snow: f32,
     /// standing wetness: darker, glossier ground
     pub wet: f32,
+    /// standing shallow water: the share of level ground that lies under pools (marsh, bog, tidal mud)
+    pub pools: f32,
+    /// dryness of the air: no moss on stones, sun-cracked mud, bleached grass (0 humid, 1 desert)
+    pub arid: f32,
+    /// low woody cover between the grass (heather, sage, maquis, dwarf shrubs): share of the ground and its colour
+    pub scrub: f32,
+    pub scrub_tint: [f32; 3],
     // ---- vegetation
     /// tree cover (0 none, 0.5 woods and clearings as in the temperate default, 1 closed forest)
     pub forest: f32,
@@ -106,6 +113,10 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
         rock_tint: [1.0, 1.0, 1.0],
         snow: 0.0,
         wet: 0.0,
+        pools: 0.0,
+        arid: 0.0,
+        scrub: 0.0,
+        scrub_tint: [0.05, 0.06, 0.03],
         forest: 0.0,
         conifer: 0.0,
         vegetation: &[],
@@ -117,84 +128,128 @@ pub static BIOMES: &[BiomeDef] = &[
     // ------------------------------------------------------------ cold
     BiomeDef { temp: (0.03, 0.07), moist: (0.5, 0.5), grass_cover: 0.0, bare: [0.55, 0.60, 0.66], stones: 0.1, snow: 1.0, rock_tint: [0.9, 0.95, 1.05],
         ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
-    BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.28, wet: 0.25, forest: 0.02, conifer: 0.5,
-        vegetation: &[("dwarf_birch", 0.5), ("dwarf_willow", 0.5), ("cotton_grass", 1.0), ("sedge", 1.0), ("juniper", 0.2)],
+    BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.28, wet: 0.25, pools: 0.07, scrub: 0.35, scrub_tint: [0.062, 0.044, 0.030], forest: 0.02, conifer: 0.5,
+        vegetation: &[("dwarf_birch", 0.5), ("dwarf_willow", 0.5), ("cotton_grass", 1.0), ("sedge", 1.0), ("juniper", 0.2), ("mosspad", 3.0), ("pebbles", 1.5), ("herb", 0.4)],
         ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
-    BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, forest: 0.82, conifer: 0.92,
-        vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("birch", 0.3), ("aspen", 0.2), ("bilberry", 0.6)],
+    BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, scrub: 0.3, scrub_tint: [0.034, 0.048, 0.027], forest: 0.82, conifer: 0.92,
+        vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("birch", 0.3), ("aspen", 0.2), ("bilberry", 0.6), ("cones", 2.0), ("twigs", 1.2), ("mosspad", 2.0), ("mushroom", 1.5), ("fern", 0.5), ("sapling", 0.6), ("herb", 0.5), ("leaflitter", 0.5)],
         ..b("taiga", &["boreal_forest", "boreal"], "boreal conifer forest: spruce, pine, larch, moss and bilberry floor") },
     // ------------------------------------------------------------ cool and temperate
     BiomeDef { temp: (0.38, 0.06), moist: (0.62, 0.2), grass_tint: [0.86, 0.92, 0.80], grass_height: 0.8, stones: 0.25, forest: 0.78, conifer: 0.85,
-        vegetation: &[("spruce", 0.8), ("fir", 0.8), ("pine2", 0.6), ("stone_pine", 0.3), ("subalpine_fir", 0.4), ("larch", 0.3), ("rowan", 0.2)],
+        vegetation: &[("spruce", 0.8), ("fir", 0.8), ("pine2", 0.6), ("stone_pine", 0.3), ("subalpine_fir", 0.4), ("larch", 0.3), ("rowan", 0.2), ("cones", 1.6), ("twigs", 1.0), ("mosspad", 1.0), ("fern", 0.7), ("herb", 0.8), ("mushroom", 1.0), ("sapling", 0.8), ("tallgrass", 0.6), ("flower", 0.8), ("pebbles", 1.3)],
         ..b("montane_conifer_forest", &["montane_forest", "montane"], "mountain conifer forest below the tree line") },
     BiomeDef { temp: (0.50, 0.07), moist: (0.62, 0.12), forest: 0.62, conifer: 0.08,
-        vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("ash", 0.5), ("lime", 0.4), ("hornbeam", 0.4), ("hazel", 0.4), ("fern", 0.6), ("bush", 0.5)],
+        vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("ash", 0.5), ("lime", 0.4), ("hornbeam", 0.4), ("hazel", 0.4), ("fern", 1.0), ("bush", 1.0), ("sapling", 1.0), ("tallgrass", 1.0), ("flower", 1.0), ("flower2", 1.0), ("herb", 1.0), ("mushroom", 1.0), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.0), ("cones", 1.0), ("turf", 1.0)],
         ..b("temperate_broadleaf_forest", &["temperate_forest", "forest", "broadleaf_forest", "deciduous_forest"], "oak, beech and maple woods with meadows and glades (the engine's home look)") },
     BiomeDef { temp: (0.42, 0.06), moist: (0.50, 0.12), grass_tint: [0.94, 0.97, 0.90], forest: 0.66, conifer: 0.5,
-        vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("aspen", 0.4), ("rowan", 0.3), ("fern", 0.5)],
+        vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("aspen", 0.4), ("rowan", 0.3), ("fern", 0.8), ("bush", 0.8), ("sapling", 1.0), ("tallgrass", 0.9), ("flower", 0.8), ("flower2", 0.8), ("herb", 1.0), ("mushroom", 1.2), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.2), ("cones", 1.0), ("turf", 1.0)],
         ..b("temperate_mixed_forest", &["mixed_forest"], "broadleaves and conifers together") },
-    BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, forest: 0.95, conifer: 0.7,
-        vegetation: &[("redwood", 0.6), ("douglas_fir", 1.0), ("hemlock", 0.8), ("cedar", 0.7), ("sitka_spruce", 0.7), ("bigleaf_maple", 0.4), ("spruce2", 0.6), ("fern", 1.5), ("tree_fern", 0.2)],
+    BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, scrub: 0.35, scrub_tint: [0.022, 0.050, 0.018], forest: 0.95, conifer: 0.7,
+        vegetation: &[("redwood", 0.6), ("douglas_fir", 1.0), ("hemlock", 0.8), ("cedar", 0.7), ("sitka_spruce", 0.7), ("bigleaf_maple", 0.4), ("spruce2", 0.6), ("fern", 2.5), ("tree_fern", 0.2), ("mosspad", 3.0), ("mushroom", 2.0), ("twigs", 1.2), ("cones", 1.0), ("leaflitter", 0.6), ("sapling", 0.8), ("herb", 1.2), ("bush", 0.6), ("turf", 0.6)],
         ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
     BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.22, 1.03, 0.58], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
-        vegetation: &[("cottonwood", 0.3), ("bur_oak", 0.2), ("tallgrass", 2.0), ("flower", 1.0), ("flower2", 0.8)],
+        vegetation: &[("cottonwood", 0.3), ("bur_oak", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
         ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
-    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.38, 1.04, 0.50], grass_cover: 0.66, grass_height: 0.55, bare: [0.30, 0.24, 0.16], stones: 0.2, forest: 0.01,
-        vegetation: &[("sagebrush", 1.0), ("feather_grass", 1.5), ("juniper", 0.1)],
+    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.50, 1.20, 0.74], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
+        vegetation: &[("sagebrush", 1.0), ("feather_grass", 1.5), ("juniper", 0.1), ("pebbles", 2.0)],
         ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
-    BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [0.80, 0.64, 0.50], grass_cover: 0.9, grass_height: 0.5, bare: [0.09, 0.07, 0.06], stones: 0.25, wet: 0.3, forest: 0.04, conifer: 0.6,
-        vegetation: &[("heather", 2.0), ("gorse", 0.6), ("bilberry", 0.8), ("bracken", 0.8), ("rowan", 0.05), ("birch", 0.05)],
+    BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [1.05, 0.80, 0.60], grass_cover: 0.92, grass_height: 0.45, bare: [0.07, 0.055, 0.05], stones: 0.25, wet: 0.3, pools: 0.04, scrub: 0.62, scrub_tint: [0.062, 0.040, 0.048], forest: 0.03, conifer: 0.6,
+        vegetation: &[("heather", 2.0), ("gorse", 0.6), ("bilberry", 0.8), ("bracken", 0.8), ("rowan", 0.05), ("birch", 0.05), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
         ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
     // ------------------------------------------------------------ warm and dry
-    BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.10, 0.96, 0.56], grass_cover: 0.6, grass_height: 0.6, bare: [0.33, 0.24, 0.15], stones: 0.4, bare_rock: 0.12, rock_tint: [1.15, 1.08, 0.95], forest: 0.28, conifer: 0.25,
-        vegetation: &[("cork_oak", 0.6), ("holm_oak", 0.8), ("olive", 0.6), ("cypress", 0.3), ("stone_pine", 0.5), ("pine2", 0.4), ("strawberry_tree", 0.3), ("rosemary", 1.0), ("lavender", 0.8), ("broom", 0.6), ("bush", 1.0)],
+    BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.45, 1.18, 0.66], grass_cover: 0.5, grass_height: 0.55, bare: [0.36, 0.29, 0.20], stones: 0.45, bare_rock: 0.14, rock_tint: [1.22, 1.14, 1.0], arid: 0.6, scrub: 0.42, scrub_tint: [0.034, 0.046, 0.026], forest: 0.15, conifer: 0.25,
+        vegetation: &[("cork_oak", 0.6), ("holm_oak", 0.8), ("olive", 0.6), ("cypress", 0.3), ("stone_pine", 0.5), ("pine2", 0.4), ("strawberry_tree", 0.3), ("rosemary", 1.0), ("lavender", 0.8), ("broom", 0.6), ("bush", 1.6), ("pebbles", 2.0), ("twigs", 0.6), ("herb", 0.4)],
         ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
-    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], forest: 0.2, conifer: 0.0,
-        vegetation: &[("acacia", 1.0), ("baobab", 0.1), ("marula", 0.3), ("elephant_grass", 1.5), ("tallgrass", 1.5)],
+    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.2, conifer: 0.0,
+        vegetation: &[("acacia", 1.0), ("baobab", 0.1), ("marula", 0.3), ("elephant_grass", 1.5), ("tallgrass", 1.5), ("pebbles", 1.0), ("twigs", 0.5)],
         ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
     BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.05, 1.00, 0.62], grass_cover: 0.8, bare: [0.30, 0.20, 0.12], forest: 0.6, conifer: 0.0,
-        vegetation: &[("teak", 1.0), ("acacia", 0.5), ("fig", 0.3), ("bamboo", 0.5), ("baobab", 0.05), ("bush", 0.8)],
+        vegetation: &[("teak", 1.0), ("acacia", 0.5), ("fig", 0.3), ("bamboo", 0.5), ("baobab", 0.05), ("bush", 0.8), ("leaflitter", 1.6), ("twigs", 1.4), ("tallgrass", 0.5), ("sapling", 0.6), ("herb", 0.4)],
         ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
-    BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.62, 1.02, 0.55], grass_cover: 0.9, grass_height: 1.3, bare: [0.20, 0.10, 0.06], wet: 0.5, forest: 1.0, conifer: 0.0,
-        vegetation: &[("kapok", 0.5), ("mahogany", 0.8), ("fig", 0.6), ("strangler_fig", 0.3), ("rubber_tree", 0.6), ("oil_palm", 0.5), ("banana", 0.5), ("tree_fern", 0.6), ("liana", 1.0), ("bamboo", 0.4), ("fern", 2.0)],
+    BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.55, 0.95, 0.50], grass_cover: 0.42, grass_height: 1.5, bare: [0.085, 0.055, 0.038], wet: 0.6, pools: 0.03, scrub: 0.5, scrub_tint: [0.018, 0.044, 0.015], forest: 1.0, conifer: 0.0,
+        vegetation: &[("kapok", 0.5), ("mahogany", 0.8), ("fig", 0.6), ("strangler_fig", 0.3), ("rubber_tree", 0.6), ("oil_palm", 0.5), ("banana", 0.5), ("tree_fern", 0.6), ("liana", 1.0), ("bamboo", 0.4), ("fern", 3.0), ("bush", 2.0), ("sapling", 2.0), ("leaflitter", 1.6), ("twigs", 1.5), ("mushroom", 1.5), ("mosspad", 1.5), ("herb", 1.5)],
         ..b("tropical_rainforest", &["rainforest", "jungle", "tropical"], "closed evergreen jungle on red clay, dripping wet") },
-    BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72],
-        vegetation: &[("date_palm", 0.02), ("tamarisk", 0.03)],
+    BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72], arid: 1.0,
+        vegetation: &[("date_palm", 0.02), ("tamarisk", 0.03), ("pebbles", 0.6)],
         ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
-    BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.06, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62],
-        vegetation: &[("saguaro", 0.15), ("barrel_cactus", 0.3), ("prickly_pear", 0.3), ("yucca", 0.2), ("creosote", 0.5)],
+    BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.06, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
+        vegetation: &[("saguaro", 0.15), ("barrel_cactus", 0.3), ("prickly_pear", 0.3), ("yucca", 0.2), ("creosote", 0.5), ("pebbles", 4.0)],
         ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
-    BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.18, 1.00, 0.58], grass_cover: 0.42, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.5, rock_tint: [1.25, 0.98, 0.78], forest: 0.05,
-        vegetation: &[("creosote", 1.0), ("sagebrush", 1.0), ("mesquite", 0.3), ("joshua_tree", 0.15), ("yucca", 0.4), ("agave", 0.4), ("prickly_pear", 0.4)],
+    BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.18, 1.00, 0.58], grass_cover: 0.42, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.5, rock_tint: [1.25, 0.98, 0.78], arid: 0.85, scrub: 0.2, scrub_tint: [0.072, 0.076, 0.052], forest: 0.03,
+        vegetation: &[("creosote", 1.0), ("sagebrush", 1.0), ("mesquite", 0.3), ("joshua_tree", 0.15), ("yucca", 0.4), ("agave", 0.4), ("prickly_pear", 0.4), ("pebbles", 3.0), ("twigs", 0.3)],
         ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
     // ------------------------------------------------------------ azonal (see AZONAL for the order)
-    BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_height: 1.3, bare: [0.15, 0.12, 0.08], wet: 0.3, forest: 0.45,
-        vegetation: &[("willow", 1.0), ("alder", 0.8), ("poplar", 0.8), ("cottonwood", 0.5), ("reed", 0.6), ("tallgrass", 1.0)],
+    BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_cover: 0.9, grass_height: 1.3, bare: [0.19, 0.16, 0.11], wet: 0.4, pools: 0.10, forest: 0.4,
+        vegetation: &[("willow", 1.0), ("alder", 0.8), ("poplar", 0.8), ("cottonwood", 0.5), ("reed", 0.6), ("tallgrass", 2.0), ("fern", 0.6), ("bush", 0.8), ("herb", 1.0), ("flower", 0.8), ("flower2", 0.8), ("pebbles", 1.5), ("twigs", 0.8), ("leaflitter", 0.8), ("sapling", 0.6)],
         ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
-    BiomeDef { temp: (0.65, 0.35), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.78, 0.98, 0.56], grass_cover: 0.75, grass_height: 1.6, bare: [0.07, 0.065, 0.045], wet: 0.9, forest: 0.08,
-        vegetation: &[("reed", 2.0), ("cattail", 1.5), ("sedge", 1.0), ("papyrus", 0.3), ("bald_cypress", 0.2), ("willow", 0.2)],
+    BiomeDef { temp: (0.65, 0.35), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.82, 0.96, 0.50], grass_cover: 0.9, grass_height: 1.7, bare: [0.07, 0.065, 0.045], wet: 0.9, pools: 0.5, forest: 0.04,
+        vegetation: &[("reed", 2.0), ("cattail", 1.5), ("sedge", 1.0), ("papyrus", 0.3), ("bald_cypress", 0.2), ("willow", 0.2), ("tallgrass", 3.0), ("turf", 1.0)],
         ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
-    BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.84, 0.70, 0.44], grass_cover: 0.85, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, forest: 0.06, conifer: 0.9,
-        vegetation: &[("sphagnum", 2.0), ("cotton_grass", 1.5), ("sedge", 1.0), ("dwarf_birch", 0.3), ("scots_pine", 0.1)],
+    BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [1.0, 0.80, 0.46], grass_cover: 0.9, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, pools: 0.3, scrub: 0.4, scrub_tint: [0.058, 0.040, 0.028], forest: 0.02, conifer: 0.9,
+        vegetation: &[("sphagnum", 2.0), ("cotton_grass", 1.5), ("sedge", 1.0), ("dwarf_birch", 0.3), ("scots_pine", 0.1), ("mosspad", 4.0)],
         ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
     BiomeDef { temp: (0.6, 0.5), moist: (0.5, 0.5), altitude: (0.0, 3.5), slope: (0.0, 10.0), coast: 3.5, grass_cover: 0.05, grass_tint: [1.0, 1.0, 0.7], grass_height: 0.7, bare: [0.60, 0.52, 0.38], sand: 1.0,
-        vegetation: &[("marram_grass", 1.0), ("coconut_palm", 0.3), ("pandanus", 0.2), ("sea_buckthorn", 0.2)],
+        vegetation: &[("marram_grass", 1.0), ("coconut_palm", 0.3), ("pandanus", 0.2), ("sea_buckthorn", 0.2), ("pebbles", 2.5), ("twigs", 0.4)],
         ..b("sandy_beach", &["beach", "shore"], "pale sand above the waterline") },
-    BiomeDef { temp: (0.88, 0.14), moist: (0.6, 0.5), altitude: (0.0, 3.0), slope: (0.0, 6.0), coast: 3.0, grass_cover: 0.1, grass_tint: [0.7, 1.0, 0.6], bare: [0.10, 0.085, 0.06], wet: 1.0, forest: 0.9,
+    BiomeDef { temp: (0.88, 0.14), moist: (0.6, 0.5), altitude: (0.0, 3.0), slope: (0.0, 6.0), coast: 3.0, grass_cover: 0.1, grass_tint: [0.7, 1.0, 0.6], bare: [0.10, 0.085, 0.06], wet: 1.0, pools: 0.8, forest: 0.9,
         vegetation: &[("mangrove", 2.0), ("pandanus", 0.3)],
         ..b("mangrove", &["mangrove_coast", "swamp_coast"], "tropical tidal mud with stilt-rooted trees") },
     BiomeDef { temp: (0.4, 0.4), moist: (0.5, 0.5), altitude: (0.0, 6.0), slope: (0.0, 90.0), coast: 6.0, grass_cover: 0.25, grass_height: 0.5, bare: [0.20, 0.19, 0.17], stones: 1.0, bare_rock: 0.75, rock_tint: [0.85, 0.87, 0.90], wet: 0.3,
-        vegetation: &[("sea_buckthorn", 0.2), ("marram_grass", 0.3)],
+        vegetation: &[("sea_buckthorn", 0.2), ("marram_grass", 0.3), ("pebbles", 5.0)],
         ..b("rocky_coast", &["rocky_shore", "cliff_coast"], "wave-washed bedrock, boulders and shingle") },
-    BiomeDef { temp: (0.7, 0.3), moist: (0.08, 0.10), altitude: (0.0, 600.0), slope: (0.0, 1.5), grass_cover: 0.0, bare: [0.78, 0.76, 0.72], sand: 1.0, rock_tint: [1.3, 1.25, 1.2],
+    BiomeDef { temp: (0.7, 0.3), moist: (0.08, 0.10), altitude: (0.0, 600.0), slope: (0.0, 1.5), grass_cover: 0.0, bare: [0.78, 0.76, 0.72], sand: 1.0, rock_tint: [1.3, 1.25, 1.2], arid: 1.0,
         ..b("salt_flat", &["salt_pan", "playa", "salar"], "dead-level white salt crust in desert basins") },
     BiomeDef { temp: (0.15, 0.2), moist: (0.5, 0.5), altitude: (900.0, 9000.0), grass_tint: [0.85, 0.80, 0.55], grass_cover: 0.3, grass_height: 0.3, bare: [0.20, 0.19, 0.18], stones: 0.9, bare_rock: 0.6, snow: 0.62, rock_tint: [0.95, 0.97, 1.02],
-        vegetation: &[("mountain_pine", 0.1), ("dwarf_willow", 0.3), ("sedge", 0.5)],
+        vegetation: &[("mountain_pine", 0.1), ("dwarf_willow", 0.3), ("sedge", 0.5), ("pebbles", 4.0), ("mosspad", 1.0), ("herb", 0.3)],
         ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
-    BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], forest: 0.02,
-        vegetation: &[("fern", 0.1)],
+    BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], arid: 0.5, forest: 0.02,
+        vegetation: &[("fern", 0.1), ("pebbles", 3.0)],
         ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
 ];
+
+/// A planet's own climate rules. The poles are the ends of its spin axis, so the sun stands
+/// overhead in a band round the equator; the tilt of that axis (the body's `axial_tilt`) decides how
+/// much warmer the equator is than the poles. JSON: `{"temperature": 1, "contrast": 1, "wetness": 1}`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClimateRules {
+    /// how warm the planet is as a whole: 1 = Earth-like, 0.8 an ice-age world, 1.3 a hothouse (0 to 2)
+    pub temperature: f32,
+    /// how much colder the poles are than the equator: 1 = Earth-like, 0 = the same everywhere (0 to 2)
+    pub contrast: f32,
+    /// how much rain falls: 1 = Earth-like, 0.5 a dry world, 1.5 a drenched one (0 to 2)
+    pub wetness: f32,
+}
+
+impl Default for ClimateRules {
+    fn default() -> Self {
+        ClimateRules { temperature: 1.0, contrast: 1.0, wetness: 1.0 }
+    }
+}
+
+impl ClimateRules {
+    pub fn check(&self) -> Result<(), String> {
+        for (n, v) in [("temperature", self.temperature), ("contrast", self.contrast), ("wetness", self.wetness)] {
+            if !(v.is_finite() && (0.0..=2.0).contains(&v)) {
+                return Err(format!("climate.{n} must be a number from 0 to 2 (1 = Earth-like), got {v}"));
+            }
+        }
+        Ok(())
+    }
+    /// Offset of the temperature scale (0 polar .. 1 equatorial).
+    pub fn temp_offset(&self) -> f32 {
+        (self.temperature - 1.0) * 0.5
+    }
+    /// Temperature lost from the equator to the pole. A planet standing upright has the steepest
+    /// fall; the more its axis is tilted the more summer sun the poles get, and near 54 degrees
+    /// the poles receive as much over a year as the equator.
+    pub fn gradient(&self, tilt_deg: f32) -> f32 {
+        self.contrast * (1.0 - (tilt_deg.abs().min(90.0) - 23.0) / 70.0).clamp(0.2, 1.35)
+    }
+    pub fn wet_offset(&self) -> f32 {
+        (self.wetness - 1.0) * 0.35
+    }
+}
 
 /// Number of zonal biomes at the head of `BIOMES`.
 pub fn zonal_count() -> usize {
@@ -299,6 +354,10 @@ pub struct BiomeSample {
     pub wet: f32,
     pub stones: f32,
     pub bare_rock: f32,
+    pub pools: f32,
+    pub arid: f32,
+    pub scrub_tint: Vec3,
+    pub scrub: f32,
 }
 
 impl BiomeSample {
@@ -316,6 +375,10 @@ impl BiomeSample {
             wet: v[3].w,
             stones: v[4].x,
             bare_rock: v[4].y,
+            pools: v[4].z,
+            arid: v[4].w,
+            scrub_tint: v[5].truncate(),
+            scrub: v[5].w,
         }
     }
 }
@@ -326,7 +389,8 @@ fn rows_of(d: &BiomeDef) -> [Vec4; LUT_VEC4] {
         Vec4::new(d.bare[0], d.bare[1], d.bare[2], d.sand),
         Vec4::new(d.rock_tint[0], d.rock_tint[1], d.rock_tint[2], d.grass_height),
         Vec4::new(d.forest, d.conifer, d.snow, d.wet),
-        Vec4::new(d.stones, d.bare_rock, 0.0, 0.0),
+        Vec4::new(d.stones, d.bare_rock, d.pools, d.arid),
+        Vec4::new(d.scrub_tint[0], d.scrub_tint[1], d.scrub_tint[2], d.scrub),
     ]
 }
 
@@ -353,6 +417,14 @@ pub struct Climate {
     pub lapse: f32,
     pub temp_kn: (i32, u32),
     pub moist_kn: (i32, u32),
+    /// how far upwind (metres) the ground is looked at for the rain shadow
+    pub shadow_d: f32,
+    /// the planet's own rules and what follows from them (see `ClimateRules`)
+    pub rules: ClimateRules,
+    pub tilt: f32,
+    pub t0: f32,
+    pub grad: f32,
+    pub wet0: f32,
     /// 1 where the azonal biome of that row is on this planet
     pub azonal: [f32; AZONAL.len()],
     /// zonal biome of each climate cell (index into `BIOMES`)
@@ -364,16 +436,23 @@ pub struct Climate {
 impl Climate {
     /// Compile a selection for `body` (whose terrain must already be compiled: the placement is
     /// balanced against the land this planet really has).
-    pub fn build(body: &BodyData, sel: &BiomeSel) -> Result<Climate, String> {
+    pub fn build(body: &BodyData, sel: &BiomeSel, rules: &ClimateRules, tilt: f32) -> Result<Climate, String> {
         let weights = sel.weights()?;
+        rules.check()?;
         let nz = zonal_count();
         let r = body.radius as f32;
         let mut c = Climate {
             sel: sel.clone(),
             weights: weights.clone(),
             lapse: 1.0 / 2600.0,
-            temp_kn: wavelength_to_kn((r * 0.16).max(2000.0)),
-            moist_kn: wavelength_to_kn((r * 0.20).max(2500.0)),
+            temp_kn: wavelength_to_kn((r * 0.40).max(4000.0)),
+            moist_kn: wavelength_to_kn((r * 0.60).max(6000.0)),
+            shadow_d: (r * 0.03).max(2500.0),
+            rules: *rules,
+            tilt,
+            t0: rules.temp_offset(),
+            grad: rules.gradient(tilt),
+            wet0: rules.wet_offset(),
             azonal: [0.0; AZONAL.len()],
             cell_biome: [0; GRID * GRID],
             lut: vec![Vec4::ZERO; LUT_CELLS * LUT_VEC4],
@@ -449,7 +528,7 @@ impl Climate {
             let rate = 0.6 / (1.0 + it as f32 * 0.08);
             for (k, i) in zonal.iter().enumerate() {
                 let area: f32 = (0..GRID * GRID).filter(|j| c.cell_biome[*j] as usize == *i).map(|j| land[j]).sum::<f32>() / total;
-                bias[k] = (bias[k] + rate * (weights[*i] / wsum - area)).clamp(-2.5, 2.5);
+                bias[k] = (bias[k] + rate * (weights[*i] / wsum - area)).clamp(-1.0, 1.0);
             }
         }
         assign(&bias, &mut c.cell_biome);
@@ -467,16 +546,51 @@ impl Climate {
 
     /// Climate at `p` (a point on the datum sphere of `body`, `up` = its direction, `h` = terrain height).
     /// Twin of `climate_point` in planet.wgsl.
+    ///
+    /// Temperature falls with latitude and height. Moisture follows the planet's rain belts (wet
+    /// equator, dry subtropics, wet mid-latitudes, dry poles), one continent-sized noise, the
+    /// lowlands by the sea, and the wind: where the ground upwind stands higher than here the air
+    /// has lost its rain (rain shadow), where the ground rises towards the wind it rains more.
+    /// The wind blows along the latitude: from the east in the tropics and at the poles, from the
+    /// west between. Noise from 32 km down to 400 m then frays every border.
     pub fn point(&self, body: &BodyData, p: WPos, up: Vec3, h: f32) -> ClimatePoint {
         let seed = body.seed;
         let alt = (h - body.zero_level()).max(0.0);
         let lat = up.y.abs();
-        // borders wander: noise from 3 km down to 800 m pushes the climate about by a fraction of a cell
         let d1 = fbm3(p, 5, 14, 3, seed ^ 0xc3);
         let d2 = fbm3(p, 3, 13, 3, seed ^ 0xc4);
-        let temp = 1.0 - lat.powf(1.4) * 1.02 - alt * self.lapse + 0.10 * fbm3(p, self.temp_kn.0, self.temp_kn.1, 2, seed ^ 0xc1) + 0.035 * d1;
-        let moist = 0.5 + 0.60 * fbm3(p, self.moist_kn.0, self.moist_kn.1, 3, seed ^ 0xc2) + 0.14 * (lat * 7.0).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) + 0.04 * d2;
+        let d3 = fbm3(p, 1, 15, 4, seed ^ 0xc6);
+        let cl = (1.0 - lat * lat).max(0.0).sqrt();
+        let wind = 3.0 * cl - 4.0 * cl * cl * cl;
+        let east = Vec3::new(up.z, 0.0, -up.x);
+        let hu = body.height_macro(p.add(east * (-wind * self.shadow_d)), up).max(body.zero_level());
+        let hh = h.max(body.zero_level());
+        let lee = smoothstep(120.0, 600.0, hu - hh) * (wind.abs() * 2.0).min(1.0);
+        let lift = smoothstep(100.0, 500.0, hh - hu) * (wind.abs() * 2.0).min(1.0);
+        let temp = 1.0 + self.t0 - lat.powf(1.4) * 1.02 * self.grad - alt * self.lapse + 0.05 * fbm3(p, self.temp_kn.0, self.temp_kn.1, 3, seed ^ 0xc1) + 0.04 * d3 + 0.035 * d1;
+        let moist = 0.5 + self.wet0 + 0.36 * fbm3(p, self.moist_kn.0, self.moist_kn.1, 4, seed ^ 0xc2) + 0.26 * (lat * 8.6).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
         ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5), local: d2 }
+    }
+
+    /// Latitude (degrees) at sea level where the mean temperature falls to `t`; None if it never does.
+    pub fn latitude_of(&self, t: f32) -> Option<f32> {
+        let s = ((1.0 + self.t0 - t) / (1.02 * self.grad.max(1e-4))).max(0.0).powf(1.0 / 1.4);
+        (s <= 1.0).then(|| s.asin().to_degrees())
+    }
+
+    /// The rules and what they mean, for `get_body` and the `planet climate` command.
+    pub fn describe(&self) -> serde_json::Value {
+        let band = |t: f32| self.latitude_of(t).map(|l| serde_json::json!((l * 10.0).round() / 10.0)).unwrap_or(serde_json::Value::Null);
+        let txt = |t: f32| self.latitude_of(t).map(|l| format!("{l:.0}")).unwrap_or_else(|| "-".into());
+        serde_json::json!({
+            "tilt": self.tilt, "temperature": self.rules.temperature, "contrast": self.rules.contrast, "wetness": self.rules.wetness,
+            "equator_to_pole_gradient": self.grad,
+            "poles": "the ends of the spin axis (body +Y and -Y); latitude is measured from the equator between them",
+            "bands_deg_latitude_at_sea_level": {"tropics_end": band(0.75), "temperate_begins": band(0.60), "boreal_begins": band(0.33), "tundra_begins": band(0.20), "ice_begins": band(0.08)},
+            "rain_belts": "wet at the equator, dry near 21 degrees, wet near 47, dry at the poles; mountains throw a rain shadow downwind (trade winds from the east below 30 degrees, westerlies to 60)",
+            "summary": format!("tilt {:.1} deg, temperature {:.2}, contrast {:.2}, wetness {:.2}: tropics to {} deg, temperate from {} deg, boreal from {} deg, tundra from {} deg, ice from {} deg (sea level, both hemispheres)",
+                self.tilt, self.rules.temperature, self.rules.contrast, self.rules.wetness, txt(0.75), txt(0.60), txt(0.33), txt(0.20), txt(0.08)),
+        })
     }
 
     fn cell(&self, j: usize) -> [Vec4; LUT_VEC4] {
@@ -489,14 +603,16 @@ impl Climate {
     pub fn azonal_weights(&self, cp: ClimatePoint, alt: f32, slope: f32) -> [f32; AZONAL.len()] {
         let flat = 1.0 - smoothstep(0.012, 0.045, slope);
         let low = alt + cp.local * 2.0;
+        // wetlands: level ground just above the water table, or level hollows where it rains nearly every day
+        let mire = (1.0 - smoothstep(3.5, 8.0, low)).max(smoothstep(0.80, 0.92, cp.moist) * smoothstep(0.10, 0.40, cp.local)) * flat * smoothstep(0.38, 0.52, cp.moist);
         let r = [
-            (1.0 - smoothstep(5.0, 11.0, low)) * flat * smoothstep(0.25, 0.35, cp.temp),
-            (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.moist) * smoothstep(0.32, 0.42, cp.temp),
-            (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.moist) * (1.0 - smoothstep(0.32, 0.42, cp.temp)),
+            (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.temp),
+            mire * smoothstep(0.32, 0.42, cp.temp),
+            mire * (1.0 - smoothstep(0.32, 0.42, cp.temp)) * smoothstep(0.08, 0.14, cp.temp),
             (1.0 - smoothstep(1.6, 3.4, alt + cp.local * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
-            (1.0 - smoothstep(1.2, 3.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist),
+            (1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist),
             (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.local + slope * 2.0),
-            (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local),
+            (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local) * smoothstep(3.0, 8.0, alt),
             smoothstep(0.26, 0.40, alt * self.lapse) * (1.0 - smoothstep(0.24, 0.34, cp.temp)),
             smoothstep(0.30, 0.38, cp.lava),
         ];
@@ -515,6 +631,8 @@ impl Climate {
         for k in 0..LUT_VEC4 {
             v[k] = c00[k].lerp(c10[k], fx).lerp(c01[k].lerp(c11[k], fx), fy);
         }
+        // inside one biome the forest still follows the temperature: more conifers towards the cold
+        v[3].y = (v[3].y + ((0.36 - cp.temp) * 1.5).clamp(-0.15, 0.6)).clamp(0.0, 1.0);
         let w = self.azonal_weights(cp, alt, slope);
         for (k, wk) in w.iter().enumerate() {
             if *wk > 0.0 {
@@ -547,7 +665,31 @@ impl Climate {
             return 1.0;
         }
         let d = &BIOMES[self.zonal_at(cp)];
-        d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.03)
+        let base = d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.03);
+        // whatever the biome is called, the cold end of it is conifer and birch, not oak and beech
+        let cold = 1.0 - smoothstep(0.26, 0.38, cp.temp);
+        match species {
+            "spruce" | "pine" | "larch" | "fir" | "scots_pine" => base.max(cold),
+            "birch" | "aspen" | "dwarf_birch" | "rowan" => base.max(0.3 * cold),
+            "oak" | "beech" | "maple" | "ash" | "lime" | "hornbeam" | "chestnut" => base * (1.0 - 0.9 * cold),
+            _ => base,
+        }
+    }
+
+    /// How common a kind of ground cover or litter (fern, bush, tallgrass, pebbles, cones, ...) is
+    /// at a place, relative to the temperate forest (1). `zonal` from `zonal_at`, `w` from
+    /// `azonal_weights`: the biomes that rule there are blended by their weights; a biome that
+    /// does not list the kind has none of it.
+    pub fn cover_weight(&self, zonal: usize, w: &[f32; AZONAL.len()], kind: &str) -> f32 {
+        let of = |i: usize| BIOMES[i].vegetation.iter().find(|(n, _)| *n == kind).map(|(_, w)| *w).unwrap_or(0.0);
+        let mut v = of(zonal);
+        let nz = zonal_count();
+        for (k, wk) in w.iter().enumerate() {
+            if *wk > 0.0 {
+                v += (of(nz + k) - v) * wk.clamp(0.0, 1.0);
+            }
+        }
+        v
     }
 
     /// Index into `BIOMES` of the zonal biome whose climate cell holds this point.
@@ -571,7 +713,8 @@ pub fn catalogue() -> serde_json::Value {
                     "climate": {"temperature": [d.temp.0 - d.temp.1, d.temp.0 + d.temp.1], "moisture": [d.moist.0 - d.moist.1, d.moist.0 + d.moist.1],
                                 "altitude_m": [d.altitude.0, d.altitude.1], "slope_deg": [d.slope.0, d.slope.1], "within_m_of_sea_level": d.coast},
                     "ground": {"grass_tint": d.grass_tint, "grass_cover": d.grass_cover, "grass_height": d.grass_height, "bare_colour": d.bare, "sand": d.sand,
-                               "stones": d.stones, "bare_rock": d.bare_rock, "rock_tint": d.rock_tint, "snow": d.snow, "wetness": d.wet},
+                               "stones": d.stones, "bare_rock": d.bare_rock, "rock_tint": d.rock_tint, "snow": d.snow, "wetness": d.wet,
+                               "pools": d.pools, "aridity": d.arid, "scrub": d.scrub, "scrub_colour": d.scrub_tint},
                     "forest": d.forest, "conifer_share": d.conifer,
                     "vegetation": d.vegetation.iter().map(|(n, w)| serde_json::json!({"species": n, "density": w})).collect::<Vec<_>>(),
                 })
@@ -586,7 +729,7 @@ mod tests {
 
     fn planet(seed: u32, sel: &BiomeSel) -> BodyData {
         let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
-        BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap().with_biomes(sel).unwrap()
+        BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap().with_biomes(sel, &ClimateRules::default(), 20.8).unwrap()
     }
 
     fn mix(pairs: &[(&str, f32)]) -> BiomeSel {
@@ -731,6 +874,70 @@ mod tests {
         }
     }
 
+    /// Latitude rules the climate: both hemispheres, on the default planet and on planets with other rules.
+    #[test]
+    fn latitude_rules_the_climate() {
+        let all = BiomeSel::Name("all".into());
+        let body = planet(7, &all);
+        let c = body.climate.as_ref().unwrap();
+        let mut rng = procgen::Rng::new(77);
+        let mean_temp = |c: &Climate, body: &BodyData, lat_deg: f64, rng: &mut procgen::Rng| -> f32 {
+            let mut sum = 0.0;
+            for _ in 0..300 {
+                let lon = rng.next() * std::f64::consts::TAU;
+                let (sl, cl) = lat_deg.to_radians().sin_cos();
+                let dir = DVec3::new(cl * lon.cos(), sl, cl * lon.sin());
+                // sea-level climate: the height only cools
+                sum += c.point(body, WPos::from_d(dir * body.radius), dir.as_vec3(), body.sea_level).temp;
+            }
+            sum / 300.0
+        };
+        for sign in [1.0, -1.0] {
+            let (e, m, p) = (mean_temp(c, &body, 2.0 * sign, &mut rng), mean_temp(c, &body, 60.0 * sign, &mut rng), mean_temp(c, &body, 88.0 * sign, &mut rng));
+            assert!(e > m + 0.3 && m > p + 0.1, "equator {e}, 60 degrees {m}, pole {p}");
+        }
+        // no rainforest beyond the tropics, no ice sheet in them
+        let mut rain = 0;
+        for _ in 0..40_000 {
+            let z = rng.next() * 2.0 - 1.0;
+            let a = rng.next() * std::f64::consts::TAU;
+            let sn = (1.0 - z * z).sqrt();
+            let dir = DVec3::new(sn * a.cos(), z, sn * a.sin());
+            let h = body.height_dir(dir, &[]);
+            if h < body.sea_level {
+                continue;
+            }
+            let lat = z.asin().to_degrees().abs();
+            let name = BIOMES[c.zonal_at(c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h))].name;
+            if name == "tropical_rainforest" {
+                rain += 1;
+                assert!(lat < 35.0, "tropical rainforest at {lat} degrees");
+            }
+            assert!(!(name == "ice_sheet" && lat < 35.0 && h < body.sea_level + 300.0), "ice sheet at {lat} degrees, {h} m");
+        }
+        assert!(rain > 100, "the default planet has a rainforest belt ({rain} samples)");
+        // weights work inside the rules: a planet asked for mostly rainforest still has none near the poles
+        let jungle = planet(7, &mix(&[("tropical_rainforest", 6.0), ("taiga", 1.0), ("tundra", 1.0)]));
+        let cj = jungle.climate.as_ref().unwrap();
+        for lat in [70.0f64, -70.0] {
+            let (sl, cl) = lat.to_radians().sin_cos();
+            for k in 0..60 {
+                let lon = k as f64 * 0.1;
+                let dir = DVec3::new(cl * lon.cos(), sl, cl * lon.sin());
+                let cp = cj.point(&jungle, WPos::from_d(dir * jungle.radius), dir.as_vec3(), jungle.sea_level + 50.0);
+                assert_ne!(BIOMES[cj.zonal_at(cp)].name, "tropical_rainforest", "rainforest at {lat} degrees");
+            }
+        }
+        // the rules move the bands: a cold planet has its ice further from the pole, a tilted one a weaker gradient
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let cold = BodyData::compile("t", 320_000.0, 7, &t, &bi).unwrap().with_biomes(&all, &ClimateRules { temperature: 0.8, ..Default::default() }, 20.8).unwrap();
+        let tilted = BodyData::compile("t", 320_000.0, 7, &t, &bi).unwrap().with_biomes(&all, &ClimateRules::default(), 45.0).unwrap();
+        let (cc, ct) = (cold.climate.as_ref().unwrap(), tilted.climate.as_ref().unwrap());
+        assert!(cc.latitude_of(0.08).unwrap() < c.latitude_of(0.08).unwrap() - 3.0);
+        assert!(ct.grad < c.grad * 0.8);
+        assert!(ClimateRules { wetness: 3.0, ..Default::default() }.check().is_err());
+    }
+
     /// A scene keeps the biome mix of a body; a body without one keeps the old single-biome rules.
     #[test]
     fn scenes_keep_the_mix_and_old_scenes_load() {
@@ -799,15 +1006,22 @@ mod tests {
             }
             let def = &BIOMES[find(name).unwrap()];
             let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
-            let odd = if def.coast > 0.0 || find(name).unwrap() >= zonal_count() { 0.0 } else { (cp.temp - def.temp.0).abs() + (cp.moist - def.moist.0).abs() };
+            // zonal: the most typical climate; azonal: where its rule holds most fully (and, for the
+            // wetlands, not under the snow of a polar neighbour)
+            let alt = (h - body.zero_level()).max(0.0);
+            let odd = match AZONAL.iter().position(|a| *a == name) {
+                Some(k) => 1.0 - c.azonal_weights(cp, alt, slope)[k] + c.sample(cp, alt, slope).snow,
+                None => (cp.temp - def.temp.0).abs() + (cp.moist - def.moist.0).abs(),
+            };
             if typical.get(name).is_some_and(|t| *t <= odd) {
                 continue;
             }
             // well inside the biome: the same name 250 m away on four sides (coastal strips are narrow: 15 m)
-            let coastal = BIOMES[find(name).unwrap()].coast > 0.0;
+            let wetland = matches!(name, "marsh" | "bog" | "river_floodplain");
+            let coastal = BIOMES[find(name).unwrap()].coast > 0.0 && !wetland;
             let (t1, t2) = procgen::tangent_basis(dir.as_vec3());
             let zonal = find(name).unwrap() < zonal_count();
-            let r = if coastal { 15.0 } else { 250.0 };
+            let r = if coastal { 15.0 } else if wetland { 40.0 } else { 250.0 };
             let same = [(t1, 1.0), (-t1, 1.0), (t2, 1.0), (-t2, 1.0), (t1, 6.0), (-t1, 6.0), (t2, 6.0), (-t2, 6.0)].iter().all(|(t, far)| {
                 if *far > 1.0 && !zonal {
                     return true;
