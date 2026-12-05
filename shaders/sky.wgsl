@@ -138,7 +138,7 @@ fn cloud_coarse(p: WPos, h: f32) -> f32 {
 const CLOUD_BASE: f32 = 1900.0;
 const CLOUD_TOP: f32 = 3100.0;
 // Steps through the slab straight up; a slanting ray takes more (see clouds).
-const CLOUD_STEPS: i32 = 8;
+const CLOUD_STEPS: i32 = 6;
 
 // A cumulus slab marched front to back, each sample lit with a short march
 // towards the sun (Beer + powder), forward scattering for silver linings and
@@ -151,7 +151,7 @@ fn clouds(dir: vec3f, sky: vec3f, jitter: f32) -> vec4f {
     // Every ray samples the slab at the same set of heights, so with a fixed count the cloud
     // edges towards the horizon showed as stacked horizontal sheets. A slanting ray crosses more
     // cloud and gets proportionally more samples.
-    let n_steps = i32(clamp(f32(CLOUD_STEPS) / max(dir.y, 0.05) * 0.8, f32(CLOUD_STEPS), 30.0));
+    let n_steps = i32(clamp(f32(CLOUD_STEPS) / max(dir.y, 0.05) * 0.8, f32(CLOUD_STEPS), 20.0));
     let dt = (t1 - t0) / f32(n_steps);
     let drift = vec3f(G.cam_pos.w * 6.0, 0.0, G.cam_pos.w * 2.0);
     let L = G.sun_dir.xyz;

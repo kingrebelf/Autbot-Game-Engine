@@ -888,16 +888,18 @@ fn terrain_material(i: VOut) -> GroundMat {
         // the face. They never repeat and never move; with distance they only grow fainter.
         {
             let jp = wpos_add(wp, (up * rot) * (-0.65 * h));
-            let jw = max(0.010, fpx * 0.9);
+            let jw = max(0.004, fpx * 0.9);
             let j1 = vnoise3(jp, 1, 1u, 48u);
-            let d1 = abs(j1.x) / max(length(j1.yzw), 0.35) * 2.0;
+            // a finer noise kinks the line every few decimetres: a fracture, not a drawn arc
+            let jk = vnoise3(jp, 2, 5u, 51u).x * 0.10 * (1.0 - smoothstep(0.05, 0.25, fpx));
+            let d1 = abs(j1.x + jk) / max(length(j1.yzw), 0.35) * 2.0;
             var jc = (1.0 - smoothstep(jw * 0.4, jw, d1)) * min(1.0, 0.03 / jw) * smoothstep(0.0, 0.3, vnoise3(wp, 3, 3u, 49u).x + 0.25 * j1.z);
             if (fpx < 0.06) {
                 let j2 = vnoise3(jp, 3, 1u, 50u);
                 let d2 = abs(j2.x) / max(length(j2.yzw), 0.35) * 0.67;
                 jc = max(jc, (1.0 - smoothstep(jw * 0.3, jw * 0.7, d2)) * 0.6 * (1.0 - smoothstep(0.03, 0.06, fpx)) * smoothstep(0.1, 0.5, j1.x * j1.x * 4.0 + 0.2));
             }
-            rk.a = vec4f(rk.a.rgb * (1.0 - 0.70 * jc), rk.a.a - 0.3 * jc);
+            rk.a = vec4f(rk.a.rgb * (1.0 - 0.55 * jc), rk.a.a - 0.3 * jc);
             rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * jc));
         }
         // rain-washed faces are paler, sheltered and seeping ones darker and greener
