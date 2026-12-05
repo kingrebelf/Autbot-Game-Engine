@@ -263,6 +263,7 @@ pub struct Renderer {
     p_grass: wgpu::RenderPipeline,
     p_grass_card: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
+    p_water_pre: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     p_ent: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
@@ -810,7 +811,10 @@ impl Renderer {
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
-        let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
+        // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
+        // although neighbouring nodes overlap a little at their edges
+        let p_water_pre = render("water depth", &l_storage, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false));
+        let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
@@ -925,6 +929,7 @@ impl Renderer {
             p_grass,
             p_grass_card,
             p_sky,
+            p_water_pre,
             p_water,
             p_ent,
             p_ent_shadow,
@@ -1533,9 +1538,11 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.perf.gpu_mark_rp(&mut pass, "water");
             if n_wnodes > 0 {
-                pass.set_pipeline(&self.p_water);
                 pass.set_bind_group(2, &self.bg_water, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_pipeline(&self.p_water_pre);
+                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
+                pass.set_pipeline(&self.p_water);
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
             }
             draws += 5;

@@ -7,7 +7,7 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 @group(2) @binding(0) var<storage, read> nodes: array<Node>;
 
 struct VOut {
-    @builtin(position) clip: vec4f,
+    @invariant @builtin(position) clip: vec4f,
     @location(0) rel: vec3f,
     @location(1) up: vec3f,
     @location(2) depth: f32,
@@ -28,6 +28,13 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         g = g - fract(g * 0.5) * 2.0 * k;
         gp = node_grid(node, g);
     }
+    // Border vertices reach a little into the neighbouring node (as the terrain's do): neighbours
+    // compute the shared edge from different origins and rounding would leave hairline gaps with
+    // the lake bed showing through. The depth pre-pass (fs_depth, then colour at depth-equal)
+    // makes sure the overlap is still blended only once.
+    let g0 = vec2f(f32(vid % 33u), f32(vid / 33u));
+    let edge = step(vec2f(31.5), g0) - step(g0, vec2f(0.5));
+    if (edge.x != 0.0 || edge.y != 0.0) { gp = node_grid(node, g + edge * 0.04); }
     let rel = node.center_rel + rot * (gp.off + gp.dir * sea);
     var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -48,6 +55,9 @@ fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let dr = rot * d;
     return normalize(up - (dr - up * dot(dr, up)));
 }
+
+@fragment
+fn fs_depth() -> @location(0) vec4f { return vec4f(0.0); }
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {

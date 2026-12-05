@@ -64,7 +64,17 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
     let g = 0.76;
     let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
     // Solar irradiance is PI * sun (see lighting.wgsl); 1.3 stands in for multiple scattering.
-    return PI * 1.3 * G.sun_dir.w * (sum_r * BETA_R * phase_r + sum_m * BETA_M * phase_m);
+    var c = PI * 1.3 * G.sun_dir.w * (sum_r * BETA_R * phase_r + sum_m * BETA_M * phase_m);
+    // Single scattering alone turns long, low paths olive: the blue is scattered out and nothing
+    // puts it back. In a real sky light scattered many times fills the thick air near the horizon
+    // with a pale, almost white haze. Stand-in: where the path is optically thick, pull the colour
+    // towards a pale neutral of the same brightness. Faded out for a low sun, whose horizon really
+    // is coloured.
+    let thick = 1.0 - exp(-(BETA_R.g * od_r + BETA_M * od_m));
+    let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    let pale = lum * vec3f(0.93, 0.99, 1.10);
+    c = mix(c, pale, thick * 0.85 * smoothstep(0.03, 0.30, sun.y));
+    return c;
 }
 
 @compute @workgroup_size(8, 8)
@@ -120,7 +130,8 @@ fn cloud_coarse(p: WPos, h: f32) -> f32 {
 
 const CLOUD_BASE: f32 = 1900.0;
 const CLOUD_TOP: f32 = 3100.0;
-const CLOUD_STEPS: i32 = 5;
+// Steps through the slab straight up; a slanting ray takes more (see clouds).
+const CLOUD_STEPS: i32 = 8;
 
 // A cumulus slab marched front to back, each sample lit with a short march
 // towards the sun (Beer + powder), forward scattering for silver linings and
@@ -130,7 +141,11 @@ fn clouds(dir: vec3f, sky: vec3f, jitter: f32) -> vec4f {
     let t0 = (CLOUD_BASE - G.cam_pos.y) / dir.y;
     if (t0 < 0.0) { return vec4f(0.0); } // inside or above the cloud layer
     let t1 = (CLOUD_TOP - G.cam_pos.y) / dir.y;
-    let dt = (t1 - t0) / f32(CLOUD_STEPS);
+    // Every ray samples the slab at the same set of heights, so with a fixed count the cloud
+    // edges towards the horizon showed as stacked horizontal sheets. A slanting ray crosses more
+    // cloud and gets proportionally more samples.
+    let n_steps = i32(clamp(f32(CLOUD_STEPS) / max(dir.y, 0.05) * 0.8, f32(CLOUD_STEPS), 30.0));
+    let dt = (t1 - t0) / f32(n_steps);
     let drift = vec3f(G.cam_pos.w * 6.0, 0.0, G.cam_pos.w * 2.0);
     let L = G.sun_dir.xyz;
     let Lb = L * body_rot(0u);
@@ -145,8 +160,8 @@ fn clouds(dir: vec3f, sky: vec3f, jitter: f32) -> vec4f {
     var trans = 1.0;
     var col = vec3f(0.0);
     var t_mean = 0.0;
-    for (var k = 0; k < CLOUD_STEPS; k++) {
-        let f = (f32(k) + 0.2 + 0.6 * jitter) / f32(CLOUD_STEPS); // a little jitter only: full-step jitter showed as a dot pattern
+    for (var k = 0; k < n_steps; k++) {
+        let f = (f32(k) + 0.1 + 0.8 * jitter) / f32(n_steps); // a little jitter only: full-step jitter showed as a dot pattern
         let t = t0 + (t1 - t0) * f;
         // world-anchored (body space) so the clouds stay put as the camera moves
         let p = wpos_add(wpos_from_rel(0u, dir * t), drift);
