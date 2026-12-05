@@ -315,7 +315,7 @@ fn bark_beech(n: usize) -> Layer {
 fn bark_pine(n: usize) -> Layer {
     surface(n, 8.0, |u, v| {
         let warp = pfbm(u, v, 4, 4, 3, 61) * 0.04;
-        let (f1, f2, id) = pworley(u + warp, v + warp * 0.5, 6, 2, 62);
+        let (f1, f2, id) = pworley(u + warp, v + warp * 0.5, 10, 3, 62);
         let plate = smoothstep(0.03, 0.16, f2 - f1);
         let q = pfbm(u, v, 9, 13, 3, 63) * 0.5 + 0.5 + (1.0 - f1) * 0.45 + id * 0.7;
         let steps = 5.0;
@@ -323,9 +323,9 @@ fn bark_pine(n: usize) -> Layer {
         let edge = 1.0 - smoothstep(0.0, 0.10, (q * steps).fract());
         let h = (plate * (0.45 + 0.5 * (terrace.fract() + 0.2).min(1.0)) - edge * 0.06 * plate).clamp(0.0, 1.0);
         let tone = (terrace * 2.3 + id).fract();
-        let mut c = mix3(Vec3::new(0.34, 0.165, 0.085), Vec3::new(0.25, 0.17, 0.135), tone);
+        let mut c = mix3(Vec3::new(0.30, 0.16, 0.09), Vec3::new(0.25, 0.165, 0.12), tone);
         c = mix3(c, Vec3::new(0.40, 0.24, 0.13), smoothstep(0.6, 0.9, pfbm(u, v, 20, 20, 2, 64) * 0.5 + 0.5) * 0.5);
-        c *= 1.0 - edge * 0.45;
+        c *= 1.0 - edge * 0.2;
         c = mix3(Vec3::new(0.035, 0.022, 0.018), c, plate);
         (c, h, 0.88)
     })
@@ -437,7 +437,8 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         let k = match i as u32 {
             SURF_BIRCH => 0.66,
             SURF_DEAD => 0.42,
-            SURF_OAK | SURF_BEECH | SURF_MAPLE | SURF_PINE | SURF_SPRUCE => 0.60,
+            SURF_PINE => 0.46,
+            SURF_OAK | SURF_BEECH | SURF_MAPLE | SURF_SPRUCE => 0.60,
             _ => 1.0,
         };
         for p in l.a.iter_mut() {
@@ -791,7 +792,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
     let main_len = nf * 0.93;
     let up = std::f32::consts::FRAC_PI_2;
     twigs.push((Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5 + rng.range(-8.0, 8.0), main_len), nf * 0.009));
-    let rows = 15;
+    let rows = 11;
     for k in 1..rows {
         let t = k as f32 / rows as f32;
         let p = Vec2::new(nf * 0.5, main_len * t);
@@ -804,11 +805,11 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
             }
             twigs.push((p, e, nf * 0.005));
             // secondary twiglets on the longer side shoots
-            let subs = (len / nf * 14.0) as i32;
+            let subs = (len / nf * 13.0) as i32;
             for j in 1..subs {
                 let st = j as f32 / subs as f32;
                 let sp = p.lerp(e, st);
-                let sl = len * 0.30 * (1.0 - st * 0.6);
+                let sl = len * 0.27 * (1.0 - st * 0.6);
                 for s2 in [-1.0f32, 1.0] {
                     let sa = a + s2 * 0.7 - sgn * 0.12;
                     let se = sp + Vec2::new(sa.cos(), sa.sin()) * sl;
@@ -1038,7 +1039,17 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || herb_rosette(n, 22)),
         Box::new(move || dead_twigs(n, 23)),
     ];
-    jobs.par_iter().map(|j| j()).collect()
+    let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
+    // Needles are darker and bluer than broad leaves; this is what makes a
+    // conifer read as one once the sprays have merged into tufts in the mips.
+    for i in [LEAF_PINE, LEAF_SPRUCE] {
+        for p in layers[i as usize].a.iter_mut() {
+            p[0] *= 0.50;
+            p[1] *= 0.58;
+            p[2] *= 0.72;
+        }
+    }
+    layers
 }
 
 /// Bilinear sample of a layer's A and B images (used by the impostor baker).

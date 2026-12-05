@@ -235,13 +235,16 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // damp, dirty foot of the trunk
         m.albedo *= mix(0.62, 1.0, smoothstep(-0.05, 0.45, i.opos.y)) ;
         m.normal = perturb(m.normal, dp1, dp2, duv1, duv2, tn);
-        m.ao = i.ao * cavity;
+        // a stem stands under its own crown: most of the sky is hidden from it
+        m.ao = i.ao * cavity * 0.62;
     } else if (mat == MAT_LEAF) {
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
         m.albedo = a.rgb * i.color;
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
-        let thr = mix(0.5, 0.26, smoothstep(12.0, 90.0, dist));
+        // (needle sprays keep a firmer threshold or they fatten into solid blobs)
+        let needle = layer == 4 || layer == 5;
+        let thr = mix(0.5, select(0.26, 0.36, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
         let tn = unpack_normal(b, 1.0);
         let card_n = perturb(ng, dp1, dp2, duv1, duv2, vec3f(tn.xy * select(-1.0, 1.0, front), tn.z));
@@ -249,10 +252,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown = m.normal;
         if (dot(crown, view) < -0.25) { crown = normalize(crown + view * 0.6); }
         m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist))));
-        m.translucency = b.z;
+        m.translucency = b.z * select(1.0, 0.45, needle);
         m.foliage = 1.0;
         m.roughness = 0.45;
-        if (!front) {
+        if (!front && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
             m.albedo = mix(m.albedo, vec3f(l * 1.25, l * 1.4, l * 0.9), 0.4);

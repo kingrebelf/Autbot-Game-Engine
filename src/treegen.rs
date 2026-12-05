@@ -226,13 +226,13 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("maple", Broadleaf)
     };
     let pine = Species {
-        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.85, crown_start: 0.52, trunk_frac: 1.0,
-        limbs: 24, limb_angle: 0.0, limb_len: 0.25, branch_n: 6, twig_n: 0, cards: 4, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, seed: 505,
+        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.72, crown_start: 0.46, trunk_frac: 1.0,
+        limbs: 30, limb_angle: 0.0, limb_len: 0.27, branch_n: 7, twig_n: 0, cards: 6, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, seed: 505,
         ..b("pine", Conifer)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.0, crown_start: 0.14, trunk_frac: 1.0,
-        limbs: 78, limb_angle: 0.0, limb_len: 0.17, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.45, leaf_droop: 0.0, flare: 0.4, seed: 606,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.85, crown_start: 0.14, trunk_frac: 1.0,
+        limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, seed: 606,
         ..b("spruce", Conifer)
     };
     vec![
@@ -452,11 +452,11 @@ impl<'a> Gen<'a> {
                     let d2 = side * sgn * 0.85 + bd * 0.55 - Vec3::Y * sp.droop * self.rng.range(0.5, 1.4);
                     let l2 = (len * 0.38 * (1.0 - bt * 0.6) + 0.3) * self.rng.range(0.8, 1.2);
                     let tp = self.path(bp, d2, l2, 0.008, 0.003, 3, sp.gnarl, -sp.droop, -sp.droop * 0.5, 1.0);
-                    let nc = ((l2 / (sp.card * 0.55)).round() as u32).max(1);
+                    let nc = ((l2 / (sp.card * 0.40)).round() as u32).max(1);
                     for c in 0..nc {
                         let ct = c as f32 / nc as f32;
                         let (cp, _, cd) = sample_path(&tp, ct);
-                        let nt = (Vec3::Y + self.rng.unit() * 0.35).normalize();
+                        let nt = (Vec3::Y + self.rng.unit() * 0.8).normalize();
                         self.card(cp, cd + self.rng.unit() * 0.15, nt, sp.card * (1.0 - 0.25 * ct));
                     }
                     self.sk.brs.push(Br { pts: tp, level: 3, flare: 0.0 });
@@ -662,7 +662,7 @@ struct Detail {
 }
 
 const LOD0: Detail = Detail { lod: 0, sides: [16, 7, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
-const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], card_keep: 3, card_scale: 1.72, bent: false };
+const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], card_keep: 2, card_scale: 1.42, bent: false };
 
 struct TubeStyle {
     layer: u32,
@@ -1203,7 +1203,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
                     if sp.form == Form::Bush { g.bush() } else { g.sapling() }
                     let d0 = Detail { lod: 0, sides: [5, 5, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: false };
-                    let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 3, card_scale: 1.72, bent: false };
+                    let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 2, card_scale: 1.42, bent: false };
                     (vec![mesh_skeleton(&sp, &g.sk, d0), mesh_skeleton(&sp, &g.sk, d1)], 1.0, true)
                 }
                 Form::Fern => (vec![fern(&sp, 0), fern(&sp, 1)], 0.8, true),
