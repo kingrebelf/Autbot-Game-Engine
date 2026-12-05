@@ -288,6 +288,12 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (forest < 1.0) { g = ground_layer(G_TURF, uvf, dxf, dyf, near_w, FAR_SOFT); }
     // dry/lush colour drift across meadows
     g.a = vec4f(g.a.rgb * mix(vec3f(0.34, 0.50, 0.44), vec3f(0.52, 0.60, 0.50), var1) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
+    // beyond the reach of the grass blades the ground has to carry their colour itself (sunlit
+    // canopy of blades, paler and yellower than the thatch between them), or the meadow changes
+    // tone where the blades thin out; right under the camera the thatch is darker so blades read
+    let blade_w = smoothstep(G.misc.y * 0.3, G.misc.y * 0.95, dist) * (1.0 - smoothstep(0.13, 0.23, slope));
+    let canopy_c = mix(vec3f(0.050, 0.098, 0.028), vec3f(0.088, 0.128, 0.040), var1) * 1.12;
+    g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.65), g.a.a);
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }

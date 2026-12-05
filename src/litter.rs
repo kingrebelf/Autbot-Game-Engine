@@ -257,6 +257,45 @@ fn lump(mesh: &mut Mesh, rng: &Rng, at: Vec3, r: f32, h: f32, rough: f32, sink: 
     grid(mesh, &pts, cols, &|i| col * (0.62 + 0.55 * (i / cols) as f32 / rings as f32), &ao, &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, layer, 0, Vec3::Y);
 }
 
+/// A heap of drifted leaves: a low body of packed, damp litter (vertex-coloured, mottled)
+/// with loose curled leaves lying over it. What gathers on the uphill side of a log or
+/// in the lee of a stone; it has real depth, unlike the single leaves of `leaves`.
+fn drift(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let rng = Rng::new(seed_of(sp) ^ 0xd21f);
+    let (rad, hgt) = (0.55f32, sp.height * 0.8);
+    let (sides, rings) = if lod == 0 { (12usize, 4usize) } else { (7, 2) };
+    let ph: Vec<f32> = (0..4).map(|_| rng.range(0.0, 6.28)).collect();
+    let body = |x: f32, z: f32| -> f32 {
+        let f = ((x * x + z * z).sqrt() / rad).min(1.0);
+        hgt * (1.0 - f * f) * (0.85 + 0.15 * (x * 9.0 + ph[0]).sin() * (z * 7.0 + ph[1]).cos())
+    };
+    let mut pts = vec![];
+    let mut cols = vec![];
+    for ring in 0..=rings {
+        let f = ring as f32 / rings as f32;
+        for k in 0..=sides {
+            let ang = (k % sides) as f32 / sides as f32 * std::f32::consts::TAU;
+            let wob = 1.0 + 0.18 * (ang * 3.0 + ph[2]).sin() + 0.10 * (ang * 5.0 + ph[3]).sin();
+            let (x, z) = (ang.cos() * rad * f * wob, ang.sin() * rad * f * wob);
+            pts.push(Vec3::new(x, body(x, z) - if ring == rings { 0.02 } else { 0.0 }, z));
+            // vertex colour r = tone (a little darker than the open floor: damp, packed), g = no moss
+            cols.push(Vec3::new(0.80 + 0.15 * (1.0 - f), 0.0, 0.0));
+        }
+    }
+    let nc = sides + 1;
+    let p2 = pts.clone();
+    grid(&mut mesh, &pts, nc, &|i| cols[i], &|i| 0.6 + 0.4 * (1.0 - (i / nc) as f32 / rings as f32), &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, crate::vegtex::SURF_LITTER, lod, Vec3::Y);
+    for _ in 0..if lod == 0 { 16 } else { 5 } {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let d = rad * rng.next().sqrt() * 1.05;
+        let (x, z) = (a.cos() * d, a.sin() * d);
+        let frame = Mat3::from_rotation_y(rng.range(0.0, 6.28)) * Mat3::from_rotation_z(rng.range(-0.25, 0.35)) * Mat3::from_rotation_x(rng.range(-0.25, 0.25));
+        leaf(&mut mesh, &rng, Vec3::new(x, body(x, z) + rng.range(0.012, 0.03), z), frame, rng.range(0.06, 0.10) * if lod == 0 { 1.0 } else { 1.5 }, lod);
+    }
+    mesh
+}
+
 fn set_lod(mut m: Mesh, lod: u32) -> Mesh {
     for v in &mut m.vertices {
         v.flags = (v.flags & !(15 << 16)) | ((lod & 15) << 16);
@@ -425,7 +464,7 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
     for k in 0..beds {
         let f = k as f32 / (beds - 1) as f32;
         let thick = h * rng.range(0.16, 0.26);
-        let wide = h * rng.range(1.15, 1.45) * (1.0 - 0.45 * f);
+        let wide = h * rng.range(1.6, 2.0) * (1.0 - 0.45 * f);
         let off = Vec3::new(rng.range(-0.25, 0.25) * h, y + thick * 0.62, rng.range(-0.25, 0.25) * h);
         block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick, wide * rng.range(0.75, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod, crate::vegtex::SURF_BEDROCK, true);
         y += thick * rng.range(1.0, 1.2);
@@ -476,6 +515,10 @@ fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: us
         planes.push(((n + rng.unit() * if slab { 0.03 } else { 0.12 }).normalize(), rng.range(lo, hi)));
     }
     if slab {
+        // sides close enough that the corners of the block are cut square: blunt broken ends, no points
+        for (k, n) in [j1, -j1, j2, -j2].into_iter().enumerate() {
+            planes[k] = ((n + rng.unit() * 0.06).normalize(), rng.range(0.42, 0.52));
+        }
         planes[4] = (Vec3::Y, 0.62);
         planes.push((-Vec3::Y, 0.62));
     }
@@ -549,6 +592,7 @@ pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {
         "pebbles" => (vec![pebbles(sp, 0).lies(), pebbles(sp, 1).lies()], LITTER_DRAW, false),
         "mosspad" => (vec![moss(sp, 0).lies(), moss(sp, 1).lies()], LITTER_DRAW, false),
         "turf" => (vec![tuft(sp, 0), tuft(sp, 1)], LITTER_DRAW, false),
+        "drift" => (vec![drift(sp, 0).lies(), drift(sp, 1).lies()], LITTER_DRAW * 2.0, false),
         "outcrop" => (vec![outcrop(sp, 0), outcrop(sp, 1)], 1.0, true),
         _ => (vec![mound(sp, 0).lies(), mound(sp, 1).lies()], 1.0, true),
     }

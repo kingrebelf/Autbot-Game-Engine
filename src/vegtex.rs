@@ -25,7 +25,8 @@ pub const SURF_RINGS: u32 = 7;
 pub const SURF_ROCK: u32 = 8;
 pub const SURF_MOSS: u32 = 9;
 pub const SURF_BEDROCK: u32 = 10; // (ground agent) the terrain's bedded rock, for outcrops
-pub const SURF_COUNT: u32 = 11;
+pub const SURF_LITTER: u32 = 11; // (ground agent) the terrain's leaf litter, for drifted heaps
+pub const SURF_COUNT: u32 = 12;
 
 pub const LEAF_OAK: u32 = 0;
 pub const LEAF_BIRCH: u32 = 1;
@@ -600,6 +601,7 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || rock_surface(n, 800)),
         Box::new(move || moss_surface(n, 20, 900)),
         Box::new(move || crate::groundtex::rock(n)), // (ground agent) SURF_BEDROCK
+        Box::new(move || crate::groundtex::leaf_litter(n)), // (ground agent) SURF_LITTER
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
