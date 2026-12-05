@@ -219,7 +219,16 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     // Rayleigh-ish blue extinction at very long range (aerial perspective).
     let aerial = 1.0 - exp(-dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(0.8e-5, 1.3e-5, 2.2e-5));
     let c = mix(col, horizon, aerial * 0.7);
-    return mix(c, inscatter, ext);
+    var res = mix(c, inscatter, ext);
+    // Cloud between the eye and this point: only possible when one of the two is above the cloud base.
+    if (G.space.y >= 0.5 && max(G.space.x, altitude(rel_pos)) > CLOUD_BASE) {
+        let pc = G.prev_view_proj * vec4f(rel_pos, 1.0);
+        let px = floor((pc.xy / max(pc.w, 1e-3) * 0.5 + 0.5) * vec2f(textureDimensions(fb_depth))) + 5.588238 * (G.cam_delta.w % 64.0);
+        let jit = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+        let cl = cloud_march(dir, dist, jit);
+        res = res * cl.a + cl.rgb;
+    }
+    return res;
 }
 
 fn rand_u(x: u32) -> f32 {
