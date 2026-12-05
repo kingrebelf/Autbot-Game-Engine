@@ -22,7 +22,7 @@ struct Body {
     layers: vec4u,   // x first layer, y layer count, z forest k | n << 16, w conifer k | n << 16
     biome0: vec4f,   // forest lo, forest hi, treeline lo, treeline hi
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
-    tint_a: vec4f,   // surface colours of bodies without vegetation
+    tint_a: vec4f,   // surface colours of bodies without vegetation; w = grass height dial (flora, 1 by default)
     tint_b: vec4f,
     clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL

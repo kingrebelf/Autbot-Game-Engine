@@ -435,12 +435,12 @@ pub fn species_catalog() -> Vec<Species> {
             moss: 0.0, ..b("acacia", Umbrella)
         },
         Species {
-            height: 17.0, trunk_radius: 1.9, bark: SURF_BEECH, bark_tile: 1.2, leaf: LEAF_BEECH, card: 0.8, crown_start: 0.42, trunk_frac: 0.52, taper: 0.72,
+            height: 17.0, trunk_radius: 1.9, bark: SURF_BAOBAB, bark_tile: 1.2, leaf: LEAF_BEECH, card: 0.8, crown_start: 0.42, trunk_frac: 0.52, taper: 0.72,
             limbs: 12, limb_angle: 1.45, limb_len: 0.50, branch_n: 5, twig_n: 5, cards: 4, gnarl: 0.24, up: 0.22, droop: 0.10, leaf_droop: 0.2, flare: 0.25, relief: 0.004, seed: 4512,
             moss: 0.0, ..b("baobab", Broadleaf)
         },
         Species {
-            height: 46.0, trunk_radius: 1.0, bark: SURF_BEECH, bark_tile: 1.1, leaf: LEAF_BEECH, card: 0.9, crown_start: 0.60, trunk_frac: 0.74, taper: 0.62, plank: 3.2,
+            height: 46.0, trunk_radius: 1.0, bark: SURF_KAPOK, bark_tile: 1.1, leaf: LEAF_BEECH, card: 0.9, crown_start: 0.60, trunk_frac: 0.74, taper: 0.62, plank: 3.2,
             limbs: 11, limb_angle: 1.35, limb_len: 0.30, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.14, up: 0.20, droop: 0.15, leaf_droop: 0.2, flare: 0.5, relief: 0.004, seed: 4613,
             ..b("kapok", Broadleaf)
         },
@@ -469,7 +469,7 @@ pub fn species_catalog() -> Vec<Species> {
         },
         // a fig: a short, fluted trunk and a crown far wider than it is high
         Species {
-            height: 19.0, trunk_radius: 0.85, bark: SURF_BEECH, bark_tile: 1.0, leaf: LEAF_SHRUB, card: 1.0, crown_start: 0.16, trunk_frac: 0.30, taper: 0.7, plank: 1.3,
+            height: 19.0, trunk_radius: 0.85, bark: SURF_FIG, bark_tile: 1.0, leaf: LEAF_SHRUB, card: 1.0, crown_start: 0.16, trunk_frac: 0.30, taper: 0.7, plank: 1.3,
             limbs: 10, limb_angle: 1.45, limb_len: 0.78, branch_n: 6, twig_n: 6, cards: 8, gnarl: 0.24, up: 0.32, droop: 0.20, leaf_droop: 0.3, flare: 0.6, relief: 0.004, seed: 5724,
             ..b("fig", Broadleaf)
         },
@@ -1414,9 +1414,11 @@ struct Detail {
 
 /// Near-trunk mesh budget: furrowed species get vertices every `NEAR_TRUNK_SPACING` metres around the
 /// butt (capped at `NEAR_TRUNK_MAX_SIDES`) up to `NEAR_TRUNK_TOP` metres. LOD0 only.
-const NEAR_TRUNK_SPACING: f32 = 0.024;
-const NEAR_TRUNK_MAX_SIDES: u32 = 128;
-const NEAR_TRUNK_TOP: f32 = 2.1;
+/// Vertex flag bit 31: the vertex has been moved in by the low-frequency part of its bark relief.
+const FLAG_DISPLACED: u32 = 1 << 31;
+const NEAR_TRUNK_SPACING: f32 = 0.018;
+const NEAR_TRUNK_MAX_SIDES: u32 = 160;
+const NEAR_TRUNK_TOP: f32 = 4.0;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 13.0;
@@ -1587,9 +1589,24 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
                 for k in [-0.33f32, 0.0, 0.33] {
                     hsum += bark_texel(st.layer, (s % sides) as f32 * du + k * du, vs[i]).1;
                 }
-                p += dir(s).1 * ((hsum / 3.0 - 0.8) * 2.0 * st.relief * (1.0 - settle));
+                // inward only: the tube is the top of the bark, as the shader's relief trace assumes
+                p -= dir(s).1 * ((1.0 - hsum / 3.0).max(0.0) * st.relief * (1.0 - settle) * (r / (0.5 * st.base_r.max(0.01))).min(1.0));
             }
             ring_pos.push(p);
+        }
+    }
+    // Round a buttressed foot the texture is laid out by distance along the outline, not by angle:
+    // the long flanks of a plank root would otherwise carry a sliver of bark stretched over a metre.
+    let mut u_arc: Vec<f32> = Vec::new();
+    if st.plank > 0.0 {
+        for i in 0..n {
+            let ring = &ring_smooth[i * stride as usize..(i + 1) * stride as usize];
+            let mut cum = vec![0.0f32; ring.len()];
+            for s in 1..ring.len() {
+                cum[s] = cum[s - 1] + (ring[s] - ring[s - 1]).length();
+            }
+            let total = cum[ring.len() - 1].max(1e-4);
+            u_arc.extend(cum.iter().map(|c| c / total * rep));
         }
     }
     for i in 0..n {
@@ -1608,7 +1625,7 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
             }
             // moss gathers near the ground and on the upper side of leaning wood
             let moss = st.moss;
-            mesh.vert_ex(p, nv, Vec3::new(st.tint * BARK_TINT, moss, if young > 0.0 { 0.5 + 0.5 * young } else { 0.0 }), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
+            mesh.vert_ex(p, nv, Vec3::new(st.tint * BARK_TINT, moss, if young > 0.0 { 0.5 + 0.5 * young } else { 0.0 }), wind(p), [if st.plank > 0.0 { u_arc[i * stride as usize + s as usize] } else { s as f32 / sides as f32 * rep }, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
         }
     }
     for i in 0..n - 1 {
@@ -1843,12 +1860,15 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
             // The butt of the trunk, the part one stands next to, is meshed finely: buttresses running
             // out into the roots and the bark furrows as real relief. Above head height the ordinary tube continues.
-            let furrowed = sp.relief >= 0.01;
+            // the low-frequency part of the bark's own height map, to its real depth (vegtex::SURF_RELIEF_M):
+            // the outline of the stem is then notched where the furrows are
+            let relief_m = if sp.relief > 0.0 { crate::vegtex::SURF_RELIEF_M[sp.bark as usize] } else { 0.0 };
+            let furrowed = relief_m >= 0.008 && !plank;
             let top = if plank { (sp.plank * sp.trunk_radius * 1.9 + 0.6).min(b.pts[b.pts.len() - 2].0.y - 0.5) } else if furrowed { NEAR_TRUNK_TOP } else { 2.3 };
             let r_ref = b.pts[b.pts.len() / 3].1.max(0.004);
             let around = std::f32::consts::TAU * sp.trunk_radius * 1.25;
             let fine = if furrowed { (((around / NEAR_TRUNK_SPACING) / sides as f32).round() as u32).clamp(2, NEAR_TRUNK_MAX_SIDES / sides) * sides } else if plank { 96 } else { sides * 3 };
-            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 2.5 } else if plank { 0.16 } else { 0.10 });
+            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 3.0 } else if plank { 0.16 } else { 0.10 });
             foot.insert(0, b.pts[0]);
             let (jp, jr, _) = {
                 // the joint: where the path crosses `top`
@@ -1858,9 +1878,18 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 (a0.0.lerp(a1.0, t), a0.1 + (a1.1 - a0.1) * t, 0.0)
             };
             foot.push((jp, jr));
-            let lower = TubeStyle { relief: sp.relief, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
+            // a buttressed foot is several times the girth of the stem above: more repeats of the bark round it
+            let lower = TubeStyle { relief: if furrowed { relief_m } else { 0.0 }, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref: r_ref * (1.0 + 0.45 * sp.plank), ..st };
             let trunk_v0 = mesh.vertices.len();
             let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
+            if furrowed {
+                // these vertices already carry the broad part of the relief: the shader traces only what is left
+                for v in &mut mesh.vertices[trunk_v0..] {
+                    if v.pos[1] < top - 0.4 {
+                        v.flags |= FLAG_DISPLACED;
+                    }
+                }
+            }
             let mut upper = vec![(jp, jr)];
             upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
             tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
@@ -1909,7 +1938,29 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 tube(&mut mesh, &pts, 7, &TubeStyle { flare: 0.0, tint: 0.9, collar: 0.0, ..st }, &ao_wood, &wind_wood);
             }
         } else {
-            tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+            let r0 = pts[0].1;
+            let relief_m = if sp.relief > 0.0 { crate::vegtex::SURF_RELIEF_M[sp.bark as usize] } else { 0.0 };
+            if lvl == 1 && d.lod == 0 && r0 >= 0.12 && pts[0].0.y < 5.5 && relief_m >= 0.008 && pts.len() > 2 {
+                // A big limb within reach of the camera: rings every few centimetres while it is thick and
+                // enough sides for the furrows, so its outline is notched like the trunk's.
+                let mut fine_pts = vec![pts[0]];
+                for w in pts.windows(2) {
+                    let len = (w[1].0 - w[0].0).length();
+                    let k = if w[0].1 >= 0.07 { (len / 0.08).ceil().clamp(1.0, 12.0) as usize } else { 1 };
+                    for j in 1..=k {
+                        let t = j as f32 / k as f32;
+                        fine_pts.push((w[0].0.lerp(w[1].0, t), w[0].1 + (w[1].1 - w[0].1) * t));
+                    }
+                }
+                let fs = ((((std::f32::consts::TAU * r0 / 0.022) / sides as f32).round() as u32).clamp(1, 6) * sides).min(72);
+                let v0 = mesh.vertices.len();
+                tube(&mut mesh, &fine_pts, fs, &TubeStyle { relief: relief_m, ..st }, &ao_wood, &wind_wood);
+                for v in &mut mesh.vertices[v0..] {
+                    v.flags |= FLAG_DISPLACED;
+                }
+            } else {
+                tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+            }
         }
     }
     for (c, n, r) in &sk.caps {

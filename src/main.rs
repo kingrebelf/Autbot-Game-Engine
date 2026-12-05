@@ -36,6 +36,7 @@ mod universe;
 mod nav;
 mod maps;
 mod navmap_api;
+mod destruction;
 
 use engine::Engine;
 use player::Mode;
@@ -90,7 +91,8 @@ OPTIONS
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png>
+  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
+          (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...)
 
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
@@ -125,6 +127,8 @@ pub struct Opts {
     pub hud: bool,
     pub markdown: bool,
     pub frames: u32,
+    /// bench: also save this many of the last frames, as rendered in motion
+    pub dump: u32,
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
@@ -134,7 +138,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -172,6 +176,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         hud: false,
         markdown: false,
         frames: 600,
+        dump: 0,
         sets: vec![],
         passthrough: vec![],
         path: "cruise".into(),
@@ -225,6 +230,11 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--frames" => {
                 let v = value(args, &mut i, a)?;
                 o.frames = v.parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or(format!("--frames expects a whole number of 1 or more (got '{v}')"))?;
+                forward = false;
+            }
+            "--dump" => {
+                let v = value(args, &mut i, a)?;
+                o.dump = v.parse::<u32>().ok().filter(|n| (1..=600).contains(n)).ok_or(format!("--dump expects a number of frames from 1 to 600 (got '{v}')"))?;
                 forward = false;
             }
             "--time" => {
@@ -535,6 +545,10 @@ fn run_bench(o: Opts) -> Result<(), String> {
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
+        if o.dump > 0 && i + o.dump >= o.frames {
+            let name = format!("{}_{:03}.png", o.out.trim_end_matches(".png"), i + o.dump - o.frames);
+            e.renderer.read_texture(&tex).save(&name).map_err(|e| e.to_string())?;
+        }
         let p = e.forest.pending_count();
         pending_max = pending_max.max(p);
         pending_sum += p;
@@ -1108,6 +1122,9 @@ impl ApplicationHandler for App {
                     }
                 } else if !st.captured {
                     st.set_capture(true);
+                } else if !st.engine.console.open {
+                    // the axe: chop the tree in front, or cut a fallen one into logs
+                    st.player_command("swing");
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
