@@ -140,8 +140,10 @@ pub struct FrameData<'a> {
     pub lod_d: [f32; 4],
     pub ground_d: f32,
     pub cull: crate::culling::CullFrame,
-    /// Leading `shadow_nodes` to draw per cascade (see `shadows::sort_casters`).
+    /// How many `shadow_nodes` each cascade draws, starting at `shadow_node_first`
+    /// (see `Terrain::cull_shadow_casters`).
     pub shadow_node_counts: [u32; 4],
+    pub shadow_node_first: [u32; 4],
 }
 
 pub struct Renderer {
@@ -1371,12 +1373,13 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bg_shadow, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[((c + 1) as u64 * PASS_STRIDE) as u32]);
-            let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes);
+            let first_cnode = (f.shadow_node_first[c] as usize).min(n_snodes);
+            let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes - first_cnode);
             if n_cnodes > 0 {
                 pass.set_pipeline(&self.p_terrain_shadow);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_cnodes as u32);
+                pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
                 draws += 1;
             }
             pass.set_bind_group(2, &self.bg_veg, &[]);
@@ -1582,7 +1585,7 @@ impl Renderer {
         for n in &f.nodes[..n_nodes] {
             self.stats.terrain_levels[((n.info >> 8) & 31).min(27) as usize] += 1;
         }
-        self.stats.shadow_nodes = f.shadow_node_counts.map(|c| c.min(n_snodes as u32));
+        self.stats.shadow_nodes = f.shadow_node_counts;
         self.stats.draw_calls = draws;
     }
 
