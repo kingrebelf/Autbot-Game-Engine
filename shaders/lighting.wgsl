@@ -18,6 +18,7 @@ struct Surface {
     wrap: f32,         // diffuse wrap 0..1 (foliage, grass)
     leak: f32,         // fraction of sunlight that still arrives in shadow (light filtering through a crown)
     up: vec3f,         // local up at the surface, render frame (+Y near the camera; terrain far away sets its own)
+    sun_occ: f32,      // sunlight left after the surface's own relief has shadowed it (1 = none hidden)
 };
 
 fn surface_default() -> Surface {
@@ -32,6 +33,7 @@ fn surface_default() -> Surface {
     s.wrap = 0.0;
     s.leak = 0.0;
     s.up = vec3f(0.0, 1.0, 0.0);
+    s.sun_occ = 1.0;
     return s;
 }
 
@@ -202,7 +204,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         sun *= exp(-wdepth * WATER_EXT / max(L.y, 0.25)) * (1.0 + caust);
     }
     // planet-scale terminator: no sun where it is below the surface's own horizon
-    var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag)) * smoothstep(-0.08, 0.05, dot(s.up, L));
+    var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag)) * smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ;
     // the sky functions expect +Y up: express directions in the surface's own frame
     let nu = align_to_y(n, s.up);
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);

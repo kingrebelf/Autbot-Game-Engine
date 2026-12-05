@@ -1414,8 +1414,8 @@ struct Detail {
 
 /// Near-trunk mesh budget: furrowed species get vertices every `NEAR_TRUNK_SPACING` metres around the
 /// butt (capped at `NEAR_TRUNK_MAX_SIDES`) up to `NEAR_TRUNK_TOP` metres. LOD0 only.
-const NEAR_TRUNK_SPACING: f32 = 0.024;
-const NEAR_TRUNK_MAX_SIDES: u32 = 128;
+const NEAR_TRUNK_SPACING: f32 = 0.018;
+const NEAR_TRUNK_MAX_SIDES: u32 = 160;
 const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
@@ -1587,7 +1587,8 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
                 for k in [-0.33f32, 0.0, 0.33] {
                     hsum += bark_texel(st.layer, (s % sides) as f32 * du + k * du, vs[i]).1;
                 }
-                p += dir(s).1 * ((hsum / 3.0 - 0.8) * 2.0 * st.relief * (1.0 - settle));
+                // inward only: the tube is the top of the bark, as the shader's relief trace assumes
+                p -= dir(s).1 * ((1.0 - hsum / 3.0).max(0.0) * st.relief * (1.0 - settle));
             }
             ring_pos.push(p);
         }
@@ -1843,7 +1844,10 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
             // The butt of the trunk, the part one stands next to, is meshed finely: buttresses running
             // out into the roots and the bark furrows as real relief. Above head height the ordinary tube continues.
-            let furrowed = sp.relief >= 0.01;
+            // the low-frequency part of the bark's own height map, to its real depth (vegtex::SURF_RELIEF_M):
+            // the outline of the stem is then notched where the furrows are
+            let relief_m = if sp.relief > 0.0 { crate::vegtex::SURF_RELIEF_M[sp.bark as usize] } else { 0.0 };
+            let furrowed = relief_m >= 0.008;
             let top = if plank { (sp.plank * sp.trunk_radius * 1.9 + 0.6).min(b.pts[b.pts.len() - 2].0.y - 0.5) } else if furrowed { NEAR_TRUNK_TOP } else { 2.3 };
             let r_ref = b.pts[b.pts.len() / 3].1.max(0.004);
             let around = std::f32::consts::TAU * sp.trunk_radius * 1.25;
@@ -1858,7 +1862,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 (a0.0.lerp(a1.0, t), a0.1 + (a1.1 - a0.1) * t, 0.0)
             };
             foot.push((jp, jr));
-            let lower = TubeStyle { relief: sp.relief, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
+            let lower = TubeStyle { relief: relief_m * 0.7, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
             let trunk_v0 = mesh.vertices.len();
             let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
             let mut upper = vec![(jp, jr)];
