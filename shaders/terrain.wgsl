@@ -51,7 +51,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
     let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
-    if (edge.x != 0.0 || edge.y != 0.0) {
+    let is_edge = edge.x != 0.0 || edge.y != 0.0;
+    if (is_edge && P.params.y == 1u) {
         gp = node_grid(node, g + edge * 0.04);
         g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
         h = terrain_height(b, gp.wp, gp.dir);
@@ -66,6 +67,14 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         let hx1 = terrain_height(b, wpos_add(gp.wp, t1 * eps), gp.dir);
         let hz1 = terrain_height(b, wpos_add(gp.wp, t2 * eps), gp.dir);
         n = normalize(gp.dir * eps + t1 * (h - hx1) + t2 * (h - hz1));
+        if (is_edge) {
+            // The overlap strip is 4% of a cell wide: follow the slope just measured for the
+            // normal instead of evaluating the whole terrain recipe a fourth time.
+            let ge = node_grid(node, g + edge * 0.04);
+            let d = ge.off - gp.off;
+            h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
+            gp = ge;
+        }
     }
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
@@ -232,17 +241,17 @@ fn terrain_material(i: VOut) -> GroundMat {
     let steep = smoothstep(0.22, 0.40, slope);
 
     // Large-scale variation and biome masks.
-    let var1 = fbm3(wp, 5, 8u, 3u, 21u) * 0.5 + 0.5;
+    let var1 = fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5;
     let var2 = fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5;
-    let patch_n = fbm3(wp, 3, 6u, 3u, 23u) * 0.5 + 0.5;
+    let patch_n = fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5;
     let near_water = select(0.0, 1.0 - smoothstep(wl + 1.0, wl + 14.0, h), wet_world);
-    let moist = clamp(fbm3(wp, 13, 12u, 3u, body_seed(b) ^ 0xa1u) * 0.6 + 0.5 + near_water * 0.6, 0.0, 1.0);
+    let moist = clamp(fbm3(wp, 13, 12u, 2u, body_seed(b) ^ 0xa1u) * 0.6 + 0.5 + near_water * 0.6, 0.0, 1.0);
     let forest = smoothstep(0.12, 0.6, i.density);
     let conif = i.conif;
 
     // Low-frequency lumps (2.3 m and 0.5 m): the floor is not a billiard table. The same
     // field says where hollows are (damp: moss, deeper litter) and where crowns are (drier, worn).
-    let lump_fade = 1.0 - smoothstep(60.0, 250.0, dist);
+    let lump_fade = 1.0 - smoothstep(45.0, 140.0, dist);
     var lump_g = vec3f(0.0);
     var hollow = 0.0;
     var crown_w = 0.0;
@@ -274,7 +283,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
 
     // Forest floor: broadleaf litter or needle carpet; open ground: turf.
-    var g = ground_layer(G_TURF, uvf, dxf, dyf, near_w, FAR_SOFT);
+    // (layers whose weight is zero are never sampled: no turf under closed forest, no litter in the open)
+    var g: GroundTex;
+    if (forest < 1.0) { g = ground_layer(G_TURF, uvf, dxf, dyf, near_w, FAR_SOFT); }
     // dry/lush colour drift across meadows
     g.a = vec4f(g.a.rgb * mix(vec3f(0.34, 0.50, 0.44), vec3f(0.52, 0.60, 0.50), var1) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
     if (forest > 0.0) {
@@ -285,7 +296,7 @@ fn terrain_material(i: VOut) -> GroundMat {
             if (conif < 0.98) { fl = hblend(fl, nd, smoothstep(0.25, 0.75, conif + (patch_n - 0.5) * 0.5)); } else { fl = nd; }
         }
         fl.a = vec4f(fl.a.rgb * 1.25, fl.a.a);
-        g = hblend(g, fl, forest);
+        if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
@@ -297,7 +308,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     let fray = mix(0.5, g.a.a, near_w);   // the relief of whatever lies there already
     let moss_w = smoothstep(0.64, 0.84, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5 + (fray - 0.5) * 0.16) * (0.35 + 0.65 * forest);
     // ... and on the ledges and tops of damp rock
-    let rock_moss = smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope));
+    let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
+    let rock_moss = select(0.0, smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope)), rock_w > 0.0);
     var ms: GroundTex;
     if (moss_w > 0.0 || rock_moss > 0.0) {
         ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
@@ -310,7 +322,6 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); pb.a = vec4f(mix(pb.a.rgb * 0.62, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a); g = hblend(g, pb, peb_w); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
-    let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
@@ -412,9 +423,11 @@ fn terrain_material(i: VOut) -> GroundMat {
     // Distant canopy: individual crowns from cellular noise.
     m.canopy = 0.0;
     if (i.canopy > 0.001) {
-        let crown = cellular3(wp, 1, 2u, 31u);
         let footprint = dist * G.screen.w * 2.0 / 5.5;
         let sharp = 1.0 - smoothstep(0.3, 1.0, footprint);
+        // single crowns only where a crown covers more than a pixel; beyond that the clumps carry the look
+        var crown = vec2f(0.5, var2);
+        if (sharp > 0.0) { crown = cellular3(wp, 1, 2u, 31u); }
         let cov = mix(0.82, 1.0 - smoothstep(0.55, 0.85, crown.x), sharp);
         let leaf_b = vec3f(0.040, 0.092, 0.024) * (0.72 + 0.56 * crown.y);
         let leaf_c = vec3f(0.026, 0.058, 0.028) * (0.75 + 0.5 * crown.y);
