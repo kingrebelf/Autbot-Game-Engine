@@ -58,7 +58,8 @@ fn shadow_tap(rel: vec3f, view_dist: f32) -> f32 {
 
 @fragment
 fn fs_vol(i: VOut) -> @location(0) vec4f {
-    if (G.light.z <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    // no air mist when the eye is under water
+    if (G.light.z <= 0.0 || G.misc.w > 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let d = depth_at(vec2i(i.clip.xy) * 2);
     let far = rel_at(i.uv, d);
     let len = length(far);

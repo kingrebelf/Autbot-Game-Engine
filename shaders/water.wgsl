@@ -97,6 +97,32 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
     let v = i.rel / max(dist, 1e-3);
     let n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
+    if (G.misc.w > 0.0) {
+        // The surface from below: inside Snell's window the world above shows through, outside
+        // it the surface is a mirror of the water itself.
+        // Seen from below, ripples bend the edge of the window far more than they bend a reflection.
+        let nu = normalize(up + (n - up) * 2.5);
+        let dn = dot(v, nu);
+        let cu = abs(dn);
+        let s2 = (1.0 - cu * cu) * 1.7689;
+        var refl_w = 1.0;
+        var rim = 0.0;
+        var sky = vec3f(0.0);
+        if (s2 < 1.0) {
+            let ct = sqrt(1.0 - s2);
+            refl_w = 0.02 + 0.98 * pow(1.0 - ct, 5.0);
+            // The whole sky is squeezed into the window: towards its rim the refracted ray runs
+            // along the horizon, which is the pale ring around the window.
+            let nn = nu * sign(dn);
+            let tl = align_to_y(normalize(1.333 * (v - nn * cu) + nn * ct), up);
+            sky = sky_radiance(normalize(vec3f(tl.x, max(tl.y, 0.01), tl.z)));
+            rim = smoothstep(0.45, 1.0, s2);
+        }
+        let under = water_glow() * 0.55;
+        let a = 1.0 - (1.0 - refl_w) * (1.0 - rim);
+        let src = (refl_w * under + (1.0 - refl_w) * rim * sky) / max(a, 1e-3);
+        return vec4f(water_fog(src, i.rel), a);
+    }
     let r = reflect(v, n);
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
     // sky lookups expect +Y up: express the reflection in this point's own frame
