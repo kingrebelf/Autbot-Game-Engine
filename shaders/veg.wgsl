@@ -335,6 +335,11 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
     return (vec2f(frame % 4.0, floor(frame / 4.0)) + cuv) * vec2f(0.25, 0.375);
 }
 
+// needle foliage (the list of vegtex.rs, is_needle): pine, spruce, spruce shoot, fir, larch
+fn is_needle(layer: i32) -> bool {
+    return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
+}
+
 fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, do1: vec3f, do2: vec3f) -> VegMaterial {
     let mat = i.mat & 0xffu;
     let layer = i32(i.mat >> 8u);
@@ -453,7 +458,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
-        let needle = layer == 4 || layer == 5 || layer == 18;
+        let needle = is_needle(layer);
         // the mips keep the coverage of the full image (vegtex.rs), so the cut stays near one half
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
@@ -721,7 +726,7 @@ fn veg_alpha(i: VOut) -> f32 {
     let layer = i32(i.mat >> 8u);
     var a = 1.0;
     if (mat == MAT_LEAF) {
-        let needle = layer == 4 || layer == 5 || layer == 18;
+        let needle = is_needle(layer);
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
