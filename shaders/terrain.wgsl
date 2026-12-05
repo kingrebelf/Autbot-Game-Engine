@@ -357,20 +357,14 @@ fn terrain_material(i: VOut) -> GroundMat {
                 t0 = t;
                 d0 = -below;
             }
-            // close up the six steps show as stairs along bed edges: refine the hit there
-            if (dist < 14.0 && t1 > t0) {
-                for (var r = 0; r < 3; r++) {
-                    let t = (t0 + t1) * 0.5;
-                    let q = p3 + step3 * t;
-                    let hq = textureSampleGrad(ground_a, ground_samp, select(q.xy, q.zy, use_x) + vec2f(0.37, 0.61), G_ROCK, gdx, gdy).a;
-                    let below = t - (1.0 - hq);
-                    if (below >= 0.0) { t1 = t; d1 = below; } else { t0 = t; d0 = -below; }
-                }
-            }
             sunk = t0 + (t1 - t0) * d0 / max(d0 + d1, 1e-4);
             pr = p3 + step3 * sunk;
         }
-        var rk = ground_steep(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, 1.0, 1.0);
+        // on the flatter parts of a rock slab a side projection stretches into streaks:
+        // there the rock is laid from above instead
+        let rside = smoothstep(0.05, 0.16, slope);
+        if (rside < 1.0) { rk0 = ground_layer(G_ROCK, pr.xz, d3x.xz, d3y.xz, near_w, 1.0); }
+        var rk = ground_steep(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, rside, 1.0);
         // recesses between blocks see less sky
         rk.a = vec4f(rk.a.rgb * (1.0 - 0.45 * sunk * pom_w), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * sunk * pom_w));
