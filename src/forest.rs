@@ -879,7 +879,8 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                         // heaps of leaves in the angle between stone and ground, most on the uphill side
                                         let uphill = 0.5 - 0.5 * (Vec2::new(ang.cos(), ang.sin()).dot(tilt_n.normalize_or_zero()));
                                         if conif < 0.6 && pick < 0.45 + 0.4 * uphill {
-                                            out.push(Instance::tilted(g, ARCH_DRIFT, yaw, 1.0 + 0.8 * pick, tilt_n));
+                                            // the windrow lies along the stone's flank
+                                            out.push(Instance::tilted(g, ARCH_DRIFT, ang / std::f32::consts::TAU + 0.25 + (yaw - 0.5) * 0.12, 0.8 + 0.9 * pick, tilt_n));
                                         } else if pick < 0.8 {
                                             out.push(Instance::tilted(g + Vec3::Y * 0.02, if conif < 0.6 { ARCH_LEAFLITTER } else { ARCH_CONES }, yaw, 1.0 + 0.4 * pick, tilt_n));
                                         }
@@ -989,7 +990,8 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                         let g = ground(q.x - here.x, q.y - here.z);
                                         // the row against the trunk is a heap with depth, the outer row loose leaves
                                         if gap < 0.3 {
-                                            out.push(Instance::tilted(g, ARCH_DRIFT, rnd(0xa0 + (k * 2 + ri) as u32), sc * (0.9 + 0.5 * banked), tilt_n));
+                                            // lengthwise along the trunk, overlapping into one uneven bank
+                                            out.push(Instance::tilted(g, ARCH_DRIFT, yaw + (rnd(0xa0 + (k * 2 + ri) as u32) - 0.5) * 0.06 + if rnd(0xc0 + k as u32) < 0.5 { 0.5 } else { 0.0 }, sc * (0.65 + 0.35 * banked + 0.3 * rnd(0xe0 + k as u32)), tilt_n));
                                         } else {
                                             out.push(Instance::tilted(g + Vec3::Y * lift * banked.max(0.3), ARCH_LEAFLITTER, rnd(0xa0 + (k * 2 + ri) as u32), sc, tilt_n));
                                         }

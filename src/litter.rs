@@ -261,14 +261,20 @@ fn lump(mesh: &mut Mesh, rng: &Rng, at: Vec3, r: f32, h: f32, rough: f32, sink: 
 /// with loose curled leaves lying over it. What gathers on the uphill side of a log or
 /// in the lee of a stone; it has real depth, unlike the single leaves of `leaves`.
 fn drift(sp: &Species, lod: u32) -> Mesh {
+    // A windrow, not a dome: long along local X (the log or the stone's flank it lies against),
+    // with a ragged outline, a crest that wanders and ends that thin out to nothing.
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp) ^ 0xd21f);
-    let (rad, hgt) = (0.55f32, sp.height * 0.8);
-    let (sides, rings) = if lod == 0 { (12usize, 4usize) } else { (7, 2) };
-    let ph: Vec<f32> = (0..4).map(|_| rng.range(0.0, 6.28)).collect();
-    let body = |x: f32, z: f32| -> f32 {
-        let f = ((x * x + z * z).sqrt() / rad).min(1.0);
-        hgt * (1.0 - f * f) * (0.85 + 0.15 * (x * 9.0 + ph[0]).sin() * (z * 7.0 + ph[1]).cos())
+    let (rx, rz, hgt) = (0.95f32, 0.30f32, sp.height * 1.25);
+    let (sides, rings) = if lod == 0 { (22usize, 4usize) } else { (10, 2) };
+    let ph: Vec<f32> = (0..6).map(|_| rng.range(0.0, 6.28)).collect();
+    // outline: lobes and bays (the heap is fed from one side and slumps unevenly)
+    let wob = |ang: f32| 1.0 + 0.16 * (ang * 2.0 + ph[2]).sin() + 0.15 * (ang * 3.0 + ph[3]).sin() + 0.10 * (ang * 7.0 + ph[4]).sin();
+    let crest = |x: f32| 0.10 * (x * 3.3 + ph[5]).sin();
+    let body = |x: f32, z: f32, f: f32| -> f32 {
+        // two unequal humps along the length
+        let humps = 0.62 + 0.38 * (x * 2.6 + ph[0]).sin() * (x * 1.1 + ph[1]).cos();
+        hgt * (1.0 - f * f) * humps.max(0.25) * (0.85 + 0.15 * (x * 9.0 + ph[0]).sin() * (z * 7.0 + ph[1]).cos())
     };
     let mut pts = vec![];
     let mut cols = vec![];
@@ -276,9 +282,11 @@ fn drift(sp: &Species, lod: u32) -> Mesh {
         let f = ring as f32 / rings as f32;
         for k in 0..=sides {
             let ang = (k % sides) as f32 / sides as f32 * std::f32::consts::TAU;
-            let wob = 1.0 + 0.18 * (ang * 3.0 + ph[2]).sin() + 0.10 * (ang * 5.0 + ph[3]).sin();
-            let (x, z) = (ang.cos() * rad * f * wob, ang.sin() * rad * f * wob);
-            pts.push(Vec3::new(x, body(x, z) - if ring == rings { 0.02 } else { 0.0 }, z));
+            // the hem is ragged at the scale of single leaves, and tucked under the floor's own litter
+            let w = wob(ang) * if ring == rings { 1.0 + 0.13 * if k % 2 == 0 { 1.0 } else { -1.0 } * (0.5 + 0.5 * (ang * 5.0 + ph[1]).sin().abs()) } else { 1.0 };
+            let x = ang.cos() * rx * f * w;
+            let z = ang.sin() * rz * f * w + crest(x) * (1.0 - f * 0.5);
+            pts.push(Vec3::new(x, body(x, z, f) - if ring == rings { 0.045 } else { 0.0 }, z));
             // vertex colour r = tone (a little darker than the open floor: damp, packed), g = no moss
             cols.push(Vec3::new(0.80 + 0.15 * (1.0 - f), 0.0, 0.0));
         }
@@ -286,12 +294,15 @@ fn drift(sp: &Species, lod: u32) -> Mesh {
     let nc = sides + 1;
     let p2 = pts.clone();
     grid(&mut mesh, &pts, nc, &|i| cols[i], &|i| 0.6 + 0.4 * (1.0 - (i / nc) as f32 / rings as f32), &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, crate::vegtex::SURF_LITTER, lod, Vec3::Y);
-    for _ in 0..if lod == 0 { 16 } else { 5 } {
+    // loose leaves on top and spilling past the edge, so the outline is leaves and not a hem
+    for _ in 0..if lod == 0 { 18 } else { 5 } {
         let a = rng.range(0.0, std::f32::consts::TAU);
-        let d = rad * rng.next().sqrt() * 1.05;
-        let (x, z) = (a.cos() * d, a.sin() * d);
+        let f = rng.next().sqrt() * 1.12;
+        let w = wob(a);
+        let x = a.cos() * rx * f * w;
+        let z = a.sin() * rz * f * w + crest(x) * (1.0 - f.min(1.0) * 0.5);
         let frame = Mat3::from_rotation_y(rng.range(0.0, 6.28)) * Mat3::from_rotation_z(rng.range(-0.25, 0.35)) * Mat3::from_rotation_x(rng.range(-0.25, 0.25));
-        leaf(&mut mesh, &rng, Vec3::new(x, body(x, z) + rng.range(0.012, 0.03), z), frame, rng.range(0.06, 0.10) * if lod == 0 { 1.0 } else { 1.5 }, lod);
+        leaf(&mut mesh, &rng, Vec3::new(x, body(x, z, f.min(1.0)) + rng.range(0.012, 0.03), z), frame, rng.range(0.06, 0.10) * if lod == 0 { 1.0 } else { 1.5 }, lod);
     }
     mesh
 }
