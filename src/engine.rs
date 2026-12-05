@@ -1047,6 +1047,7 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
+            style: [crate::settings::style_id(&s.style) as f32, 0.0, 0.0, 0.0],
             post: [s.exposure, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
@@ -1524,6 +1525,16 @@ impl Engine {
                 self.settings.set_checked("day_length_minutes", json!(f(0)?))?;
                 let m = self.settings.day_length_minutes;
                 Ok(if m > 0.0 { format!("a day on {} now takes {m} real minutes (the clock runs at {:.1}x)", self.cosmos.bodies[self.cosmos.home].def.name, self.clock_rate()) } else { format!("real time: a day takes {:.2} hours", self.cosmos.clock_day() / 3600.0) })
+            }
+            "style" => {
+                let Some(name) = args.first().copied() else {
+                    return Ok(format!("style {} (choices: {})", self.settings.style, crate::settings::STYLES.join(", ")));
+                };
+                if !crate::settings::STYLES.contains(&name) {
+                    return Err(format!("no style called '{name}' (choices: {})", crate::settings::STYLES.join(", ")));
+                }
+                self.settings.style = name.to_string();
+                Ok(format!("style {name}"))
             }
             "physics" => {
                 let name = args.first().copied().unwrap_or("");
@@ -2813,6 +2824,7 @@ bodies                         list the bodies of the star system
 up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
 physics realistic|arcade       gravity, drag and day length presets
+style photoreal|toon|lowpoly|pixel|sketch|painterly   how the world is drawn
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world

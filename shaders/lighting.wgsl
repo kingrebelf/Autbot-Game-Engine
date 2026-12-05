@@ -169,7 +169,22 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
-    let n = s.n;
+    var n = s.n;
+    var albedo = s.albedo;
+    if (G.style.x > 1.5 && G.style.x < 2.5) {
+        // Low-poly look: every surface is shaded as a few flat facets (the true face normal,
+        // snapped to a coarse set of directions) with plain, even colours.
+        var gn = normalize(cross(dpdx(rel), dpdy(rel)));
+        if (dot(gn, rel) > 0.0) { gn = -gn; }
+        if (dot(gn, s.n) < 0.0 && s.wrap > 0.0) { gn = -gn; }
+        n = normalize(floor(gn * 5.0 + 0.5) + gn * 0.5);
+        if (dot(n, gn) < 0.6) { n = gn; }
+        // thin things (blades, leaves) have no usable face normal: keep their own
+        if (s.wrap > 0.0 || dot(gn, s.n) < 0.3) { n = s.n; }
+        let lum = dot(albedo, vec3f(0.3, 0.5, 0.2));
+        let ql = max(floor(sqrt(lum) * 8.0 + 0.5) / 8.0, 0.125);
+        albedo = albedo / max(lum, 1e-3) * ql * ql;
+    }
     let L = G.sun_dir.xyz;
     var sun = G.sun_color.rgb * G.sun_dir.w;
     // Under a lake or sea: sunlight loses its red on the way down, and the ripples focus it into
@@ -197,7 +212,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let ss = screen_gi(rel);
 
     // direct diffuse
-    var col = s.albedo * sun * ndl * sh;
+    var col = albedo * sun * ndl * sh;
 
     // direct specular (GGX)
     let ndl_s = max(ndl_raw, 0.0);
@@ -230,7 +245,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
     var amb = sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down;
-    col += s.albedo * (amb * occ + ss.rgb * s.ao);
+    col += albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5;
     }
