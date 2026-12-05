@@ -73,7 +73,7 @@ struct VOut {
 
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
-const NEAR_TIER: vec2f = vec2f(8.5, 11.5); // metres from the trunk over which the two cross-fade
+const NEAR_TIER: vec2f = vec2f(11.0, 20.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
 
@@ -339,9 +339,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (noise taken on the two upright planes and blended by facing, so the blotches are round on every side)
         let cz = smoothstep(0.3, 0.7, wn.z * wn.z / max(wn.x * wn.x + wn.z * wn.z, 1e-4));
         let sd = f32(i.seed % 17u);
-        let crust_n = mix(fbm(i.opos.zy * 7.0 + sd, 2u, 85u), fbm(i.opos.xy * 7.0 + sd, 2u, 87u), cz) * 0.5 + 0.5;
-        let crust = smoothstep(0.705, 0.73, crust_n * 0.72 + patch_n * 0.20 + (a.a - 0.5) * 0.10 + 0.06 * north) * (1.0 - young);
-        m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.42);
+        let crust_n = mix(fbm(i.opos.zy * 15.0 + sd, 2u, 85u), fbm(i.opos.xy * 15.0 + sd, 2u, 87u), cz) * 0.5 + 0.5;
+        // small, soft-edged, mostly on the weather side (-X); smooth barks only: on furrowed bark they read as paint
+        let weather = smoothstep(-0.3, 0.8, -wn.x);
+        let crust = smoothstep(0.70, 0.80, crust_n * 0.72 + patch_n * 0.16 + (a.a - 0.5) * 0.14 + 0.10 * weather) * (1.0 - young) * select(0.0, 1.0, layer == 1 || layer == 2);
+        m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.30);
         m.roughness = mix(m.roughness, 0.96, crust);
         tn = normalize(vec3f(tn.xy * (1.0 - 0.5 * crust), tn.z));
         // rain track below a fork: dark, damp, a little green at its edges, broken into runnels
