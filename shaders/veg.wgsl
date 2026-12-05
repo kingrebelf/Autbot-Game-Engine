@@ -447,11 +447,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         }
         if (!bedrock && layer != SURF_LITTER) {
             // (ground agent) crisp crystal grain within a few metres: the 2.4 m tile alone goes soft at arm's length
-            let dw = 1.0 - smoothstep(3.0, 9.0, length(i.rel));
+            // crystals a few millimetres across, each its own tone (pale feldspar, grey quartz, dark
+            // mica flecks), anchored in the world: sharp however close the camera comes
+            let dw = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
             if (dw > 0.0) {
-                let ad = textureSampleGrad(surf_a, veg_samp, px * 6.0, layer, gx1 * 6.0, gx2 * 6.0) * w.x + textureSampleGrad(surf_a, veg_samp, py * 6.0, layer, gy1 * 6.0, gy2 * 6.0) * w.y + textureSampleGrad(surf_a, veg_samp, pz * 6.0, layer, gz1 * 6.0, gz2 * 6.0) * w.z;
-                let avg = textureSampleLevel(surf_a, veg_samp, vec2f(0.5), layer, 9.0);
-                m.albedo *= mix(1.0, clamp(dot(ad.rgb, vec3f(0.333)) / max(dot(avg.rgb, vec3f(0.333)), 0.02), 0.55, 1.5), dw * 0.7);
+                let wpr = wpos_from_rel(0u, i.rel);
+                let c1 = cellular3(wpr, 230, 0u, 91u);
+                let c2 = cellular3(wpr, 64, 0u, 92u);
+                let grain = mix(0.78, 1.20, c1.y) * mix(0.90, 1.10, c2.y) * (1.0 - 0.45 * step(c1.y, 0.11)) * (1.0 - 0.18 * smoothstep(0.35, 0.55, c1.x));
+                m.albedo *= mix(1.0, grain, dw);
             }
         }
         // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
