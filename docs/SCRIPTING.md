@@ -99,7 +99,29 @@ All positions are in the site frame of the body the player is on (metres east, u
 | `noise(x, z, wavelength, octaves, seed)` | float | World-anchored fractal noise, -1 to 1: the same value at the same place every time. `octaves` and `seed` are integers. |
 | `scatter(mesh, count, x, z, radius, seed)` | array of ids | Place up to `count` copies of a mesh at random dry points in a circle and return their ids. `count` and `seed` are integers. For rules (slope, spacing, forest) use the `scatter` tool. |
 | `time()` | float | Seconds of simulated time since the engine started. This is not the time of day. |
+| `time_of_day()` | float | Hour of the day at the home planet's spawn site, 0 to 24. |
+| `day()` | float | Whole days of the home planet since the clock started. |
+| `sun_elevation()` | float | Height of the sun above the horizon where the player is, in degrees. Negative at night. |
+| `gravity_at(y)` | float | Gravity in m/s² at height `y` on the player's body (from its mass and the distance to its centre, times `gravity_scale`). |
+| `air_density(y)` | float | Air density in kg/m³ at height `y`; 0 in a vacuum. |
+| `player_in_water()` | bool | The player is wading deeper than half a metre, or swimming. |
+| `player_underwater()` | bool | The player's eye is below the water surface. |
 | `rand()` | float | Pseudo-random number in [0, 1). The sequence is the same on every run. |
+
+### Mass and motion
+
+Every entity has a mass. Only entities made dynamic are moved by the physics step (gravity, drag, buoyancy,
+ground contact); see [PHYSICS.md](PHYSICS.md#dynamic-entities).
+
+| Function | Returns | Description |
+| --- | --- | --- |
+| `get_mass(id)` | float | Mass in kg: material density times volume, unless the entity has its own `mass`. |
+| `get_weight(id)` | float | Mass times gravity where the entity is, in newtons. |
+| `get_velocity(id)` | `[x, y, z]` | Velocity in m/s (zero for static entities). |
+| `set_velocity(id, x, y, z)` | | Set the velocity and wake the entity. |
+| `apply_impulse(id, x, y, z)` | | Add momentum in kg m/s: the velocity changes by impulse / mass. |
+| `set_dynamic(id, bool)` | | Turn the physics step on or off for the entity. |
+| `set_material(id, name)` | | Set the material (`wood`, `stone`, `iron`, ... see the `list_materials` tool). Unknown names are an error. |
 
 ### Engine
 

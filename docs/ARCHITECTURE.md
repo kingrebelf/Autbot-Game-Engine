@@ -102,7 +102,8 @@ flowchart TB
 | `src/api.rs` | 480 | HTTP server threads, request envelope and error codes, the blocking client used by `call` and `mcp`. |
 | `src/mcp.rs` | 440 | MCP server on stdio. |
 | `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
-| `src/universe.rs` | 590 | Universe > Galaxy > StarSystem > Body; orbits, rotations, frames, spheres of influence. |
+| `src/universe.rs` | 1,200 | Universe > Galaxy > StarSystem > Body; the simulation clock's geometry: Kepler orbits, rotations, frames, spheres of influence, bulk properties from any two values, gravity and tide, sun direction, phases and eclipses. |
+| `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
 | `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
 | `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |
 | `src/terrain.rs` | 280 | Quadtree node selection on the six faces of the cube-sphere. |
@@ -116,7 +117,7 @@ flowchart TB
 | `src/hiz.rs` | 200 | The depth pyramid for occlusion culling. |
 | `src/postfx.rs` | 270 | The post-processing chain and its history targets. |
 | `src/perf.rs` | 300 | GPU timestamp queries per stage and CPU timings. |
-| `src/player.rs` | 250 | First-person controller on a sphere. |
+| `src/player.rs` | 720 | First-person controller on a sphere: walking, wading, swimming and diving, flying, free fall and orbit under the bodies' gravity, air and water drag. |
 | `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
 | `src/script.rs` | 870 | Rhai engine, script functions, the shared entity list. |
 | `src/settings.rs` | 660 | Settings with ranges and documentation, presets. |

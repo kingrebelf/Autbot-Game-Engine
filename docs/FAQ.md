@@ -77,7 +77,7 @@ Selene has no atmosphere. Each body has its own atmosphere strength.
 **What can an AI agent do in the engine?**
 Everything a player can, and more: move and look, take screenshots from any place including orbit, query the
 terrain, edit it, define planets, place and remove objects, attach scripts, change settings, save and compare
-scenes, run scripted play-tests with pass/fail checks, and measure performance. There are 54 tools.
+scenes, run scripted play-tests with pass/fail checks, and measure performance. There are 58 tools.
 See [AGENT_API.md](AGENT_API.md).
 
 **Which agents work with it?**

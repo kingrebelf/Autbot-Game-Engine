@@ -28,6 +28,38 @@ pub struct Entity {
     /// Name of the body the entity is on ("" = the home planet). `position` is in that body's local site frame.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub body: String,
+    /// Simulated as a rigid body: it falls, lands, bounces, slides, floats or sinks (see physics.rs).
+    /// Static entities (the default) cost nothing.
+    #[serde(skip_serializing_if = "is_false")]
+    pub dynamic: bool,
+    /// Name from the materials table (wood, stone, iron...): gives density, bounce and friction.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    /// kg/m^3; 0 = from the material.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub density: f32,
+    /// kg; 0 = density times the volume of the shape.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub mass: f32,
+    /// m/s in the site frame (dynamic entities).
+    #[serde(skip_serializing_if = "is_zero3")]
+    pub velocity: [f32; 3],
+    /// 0 to 1; default from the material.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restitution: Option<f32>,
+    /// sliding friction coefficient; default from the material.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f32>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+fn is_zero(x: &f32) -> bool {
+    *x == 0.0
+}
+fn is_zero3(v: &[f32; 3]) -> bool {
+    *v == [0.0; 3]
 }
 
 impl Default for Entity {
@@ -47,6 +79,13 @@ impl Default for Entity {
             data: serde_json::Value::Null,
             collider: true,
             body: String::new(),
+            dynamic: false,
+            material: String::new(),
+            density: 0.0,
+            mass: 0.0,
+            velocity: [0.0; 3],
+            restitution: None,
+            friction: None,
         }
     }
 }
@@ -264,6 +303,11 @@ impl Entity {
             *c = c.max(0.0);
         }
         self.emissive = if self.emissive.is_finite() { self.emissive.clamp(0.0, 1000.0) } else { 0.0 };
+        fix(&mut self.velocity, 0.0, 1.0e5);
+        self.density = if self.density.is_finite() { self.density.clamp(0.0, 1.0e6) } else { 0.0 };
+        self.mass = if self.mass.is_finite() { self.mass.clamp(0.0, 1.0e15) } else { 0.0 };
+        self.restitution = self.restitution.filter(|r| r.is_finite()).map(|r| r.clamp(0.0, 1.0));
+        self.friction = self.friction.filter(|r| r.is_finite()).map(|r| r.clamp(0.0, 10.0));
         if self.name.len() > 200 {
             self.name = self.name.chars().take(200).collect();
         }
@@ -301,7 +345,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new() };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

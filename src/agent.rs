@@ -190,6 +190,7 @@ pub struct AgentState {
     last_mode: Option<Mode>,
     was_on_ground: bool,
     was_in_water: bool,
+    was_head_under: bool,
     waits: Vec<(f64, Reply, Value)>,
     polls: Vec<Poll>,
     recording: Option<Recording>,
@@ -278,8 +279,16 @@ pub fn tick(e: &mut Engine, dt: f32) {
         e.agent.console_seen = e.console.total;
     }
 
-    // settings and terrain
-    let sj = serde_json::to_string(&e.settings).unwrap_or_default();
+    // settings and terrain. While the clock runs, time_of_day moves every frame: that is not a
+    // change of settings, so it is left out of the comparison (and nothing is re-parsed per frame).
+    let running = e.clock_rate() != 0.0;
+    let sj = if running {
+        let mut s = e.settings.clone();
+        s.time_of_day = 0.0;
+        serde_json::to_string(&s).unwrap_or_default()
+    } else {
+        serde_json::to_string(&e.settings).unwrap_or_default()
+    };
     if sj != e.agent.settings_json {
         let old: Value = serde_json::from_str(&e.agent.settings_json).unwrap_or_default();
         let new: Value = serde_json::from_str(&sj).unwrap_or_default();
@@ -287,7 +296,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
         if let (Some(o), Some(n)) = (old.as_object(), new.as_object()) {
             for (k, v) in n {
                 // the day cycle moves time_of_day every frame; that is not an event
-                if o.get(k) != Some(v) && !(k == "time_of_day" && e.settings.time_scale != 0.0) {
+                if o.get(k) != Some(v) && !(k == "time_of_day" && running) {
                     changed.insert(k.clone(), v.clone());
                 }
             }
@@ -313,10 +322,15 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     e.agent.was_on_ground = e.player.on_ground;
     let p = ppos(e);
-    let in_water = p.y < water_level(e) - 0.5 && ground(e, p.x, p.z) < water_level(e) - 0.5;
+    let in_water = e.player.in_water;
     if in_water != e.agent.was_in_water {
         e.agent.was_in_water = in_water;
         e.agent.emit(now, if in_water { "entered_water" } else { "left_water" }, json!({"position": r3(p)}));
+    }
+    let under = e.player.head_under_water;
+    if under != e.agent.was_head_under {
+        e.agent.was_head_under = under;
+        e.agent.emit(now, if under { "submerged" } else { "surfaced" }, json!({"position": r3(p), "depth": r2(e.player.eye_depth.max(0.0))}));
     }
 
     // waits
@@ -1136,7 +1150,8 @@ fn run_updates(e: &mut Engine, frames: usize, dt: f32) {
 }
 
 fn player_json(e: &Engine) -> Value {
-    json!({"position": r3(ppos(e)), "yaw_deg": r2(e.yaw_deg()), "pitch_deg": r2(e.player.pitch.to_degrees()), "mode": e.player.mode, "on_ground": e.player.on_ground, "speed": r2(pspeed(e))})
+    json!({"position": r3(ppos(e)), "yaw_deg": r2(e.yaw_deg()), "pitch_deg": r2(e.player.pitch.to_degrees()), "mode": e.player.mode, "on_ground": e.player.on_ground, "speed": r2(pspeed(e)),
+           "in_water": e.player.in_water, "swimming": e.player.swimming, "head_under_water": e.player.head_under_water, "water_depth": r2(e.player.water_depth)})
 }
 
 pub fn step(e: &mut Engine, p: &Value) -> Result<Value, String> {
@@ -1172,7 +1187,7 @@ fn apply_look(e: &mut Engine, v: &Value) {
 }
 
 pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
-    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "yaw", "pitch", "look_at", "command", "label"];
+    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "crouch", "yaw", "pitch", "look_at", "command", "label"];
     let steps = p["steps"].as_array().ok_or("steps must be an array")?;
     if steps.is_empty() || steps.len() > 500 {
         return Err("play_test: needs 1 to 500 steps".into());
@@ -1188,7 +1203,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 return Err(format!("steps[{i}]: unknown key '{k}'.{hint} Allowed: {}", STEP_KEYS.join(", ")));
             }
             let ok = match k.as_str() {
-                "run" | "jump" => v.is_boolean(),
+                "run" | "jump" | "crouch" => v.is_boolean(),
                 "command" | "label" => v.is_string(),
                 "look_at" => v3(s, "look_at").is_some(),
                 _ => v.as_f64().is_some_and(|x| x.is_finite()),
@@ -1259,7 +1274,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 Err(err) => json!(format!("error: {err}")),
             };
         }
-        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), ..Default::default() };
+        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), crouch: s["crouch"].as_bool().unwrap_or(false) };
         let from = ppos(e);
         let n = (f(s, "seconds").unwrap_or(0.0) / dt).round() as usize;
         for _ in 0..n {

@@ -101,14 +101,17 @@ planets (Terra orbits 15 million km from its star) it leaves kilometres. So:
 
 ## Gravity, movement and orbits
 
-Gravity points at the centre of the body you are on and falls off with the square of the distance from it.
+Gravity comes from the masses of the bodies: mostly the one you are on, pulling towards its centre with
+`G M / r^2`, plus the small difference the others make (the tide). Mass, radius, density, surface gravity and
+escape velocity of a body are one consistent set, orbits follow Kepler's laws, and a day is one turn of the
+body. All of that, with the formulas, the numbers and the tests, is in [PHYSICS.md](PHYSICS.md).
 
 | Mode | How to enter | Behaviour |
 | --- | --- | --- |
-| walk | default; `walk` | Walk 4 m/s, run 9 m/s, jump 6 m/s. Walking uses twice the body's gravity so jumps feel firm. You collide with terrain, tree trunks, rocks and entities, and swim in water. |
+| walk | default; `walk` | Walk 4 m/s, run 9 m/s, jump 6 m/s. Walking uses twice the body's gravity so jumps feel firm (`player_gravity_scale`). You collide with terrain, tree trunks, rocks and entities. In water you wade, swim and dive ([PHYSICS.md](PHYSICS.md#water-wading-swimming-diving)). |
 | fly | `F`; `fly` | Free movement, no gravity. Base speed 40 m/s (mouse wheel or `speed N` changes it), 6x with `Shift`, and multiplied by height / 1,500 m once you are higher than that, so the trip to orbit is short. |
 | noclip | `N`; `noclip` | Like fly, without collision. |
-| orbit | `orbit [altitude]` | Free fall. You are given the speed for a circular orbit and keep circling. The movement keys are thrusters. Touching the ground returns you to walking. |
+| orbit | `orbit [altitude]` | Free fall. You are given the speed for a circular orbit and keep circling. The movement keys are thrusters. Touching the ground returns you to walking. Inside an atmosphere (below 60 km) air drag slows you and the orbit decays. |
 
 Measured on Terra, flying straight up with `Shift` held: 60 km after 30 seconds, 300 km after 40, 1,400 km after
 50 and 6,900 km after 60.
@@ -118,7 +121,7 @@ Measured on Terra, flying straight up with `Shift` held: 60 km after 30 seconds,
 | Body | Command | Altitude | Speed | One lap |
 | --- | --- | --- | --- | --- |
 | Terra | `orbit` | 80 km | 1,585 m/s | 26.4 min |
-| Terra | `orbit 20000` | 20 km | 1,719 m/s | 20.7 min |
+| Terra | `orbit 20000` | 20 km | 1,719 m/s | 20.7 min (in a vacuum; in Terra's air it decays) |
 | Selene | `orbit` | 15 km | 279 m/s | 28.2 min |
 
 The sphere of influence decides which body you belong to. Selene's reaches 612 km from its centre; inside it
@@ -129,17 +132,26 @@ the start position.
 
 ## Time of day
 
+There is one simulation clock, and every body's spin and place in its orbit follow from it.
 `time_of_day` (0 to 24 hours) is the solar time at Terra's spawn site: about 6 is sunrise there, 12 noon, 18
-sunset. Changing it turns the planet under the sun. Other longitudes have their own local time, and other
-bodies have their own day and night depending on where they are and how they rotate. `time_scale` is how many
-game seconds pass per real second; 0 freezes the sun.
+sunset. Changing it moves the clock within the current day: the planet turns under the sun, and the moon and
+the other planets move too. Other longitudes have their own local time, and other bodies have their own day
+and night depending on where they are and how they rotate.
+
+The clock runs in real time by default (`time_scale` 1). `time_scale` 0 freezes the sky, and
+`day_length_minutes` makes a day take that many real minutes. Terra's day is exactly 24 hours from noon to noon;
+its rotation period against the stars is 23.76 hours, because it also moves around Helion once in 99.9 days.
+Seasons, moon phases and eclipses follow from the positions: see [PHYSICS.md](PHYSICS.md#the-sky-sun-seasons-phases-eclipses)
+and the `get_sky` tool.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `list_bodies` | every body with kind, parent, radius, gravity, orbit and current position |
-| `get_body {body}` | one body in full, including the terrain recipe and biome in effect |
+| `list_bodies` | every body with kind, parent, radius, mass, density, gravity, escape velocity, day length, orbit and current position |
+| `get_body {body}` | one body in full, including its derived `physical` properties, the terrain recipe and biome in effect |
+| `gravity_at {body?, lat, lon, alt}` | gravity at a point and each body's share of it, air density, escape and orbit speed |
+| `get_sky {body?, lat?, lon?}` | where the sun and the other bodies are in the sky of a place, with phases and eclipses |
 | `define_body {name, ...}` | add a planet or moon, or change fields of an existing one |
 | `remove_body {name}` | remove a body (not the home planet, and not one that others orbit) |
 | `set_terrain {body, preset / terrain / biome / seed}` | change how a body's terrain is generated |
@@ -151,10 +163,13 @@ Adding a small moon to Terra and looking at it:
     autbot call screenshot '{"body":"Pebble","lat":0,"lon":0,"alt":60000,"pitch":-89,"path":"pebble.png"}'
     autbot call remove_body '{"name":"Pebble"}'
 
-`define_body` parameters: `name` (required), `kind`, `parent` (default: the star), `radius` (1 km to
-100,000 km), `surface_gravity`, `orbit` (for example `semi_major_axis` in metres, `inclination` and
-`mean_anomaly` in degrees; `get_body` shows every field), `preset`, `terrain`, `biome`, `atmosphere` (0 to 1),
-`seed` and `spawn` (`[lat, lon]`). Calling it with the name of an existing body changes only the fields you pass.
+`define_body` parameters: `name` (required), `kind`, `parent` (default: the star), any two of `radius` (1 km to
+100,000 km), `mass`, `density`, `surface_gravity` and `escape_velocity` (the rest is derived; values that
+contradict each other are refused), `rotation_period` or `day_length`, `axial_tilt`, `orbit` (`semi_major_axis`
+in metres or `period` in seconds, one derived from the other and the parent's mass; `eccentricity`,
+`inclination` and `mean_anomaly` in degrees; `get_body` shows every field), `preset`, `terrain`, `biome`,
+`atmosphere` (0 to 1), `seed` and `spawn` (`[lat, lon]`). Calling it with the name of an existing body changes
+only the fields you pass, also inside `orbit`. A new planet or moon needs an orbit.
 
 Changing the universe rebuilds terrain and vegetation; the player stays in place when possible. A full worked
 example, a new ocean planet with a moon, is in [PROCGEN.md](PROCGEN.md#worked-example-the-planet-aqua).
@@ -176,7 +191,8 @@ See [SCENES.md](SCENES.md).
 
 - One star system is active. The Universe and Galaxy levels exist in the data model but there is no travel
   between systems.
-- Bodies follow fixed orbits; they do not pull on each other.
+- Bodies follow fixed Kepler orbits; they do not pull on each other's paths. The player and entities feel all
+  of them. More limits of the simulation are in [PHYSICS.md](PHYSICS.md#what-is-not-simulated).
 - Entities and terrain edits belong to one body and are positioned in its site frame.
 - `remove_body` does not delete the entities that were placed on the removed body. Delete them first
   (`delete_entities`).

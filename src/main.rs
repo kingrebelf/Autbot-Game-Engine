@@ -11,6 +11,7 @@ mod mcp;
 #[cfg_attr(not(test), allow(dead_code))]
 mod noise;
 mod perf;
+mod physics;
 mod player;
 mod postfx;
 mod procgen;
@@ -455,12 +456,14 @@ fn run_shot(o: Opts) -> Result<(), String> {
     agent::check_path(&o.out, Some(&["png", "jpg", "jpeg"])).map_err(|e| format!("--out: {e}"))?;
     let mut e = offscreen_engine(&o)?;
     let (w, h) = o.size.unwrap_or((1600, 900));
+    // a shot is a still: the clock stands at --time (or the scene's time) so the same
+    // command always gives the same sun, moon and shadows
+    let scale = std::mem::replace(&mut e.settings.time_scale, 0.0);
     e.update(0.016);
     let t = Instant::now();
     e.settle(120.0);
     println!("streamed {} tiles ({} instances) in {:.2}s", e.forest.resident_tiles(), e.forest.instance_count(), t.elapsed().as_secs_f32());
     // let eye adaptation and scripts settle, without moving the sun
-    let scale = std::mem::replace(&mut e.settings.time_scale, 0.0);
     for _ in 0..60 {
         e.update(0.05);
     }
@@ -647,9 +650,9 @@ impl WinState {
             up: (k(KeyCode::Space) as i32 - (k(KeyCode::ControlLeft) || k(KeyCode::KeyC)) as i32) as f32,
             run: k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight),
             jump: k(KeyCode::Space),
-            ..Default::default()
+            crouch: k(KeyCode::ControlLeft) || k(KeyCode::KeyC),
         };
-        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump;
+        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump || i.crouch;
         if active || self.kbd_active {
             self.engine.input = i;
         }
