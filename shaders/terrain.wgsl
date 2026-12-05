@@ -264,7 +264,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     let moist_n = fbm3(wp, 13, 12u, 2u, body_seed(b) ^ 0xa1u);
     let moist = clamp(moist_n * 0.6 + 0.5 + near_water * 0.6, 0.0, 1.0);
     // litter takes over only under closed canopy: grass and herbs run in under the first trees
-    let forest = smoothstep(0.24, 0.72, i.density);
+    let forest = smoothstep(0.24, 0.62, i.density);
     let conif = i.conif;
 
     // Low-frequency lumps (2.3 m and 0.5 m): the floor is not a billiard table. The same
@@ -345,10 +345,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     // frayed edge: cushions break up into islands over the last half metre
     let fray = mix(0.5, g.a.a, near_w);   // the relief of whatever lies there already
     let moss_raw = moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5;
-    // ragged edge: lobes, bays and outlying cushions from 70 cm down to a hand's width (only
-    // evaluated in the band where the carpet ends)
-    var rag = 0.0;
-    if (dist < 110.0 && moss_raw > 0.52 && moss_raw < 0.96) { rag = fbm3(wp, 3, 1u, 3u, 31u) * 0.16 * (1.0 - smoothstep(60.0, 110.0, dist)); }
+    // ragged edge: the carpet keeps to the hollows and breaks off on the crowns of the 2 m lumps;
+    // closer in, the relief of the litter itself frays it into bays and outlying cushions
+    let rag = -0.10 * crown_w;
     let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest);
     // ... and on the ledges and tops of damp rock
     let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);

@@ -529,7 +529,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             if key.layer == 2 {
                 // ---- fine litter and ground cover (see litter.rs for the meshes)
                 // (the same band where terrain.wgsl lets litter take over from turf)
-                let forest = procgen::smoothstep(0.24, 0.72, dens);
+                let forest = procgen::smoothstep(0.24, 0.62, dens);
                 let broad = 1.0 - conif;
                 let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
                 // the rim of a moss carpet (same fields as moss_raw in terrain.wgsl, without the
