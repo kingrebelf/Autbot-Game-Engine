@@ -31,6 +31,30 @@ pub const SURF_CACTUS: u32 = 13; // waxy green skin, two ribs per repeat with th
 pub const SURF_BAMBOO: u32 = 14; // green culm, one node per repeat
 pub const SURF_COUNT: u32 = 15;
 
+/// The relief rule: how deep each surface really is, in metres, from the highest point of its height
+/// map (alpha of the first texture, 1 = top) down to the lowest (0). Up close the shader traces the
+/// height map over this depth (parallax, self-shadow, cavity shade) and the mesher pushes near-trunk
+/// vertices in by it; 0 means the surface is drawn flat with its normal map only.
+/// `relief_depth()` in shaders/veg.wgsl holds the same numbers (checked by a test).
+pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
+    0.025, // oak: ridges and furrows
+    0.003, // birch: lenticels and peeling curls only
+    0.002, // beech: nearly smooth
+    0.015, // maple
+    0.028, // pine: thick plates, deep furrows
+    0.011, // spruce: round scales
+    0.006, // dead wood: weathering checks
+    0.0, 0.0, 0.0, 0.0, 0.0, // rings, rock, moss, bedrock, litter: flat (ground agent's to set)
+    0.012, // palm: ring scars
+    0.0,   // cactus: the ribs are geometry
+    0.0,   // bamboo
+];
+
+/// Normal-map strength that matches a relief depth on a surface that repeats every `tile` metres.
+pub fn bump_for(depth_m: f32, tile_m: f32) -> f32 {
+    256.0 * depth_m / tile_m
+}
+
 pub const LEAF_OAK: u32 = 0;
 pub const LEAF_BIRCH: u32 = 1;
 pub const LEAF_BEECH: u32 = 2;
@@ -505,21 +529,27 @@ fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let wu = pfbm(u, v, 4, 4, 3, 61) * 0.05 + pfbm(u, v, 17, 13, 2, 67) * 0.022;
     let wv = pfbm(u, v, 4, 3, 3, 65) * 0.09 + pfbm(u, v, 15, 11, 2, 68) * 0.03;
     let (f1, f2, id, _) = pworley_v(u + wu, v + wv, 9, 4, 62);
-    let plate = smoothstep(0.0, 0.26, f2 - f1 + pfbm(u, v, 34, 26, 2, 69) * 0.07);
-    // each plate is a stack of thin flakes: terraces stepping down towards its edge
-    let q = pfbm(u, v, 9, 13, 3, 63) * 0.35 + (1.0 - f1) * 0.9 + id * 0.7;
-    let steps = 5.0;
-    let terrace = (q * steps).floor() / steps;
-    let fr = (q * steps).fract();
-    let edge = 1.0 - smoothstep(0.0, 0.14, fr);
-    let fine = pfbm(u, v, 90, 120, 2, 66);
-    let h = (plate.sqrt() * (0.42 + 0.50 * terrace.fract()) + (0.10 - edge * 0.10) * plate + fine * 0.03).clamp(0.0, 1.0);
-    let tone = (terrace * 2.3 + id).fract();
-    // grey-violet weathered flakes over cinnamon fresh layers; rust-red in the furrow sides
-    let mut c = mix3(Vec3::new(0.105, 0.078, 0.066), Vec3::new(0.135, 0.118, 0.112), tone);
-    c = mix3(c, Vec3::new(0.17, 0.10, 0.06), smoothstep(0.55, 0.95, pfbm(u, v, 14, 14, 3, 64) * 0.5 + 0.5 + 0.3 * edge) * 0.30);
-    c *= (1.0 - edge * 0.30) * (0.9 + 0.2 * fine);
-    c = mix3(Vec3::new(0.060, 0.040, 0.030), mix3(Vec3::new(0.12, 0.062, 0.036), c, smoothstep(0.15, 0.5, plate)), smoothstep(0.0, 0.45, plate));
+    let edge = f2 - f1 + pfbm(u, v, 34, 26, 2, 69) * 0.06;
+    // furrows open and pinch shut along their length; steep sides, a flat floor
+    let wide = 0.15 * (0.5 + 0.9 * smoothstep(-0.4, 0.4, pfbm(u, v, 5, 4, 3, 70)));
+    let plate = smoothstep(wide * 0.3, wide, edge);
+    // A plate is a pile of thin flakes, each lying at its own level and overlapping the ones below:
+    // small irregular scales, slipped differently on every plate, their lower rims lifting.
+    let (g1, g2, gid, goff) = pworley_v(u + wu * 1.5 + id * 0.37, v + wv * 1.5 + id * 0.61, 29, 13, 63);
+    let level = (gid * 4.0).floor().min(3.0) / 3.0;
+    let rim = smoothstep(0.0, 0.16, g2 - g1 + pfbm(u, v, 80, 60, 2, 71) * 0.04);
+    let lift = (0.5 + goff.y * 0.9).clamp(0.0, 1.0);
+    let fib = pfbm(u, v, 70, 9, 2, 66);
+    let fine = pfbm(u, v, 150, 170, 2, 64);
+    let top = 0.48 + 0.27 * level + 0.13 * lift * rim + 0.07 * id + 0.03 * fib + 0.02 * fine - (1.0 - rim) * 0.06;
+    let h = (plate * top + (1.0 - plate) * 0.03 * (1.0 + fine)).clamp(0.0, 1.0);
+    // grey-brown weathered flakes on top, cinnamon where a flake has fallen and bared a fresher layer
+    let weathered = Vec3::new(0.150, 0.126, 0.114);
+    let fresh = Vec3::new(0.205, 0.112, 0.062);
+    let mut c = mix3(fresh, weathered, 0.30 + level * 0.45 + 0.2 * id + 0.2 * fib);
+    c *= (0.88 + 0.20 * fine + 0.10 * fib) * (1.0 - (1.0 - rim) * 0.12);
+    // the furrow is the same bark, older and dirtier: it looks dark because it is deep, not because it is painted
+    c = mix3(Vec3::new(0.090, 0.064, 0.050), c, plate);
     (c, h, 0.86)
 }
 
@@ -722,8 +752,8 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         bark(SURF_BIRCH, 4.6),
         bark(SURF_BEECH, 6.0),
         bark(SURF_MAPLE, 6.0),
-        bark(SURF_PINE, 8.0),
-        bark(SURF_SPRUCE, 6.0),
+        bark(SURF_PINE, bump_for(SURF_RELIEF_M[SURF_PINE as usize], 0.8)),
+        bark(SURF_SPRUCE, bump_for(SURF_RELIEF_M[SURF_SPRUCE as usize], 0.55)),
         Box::new(move || bark_dead(n)),
         Box::new(move || wood_rings(n)),
         Box::new(move || rock_surface(n, 800)),
@@ -1821,4 +1851,17 @@ pub fn half(l: &Layer) -> Layer {
         }
     }
     Layer { n: h, a, b }
+}
+
+#[cfg(test)]
+mod relief_tests {
+    /// The shader keeps its own copy of the relief depths: it must be the table above.
+    #[test]
+    fn shader_relief_table_matches() {
+        let src = include_str!("../shaders/veg.wgsl");
+        let a = src.find("var d = array<f32, 15>(").expect("relief table in veg.wgsl") + 23;
+        let b = a + src[a..].find(")").unwrap();
+        let vals: Vec<f32> = src[a..b].split(",").map(|x| x.trim().parse().unwrap()).collect();
+        assert_eq!(vals.as_slice(), &super::SURF_RELIEF_M[..]);
+    }
 }
