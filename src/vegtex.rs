@@ -1,0 +1,1057 @@
+//! Procedural vegetation textures, generated on the CPU at startup.
+//!
+//! Two texture arrays are produced here, each as a pair of RGBA8 images:
+//!
+//! * surface array (tileable): bark per species, dead wood, end grain, rock, moss.
+//!   A = albedo rgb + height, B = normal.xy + roughness + ambient occlusion.
+//! * leaf array (alpha cut-outs): one twig/spray/frond per layer.
+//!   A = albedo rgb + signed-distance alpha (0.5 = edge), B = normal.xy + translucency + 1.
+//!
+//! Nothing is loaded from disk; every texel comes from the functions below.
+
+use crate::noise::{hashf, smoothstep};
+use crate::treegen::Rng;
+use glam::{Vec2, Vec3};
+use rayon::prelude::*;
+
+pub const SURF_OAK: u32 = 0;
+pub const SURF_BIRCH: u32 = 1;
+pub const SURF_BEECH: u32 = 2;
+pub const SURF_MAPLE: u32 = 3;
+pub const SURF_PINE: u32 = 4;
+pub const SURF_SPRUCE: u32 = 5;
+pub const SURF_DEAD: u32 = 6;
+pub const SURF_RINGS: u32 = 7;
+pub const SURF_ROCK: u32 = 8;
+pub const SURF_MOSS: u32 = 9;
+pub const SURF_COUNT: u32 = 10;
+
+pub const LEAF_OAK: u32 = 0;
+pub const LEAF_BIRCH: u32 = 1;
+pub const LEAF_BEECH: u32 = 2;
+pub const LEAF_MAPLE: u32 = 3;
+pub const LEAF_PINE: u32 = 4;
+pub const LEAF_SPRUCE: u32 = 5;
+pub const LEAF_SHRUB: u32 = 6;
+pub const LEAF_FERN: u32 = 7;
+pub const LEAF_GRASS: u32 = 8;
+pub const LEAF_FLOWER_W: u32 = 9;
+pub const LEAF_FLOWER_Y: u32 = 10;
+pub const LEAF_HERB: u32 = 11;
+pub const LEAF_DEADTWIG: u32 = 12;
+pub const LEAF_COUNT: u32 = 13;
+
+/// One float image pair. `b` is stored already encoded to 0..1.
+#[derive(Clone)]
+pub struct Layer {
+    pub n: usize,
+    pub a: Vec<[f32; 4]>,
+    pub b: Vec<[f32; 4]>,
+}
+
+/// A packed texture array with full mip chains, ready for upload
+/// (layer-major: layer 0 mip 0, layer 0 mip 1, ..., layer 1 mip 0, ...).
+pub struct TexArray {
+    pub size: u32,
+    pub layers: u32,
+    pub mips: u32,
+    pub a: Vec<u8>,
+    pub b: Vec<u8>,
+}
+
+fn srgb_lut() -> Vec<u8> {
+    (0..4096)
+        .map(|i| {
+            let x = i as f32 / 4095.0;
+            let s = if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        })
+        .collect()
+}
+
+/// Pack square layers of equal size into a mip-mapped array.
+pub fn pack(layers: &[Layer], max_mips: u32) -> TexArray {
+    let n = layers[0].n;
+    let full = (n as f32).log2() as u32 + 1;
+    let mips = full.min(max_mips).max(1);
+    let lut = srgb_lut();
+    let packed: Vec<(Vec<u8>, Vec<u8>)> = layers
+        .par_iter()
+        .map(|l| {
+            let (mut a, mut b, mut m) = (l.a.clone(), l.b.clone(), l.n);
+            let (mut oa, mut ob) = (Vec::with_capacity(n * n * 6), Vec::with_capacity(n * n * 6));
+            for level in 0..mips {
+                for p in &a {
+                    for c in 0..3 {
+                        oa.push(lut[(p[c].clamp(0.0, 1.0) * 4095.0) as usize]);
+                    }
+                    oa.push((p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                }
+                for p in &b {
+                    for c in 0..4 {
+                        ob.push((p[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                    }
+                }
+                if level + 1 < mips {
+                    let h = m / 2;
+                    let down = |src: &Vec<[f32; 4]>| -> Vec<[f32; 4]> {
+                        let mut out = vec![[0.0; 4]; h * h];
+                        for y in 0..h {
+                            for x in 0..h {
+                                let mut s = [0.0f32; 4];
+                                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                                    let p = src[(y * 2 + dy) * m + x * 2 + dx];
+                                    for c in 0..4 {
+                                        s[c] += p[c] * 0.25;
+                                    }
+                                }
+                                out[y * h + x] = s;
+                            }
+                        }
+                        out
+                    };
+                    a = down(&a);
+                    b = down(&b);
+                    m = h;
+                }
+            }
+            (oa, ob)
+        })
+        .collect();
+    let mut a = vec![];
+    let mut b = vec![];
+    for (pa, pb) in packed {
+        a.extend_from_slice(&pa);
+        b.extend_from_slice(&pb);
+    }
+    TexArray { size: n as u32, layers: layers.len() as u32, mips, a, b }
+}
+
+// ------------------------------------------------------------ tileable noise
+
+fn pvn(x: f32, y: f32, px: i32, py: i32, s: u32) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let (fx, fy) = (x - xi, y - yi);
+    let (ux, uy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let w = |i: i32, j: i32| hashf((xi as i32 + i).rem_euclid(px), (yi as i32 + j).rem_euclid(py), s);
+    let (a, b, c, d) = (w(0, 0), w(1, 0), w(0, 1), w(1, 1));
+    (a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy) * 2.0 - 1.0
+}
+
+/// Periodic fBm over the unit square, roughly [-1, 1]. `fx`/`fy` = base lattice cells.
+pub fn pfbm(u: f32, v: f32, fx: i32, fy: i32, oct: u32, s: u32) -> f32 {
+    let (mut amp, mut sum, mut norm) = (0.5, 0.0, 0.0);
+    let (mut px, mut py) = (fx, fy);
+    for o in 0..oct {
+        sum += amp * pvn(u * px as f32, v * py as f32, px, py, s.wrapping_add(o * 17));
+        norm += amp;
+        amp *= 0.5;
+        px *= 2;
+        py *= 2;
+    }
+    sum / norm
+}
+
+/// Periodic cellular noise: (nearest distance, second nearest, cell id 0..1).
+pub fn pworley(u: f32, v: f32, fx: i32, fy: i32, s: u32) -> (f32, f32, f32) {
+    let (x, y) = (u * fx as f32, v * fy as f32);
+    let (xi, yi) = (x.floor() as i32, y.floor() as i32);
+    let (mut f1, mut f2, mut id) = (9.0f32, 9.0f32, 0.0);
+    for j in -1..=1 {
+        for i in -1..=1 {
+            let (cx, cy) = ((xi + i).rem_euclid(fx), (yi + j).rem_euclid(fy));
+            let jx = hashf(cx, cy, s);
+            let jy = hashf(cx, cy, s ^ 0x9e37);
+            let d = Vec2::new((xi + i) as f32 + 0.15 + jx * 0.7 - x, (yi + j) as f32 + 0.15 + jy * 0.7 - y).length();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+                id = hashf(cx, cy, s ^ 0x51f1);
+            } else if d < f2 {
+                f2 = d;
+            }
+        }
+    }
+    (f1, f2, id)
+}
+
+fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t.clamp(0.0, 1.0)
+}
+
+/// Build a tileable surface layer from a per-texel function returning
+/// (albedo, height 0..1, roughness). Normals and AO are derived from height.
+pub fn surface<F: Fn(f32, f32) -> (Vec3, f32, f32) + Sync>(n: usize, bump: f32, f: F) -> Layer {
+    let texels: Vec<(Vec3, f32, f32)> = (0..n * n)
+        .into_par_iter()
+        .map(|i| f((i % n) as f32 / n as f32, (i / n) as f32 / n as f32))
+        .collect();
+    let h: Vec<f32> = texels.iter().map(|t| t.1).collect();
+    finish_surface(n, bump, &texels.iter().map(|t| t.0).collect::<Vec<_>>(), &h, &texels.iter().map(|t| t.2).collect::<Vec<_>>(), None)
+}
+
+/// Shared tail for tileable layers: normal from height (plus an optional
+/// per-texel detail normal), cavity AO from a blurred height.
+pub fn finish_surface(n: usize, bump: f32, col: &[Vec3], h: &[f32], rough: &[f32], detail: Option<&[Vec2]>) -> Layer {
+    let at = |x: i32, y: i32| h[(y.rem_euclid(n as i32) as usize) * n + x.rem_euclid(n as i32) as usize];
+    // separable box blur of the height for cavity AO
+    let r = (n / 96).max(2) as i32;
+    let mut tmp = vec![0.0f32; n * n];
+    tmp.par_chunks_mut(n).enumerate().for_each(|(y, row)| {
+        for x in 0..n {
+            let mut s = 0.0;
+            for k in -r..=r {
+                s += at(x as i32 + k, y as i32);
+            }
+            row[x] = s / (2 * r + 1) as f32;
+        }
+    });
+    let mut blur = vec![0.0f32; n * n];
+    blur.par_chunks_mut(n).enumerate().for_each(|(y, row)| {
+        for x in 0..n {
+            let mut s = 0.0;
+            for k in -r..=r {
+                s += tmp[((y as i32 + k).rem_euclid(n as i32) as usize) * n + x];
+            }
+            row[x] = s / (2 * r + 1) as f32;
+        }
+    });
+    let scale = bump * n as f32 / 512.0;
+    let mut a = vec![[0.0f32; 4]; n * n];
+    let mut b = vec![[0.0f32; 4]; n * n];
+    a.par_iter_mut().zip(b.par_iter_mut()).enumerate().for_each(|(i, (pa, pb))| {
+        let (x, y) = ((i % n) as i32, (i / n) as i32);
+        let dx = (at(x + 1, y) - at(x - 1, y)) * scale;
+        let dy = (at(x, y + 1) - at(x, y - 1)) * scale;
+        let mut nv = Vec3::new(-dx, -dy, 1.0);
+        if let Some(d) = detail {
+            nv += Vec3::new(d[i].x, d[i].y, 0.0);
+        }
+        let nv = nv.normalize();
+        let ao = (1.0 - (blur[i] - h[i]).max(0.0) * 2.2).clamp(0.25, 1.0);
+        *pa = [col[i].x, col[i].y, col[i].z, h[i].clamp(0.0, 1.0)];
+        *pb = [nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, rough[i], ao];
+    });
+    Layer { n, a, b }
+}
+
+// --------------------------------------------------------------------- bark
+
+fn bark_oak(n: usize, fx: i32, fy: i32, ridge_c: Vec3, furrow_c: Vec3, depth: f32, s: u32) -> Layer {
+    surface(n, 9.0 * depth, move |u, v| {
+        let warp = pfbm(u, v, 4, 3, 3, s + 11) * 0.03;
+        let (f1, f2, id) = pworley(u + warp, v, fx, fy, s + 21);
+        let (e1, e2, _) = pworley(u - warp * 1.5 + 0.37, v + 0.21, fx - 3, fy, s + 27);
+        let ridge = smoothstep(0.03, 0.34, f2 - f1) * (0.35 + 0.65 * smoothstep(0.0, 0.22, e2 - e1));
+        let (g1, g2, _) = pworley(u + warp * 2.0, v, fx * 3, fy * 2, s + 22);
+        let crack = smoothstep(0.0, 0.10, g2 - g1);
+        let grain = pfbm(u, v, 56, 7, 3, s + 23);
+        let h = (ridge * (0.72 + 0.28 * crack) * (0.8 + 0.4 * id) + grain * 0.07 - f1 * 0.12 * ridge).clamp(0.0, 1.0);
+        let mut c = mix3(furrow_c, ridge_c * (0.82 + 0.36 * id), smoothstep(0.08, 0.75, h));
+        c *= 0.9 + 0.2 * grain;
+        // warm inner bark where furrows open, pale lichen on the ridge tops
+        c = mix3(c, Vec3::new(0.16, 0.085, 0.045), (1.0 - smoothstep(0.0, 0.3, (h - 0.2).abs())) * 0.35);
+        let lichen = smoothstep(0.15, 0.5, pfbm(u, v, 3, 3, 4, s + 31)) * smoothstep(0.55, 0.9, h);
+        c = mix3(c, Vec3::new(0.27, 0.30, 0.22), lichen * 0.45);
+        (c, h, 0.86 + 0.1 * (1.0 - h))
+    })
+}
+
+fn bark_birch(n: usize) -> Layer {
+    surface(n, 3.2, |u, v| {
+        let band = pfbm(u, v, 2, 9, 3, 41);
+        let fine = pfbm(u, v, 24, 96, 2, 42);
+        let mut c = Vec3::new(0.70, 0.68, 0.62) * (0.9 + 0.12 * band + 0.04 * fine);
+        c = mix3(c, Vec3::new(0.74, 0.62, 0.50), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.35); // cream/pink flush
+        let mut h = 0.6 + fine * 0.03;
+        let mut rough = 0.5;
+        // lenticels: thin dark horizontal dashes
+        let (f1, _, id) = pworley(u, v, 5, 30, 44);
+        let dash = (1.0 - smoothstep(0.10, 0.24, f1)) * smoothstep(0.35, 0.5, id);
+        c = mix3(c, Vec3::new(0.06, 0.05, 0.045), dash * 0.9);
+        h -= dash * 0.12;
+        let (g1, _, gid) = pworley(u, v, 11, 64, 45);
+        let dash2 = (1.0 - smoothstep(0.08, 0.2, g1)) * smoothstep(0.5, 0.6, gid);
+        c = mix3(c, Vec3::new(0.20, 0.17, 0.14), dash2 * 0.7);
+        // peeling curls: faint horizontal steps
+        let peel = 1.0 - smoothstep(0.0, 0.05, pfbm(u, v, 2, 26, 2, 46).abs());
+        c *= 1.0 - peel * 0.18;
+        h += peel * 0.05;
+        // black, cracked scars
+        let scar_n = pfbm(u, v * 1.0, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
+        let scar = smoothstep(0.30, 0.42, scar_n);
+        let (k1, k2, _) = pworley(u, v, 14, 9, 49);
+        let cracks = smoothstep(0.0, 0.18, k2 - k1);
+        c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.8 * cracks), scar);
+        h = h * (1.0 - scar) + scar * (0.45 + 0.5 * cracks) ;
+        rough = rough * (1.0 - scar) + 0.95 * scar;
+        (c, h, rough)
+    })
+}
+
+fn bark_beech(n: usize) -> Layer {
+    surface(n, 2.2, |u, v| {
+        let mott = pfbm(u, v, 3, 3, 4, 51);
+        let mut c = Vec3::new(0.29, 0.29, 0.27) * (0.88 + 0.22 * mott);
+        let wrinkle = pfbm(u, v, 2, 44, 2, 52);
+        let streak = smoothstep(0.25, 0.6, pfbm(u, v, 16, 1, 3, 53));
+        c *= 1.0 - streak * 0.22;
+        let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
+        let patch = smoothstep(0.18, 0.30, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
+        c = mix3(c, mix3(Vec3::new(0.40, 0.42, 0.34), Vec3::new(0.50, 0.50, 0.46), id), patch * 0.6);
+        let fine = pfbm(u, v, 64, 64, 2, 56);
+        let h = 0.5 + wrinkle * 0.10 + fine * 0.04 + patch * 0.03;
+        (c * (0.96 + 0.08 * fine), h, 0.72)
+    })
+}
+
+fn bark_pine(n: usize) -> Layer {
+    surface(n, 8.0, |u, v| {
+        let warp = pfbm(u, v, 4, 4, 3, 61) * 0.04;
+        let (f1, f2, id) = pworley(u + warp, v + warp * 0.5, 6, 2, 62);
+        let plate = smoothstep(0.03, 0.16, f2 - f1);
+        let q = pfbm(u, v, 9, 13, 3, 63) * 0.5 + 0.5 + (1.0 - f1) * 0.45 + id * 0.7;
+        let steps = 5.0;
+        let terrace = (q * steps).floor() / steps;
+        let edge = 1.0 - smoothstep(0.0, 0.10, (q * steps).fract());
+        let h = (plate * (0.45 + 0.5 * (terrace.fract() + 0.2).min(1.0)) - edge * 0.06 * plate).clamp(0.0, 1.0);
+        let tone = (terrace * 2.3 + id).fract();
+        let mut c = mix3(Vec3::new(0.34, 0.165, 0.085), Vec3::new(0.25, 0.17, 0.135), tone);
+        c = mix3(c, Vec3::new(0.40, 0.24, 0.13), smoothstep(0.6, 0.9, pfbm(u, v, 20, 20, 2, 64) * 0.5 + 0.5) * 0.5);
+        c *= 1.0 - edge * 0.45;
+        c = mix3(Vec3::new(0.035, 0.022, 0.018), c, plate);
+        (c, h, 0.88)
+    })
+}
+
+fn bark_spruce(n: usize) -> Layer {
+    surface(n, 6.0, |u, v| {
+        let warp = pfbm(u, v, 9, 9, 3, 71) * 0.035;
+        let warp2 = pfbm(u, v, 9, 9, 3, 75) * 0.035;
+        let (f1, f2, id) = pworley(u + warp, v + warp2, 15, 9, 72);
+        let scale = smoothstep(0.0, 0.3, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.08);
+        let fine = pfbm(u, v, 48, 48, 2, 73);
+        let h = (scale * (0.55 + 0.45 * (1.0 - f1 * 0.9)) + fine * 0.06).clamp(0.0, 1.0);
+        let mut c = mix3(Vec3::new(0.19, 0.145, 0.125), Vec3::new(0.27, 0.22, 0.20), id) * (0.9 + 0.2 * fine);
+        c = mix3(Vec3::new(0.085, 0.062, 0.052), c, scale);
+        let lichen = smoothstep(0.35, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale;
+        c = mix3(c, Vec3::new(0.30, 0.34, 0.27), lichen * 0.4);
+        (c, h, 0.9)
+    })
+}
+
+fn bark_dead(n: usize) -> Layer {
+    surface(n, 5.0, |u, v| {
+        let warp = pfbm(u, v, 3, 2, 3, 81) * 0.025;
+        let grain = pfbm(u + warp, v, 44, 2, 4, 82);
+        let cw = ((u * 7.0 + pfbm(u, v, 2, 3, 3, 83) * 1.3).fract() - 0.5).abs() * 2.0;
+        let crack = (1.0 - smoothstep(0.0, 0.07, cw)) * smoothstep(-0.1, 0.25, pfbm(u, v, 3, 2, 3, 85));
+        let stain = pfbm(u, v, 3, 3, 3, 84);
+        let mut c = Vec3::new(0.34, 0.32, 0.29) * (0.78 + 0.3 * grain);
+        c = mix3(c, Vec3::new(0.20, 0.15, 0.11), smoothstep(0.1, 0.6, stain) * 0.55);
+        c = mix3(c, Vec3::new(0.05, 0.04, 0.035), crack);
+        let h = (0.55 + grain * 0.22 - crack * 0.5).clamp(0.0, 1.0);
+        (c, h, 0.85)
+    })
+}
+
+fn wood_rings(n: usize) -> Layer {
+    surface(n, 3.0, |u, v| {
+        let p = Vec2::new(u - 0.5, v - 0.5);
+        let wob = pfbm(u, v, 3, 3, 3, 91) * 0.03;
+        let r = p.length() + wob;
+        let ang = p.y.atan2(p.x);
+        let ring = (r * 150.0 + pfbm(u, v, 5, 5, 2, 92) * 3.0).sin() * 0.5 + 0.5;
+        let mut c = mix3(Vec3::new(0.42, 0.30, 0.17), Vec3::new(0.27, 0.17, 0.09), ring * 0.7);
+        c = mix3(c, Vec3::new(0.22, 0.13, 0.07), 1.0 - smoothstep(0.0, 0.2, r)); // heartwood
+        let ray = ((ang * 9.0 + pfbm(u, v, 4, 4, 2, 93) * 2.0).sin().abs()).powf(40.0) * smoothstep(0.08, 0.3, r);
+        c = mix3(c, Vec3::new(0.05, 0.035, 0.025), ray * 0.9);
+        let weather = pfbm(u, v, 6, 6, 3, 94) * 0.5 + 0.5;
+        c = mix3(c, Vec3::new(0.30, 0.29, 0.27), weather * 0.45);
+        let bark = smoothstep(0.44, 0.47, r);
+        c = mix3(c, Vec3::new(0.08, 0.06, 0.045), bark);
+        (c, (0.5 + ring * 0.12 - ray * 0.4).clamp(0.0, 1.0), 0.8)
+    })
+}
+
+fn rock_surface(n: usize, s: u32) -> Layer {
+    surface(n, 7.0, move |u, v| {
+        let big = pfbm(u, v, 3, 3, 5, s + 1);
+        let mid = pfbm(u, v, 11, 11, 4, s + 2);
+        let speck = pfbm(u, v, 96, 96, 2, s + 3);
+        let (f1, f2, id) = pworley(u + mid * 0.04, v + big * 0.04, 4, 4, s + 4);
+        let crack = 1.0 - smoothstep(0.0, 0.035, f2 - f1);
+        let (g1, g2, _) = pworley(u + big * 0.05, v, 9, 9, s + 5);
+        let crack2 = 1.0 - smoothstep(0.0, 0.03, g2 - g1);
+        let strata = pfbm(u * 0.3 + big * 0.2, v, 2, 22, 2, s + 6);
+        let mut c = mix3(Vec3::new(0.24, 0.235, 0.225), Vec3::new(0.40, 0.385, 0.36), big * 0.5 + 0.5 + mid * 0.3);
+        c = mix3(c, Vec3::new(0.33, 0.28, 0.22), smoothstep(0.1, 0.6, strata) * 0.35);
+        c *= 0.9 + 0.22 * speck + (id - 0.5) * 0.12;
+        c = mix3(c, Vec3::new(0.06, 0.055, 0.05), (crack + crack2 * 0.6).min(1.0) * 0.85);
+        let lich = pworley(u + mid * 0.02, v + big * 0.02, 9, 9, s + 7);
+        let spot = (1.0 - smoothstep(0.05, 0.45 * lich.2, lich.0 + mid * 0.12)) * smoothstep(0.55, 0.7, lich.2) * smoothstep(-0.2, 0.3, big);
+        c = mix3(c, mix3(Vec3::new(0.40, 0.43, 0.34), Vec3::new(0.42, 0.31, 0.10), smoothstep(0.9, 0.93, lich.2)), spot * 0.6);
+        let h = (0.5 + big * 0.2 + mid * 0.16 + speck * 0.04 - crack * 0.45 - crack2 * 0.25 + f1 * 0.1).clamp(0.0, 1.0);
+        (c, h, 0.78 - 0.1 * spot)
+    })
+}
+
+pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
+    surface(n, 7.0, move |u, v| {
+        let (f1, _, id) = pworley(u, v, cells, cells, s + 1);
+        let (g1, _, _) = pworley(u, v, cells * 3, cells * 3, s + 2);
+        let big = pfbm(u, v, 3, 3, 4, s + 3) * 0.5 + 0.5;
+        let fuzz = pfbm(u, v, 128, 128, 2, s + 4);
+        let h = ((1.0 - f1 * f1 * 1.3) * 0.6 + (1.0 - g1) * 0.28 + fuzz * 0.1 + big * 0.1).clamp(0.0, 1.0);
+        let mut c = mix3(Vec3::new(0.030, 0.055, 0.014), Vec3::new(0.085, 0.130, 0.030), h * 0.7 + id * 0.3);
+        c = mix3(c, Vec3::new(0.12, 0.13, 0.045), smoothstep(0.55, 0.9, big) * 0.5);
+        c *= 0.85 + 0.3 * fuzz.abs() + 0.15 * (1.0 - g1);
+        (c, h, 0.95)
+    })
+}
+
+pub fn build_surfaces(n: usize) -> Vec<Layer> {
+    let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
+        Box::new(move || bark_oak(n, 12, 2, Vec3::new(0.215, 0.185, 0.15), Vec3::new(0.045, 0.036, 0.03), 1.0, 100)),
+        Box::new(move || bark_birch(n)),
+        Box::new(move || bark_beech(n)),
+        Box::new(move || bark_oak(n, 18, 3, Vec3::new(0.24, 0.225, 0.20), Vec3::new(0.07, 0.06, 0.052), 0.55, 300)),
+        Box::new(move || bark_pine(n)),
+        Box::new(move || bark_spruce(n)),
+        Box::new(move || bark_dead(n)),
+        Box::new(move || wood_rings(n)),
+        Box::new(move || rock_surface(n, 800)),
+        Box::new(move || moss_surface(n, 20, 900)),
+    ];
+    jobs.par_iter().map(|j| j()).collect()
+}
+
+// --------------------------------------------------------------- cut-outs
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum LeafKind {
+    Oak,
+    Birch,
+    Beech,
+    Maple,
+    Ovate,
+    Lance,
+    Pinna,
+}
+
+#[derive(Clone, Copy)]
+pub struct LeafStyle {
+    pub kind: LeafKind,
+    pub col: Vec3,
+    pub vein: Vec3,
+    pub fold: f32,
+    pub veins: f32,
+}
+
+/// A raster canvas for stamping leaves and twigs. `sd` is the signed distance
+/// to the nearest shape edge in pixels (positive inside).
+pub struct Canvas {
+    pub n: usize,
+    pub wrap: bool,
+    pub col: Vec<Vec3>,
+    pub sd: Vec<f32>,
+    pub nrm: Vec<Vec2>,
+    pub tr: Vec<f32>,
+    pub hgt: Vec<f32>,
+}
+
+impl Canvas {
+    pub fn new(n: usize, wrap: bool) -> Self {
+        Canvas { n, wrap, col: vec![Vec3::ZERO; n * n], sd: vec![-1e3; n * n], nrm: vec![Vec2::ZERO; n * n], tr: vec![0.0; n * n], hgt: vec![0.0; n * n] }
+    }
+
+    #[inline]
+    fn plot(&mut self, x: i32, y: i32, d: f32, col: Vec3, nrm: Vec2, tr: f32, h: f32) {
+        let n = self.n as i32;
+        let (x, y) = if self.wrap {
+            (x.rem_euclid(n), y.rem_euclid(n))
+        } else {
+            if x < 0 || y < 0 || x >= n || y >= n {
+                return;
+            }
+            (x, y)
+        };
+        let i = (y * n + x) as usize;
+        if d > 0.0 {
+            // soft edge blend so shapes anti-alias against what is below
+            let k = d.min(1.0);
+            self.col[i] = if self.sd[i] > 0.0 { self.col[i].lerp(col, k) } else { col };
+            self.nrm[i] = nrm;
+            self.tr[i] = tr;
+            self.hgt[i] = self.hgt[i] + (h - self.hgt[i]) * k;
+            self.sd[i] = self.sd[i].max(d);
+        } else if d > self.sd[i] {
+            if self.sd[i] <= 0.0 {
+                self.col[i] = col; // colour bleed outside the silhouette (clean mips)
+                self.tr[i] = tr;
+            }
+            self.sd[i] = d;
+        }
+    }
+
+    /// Tapered capsule from `a` to `b` (pixels).
+    pub fn seg(&mut self, a: Vec2, b: Vec2, ra: f32, rb: f32, ca: Vec3, cb: Vec3, tr: f32, h: f32) {
+        let pad = ra.max(rb) + 6.0;
+        let lo = a.min(b) - Vec2::splat(pad);
+        let hi = a.max(b) + Vec2::splat(pad);
+        let ab = b - a;
+        let l2 = ab.length_squared().max(1e-6);
+        for y in lo.y.floor() as i32..=hi.y.ceil() as i32 {
+            for x in lo.x.floor() as i32..=hi.x.ceil() as i32 {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
+                let q = a + ab * t;
+                let r = ra + (rb - ra) * t;
+                let off = p - q;
+                let dist = off.length();
+                let d = r - dist;
+                if d < -6.0 {
+                    continue;
+                }
+                let round = (dist / r.max(0.3)).min(1.0);
+                let nrm = off / dist.max(1e-3) * round * 0.75;
+                let c = ca.lerp(cb, t) * (1.0 - 0.3 * round * round);
+                self.plot(x, y, d, c, nrm, tr, h + (1.0 - round * round) * r * 0.01);
+            }
+        }
+    }
+
+    /// One leaf: `base` at the petiole end, pointing along `ang`, `len` pixels long.
+    pub fn leaf(&mut self, base: Vec2, ang: f32, len: f32, st: &LeafStyle, tint: Vec3, h0: f32, seed: u32) {
+        let (s, c) = ang.sin_cos();
+        let ax = Vec2::new(c, s);
+        let ay = Vec2::new(-s, c);
+        let ext = len * 1.05;
+        let cx = base + ax * len * 0.5;
+        let (x0, x1) = ((cx.x - ext).floor() as i32, (cx.x + ext).ceil() as i32);
+        let (y0, y1) = ((cx.y - ext).floor() as i32, (cx.y + ext).ceil() as i32);
+        let phase = hashf(seed as i32, 3, 77);
+        let blem = hashf(seed as i32, 5, 77);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let p = Vec2::new(px as f32 + 0.5, py as f32 + 0.5) - base;
+                let x = p.dot(ax) / len;
+                let y = p.dot(ay) / len;
+                if !(-0.08..=1.08).contains(&x) || y.abs() > 0.62 {
+                    continue;
+                }
+                let (d, vein, bulge, w) = leaf_eval(st, x, y, phase);
+                let d_px = d * len * 0.9;
+                if d_px < -6.0 {
+                    continue;
+                }
+                let nz = pvn(px as f32 * 0.09, py as f32 * 0.09, 4096, 4096, seed);
+                let nz2 = pvn(px as f32 * 0.35, py as f32 * 0.35, 4096, 4096, seed ^ 0x77);
+                let mut col = st.col * tint * (0.86 + 0.20 * nz + 0.08 * nz2);
+                let rel = (y.abs() / w.max(1e-3)).min(1.0);
+                col *= 1.0 - 0.18 * smoothstep(0.75, 1.0, rel); // darker margin
+                col = col.lerp(st.vein * tint.max_element(), vein * 0.6);
+                if blem > 0.86 {
+                    // insect damage / dry spots on some leaves
+                    let spot = smoothstep(0.45, 0.7, pvn(px as f32 * 0.16, py as f32 * 0.16, 4096, 4096, seed ^ 0x99));
+                    col = col.lerp(Vec3::new(0.13, 0.10, 0.035), spot * 0.5);
+                }
+                let nl = Vec2::new(bulge * 0.35, y.signum() * st.fold + (y / w.max(0.02)).clamp(-1.0, 1.0) * 0.22);
+                let nrm = ax * nl.x + ay * nl.y;
+                self.plot(px, py, d_px, col, nrm, 0.92 - 0.5 * vein, h0 + (1.0 - rel) * 0.004);
+            }
+        }
+    }
+
+    /// Convert an alpha cut-out canvas into a texture layer.
+    pub fn into_cutout(self) -> Layer {
+        let n = self.n;
+        let mut a = vec![[0.0f32; 4]; n * n];
+        let mut b = vec![[0.0f32; 4]; n * n];
+        for i in 0..n * n {
+            let c = self.col[i];
+            a[i] = [c.x, c.y, c.z, (0.5 + self.sd[i] / 10.0).clamp(0.0, 1.0)];
+            let nv = Vec3::new(self.nrm[i].x, self.nrm[i].y, 1.0).normalize();
+            b[i] = [nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, self.tr[i], 1.0];
+        }
+        Layer { n, a, b }
+    }
+}
+
+fn tri(x: f32) -> f32 {
+    (x.fract() - 0.5).abs() * 2.0
+}
+
+/// Leaf shape in leaf space (x along the midrib 0..1, y across).
+/// Returns (signed distance in leaf lengths, vein mask, bulge slope, local half width).
+fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32) {
+    let ya = y.abs();
+    if st.kind == LeafKind::Maple {
+        // palmate: five pointed lobes around a centre near the base
+        let q = Vec2::new(x - 0.34, y);
+        let r = q.length();
+        let th = q.y.atan2(q.x);
+        let lobes: [(f32, f32, f32); 6] = [(0.0, 0.66, 0.58), (0.98, 0.58, 0.55), (-0.98, 0.58, 0.55), (1.95, 0.40, 0.55), (-1.95, 0.40, 0.55), (std::f32::consts::PI, 0.22, 0.9)];
+        let (mut rr, mut vein) = (0.21f32, 0.0f32);
+        for (a, l, w) in lobes {
+            let mut dth = (th - a).abs();
+            if dth > std::f32::consts::PI {
+                dth = std::f32::consts::TAU - dth;
+            }
+            let k = (1.0 - dth / w).max(0.0);
+            let teeth = 1.0 + 0.10 * tri(dth * 7.0 / w + phase) * (1.0 - k);
+            rr = rr.max(l * k.powf(0.95) * teeth);
+            vein = vein.max(1.0 - smoothstep(0.0, 0.012, dth * r) - smoothstep(l * 0.8, l, r));
+            let sub = ((dth - w * 0.35).abs() * r).min(1.0);
+            vein = vein.max((1.0 - smoothstep(0.0, 0.006, sub)) * 0.5 * (1.0 - smoothstep(l * 0.3, l * 0.7, r)));
+        }
+        let stalk = if x < 0.34 { 1.0 - smoothstep(0.0, 0.01, ya) } else { 0.0 };
+        return (rr - r, vein.max(stalk).clamp(0.0, 1.0), (th * 5.0).sin() * 0.3, rr.max(0.05));
+    }
+    if !(0.0..=1.0).contains(&x) {
+        return (-(x.min(0.0).abs() + (x - 1.0).max(0.0)) - ya * 0.5 - 0.01, 0.0, 0.0, 0.01);
+    }
+    let shape = |p: f32, q: f32, w: f32| -> f32 {
+        let m = p / (p + q);
+        let peak = m.powf(p) * (1.0 - m).powf(q);
+        w * x.powf(p) * (1.0 - x).powf(q) / peak
+    };
+    let w = match st.kind {
+        LeafKind::Beech => shape(0.75, 0.75, 0.30) * (1.0 + 0.035 * (x * st.veins * std::f32::consts::TAU).cos()),
+        LeafKind::Birch => shape(0.5, 1.05, 0.37) * (1.0 + 0.09 * tri(x * 15.0 + phase) * smoothstep(0.1, 0.3, x)),
+        LeafKind::Ovate => shape(0.8, 0.8, 0.27) * (1.0 + 0.06 * tri(x * 13.0 + phase)),
+        LeafKind::Oak => {
+            let lobe = 0.5 + 0.5 * (std::f32::consts::TAU * (x * 3.6 + phase * 0.3)).cos();
+            shape(0.95, 0.55, 0.37) * (0.48 + 0.52 * lobe * smoothstep(0.0, 0.2, x) + 0.3 * (1.0 - smoothstep(0.0, 0.2, x)))
+        }
+        LeafKind::Lance => shape(0.6, 0.9, 0.13),
+        LeafKind::Pinna => shape(0.25, 0.9, 0.062) * (0.35 + 0.65 * (std::f32::consts::PI * x * 11.0).sin().abs().powf(0.7)),
+        LeafKind::Maple => 0.0,
+    };
+    let d = (w - ya).min(x * 0.9).min((1.0 - x) * 0.9);
+    let mid = 1.0 - smoothstep(0.0, 0.014 * (1.15 - x), ya);
+    let slant = if st.kind == LeafKind::Pinna { 0.4 } else { 0.85 };
+    let sv = (x - ya * slant) * st.veins;
+    let fr = sv.fract();
+    let dv = fr.min(1.0 - fr) / st.veins;
+    let lat = (1.0 - smoothstep(0.0, 0.007, dv)) * (1.0 - smoothstep(w * 0.75, w, ya)) * if st.veins > 0.5 { 1.0 } else { 0.0 };
+    let bulge = (fr * std::f32::consts::TAU).sin();
+    (d, mid.max(lat * 0.7), bulge, w)
+}
+
+struct TwigCfg {
+    style: LeafStyle,
+    leaf_len: (f32, f32),
+    spacing: f32,
+    spread: (f32, f32),
+    petiole: f32,
+    opposite: bool,
+    side_twigs: f32,
+    twig_col: Vec3,
+    hue_var: f32,
+}
+
+struct LeafSpec {
+    base: Vec2,
+    ang: f32,
+    len: f32,
+    tint: Vec3,
+    order: f32,
+}
+
+fn grow_twig(cv: &mut Canvas, rng: &Rng, cfg: &TwigCfg, start: Vec2, ang0: f32, length: f32, width: f32, depth: u32, out: &mut Vec<LeafSpec>) {
+    let n = cv.n as f32;
+    let steps = (length / (cfg.spacing * n)).max(2.0) as u32;
+    let mut p = start;
+    let mut ang = ang0;
+    let mut side = if rng.next() > 0.5 { 1.0 } else { -1.0 };
+    let margin = 6.0;
+    for i in 0..steps {
+        let t = i as f32 / steps as f32;
+        ang += rng.range(-0.12, 0.12);
+        let q = p + Vec2::new(ang.cos(), ang.sin()) * (length / steps as f32);
+        if q.x < margin * 3.0 || q.x > n - margin * 3.0 || q.y > n - margin * 3.0 {
+            break;
+        }
+        let (w0, w1) = (width * (1.0 - t * 0.7), width * (1.0 - (t + 1.0 / steps as f32) * 0.7));
+        cv.seg(p, q, w0.max(0.9), w1.max(0.8), cfg.twig_col, cfg.twig_col * 1.1, 0.05, 0.0);
+        p = q;
+        let sides: &[f32] = if cfg.opposite { &[1.0, -1.0] } else { &[1.0] };
+        for &sgn in sides {
+            let sd = side * sgn;
+            let la = ang + sd * rng.range(cfg.spread.0, cfg.spread.1);
+            let len = rng.range(cfg.leaf_len.0, cfg.leaf_len.1) * n * (1.0 - 0.25 * t * (depth as f32));
+            let pet = cfg.petiole * n * rng.range(0.7, 1.3);
+            let dir = Vec2::new(la.cos(), la.sin());
+            let base = p + dir * pet;
+            let tip = base + dir * len;
+            if tip.x < margin || tip.x > n - margin || tip.y < margin || tip.y > n - margin {
+                continue;
+            }
+            cv.seg(p, base, 1.4, 1.0, cfg.twig_col * 1.3, cfg.style.vein, 0.3, 0.0);
+            let v = rng.range(-1.0, 1.0) * cfg.hue_var;
+            let tint = Vec3::new(1.0 + v * 0.9, 1.0 + v * 0.35, 1.0 - v * 0.5) * rng.range(0.82, 1.12);
+            out.push(LeafSpec { base, ang: la + rng.range(-0.15, 0.15), len, tint, order: rng.next() });
+        }
+        side = -side;
+        if depth == 0 && i > 0 && i + 1 < steps && rng.next() < cfg.side_twigs {
+            let sa = ang + side * rng.range(0.5, 0.9);
+            grow_twig(cv, rng, cfg, p, sa, length * (1.0 - t) * rng.range(0.45, 0.7), width * 0.6, 1, out);
+        }
+    }
+    // terminal leaf
+    let len = rng.range(cfg.leaf_len.0, cfg.leaf_len.1) * n;
+    let dir = Vec2::new(ang.cos(), ang.sin());
+    let tip = p + dir * (len + 3.0);
+    if tip.x > margin && tip.x < n - margin && tip.y < n - margin && tip.y > margin {
+        out.push(LeafSpec { base: p + dir * 2.0, ang, len, tint: Vec3::splat(rng.range(0.9, 1.1)), order: 2.0 });
+    }
+}
+
+fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let mut leaves = vec![];
+    let nf = n as f32;
+    grow_twig(&mut cv, &rng, &cfg, Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2 + rng.range(-0.08, 0.08), nf * 0.78, nf * 0.011, 0, &mut leaves);
+    leaves.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap());
+    for (i, l) in leaves.iter().enumerate() {
+        cv.leaf(l.base, l.ang, l.len, &cfg.style, l.tint, 0.0, seed as u32 * 131 + i as u32);
+    }
+    cv.into_cutout()
+}
+
+fn pine_spray(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let twig = Vec3::new(0.16, 0.095, 0.055);
+    let mut shoots: Vec<(Vec2, f32, f32)> = vec![(Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2, nf * 0.62)];
+    for k in 0..4 {
+        let sgn = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let t = 0.22 + 0.14 * k as f32;
+        shoots.push((Vec2::new(nf * 0.5, nf * 0.62 * t), std::f32::consts::FRAC_PI_2 + sgn * rng.range(0.55, 0.85), nf * rng.range(0.24, 0.34)));
+    }
+    let mut needles = vec![];
+    for (start, ang, len) in shoots {
+        let dir = Vec2::new(ang.cos(), ang.sin());
+        let end = start + dir * len;
+        cv.seg(start, end, nf * 0.012, nf * 0.007, twig, twig * 1.2, 0.0, 0.0);
+        let count = (len / nf * 190.0) as u32 + 46;
+        for i in 0..count {
+            let t = (0.35 + 0.65 * (i as f32 / count as f32)).min(1.0);
+            let base = start + dir * len * t.powf(0.8);
+            let tipness = smoothstep(0.75, 1.0, t);
+            let off = rng.range(0.25, 1.15) * (1.0 - tipness * 0.75) * if rng.next() > 0.5 { 1.0 } else { -1.0 };
+            let na = ang + off + rng.range(-0.1, 0.1);
+            let nl = nf * rng.range(0.13, 0.2);
+            needles.push((base, na, nl, rng.next()));
+        }
+    }
+    for (base, na, nl, r) in needles {
+        let tip = base + Vec2::new(na.cos(), na.sin()) * nl;
+        if tip.x < 5.0 || tip.x > nf - 5.0 || tip.y < 5.0 || tip.y > nf - 5.0 {
+            continue;
+        }
+        let c = Vec3::new(0.030, 0.075, 0.028).lerp(Vec3::new(0.055, 0.11, 0.035), r);
+        cv.seg(base, tip, nf * 0.0034, nf * 0.0016, c * 0.8, c * 1.25 + Vec3::new(0.01, 0.01, 0.0), 0.55, 0.0);
+    }
+    cv.into_cutout()
+}
+
+fn spruce_spray(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let twig = Vec3::new(0.15, 0.10, 0.06);
+    let mut twigs: Vec<(Vec2, Vec2, f32)> = vec![];
+    let main_len = nf * 0.93;
+    let up = std::f32::consts::FRAC_PI_2;
+    twigs.push((Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5 + rng.range(-8.0, 8.0), main_len), nf * 0.009));
+    let rows = 15;
+    for k in 1..rows {
+        let t = k as f32 / rows as f32;
+        let p = Vec2::new(nf * 0.5, main_len * t);
+        let len = nf * 0.46 * (1.0 - t).powf(0.75) * rng.range(0.8, 1.05) * smoothstep(0.0, 0.25, t + 0.12);
+        for sgn in [-1.0f32, 1.0] {
+            let a = up + sgn * rng.range(0.85, 1.05);
+            let e = p + Vec2::new(a.cos(), a.sin()) * len;
+            if e.x < 8.0 || e.x > nf - 8.0 {
+                continue;
+            }
+            twigs.push((p, e, nf * 0.005));
+            // secondary twiglets on the longer side shoots
+            let subs = (len / nf * 14.0) as i32;
+            for j in 1..subs {
+                let st = j as f32 / subs as f32;
+                let sp = p.lerp(e, st);
+                let sl = len * 0.30 * (1.0 - st * 0.6);
+                for s2 in [-1.0f32, 1.0] {
+                    let sa = a + s2 * 0.7 - sgn * 0.12;
+                    let se = sp + Vec2::new(sa.cos(), sa.sin()) * sl;
+                    if se.x > 8.0 && se.x < nf - 8.0 && se.y > 6.0 && se.y < nf - 6.0 {
+                        twigs.push((sp, se, nf * 0.003));
+                    }
+                }
+            }
+        }
+    }
+    for (a, b, w) in &twigs {
+        cv.seg(*a, *b, *w, *w * 0.6, twig, twig * 1.2, 0.0, 0.0);
+    }
+    for (a, b, w) in &twigs {
+        let d = (*b - *a).normalize_or_zero();
+        let ang = d.y.atan2(d.x);
+        let len = (*b - *a).length();
+        let step = nf * 0.0085;
+        let count = (len / step) as u32;
+        for i in 0..=count {
+            let base = *a + d * (i as f32 * step);
+            let fresh = smoothstep(0.75, 1.0, i as f32 / count.max(1) as f32);
+            for sgn in [-1.0f32, 1.0] {
+                let na = ang + sgn * rng.range(0.55, 1.0);
+                let nl = nf * rng.range(0.022, 0.032) * if *w > nf * 0.006 { 0.8 } else { 1.0 };
+                let tip = base + Vec2::new(na.cos(), na.sin()) * nl;
+                if tip.x < 4.0 || tip.x > nf - 4.0 || tip.y < 4.0 || tip.y > nf - 4.0 {
+                    continue;
+                }
+                let c = Vec3::new(0.020, 0.055, 0.028).lerp(Vec3::new(0.045, 0.095, 0.04), rng.next()).lerp(Vec3::new(0.08, 0.15, 0.05), fresh * 0.6);
+                cv.seg(base, tip, nf * 0.0036, nf * 0.0018, c * 0.85, c * 1.2, 0.4, 0.0);
+            }
+        }
+    }
+    cv.into_cutout()
+}
+
+fn fern_frond(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let st = LeafStyle { kind: LeafKind::Pinna, col: Vec3::new(0.060, 0.135, 0.028), vein: Vec3::new(0.11, 0.17, 0.05), fold: 0.25, veins: 9.0 };
+    let rachis = Vec3::new(0.10, 0.12, 0.04);
+    cv.seg(Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5, nf * 0.985), nf * 0.008, nf * 0.002, rachis * 0.8, rachis * 1.3, 0.2, 0.0);
+    let pairs = 25;
+    for k in 0..pairs {
+        let t = 0.10 + 0.88 * k as f32 / pairs as f32;
+        let prof = (smoothstep(0.02, 0.36, t) * (1.0 - t).powf(0.85) * 1.55).min(1.0);
+        let len = nf * 0.47 * prof * rng.range(0.92, 1.05);
+        if len < 6.0 {
+            continue;
+        }
+        let p = Vec2::new(nf * 0.5, nf * t);
+        for sgn in [-1.0f32, 1.0] {
+            let a = std::f32::consts::FRAC_PI_2 + sgn * (1.25 - 0.45 * t + rng.range(-0.05, 0.05));
+            let tint = Vec3::splat(rng.range(0.85, 1.12)) * Vec3::new(1.0 + 0.2 * t, 1.0 + 0.08 * t, 1.0);
+            cv.leaf(p, a, len, &st, tint, 0.0, seed as u32 * 17 + k as u32 * 2 + (sgn > 0.0) as u32);
+        }
+    }
+    cv.into_cutout()
+}
+
+fn grass_tuft(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    for i in 0..58 {
+        let x0 = nf * (0.5 + rng.range(-0.11, 0.11));
+        let lean = rng.range(-1.0, 1.0);
+        let h = nf * rng.range(0.45, 0.94);
+        let x1 = x0 + lean * nf * 0.34;
+        let straw = rng.next();
+        let base = Vec3::new(0.050, 0.105, 0.022).lerp(Vec3::new(0.10, 0.16, 0.035), rng.next());
+        let col = if straw > 0.82 { Vec3::new(0.30, 0.25, 0.11) } else { base };
+        let w = nf * rng.range(0.006, 0.011);
+        let mut prev = Vec2::new(x0, 0.0);
+        let segs = 9;
+        for s in 1..=segs {
+            let t = s as f32 / segs as f32;
+            let p = Vec2::new(x0 + (x1 - x0) * t * t, h * (t - 0.18 * t * t * lean.abs()));
+            if p.x < 6.0 || p.x > nf - 6.0 || p.y > nf - 6.0 {
+                break;
+            }
+            let (ra, rb) = (w * (1.0 - (t - 1.0 / segs as f32) * 0.85), w * (1.0 - t * 0.85));
+            cv.seg(prev, p, ra.max(0.7), rb.max(0.6), col * (0.6 + 0.5 * t), col * (0.65 + 0.5 * t), 0.8, 0.0);
+            prev = p;
+        }
+        if i % 7 == 0 && prev.y > nf * 0.6 {
+            // seed head
+            for k in 0..9 {
+                let q = prev - Vec2::new(0.0, k as f32 * nf * 0.014);
+                let a = rng.range(0.3, 1.2) * if k % 2 == 0 { 1.0 } else { -1.0 };
+                cv.seg(q, q + Vec2::new(a.sin(), a.cos().abs()) * nf * 0.022, nf * 0.005, nf * 0.002, Vec3::new(0.33, 0.27, 0.13), Vec3::new(0.40, 0.33, 0.17), 0.6, 0.0);
+            }
+        }
+    }
+    cv.into_cutout()
+}
+
+fn flower_plant(n: usize, petal: Vec3, petals: u32, centre: Vec3, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let leaf = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.055, 0.125, 0.03), vein: Vec3::new(0.10, 0.17, 0.05), fold: 0.2, veins: 6.0 };
+    let pst = LeafStyle { kind: LeafKind::Lance, col: petal, vein: petal * 0.85, fold: 0.1, veins: 0.0 };
+    let stem = Vec3::new(0.07, 0.13, 0.035);
+    for i in 0..5 {
+        let x0 = nf * (0.5 + rng.range(-0.05, 0.05));
+        let top = Vec2::new(nf * (0.14 + 0.18 * i as f32 + rng.range(-0.03, 0.03)), nf * rng.range(0.55, 0.84));
+        let mut prev = Vec2::new(x0, 0.0);
+        for s in 1..=8 {
+            let t = s as f32 / 8.0;
+            let p = Vec2::new(x0 + (top.x - x0) * t * t.sqrt(), top.y * t);
+            cv.seg(prev, p, nf * 0.006, nf * 0.005, stem, stem, 0.3, 0.0);
+            if s == 3 || s == 5 {
+                let sgn = if (s + i) % 2 == 0 { 1.0 } else { -1.0 };
+                for k in 0..3 {
+                    let a = std::f32::consts::FRAC_PI_2 + sgn * (0.5 + 0.45 * k as f32);
+                    cv.leaf(p, a, nf * rng.range(0.11, 0.16), &leaf, Vec3::splat(rng.range(0.85, 1.1)), 0.0, seed as u32 + i * 31 + s * 7 + k);
+                }
+            }
+            prev = p;
+        }
+        let r = nf * rng.range(0.055, 0.075);
+        let rot = rng.range(0.0, 6.28);
+        for k in 0..petals {
+            let a = rot + k as f32 / petals as f32 * std::f32::consts::TAU;
+            let squash = Vec2::new(a.cos(), a.sin() * 0.75);
+            let pa = squash.y.atan2(squash.x);
+            let mut ps = pst;
+            ps.kind = if petals <= 6 { LeafKind::Ovate } else { LeafKind::Lance };
+            cv.leaf(top + squash * r * 0.12, pa, r * squash.length(), &ps, Vec3::splat(rng.range(0.92, 1.05)), 0.0, 0);
+        }
+        cv.seg(top, top + Vec2::new(0.1, 0.0), r * 0.2, r * 0.2, centre, centre, 0.2, 0.0);
+    }
+    cv.into_cutout()
+}
+
+fn herb_rosette(n: usize, seed: u64) -> Layer {
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.050, 0.12, 0.028), vein: Vec3::new(0.10, 0.17, 0.055), fold: 0.3, veins: 5.0 };
+    let c = Vec2::splat(nf * 0.5);
+    for ring in 0..2 {
+        let count = if ring == 0 { 8 } else { 5 };
+        for k in 0..count {
+            let a = k as f32 / count as f32 * std::f32::consts::TAU + rng.range(-0.2, 0.2) + ring as f32 * 0.4;
+            let len = nf * if ring == 0 { rng.range(0.36, 0.45) } else { rng.range(0.2, 0.28) };
+            let d = Vec2::new(a.cos(), a.sin());
+            cv.seg(c, c + d * nf * 0.05, 2.0, 1.5, st.vein, st.vein, 0.3, 0.0);
+            let v = rng.range(-0.1, 0.1);
+            cv.leaf(c + d * nf * 0.035, a, len, &st, Vec3::new(1.0 + v, 1.0 + v * 0.3, 1.0) * rng.range(0.85, 1.15), 0.0, seed as u32 + k + ring * 50);
+        }
+    }
+    cv.into_cutout()
+}
+
+fn dead_twigs(n: usize, seed: u64) -> Layer {
+    fn rec(cv: &mut Canvas, rng: &Rng, p: Vec2, ang: f32, len: f32, w: f32, depth: u32) {
+        let nf = cv.n as f32;
+        let segs = 4;
+        let mut p = p;
+        let mut a = ang;
+        for s in 0..segs {
+            a += rng.range(-0.22, 0.22);
+            let q = p + Vec2::new(a.cos(), a.sin()) * len / segs as f32;
+            if q.x < 6.0 || q.x > nf - 6.0 || q.y > nf - 6.0 || q.y < 2.0 {
+                return;
+            }
+            let (w0, w1) = (w * (1.0 - s as f32 / segs as f32 * 0.5), w * (1.0 - (s + 1) as f32 / segs as f32 * 0.5));
+            let c = Vec3::new(0.13, 0.105, 0.085) * rng.range(0.8, 1.2);
+            cv.seg(p, q, w0.max(0.8), w1.max(0.7), c, c, 0.0, 0.0);
+            p = q;
+            if depth < 4 && rng.next() < 0.75 {
+                let sgn = if rng.next() > 0.5 { 1.0 } else { -1.0 };
+                rec(cv, rng, p, a + sgn * rng.range(0.4, 0.9), len * rng.range(0.45, 0.7), w1 * 0.7, depth + 1);
+            }
+        }
+    }
+    let mut cv = Canvas::new(n, false);
+    let rng = Rng::new(seed);
+    let nf = n as f32;
+    rec(&mut cv, &rng, Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2, nf * 0.9, nf * 0.012, 0);
+    cv.into_cutout()
+}
+
+pub fn build_leaves(n: usize) -> Vec<Layer> {
+    let twig = Vec3::new(0.075, 0.055, 0.04);
+    let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 },
+                leaf_len: (0.25, 0.33), spacing: 0.085, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.45, twig_col: twig, hue_var: 0.10,
+            }, 11)
+        }),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Birch, col: Vec3::new(0.085, 0.165, 0.034), vein: Vec3::new(0.15, 0.22, 0.07), fold: 0.18, veins: 8.0 },
+                leaf_len: (0.15, 0.20), spacing: 0.062, spread: (0.6, 1.3), petiole: 0.04, opposite: false, side_twigs: 0.7, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
+            }, 12)
+        }),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 },
+                leaf_len: (0.21, 0.27), spacing: 0.075, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.55, twig_col: twig, hue_var: 0.08,
+            }, 13)
+        }),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 },
+                leaf_len: (0.30, 0.38), spacing: 0.17, spread: (0.7, 1.1), petiole: 0.08, opposite: true, side_twigs: 0.3, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
+            }, 14)
+        }),
+        Box::new(move || pine_spray(n, 15)),
+        Box::new(move || spruce_spray(n, 16)),
+        Box::new(move || {
+            twig_cluster(n, TwigCfg {
+                style: LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.066, 0.14, 0.032), vein: Vec3::new(0.13, 0.20, 0.07), fold: 0.2, veins: 7.0 },
+                leaf_len: (0.19, 0.26), spacing: 0.08, spread: (0.6, 1.1), petiole: 0.02, opposite: false, side_twigs: 0.6, twig_col: twig, hue_var: 0.12,
+            }, 17)
+        }),
+        Box::new(move || fern_frond(n, 18)),
+        Box::new(move || grass_tuft(n, 19)),
+        Box::new(move || flower_plant(n, Vec3::new(0.78, 0.78, 0.74), 7, Vec3::new(0.75, 0.55, 0.05), 20)),
+        Box::new(move || flower_plant(n, Vec3::new(0.80, 0.60, 0.04), 5, Vec3::new(0.55, 0.35, 0.03), 21)),
+        Box::new(move || herb_rosette(n, 22)),
+        Box::new(move || dead_twigs(n, 23)),
+    ];
+    jobs.par_iter().map(|j| j()).collect()
+}
+
+/// Bilinear sample of a layer's A and B images (used by the impostor baker).
+pub fn sample(l: &Layer, u: f32, v: f32) -> ([f32; 4], [f32; 4]) {
+    let n = l.n as i32;
+    let x = u * l.n as f32 - 0.5;
+    let y = v * l.n as f32 - 0.5;
+    let (xi, yi) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - xi as f32, y - yi as f32);
+    let mut a = [0.0; 4];
+    let mut b = [0.0; 4];
+    for (dx, dy, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+        let i = ((yi + dy).rem_euclid(n) * n + (xi + dx).rem_euclid(n)) as usize;
+        for c in 0..4 {
+            a[c] += l.a[i][c] * w;
+            b[c] += l.b[i][c] * w;
+        }
+    }
+    (a, b)
+}
+
+/// Half-resolution copy of a layer (cheap prefilter for the impostor baker).
+pub fn half(l: &Layer) -> Layer {
+    let h = l.n / 2;
+    let mut a = vec![[0.0f32; 4]; h * h];
+    let mut b = vec![[0.0f32; 4]; h * h];
+    for y in 0..h {
+        for x in 0..h {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let i = (y * 2 + dy) * l.n + x * 2 + dx;
+                for c in 0..4 {
+                    a[y * h + x][c] += l.a[i][c] * 0.25;
+                    b[y * h + x][c] += l.b[i][c] * 0.25;
+                }
+            }
+        }
+    }
+    Layer { n: h, a, b }
+}

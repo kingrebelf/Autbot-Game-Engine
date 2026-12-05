@@ -19,6 +19,10 @@ mod script;
 mod settings;
 mod terrain;
 mod treegen;
+mod vegtex;
+mod groundtex;
+mod impostor;
+mod vegtex_gpu;
 
 use engine::Engine;
 use glam::Vec3;

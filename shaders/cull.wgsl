@@ -6,7 +6,7 @@
 struct Instance { pos: vec3f, packed: u32 };
 struct Arch {
     lod_d: vec4f,      // distance thresholds: lod0->1, lod1->2, lod2->3, max distance
-    bound: vec4f,      // x center y, y radius, z num lods, w casts shadow
+    bound: vec4f,      // x center y, y radius, z num lods, w shadow: 1 all cascades, 0.5 near cascades, 0 none
 };
 struct SlotInfo { offset: u32, capacity: u32 };
 struct CullParams {
@@ -21,6 +21,9 @@ struct CullParams {
 @group(1) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
 @group(1) @binding(5) var<storage, read_write> visible: array<u32>;
 @group(1) @binding(6) var<uniform> C: CullParams;
+
+const MAX_ARCH: u32 = 24u;   // must match renderer.rs
+const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
 
 fn sphere_visible(view: u32, c: vec3f, r: f32) -> bool {
     for (var i = 0u; i < 6u; i++) {
@@ -62,14 +65,24 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
             if (a.bound.w < 0.5) { continue; }
             // Shadows use cheaper LODs; cascades further out cheaper still.
             l = min(max(lod, select(select(1u, 0u, v == 1u), 2u, v >= 4u)), nl - 1u);
-            if (v >= 3u && arch_i >= 4u) { continue; } // no ground cover in far cascades
+            if (v >= 3u && a.bound.w < 0.75) { continue; } // no ground cover in far cascades
         }
         if (!sphere_visible(v, c, r)) { continue; }
-        let slot = (v * 8u + arch_i) * 4u + l;
+        let slot = (v * MAX_ARCH + arch_i) * 4u + l;
         let s = slots[slot];
         let k = atomicAdd(&args[slot * 5u + 1u], 1u);
         if (k < s.capacity) {
             visible[s.offset + k] = id;
+        }
+        // Main view: inside the cross-fade band the next LOD is drawn as well
+        // (veg.wgsl dithers between the two).
+        if (v == 0u && l + 1u < nl && ds > a.lod_d[l] * LOD_BAND) {
+            let slot2 = slot + 1u;
+            let s2 = slots[slot2];
+            let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);
+            if (k2 < s2.capacity) {
+                visible[s2.offset + k2] = id;
+            }
         }
     }
 }

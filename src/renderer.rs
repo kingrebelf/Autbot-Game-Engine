@@ -9,7 +9,7 @@ use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
-pub const MAX_ARCH: usize = 8;
+pub const MAX_ARCH: usize = 24; // must match cull.wgsl
 pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -145,6 +145,9 @@ pub struct Renderer {
     lod_ranges: Vec<Vec<MeshRange>>,
     arch_buf: wgpu::Buffer,
     arch_cpu: Vec<ArchGpu>,
+    arch_dist: Vec<f32>,
+    bg_vegtex: wgpu::BindGroup,
+    bg_groundtex: wgpu::BindGroup,
     inst_buf: wgpu::Buffer,
     counts_buf: wgpu::Buffer,
     args_buf: wgpu::Buffer,
@@ -433,8 +436,13 @@ impl Renderer {
                 all.indices.extend_from_slice(&m.indices);
             }
             lod_ranges.push(ranges);
-            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, 1.0] });
+            let tree = a.class == crate::treegen::Class::Tree;
+            let shadow = if !a.casts_shadow { 0.0 } else if tree { 1.0 } else { 0.5 };
+            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow] });
         }
+        let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
+        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
         let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
@@ -448,20 +456,23 @@ impl Renderer {
             for a in 0..MAX_ARCH {
                 for l in 0..4 {
                     let slot = (v * MAX_ARCH + a) * 4 + l;
-                    let is_tree = a < 4;
+                    let is_tree = a < archs.len() && archs[a].class == crate::treegen::Class::Tree;
                     let cap: u32 = match (v, is_tree, l) {
                         _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
-                        (0, true, 0) => 24_000,
-                        (0, true, 1) => 96_000,
-                        (0, true, 2) => 220_000,
-                        (0, true, 3) => 900_000,
-                        (0, false, _) => 80_000,
-                        (1, true, 0) => 12_000,
+                        _ if v > 0 && !archs[a].casts_shadow => 0,
+                        (0, true, 0) => 4_000,
+                        (0, true, 1) => 16_000,
+                        (0, true, 2) => 100_000,
+                        (0, true, 3) => 400_000,
+                        (0, false, 0) => 24_000,
+                        (0, false, _) => 40_000,
+                        (1, true, 0) => 4_000,
+                        (1, true, _) => 16_000,
                         (_, true, 0) => 0,
-                        (_, true, 1) => 40_000,
-                        (_, true, 2) => 90_000,
-                        (_, true, 3) => 200_000,
-                        (_, false, _) => 24_000,
+                        (_, true, 1) => 20_000,
+                        (_, true, 2) => 40_000,
+                        (_, true, 3) => 60_000,
+                        (1 | 2, false, _) => 12_000,
                         _ => 0,
                     };
                     slots[slot] = [offset, cap];
@@ -612,7 +623,8 @@ impl Renderer {
         let p_grass_prep = compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep");
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
-        let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg)]);
+        let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
+        let l_terrain = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&bgl_groundtex)]);
         let l_simple = layout(&[Some(&bgl_globals), Some(&bgl_pass)]);
         let msaa_state = |a2c: bool| wgpu::MultisampleState { count: msaa, mask: !0, alpha_to_coverage_enabled: a2c && msaa > 1 };
         let depth_main = |write: bool, cmp: wgpu::CompareFunction| {
@@ -656,7 +668,7 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = render("terrain", &l_storage, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
+        let p_terrain = render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_terrain_shadow = render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
@@ -703,6 +715,9 @@ impl Renderer {
             lod_ranges,
             arch_buf,
             arch_cpu,
+            arch_dist,
+            bg_vegtex,
+            bg_groundtex,
             inst_buf,
             counts_buf,
             args_buf,
@@ -969,7 +984,8 @@ impl Renderer {
         q.write_buffer(&self.pass_buf, 0, &passes);
         // archetype LOD distances
         for (i, a) in self.arch_cpu.iter_mut().enumerate() {
-            a.lod_d = if i < 4 { f.lod_d } else { [f.ground_d * 0.25, f.ground_d, f.ground_d, f.ground_d] };
+            let k = self.arch_dist[i];
+            a.lod_d = if k <= 0.0 { f.lod_d } else { [f.ground_d * 0.22 * k.sqrt(), f.ground_d * k, f.ground_d * k, f.ground_d * k] };
         }
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
         q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
@@ -1053,6 +1069,7 @@ impl Renderer {
             }
             pass.set_pipeline(&self.p_veg_shadow);
             pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             for a in 0..self.lod_ranges.len() {
@@ -1104,6 +1121,7 @@ impl Renderer {
             // vegetation first (big occluders)
             pass.set_pipeline(&self.p_veg);
             pass.set_bind_group(2, &self.bg_veg, &[]);
+            pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             for a in 0..self.lod_ranges.len() {
@@ -1128,12 +1146,13 @@ impl Renderer {
             }
             pass.set_pipeline(&self.p_terrain);
             pass.set_bind_group(2, &self.bg_terrain, &[]);
+            pass.set_bind_group(3, &self.bg_groundtex, &[]);
             pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
             if n_tufts > 0 {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
-                pass.draw(0..27, 0..n_tufts);
+                pass.draw(0..105, 0..n_tufts); // 5 blades x 21 vertices, see grass.wgsl
             }
             pass.set_pipeline(&self.p_sky);
             pass.draw(0..3, 0..1);

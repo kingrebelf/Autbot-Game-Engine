@@ -150,12 +150,18 @@ fn vegetation_mask(p: vec2f) -> f32 {
     return m;
 }
 
+// Natural clearings and glades inside the forest (1 = open ground).
+fn clearing(p: vec2f) -> f32 {
+    return smoothstep(0.60, 0.72, fbm(p / 170.0 + vec2f(7.7), 3u, seed() ^ 0x79u) * 0.5 + 0.5);
+}
+
 fn forest_density(p: vec2f, h: f32, slope: f32) -> f32 {
     let n = fbm(p / 1700.0 + vec2f(3.1), 4u, seed() ^ 0x77u) * 0.5 + 0.5;
     var d = smoothstep(0.30, 0.52, n);
     d *= 1.0 - smoothstep(1050.0, 1300.0, h);
     d *= smoothstep(G.world.y + 1.5, G.world.y + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
+    d *= 1.0 - clearing(p);
     let half = G.world.x * 0.5;
     if (abs(p.x) > half || abs(p.y) > half) { d = 0.0; }
     return d * vegetation_mask(p);
