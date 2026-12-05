@@ -403,12 +403,12 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
     let seed = seed_of(sp);
     let rng = Rng::new(seed ^ 0x51ed);
     let h = sp.height;
-    let beds = 4;
-    let mut y = -0.75 * h;
+    let beds = 6;
+    let mut y = -0.70 * h;
     for k in 0..beds {
-        let thick = h * rng.range(0.30, 0.50);
-        let wide = h * rng.range(0.55, 0.95);
-        let off = Vec3::new(rng.range(-0.22, 0.22) * h, y + thick * 0.5, rng.range(-0.3, 0.3) * h);
+        let thick = h * rng.range(0.18, 0.30);
+        let wide = h * rng.range(0.75, 1.30);
+        let off = Vec3::new(rng.range(-0.45, 0.45) * h, y + thick * 0.5, rng.range(-0.3, 0.3) * h);
         block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick * 1.05, wide * rng.range(0.7, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod, crate::vegtex::SURF_BEDROCK);
         y += thick * rng.range(0.55, 0.8);
     }

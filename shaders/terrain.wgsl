@@ -341,7 +341,7 @@ fn terrain_material(i: VOut) -> GroundMat {
             let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
             let va = select(abs(v.z), abs(v.x), use_x);
             // at grazing angles the few steps would show as stairs: let the relief sink back there
-            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w * smoothstep(0.22, 0.5, va) / tile_far);
+            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w * smoothstep(0.22, 0.5, va) * smoothstep(0.25, 0.6, abs(dot(v, geo_n))) / tile_far);
             let gdx = select(d3x.xy, d3x.zy, use_x);
             let gdy = select(d3y.xy, d3y.zy, use_x);
             var t0 = 0.0;
@@ -356,6 +356,16 @@ fn terrain_material(i: VOut) -> GroundMat {
                 if (below >= 0.0) { t1 = t; d1 = below; break; }
                 t0 = t;
                 d0 = -below;
+            }
+            // close up the six steps show as stairs along bed edges: refine the hit there
+            if (dist < 14.0 && t1 > t0) {
+                for (var r = 0; r < 3; r++) {
+                    let t = (t0 + t1) * 0.5;
+                    let q = p3 + step3 * t;
+                    let hq = textureSampleGrad(ground_a, ground_samp, select(q.xy, q.zy, use_x) + vec2f(0.37, 0.61), G_ROCK, gdx, gdy).a;
+                    let below = t - (1.0 - hq);
+                    if (below >= 0.0) { t1 = t; d1 = below; } else { t0 = t; d0 = -below; }
+                }
             }
             sunk = t0 + (t1 - t0) * d0 / max(d0 + d1, 1e-4);
             pr = p3 + step3 * sunk;
@@ -373,8 +383,8 @@ fn terrain_material(i: VOut) -> GroundMat {
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
         if (blk_w > 0.0) {
-            let blk = cellular3(wp, 1, 3u, 44u);
-            rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.62, 1.12, blk.y) * (1.0 - 0.45 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
+            let blk = cellular3(wpos_add(wp, (up * rot) * (h * 2.0)), 1, 3u, 44u); // flattened cells: ledges, not cobbles
+            rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.72, 1.10, blk.y) * (1.0 - 0.40 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
         let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
