@@ -1,0 +1,831 @@
+//! The biome library and the climate model that places biomes on a planet.
+//!
+//! One table (`BIOMES`) describes every Earth biome the engine knows: where it lives (its climate
+//! envelope), what the ground is made of, how the grass grows and which plants belong to it.
+//! A planet picks any subset with weights (`BiomeSel`); `Climate::build` turns that choice into a
+//! small lookup table over (temperature, moisture) plus a few rows for biomes that follow the
+//! lie of the land instead of the climate (shores, wetlands, salt pans, lava, high mountains).
+//! The CPU (`Climate::sample`, used by physics, placement and queries) and the GPU
+//! (`biome_sample` in shaders/planet.wgsl, used by terrain, grass and far canopy) read the same
+//! table with the same few lines of arithmetic, so they agree on what grows where.
+//!
+//! SPECIES NAMES (for the trees agent). `vegetation` lists plants by name with a relative density.
+//! Names that the tree catalogue does not (yet) know are skipped, see `resolve_species`.
+//! Known today: oak, oak2, birch, birch2, beech, maple, pine, pine2, spruce, spruce2, bush, fern.
+//! Expected (register under exactly these names):
+//!   temperate   ash, lime, hornbeam, chestnut, willow, alder, poplar, aspen, rowan, hazel, holly, yew
+//!   wet west    redwood, douglas_fir, hemlock, cedar, sitka_spruce, bigleaf_maple, tree_fern
+//!   boreal      larch, fir, scots_pine, dwarf_birch, dwarf_willow, juniper
+//!   mountain    stone_pine, mountain_pine, subalpine_fir
+//!   dry warm    cork_oak, holm_oak, olive, cypress, stone_pine, strawberry_tree, rosemary, lavender, broom
+//!   grassland   cottonwood, sagebrush, bur_oak
+//!   savanna     acacia, baobab, marula, elephant_grass
+//!   tropical    kapok, mahogany, fig, rubber_tree, oil_palm, coconut_palm, banana, strangler_fig, liana,
+//!               teak, bamboo, tree_fern
+//!   desert      saguaro, barrel_cactus, prickly_pear, joshua_tree, creosote, date_palm, tamarisk, yucca, agave, mesquite
+//!   wetland     reed, cattail, bald_cypress, mangrove, sedge, sphagnum, cotton_grass, papyrus
+//!   heath       heather, gorse, bilberry, bracken
+//!   coast       marram_grass, sea_buckthorn, pandanus
+
+use crate::procgen::{self, fbm3, smoothstep, wavelength_to_kn, BodyData, WPos};
+use glam::{DVec3, Vec3, Vec4};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Climate cells per axis of the lookup table (temperature x moisture).
+pub const GRID: usize = 8;
+/// Rows after the climate cells: biomes placed by the lie of the land. Order = order of blending.
+pub const AZONAL: [&str; 9] = ["river_floodplain", "marsh", "bog", "sandy_beach", "mangrove", "rocky_coast", "salt_flat", "alpine", "lava_field"];
+/// Entries per body (climate cells + azonal rows) and values per entry.
+pub const LUT_CELLS: usize = GRID * GRID + AZONAL.len();
+pub const LUT_VEC4: usize = 5;
+
+/// One biome of the library.
+pub struct BiomeDef {
+    pub name: &'static str,
+    /// other names accepted when choosing biomes
+    pub aliases: &'static [&'static str],
+    pub about: &'static str,
+    /// Climate envelope: centre and half-width. Temperature runs from 0 (polar) to 1 (equatorial),
+    /// moisture from 0 (arid) to 1 (drenched). Azonal biomes use it as a condition, not a place.
+    pub temp: (f32, f32),
+    pub moist: (f32, f32),
+    /// metres above sea level where it occurs
+    pub altitude: (f32, f32),
+    /// ground slope in degrees where it occurs
+    pub slope: (f32, f32),
+    /// 0 = anywhere, otherwise it keeps within this many metres (height) of the sea
+    pub coast: f32,
+    // ---- ground
+    /// colour of living grass and herbs, as a multiplier on the temperate turf (1,1,1 = today's meadow)
+    pub grass_tint: [f32; 3],
+    /// how much of the open ground carries turf (the rest is bare)
+    pub grass_cover: f32,
+    /// blade height relative to the temperate meadow
+    pub grass_height: f32,
+    /// albedo of the bare ground
+    pub bare: [f32; 3],
+    /// the bare ground is sand (1) or soil (0)
+    pub sand: f32,
+    /// loose stones and gravel on the ground
+    pub stones: f32,
+    /// rock pavement on level ground (lava, frost-shattered summits, desert bedrock)
+    pub bare_rock: f32,
+    /// multiplier on the rock colour
+    pub rock_tint: [f32; 3],
+    /// lying snow or ice (0 none, 1 all year)
+    pub snow: f32,
+    /// standing wetness: darker, glossier ground
+    pub wet: f32,
+    // ---- vegetation
+    /// tree cover (0 none, 0.5 woods and clearings as in the temperate default, 1 closed forest)
+    pub forest: f32,
+    /// share of conifers among the trees
+    pub conifer: f32,
+    /// plants by species name with relative density; unknown names are skipped
+    pub vegetation: &'static [(&'static str, f32)],
+}
+
+const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static str) -> BiomeDef {
+    BiomeDef {
+        name,
+        aliases,
+        about,
+        temp: (0.5, 0.2),
+        moist: (0.5, 0.2),
+        altitude: (0.0, 9000.0),
+        slope: (0.0, 90.0),
+        coast: 0.0,
+        grass_tint: [1.0, 1.0, 1.0],
+        grass_cover: 1.0,
+        grass_height: 1.0,
+        bare: [0.20, 0.15, 0.10],
+        sand: 0.0,
+        stones: 0.0,
+        bare_rock: 0.0,
+        rock_tint: [1.0, 1.0, 1.0],
+        snow: 0.0,
+        wet: 0.0,
+        forest: 0.0,
+        conifer: 0.0,
+        vegetation: &[],
+    }
+}
+
+/// The library. Zonal biomes first (placed by climate), then the azonal ones in `AZONAL` order.
+pub static BIOMES: &[BiomeDef] = &[
+    // ------------------------------------------------------------ cold
+    BiomeDef { temp: (0.03, 0.07), moist: (0.5, 0.5), grass_cover: 0.0, bare: [0.55, 0.60, 0.66], stones: 0.1, snow: 1.0, rock_tint: [0.9, 0.95, 1.05],
+        ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
+    BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [0.78, 0.66, 0.42], grass_cover: 0.62, grass_height: 0.35, bare: [0.17, 0.14, 0.11], stones: 0.45, snow: 0.38, wet: 0.25, forest: 0.02, conifer: 0.5,
+        vegetation: &[("dwarf_birch", 0.5), ("dwarf_willow", 0.5), ("cotton_grass", 1.0), ("sedge", 1.0), ("juniper", 0.2)],
+        ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
+    BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, forest: 0.82, conifer: 0.92,
+        vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("birch", 0.3), ("aspen", 0.2), ("bilberry", 0.6)],
+        ..b("taiga", &["boreal_forest", "boreal"], "boreal conifer forest: spruce, pine, larch, moss and bilberry floor") },
+    // ------------------------------------------------------------ cool and temperate
+    BiomeDef { temp: (0.38, 0.06), moist: (0.62, 0.2), grass_tint: [0.86, 0.92, 0.80], grass_height: 0.8, stones: 0.25, forest: 0.78, conifer: 0.85,
+        vegetation: &[("spruce", 0.8), ("fir", 0.8), ("pine2", 0.6), ("stone_pine", 0.3), ("subalpine_fir", 0.4), ("larch", 0.3), ("rowan", 0.2)],
+        ..b("montane_conifer_forest", &["montane_forest", "montane"], "mountain conifer forest below the tree line") },
+    BiomeDef { temp: (0.50, 0.07), moist: (0.62, 0.12), forest: 0.62, conifer: 0.08,
+        vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("ash", 0.5), ("lime", 0.4), ("hornbeam", 0.4), ("hazel", 0.4), ("fern", 0.6), ("bush", 0.5)],
+        ..b("temperate_broadleaf_forest", &["temperate_forest", "forest", "broadleaf_forest", "deciduous_forest"], "oak, beech and maple woods with meadows and glades (the engine's home look)") },
+    BiomeDef { temp: (0.42, 0.06), moist: (0.50, 0.12), grass_tint: [0.94, 0.97, 0.90], forest: 0.66, conifer: 0.5,
+        vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("aspen", 0.4), ("rowan", 0.3), ("fern", 0.5)],
+        ..b("temperate_mixed_forest", &["mixed_forest"], "broadleaves and conifers together") },
+    BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, forest: 0.95, conifer: 0.7,
+        vegetation: &[("redwood", 0.6), ("douglas_fir", 1.0), ("hemlock", 0.8), ("cedar", 0.7), ("sitka_spruce", 0.7), ("bigleaf_maple", 0.4), ("spruce2", 0.6), ("fern", 1.5), ("tree_fern", 0.2)],
+        ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
+    BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.12, 1.02, 0.66], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
+        vegetation: &[("cottonwood", 0.3), ("bur_oak", 0.2), ("tallgrass", 2.0), ("flower", 1.0), ("flower2", 0.8)],
+        ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
+    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.22, 1.02, 0.58], grass_cover: 0.72, grass_height: 0.55, bare: [0.30, 0.24, 0.16], stones: 0.2, forest: 0.01,
+        vegetation: &[("sagebrush", 1.0), ("feather_grass", 1.5), ("juniper", 0.1)],
+        ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
+    BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [0.80, 0.64, 0.50], grass_cover: 0.9, grass_height: 0.5, bare: [0.09, 0.07, 0.06], stones: 0.25, wet: 0.3, forest: 0.04, conifer: 0.6,
+        vegetation: &[("heather", 2.0), ("gorse", 0.6), ("bilberry", 0.8), ("bracken", 0.8), ("rowan", 0.05), ("birch", 0.05)],
+        ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
+    // ------------------------------------------------------------ warm and dry
+    BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.10, 0.96, 0.56], grass_cover: 0.6, grass_height: 0.6, bare: [0.33, 0.24, 0.15], stones: 0.4, bare_rock: 0.12, rock_tint: [1.15, 1.08, 0.95], forest: 0.28, conifer: 0.25,
+        vegetation: &[("cork_oak", 0.6), ("holm_oak", 0.8), ("olive", 0.6), ("cypress", 0.3), ("stone_pine", 0.5), ("pine2", 0.4), ("strawberry_tree", 0.3), ("rosemary", 1.0), ("lavender", 0.8), ("broom", 0.6), ("bush", 1.0)],
+        ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
+    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.25, 1.02, 0.50], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], forest: 0.2, conifer: 0.0,
+        vegetation: &[("acacia", 1.0), ("baobab", 0.1), ("marula", 0.3), ("elephant_grass", 1.5), ("tallgrass", 1.5)],
+        ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
+    BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.05, 1.00, 0.62], grass_cover: 0.8, bare: [0.30, 0.20, 0.12], forest: 0.6, conifer: 0.0,
+        vegetation: &[("teak", 1.0), ("acacia", 0.5), ("fig", 0.3), ("bamboo", 0.5), ("baobab", 0.05), ("bush", 0.8)],
+        ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
+    BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.62, 1.02, 0.55], grass_cover: 0.9, grass_height: 1.3, bare: [0.20, 0.10, 0.06], wet: 0.5, forest: 1.0, conifer: 0.0,
+        vegetation: &[("kapok", 0.5), ("mahogany", 0.8), ("fig", 0.6), ("strangler_fig", 0.3), ("rubber_tree", 0.6), ("oil_palm", 0.5), ("banana", 0.5), ("tree_fern", 0.6), ("liana", 1.0), ("bamboo", 0.4), ("fern", 2.0)],
+        ..b("tropical_rainforest", &["rainforest", "jungle", "tropical"], "closed evergreen jungle on red clay, dripping wet") },
+    BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72],
+        vegetation: &[("date_palm", 0.02), ("tamarisk", 0.03)],
+        ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
+    BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.06, grass_tint: [1.2, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62],
+        vegetation: &[("saguaro", 0.15), ("barrel_cactus", 0.3), ("prickly_pear", 0.3), ("yucca", 0.2), ("creosote", 0.5)],
+        ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
+    BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.18, 1.00, 0.58], grass_cover: 0.42, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.5, rock_tint: [1.25, 0.98, 0.78], forest: 0.05,
+        vegetation: &[("creosote", 1.0), ("sagebrush", 1.0), ("mesquite", 0.3), ("joshua_tree", 0.15), ("yucca", 0.4), ("agave", 0.4), ("prickly_pear", 0.4)],
+        ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
+    // ------------------------------------------------------------ azonal (see AZONAL for the order)
+    BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_height: 1.3, bare: [0.15, 0.12, 0.08], wet: 0.3, forest: 0.45,
+        vegetation: &[("willow", 1.0), ("alder", 0.8), ("poplar", 0.8), ("cottonwood", 0.5), ("reed", 0.6), ("tallgrass", 1.0)],
+        ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
+    BiomeDef { temp: (0.65, 0.35), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.78, 0.98, 0.56], grass_cover: 0.75, grass_height: 1.6, bare: [0.07, 0.065, 0.045], wet: 0.9, forest: 0.08,
+        vegetation: &[("reed", 2.0), ("cattail", 1.5), ("sedge", 1.0), ("papyrus", 0.3), ("bald_cypress", 0.2), ("willow", 0.2)],
+        ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
+    BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.84, 0.70, 0.44], grass_cover: 0.85, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, forest: 0.06, conifer: 0.9,
+        vegetation: &[("sphagnum", 2.0), ("cotton_grass", 1.5), ("sedge", 1.0), ("dwarf_birch", 0.3), ("scots_pine", 0.1)],
+        ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
+    BiomeDef { temp: (0.6, 0.5), moist: (0.5, 0.5), altitude: (0.0, 3.5), slope: (0.0, 10.0), coast: 3.5, grass_cover: 0.05, grass_tint: [1.0, 1.0, 0.7], grass_height: 0.7, bare: [0.60, 0.52, 0.38], sand: 1.0,
+        vegetation: &[("marram_grass", 1.0), ("coconut_palm", 0.3), ("pandanus", 0.2), ("sea_buckthorn", 0.2)],
+        ..b("sandy_beach", &["beach", "shore"], "pale sand above the waterline") },
+    BiomeDef { temp: (0.88, 0.14), moist: (0.6, 0.5), altitude: (0.0, 3.0), slope: (0.0, 6.0), coast: 3.0, grass_cover: 0.1, grass_tint: [0.7, 1.0, 0.6], bare: [0.10, 0.085, 0.06], wet: 1.0, forest: 0.9,
+        vegetation: &[("mangrove", 2.0), ("pandanus", 0.3)],
+        ..b("mangrove", &["mangrove_coast", "swamp_coast"], "tropical tidal mud with stilt-rooted trees") },
+    BiomeDef { temp: (0.4, 0.4), moist: (0.5, 0.5), altitude: (0.0, 6.0), slope: (0.0, 90.0), coast: 6.0, grass_cover: 0.25, grass_height: 0.5, bare: [0.20, 0.19, 0.17], stones: 1.0, bare_rock: 0.75, rock_tint: [0.85, 0.87, 0.90], wet: 0.3,
+        vegetation: &[("sea_buckthorn", 0.2), ("marram_grass", 0.3)],
+        ..b("rocky_coast", &["rocky_shore", "cliff_coast"], "wave-washed bedrock, boulders and shingle") },
+    BiomeDef { temp: (0.7, 0.3), moist: (0.08, 0.10), altitude: (0.0, 600.0), slope: (0.0, 1.5), grass_cover: 0.0, bare: [0.78, 0.76, 0.72], sand: 1.0, rock_tint: [1.3, 1.25, 1.2],
+        ..b("salt_flat", &["salt_pan", "playa", "salar"], "dead-level white salt crust in desert basins") },
+    BiomeDef { temp: (0.15, 0.2), moist: (0.5, 0.5), altitude: (900.0, 9000.0), grass_tint: [0.85, 0.80, 0.55], grass_cover: 0.3, grass_height: 0.3, bare: [0.20, 0.19, 0.18], stones: 0.9, bare_rock: 0.6, snow: 0.62, rock_tint: [0.95, 0.97, 1.02],
+        vegetation: &[("mountain_pine", 0.1), ("dwarf_willow", 0.3), ("sedge", 0.5)],
+        ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
+    BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], forest: 0.02,
+        vegetation: &[("fern", 0.1)],
+        ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
+];
+
+/// Number of zonal biomes at the head of `BIOMES`.
+pub fn zonal_count() -> usize {
+    BIOMES.len() - AZONAL.len()
+}
+
+/// Index of a biome by name or alias (case, spaces and dashes do not matter).
+pub fn find(name: &str) -> Option<usize> {
+    let n = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    BIOMES.iter().position(|b| b.name == n || b.aliases.contains(&n.as_str()))
+}
+
+/// The closest names to a misspelled one, for error messages.
+fn suggest(name: &str) -> String {
+    let n = name.to_ascii_lowercase();
+    let mut hits: Vec<&str> = BIOMES.iter().filter(|b| b.name.contains(&n) || n.contains(b.name) || b.name.split('_').any(|w| n.contains(w) && w.len() > 3)).map(|b| b.name).collect();
+    if hits.is_empty() {
+        hits = BIOMES.iter().map(|b| b.name).collect();
+    }
+    hits.join(", ")
+}
+
+/// Which biomes a planet uses. JSON: `"all"`, one name, a list of names, or `{name: weight, ...}`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum BiomeSel {
+    Name(String),
+    List(Vec<String>),
+    Weights(BTreeMap<String, f32>),
+}
+
+impl BiomeSel {
+    /// Weight per entry of `BIOMES` (0 = not on this planet).
+    pub fn weights(&self) -> Result<Vec<f32>, String> {
+        let mut w = vec![0.0f32; BIOMES.len()];
+        let mut set = |name: &str, v: f32| -> Result<(), String> {
+            if name.eq_ignore_ascii_case("all") || name.eq_ignore_ascii_case("earth") {
+                for x in w.iter_mut() {
+                    *x = x.max(v);
+                }
+                return Ok(());
+            }
+            let i = find(name).ok_or_else(|| format!("unknown biome '{name}' (did you mean: {}?)", suggest(name)))?;
+            if !(v.is_finite() && v >= 0.0) {
+                return Err(format!("biome '{name}': the weight must be a number >= 0"));
+            }
+            w[i] += v;
+            Ok(())
+        };
+        match self {
+            BiomeSel::Name(n) => set(n, 1.0)?,
+            BiomeSel::List(l) => {
+                for n in l {
+                    set(n, 1.0)?;
+                }
+            }
+            BiomeSel::Weights(m) => {
+                for (n, v) in m {
+                    set(n, *v)?;
+                }
+            }
+        }
+        if w.iter().all(|x| *x <= 0.0) {
+            return Err("no biome selected (give at least one name with a weight above 0, or \"all\")".into());
+        }
+        Ok(w)
+    }
+
+    /// Parse the console form: `forest:3 tundra:1 desert` or `all`.
+    pub fn parse_words(words: &[&str]) -> Result<BiomeSel, String> {
+        let mut m = BTreeMap::new();
+        for w in words {
+            let (n, v) = match w.split_once(':') {
+                Some((n, v)) => (n, v.parse::<f32>().map_err(|_| format!("'{w}': the weight after ':' must be a number"))?),
+                None => (*w, 1.0),
+            };
+            *m.entry(n.to_string()).or_insert(0.0) += v;
+        }
+        let sel = BiomeSel::Weights(m);
+        sel.weights()?;
+        Ok(sel)
+    }
+}
+
+/// Species of a biome that the catalogue knows: (index into `known`, density). Unknown names are skipped.
+pub fn resolve_species(biome: usize, known: &[&str]) -> Vec<(usize, f32)> {
+    BIOMES[biome].vegetation.iter().filter_map(|(n, d)| known.iter().position(|k| k == n).map(|i| (i, *d))).collect()
+}
+
+/// What the ground and the plants are like at one place: a blend of biome rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BiomeSample {
+    pub grass_tint: Vec3,
+    pub grass_cover: f32,
+    pub bare: Vec3,
+    pub sand: f32,
+    pub rock_tint: Vec3,
+    pub grass_height: f32,
+    pub forest: f32,
+    pub conifer: f32,
+    pub snow: f32,
+    pub wet: f32,
+    pub stones: f32,
+    pub bare_rock: f32,
+}
+
+impl BiomeSample {
+    fn from_rows(v: &[Vec4]) -> Self {
+        BiomeSample {
+            grass_tint: v[0].truncate(),
+            grass_cover: v[0].w,
+            bare: v[1].truncate(),
+            sand: v[1].w,
+            rock_tint: v[2].truncate(),
+            grass_height: v[2].w,
+            forest: v[3].x,
+            conifer: v[3].y,
+            snow: v[3].z,
+            wet: v[3].w,
+            stones: v[4].x,
+            bare_rock: v[4].y,
+        }
+    }
+}
+
+fn rows_of(d: &BiomeDef) -> [Vec4; LUT_VEC4] {
+    [
+        Vec4::new(d.grass_tint[0], d.grass_tint[1], d.grass_tint[2], d.grass_cover),
+        Vec4::new(d.bare[0], d.bare[1], d.bare[2], d.sand),
+        Vec4::new(d.rock_tint[0], d.rock_tint[1], d.rock_tint[2], d.grass_height),
+        Vec4::new(d.forest, d.conifer, d.snow, d.wet),
+        Vec4::new(d.stones, d.bare_rock, 0.0, 0.0),
+    ]
+}
+
+/// The climate fields at a point: temperature, moisture, and two masks for the azonal biomes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClimatePoint {
+    /// 0 polar .. 1 equatorial, colder with height
+    pub temp: f32,
+    /// 0 arid .. 1 drenched
+    pub moist: f32,
+    /// patches where lava fields lie (noise, -1..1)
+    pub lava: f32,
+    /// local variation used by shores, basins and wetlands (noise, -1..1)
+    pub local: f32,
+}
+
+/// A planet's compiled biome placement. Twin of the `clim*`/`lut` data in shaders/planet.wgsl.
+#[derive(Clone, Debug)]
+pub struct Climate {
+    pub sel: BiomeSel,
+    /// weight per entry of `BIOMES`
+    pub weights: Vec<f32>,
+    /// temperature lost per metre above the sea
+    pub lapse: f32,
+    pub temp_kn: (i32, u32),
+    pub moist_kn: (i32, u32),
+    /// 1 where the azonal biome of that row is on this planet
+    pub azonal: [f32; AZONAL.len()],
+    /// zonal biome of each climate cell (index into `BIOMES`)
+    pub cell_biome: [u8; GRID * GRID],
+    /// `LUT_CELLS` x `LUT_VEC4` values: the climate cells row by row (moisture major), then the azonal rows
+    pub lut: Vec<Vec4>,
+}
+
+impl Climate {
+    /// Compile a selection for `body` (whose terrain must already be compiled: the placement is
+    /// balanced against the land this planet really has).
+    pub fn build(body: &BodyData, sel: &BiomeSel) -> Result<Climate, String> {
+        let weights = sel.weights()?;
+        let nz = zonal_count();
+        let r = body.radius as f32;
+        let mut c = Climate {
+            sel: sel.clone(),
+            weights: weights.clone(),
+            lapse: 1.0 / 2600.0,
+            temp_kn: wavelength_to_kn((r * 0.16).max(2000.0)),
+            moist_kn: wavelength_to_kn((r * 0.20).max(2500.0)),
+            azonal: [0.0; AZONAL.len()],
+            cell_biome: [0; GRID * GRID],
+            lut: vec![Vec4::ZERO; LUT_CELLS * LUT_VEC4],
+        };
+        for (k, name) in AZONAL.iter().enumerate() {
+            let i = find(name).expect("azonal biome in the table");
+            c.azonal[k] = if weights[i] > 0.0 { 1.0 } else { 0.0 };
+        }
+        let zonal: Vec<usize> = (0..nz).filter(|i| weights[*i] > 0.0).collect();
+        // A planet of azonal biomes only (a lava world, a salt world) still needs something under them.
+        let zonal: Vec<usize> = if zonal.is_empty() {
+            let first = (nz..BIOMES.len()).find(|i| weights[*i] > 0.0).unwrap();
+            for k in 0..AZONAL.len() {
+                if find(AZONAL[k]) == Some(first) {
+                    c.azonal[k] = 2.0; // everywhere
+                }
+            }
+            vec![find("rocky_desert").unwrap()]
+        } else {
+            zonal
+        };
+        // How much land each climate cell holds on this planet.
+        let mut land = [0.0f32; GRID * GRID];
+        let mut rng = procgen::Rng::new(body.seed as u64 ^ 0xb10e);
+        let mut total = 0.0;
+        for _ in 0..4000 {
+            let z = rng.next() * 2.0 - 1.0;
+            let a = rng.next() * std::f64::consts::TAU;
+            let s = (1.0 - z * z).sqrt();
+            let dir = DVec3::new(s * a.cos(), z, s * a.sin());
+            let p = WPos::from_d(dir * body.radius);
+            let h = body.height_base(p, dir.as_vec3());
+            if body.has_water && h < body.sea_level {
+                continue;
+            }
+            let cp = c.point(body, p, dir.as_vec3(), h);
+            let ix = ((cp.temp * GRID as f32) as usize).min(GRID - 1);
+            let iy = ((cp.moist * GRID as f32) as usize).min(GRID - 1);
+            land[iy * GRID + ix] += 1.0;
+            total += 1.0;
+        }
+        if total < 1.0 {
+            land = [1.0; GRID * GRID];
+            total = (GRID * GRID) as f32;
+        }
+        // Each cell goes to the selected biome whose climate is nearest; a bias per biome is then
+        // adjusted until the land areas follow the weights (a biome that is not selected simply
+        // never wins, so its climate is taken over by the nearest one that is).
+        let wsum: f32 = zonal.iter().map(|i| weights[*i]).sum();
+        let mut bias = vec![0.0f32; zonal.len()];
+        let assign = |bias: &[f32], cells: &mut [u8; GRID * GRID]| {
+            for iy in 0..GRID {
+                for ix in 0..GRID {
+                    let (t, m) = ((ix as f32 + 0.5) / GRID as f32, (iy as f32 + 0.5) / GRID as f32);
+                    let mut best = (f32::MAX, 0usize);
+                    for (k, i) in zonal.iter().enumerate() {
+                        let d = &BIOMES[*i];
+                        let (dt, dm) = ((t - d.temp.0) / 0.25, (m - d.moist.0) / 0.25);
+                        let s = dt * dt + dm * dm - bias[k];
+                        if s < best.0 {
+                            best = (s, *i);
+                        }
+                    }
+                    cells[iy * GRID + ix] = best.1 as u8;
+                }
+            }
+        };
+        for it in 0..60 {
+            assign(&bias, &mut c.cell_biome);
+            let rate = 0.6 / (1.0 + it as f32 * 0.08);
+            for (k, i) in zonal.iter().enumerate() {
+                let area: f32 = (0..GRID * GRID).filter(|j| c.cell_biome[*j] as usize == *i).map(|j| land[j]).sum::<f32>() / total;
+                bias[k] += rate * (weights[*i] / wsum - area);
+            }
+        }
+        assign(&bias, &mut c.cell_biome);
+        for j in 0..GRID * GRID {
+            let rows = rows_of(&BIOMES[c.cell_biome[j] as usize]);
+            c.lut[j * LUT_VEC4..(j + 1) * LUT_VEC4].copy_from_slice(&rows);
+        }
+        for (k, name) in AZONAL.iter().enumerate() {
+            let rows = rows_of(&BIOMES[find(name).unwrap()]);
+            let j = GRID * GRID + k;
+            c.lut[j * LUT_VEC4..(j + 1) * LUT_VEC4].copy_from_slice(&rows);
+        }
+        Ok(c)
+    }
+
+    /// Climate at `p` (a point on the datum sphere of `body`, `up` = its direction, `h` = terrain height).
+    /// Twin of `climate_point` in planet.wgsl.
+    pub fn point(&self, body: &BodyData, p: WPos, up: Vec3, h: f32) -> ClimatePoint {
+        let seed = body.seed;
+        let alt = (h - body.zero_level()).max(0.0);
+        let lat = up.y.abs();
+        // borders wander: noise from 3 km down to 800 m pushes the climate about by a fraction of a cell
+        let d1 = fbm3(p, 5, 14, 3, seed ^ 0xc3);
+        let d2 = fbm3(p, 3, 13, 3, seed ^ 0xc4);
+        let temp = 1.0 - lat.powf(1.4) * 1.02 - alt * self.lapse + 0.10 * fbm3(p, self.temp_kn.0, self.temp_kn.1, 2, seed ^ 0xc1) + 0.035 * d1;
+        let moist = 0.5 + 0.60 * fbm3(p, self.moist_kn.0, self.moist_kn.1, 3, seed ^ 0xc2) + 0.14 * (lat * 7.0).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) + 0.04 * d2;
+        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5), local: d2 }
+    }
+
+    fn cell(&self, j: usize) -> [Vec4; LUT_VEC4] {
+        let mut o = [Vec4::ZERO; LUT_VEC4];
+        o.copy_from_slice(&self.lut[j * LUT_VEC4..(j + 1) * LUT_VEC4]);
+        o
+    }
+
+    /// Weights of the azonal rows at a place, in `AZONAL` order. Twin of `azonal_weights` in planet.wgsl.
+    pub fn azonal_weights(&self, cp: ClimatePoint, alt: f32, slope: f32) -> [f32; AZONAL.len()] {
+        let flat = 1.0 - smoothstep(0.012, 0.045, slope);
+        let low = alt + cp.local * 2.0;
+        let r = [
+            (1.0 - smoothstep(5.0, 11.0, low)) * flat * smoothstep(0.25, 0.35, cp.temp),
+            (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.moist) * smoothstep(0.32, 0.42, cp.temp),
+            (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.moist) * (1.0 - smoothstep(0.32, 0.42, cp.temp)),
+            (1.0 - smoothstep(1.6, 3.4, alt + cp.local * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
+            (1.0 - smoothstep(1.2, 3.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist),
+            (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.local + slope * 2.0),
+            (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local),
+            smoothstep(0.26, 0.40, alt * self.lapse) * (1.0 - smoothstep(0.24, 0.34, cp.temp)),
+            smoothstep(0.30, 0.38, cp.lava),
+        ];
+        std::array::from_fn(|k| if self.azonal[k] > 1.5 { 1.0 } else { self.azonal[k] * r[k] })
+    }
+
+    /// The blend of biome rows at a place. Twin of `biome_sample` in planet.wgsl.
+    pub fn sample(&self, cp: ClimatePoint, alt: f32, slope: f32) -> BiomeSample {
+        let g = GRID as f32;
+        let (x, y) = ((cp.temp * g - 0.5).clamp(0.0, g - 1.0), (cp.moist * g - 0.5).clamp(0.0, g - 1.0));
+        let (x0, y0) = ((x.floor() as usize).min(GRID - 2), (y.floor() as usize).min(GRID - 2));
+        // a narrow ecotone: the blend runs over the middle half of the way between two cells
+        let (fx, fy) = (smoothstep(0.25, 0.75, x - x0 as f32), smoothstep(0.25, 0.75, y - y0 as f32));
+        let (c00, c10, c01, c11) = (self.cell(y0 * GRID + x0), self.cell(y0 * GRID + x0 + 1), self.cell((y0 + 1) * GRID + x0), self.cell((y0 + 1) * GRID + x0 + 1));
+        let mut v = [Vec4::ZERO; LUT_VEC4];
+        for k in 0..LUT_VEC4 {
+            v[k] = c00[k].lerp(c10[k], fx).lerp(c01[k].lerp(c11[k], fx), fy);
+        }
+        let w = self.azonal_weights(cp, alt, slope);
+        for (k, wk) in w.iter().enumerate() {
+            if *wk > 0.0 {
+                let row = self.cell(GRID * GRID + k);
+                for i in 0..LUT_VEC4 {
+                    v[i] = v[i].lerp(row[i], *wk);
+                }
+            }
+        }
+        BiomeSample::from_rows(&v)
+    }
+
+    /// Name of the biome that rules at a place.
+    pub fn name(&self, cp: ClimatePoint, alt: f32, slope: f32) -> &'static str {
+        let w = self.azonal_weights(cp, alt, slope);
+        for k in (0..AZONAL.len()).rev() {
+            if w[k] > 0.5 {
+                return AZONAL[k];
+            }
+        }
+        let ix = ((cp.temp * GRID as f32) as usize).min(GRID - 1);
+        let iy = ((cp.moist * GRID as f32) as usize).min(GRID - 1);
+        BIOMES[self.cell_biome[iy * GRID + ix] as usize].name
+    }
+
+    /// How common a species is in the biome whose climate holds this point: its listed density,
+    /// or a trace where the biome does not list it. Names the library never mentions count fully.
+    pub fn species_weight(&self, cp: ClimatePoint, species: &str) -> f32 {
+        if species.is_empty() {
+            return 1.0;
+        }
+        let d = &BIOMES[self.zonal_at(cp)];
+        d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, w)| *w).unwrap_or(0.03)
+    }
+
+    /// Index into `BIOMES` of the zonal biome whose climate cell holds this point.
+    pub fn zonal_at(&self, cp: ClimatePoint) -> usize {
+        let ix = ((cp.temp * GRID as f32) as usize).min(GRID - 1);
+        let iy = ((cp.moist * GRID as f32) as usize).min(GRID - 1);
+        self.cell_biome[iy * GRID + ix] as usize
+    }
+}
+
+/// The library as JSON, for `list_biomes` and the docs.
+pub fn catalogue() -> serde_json::Value {
+    let nz = zonal_count();
+    serde_json::Value::Array(
+        BIOMES
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                serde_json::json!({
+                    "name": d.name, "aliases": d.aliases, "about": d.about, "placed_by": if i < nz { "climate" } else { "terrain" },
+                    "climate": {"temperature": [d.temp.0 - d.temp.1, d.temp.0 + d.temp.1], "moisture": [d.moist.0 - d.moist.1, d.moist.0 + d.moist.1],
+                                "altitude_m": [d.altitude.0, d.altitude.1], "slope_deg": [d.slope.0, d.slope.1], "within_m_of_sea_level": d.coast},
+                    "ground": {"grass_tint": d.grass_tint, "grass_cover": d.grass_cover, "grass_height": d.grass_height, "bare_colour": d.bare, "sand": d.sand,
+                               "stones": d.stones, "bare_rock": d.bare_rock, "rock_tint": d.rock_tint, "snow": d.snow, "wetness": d.wet},
+                    "forest": d.forest, "conifer_share": d.conifer,
+                    "vegetation": d.vegetation.iter().map(|(n, w)| serde_json::json!({"species": n, "density": w})).collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn planet(seed: u32, sel: &BiomeSel) -> BodyData {
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap().with_biomes(sel).unwrap()
+    }
+
+    fn mix(pairs: &[(&str, f32)]) -> BiomeSel {
+        BiomeSel::Weights(pairs.iter().map(|(n, w)| (n.to_string(), *w)).collect())
+    }
+
+    /// Land area fraction per biome name over the whole planet.
+    fn areas(body: &BodyData, n: usize) -> BTreeMap<&'static str, f32> {
+        let mut rng = procgen::Rng::new(99);
+        let mut m: BTreeMap<&'static str, f32> = BTreeMap::new();
+        let mut total = 0.0;
+        for _ in 0..n {
+            let z = rng.next() * 2.0 - 1.0;
+            let a = rng.next() * std::f64::consts::TAU;
+            let s = (1.0 - z * z).sqrt();
+            let dir = DVec3::new(s * a.cos(), z, s * a.sin());
+            let h = body.height_dir(dir, &[]);
+            if h < body.sea_level {
+                continue;
+            }
+            let c = body.climate.as_ref().unwrap();
+            let cp = c.point(body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+            *m.entry(BIOMES[c.zonal_at(cp)].name).or_insert(0.0) += 1.0;
+            total += 1.0;
+        }
+        for v in m.values_mut() {
+            *v /= total;
+        }
+        m
+    }
+
+    #[test]
+    fn the_library_is_complete_and_consistent() {
+        let wanted = ["temperate_broadleaf_forest", "temperate_mixed_forest", "temperate_rainforest", "taiga", "montane_conifer_forest", "tundra", "alpine", "ice_sheet", "prairie", "steppe", "heath",
+            "mediterranean_scrub", "savanna", "tropical_rainforest", "tropical_dry_forest", "hot_desert", "rocky_desert", "semi_arid_shrubland", "salt_flat", "marsh", "bog", "mangrove", "sandy_beach",
+            "rocky_coast", "river_floodplain", "lava_field"];
+        for n in wanted {
+            assert!(find(n).is_some(), "biome '{n}' is missing");
+        }
+        // the azonal rows sit at the end, in blending order
+        for (k, n) in AZONAL.iter().enumerate() {
+            assert_eq!(find(n), Some(zonal_count() + k), "{n}");
+        }
+        for (i, d) in BIOMES.iter().enumerate() {
+            assert_eq!(find(d.name), Some(i), "name '{}' is taken twice", d.name);
+            for a in d.aliases {
+                assert_eq!(find(a), Some(i), "alias '{a}' of {} is ambiguous", d.name);
+            }
+            assert!(d.grass_cover >= 0.0 && d.grass_cover <= 1.0 && d.forest >= 0.0 && d.forest <= 1.0 && d.snow <= 1.0 && d.wet <= 1.0, "{}", d.name);
+            assert!(!d.about.is_empty());
+        }
+        assert_eq!(find("Tropical Rainforest"), find("jungle"));
+    }
+
+    #[test]
+    fn placement_is_deterministic() {
+        let sel = mix(&[("forest", 3.0), ("tundra", 1.0), ("hot_desert", 1.0), ("tropical_rainforest", 1.0)]);
+        let (a, b2) = (planet(7, &sel), planet(7, &sel));
+        let (ca, cb) = (a.climate.as_ref().unwrap(), b2.climate.as_ref().unwrap());
+        assert_eq!(ca.cell_biome, cb.cell_biome);
+        assert_eq!(ca.lut, cb.lut);
+        let dir = DVec3::new(0.3, 0.5, -0.8).normalize();
+        let p = WPos::from_d(dir * a.radius);
+        let h = a.height_dir(dir, &[]);
+        assert_eq!(ca.point(&a, p, dir.as_vec3(), h), cb.point(&b2, p, dir.as_vec3(), h));
+        assert_eq!(a.biome_name(p, dir.as_vec3(), h, 0.0), b2.biome_name(p, dir.as_vec3(), h, 0.0));
+        // another seed gives another planet
+        let c = planet(8, &sel);
+        let mut differ = 0;
+        let mut rng = procgen::Rng::new(5);
+        for _ in 0..200 {
+            let d = DVec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5).normalize();
+            let p = WPos::from_d(d * a.radius);
+            if a.biome_name(p, d.as_vec3(), a.height_dir(d, &[]), 0.0) != c.biome_name(p, d.as_vec3(), c.height_dir(d, &[]), 0.0) {
+                differ += 1;
+            }
+        }
+        assert!(differ > 20, "seeds 7 and 8 gave nearly the same biome map ({differ} of 200 points differ)");
+    }
+
+    #[test]
+    fn area_follows_the_weights() {
+        let sel = mix(&[("forest", 3.0), ("tundra", 1.0), ("hot_desert", 1.0), ("tropical_rainforest", 1.0)]);
+        let body = planet(1337, &sel);
+        let a = areas(&body, 6000);
+        let get = |n: &str| a.get(n).copied().unwrap_or(0.0);
+        let (f, t, d, r) = (get("temperate_broadleaf_forest"), get("tundra"), get("hot_desert"), get("tropical_rainforest"));
+        assert!((f + t + d + r - 1.0).abs() < 1e-3, "only the selected biomes appear: {a:?}");
+        assert!(f > 0.30 && f < 0.70, "forest should cover about half the land: {a:?}");
+        for (n, v) in [("tundra", t), ("hot_desert", d), ("tropical_rainforest", r)] {
+            assert!(v > 0.05 && v < 0.32, "{n} should cover about a sixth of the land: {a:?}");
+            assert!(v < f, "{n} must be rarer than forest: {a:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_biome_covers_the_planet() {
+        for name in ["hot_desert", "tundra", "tropical_rainforest"] {
+            let body = planet(3, &BiomeSel::Name(name.into()));
+            let a = areas(&body, 1500);
+            assert_eq!(a.len(), 1, "{a:?}");
+            assert!(a.contains_key(name));
+        }
+        // an azonal biome alone covers everything too
+        let lava = planet(3, &BiomeSel::Name("lava_field".into()));
+        let c = lava.climate.as_ref().unwrap();
+        let s = c.sample(ClimatePoint { temp: 0.5, moist: 0.5, lava: -1.0, local: 0.0 }, 300.0, 0.0);
+        assert!(s.bare_rock > 0.99 && s.grass_cover < 0.05);
+    }
+
+    #[test]
+    fn all_biomes_appear_on_an_all_planet() {
+        let body = planet(11, &BiomeSel::Name("all".into()));
+        let a = areas(&body, 8000);
+        assert!(a.len() >= zonal_count() - 3, "an 'all' planet shows only {} zonal biomes: {a:?}", a.len());
+    }
+
+    #[test]
+    fn unknown_names_are_refused_and_unknown_species_skipped() {
+        let e = BiomeSel::Name("forrest".into()).weights().unwrap_err();
+        assert!(e.contains("unknown biome"), "{e}");
+        assert!(BiomeSel::parse_words(&["forest:3", "tundra:1", "desert"]).is_ok());
+        assert!(BiomeSel::parse_words(&["forest:x"]).is_err());
+        assert!(mix(&[("forest", 0.0)]).weights().is_err());
+        let known = ["oak", "beech", "pine"];
+        let i = find("temperate_broadleaf_forest").unwrap();
+        let sp = resolve_species(i, &known);
+        assert_eq!(sp.len(), 2, "oak and beech are known, the rest of the list is skipped: {sp:?}");
+        assert!(resolve_species(find("hot_desert").unwrap(), &known).is_empty());
+    }
+
+    #[test]
+    fn biomes_blend_smoothly() {
+        let body = planet(5, &BiomeSel::Name("all".into()));
+        let c = body.climate.as_ref().unwrap();
+        let mut prev = c.sample(ClimatePoint { temp: 0.0, moist: 0.3, lava: -1.0, local: 0.0 }, 100.0, 0.0);
+        for i in 1..2000 {
+            let t = i as f32 / 2000.0;
+            let s = c.sample(ClimatePoint { temp: t, moist: 0.3 + 0.4 * t, lava: -1.0, local: 0.0 }, 100.0, 0.0);
+            assert!((s.grass_cover - prev.grass_cover).abs() < 0.02 && (s.forest - prev.forest).abs() < 0.02 && (s.bare - prev.bare).length() < 0.02, "hard switch at temperature {t}");
+            prev = s;
+        }
+    }
+
+    /// Writes scenes/biomes/*.json: test planets, and for every biome a scene whose spawn site
+    /// lies in the middle of that biome (for the standard shots). Run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn write_biome_test_scenes() {
+        use crate::universe::{latlon_from_dir, Universe};
+        let dir_out = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes/biomes");
+        std::fs::create_dir_all(dir_out).unwrap();
+        let write = |file: &str, seed: u32, sel: &BiomeSel, spawn: Option<[f64; 2]>| {
+            let mut u = Universe::default_system(seed, 320_000.0);
+            let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+            terra.biomes = Some(sel.clone());
+            terra.spawn = spawn;
+            let scene = serde_json::json!({"universe": u, "entities": [], "terrain_edits": [], "scripts": []});
+            std::fs::write(format!("{dir_out}/{file}.json"), serde_json::to_string_pretty(&scene).unwrap()).unwrap();
+        };
+        let mixed = mix(&[("forest", 3.0), ("tundra", 1.0), ("hot_desert", 1.0), ("tropical_rainforest", 1.0), ("prairie", 1.0)]);
+        write("planet_mix", 42, &mixed, None);
+        let all = BiomeSel::Name("all".into());
+        write("planet_all", 7, &all, None);
+        let body = planet(7, &all);
+        let c = body.climate.as_ref().unwrap();
+        println!("areas on the 'all' planet: {:?}", areas(&body, 8000));
+        println!("areas on the mix planet: {:?}", areas(&planet(42, &mixed), 8000));
+        let mut rng = procgen::Rng::new(4242);
+        let mut found: BTreeMap<&'static str, (f64, f64, f32)> = BTreeMap::new();
+        for _ in 0..400_000 {
+            if found.len() == BIOMES.len() {
+                break;
+            }
+            let z = rng.next() * 2.0 - 1.0;
+            let a = rng.next() * std::f64::consts::TAU;
+            let sn = (1.0 - z * z).sqrt();
+            let dir = DVec3::new(sn * a.cos(), z, sn * a.sin());
+            let h = body.height_dir(dir, &[]);
+            if h < body.sea_level + 0.6 {
+                continue;
+            }
+            let nrm = body.normal_dir(dir, &[], 2.0);
+            let slope = 1.0 - nrm.dot(dir.as_vec3());
+            let name = body.biome_name(WPos::from_d(dir * body.radius), dir.as_vec3(), h, slope);
+            if found.contains_key(name) || slope > 0.03 {
+                continue;
+            }
+            // well inside the biome: the same name 250 m away on four sides (coastal strips are narrow: 15 m)
+            let coastal = BIOMES[find(name).unwrap()].coast > 0.0;
+            let (t1, t2) = procgen::tangent_basis(dir.as_vec3());
+            let r = if coastal { 15.0 } else { 250.0 };
+            let same = [t1, -t1, t2, -t2].iter().all(|t| {
+                let d2 = (dir + t.as_dvec3() * (r / body.radius)).normalize();
+                let h2 = body.height_dir(d2, &[]);
+                h2 > body.sea_level - if coastal { 3.0 } else { 0.0 } && (coastal || body.biome_name(WPos::from_d(d2 * body.radius), d2.as_vec3(), h2, 0.0) == name)
+            });
+            if same {
+                let (lat, lon) = latlon_from_dir(dir);
+                found.insert(name, (lat, lon, h));
+            }
+        }
+        for (name, (lat, lon, h)) in &found {
+            println!("{name:28} lat {lat:8.3} lon {lon:8.3} height {h:7.1}");
+            write(&format!("site_{name}"), 7, &all, Some([*lat, *lon]));
+        }
+        for d in BIOMES {
+            if !found.contains_key(d.name) {
+                println!("{:28} NOT FOUND on this planet", d.name);
+            }
+        }
+        let _ = c;
+    }
+
+    /// The shader reads the table with the same layout and the same constants as `Climate::sample`.
+    #[test]
+    fn shader_twin_matches() {
+        let src = include_str!("../shaders/planet.wgsl");
+        assert!(src.contains(&format!("const BIOME_GRID: i32 = {GRID};")));
+        assert!(src.contains(&format!("const BIOME_AZONAL: i32 = {};", AZONAL.len())));
+        assert!(src.contains(&format!("const BIOME_VEC4: i32 = {LUT_VEC4};")));
+        assert!(src.contains(&format!("lut: array<vec4f, {}>", 8 * LUT_CELLS * LUT_VEC4)));
+        // every number of the CPU twin appears in the shader twin, in the same order
+        let cpu = include_str!("biomes.rs");
+        let body_of = |s: &str, start: &str, end: &str| -> Vec<String> {
+            let a = s.find(start).unwrap_or_else(|| panic!("'{start}' not found"));
+            let e = a + s[a..].find(end).unwrap();
+            let mut out = vec![];
+            let mut cur = String::new();
+            for ch in s[a..e].chars() {
+                if ch.is_ascii_digit() || (ch == '.' && !cur.is_empty()) {
+                    cur.push(ch);
+                } else {
+                    if cur.contains('.') && cur.len() > 2 {
+                        out.push(cur.trim_end_matches('0').trim_end_matches('.').to_string());
+                    }
+                    cur.clear();
+                }
+            }
+            out
+        };
+        assert_eq!(body_of(cpu, "pub fn azonal_weights", "\n    }\n"), body_of(src, "fn azonal_weights", "\n}\n"), "azonal rules differ between biomes.rs and planet.wgsl");
+        assert_eq!(body_of(cpu, "pub fn point(&self", "\n    }\n"), body_of(src, "fn climate_point", "\n}\n"), "climate model differs between biomes.rs and planet.wgsl");
+    }
+}

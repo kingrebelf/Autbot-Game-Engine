@@ -24,6 +24,10 @@ struct Body {
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
     tint_a: vec4f,   // surface colours of bodies without vegetation
     tint_b: vec4f,
+    clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
+    az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
+    az1: vec4f,      // rows 4..7
+    az2: vec4f,      // row 8
 };
 
 struct Layer {
@@ -51,6 +55,8 @@ struct Planets {
     layers: array<Layer, 96>,
     grass: Node,        // reference point of the grass lattice (the camera's cell)
     grass_cell: vec4i,  // camera cell x, y on its face; w = face
+    // biome table per body: 64 climate cells (temperature across, moisture down) and 9 azonal rows, 5 values each
+    lut: array<vec4f, 2920>,
 };
 
 struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index), (fraction, radius), (height, kind, falloff, _)
@@ -358,13 +364,130 @@ fn climate_height(b: u32, h: f32, up: vec3f) -> f32 {
     return h + PL.bodies[b].rot2.w * smoothstep(0.6, 0.97, abs(up.y));
 }
 
+// ----------------------------------------------------------------- biomes
+// Twin of src/biomes.rs (Climate::point, azonal_weights, sample): keep the numbers the same,
+// a test compares them.
+
+const BIOME_GRID: i32 = 8;
+const BIOME_AZONAL: i32 = 9;
+const BIOME_VEC4: i32 = 5;
+
+// What the ground and the plants are like at one place (the rows of biomes.rs rows_of).
+struct BiomeSample {
+    a: vec4f,   // grass tint rgb, grass cover
+    b: vec4f,   // bare ground colour rgb, sand
+    c: vec4f,   // rock tint rgb, grass height
+    d: vec4f,   // forest, conifer share, snow, wetness
+    e: vec4f,   // stones, bare rock
+};
+
+fn biome_mode(b: u32) -> bool { return PL.bodies[b].clim.x > 0.5; }
+
+// The level heights are counted from: the sea, or the base height of a dry body.
+fn zero_level(b: u32) -> f32 {
+    return select(PL.bodies[b].cam_f.w, body_sea(b), (body_flags(b) & 1u) != 0u);
+}
+
+// (temperature, moisture, lava patches, local variation). Twin of Climate::point.
+fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
+    let seed = body_seed(b);
+    let cl = PL.bodies[b].clim;
+    let kt = bitcast<u32>(cl.z);
+    let km = bitcast<u32>(cl.w);
+    let alt = max(h - zero_level(b), 0.0);
+    let lat = abs(up.y);
+    let d1 = fbm3(p, 5, 14u, 3u, seed ^ 0xc3u);
+    let d2 = fbm3(p, 3, 13u, 3u, seed ^ 0xc4u);
+    let temp = 1.0 - pow(lat, 1.4) * 1.02 - alt * cl.y + 0.10 * fbm3(p, i32(kt & 0xffffu), kt >> 16u, 2u, seed ^ 0xc1u) + 0.035 * d1;
+    let moist = 0.5 + 0.60 * fbm3(p, i32(km & 0xffffu), km >> 16u, 3u, seed ^ 0xc2u) + 0.14 * cos(lat * 7.0) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) + 0.04 * d2;
+    return vec4f(clamp(temp, 0.0, 1.0), clamp(moist, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
+}
+
+// The climate never loses octaves with distance (a biome border must not move as the camera does).
+fn climate_at(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
+    let keep = g_lmin;
+    g_lmin = 0.0;
+    let c = climate_point(b, p, up, h);
+    g_lmin = keep;
+    return c;
+}
+
+// Weights of the azonal rows at a place. Twin of Climate::azonal_weights.
+fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> array<f32, 9> {
+    let flat = 1.0 - smoothstep(0.012, 0.045, slope);
+    let low = alt + cp.w * 2.0;
+    let a0 = PL.bodies[b].az0;
+    let a1 = PL.bodies[b].az1;
+    let a2 = PL.bodies[b].az2;
+    var f = array<f32, 9>(a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x);
+    var r = array<f32, 9>(
+        (1.0 - smoothstep(5.0, 11.0, low)) * flat * smoothstep(0.25, 0.35, cp.x),
+        (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.y) * smoothstep(0.32, 0.42, cp.x),
+        (1.0 - smoothstep(2.5, 6.0, low)) * flat * smoothstep(0.42, 0.56, cp.y) * (1.0 - smoothstep(0.32, 0.42, cp.x)),
+        (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
+        (1.0 - smoothstep(1.2, 3.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y),
+        (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0),
+        (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w),
+        smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)),
+        smoothstep(0.30, 0.38, cp.z));
+    var w: array<f32, 9>;
+    for (var k = 0; k < BIOME_AZONAL; k++) {
+        if (f[k] > 1.5) { w[k] = 1.0; } else { w[k] = f[k] * r[k]; }
+    }
+    return w;
+}
+
+fn lut_row(b: u32, cell: i32, k: i32) -> vec4f {
+    return PL.lut[(i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * BIOME_VEC4 + k];
+}
+
+// The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
+fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
+    let g = f32(BIOME_GRID);
+    let x = clamp(cp.x * g - 0.5, 0.0, g - 1.0);
+    let y = clamp(cp.y * g - 0.5, 0.0, g - 1.0);
+    let x0 = min(i32(floor(x)), BIOME_GRID - 2);
+    let y0 = min(i32(floor(y)), BIOME_GRID - 2);
+    let fx = smoothstep(0.25, 0.75, x - f32(x0));
+    let fy = smoothstep(0.25, 0.75, y - f32(y0));
+    let c = y0 * BIOME_GRID + x0;
+    var v: array<vec4f, 5>;
+    for (var k = 0; k < BIOME_VEC4; k++) {
+        v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
+    }
+    let w = azonal_weights(b, cp, alt, slope);
+    for (var k = 0; k < BIOME_AZONAL; k++) {
+        let wk = w[k];
+        if (wk > 0.0) {
+            for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
+        }
+    }
+    return BiomeSample(v[0], v[1], v[2], v[3], v[4]);
+}
+
+// The biome at a point, or a neutral sample (a.w < 0 marks "no biomes on this body").
+fn biome_here(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> BiomeSample {
+    if (!biome_mode(b)) { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0)); }
+    return biome_sample(b, climate_at(b, p, up, h), max(h - zero_level(b), 0.0), slope);
+}
+
 // Forest density in [0,1]; slope = 1 - dot(normal, up). `up` is in body space.
 fn forest_density(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> f32 {
+    return forest_density_f(b, p, up, h, slope, biome_here(b, p, up, h, slope).d.x);
+}
+
+// The same with the biome's tree cover already known (below 0: this body has no biomes).
+fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> f32 {
     if ((body_flags(b) & 2u) == 0u) { return 0.0; }
     let kn = PL.bodies[b].layers.z;
     let bi = PL.bodies[b].biome0;
     let n = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u) * 0.5 + 0.5;
     var d = smoothstep(bi.x, bi.y, n);
+    if (bf >= 0.0) {
+        // the biome moves the thresholds: 0.5 is the woods-and-clearings default, 1 closed forest, 0 none
+        let sh = (0.5 - bf) * 0.8;
+        d = smoothstep(bi.x + sh, bi.y + sh, n) * smoothstep(0.0, 0.12, bf);
+    }
     d *= 1.0 - smoothstep(bi.z, bi.w, climate_height(b, h, up));
     d *= smoothstep(body_sea(b) + 1.5, body_sea(b) + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
@@ -374,9 +497,14 @@ fn forest_density(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> f32 {
 }
 
 fn conifer_factor(b: u32, p: WPos, up: vec3f, h: f32) -> f32 {
+    return conifer_factor_f(b, p, up, h, biome_here(b, p, up, h, 0.0).d.y);
+}
+
+fn conifer_factor_f(b: u32, p: WPos, up: vec3f, h: f32, bc: f32) -> f32 {
     let kn = PL.bodies[b].layers.w;
     let bi = PL.bodies[b].biome1;
     let n = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 3u, body_seed(b) ^ 0x88u);
+    if (bc >= 0.0) { return clamp(bc + n * 0.3, 0.0, 1.0); }
     return clamp(smoothstep(bi.x, bi.y, climate_height(b, h, up)) + n * 0.6, 0.0, 1.0);
 }
 

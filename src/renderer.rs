@@ -16,7 +16,7 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const MAX_STAMPS: usize = 128;
 /// size of the `Planets` uniform block: 8 bodies, 96 recipe layers, the grass node and cell
-pub const PLANETS_SIZE: u64 = 8 * 176 + 96 * 64 + 64 + 16;
+pub const PLANETS_SIZE: u64 = 8 * 240 + 96 * 64 + 64 + 16 + 8 * (crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4 * 16) as u64; // (ground agent) + climate fields per body and the biome table
 const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
 const MAX_ENTS: usize = 4096;

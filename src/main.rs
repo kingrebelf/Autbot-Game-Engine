@@ -14,6 +14,7 @@ mod perf;
 mod physics;
 mod player;
 mod postfx;
+mod biomes;
 mod procgen;
 mod renderer;
 mod scene;

@@ -1,0 +1,153 @@
+{
+  "entities": [],
+  "scripts": [],
+  "terrain_edits": [],
+  "universe": {
+    "active": [
+      0,
+      0
+    ],
+    "galaxies": [
+      {
+        "name": "Home Galaxy",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "systems": [
+          {
+            "bodies": [
+              {
+                "atmosphere": 0.0,
+                "axial_tilt": 0.0,
+                "biome": null,
+                "kind": "star",
+                "mass": 2.68e+28,
+                "name": "Helion",
+                "orbit": {
+                  "arg_periapsis": 0.0,
+                  "ascending_node": 0.0,
+                  "eccentricity": 0.0,
+                  "inclination": 0.0,
+                  "mean_anomaly": 0.0,
+                  "period": 0.0,
+                  "semi_major_axis": 0.0
+                },
+                "parent": "",
+                "preset": "",
+                "radius": 70000000.0,
+                "rotation_period": 0.0,
+                "seed": 1,
+                "spawn": null,
+                "spin_phase": 0.0,
+                "surface_gravity": 0.0,
+                "terrain": null,
+                "tilt_azimuth": 0.0
+              },
+              {
+                "atmosphere": 1.0,
+                "axial_tilt": 20.8,
+                "biome": null,
+                "biomes": "all",
+                "kind": "planet",
+                "mass": 0.0,
+                "name": "Terra",
+                "orbit": {
+                  "arg_periapsis": 0.0,
+                  "ascending_node": 0.0,
+                  "eccentricity": 0.0,
+                  "inclination": 0.0,
+                  "mean_anomaly": 40.0,
+                  "period": 0.0,
+                  "semi_major_axis": 15000000000.0
+                },
+                "parent": "Helion",
+                "preset": "earthlike",
+                "radius": 320000.0,
+                "rotation_period": 85543.66179447024,
+                "seed": 7,
+                "spawn": [
+                  26.539227797186683,
+                  -83.25700579299763
+                ],
+                "spin_phase": 0.0,
+                "surface_gravity": 9.81,
+                "terrain": null,
+                "tilt_azimuth": 0.0
+              },
+              {
+                "atmosphere": 0.0,
+                "axial_tilt": 0.0,
+                "biome": null,
+                "kind": "moon",
+                "mass": 0.0,
+                "name": "Selene",
+                "orbit": {
+                  "arg_periapsis": 0.0,
+                  "ascending_node": 0.0,
+                  "eccentricity": 0.0,
+                  "inclination": 18.0,
+                  "mean_anomaly": 205.0,
+                  "period": 0.0,
+                  "semi_major_axis": 4800000.0
+                },
+                "parent": "Terra",
+                "preset": "moon",
+                "radius": 60000.0,
+                "rotation_period": 0.0,
+                "seed": 24089,
+                "spawn": [
+                  0.0,
+                  0.0
+                ],
+                "spin_phase": 0.0,
+                "surface_gravity": 1.62,
+                "terrain": null,
+                "tilt_azimuth": 0.0
+              },
+              {
+                "atmosphere": 0.25,
+                "axial_tilt": 25.0,
+                "biome": null,
+                "kind": "planet",
+                "mass": 0.0,
+                "name": "Rust",
+                "orbit": {
+                  "arg_periapsis": 0.0,
+                  "ascending_node": 0.0,
+                  "eccentricity": 0.0,
+                  "inclination": 2.0,
+                  "mean_anomaly": 130.0,
+                  "period": 0.0,
+                  "semi_major_axis": 26000000000.0
+                },
+                "parent": "Helion",
+                "preset": "desert",
+                "radius": 192000.0,
+                "rotation_period": 90000.0,
+                "seed": 56921,
+                "spawn": [
+                  0.0,
+                  0.0
+                ],
+                "spin_phase": 0.0,
+                "surface_gravity": 3.7,
+                "terrain": null,
+                "tilt_azimuth": 0.0
+              }
+            ],
+            "name": "Helion System",
+            "position": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      }
+    ],
+    "home": "Terra",
+    "name": "Autbot Universe"
+  }
+}

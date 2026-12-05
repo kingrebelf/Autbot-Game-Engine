@@ -20,6 +20,7 @@ struct VOut {
     @location(5) height: f32,                    // metres above the datum radius
     @location(6) @interpolate(flat) body: u32,
     @location(7) conif: f32,
+    @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
 };
 
 fn canopy_fade(dist: f32) -> f32 {
@@ -295,13 +296,23 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var canopy = 0.0;
     var dens = 0.0;
     let cf = canopy_fade(dist);
+    // the climate is worked out once per vertex; the fragment shader reads the biome table with it
+    var cp = vec4f(0.0);
+    var bf = -1.0;
+    var bc = -1.0;
+    if ((cf > 0.0 || !is_shadow) && biome_mode(b)) {
+        cp = climate_at(b, gp.wp, gp.dir, h);
+        let bsv = biome_sample(b, cp, max(h - zero_level(b), 0.0), slope);
+        bf = bsv.d.x;
+        bc = bsv.d.y;
+    }
     if (cf > 0.0 || !is_shadow) {
-        dens = forest_density(b, gp.wp, gp.dir, h, slope);
+        dens = forest_density_f(b, gp.wp, gp.dir, h, slope, bf);
     }
     var conif = 0.0;
-    if (!is_shadow) { conif = conifer_factor(b, gp.wp, gp.dir, h); }
+    if (!is_shadow) { conif = conifer_factor_f(b, gp.wp, gp.dir, h, bc); }
     if (cf > 0.0 && dens > 0.0) {
-        if (is_shadow) { conif = conifer_factor(b, gp.wp, gp.dir, h); }
+        if (is_shadow) { conif = conifer_factor_f(b, gp.wp, gp.dir, h, bc); }
         canopy = dens * cf;
         rel += rot * (gp.dir * (canopy * mix(15.0, 20.0, conif) * G.misc.x));
     }
@@ -314,6 +325,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.height = h;
     o.body = b;
     o.conif = conif;
+    o.clim = cp;
     return o;
 }
 
@@ -503,6 +515,11 @@ fn terrain_material(i: VOut) -> GroundMat {
     let wl = body_sea(b);
     let wet_world = (flags & 1u) != 0u;
     var m: GroundMat;
+    // The biome of this spot (bodies with biomes): tints and covers that turn the temperate
+    // ground below into steppe, tundra, desert and the rest. bio is false on other bodies.
+    var bs = BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0));
+    let bio = biome_mode(b);
+    if (bio) { bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope); }
 
     // Texture coordinates are built from the camera-relative position so they
     // keep sub-millimetre precision anywhere on a planet (render frame: +Y is up near the camera).
@@ -664,6 +681,36 @@ fn terrain_material(i: VOut) -> GroundMat {
     // worn ground: rare and small
     canopy_c = mix(canopy_c, vec3f(0.092, 0.086, 0.052), smoothstep(0.90, 0.98, patch_n + (var2 - 0.5) * 0.3) * 0.3);
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.80), g.a.a);
+    var bare_w = 0.0;
+    if (bio) {
+        g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        // open ground that the biome leaves bare, in patches: soil or sand in the biome's colour
+        let tb = bs.a.w * 1.4 - 0.2;
+        bare_w = smoothstep(tb - 0.2, tb + 0.2, patch_n * 0.55 + var2 * 0.45);
+        if (bare_w > 0.0) {
+            let bl = select(G_SOIL, G_SAND, bs.b.w > 0.5);
+            var br = ground_layer(bl, uvf, dxf, dyf, near_w, FAR_SOFT);
+            let avg = textureSampleLevel(ground_a, ground_samp, vec2f(0.5), bl, 9.0).rgb;
+            var tone = 1.0;
+            // sand: grain and wind ripples fixed in the world
+            let sandy = bare_w * smoothstep(0.4, 0.6, bs.b.w);
+            let grain_w = (1.0 - smoothstep(0.05, 0.16, fpx)) * sandy;
+            if (grain_w > 0.0) {
+                let gn = vnoise3(wp, 5, 0u, 61u);
+                tone *= 1.0 + 0.08 * gn.x * grain_w;
+                lump_g += gn.yzw * (0.04 * grain_w);
+            }
+            let rip_w = (1.0 - smoothstep(0.015, 0.05, fpx)) * sandy * (1.0 - smoothstep(0.05, 0.2, slope));
+            if (rip_w > 0.0) {
+                let rp = vec3f(wp.i & vec3i(63)) + wp.f;
+                let ph = dot(rp, vec3f(5.0, 1.0, 7.0)) * (46.0 * 6.2831853 / 64.0) + vnoise3(wp, 1, 0u, 62u).x * 5.0;
+                tone *= 1.0 + 0.06 * sin(ph) * rip_w;
+                lump_g += vec3f(5.0, 1.0, 7.0) * (cos(ph) * 0.012 * rip_w);
+            }
+            br.a = vec4f(bs.b.rgb * clamp(br.a.rgb / max(avg, vec3f(0.01)), vec3f(0.5), vec3f(1.6)) * tone * (0.86 + 0.28 * var1), br.a.a);
+            g = hblend(g, br, bare_w);
+        }
+    }
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }
@@ -690,9 +737,11 @@ fn terrain_material(i: VOut) -> GroundMat {
     var rag = -0.10 * crown_w;
     // (one octave of 80 cm noise, only in the thin band where the carpet ends and only in the middle distance)
     if (dist < 45.0 && abs(moss_raw - 0.75) < 0.14) { rag += vnoise3(wp, 5, 2u, 31u).x * 0.22; }
-    let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest);
+    // (moss needs living, damp ground: none on sand, salt, lava or snow)
+    let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest) * select(1.0, smoothstep(0.35, 0.8, bs.a.w) * (1.0 - bs.b.w) * (1.0 - bs.d.z), bio);
     // ... and on the ledges and tops of damp rock
-    let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
+    // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
+    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     let rock_moss = select(0.0, smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope)), rock_w > 0.0);
     var ms: GroundTex;
     if (moss_w > 0.0 || rock_moss > 0.0) {
@@ -719,10 +768,12 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
     // Scree and stream gravel.
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
-    let peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
+    if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
     if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a);
+        pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
@@ -947,6 +998,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
         rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
+        rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
         g = hblend(g, rk, rock_w);
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
         proud *= 1.0 - rock_w;
@@ -1002,12 +1054,13 @@ fn terrain_material(i: VOut) -> GroundMat {
     // deep between the leaves little light arrives; their own shadows fall on the ones below
     m.albedo *= (1.0 - 0.22 * under) * (1.0 - 0.50 * micro_sh);
     // wet darkening near water
-    let wet = select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world);
+    let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
     m.albedo *= 1.0 - 0.35 * wet;
     m.roughness = mix(m.roughness, 0.35, wet * 0.7);
     // snow
     let sl = PL.bodies[b].biome1.zw;
-    let snow_amt = smoothstep(sl.x, sl.y, hc + var1 * 120.0) * (1.0 - smoothstep(0.35, 0.6, slope));
+    // (biomes: lying snow in patches that close up as the biome gets colder)
+    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.35, 0.6, slope));
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
 
@@ -1031,7 +1084,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         m.albedo *= 1.0 + meso_w * (0.15 * smoothstep(-0.1, 0.7, meso_v) - 0.22 * smoothstep(-0.1, 0.7, -meso_v));
     }
     // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
-    let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w);
+    let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - bare_w);
     if (sward_far > 0.0) {
         let dg = rot * sward_g;
         n = normalize(n - (dg - up * dot(dg, up)) * sward_far);

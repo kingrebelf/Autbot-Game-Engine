@@ -701,8 +701,17 @@ Change how a body's terrain is generated: pick a preset, or pass a layered noise
 | `terrain` | any | no | Terrain recipe {base, sea_level, layers: [{noise, wavelength, octaves, amplitude, ...}]}; null removes it. |
 | `biome` | any | no | Biome rules; null removes them. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
+| `biomes` | any | no | Biomes from the library (list_biomes), placed by climate: "all", one name, a list of names, or weights such as {"forest": 3, "tundra": 1, "hot_desert": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call. |
 
 Returns: `the body, as get_body`
+
+### `list_biomes`
+
+The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.
+
+No parameters.
+
+Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], usage}`
 
 ### `procgen_presets`
 
