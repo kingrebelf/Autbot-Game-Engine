@@ -1,4 +1,4 @@
-# Example: build a small village on a flattened lakeside meadow through the agent API.
+# Example: build a small village on a flattened meadow through the agent API.
 #
 # This is the script that produced examples\village_meadow.json. It shows the
 # usual agent workflow: survey the terrain, flatten a site, place entities,
@@ -8,14 +8,18 @@
 # 1. Start the engine:        autbot.exe            (or: autbot.exe headless)
 # 2. Run this script:         powershell -ExecutionPolicy Bypass -File examples\build_village.ps1
 #
-# Options: -Port 7777   engine port
-#          -X 920 -Z 20 centre of the village (world metres)
-#          -Out path    where to write the scene (default examples\village_meadow.json)
+# Options: -Port 7777        engine port
+#          -X 1484 -Z 2825   centre of the village, in metres east and south of the
+#                            home planet's spawn site (the "site frame")
+#          -Find             ignore -X/-Z and let the engine pick the flattest open
+#                            site within 4 km of the player (the find_sites tool)
+#          -Out path         where to write the scene (default examples\village_meadow.json)
 
 param(
     [int]$Port = 7777,
-    [double]$X = 920,
-    [double]$Z = 20,
+    [double]$X = 1484,
+    [double]$Z = 2825,
+    [switch]$Find,
     [string]$Out = ''
 )
 
@@ -34,6 +38,12 @@ function Add-Entity($Fields) {
 }
 
 # --- 1. survey: is the site dry, open and reasonably flat? -------------------
+if ($Find) {
+    $found = Invoke-Autbot 'find_sites' @{ radius = 4000; count = 1; max_slope_deg = 4; max_forest = 0.15; clear_radius = 45 }
+    if ($found.sites.Count -eq 0) { throw 'find_sites found no flat open ground within 4 km. Move the player and try again.' }
+    $X = $found.sites[0].x
+    $Z = $found.sites[0].z
+}
 $site = (Invoke-Autbot 'query_terrain' @{ x = $X; z = $Z })[0]
 Write-Host ("site {0},{1}: height {2:N1} m, slope {3:N1} deg, forest {4:N2}, biome {5}" -f $X, $Z, $site.height, $site.slope_deg, $site.forest_density, $site.biome)
 if ($site.underwater) { throw 'The site is under water. Pick another -X / -Z.' }
@@ -65,7 +75,7 @@ for ($i = 0; $i -lt 6; $i++) {
     $tags = @('village', 'cottage')
     Add-Entity @{ name = "cottage_$i"; mesh = 'cube'; position = @($hx, 1.5, $hz); rotation = @($yaw, 0, 0); scale = @(6.0, 3.0, 5.0); color = $wallColors[$i % 3]; snap_to_ground = $true; tags = $tags } | Out-Null
     # A cube rolled 45 degrees is a diamond prism; its top half makes a gable roof.
-    Add-Entity @{ name = "roof_$i"; mesh = 'cube'; position = @($hx, 3.0, $hz); rotation = @($yaw, 0, 45); scale = @(4.6, 4.6, 5.6); color = @(0.36, 0.14, 0.09); snap_to_ground = $true; collider = $false; tags = $tags } | Out-Null
+    Add-Entity @{ name = "roof_$i"; mesh = 'cube'; position = @($hx, 3.0, $hz); rotation = @($yaw, 0, 45); scale = @(4.6, 4.6, 4.9); color = @(0.36, 0.14, 0.09); snap_to_ground = $true; collider = $false; tags = $tags } | Out-Null
     Add-Entity @{ name = "door_$i"; mesh = 'cube'; position = @(($hx + $fx * 2.5), 1.0, ($hz + $fz * 2.5)); rotation = @($yaw, 0, 0); scale = @(1.0, 2.0, 0.12); color = @(0.16, 0.10, 0.06); snap_to_ground = $true; collider = $false; tags = $tags } | Out-Null
 }
 
@@ -97,9 +107,11 @@ foreach ($p in $plants) {
 # --- 7. put the player at the edge, looking at the well, and save -----------
 Invoke-Autbot 'set_camera' @{ x = ($X + 6); z = ($Z + 40); mode = 'walk'; look_at = @($X, ($site.height + 2.5), $Z) } | Out-Null
 
-# save_scene writes every setting too, and a scene's settings replace the
-# quality preset when it is loaded. This example keeps the user's settings,
-# so it takes the scene with get_scene and drops the settings block.
+# save_scene writes every setting too, and loading a scene from the console
+# or with load_scene replaces the current settings with the scene's. This
+# example should keep whatever quality the user runs, so it takes the scene
+# with get_scene and drops the settings block. The "universe" block (the
+# default star system) stays: it marks the positions as planet coordinates.
 $scene = Invoke-Autbot 'get_scene'
 $scene.PSObject.Properties.Remove('settings')
 $json = $scene | ConvertTo-Json -Depth 12

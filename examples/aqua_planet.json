@@ -1,0 +1,1359 @@
+{
+    "day":  0.0,
+    "engine":  "autbot",
+    "entities":  [
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  233,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_233",
+                         "position":  [
+                                          1415.769775390625,
+                                          0.0,
+                                          -3319.499755859375
+                                      ],
+                         "rotation":  [
+                                          296.28564453125,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.0492984056472778,
+                                       1.0492984056472778,
+                                       1.0492984056472778
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  234,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_234",
+                         "position":  [
+                                          1457.454345703125,
+                                          0.0,
+                                          -3379.86376953125
+                                      ],
+                         "rotation":  [
+                                          227.44937133789062,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.3919885158538818,
+                                       1.3919885158538818,
+                                       1.3919885158538818
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  235,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_235",
+                         "position":  [
+                                          1491.6158447265625,
+                                          0.0,
+                                          -3350.968994140625
+                                      ],
+                         "rotation":  [
+                                          231.62826538085938,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.5879242420196533,
+                                       1.5879242420196533,
+                                       1.5879242420196533
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  236,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_236",
+                         "position":  [
+                                          1410.1331787109375,
+                                          0.0,
+                                          -3384.447509765625
+                                      ],
+                         "rotation":  [
+                                          51.33878707885742,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.526392936706543,
+                                       1.526392936706543,
+                                       1.526392936706543
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  237,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_237",
+                         "position":  [
+                                          1397.3822021484375,
+                                          0.0,
+                                          -3325.630859375
+                                      ],
+                         "rotation":  [
+                                          265.157470703125,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.6206910610198975,
+                                       1.6206910610198975,
+                                       1.6206910610198975
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  238,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_238",
+                         "position":  [
+                                          1417.645751953125,
+                                          0.0,
+                                          -3363.392333984375
+                                      ],
+                         "rotation":  [
+                                          270.3459167480469,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.8453814387321472,
+                                       0.8453814387321472,
+                                       0.8453814387321472
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  239,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_239",
+                         "position":  [
+                                          1482.83447265625,
+                                          0.0,
+                                          -3356.58837890625
+                                      ],
+                         "rotation":  [
+                                          235.7335662841797,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.760137915611267,
+                                       1.760137915611267,
+                                       1.760137915611267
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  240,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_240",
+                         "position":  [
+                                          1480.0501708984375,
+                                          0.0,
+                                          -3318.419189453125
+                                      ],
+                         "rotation":  [
+                                          249.70289611816406,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.066414475440979,
+                                       1.066414475440979,
+                                       1.066414475440979
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  241,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_241",
+                         "position":  [
+                                          1438.4686279296875,
+                                          0.0,
+                                          -3345.155029296875
+                                      ],
+                         "rotation":  [
+                                          232.8456268310547,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.2743134498596191,
+                                       1.2743134498596191,
+                                       1.2743134498596191
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  242,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_242",
+                         "position":  [
+                                          1457.5947265625,
+                                          0.0,
+                                          -3391.393798828125
+                                      ],
+                         "rotation":  [
+                                          195.4939727783203,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.1449522972106934,
+                                       1.1449522972106934,
+                                       1.1449522972106934
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  243,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_243",
+                         "position":  [
+                                          1433.78515625,
+                                          0.0,
+                                          -3375.39404296875
+                                      ],
+                         "rotation":  [
+                                          337.52587890625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.7705392837524414,
+                                       1.7705392837524414,
+                                       1.7705392837524414
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  244,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_244",
+                         "position":  [
+                                          1412.9605712890625,
+                                          0.0,
+                                          -3331.1640625
+                                      ],
+                         "rotation":  [
+                                          266.3541259765625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.7222685217857361,
+                                       0.7222685217857361,
+                                       0.7222685217857361
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  245,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_245",
+                         "position":  [
+                                          1483.0909423828125,
+                                          0.0,
+                                          -3368.40869140625
+                                      ],
+                         "rotation":  [
+                                          195.09304809570312,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.5254602432250977,
+                                       1.5254602432250977,
+                                       1.5254602432250977
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  246,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_246",
+                         "position":  [
+                                          1468.6976318359375,
+                                          0.0,
+                                          -3305.183837890625
+                                      ],
+                         "rotation":  [
+                                          251.91180419921875,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.5110198259353638,
+                                       1.5110198259353638,
+                                       1.5110198259353638
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  247,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_247",
+                         "position":  [
+                                          1438.7828369140625,
+                                          0.0,
+                                          -3292.102294921875
+                                      ],
+                         "rotation":  [
+                                          314.0196838378906,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.6947401165962219,
+                                       0.6947401165962219,
+                                       0.6947401165962219
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  248,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_248",
+                         "position":  [
+                                          1445.9080810546875,
+                                          0.0,
+                                          -3340.8154296875
+                                      ],
+                         "rotation":  [
+                                          258.11114501953125,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.270018219947815,
+                                       1.270018219947815,
+                                       1.270018219947815
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  249,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_249",
+                         "position":  [
+                                          1426.6248779296875,
+                                          0.0,
+                                          -3338.40478515625
+                                      ],
+                         "rotation":  [
+                                          274.3768005371094,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.8528584241867065,
+                                       0.8528584241867065,
+                                       0.8528584241867065
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  250,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_250",
+                         "position":  [
+                                          1420.915771484375,
+                                          0.0,
+                                          -3313.56591796875
+                                      ],
+                         "rotation":  [
+                                          318.8916015625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.5310308933258057,
+                                       1.5310308933258057,
+                                       1.5310308933258057
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  251,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_251",
+                         "position":  [
+                                          1389.06298828125,
+                                          0.0,
+                                          -3373.63916015625
+                                      ],
+                         "rotation":  [
+                                          299.48052978515625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.8118963837623596,
+                                       0.8118963837623596,
+                                       0.8118963837623596
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  252,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_252",
+                         "position":  [
+                                          1449.9786376953125,
+                                          0.0,
+                                          -3368.6513671875
+                                      ],
+                         "rotation":  [
+                                          206.71304321289062,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.6999489068984985,
+                                       0.6999489068984985,
+                                       0.6999489068984985
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  253,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_253",
+                         "position":  [
+                                          1418.864013671875,
+                                          0.0,
+                                          -3346.12744140625
+                                      ],
+                         "rotation":  [
+                                          0.6053724884986877,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.7533440589904785,
+                                       1.7533440589904785,
+                                       1.7533440589904785
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  254,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_254",
+                         "position":  [
+                                          1448.94140625,
+                                          0.0,
+                                          -3376.8349609375
+                                      ],
+                         "rotation":  [
+                                          188.5558624267578,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.1214848756790161,
+                                       1.1214848756790161,
+                                       1.1214848756790161
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  255,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_255",
+                         "position":  [
+                                          1462.72265625,
+                                          0.0,
+                                          -3359.28173828125
+                                      ],
+                         "rotation":  [
+                                          271.5295104980469,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.7749754190444946,
+                                       1.7749754190444946,
+                                       1.7749754190444946
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  256,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_256",
+                         "position":  [
+                                          1446.644775390625,
+                                          0.0,
+                                          -3322.90087890625
+                                      ],
+                         "rotation":  [
+                                          181.13629150390625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.8259364366531372,
+                                       0.8259364366531372,
+                                       0.8259364366531372
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  257,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_257",
+                         "position":  [
+                                          1452.1480712890625,
+                                          0.0,
+                                          -3402.903076171875
+                                      ],
+                         "rotation":  [
+                                          212.28350830078125,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.7116353511810303,
+                                       1.7116353511810303,
+                                       1.7116353511810303
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  258,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_258",
+                         "position":  [
+                                          1474.6746826171875,
+                                          0.0,
+                                          -3314.885986328125
+                                      ],
+                         "rotation":  [
+                                          347.48321533203125,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.5222313404083252,
+                                       1.5222313404083252,
+                                       1.5222313404083252
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  259,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_259",
+                         "position":  [
+                                          1426.42822265625,
+                                          0.0,
+                                          -3381.564697265625
+                                      ],
+                         "rotation":  [
+                                          299.55084228515625,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.3401174545288086,
+                                       1.3401174545288086,
+                                       1.3401174545288086
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  260,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_260",
+                         "position":  [
+                                          1451.230224609375,
+                                          0.0,
+                                          -3310.440185546875
+                                      ],
+                         "rotation":  [
+                                          179.61781311035156,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.8419247269630432,
+                                       0.8419247269630432,
+                                       0.8419247269630432
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  261,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_261",
+                         "position":  [
+                                          1460.082275390625,
+                                          0.0,
+                                          -3290.68603515625
+                                      ],
+                         "rotation":  [
+                                          320.34637451171875,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       0.7960689663887024,
+                                       0.7960689663887024,
+                                       0.7960689663887024
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     },
+                     {
+                         "body":  "Aqua",
+                         "collider":  true,
+                         "color":  [
+                                       0.800000011920929,
+                                       0.800000011920929,
+                                       0.800000011920929
+                                   ],
+                         "data":  null,
+                         "emissive":  0.0,
+                         "id":  262,
+                         "mesh":  "tree:boulder",
+                         "name":  "tree:boulder_262",
+                         "position":  [
+                                          1441.880859375,
+                                          0.0,
+                                          -3356.703125
+                                      ],
+                         "rotation":  [
+                                          130.67245483398438,
+                                          0.0,
+                                          0.0
+                                      ],
+                         "scale":  [
+                                       1.188572645187378,
+                                       1.188572645187378,
+                                       1.188572645187378
+                                   ],
+                         "script":  "",
+                         "snap_to_ground":  true,
+                         "tags":  [
+                                      "scatter_demo"
+                                  ]
+                     }
+                 ],
+    "player":  {
+                   "body":  "Aqua",
+                   "mode":  "fly",
+                   "pitch":  0.0,
+                   "position":  [
+                                    1438.78,
+                                    132.067,
+                                    -3306.13
+                                ],
+                   "yaw":  -3.53749252113289E-11
+               },
+    "scripts":  [
+
+                ],
+    "terrain_edits":  [
+
+                      ],
+    "universe":  {
+                     "active":  [
+                                    0,
+                                    0
+                                ],
+                     "galaxies":  [
+                                      {
+                                          "name":  "Home Galaxy",
+                                          "position":  [
+                                                           0.0,
+                                                           0.0,
+                                                           0.0
+                                                       ],
+                                          "systems":  [
+                                                          {
+                                                              "bodies":  [
+                                                                             {
+                                                                                 "atmosphere":  0.0,
+                                                                                 "axial_tilt":  0.0,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "star",
+                                                                                 "mass":  2.68E+28,
+                                                                                 "name":  "Helion",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  0.0,
+                                                                                               "mean_anomaly":  0.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  0.0
+                                                                                           },
+                                                                                 "parent":  "",
+                                                                                 "preset":  "",
+                                                                                 "radius":  70000000.0,
+                                                                                 "rotation_period":  0.0,
+                                                                                 "seed":  1,
+                                                                                 "spawn":  [
+                                                                                               0.0,
+                                                                                               0.0
+                                                                                           ],
+                                                                                 "spin_phase":  0.0,
+                                                                                 "surface_gravity":  0.0,
+                                                                                 "terrain":  null,
+                                                                                 "tilt_azimuth":  0.0
+                                                                             },
+                                                                             {
+                                                                                 "atmosphere":  1.0,
+                                                                                 "axial_tilt":  20.8,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "planet",
+                                                                                 "mass":  0.0,
+                                                                                 "name":  "Terra",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  0.0,
+                                                                                               "mean_anomaly":  40.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  15000000000.0
+                                                                                           },
+                                                                                 "parent":  "Helion",
+                                                                                 "preset":  "earthlike",
+                                                                                 "radius":  320000.0,
+                                                                                 "rotation_period":  86400.0,
+                                                                                 "seed":  1337,
+                                                                                 "spawn":  [
+                                                                                               6.8637406920920245,
+                                                                                               153.02110032867222
+                                                                                           ],
+                                                                                 "spin_phase":  248.7807967816678,
+                                                                                 "surface_gravity":  9.81,
+                                                                                 "terrain":  null,
+                                                                                 "tilt_azimuth":  41.80189711033999
+                                                                             },
+                                                                             {
+                                                                                 "atmosphere":  0.0,
+                                                                                 "axial_tilt":  0.0,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "moon",
+                                                                                 "mass":  0.0,
+                                                                                 "name":  "Selene",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  18.0,
+                                                                                               "mean_anomaly":  205.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  4800000.0
+                                                                                           },
+                                                                                 "parent":  "Terra",
+                                                                                 "preset":  "moon",
+                                                                                 "radius":  60000.0,
+                                                                                 "rotation_period":  0.0,
+                                                                                 "seed":  23335,
+                                                                                 "spawn":  [
+                                                                                               0.0,
+                                                                                               0.0
+                                                                                           ],
+                                                                                 "spin_phase":  0.0,
+                                                                                 "surface_gravity":  1.62,
+                                                                                 "terrain":  null,
+                                                                                 "tilt_azimuth":  0.0
+                                                                             },
+                                                                             {
+                                                                                 "atmosphere":  0.25,
+                                                                                 "axial_tilt":  25.0,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "planet",
+                                                                                 "mass":  0.0,
+                                                                                 "name":  "Rust",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  2.0,
+                                                                                               "mean_anomaly":  130.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  26000000000.0
+                                                                                           },
+                                                                                 "parent":  "Helion",
+                                                                                 "preset":  "desert",
+                                                                                 "radius":  192000.0,
+                                                                                 "rotation_period":  90000.0,
+                                                                                 "seed":  56167,
+                                                                                 "spawn":  [
+                                                                                               0.0,
+                                                                                               0.0
+                                                                                           ],
+                                                                                 "spin_phase":  0.0,
+                                                                                 "surface_gravity":  3.7,
+                                                                                 "terrain":  null,
+                                                                                 "tilt_azimuth":  0.0
+                                                                             },
+                                                                             {
+                                                                                 "atmosphere":  1.0,
+                                                                                 "axial_tilt":  0.0,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "planet",
+                                                                                 "mass":  0.0,
+                                                                                 "name":  "Aqua",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  0.0,
+                                                                                               "mean_anomaly":  300.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  20000000000.0
+                                                                                           },
+                                                                                 "parent":  "Helion",
+                                                                                 "preset":  "archipelago",
+                                                                                 "radius":  150000.0,
+                                                                                 "rotation_period":  86400.0,
+                                                                                 "seed":  99,
+                                                                                 "spawn":  [
+                                                                                               10.0,
+                                                                                               20.0
+                                                                                           ],
+                                                                                 "spin_phase":  0.0,
+                                                                                 "surface_gravity":  6.0,
+                                                                                 "terrain":  {
+                                                                                                 "base":  -120.0,
+                                                                                                 "layers":  [
+                                                                                                                {
+                                                                                                                    "amplitude":  260.0,
+                                                                                                                    "bias":  0.0,
+                                                                                                                    "blend_hi":  0.0,
+                                                                                                                    "blend_lo":  0.0,
+                                                                                                                    "hi":  1.0,
+                                                                                                                    "lo":  0.0,
+                                                                                                                    "mask":  "",
+                                                                                                                    "mask_bias":  0.0,
+                                                                                                                    "mask_scale":  1.0,
+                                                                                                                    "name":  "shelf",
+                                                                                                                    "noise":  "fbm",
+                                                                                                                    "octaves":  4,
+                                                                                                                    "op":  "add",
+                                                                                                                    "power":  1.0,
+                                                                                                                    "remap":  "none",
+                                                                                                                    "seed":  7,
+                                                                                                                    "target":  0.0,
+                                                                                                                    "wavelength":  60000.0
+                                                                                                                },
+                                                                                                                {
+                                                                                                                    "amplitude":  100.0,
+                                                                                                                    "bias":  0.0,
+                                                                                                                    "blend_hi":  0.0,
+                                                                                                                    "blend_lo":  0.0,
+                                                                                                                    "hi":  0.44999998807907104,
+                                                                                                                    "lo":  0.0,
+                                                                                                                    "mask":  "",
+                                                                                                                    "mask_bias":  0.0,
+                                                                                                                    "mask_scale":  1.0,
+                                                                                                                    "name":  "island_mask",
+                                                                                                                    "noise":  "fbm",
+                                                                                                                    "octaves":  3,
+                                                                                                                    "op":  "mask",
+                                                                                                                    "power":  1.0,
+                                                                                                                    "remap":  "smoothstep",
+                                                                                                                    "seed":  11,
+                                                                                                                    "target":  0.0,
+                                                                                                                    "wavelength":  18000.0
+                                                                                                                },
+                                                                                                                {
+                                                                                                                    "amplitude":  550.0,
+                                                                                                                    "bias":  0.0,
+                                                                                                                    "blend_hi":  0.0,
+                                                                                                                    "blend_lo":  0.0,
+                                                                                                                    "hi":  1.0,
+                                                                                                                    "lo":  0.0,
+                                                                                                                    "mask":  "island_mask",
+                                                                                                                    "mask_bias":  0.0,
+                                                                                                                    "mask_scale":  1.0,
+                                                                                                                    "name":  "peaks",
+                                                                                                                    "noise":  "ridged",
+                                                                                                                    "octaves":  6,
+                                                                                                                    "op":  "add",
+                                                                                                                    "power":  1.0,
+                                                                                                                    "remap":  "none",
+                                                                                                                    "seed":  23,
+                                                                                                                    "target":  0.0,
+                                                                                                                    "wavelength":  5000.0
+                                                                                                                },
+                                                                                                                {
+                                                                                                                    "amplitude":  35.0,
+                                                                                                                    "bias":  0.0,
+                                                                                                                    "blend_hi":  0.0,
+                                                                                                                    "blend_lo":  0.0,
+                                                                                                                    "hi":  1.0,
+                                                                                                                    "lo":  0.0,
+                                                                                                                    "mask":  "",
+                                                                                                                    "mask_bias":  0.0,
+                                                                                                                    "mask_scale":  1.0,
+                                                                                                                    "name":  "hills",
+                                                                                                                    "noise":  "erosion",
+                                                                                                                    "octaves":  5,
+                                                                                                                    "op":  "add",
+                                                                                                                    "power":  1.0,
+                                                                                                                    "remap":  "none",
+                                                                                                                    "seed":  31,
+                                                                                                                    "target":  0.0,
+                                                                                                                    "wavelength":  600.0
+                                                                                                                },
+                                                                                                                {
+                                                                                                                    "amplitude":  1.0,
+                                                                                                                    "bias":  0.0,
+                                                                                                                    "blend_hi":  0.0,
+                                                                                                                    "blend_lo":  0.0,
+                                                                                                                    "hi":  1.0,
+                                                                                                                    "lo":  0.0,
+                                                                                                                    "mask":  "",
+                                                                                                                    "mask_bias":  0.0,
+                                                                                                                    "mask_scale":  1.0,
+                                                                                                                    "name":  "detail",
+                                                                                                                    "noise":  "fbm",
+                                                                                                                    "octaves":  3,
+                                                                                                                    "op":  "add",
+                                                                                                                    "power":  1.0,
+                                                                                                                    "remap":  "none",
+                                                                                                                    "seed":  41,
+                                                                                                                    "target":  0.0,
+                                                                                                                    "wavelength":  40.0
+                                                                                                                }
+                                                                                                            ],
+                                                                                                 "sea_level":  0.0
+                                                                                             },
+                                                                                 "tilt_azimuth":  0.0
+                                                                             },
+                                                                             {
+                                                                                 "atmosphere":  0.0,
+                                                                                 "axial_tilt":  0.0,
+                                                                                 "biome":  null,
+                                                                                 "kind":  "moon",
+                                                                                 "mass":  0.0,
+                                                                                 "name":  "Pebble",
+                                                                                 "orbit":  {
+                                                                                               "arg_periapsis":  0.0,
+                                                                                               "ascending_node":  0.0,
+                                                                                               "eccentricity":  0.0,
+                                                                                               "inclination":  10.0,
+                                                                                               "mean_anomaly":  0.0,
+                                                                                               "period":  0.0,
+                                                                                               "semi_major_axis":  1200000.0
+                                                                                           },
+                                                                                 "parent":  "Aqua",
+                                                                                 "preset":  "moon",
+                                                                                 "radius":  20000.0,
+                                                                                 "rotation_period":  86400.0,
+                                                                                 "seed":  5,
+                                                                                 "spawn":  [
+                                                                                               0.0,
+                                                                                               0.0
+                                                                                           ],
+                                                                                 "spin_phase":  0.0,
+                                                                                 "surface_gravity":  0.8,
+                                                                                 "terrain":  null,
+                                                                                 "tilt_azimuth":  0.0
+                                                                             }
+                                                                         ],
+                                                              "name":  "Helion System",
+                                                              "position":  [
+                                                                               0.0,
+                                                                               0.0,
+                                                                               0.0
+                                                                           ]
+                                                          }
+                                                      ]
+                                      }
+                                  ],
+                     "home":  "Terra",
+                     "name":  "Autbot Universe"
+                 },
+    "version":  "0.1.0"
+}
