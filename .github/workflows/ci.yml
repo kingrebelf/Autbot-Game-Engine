@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-test:
+    name: Build, test and lint (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # Unit tests and the integration tests that need no graphics card.
+      # GPU tests (boot, render, RPC round trip) are skipped here because hosted
+      # runners have no GPU. Run them on a machine with one:
+      #     set AUTBOT_GPU_TESTS=1 && cargo test --release
+      - name: Test
+        run: cargo test --release --locked
+
+      # approx_constant is allowed because one tree-generation constant (6.28)
+      # is part of the world's look and changing it would change every tree.
+      - name: Clippy
+        run: cargo clippy --release --all-targets --locked -- -A clippy::approx_constant
+
+  gpu-tests:
+    name: GPU tests (self-hosted, optional)
+    # Runs only when a self-hosted Windows runner with a graphics card exists and
+    # the repository variable AUTBOT_GPU_RUNNER is set to "true".
+    if: ${{ vars.AUTBOT_GPU_RUNNER == 'true' }}
+    runs-on: [self-hosted, windows, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test with GPU
+        env:
+          AUTBOT_GPU_TESTS: "1"
+        run: cargo test --release --locked
