@@ -165,7 +165,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let r2 = rand_u(id * 7u + 5u);
     var tint = vec3f(0.86 + 0.26 * r1);
     if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
-        tint *= vec3f(1.0 + 0.16 * (r2 - 0.5), 1.0 + 0.05 * (r2 - 0.5), 1.0 - 0.12 * (r2 - 0.5));
+        // every tree has its own green, stands drift together (soil, age, water), and now and then a
+        // tree is already turning: a forest seen from a hill is never one colour
+        let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
+        let turn = smoothstep(0.90, 1.0, rand_u(id * 11u + 3u)) * 0.5;
+        let warm = (r2 - 0.5) * 0.30 + stand * 0.16 + turn;
+        tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.94 + 0.12 * stand);
     }
     o.color = v.color.rgb;
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
@@ -254,9 +259,33 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     if (dot(ng, view) < 0.0) { ng = -ng; }
 
     if (mat == MAT_BARK) {
-        let a = textureSampleGrad(surf_a, veg_samp, i.uv, layer, duv1, duv2);
-        let b = textureSampleGrad(surf_b, veg_samp, i.uv, layer, duv1, duv2);
+        var a = textureSampleGrad(surf_a, veg_samp, i.uv, layer, duv1, duv2);
+        var b = textureSampleGrad(surf_b, veg_samp, i.uv, layer, duv1, duv2);
+        if (layer == 1 || layer == 2) {
+            // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
+            // Each repeat of the texture is turned round the stem by its own amount, cross-faded over
+            // the join, so no two stretches of trunk (and no two trees) show the same marks.
+            let row = floor(i.uv.y);
+            let f = i.uv.y - row;
+            let o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
+            let uv0 = vec2f(i.uv.x + o0, i.uv.y);
+            a = textureSampleGrad(surf_a, veg_samp, uv0, layer, duv1, duv2);
+            b = textureSampleGrad(surf_b, veg_samp, uv0, layer, duv1, duv2);
+            if (f < 0.14) {
+                let o1 = rand_u(u32(i32(row) + 4095) * 7u + i.seed * 13u);
+                let uv1 = vec2f(i.uv.x + o1, i.uv.y);
+                let w = smoothstep(0.0, 0.14, f);
+                a = mix(textureSampleGrad(surf_a, veg_samp, uv1, layer, duv1, duv2), a, w);
+                b = mix(textureSampleGrad(surf_b, veg_samp, uv1, layer, duv1, duv2), b, w);
+            }
+        }
         m.albedo = a.rgb * i.color.r * 1.5; // 1 / BARK_TINT (treegen.rs)
+        // tone that does not tile: broad lighter and darker reaches of bark, different on every tree,
+        // paler and drier up the stem
+        let tone_n = fbm(vec2f(i.opos.y * 0.9 + i.opos.x * 0.8 + f32(i.seed % 31u), i.opos.z * 0.8), 3u, 81u);
+        let tree_n = rand_u(i.seed * 3u + 11u);
+        m.albedo *= (0.86 + 0.30 * (tone_n * 0.5 + 0.5)) * (0.90 + 0.20 * tree_n) * mix(0.93, 1.06, smoothstep(1.0, 9.0, i.opos.y));
+        m.albedo = mix(m.albedo, m.albedo * vec3f(1.07, 1.0, 0.90), (tree_n - 0.5) * 0.8 + tone_n * 0.25);
         var tn = unpack_normal(b, 1.0);
         m.roughness = b.z;
         var cavity = b.w;
@@ -270,8 +299,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0);
         moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
-        let algae = i.color.g * north * (1.0 - smoothstep(0.5, 5.0, i.opos.y)) * (0.4 + 0.6 * patch_n);
-        m.albedo = mix(m.albedo, m.albedo * vec3f(0.62, 0.95, 0.42) + vec3f(0.0, 0.006, 0.0), algae * 0.18);
+        let algae = i.color.g * (0.25 + 0.75 * north) * (1.0 - smoothstep(0.3, 4.5, i.opos.y + (patch_n - 0.5) * 2.0)) * (0.35 + 0.65 * patch2);
+        m.albedo = mix(m.albedo, m.albedo * vec3f(0.60, 0.95, 0.40) + vec3f(0.0, 0.006, 0.0), algae * 0.42);
         if (moss > 0.01) {
             let muv = i.uv * 1.7;
             let ma = textureSampleGrad(surf_a, veg_samp, muv, SURF_MOSS, duv1 * 1.7, duv2 * 1.7);

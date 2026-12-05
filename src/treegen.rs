@@ -262,7 +262,7 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("pine", Conifer)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.0, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.9, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
@@ -279,7 +279,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
         Species { height: 2.1, trunk_radius: 0.022, bark: SURF_MAPLE, bark_tile: 0.3, leaf: LEAF_SHRUB, card: 0.42, limbs: 6, branch_n: 5, cards: 8, seed: 808, ..b("bush", Bush) },
-        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 10, cards: 6, seed: 909, ..b("sapling", Sapling) },
+        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 14, cards: 7, seed: 909, ..b("sapling", Sapling) },
         Species { height: 0.85, leaf: LEAF_FERN, limbs: 11, seed: 1010, ..b("fern", Fern) },
         Species { height: 0.75, leaf: LEAF_GRASS, limbs: 4, card: 0.7, seed: 1111, ..b("tallgrass", Card) },
         Species { height: 0.34, leaf: LEAF_FLOWER_W, limbs: 5, card: 0.34, seed: 1212, ..b("flower", Card) },
@@ -374,7 +374,9 @@ impl<'a> Gen<'a> {
             side = along.cross(Vec3::X);
         }
         let s = size * self.rng.range(0.8, 1.2);
-        self.sk.cards.push(LeafCard { base, along, side: side.normalize(), len: s, width: s, tint: self.rng.range(0.0, 1.0) });
+        // spruce sprays are long drooping shoot systems, half as wide as long
+        let width = if self.sp.leaf == LEAF_SPRUCE { s * 0.5 } else { s };
+        self.sk.cards.push(LeafCard { base, along, side: side.normalize(), len: s, width, tint: self.rng.range(0.0, 1.0) });
     }
 
     fn twig(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
@@ -493,7 +495,7 @@ impl<'a> Gen<'a> {
                     let d2 = side * sgn * 0.85 + bd * 0.55 - Vec3::Y * sp.droop * self.rng.range(0.5, 1.4);
                     let l2 = (len * 0.38 * (1.0 - bt * 0.6) + 0.3) * self.rng.range(0.8, 1.2);
                     let tp = self.path(bp, d2, l2, 0.008, 0.003, 3, sp.gnarl, -sp.droop, -sp.droop * 0.5, 1.0);
-                    let nc = ((l2 / (sp.card * 0.40)).round() as u32).max(1);
+                    let nc = ((l2 / (sp.card * 0.45)).round() as u32).max(1);
                     for c in 0..nc {
                         let ct = c as f32 / nc as f32;
                         let (cp, _, cd) = sample_path(&tp, ct);
@@ -506,7 +508,7 @@ impl<'a> Gen<'a> {
                 self.card(ep, ed, Vec3::Y, sp.card);
                 // pendulous branchlets: curtains of spray hanging from the bough. Seen from the side
                 // they are what closes the crown; the flat sprays above are edge-on from there.
-                let hang = (len / 0.38).ceil() as u32;
+                let hang = (len / 0.24).ceil() as u32;
                 for j in 0..hang {
                     let bt = 0.18 + 0.8 * (j as f32 + self.rng.next()) / hang as f32;
                     let (bp, _, bd) = sample_path(&pts, bt);
@@ -993,11 +995,12 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
             lside = c.side;
         }
         let lface = lside.cross(dir).normalize_or_zero();
-        let len = leaf_len * (0.72 + 0.4 * h(jf + 13.0)) * if last { 1.1 } else { 1.0 };
+        // leaves on one shoot differ a good deal in size; the ones nearest the base are the smallest
+        let len = leaf_len * (0.48 + 0.62 * h(jf + 13.0)) * (0.8 + 0.2 * t) * if last { 1.1 } else { 1.0 };
         let w = len * 0.5;
         let shade = 0.74 + 0.26 * h(jf + 15.0);
         let tint = Vec3::new(shade * (0.92 + 0.16 * h(jf + 17.0)), shade, shade * (0.85 + 0.15 * h(jf + 19.0)));
-        let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -0.5 } else { 0.5 }).normalize_or_zero();
+        let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -1.1 } else { 1.1 }).normalize_or_zero();
         let base = mesh.vertices.len() as u32;
         let rows: &[f32] = if curl { &[0.0, 0.55, 1.0] } else { &[0.0, 1.0] };
         let droop = 0.10 + 0.25 * h(jf + 21.0);
@@ -1130,18 +1133,19 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             // trees: only the boughs that hang down to where one can stand under them
             Some((layer, frac)) if !small && c.base.y < near_y => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac, 9, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
+                // leaves at their true size (a beech leaf is 8 cm, not 18): more of them per shoot instead
+                emit_spray(&mut mesh, c, layer, c.len * frac * 0.72, 13, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac, 8, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.15, if sp.form == Form::Bush { 13 } else { 9 }, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
                 emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 // the lowest spruce sprays get a second, crossed card: seen edge-on they are still a brush, not a sheet
                 if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < near_y {
-                    let crossed = LeafCard { base: c.base, along: c.along, side: face, len: c.len, width: c.width * 0.8, tint: (c.tint * 3.7).fract() };
+                    let crossed = LeafCard { base: c.base, along: c.along, side: face, len: c.len, width: c.width, tint: (c.tint * 3.7).fract() };
                     emit_card(&mut mesh, &crossed, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 }
             }
