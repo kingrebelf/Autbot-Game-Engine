@@ -2050,8 +2050,8 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
                     if sp.form == Form::Bush { g.bush() } else { g.sapling() }
                     let d0 = Detail { lod: 0, sides: [5, 5, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: false };
-                    // every spray is kept: with half of them a bush seen from above is a handful of separate leaf rosettes on the grass
-                    let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 1, card_scale: 1.3, bent: false };
+                    // (keeping every spray here doubled the triangles of the most numerous shadow caster near the camera)
+                    let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 2, card_scale: 1.42, bent: false };
                     (vec![mesh_skeleton(&sp, &g.sk, d0), mesh_skeleton(&sp, &g.sk, d1)], 1.0, true)
                 }
                 Form::Fern => (vec![fern(&sp, 0), fern(&sp, 1)], 0.8, true),
