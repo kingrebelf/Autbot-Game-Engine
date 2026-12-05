@@ -17,12 +17,10 @@
 #   -Only name,...   capture only the named shots
 #   -List            print the shot list and exit
 #
-# UPDATE-AFTER-MERGE: the shot list below uses flat-world coordinates (x, z,
-# height above ground, yaw, pitch) and the methods load_scene, set_settings,
-# query_terrain, set_camera, wait and screenshot. When the planet, lighting,
-# vegetation and performance branches are merged, re-check the cameras (the
-# default spawn, the meadow at 920,20 and the scene files may have moved), the
-# preset names, and that these methods still exist with the same parameters.
+# Cameras are given in the home planet's site frame (x east, z south of the
+# spawn site, in metres) or as body + latitude/longitude + altitude. They were
+# chosen for the default star system with seed 1337 and planet_radius 320000;
+# with another seed or radius the same numbers show different terrain.
 
 param(
     [string]$Exe = '',
@@ -42,31 +40,41 @@ $outDir = Join-Path $root 'docs\images'
 
 # ---------------------------------------------------------------- shot list
 # name    file name without extension
-# scene   scene file to load first ('' = the bare procedural world)
-# cam     x, z, height above ground (m), yaw (deg), pitch (deg)
-#         height above 2 m flies; 2 m or less stands on the ground in walk mode
-# time    time of day in hours
+# scene   scene file to load first ('' = the bare default star system)
+# cam     x, z, height above ground (m), yaw (deg), pitch (deg), in the site frame of the
+#         home planet Terra. Height above 2 m flies; 2 m or less stands on the ground
+#         in walk mode.
+# orbit   instead of cam: body, latitude, longitude, altitude above ground (m), yaw, pitch
+# time    time of day at the home site, in hours
 # preset  optional quality preset for this shot
 # hud     draw the HUD
 # set     optional settings applied for this shot only
 $shots = @(
-    @{ name = 'hero';          scene = '';                             cam = @(0, 0, 400, 30, -20);     time = 12.0 },
-    @{ name = 'forest_floor';  scene = '';                             cam = @(200, 300, 2, 40, 5);     time = 12.0 },
-    @{ name = 'golden_hour';   scene = '';                             cam = @(200, 300, 2, 250, 8);    time = 18.6 },
-    @{ name = 'meadow';        scene = '';                             cam = @(0, 0, 60, 30, -8);       time = 9.0 },
-    @{ name = 'lake';          scene = '';                             cam = @(920, 140, 50, 0, -12);   time = 10.0 },
-    @{ name = 'camp';          scene = 'scenes\vertical_slice.json';   cam = @(28, -24, 2, 7, 1);       time = 8.2 },
-    @{ name = 'hud';           scene = 'scenes\vertical_slice.json';   cam = @(10, -20, 3, 150, 0);     time = 12.0; hud = $true },
-    @{ name = 'village';       scene = 'examples\village_meadow.json'; cam = @(926, 62, 8, -8, -8);     time = 15.0 },
-    @{ name = 'gltf_import';   scene = 'examples\gltf_import.json';    cam = @(918, 52, 2, 5, 3);       time = 16.5 },
-    @{ name = 'preset_low';    scene = '';                             cam = @(0, 0, 150, 30, -12);     time = 12.0; preset = 'low' },
-    @{ name = 'preset_ultra';  scene = '';                             cam = @(0, 0, 150, 30, -12);     time = 12.0; preset = 'ultra' }
+    @{ name = 'hero';           scene = '';                             cam = @(-4800, -2700, 120, 20, -14);  time = 9.0 },
+    @{ name = 'forest_floor';   scene = '';                             cam = @(599, 149, 2, 160, 6);         time = 12.0 },
+    @{ name = 'golden_hour';    scene = '';                             cam = @(1484, 2825, 2, 245, 8);       time = 17.0 },
+    @{ name = 'meadow';         scene = '';                             cam = @(2972, -1355, 2, 180, -5);     time = 10.0 },
+    @{ name = 'aerial';         scene = '';                             cam = @(0, 0, 700, 230, -18);         time = 12.0 },
+    @{ name = 'low_orbit';      scene = '';                             orbit = @('Terra', 6.86, 153.02, 60000, 0, -25);     time = 12.0 },
+    @{ name = 'globe';          scene = '';                             orbit = @('Terra', 6.86, 153.02, 1400000, -30, -68); time = 12.0 },
+    @{ name = 'moon';           scene = '';                             orbit = @('Selene', -17.77, -59.56, 20000, 270, -30); time = 0.0 },
+    @{ name = 'desert_planet';  scene = '';                             orbit = @('Rust', 0, 0, 3, 90, 3);                   time = 12.0 },
+    @{ name = 'hud';            scene = '';                             cam = @(599, 149, 2, 250, 6);         time = 12.0; hud = $true },
+    @{ name = 'preset_low';     scene = '';                             cam = @(0, 0, 300, 230, -12);         time = 12.0; preset = 'low' },
+    @{ name = 'preset_extreme'; scene = '';                             cam = @(0, 0, 300, 230, -12);         time = 12.0; preset = 'extreme' },
+    @{ name = 'camp';           scene = 'scenes\vertical_slice.json';   cam = @(28, -24, 2, 7, 1);            time = 8.2 },
+    @{ name = 'species';        scene = 'scenes\species_lineup.json';   cam = @(-600, -822, 14, 0, 0);        time = 11.0 },
+    @{ name = 'village';        scene = 'examples\village_meadow.json'; cam = @(1494, 2887, 12, -8, -10);     time = 15.0 },
+    @{ name = 'gltf_import';    scene = 'examples\gltf_import.json';    cam = @(2970, -1323, 2, 5, 3);        time = 10.0 },
+    @{ name = 'custom_planet';  scene = 'examples\aqua_planet.json';    orbit = @('Aqua', 10, 20, 450000, 0, -89);           time = 12.0 }
 )
 
 if ($List) {
-    $shots | ForEach-Object { '{0,-14} scene={1,-30} cam={2} time={3}' -f $_.name, $_.scene, ($_.cam -join ','), $_.time }
+    $shots | ForEach-Object { $at = if ($_.orbit) { 'orbit=' + ($_.orbit -join ',') } else { 'cam=' + ($_.cam -join ',') }; '{0,-15} scene={1,-30} {2} time={3}' -f $_.name, $_.scene, $at, $_.time }
     exit 0
 }
+# powershell -File passes "a,b" as one string, so split it here
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Only.Count -gt 0) { $shots = @($shots | Where-Object { $Only -contains $_.name }) }
 if ($shots.Count -eq 0) { throw 'No shots selected.' }
 
@@ -120,25 +128,35 @@ try {
     $gpu = (Invoke-Autbot 'get_state').gpu
     Write-Host "engine ready on $gpu"
 
-    $emptyScene = @{ entities = @(); terrain_edits = @(); scripts = @() }
+    # universe = @{} is the built-in star system; it also resets the day counter, so moons are where they were last time.
+    $emptyScene = @{ universe = @{}; entities = @(); terrain_edits = @(); scripts = @() }
     $currentScene = $null
     foreach ($s in $shots) {
-        # A scene's settings replace the preset, so the order is: scene, then preset, then per-shot settings.
+        # Loading a scene at run time applies its settings, so the order is: scene, then preset, then per-shot settings.
         if ($s.scene -ne $currentScene) {
             if ($s.scene) { Invoke-Autbot 'load_scene' @{ path = (Join-Path $root $s.scene) } | Out-Null }
             else { Invoke-Autbot 'load_scene' @{ scene = $emptyScene } | Out-Null }
             $currentScene = $s.scene
         }
-        $settings = @{ preset = $Preset; time_of_day = [double]$s.time; time_scale = 0 }
-        if ($s.preset) { $settings.preset = $s.preset }
+        # The console command takes every preset name; the set_settings tool does not accept "extreme".
+        $p = $Preset; if ($s.preset) { $p = $s.preset }
+        Invoke-Autbot 'command' @{ line = "preset $p" } | Out-Null
+        $settings = @{ time_of_day = [double]$s.time; time_scale = 0 }
         if ($s.set) { foreach ($k in $s.set.Keys) { $settings[$k] = $s.set[$k] } }
         Invoke-Autbot 'set_settings' $settings | Out-Null
 
-        $x = [double]$s.cam[0]; $z = [double]$s.cam[1]; $h = [double]$s.cam[2]
-        $ground = (Invoke-Autbot 'query_terrain' @{ x = $x; z = $z })[0].height
-        $mode = 'walk'; if ($h -gt 2) { $mode = 'fly' }
-        Invoke-Autbot 'set_camera' @{ x = $x; y = ($ground + $h); z = $z; yaw = [double]$s.cam[3]; pitch = [double]$s.cam[4]; mode = $mode } | Out-Null
-        # Let the player settle on the ground and the eye adaptation catch up.
+        if ($s.orbit) {
+            $o = $s.orbit
+            $mode = 'fly'; if ([double]$o[3] -le 2) { $mode = 'walk' }
+            Invoke-Autbot 'set_camera' @{ body = [string]$o[0]; lat = [double]$o[1]; lon = [double]$o[2]; alt = [double]$o[3]; yaw = [double]$o[4]; pitch = [double]$o[5]; mode = $mode } | Out-Null
+        } else {
+            $x = [double]$s.cam[0]; $z = [double]$s.cam[1]; $h = [double]$s.cam[2]
+            # body is named every time: an earlier shot may have left the player on a moon
+            $ground = (Invoke-Autbot 'query_terrain' @{ body = 'Terra'; x = $x; z = $z })[0].height
+            $mode = 'walk'; if ($h -gt 2) { $mode = 'fly' }
+            Invoke-Autbot 'set_camera' @{ body = 'Terra'; x = $x; y = ($ground + $h); z = $z; yaw = [double]$s.cam[3]; pitch = [double]$s.cam[4]; mode = $mode } | Out-Null
+        }
+        # Let the player settle on the ground, and the automatic exposure and temporal anti-aliasing catch up.
         Invoke-Autbot 'wait' @{ seconds = 3 } | Out-Null
 
         $png = Join-Path $tmp ($s.name + '.png')
@@ -150,7 +168,7 @@ try {
             $dest = Join-Path $outDir ($s.name + '.png')
             Copy-Item $png $dest -Force
         }
-        Write-Host ("  {0,-14} {1,6:N0} KB  {2}" -f $s.name, ((Get-Item $dest).Length / 1KB), $dest)
+        Write-Host ("  {0,-15} {1,6:N0} KB  {2}" -f $s.name, ((Get-Item $dest).Length / 1KB), $dest)
     }
     try { Invoke-Autbot 'command' @{ line = 'quit' } | Out-Null } catch { }
     $proc.WaitForExit(5000) | Out-Null
