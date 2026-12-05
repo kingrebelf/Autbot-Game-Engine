@@ -1,0 +1,24 @@
+# Normalise line endings: text files are LF in the repository.
+* text=auto eol=lf
+
+# Windows scripts must keep CRLF or cmd.exe / PowerShell 5 can misparse them.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Source and data
+*.rs   text eol=lf diff=rust
+*.wgsl text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.rhai text eol=lf
+*.md   text eol=lf diff=markdown
+*.gltf text eol=lf
+Cargo.lock text eol=lf -diff
+
+# Binary
+*.png  binary
+*.jpg  binary
+*.glb  binary
+*.bin  binary
+*.exe  binary

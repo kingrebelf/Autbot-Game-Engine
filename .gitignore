@@ -3,3 +3,8 @@ screenshots/
 *.png
 autbot.exe
 .worktrees/
+
+# Documentation images are part of the repository.
+!docs/images/
+!docs/images/*.png
+!docs/images/*.jpg
