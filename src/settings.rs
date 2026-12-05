@@ -51,6 +51,29 @@ pub struct Settings {
     pub white_balance: f32,
     /// Temporal anti-aliasing.
     pub taa: bool,
+    /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
+    /// The first cascade is always current.
+    pub shadow_update_near: u32,
+    pub shadow_update_mid: u32,
+    pub shadow_update_far: u32,
+    /// Shadow caster detail: 1 = one LOD step per shadow texel like a screen pixel, lower = more detail.
+    pub shadow_lod_bias: f32,
+    /// Extra factor on `shadow_lod_bias` for the farthest cascade.
+    pub shadow_far_lod_bias: f32,
+    /// Casters smaller than this many shadow texels are skipped.
+    pub shadow_min_texels: f32,
+    // level of detail and culling
+    /// Random spread of each instance's LOD switch distance (fraction).
+    pub lod_jitter: f32,
+    /// Hi-Z occlusion culling of vegetation against last frame's depth.
+    pub occlusion_culling: bool,
+    /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
+    pub tree_thin_pixels: f32,
+    pub tree_thin_min_keep: f32,
+    /// Depth pre-pass for this many of the nearest vegetation LODs (0 = off): each pixel is shaded once.
+    pub depth_prepass_lods: u32,
+    /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
+    pub render_scale: f32,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -64,7 +87,7 @@ impl Default for Settings {
             seed: 1337,
             world_size: 80_000.0,
             water_level: 40.0,
-            tree_distance: 3000.0,
+            tree_distance: 5000.0,
             ground_distance: 220.0,
             grass_distance: 55.0,
             lod0: 45.0,
@@ -93,6 +116,18 @@ impl Default for Settings {
             tonemap: "agx".into(),
             white_balance: 0.15,
             taa: true,
+            shadow_update_near: 2,
+            shadow_update_mid: 2,
+            shadow_update_far: 4,
+            shadow_lod_bias: 1.0,
+            shadow_far_lod_bias: 2.5,
+            shadow_min_texels: 2.0,
+            lod_jitter: 0.12,
+            occlusion_culling: true,
+            tree_thin_pixels: 4.0,
+            tree_thin_min_keep: 0.08,
+            depth_prepass_lods: 3,
+            render_scale: 1.0,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -102,55 +137,29 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Quality presets. They set view distances, LOD distances (metres at 1440p / 70 degrees,
+    /// scaled with the actual pixel size), shadows, far thinning and anti-aliasing; everything
+    /// else is left alone. Costs on an RTX 4090 are listed in the README.
     pub fn apply_preset(&mut self, name: &str) -> bool {
-        match name {
-            "low" => {
-                self.tree_distance = 1200.0;
-                self.ground_distance = 110.0;
-                self.grass_distance = 25.0;
-                self.lod0 = 25.0;
-                self.lod1 = 90.0;
-                self.lod2 = 300.0;
-                self.shadow_resolution = 1024;
-                self.shadow_distance = 300.0;
-                self.msaa = 1;
-            }
-            "medium" => {
-                self.tree_distance = 2000.0;
-                self.ground_distance = 160.0;
-                self.grass_distance = 40.0;
-                self.lod0 = 35.0;
-                self.lod1 = 130.0;
-                self.lod2 = 450.0;
-                self.shadow_resolution = 2048;
-                self.shadow_distance = 500.0;
-                self.msaa = 4;
-            }
-            "high" => {
-                let d = Settings::default();
-                self.tree_distance = d.tree_distance;
-                self.ground_distance = d.ground_distance;
-                self.grass_distance = d.grass_distance;
-                self.lod0 = d.lod0;
-                self.lod1 = d.lod1;
-                self.lod2 = d.lod2;
-                self.shadow_resolution = d.shadow_resolution;
-                self.shadow_distance = d.shadow_distance;
-                self.msaa = 4;
-            }
-            "ultra" => {
-                self.tree_distance = 5000.0;
-                self.ground_distance = 320.0;
-                self.grass_distance = 80.0;
-                self.lod0 = 70.0;
-                self.lod1 = 260.0;
-                self.lod2 = 1000.0;
-                self.shadow_resolution = 4096;
-                self.shadow_distance = 1000.0;
-                self.msaa = 4;
-            }
+        // (trees, ground, grass, lod0, lod1, lod2, shadow res, shadow distance, msaa, thin pixels)
+        let p: (f32, f32, f32, f32, f32, f32, u32, f32, u32, f32) = match name {
+            "low" => (1500.0, 110.0, 25.0, 25.0, 90.0, 300.0, 1024, 300.0, 1, 5.0),
+            "medium" => (3000.0, 160.0, 40.0, 35.0, 130.0, 450.0, 2048, 500.0, 4, 4.0),
+            "high" => (5000.0, 220.0, 55.0, 45.0, 170.0, 600.0, 2048, 700.0, 4, 4.0),
+            "ultra" => (10000.0, 320.0, 80.0, 70.0, 260.0, 1000.0, 4096, 1000.0, 4, 5.0),
+            "extreme" => (16000.0, 400.0, 100.0, 90.0, 340.0, 1300.0, 4096, 1400.0, 4, 5.0),
             _ => return false,
-        }
+        };
+        self.tree_distance = p.0;
+        self.ground_distance = p.1;
+        self.grass_distance = p.2;
+        self.lod0 = p.3;
+        self.lod1 = p.4;
+        self.lod2 = p.5;
+        self.shadow_resolution = p.6;
+        self.shadow_distance = p.7;
+        self.msaa = p.8;
+        self.tree_thin_pixels = p.9;
         true
     }
 

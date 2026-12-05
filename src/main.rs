@@ -2,16 +2,20 @@
 
 mod agent;
 mod api;
+mod culling;
 mod engine;
 mod forest;
+mod hiz;
 mod mcp;
 mod noise;
+mod perf;
 mod player;
 mod postfx;
 mod renderer;
 mod scene;
 mod script;
 mod settings;
+mod shadows;
 mod terrain;
 #[cfg(test)]
 mod tests_noise;
@@ -110,10 +114,13 @@ pub struct Opts {
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
+    /// Bench path: cruise or fastfly.
+    pub path: String,
+    pub speed: Option<f32>,
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--time", "--set", "--cam", "--markdown", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -153,6 +160,8 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         frames: 600,
         sets: vec![],
         passthrough: vec![],
+        path: "cruise".into(),
+        speed: None,
     };
     let mut i = 0;
     if let Some(first) = args.first()
@@ -222,6 +231,8 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 o.cam = Some([v[0], v[1], v[2], v[3], v[4]]);
                 forward = false;
             }
+            "--path" => o.path = value(args, &mut i, a)?,
+            "--speed" => o.speed = value(args, &mut i, a)?.parse().ok(),
             "--help" | "-h" | "/?" => o.command = "help".into(),
             "--version" | "-V" => o.command = "version".into(),
             _ if a.starts_with("--") => {
@@ -473,21 +484,33 @@ fn run_bench(o: Opts) -> Result<(), String> {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
     e.player.mode = Mode::Fly;
     let start = e.player.pos;
     e.settle(120.0);
+    // paths: "cruise" = 25 m/s low over the canopy (the reference number);
+    // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
+    let fast = o.path == "fastfly";
+    let speed = o.speed.unwrap_or(if fast { 400.0 } else { 25.0 });
+    let height = if fast { 150.0 } else { 35.0 };
+    // warm up pipelines and the timer read-back ring, then start clean
+    for _ in 0..8 {
+        e.update(1.0 / 60.0);
+        e.render_to(&view, w, h);
+        let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+    e.renderer.perf.reset();
     let mut times = vec![];
+    let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     for i in 0..o.frames {
-        // fly a straight line low over the canopy at 25 m/s, turning slowly
         let t = i as f32 / 60.0;
-        let x = start.x + t * 25.0;
+        let x = start.x + t * speed;
         let z = start.z + (t * 0.2).sin() * 200.0;
         let g = e.ground(x, z);
-        e.player.pos = Vec3::new(x, g + 35.0, z);
+        e.player.pos = Vec3::new(x, g + height, z);
         e.player.yaw = 1.2 + (t * 0.1).sin() * 0.6;
         e.player.pitch = -0.12;
         let f0 = Instant::now();
@@ -495,13 +518,24 @@ fn run_bench(o: Opts) -> Result<(), String> {
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
+        let p = e.forest.pending_count();
+        pending_max = pending_max.max(p);
+        pending_sum += p;
+        uploads += e.renderer.stats.tiles_uploaded as u64;
+    }
+    // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
+    // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
+    if o.out != "shot.png" {
+        e.renderer.read_texture(&tex).save(&o.out).map_err(|e| e.to_string())?;
+        println!("saved {}", o.out);
     }
     check_device()?;
     times.sort_by(|a, b| a.total_cmp(b));
     let avg = times.iter().sum::<f32>() / times.len() as f32;
-    let p99 = times[((times.len() as f32 * 0.99) as usize).min(times.len() - 1)];
+    let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
     println!(
-        "bench {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, instances resident {}",
+        "bench {} {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, worst {:.2} ms, instances resident {}",
+        o.path,
         w,
         h,
         e.renderer.adapter_name,
@@ -509,8 +543,34 @@ fn run_bench(o: Opts) -> Result<(), String> {
         1000.0 / avg,
         times[times.len() / 2],
         p99,
+        times[times.len() - 1],
         e.forest.instance_count()
     );
+    println!(
+        "  settings: preset {} trees {:.0} m, ground {:.0} m, grass {:.0} m, shadows {} to {:.0} m, msaa {}",
+        o.preset.as_deref().unwrap_or("-"),
+        e.settings.tree_distance,
+        e.settings.ground_distance,
+        e.settings.grass_distance,
+        e.settings.shadow_resolution,
+        e.settings.shadow_distance,
+        e.settings.msaa
+    );
+    println!("  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}", speed, uploads, pending_sum as f32 / o.frames.max(1) as f32, pending_max, e.forest.resident_tiles());
+    let st = &e.renderer.stats;
+    println!(
+        "  drawn (last frame): camera {} instances {:.2} M tris (tree LODs {:?}); cascades {:?} instances, {:?} k tris",
+        st.veg_instances[0],
+        st.veg_triangles[0] as f32 / 1e6,
+        st.tree_lod_instances,
+        &st.veg_instances[1..],
+        st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
+    );
+    let (gpu, cpu) = e.renderer.perf.report();
+    for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
+        let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
+        println!("  {name} ms: {}", cells.join(" | "));
+    }
     Ok(())
 }
 

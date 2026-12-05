@@ -87,6 +87,10 @@ pub struct Forest {
     /// Agent-placed vegetation (tree:* entities), drawn from a reserved slot.
     pub extra: Vec<Instance>,
     pub extra_slot: u32,
+    /// Running total of resident instances (kept in step with `data`).
+    instance_total: usize,
+    /// Camera position at the last evict/request scan; None forces a scan.
+    last_scan: Option<Vec3>,
 }
 
 impl Forest {
@@ -105,6 +109,8 @@ impl Forest {
             stats_generated: 0,
             extra: vec![],
             extra_slot: 0,
+            instance_total: 0,
+            last_scan: None,
         };
         f.configure(tree_radius, ground_radius);
         f
@@ -131,6 +137,8 @@ impl Forest {
         self.total_slots = base + 1;
         self.pending.clear();
         self.data.clear();
+        self.instance_total = 0;
+        self.last_scan = None;
         self.version += 1;
         self.cleared_slots = (0..base).collect();
     }
@@ -148,6 +156,8 @@ impl Forest {
             }
         }
         self.data.clear();
+        self.instance_total = 0;
+        self.last_scan = None;
         self.pending.clear();
         self.version += 1;
     }
@@ -161,7 +171,7 @@ impl Forest {
     }
 
     pub fn instance_count(&self) -> usize {
-        self.data.values().map(|v| v.len()).sum()
+        self.instance_total
     }
 
     /// Request/evict tiles around `cam` and collect finished tiles for upload.
@@ -172,6 +182,7 @@ impl Forest {
             let Ok(res) = self.rx.try_recv() else { break };
             self.pending.remove(&res.key);
             if res.version != self.version {
+                self.last_scan = None;
                 continue;
             }
             let layer = &mut self.layers[res.key.layer as usize];
@@ -183,13 +194,24 @@ impl Forest {
             if layer.resident.contains_key(&(res.key.x, res.key.z)) {
                 continue;
             }
-            let Some(slot) = layer.free.pop() else { continue };
+            let Some(slot) = layer.free.pop() else {
+                self.last_scan = None; // ask again once a slot is free
+                continue;
+            };
             layer.resident.insert((res.key.x, res.key.z), slot);
+            self.instance_total += res.instances.len();
             let arc = Arc::new(res.instances);
             self.data.insert(res.key, arc.clone());
             uploads.push(Upload { slot, instances: arc });
             self.stats_generated += 1;
         }
+        // The scans below walk every tile in range. The set of wanted tiles only changes when
+        // the camera has moved a little, so skip them otherwise (matters at long view distances).
+        let step = self.layers.iter().map(|l| l.cfg.tile_size).fold(f32::MAX, f32::min) / 8.0;
+        if self.last_scan.is_some_and(|p| p.distance(cam) < step) {
+            return uploads;
+        }
+        self.last_scan = Some(cam);
         // 2. evict far tiles
         for (li, layer) in self.layers.iter_mut().enumerate() {
             let ts = layer.cfg.tile_size;
@@ -205,7 +227,9 @@ impl Forest {
                 layer.resident.remove(&(x, z));
                 layer.free.push(slot);
                 self.cleared_slots.push(slot);
-                self.data.remove(&TileKey { layer: li as u8, x, z });
+                if let Some(old) = self.data.remove(&TileKey { layer: li as u8, x, z }) {
+                    self.instance_total -= old.len();
+                }
             }
         }
         // 3. request missing tiles, nearest first
@@ -233,8 +257,17 @@ impl Forest {
                 }
             }
         }
-        wanted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        for (_, key) in wanted.into_iter().take(max_pending.saturating_sub(self.pending.len())) {
+        let budget = max_pending.saturating_sub(self.pending.len());
+        if wanted.len() > budget {
+            self.last_scan = None; // more to request than fits: scan again next frame
+            // only the nearest `budget` are needed: avoid sorting a long backlog every frame
+            if budget > 0 {
+                wanted.select_nth_unstable_by(budget - 1, |a, b| a.0.total_cmp(&b.0));
+            }
+            wanted.truncate(budget);
+        }
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, key) in wanted.into_iter().take(budget) {
             self.pending.insert(key);
             let tx = self.tx.clone();
             let version = self.version;

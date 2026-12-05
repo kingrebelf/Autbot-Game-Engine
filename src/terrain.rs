@@ -35,6 +35,12 @@ impl Terrain {
         self.bounds.clear();
     }
 
+    /// Height range (lo, hi) of a selected node, if it is still in the cache.
+    pub fn cached_bounds(&self, n: &Node) -> Option<(f32, f32)> {
+        let (ix, iz) = ((n.origin[0] / n.size).round() as i32, (n.origin[1] / n.size).round() as i32);
+        self.bounds.get(&(n.level as u32, ix, iz)).copied()
+    }
+
     fn range(level: u32) -> f32 {
         LEAF * (1u32 << level) as f32 * RANGE_MULT
     }

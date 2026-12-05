@@ -69,6 +69,7 @@ struct PassU {
 struct ArchGpu {
     lod_d: [f32; 4],
     bound: [f32; 4],
+    thin: [f32; 4],
 }
 
 #[repr(C)]
@@ -76,6 +77,8 @@ struct ArchGpu {
 struct CullParams {
     planes: [[f32; 4]; 30],
     counts: [u32; 4],
+    view: [[f32; 4]; 5],
+    lod: [f32; 4],
 }
 
 #[repr(C)]
@@ -121,6 +124,9 @@ pub struct FrameData<'a> {
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
     pub ground_d: f32,
+    pub cull: crate::culling::CullFrame,
+    /// Leading `shadow_nodes` to draw per cascade (see `shadows::sort_casters`).
+    pub shadow_node_counts: [u32; 4],
 }
 
 pub struct Renderer {
@@ -131,6 +137,8 @@ pub struct Renderer {
     pub width: u32,
     pub height: u32,
     pub msaa: u32,
+    /// Internal resolution = window size x render_scale (see `internal_size`).
+    pub render_scale: f32,
     globals_buf: wgpu::Buffer,
     stamps_buf: wgpu::Buffer,
     pass_buf: wgpu::Buffer,
@@ -167,6 +175,8 @@ pub struct Renderer {
     veg_vbuf: wgpu::Buffer,
     veg_ibuf: wgpu::Buffer,
     lod_ranges: Vec<Vec<MeshRange>>,
+    /// Per archetype and LOD: mesh has alpha-tested (cut-out) materials.
+    lod_cutout: Vec<Vec<bool>>,
     arch_buf: wgpu::Buffer,
     arch_cpu: Vec<ArchGpu>,
     inst_buf: wgpu::Buffer,
@@ -181,6 +191,14 @@ pub struct Renderer {
     bgl_veg: wgpu::BindGroupLayout,
     slots_buf: wgpu::Buffer,
     visible_buf: wgpu::Buffer,
+    // cluster (tile) culling
+    tile_bounds_buf: wgpu::Buffer,
+    tile_list_buf: wgpu::Buffer,
+    tile_dispatch_buf: wgpu::Buffer,
+    bgl_tiles: wgpu::BindGroupLayout,
+    bg_tiles: wgpu::BindGroup,
+    p_cull_tiles: wgpu::ComputePipeline,
+    p_finalize_tiles: wgpu::ComputePipeline,
     // terrain
     grid_ibuf: wgpu::Buffer,
     grid_index_count: u32,
@@ -215,6 +233,9 @@ pub struct Renderer {
     p_terrain_shadow: wgpu::RenderPipeline,
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
+    p_veg_pre: wgpu::RenderPipeline,
+    p_veg_equal: wgpu::RenderPipeline,
+    p_veg_shadow_opaque: wgpu::RenderPipeline,
     p_grass: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
@@ -222,6 +243,9 @@ pub struct Renderer {
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
     pub stats: RenderStats,
+    pub perf: crate::perf::Perf,
+    args_peek: crate::perf::BufferPeek,
+    pub hiz: crate::hiz::HiZ,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize)]
@@ -230,6 +254,13 @@ pub struct RenderStats {
     pub resident_tiles: u32,
     pub resident_instances: u32,
     pub draw_calls: u32,
+    pub tiles_uploaded: u32,
+    /// Vegetation instances / triangles drawn per view (0 = camera, 1..=4 = shadow cascades),
+    /// read back from the GPU a few frames late.
+    pub veg_instances: [u32; NUM_VIEWS],
+    pub veg_triangles: [u64; NUM_VIEWS],
+    /// Camera-view tree instances per LOD.
+    pub tree_lod_instances: [u32; 4],
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
@@ -282,7 +313,7 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
             apply_limit_buckets: false,
         })
         .await?;
-    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL);
+    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES);
     if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
         anyhow::bail!("GPU does not support INDIRECT_FIRST_INSTANCE (needed for GPU-driven rendering)");
     }
@@ -472,6 +503,7 @@ impl Renderer {
         // --- vegetation meshes
         let mut all = Mesh::default();
         let mut lod_ranges = vec![];
+        let mut lod_cutout = vec![];
         let mut arch_cpu = vec![];
         for a in archs {
             let mut ranges = vec![];
@@ -481,12 +513,14 @@ impl Renderer {
                 all.indices.extend_from_slice(&m.indices);
             }
             lod_ranges.push(ranges);
-            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, 1.0] });
+            // materials 1, 2 and 4 are cut out by leaf_mask in veg.wgsl
+            lod_cutout.push(a.lods.iter().map(|m| m.vertices.iter().any(|v| matches!(v.flags & 0xff, 1 | 2 | 4))).collect::<Vec<bool>>());
+            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, 1.0], thin: [0.0; 4] });
         }
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
         let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
-        let arch_buf = buf(&device, "arch", (MAX_ARCH * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
 
         // slot capacities
         let mut slots = vec![[0u32; 2]; NUM_SLOTS];
@@ -497,18 +531,23 @@ impl Renderer {
                 for l in 0..4 {
                     let slot = (v * MAX_ARCH + a) * 4 + l;
                     let is_tree = a < 4;
+                    // A LOD that has at least as many triangles as the finer one before it only
+                    // pays off for the camera (less overdraw / aliasing); shadows skip it and the
+                    // culling pass falls through to the next coarser LOD.
+                    let dominated = |a: usize, l: usize| l > 0 && l + 1 < archs[a].lods.len() && archs[a].lods[l].triangles() >= archs[a].lods[l - 1].triangles();
                     let cap: u32 = match (v, is_tree, l) {
                         _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
+                        _ if v > 0 && dominated(a, l) => 0,
                         (0, true, 0) => 24_000,
-                        (0, true, 1) => 96_000,
-                        (0, true, 2) => 220_000,
-                        (0, true, 3) => 900_000,
+                        (0, true, 1) => 160_000,
+                        (0, true, 2) => 400_000,
+                        (0, true, 3) => 3_000_000,
                         (0, false, _) => 80_000,
                         (1, true, 0) => 12_000,
                         (_, true, 0) => 0,
-                        (_, true, 1) => 40_000,
-                        (_, true, 2) => 90_000,
-                        (_, true, 3) => 200_000,
+                        (_, true, 1) => 120_000,
+                        (_, true, 2) => 120_000,
+                        (_, true, 3) => 400_000,
                         (_, false, _) => 24_000,
                         _ => 0,
                     };
@@ -527,7 +566,7 @@ impl Renderer {
         log::info!("visible list capacity: {} entries ({} MB)", offset, offset as u64 * 4 / 1_000_000);
         let slots_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("slots"), contents: bytemuck::cast_slice(&slots), usage: wgpu::BufferUsages::STORAGE });
         let visible_buf = buf(&device, "visible", offset as u64 * 4, wgpu::BufferUsages::STORAGE);
-        let args_buf = buf(&device, "args", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | copy_dst);
+        let args_buf = buf(&device, "args", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC | copy_dst);
         let cull_buf = buf(&device, "cull params", std::mem::size_of::<CullParams>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
         let inst_bytes = total_slots as u64 * TILE_CAP as u64 * 16;
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -545,14 +584,22 @@ impl Renderer {
                 storage_entry(4, false, cs),
                 storage_entry(5, false, cs),
                 uniform_entry(6, false, cs),
+                storage_entry(7, true, cs),
             ],
         });
+        let bgl_tiles = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cull tiles"),
+            entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs), storage_entry(3, false, cs), uniform_entry(6, false, cs)],
+        });
+        let tile_dispatch_buf = buf(&device, "tile dispatch", 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let (tile_bounds_buf, tile_list_buf) = Self::make_tile_buffers(&device, total_slots);
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
             entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf);
+        let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf);
 
         // --- terrain
         let mut grid_idx = vec![];
@@ -626,7 +673,9 @@ impl Renderer {
 
         // --- pipelines
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
-        let m_cull = module(&device, "cull", include_str!("../shaders/cull.wgsl"), true);
+        let cull_shared = include_str!("../shaders/cull_shared.wgsl");
+        let m_cull = module(&device, "cull", &format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl")), true);
+        let m_cull_tiles = module(&device, "cull tiles", &format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl")), true);
         let m_sky = module(&device, "sky", include_str!("../shaders/sky.wgsl"), true);
         let m_terrain = module(&device, "terrain", include_str!("../shaders/terrain.wgsl"), true);
         let m_veg = module(&device, "veg", include_str!("../shaders/veg.wgsl"), true);
@@ -638,9 +687,13 @@ impl Renderer {
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
         };
-        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull)]);
+        let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
+        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
+        let l_tiles = layout(&[Some(&bgl_globals), Some(&bgl_tiles), Some(&hiz.bgl_cull)]);
+        let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
+        let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
         let p_grass_prep = compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep");
 
@@ -693,6 +746,11 @@ impl Renderer {
         let p_terrain_shadow = render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
+        // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
+        let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
+        let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true));
+        let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
+        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
         let p_water = render("water", &l_simple, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false));
@@ -701,7 +759,12 @@ impl Renderer {
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1);
 
+        let perf = crate::perf::Perf::new(&device, &queue);
+        let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
         let mut r = Renderer {
+            perf,
+            args_peek,
+            hiz,
             device,
             queue,
             adapter_name,
@@ -709,6 +772,7 @@ impl Renderer {
             width,
             height,
             msaa,
+            render_scale: 1.0,
             globals_buf,
             stamps_buf,
             pass_buf,
@@ -740,6 +804,7 @@ impl Renderer {
             veg_vbuf,
             veg_ibuf,
             lod_ranges,
+            lod_cutout,
             arch_buf,
             arch_cpu,
             inst_buf,
@@ -754,6 +819,13 @@ impl Renderer {
             bgl_veg,
             slots_buf,
             visible_buf,
+            tile_bounds_buf,
+            tile_list_buf,
+            tile_dispatch_buf,
+            bgl_tiles,
+            bg_tiles,
+            p_cull_tiles,
+            p_finalize_tiles,
             grid_ibuf,
             grid_index_count: grid_idx.len() as u32,
             nodes_buf,
@@ -783,6 +855,9 @@ impl Renderer {
             p_terrain_shadow,
             p_veg,
             p_veg_shadow,
+            p_veg_pre,
+            p_veg_equal,
+            p_veg_shadow_opaque,
             p_grass,
             p_sky,
             p_water,
@@ -831,6 +906,7 @@ impl Renderer {
         args: &wgpu::Buffer,
         visible: &wgpu::Buffer,
         cull: &wgpu::Buffer,
+        tile_list: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -838,10 +914,23 @@ impl Renderer {
         let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull bg"),
             layout: bgl_cull,
-            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull)],
+            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list)],
         });
         let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch)] });
         (bg_cull, bg_veg)
+    }
+
+    fn make_tile_buffers(device: &wgpu::Device, total_slots: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let bounds = buf(device, "tile bounds", total_slots as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let list = buf(device, "tile list", (total_slots as u64 + 1) * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        (bounds, list)
+    }
+
+    fn make_tile_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, counts: &wgpu::Buffer, bounds: &wgpu::Buffer, list: &wgpu::Buffer, dispatch: &wgpu::Buffer, cull: &wgpu::Buffer) -> wgpu::BindGroup {
+        fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cull tiles bg"), layout, entries: &[e(0, counts), e(1, bounds), e(2, list), e(3, dispatch), e(6, cull)] })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -887,8 +976,28 @@ impl Renderer {
         }
         self.width = w;
         self.height = h;
-        self.postfx.resize(&self.device, w, h);
+        let (rw, rh) = self.internal_size();
+        self.postfx.resize(&self.device, rw, rh);
         self.rebuild_scene_groups();
+        self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+    }
+
+    /// Size of the scene render targets: the output size times `render_scale`.
+    /// The post pass resamples to the output size; text and HUD stay at output resolution.
+    pub fn internal_size(&self) -> (u32, u32) {
+        let max = self.device.limits().max_texture_dimension_2d.min(8192);
+        let f = |v: u32| ((v as f32 * self.render_scale).round() as u32).clamp(16, max);
+        (f(self.width), f(self.height))
+    }
+
+    /// Decouple the internal resolution from the window: below 1 renders fewer pixels and
+    /// upscales, above 1 supersamples.
+    pub fn set_render_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() { scale.clamp(0.25, 2.0) } else { 1.0 };
+        if (scale - self.render_scale).abs() > 1e-4 {
+            self.render_scale = scale;
+            self.resize(self.width, self.height);
+        }
     }
 
     pub fn set_shadow_resolution(&mut self, res: u32) {
@@ -910,7 +1019,11 @@ impl Renderer {
         self.total_slots = total_slots;
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf);
+        let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
+        self.tile_bounds_buf = tb;
+        self.tile_list_buf = tl;
+        self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -936,6 +1049,17 @@ impl Renderer {
                 self.queue.write_buffer(&self.inst_buf, u.slot as u64 * TILE_CAP as u64 * 16, bytemuck::cast_slice::<Instance, u8>(&u.instances[..n]));
             }
             self.queue.write_buffer(&self.counts_buf, u.slot as u64 * 4, bytemuck::bytes_of(&(n as u32)));
+            // bounding sphere of the tile's instances (each with its archetype's own sphere) for cluster culling
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for i in &u.instances[..n] {
+                let a = self.arch_cpu.get(i.arch() as usize).map(|a| a.bound).unwrap_or([0.0, 30.0, 0.0, 0.0]);
+                let c = Vec3::from(i.pos) + Vec3::Y * a[0] * i.scale();
+                let r = Vec3::splat(a[1] * i.scale());
+                lo = lo.min(c - r);
+                hi = hi.max(c + r);
+            }
+            let sphere = if n > 0 { ((lo + hi) * 0.5).extend((hi - lo).length() * 0.5) } else { Vec4::ZERO };
+            self.queue.write_buffer(&self.tile_bounds_buf, u.slot as u64 * 16, bytemuck::bytes_of(&sphere.to_array()));
         }
     }
 
@@ -991,7 +1115,10 @@ impl Renderer {
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
+        // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
+        let (rw, rh) = self.internal_size();
         let mut globals = f.globals;
+        globals.screen = [rw as f32, rh as f32, 1.0 / rw as f32, f.globals.screen[3] * self.height as f32 / rh as f32];
         let cam = Vec3::new(globals.cam_pos[0], globals.cam_pos[1], globals.cam_pos[2]);
         let frame = self.postfx.frame;
         let taa = globals.light3[2] > 0.5;
@@ -1005,7 +1132,7 @@ impl Renderer {
             r
         };
         let jit = |n: u32| {
-            if taa { [(halton(n % 16 + 1, 2) - 0.5) * 2.0 / self.width as f32, (halton(n % 16 + 1, 3) - 0.5) * 2.0 / self.height as f32] } else { [0.0, 0.0] }
+            if taa { [(halton(n % 16 + 1, 2) - 0.5) * 2.0 / rw as f32, (halton(n % 16 + 1, 3) - 0.5) * 2.0 / rh as f32] } else { [0.0, 0.0] }
         };
         let (j, pj) = (jit(frame), jit(frame.wrapping_sub(1)));
         let delta = cam - self.prev_cam;
@@ -1057,20 +1184,31 @@ impl Renderer {
         // archetype LOD distances
         for (i, a) in self.arch_cpu.iter_mut().enumerate() {
             a.lod_d = if i < 4 { f.lod_d } else { [f.ground_d * 0.25, f.ground_d, f.ground_d, f.ground_d] };
+            // only trees are thinned; ground cover simply ends at its view distance
+            a.thin = if i < 4 { [f.cull.thin_pixels, f.cull.thin_min_keep, 0.0, 0.0] } else { [0.0; 4] };
         }
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
         q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
         let total_threads = self.total_slots * TILE_CAP as u32;
-        let groups = total_threads.div_ceil(64);
-        let gx = groups.min(32768);
-        let gy = groups.div_ceil(gx);
-        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, gx * 64] };
+        // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
+        let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
+        let tile_slack = if f.cull.thin_pixels > 0.0 { max_r * (1.0 / f.cull.thin_min_keep.clamp(0.01, 1.0).sqrt() - 1.0) } else { 0.0 };
+        let max_dist = self.arch_cpu.iter().map(|a| a.lod_d[3]).fold(0.0, f32::max);
+        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, 1024 * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, tile_slack, max_dist] };
+        q.write_buffer(&self.tile_list_buf, 0, bytemuck::bytes_of(&0u32));
+        for v in 0..NUM_VIEWS {
+            let c = f.cull.views[v];
+            // the main view's pixel size comes from the globals (already at internal resolution)
+            let per_m = if v == 0 { globals.screen[3] } else { c.mpp_per_metre };
+            cp.view[v] = [per_m, c.mpp_const, c.min_pixels, if c.active { 1.0 } else { 0.0 }];
+        }
         for v in 0..NUM_VIEWS {
             for p in 0..6 {
                 cp.planes[v * 6 + p] = f.cull_planes[v][p].to_array();
             }
         }
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
+        self.hiz.write_params(q, Vec3::from_slice(&f.globals.cam_pos[..3]), f.cull.occlusion);
         let n_nodes = f.nodes.len().min(MAX_NODES);
         q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
@@ -1095,18 +1233,28 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
+            self.perf.gpu_mark_cp(&mut cpass, "sky bake");
             cpass.set_pipeline(&self.p_skybake);
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
             cpass.set_bind_group(1, &self.bg_sky_out, &[]);
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
 
-            cpass.set_pipeline(&self.p_cull);
+            self.perf.gpu_mark_cp(&mut cpass, "cull");
+            // clusters first: tiles that survive get one thread per instance
+            cpass.set_pipeline(&self.p_cull_tiles);
             cpass.set_bind_group(0, &self.bg_shadow, &[]);
+            cpass.set_bind_group(1, &self.bg_tiles, &[]);
+            cpass.set_bind_group(2, &self.hiz.bg_cull, &[]);
+            cpass.dispatch_workgroups(self.total_slots.div_ceil(64), 1, 1);
+            cpass.set_pipeline(&self.p_finalize_tiles);
+            cpass.dispatch_workgroups(1, 1, 1);
+            cpass.set_pipeline(&self.p_cull);
             cpass.set_bind_group(1, &self.bg_cull, &[]);
-            cpass.dispatch_workgroups(gx, gy, 1);
+            cpass.dispatch_workgroups_indirect(&self.tile_dispatch_buf, 0);
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
+            self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 {
                 cpass.set_pipeline(&self.p_grass_prep);
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
@@ -1116,6 +1264,10 @@ impl Renderer {
         }
         // shadow cascades
         for c in 0..4 {
+            if !f.cull.views[c + 1].active {
+                continue; // throttled cascade: last render is reused
+            }
+            self.perf.gpu_mark(&mut enc, ["shadow 0", "shadow 1", "shadow 2", "shadow 3"][c]);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -1130,25 +1282,29 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bg_shadow, &[]);
             pass.set_bind_group(1, &self.bg_pass, &[((c + 1) as u64 * PASS_STRIDE) as u32]);
-            if n_snodes > 0 {
+            let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes);
+            if n_cnodes > 0 {
                 pass.set_pipeline(&self.p_terrain_shadow);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_snodes as u32);
+                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_cnodes as u32);
                 draws += 1;
             }
-            pass.set_pipeline(&self.p_veg_shadow);
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for a in 0..self.lod_ranges.len() {
-                for l in 0..self.lod_ranges[a].len() {
-                    let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
-                        continue;
+            // opaque meshes first, without a fragment shader; cut-out foliage after
+            for cutout in [false, true] {
+                pass.set_pipeline(if cutout { &self.p_veg_shadow } else { &self.p_veg_shadow_opaque });
+                for a in 0..self.lod_ranges.len() {
+                    for l in 0..self.lod_ranges[a].len() {
+                        let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
+                        if self.args_template[slot * 5] == 0 || self.lod_cutout[a][l] != cutout {
+                            continue;
+                        }
+                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                        draws += 1;
                     }
-                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                    draws += 1;
                 }
             }
             if n_ents > 0 && c < 3 {
@@ -1194,6 +1350,7 @@ impl Renderer {
             }
         }
         // main pass
+        self.perf.gpu_mark(&mut enc, "main begin");
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
@@ -1216,20 +1373,36 @@ impl Renderer {
             pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
             pass.set_bind_group(1, &self.bg_pass, &[0]);
             // vegetation first (big occluders)
-            pass.set_pipeline(&self.p_veg);
+            self.perf.gpu_mark_rp(&mut pass, if f.cull.prepass_lods > 0 { "veg near depth" } else { "vegetation" });
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for a in 0..self.lod_ranges.len() {
-                for l in 0..self.lod_ranges[a].len() {
-                    let slot = a * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
-                        continue;
+            // The nearest LODs cover most of the screen in many overlapping layers: lay down
+            // their depth first, then shade each pixel once (depth-equal). Farther LODs are
+            // drawn normally afterwards and are rejected early behind the near ones.
+            let pre = f.cull.prepass_lods as usize;
+            for stage in 0..3 {
+                if stage < 2 && pre == 0 {
+                    continue;
+                }
+                if stage == 1 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg near colour");
+                } else if stage == 2 {
+                    self.perf.gpu_mark_rp(&mut pass, "veg far");
+                }
+                pass.set_pipeline([&self.p_veg_pre, &self.p_veg_equal, &self.p_veg][stage]);
+                for a in 0..self.lod_ranges.len() {
+                    for l in 0..self.lod_ranges[a].len() {
+                        let slot = a * 4 + l;
+                        if self.args_template[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                            continue;
+                        }
+                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
+                        draws += 1;
                     }
-                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                    draws += 1;
                 }
             }
+            self.perf.gpu_mark_rp(&mut pass, "entities");
             if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
@@ -1240,21 +1413,35 @@ impl Renderer {
                 }
                 draws += n_ents as u32;
             }
+            self.perf.gpu_mark_rp(&mut pass, "terrain");
             pass.set_pipeline(&self.p_terrain);
             pass.set_bind_group(2, &self.bg_terrain, &[]);
             pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
+            self.perf.gpu_mark_rp(&mut pass, "grass");
             if n_tufts > 0 {
                 pass.set_pipeline(&self.p_grass);
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
                 pass.draw(0..27, 0..n_tufts);
             }
+            self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);
             pass.draw(0..3, 0..1);
+            self.perf.gpu_mark_rp(&mut pass, "water");
             pass.set_pipeline(&self.p_water);
             pass.draw(0..64 * 32 * 6, 0..1);
             draws += 5;
+            self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        // depth pyramid for next frame's occlusion culling
+        if f.cull.occlusion {
+            self.perf.gpu_mark(&mut enc, "hi-z");
+            self.hiz.build(&mut enc, f.main_vp, Vec3::from_slice(&f.globals.cam_pos[..3]), 0.1);
+        } else {
+            self.hiz.invalidate();
+        }
+        // post
+        self.perf.gpu_mark(&mut enc, "post");
         self.postfx.run(&mut enc, &self.bg_post);
         // tonemap to the output, then HUD text
         {
@@ -1278,10 +1465,44 @@ impl Renderer {
                 pass.draw(0..6, 0..n_glyphs as u32);
             }
         }
+        self.perf.gpu_end(&mut enc);
+        self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
         self.queue.submit(Some(enc.finish()));
         self.postfx.end_frame();
+        self.perf.gpu_after_submit(&self.device);
+        self.args_peek.after_submit();
+        self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.draw_calls = draws;
+    }
+
+    /// Turn the read-back indirect arguments into instance / triangle counts.
+    fn update_draw_stats(&mut self) {
+        let args = &self.args_peek.latest;
+        if args.len() < NUM_SLOTS * 5 {
+            return;
+        }
+        let st = &mut self.stats;
+        st.tree_lod_instances = [0; 4];
+        for v in 0..NUM_VIEWS {
+            // a throttled cascade keeps the numbers of its last render
+            if self.args_peek.latest_tag & (1 << v) == 0 {
+                continue;
+            }
+            st.veg_instances[v] = 0;
+            st.veg_triangles[v] = 0;
+            for a in 0..MAX_ARCH {
+                for l in 0..4 {
+                    let slot = (v * MAX_ARCH + a) * 4 + l;
+                    let n = args[slot * 5 + 1];
+                    st.veg_instances[v] += n;
+                    st.veg_triangles[v] += n as u64 * (args[slot * 5] / 3) as u64;
+                    if v == 0 && a < 4 {
+                        st.tree_lod_instances[l] += n;
+                    }
+                }
+            }
+        }
     }
 
     /// Render into an offscreen texture and read it back as RGBA8.

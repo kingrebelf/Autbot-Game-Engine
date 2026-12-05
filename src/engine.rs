@@ -67,6 +67,8 @@ pub struct Engine {
     /// Duration of the last simulated frame (drives exposure adaptation).
     pub frame_dt: f32,
     shadow_nodes: Vec<Node>,
+    pub shadow_sched: crate::shadows::ShadowScheduler,
+    shadow_force: bool,
     mesh_failures: HashMap<String, String>,
     /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
     pub agent: crate::agent::AgentState,
@@ -102,6 +104,8 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             shadow_nodes: vec![],
+            shadow_sched: crate::shadows::ShadowScheduler::new(),
+            shadow_force: false,
             mesh_failures: HashMap::new(),
             agent: Default::default(),
             ui: Default::default(),
@@ -110,6 +114,7 @@ impl Engine {
             settings,
             started: Instant::now(),
         };
+        e.renderer.set_render_scale(e.settings.render_scale);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
         e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
@@ -208,7 +213,9 @@ impl Engine {
         let dens = noise::forest_density(Vec2::new(eye.x, eye.z), gh, 1.0 - n.y, &w);
         let target = 1.0 + 1.3 * dens * (1.0 - noise::smoothstep(8.0, 30.0, eye.y - gh));
         self.exposure_adapt += (target - self.exposure_adapt) * (dt * 1.5).min(1.0);
+        let t = crate::perf::Stopwatch::new();
         self.stream(48);
+        self.renderer.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
     }
@@ -217,7 +224,10 @@ impl Engine {
         let cam = self.player.eye();
         let uploads = self.forest.update(cam, self.world(), &self.stamps, max_uploads);
         let cleared = std::mem::take(&mut self.forest.cleared_slots);
+        let t = crate::perf::Stopwatch::new();
         self.renderer.upload_tiles(&uploads, &cleared);
+        self.renderer.perf.cpu("tile upload", t.ms());
+        self.renderer.stats.tiles_uploaded = uploads.len() as u32;
     }
 
     /// Stream until every tile in view distance is resident (for screenshots/headless).
@@ -299,7 +309,10 @@ impl Engine {
             }
             out
         };
-        let cascades = renderer::cascade_matrices(&corners, sun_dir, &splits, self.renderer.shadow_res, -eye);
+        let _ = &corners;
+        let force_shadows = std::mem::take(&mut self.shadow_force);
+        let shadow_plan = self.shadow_sched.plan(eye, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
+        let cascades = shadow_plan.vp;
         let main_planes = renderer::frustum_planes(&vp, false, true);
         let mut cull_planes = [[Vec4::ZERO; 6]; NUM_VIEWS];
         cull_planes[0] = main_planes;
@@ -319,6 +332,20 @@ impl Engine {
                 self.shadow_nodes.push(*n);
             }
         }
+        // each cascade draws only the terrain that can cast into it
+        let caster_spheres: Vec<Vec4> = self
+            .shadow_nodes
+            .iter()
+            .map(|n| {
+                let (cx, cz) = (n.origin[0] + n.size * 0.5, n.origin[1] + n.size * 0.5);
+                match self.terrain.cached_bounds(n) {
+                    Some((lo, hi)) => (Vec3::new(cx, (lo + hi) * 0.5, cz) - eye).extend(Vec2::new(n.size * 0.71, (hi - lo) * 0.5).length()),
+                    None => (Vec3::new(cx, self.ground(cx, cz), cz) - eye).extend(n.size * 1.25 + 20.0),
+                }
+            })
+            .collect();
+        let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
+        let shadow_node_counts = crate::shadows::sort_casters(&mut self.shadow_nodes, &caster_spheres, &shadow_planes);
         // entities
         let mut ents = vec![];
         let list: Vec<Entity> = self.scripts.ctx.borrow().entities.clone();
@@ -387,6 +414,8 @@ impl Engine {
             grass_radius: s.grass_distance,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
             ground_d: self.forest.layer_radius(1),
+            cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
+            shadow_node_counts,
         }
     }
 
@@ -435,10 +464,14 @@ impl Engine {
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
         let hud = self.settings.hud;
+        let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
+        self.renderer.perf.cpu("build frame", t.ms());
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
+        let t = crate::perf::Stopwatch::new();
         self.renderer.render(&f.as_frame(), out);
+        self.renderer.perf.cpu("render encode", t.ms());
     }
 
     pub fn screenshot(&mut self, w: u32, h: u32, hud: bool) -> image::RgbaImage {
@@ -446,6 +479,7 @@ impl Engine {
         if (w, h) != (ow, oh) {
             self.renderer.resize(w, h);
         }
+        self.shadow_force = true; // stills never reuse a stale cascade
         if hud {
             // The HUD shows numbers from the previous frame. A capture has no previous
             // frame, so render a few first: that fills the render stats and gives a
@@ -455,6 +489,11 @@ impl Engine {
         }
         let f = self.build_frame(w, h, hud);
         self.agent.capture_ms = None;
+        if f.cull.occlusion {
+            // occlusion culling tests against the previous frame; a still starts clean
+            // and the capture loop in render_to_image supplies the previous frames
+            self.renderer.hiz.invalidate();
+        }
         let img = self.renderer.render_to_image(&f.as_frame());
         if (w, h) != (ow, oh) {
             self.renderer.resize(ow, oh);
@@ -522,12 +561,29 @@ impl Engine {
             Some(ms) => (1000.0 / ms.max(1e-3), ms),
             None => (self.fps, self.frame_ms),
         };
-        let lines = [
+        let mut lines = vec![
             format!("AUTBOT ENGINE {VERSION}  {:.0} FPS  {:.2} ms{}", fps, frame_ms, if self.agent.paused { "  PAUSED" } else { "" }),
             format!("pos {:.0} {:.0} {:.0}  {}  speed {:.1} m/s", p.x, p.y, p.z, mode, self.player.vel.length()),
             format!("time {:02}:{:02}  trees to {:.1} km  world {:.0} km", tod as u32, ((tod.fract()) * 60.0) as u32, self.forest.layer_radius(0) / 1000.0, self.settings.world_size / 1000.0),
             format!("tiles {}  instances {}  nodes {}  draws {}", self.forest.resident_tiles(), self.forest.instance_count(), self.renderer.stats.terrain_nodes, self.renderer.stats.draw_calls),
         ];
+        let st = &self.renderer.stats;
+        lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
+        lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        // per-stage timings, wrapped to the panel width
+        for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
+            let mut line = String::from(tag);
+            for (k, ms) in list {
+                let item = format!("  {k} {ms:.2}");
+                if line.len() + item.len() > 60 {
+                    lines.push(std::mem::replace(&mut line, String::from("   ")));
+                }
+                line.push_str(&item);
+            }
+            if line.trim().len() > 3 {
+                lines.push(line);
+            }
+        }
         panel(6.0, 6.0, cw * 62.0, lh * lines.len() as f32 + 8.0, 0x8000_0000, &mut g);
         for (i, l) in lines.iter().enumerate() {
             text(12.0, 12.0 + i as f32 * lh, l, if i == 0 { yellow } else { white }, &mut g);
@@ -600,6 +656,7 @@ impl Engine {
             self.terrain.clear_cache();
             self.forest.invalidate();
         }
+        self.renderer.set_render_scale(s.render_scale);
         if s.shadow_resolution != old.shadow_resolution {
             self.renderer.set_shadow_resolution(s.shadow_resolution);
         }
@@ -701,7 +758,7 @@ impl Engine {
             "preset" => {
                 let old = self.settings.clone();
                 if !self.settings.apply_preset(args.first().copied().unwrap_or("")) {
-                    return Err("presets: low medium high ultra".into());
+                    return Err("presets: low medium high ultra extreme".into());
                 }
                 self.apply_settings_change(&old);
                 Ok(format!("preset {}", args[0]))
@@ -985,6 +1042,7 @@ impl Engine {
             "resolution": [self.renderer.width, self.renderer.height],
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
+            "perf": self.renderer.perf.json(),
             "entities": self.scripts.ctx.borrow().entities.len(),
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,
@@ -1269,6 +1327,8 @@ pub struct FrameOwned {
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
     pub ground_d: f32,
+    pub cull: crate::culling::CullFrame,
+    pub shadow_node_counts: [u32; 4],
 }
 
 impl FrameOwned {
@@ -1286,6 +1346,8 @@ impl FrameOwned {
             grass_radius: self.grass_radius,
             lod_d: self.lod_d,
             ground_d: self.ground_d,
+            cull: self.cull,
+            shadow_node_counts: self.shadow_node_counts,
         }
     }
 }
@@ -1306,7 +1368,7 @@ fly | noclip | walk            change movement mode (admin)
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y] | up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x>   time of day / speed of the day cycle
-preset low|medium|high|ultra   quality presets
+preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000
 seed <n>                       new world
 spawn <mesh> [x y z] | delete <id> | entities

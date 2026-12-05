@@ -2,7 +2,7 @@
 
 struct PassU { view_proj: mat4x4f, params: vec4u }; // params.x view index, y is_shadow
 struct Instance { pos: vec3f, packed: u32 };
-struct Arch { lod_d: vec4f, bound: vec4f };
+struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f };
 
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
@@ -18,7 +18,8 @@ struct VIn {
 };
 
 struct VOut {
-    @builtin(position) clip: vec4f,
+    // invariant: the depth pre-pass and the depth-equal colour pass must get identical positions
+    @invariant @builtin(position) clip: vec4f,
     @location(0) rel: vec3f,
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
@@ -43,7 +44,11 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
     let inst = instances[id];
-    let scale = f32(inst.packed >> 16u) / 16383.75;
+    let arch = archs[inst.packed & 0xffu];
+    let d = length(inst.pos - G.cam_pos.xyz);
+    let base_scale = f32(inst.packed >> 16u) / 16383.75;
+    // far thinning: the surviving instances are drawn larger (see veg_thin in common.wgsl)
+    let scale = base_scale * max(veg_thin(d, arch.bound.y * base_scale, arch.thin.xy, id), 1.0);
     let ang = f32((inst.packed >> 8u) & 0xffu) / 255.0 * 6.2831853;
     let cs = cos(ang);
     let sn = sin(ang);
@@ -63,8 +68,6 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.mat = v.flags & 0xffu;
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     // Far trees dissolve into the terrain canopy layer.
-    let arch = archs[inst.packed & 0xffu];
-    let d = length(inst.pos - G.cam_pos.xyz);
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
     o.seed = id;
     return o;
@@ -144,15 +147,35 @@ fn shade(i: VOut, front: bool) -> vec3f {
     return apply_fog(col, i.rel);
 }
 
-@fragment
-fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
-    var a = leaf_mask(i.uv, i.mat, i.seed);
+// Coverage of a fragment. The one place that decides which pixels vegetation
+// covers: used by the colour pass and by the depth pre-pass, which must agree.
+fn veg_alpha(i: VOut) -> f32 {
+    let a = leaf_mask(i.uv, i.mat, i.seed);
     // Hard cut-out; temporal anti-aliasing resolves the edge. The distance
     // fade is a dither so far trees dissolve instead of popping.
-    if (a <= 0.0) { discard; }
-    if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { discard; }
-    a = 1.0;
+    if (a <= 0.0) { return 0.0; }
+    if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
+    return 1.0;
+}
+@fragment
+fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+    let a = veg_alpha(i);
+    if (a < 0.02) { discard; }
     return FOut(vec4f(shade(i, front), a));
+}
+
+// Depth pre-pass: coverage only (colour writes are masked off by the pipeline).
+@fragment
+fn fs_depth(i: VOut) -> FOut {
+    let a = veg_alpha(i);
+    if (a < 0.02) { discard; }
+    return FOut(vec4f(0.0, 0.0, 0.0, a));
+}
+
+// Colour pass after the pre-pass: depth test is EQUAL, so coverage is already decided.
+@fragment
+fn fs_equal(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+    return FOut(vec4f(shade(i, front), 1.0));
 }
 
 @fragment
