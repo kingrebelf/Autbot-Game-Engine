@@ -128,6 +128,8 @@ pub struct Renderer {
     pub width: u32,
     pub height: u32,
     pub msaa: u32,
+    /// Internal resolution = window size x render_scale (see `internal_size`).
+    pub render_scale: f32,
     globals_buf: wgpu::Buffer,
     stamps_buf: wgpu::Buffer,
     pass_buf: wgpu::Buffer,
@@ -712,6 +714,7 @@ impl Renderer {
             width,
             height,
             msaa,
+            render_scale: 1.0,
             globals_buf,
             stamps_buf,
             pass_buf,
@@ -879,7 +882,26 @@ impl Renderer {
         }
         self.width = w;
         self.height = h;
-        self.targets = Self::make_targets(&self.device, w, h, self.msaa, &self.bgl_post, &self.lin_sampler, &self.post_buf);
+        let (rw, rh) = self.internal_size();
+        self.targets = Self::make_targets(&self.device, rw, rh, self.msaa, &self.bgl_post, &self.lin_sampler, &self.post_buf);
+    }
+
+    /// Size of the scene render targets: the output size times `render_scale`.
+    /// The post pass resamples to the output size; text and HUD stay at output resolution.
+    pub fn internal_size(&self) -> (u32, u32) {
+        let max = self.device.limits().max_texture_dimension_2d.min(8192);
+        let f = |v: u32| ((v as f32 * self.render_scale).round() as u32).clamp(16, max);
+        (f(self.width), f(self.height))
+    }
+
+    /// Decouple the internal resolution from the window: below 1 renders fewer pixels and
+    /// upscales, above 1 supersamples.
+    pub fn set_render_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() { scale.clamp(0.25, 2.0) } else { 1.0 };
+        if (scale - self.render_scale).abs() > 1e-4 {
+            self.render_scale = scale;
+            self.resize(self.width, self.height);
+        }
     }
 
     pub fn set_shadow_resolution(&mut self, res: u32) {
@@ -991,7 +1013,11 @@ impl Renderer {
 
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
         let q = &self.queue;
-        q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&f.globals));
+        // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
+        let (rw, rh) = self.internal_size();
+        let mut globals = f.globals;
+        globals.screen = [rw as f32, rh as f32, 1.0 / rw as f32, f.globals.screen[3] * self.height as f32 / rh as f32];
+        q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         // pass uniforms: 0 = main, 1..4 = cascades
         let mut passes = vec![0u8; (PASS_STRIDE * 5) as usize];
         for i in 0..5 {
@@ -1016,7 +1042,7 @@ impl Renderer {
         for v in 0..NUM_VIEWS {
             let c = f.cull.views[v];
             // the main view's pixel size comes from the globals (already at internal resolution)
-            let per_m = if v == 0 { f.globals.screen[3] } else { c.mpp_per_metre };
+            let per_m = if v == 0 { globals.screen[3] } else { c.mpp_per_metre };
             cp.view[v] = [per_m, c.mpp_const, c.min_pixels, if c.active { 1.0 } else { 0.0 }];
         }
         for v in 0..NUM_VIEWS {

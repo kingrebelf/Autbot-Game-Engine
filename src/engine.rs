@@ -108,6 +108,7 @@ impl Engine {
             settings,
             started: Instant::now(),
         };
+        e.renderer.set_render_scale(e.settings.render_scale);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
         e.console.print("Press ` (backtick) for the console, type 'help' for commands.");
@@ -589,6 +590,7 @@ impl Engine {
             self.terrain.clear_cache();
             self.forest.invalidate();
         }
+        self.renderer.set_render_scale(s.render_scale);
         if s.shadow_resolution != old.shadow_resolution {
             self.renderer.set_shadow_resolution(s.shadow_resolution);
         }
