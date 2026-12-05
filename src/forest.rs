@@ -605,7 +605,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                             if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.6 * scale) {
                                 continue;
                             }
-                            out.push(Instance::tilted(here - Vec3::Y * 0.45 * scale, arch, rot, scale, tilt_n));
+                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, arch, rot, scale, tilt_n));
                         }
                         ARCH_STUMP => {
                             let scale = Instance::quantize_scale(0.7 + 0.7 * t);
