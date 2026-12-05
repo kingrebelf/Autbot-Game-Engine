@@ -831,7 +831,7 @@ fn terrain_material(i: VOut) -> GroundMat {
             let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
             let va = select(abs(v.z), abs(v.x), use_x);
             // at grazing angles the few steps would show as stairs: let the relief sink back there
-            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w * smoothstep(0.22, 0.5, va) * smoothstep(0.25, 0.6, abs(dot(v, geo_n))) / tile_far);
+            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w * smoothstep(0.22, 0.5, va) * smoothstep(0.40, 0.80, abs(dot(v, geo_n))) / tile_far);
             let gdx = select(d3x.xy, d3x.zy, use_x);
             let gdy = select(d3y.xy, d3y.zy, use_x);
             var t0 = 0.0;
