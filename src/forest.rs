@@ -886,13 +886,30 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             }
                         }
                         ARCH_OUTCROP => {
-                            // upright (level beds) and half buried: the uphill side is inside the slope
-                            let scale = Instance::quantize_scale(0.8 + 1.3 * t);
+                            // upright (level beds) and sunk until only the steps stand out of the slope;
+                            // sizes from knee-high ledges to faces taller than a person
+                            let scale = Instance::quantize_scale(0.45 + 2.3 * r2 * r2);
                             if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.2 * scale) {
                                 break 'prop;
                             }
-                            out.push(Instance::new(here - Vec3::Y * 0.45 * scale, arch, rot, scale));
-                            keep_clear.push((to_body(here), to_body(here), 2.4 * scale));
+                            out.push(Instance::new(here - Vec3::Y * 0.30 * scale, arch, rot, scale));
+                            keep_clear.push((to_body(here), to_body(here), 1.6 * scale));
+                            // the contact is never a clean line: broken pieces of the same beds lie
+                            // around the foot, and turf or moss takes the soil caught between them
+                            let n = (4.0 * scale) as usize + 3;
+                            for k in 0..n {
+                                let ang = (k as f32 + rnd(0x210 + k as u32)) / n as f32 * std::f32::consts::TAU;
+                                let rr = (2.6 + 1.5 * rnd(0x230 + k as u32)) * scale;
+                                let g = ground(ang.cos() * rr, ang.sin() * rr);
+                                let pick = rnd(0x250 + k as u32);
+                                let yaw = rnd(0x270 + k as u32);
+                                if pick < 0.45 {
+                                    let fs = Instance::quantize_scale(0.25 + 0.3 * pick);
+                                    out.push(Instance::new(g + Vec3::Y * 0.6 * fs, ARCH_OUTCROP, yaw, fs));
+                                } else if !barren {
+                                    out.push(Instance::tilted(g, if forest > 0.5 || moist > 0.6 { ARCH_MOSSPAD } else { ARCH_TURF }, yaw, 1.0 + 0.8 * pick, tilt_n));
+                                }
+                            }
                         }
                         ARCH_STUMP => {
                             let scale = Instance::quantize_scale(0.7 + 0.7 * t);
@@ -1107,7 +1124,7 @@ mod site_tests {
         let site = cosmos.site(home, sp[0], sp[1]);
         let body = cosmos.bodies[home].data.clone();
         let (depth, cells) = lattice_of(body.radius, GROUND_TILE, GROUND_CELL);
-        for (x0, z0) in [(-653.0f64, -797.0f64), (-693.0, -797.0), (-433.0, -797.0), (-233.0, -797.0)] {
+        for (x0, z0) in [(-653.0f64, -797.0f64), (-693.0, -797.0), (-433.0, -797.0), (-233.0, -797.0), (-20.0, -560.0)] {
             let d0 = site.dir(x0, z0);
             let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
             let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
@@ -1124,6 +1141,7 @@ mod site_tests {
                             ARCH_LOG => "log",
                             ARCH_FALLEN => "fallen",
                             ARCH_WINDTHROW => "windthrow",
+                            ARCH_OUTCROP if inst.scale() > 0.9 => "outcrop",
                             _ => continue,
                         };
                         let p = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();

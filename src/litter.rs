@@ -78,9 +78,12 @@ fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
     let tone = Vec3::from(TONES[(rng.next() * TONES.len() as f32) as usize % TONES.len()]);
     // weathered: most of the pigment has bleached out towards grey-brown
     let grey = tone.dot(Vec3::new(0.3, 0.6, 0.1));
-    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.2, 0.6)) * rng.range(0.6, 0.95);
+    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.1, 0.7)) * rng.range(0.42, 1.05);
     let wide = rng.range(0.26, 0.40);
-    let cup = rng.range(-0.05, 0.16);
+    let cup = rng.range(-0.10, 0.45);
+    // dry leaves curl: tip and stalk end lift, some roll right up along one edge
+    let curl = rng.range(0.0, 0.22) * if rng.next() < 0.3 { 2.2 } else { 1.0 };
+    let roll_edge = if rng.next() < 0.25 { rng.range(0.3, 0.8) } else { 0.0 };
     let twist = rng.range(-0.25, 0.25);
     let sag = rng.range(-0.06, 0.10);
     let pointed = rng.range(0.5, 1.0);
@@ -90,10 +93,10 @@ fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
     for &(t, w) in rows {
         let hw = len * wide * w * if t > 0.5 { pointed + (1.0 - pointed) * (1.0 - t) * 2.0 } else { 1.0 };
         let x = (t - 0.5) * len;
-        let y_mid = sag * len * (4.0 * t * (1.0 - t)) - 0.004;
+        let y_mid = sag * len * (4.0 * t * (1.0 - t)) - 0.004 + curl * len * (2.0 * t - 1.0).powi(2);
         for side in [-1.0f32, 0.0, 1.0] {
             let tw = twist * (t - 0.5) * side;
-            let y = y_mid + (cup * side.abs() + tw) * hw;
+            let y = y_mid + (cup * side.abs() + tw + roll_edge * side.max(0.0)) * hw;
             pts.push(at + frame * Vec3::new(x, y, side * hw));
         }
     }
@@ -140,7 +143,7 @@ fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: 
 fn leaves(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
-    let n = if lod == 0 { 13 } else { 6 };
+    let n = if lod == 0 { 16 } else { 7 };
     for k in 0..n {
         let a = rng.range(0.0, std::f32::consts::TAU);
         let rad = 0.36 * rng.next().sqrt();
@@ -152,7 +155,7 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
         let len = sp.height * rng.range(0.55, 1.1) * if lod == 0 { 1.0 } else { 1.35 };
         let frame = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_z(pitch) * Mat3::from_rotation_x(roll);
         // lift so the lowest edge of the leaf clears the ground
-        let lift = 0.012 + 0.5 * len * pitch.abs().sin() + 0.008 * (k % 3) as f32;
+        let lift = 0.012 + 0.5 * len * pitch.abs().sin() + 0.007 * (k % 5) as f32;
         leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod);
     }
     for _ in 0..if lod == 0 { 2 } else { 1 } {
@@ -241,16 +244,17 @@ fn lump(mesh: &mut Mesh, rng: &Rng, at: Vec3, r: f32, h: f32, rough: f32, sink: 
         for k in 0..=sides {
             let kk = k % sides;
             let ang = kk as f32 / sides as f32 * std::f32::consts::TAU;
-            let wob = 1.0 + rough * ((ang * 2.0 + ph[0]).sin() * 0.5 + (ang * 3.0 + ph[1] + t * 2.0).sin() * 0.3 + (ang * 5.0 + ph[2]).sin() * 0.2);
+            let wob = 1.0 + rough * ((ang * 2.0 + ph[0]).sin() * 0.5 + (ang * 3.0 + ph[1] + t * 2.0).sin() * 0.3 + (ang * 5.0 + ph[2]).sin() * 0.2) + rough * 1.4 * (1.0 - t).powi(3) * (ang * 7.0 + ph[4]).sin();
             let (x, z) = (ang.cos() * rr * r * wob, ang.sin() * rr * r * wob * stretch);
-            let y = (elev - sink) * h * (1.0 + rough * 0.4 * (ang * 2.0 + ph[3]).sin() * (1.0 - t));
+            let y = (elev - sink) * h * (1.0 + rough * 0.4 * (ang * 2.0 + ph[3]).sin() * (1.0 - t)) + rough * h * 0.35 * t * (1.0 - t) * 4.0 * (ang * 4.0 + ph[5]).sin();
             pts.push(at + Vec3::new(x * yaw.cos() - z * yaw.sin(), y, x * yaw.sin() + z * yaw.cos()));
         }
     }
     let cols = sides + 1;
     let ao = |i: usize| 0.4 + 0.6 * (i / cols) as f32 / rings as f32;
     let p2 = pts.clone();
-    grid(mesh, &pts, cols, &|_| col, &ao, &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, layer, 0, Vec3::Y);
+    // crowns catch the light and dry paler; the skirt stays dark and wet
+    grid(mesh, &pts, cols, &|i| col * (0.62 + 0.55 * (i / cols) as f32 / rings as f32), &ao, &|_| 0.0, &|i| [p2[i].x, p2[i].z], MAT_TRIPLANAR, layer, 0, Vec3::Y);
 }
 
 fn set_lod(mut m: Mesh, lod: u32) -> Mesh {
@@ -278,14 +282,25 @@ fn pebbles(sp: &Species, lod: u32) -> Mesh {
 fn moss(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
-    let n = if lod == 0 { 3 } else { 2 };
+    // a colony: one main cushion with smaller ones budding off its edge, never a single disc
+    let n = if lod == 0 { 4 } else { 3 };
+    let (sides, rings) = if lod == 0 { (10, 4) } else { (6, 2) };
     for k in 0..n {
-        let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.4, 0.75) };
-        let at = Vec3::new(rng.range(-0.22, 0.22), 0.0, rng.range(-0.22, 0.22));
-        let (sides, rings) = if lod == 0 { (12, 5) } else { (7, 2) };
-        lump(&mut mesh, &rng, at, r, r * rng.range(0.28, 0.42), 0.16, 0.12, sides, rings, SURF_MOSS, Vec3::new(rng.range(1.5, 1.9), 0.0, 0.0));
+        let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.30, 0.62) };
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let d = if k == 0 { 0.0 } else { sp.height * rng.range(0.75, 1.25) };
+        let at = Vec3::new(a.cos() * d, 0.0, a.sin() * d);
+        lump(&mut mesh, &rng, at, r, r * rng.range(0.42, 0.62), 0.26, 0.10, sides, rings, SURF_MOSS, Vec3::new(rng.range(1.5, 2.0), 0.0, 0.0));
     }
-    set_lod(mesh, lod)
+    let mut mesh = set_lod(mesh, lod);
+    // fallen leaves lodge against and on the cushions
+    for _ in 0..if lod == 0 { 6 } else { 2 } {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let d = sp.height * rng.range(0.7, 1.5);
+        let frame = Mat3::from_rotation_y(rng.range(0.0, 6.28)) * Mat3::from_rotation_z(rng.range(-0.3, 0.5)) * Mat3::from_rotation_x(rng.range(-0.3, 0.3));
+        leaf(&mut mesh, &rng, Vec3::new(a.cos() * d, sp.height * rng.range(0.06, 0.16), a.sin() * d), frame, rng.range(0.05, 0.09), lod);
+    }
+    mesh
 }
 
 /// Dense grass tuft: individual curved blades (real geometry, shaded as foliage)
@@ -353,7 +368,7 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
             let (x, z) = (ang.cos() * 1.05 * f * wob, ang.sin() * 1.55 * f * wob);
             // dished: lowest in the middle, a lip of thrown soil at the rim, feathering into the ground
             let lip = (1.0 - ((f - 0.78) / 0.22).powi(2)).max(0.0);
-            let y = 0.025 + 0.11 * lip * (0.7 + 0.3 * (ang * 5.0 + ph[2]).sin()) - 0.06 * (1.0 - f) + if ring == rings { -0.06 } else { 0.0 };
+            let y = 0.03 + 0.26 * lip * (0.7 + 0.3 * (ang * 5.0 + ph[2]).sin()) - 0.06 * (1.0 - f) + if ring == rings { -0.06 } else { 0.0 };
             pts.push(centre + Vec3::new(x, y, z));
         }
     }
@@ -362,25 +377,25 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
     let col = |i: usize| {
         let f = (i / cols) as f32 / rings as f32;
         // wet subsoil in the hollow, drier crumbs on the lip
-        Vec3::new(0.50 + 0.38 * f, 0.08 + 0.2 * f, 0.0)
+        Vec3::new(0.045, 0.034, 0.024).lerp(Vec3::new(0.13, 0.095, 0.06), f)
     };
-    grid(&mut mesh, &pts, cols, &col, &|i| 0.35 + 0.6 * (i / cols) as f32 / rings as f32, &|_| 0.0, &|i| [p2[i].x * 0.9, p2[i].z * 0.9], MAT_BARK, SURF_DEAD, lod, Vec3::Y);
+    grid(&mut mesh, &pts, cols, &col, &|i| 0.35 + 0.6 * (i / cols) as f32 / rings as f32, &|_| 0.0, &|i| [p2[i].x * 0.9, p2[i].z * 0.9], MAT_CAP, 1, lod, Vec3::Y);
     // slump under the plate: a lumpy ridge across the trunk axis
     let (segs, arc) = if lod == 0 { (12usize, 5usize) } else { (6, 3) };
     let mut pts = vec![];
     for s in 0..=segs {
         let t = s as f32 / segs as f32;
         let z = (t - 0.5) * 3.0;
-        let hgt = 0.34 * (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0).sqrt() * (0.75 + 0.25 * (t * 9.0 + ph[3]).sin());
+        let hgt = 0.62 * (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0).sqrt() * (0.75 + 0.25 * (t * 9.0 + ph[3]).sin());
         for a in 0..=arc {
             let u = a as f32 / arc as f32;
             let ang = u * std::f32::consts::PI;
-            pts.push(Vec3::new(0.05 - ang.cos() * 0.55 * (0.6 + 0.4 * hgt / 0.34), ang.sin() * hgt - 0.03, z));
+            pts.push(Vec3::new(0.05 - ang.cos() * 0.75 * (0.6 + 0.4 * hgt / 0.62), ang.sin() * hgt - 0.03, z));
         }
     }
     let cols = arc + 1;
     let p2 = pts.clone();
-    grid(&mut mesh, &pts, cols, &|i| Vec3::new(0.62 + 0.2 * (p2[i].y / 0.34), 0.12, 0.0), &|i| 0.4 + 0.6 * (p2[i].y / 0.34).clamp(0.0, 1.0), &|_| 0.0, &|i| [p2[i].z * 0.9, p2[i].x * 0.9 + p2[i].y], MAT_BARK, SURF_DEAD, lod, Vec3::Y);
+    grid(&mut mesh, &pts, cols, &|i| Vec3::new(0.07, 0.052, 0.035).lerp(Vec3::new(0.14, 0.10, 0.065), (p2[i].y / 0.62).clamp(0.0, 1.0)), &|i| 0.4 + 0.6 * (p2[i].y / 0.62).clamp(0.0, 1.0), &|_| 0.0, &|i| [p2[i].z * 0.9, p2[i].x * 0.9 + p2[i].y], MAT_CAP, 1, lod, Vec3::Y);
     mesh
 }
 
@@ -390,7 +405,7 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
 /// g = how readily moss settles (see MAT_TRIPLANAR in veg.wgsl).
 pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
-    block(&mut mesh, seed_of(sp), Vec3::splat(sp.height), Vec3::ZERO, 0.36, subdiv, lod, SURF_ROCK);
+    block(&mut mesh, seed_of(sp), Vec3::splat(sp.height), Vec3::ZERO, 0.36, subdiv, lod, SURF_ROCK, false);
     mesh
 }
 
@@ -403,14 +418,17 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
     let seed = seed_of(sp);
     let rng = Rng::new(seed ^ 0x51ed);
     let h = sp.height;
-    let beds = 6;
-    let mut y = -0.70 * h;
+    // four level beds, widest at the bottom, each stepping back a little: once the stack is
+    // sunk into a slope only the edges of the steps stand out of it
+    let beds = 4;
+    let mut y = -0.85 * h;
     for k in 0..beds {
-        let thick = h * rng.range(0.18, 0.30);
-        let wide = h * rng.range(0.75, 1.30);
-        let off = Vec3::new(rng.range(-0.45, 0.45) * h, y + thick * 0.5, rng.range(-0.3, 0.3) * h);
-        block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick * 1.05, wide * rng.range(0.7, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod, crate::vegtex::SURF_BEDROCK);
-        y += thick * rng.range(0.55, 0.8);
+        let f = k as f32 / (beds - 1) as f32;
+        let thick = h * rng.range(0.16, 0.26);
+        let wide = h * rng.range(1.15, 1.45) * (1.0 - 0.45 * f);
+        let off = Vec3::new(rng.range(-0.25, 0.25) * h, y + thick * 0.62, rng.range(-0.25, 0.25) * h);
+        block(&mut mesh, seed.wrapping_add(k as _).wrapping_mul(31), Vec3::new(wide, thick, wide * rng.range(0.75, 1.1)), off, 0.0, if lod == 0 { 2 } else { 1 }, lod, crate::vegtex::SURF_BEDROCK, true);
+        y += thick * rng.range(1.0, 1.2);
     }
     mesh
 }
@@ -418,7 +436,7 @@ pub fn outcrop(sp: &Species, lod: u32) -> Mesh {
 /// One jointed block appended to `mesh`: `size` scales the unit shape, `at` moves it,
 /// `lift` raises it by that fraction of its height (a boulder sits a third proud).
 #[allow(clippy::too_many_arguments)]
-fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: usize, lod: u32, layer: u32) {
+fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: usize, lod: u32, layer: u32, slab: bool) {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let mut verts: Vec<Vec3> = [
         (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.), (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t), (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
@@ -450,17 +468,23 @@ fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: us
     // a few oblique fractures take corners off.
     let j1 = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.25, 0.25), rng.range(-1.0, 1.0)).normalize();
     let bed = (Vec3::Y + Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3))).normalize();
+    // a slab of bedrock: dead level beds top and bottom, upright joints, nothing spalled off
+    let (j1, bed) = if slab { (Vec3::new(j1.x, 0.0, j1.z).normalize(), Vec3::Y) } else { (j1, bed) };
     let j2 = j1.cross(bed).normalize();
     let mut planes: Vec<(Vec3, f32)> = vec![];
     for (n, lo, hi) in [(j1, 0.62, 0.80), (-j1, 0.55, 0.78), (j2, 0.50, 0.72), (-j2, 0.52, 0.76), (bed, 0.60, 0.84)] {
-        planes.push(((n + rng.unit() * 0.12).normalize(), rng.range(lo, hi)));
+        planes.push(((n + rng.unit() * if slab { 0.03 } else { 0.12 }).normalize(), rng.range(lo, hi)));
     }
-    for _ in 0..5 {
+    if slab {
+        planes[4] = (Vec3::Y, 0.62);
+        planes.push((-Vec3::Y, 0.62));
+    }
+    for _ in 0..if slab { 1 } else { 5 } {
         let mut n = rng.unit();
         n.y = n.y.abs() * 0.8 + 0.1; // spalls come off the exposed upper corners
         planes.push((n.normalize(), rng.range(0.66, 0.86)));
     }
-    let stretch = Vec3::new(rng.range(1.05, 1.45), rng.range(0.70, 0.98), rng.range(0.85, 1.15));
+    let stretch = Vec3::new(rng.range(1.05, 1.45), if slab { 1.0 } else { rng.range(0.70, 0.98) }, rng.range(0.85, 1.15));
     let s = seed as u32;
     let f = |a: f32, b: f32, k: u32| crate::noise::fbm(glam::Vec2::new(a, b), 4, s.wrapping_add(k));
     let mut pos = vec![];
@@ -502,7 +526,7 @@ fn block(mesh: &mut Mesh, seed: u64, size: Vec3, at: Vec3, lift: f32, subdiv: us
         let n = if flat[i] { ((nrm[i] / (stretch * size)).normalize_or_zero() * 0.8 + sn * 0.2).normalize_or_zero() } else { sn };
         let hgt = ((pos[i].y - at.y + top * (1.0 - lift) * 0.5) / top).clamp(0.0, 1.0);
         // the foot sits in shade and damp; fresh breaks are paler and carry less moss
-        let ao = 0.30 + 0.70 * smoothstep(0.0, 0.35, hgt);
+        let ao = if slab { 0.85 } else { 0.30 + 0.70 * smoothstep(0.0, 0.35, hgt) };
         let tone = if flat[i] { 1.06 } else { 0.94 } + f(verts[i].x * 2.0, verts[i].z * 2.0, 5) * 0.10;
         mesh.vert_ex(pos[i], n, Vec3::new(tone, if flat[i] { 0.75 } else { 1.0 }, 0.0), 0.0, [pos[i].x, pos[i].z], MAT_TRIPLANAR, ao, lod, layer);
     }
