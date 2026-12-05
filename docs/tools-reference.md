@@ -546,7 +546,7 @@ Change settings, for example {"tree_distance": 5000, "time_of_day": 19} or {"pre
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `preset` | string | no | Quality preset to apply first. One of: low, medium, high, ultra. |
+| `preset` | string | no | Quality preset to apply first. One of: low, medium, high, ultra, extreme. |
 
 Other parameters are accepted (see description).
 

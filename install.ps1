@@ -41,7 +41,7 @@ Write-Host ""
 Write-Host "1. Prebuilt engine"
 $exe = Join-Path $root 'autbot.exe'
 if (Test-Path $exe) {
-    Write-Ok "autbot.exe is present. You can play now: double-click play.bat."
+    Write-Ok "autbot.exe is present. You can play now: double-click "Play Autbot.bat"."
     Write-Note "The steps below matter only if you want to build from source."
 } else {
     Write-Note "autbot.exe is not in this folder. Either download a release build and"

@@ -1949,7 +1949,7 @@ impl Engine {
                 let mut next = self.settings.clone();
                 if let Some(preset) = p.get("preset").and_then(|v| v.as_str())
                     && !next.apply_preset(preset) {
-                        return Err(format!("unknown preset '{preset}' (low, medium, high, ultra)"));
+                        return Err(format!("unknown preset '{preset}' (low, medium, high, ultra, extreme)"));
                     }
                 for (k, v) in p.as_object().ok_or("object expected")? {
                     if k != "preset" {
@@ -2188,7 +2188,7 @@ impl Engine {
         json!({
             "engine": "Autbot Engine",
             "version": VERSION,
-            "summary": "Agent-native open-world engine. The world is a procedural universe: star systems of spherical planets and moons you can walk around, fly over and orbit (no stored heightmaps; terrain comes from layered noise recipes). GPU-driven vegetation with 4 LODs incl. voxel crowns and a far canopy layer, cube-sphere CDLOD terrain, cascaded shadows, physical sky, water, Rhai scripting.",
+            "summary": "Agent-native open-world engine. The world is a procedural universe: star systems of spherical planets and moons you can walk around, fly over and orbit (no stored heightmaps; terrain comes from layered noise recipes). GPU-driven vegetation with 4 LODs, impostors and a far canopy layer, cube-sphere CDLOD terrain, cascaded shadows, physical sky, water, Rhai scripting.",
             "coordinates": "metres. Every body has a local 'site frame' at its spawn site: x east, z south, both measured along the surface, y = height above the body's datum radius (sea level is settings.water_level on the home planet). Entities, terrain edits and the camera use it, so a site behaves like a flat world with +Y up; far from the site the frame follows the curve of the planet. Yaw 0 looks towards -Z (north), 90 towards +X (east). Planet-aware variants take body + lat/lon (degrees) + alt (metres above the ground).",
             "tools": crate::tools::summary(),
             "tool_help": "Every tool checks its parameters and explains what is wrong. describe_tool {name} gives the full schema of one tool; describe_settings gives ranges and docs for every setting.",

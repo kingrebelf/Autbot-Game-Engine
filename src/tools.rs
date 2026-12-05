@@ -474,7 +474,7 @@ pub fn markdown() -> String {
 }
 
 const MODES: &[&str] = &["walk", "fly", "noclip", "orbit"];
-const PRESET_NAMES: &[&str] = &["low", "medium", "high", "ultra"];
+const PRESET_NAMES: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 
 fn camera_params() -> Vec<Param> {
     vec![

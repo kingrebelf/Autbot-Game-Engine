@@ -234,7 +234,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
     info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
-    info("lod2", 1.0, 20_000.0, "m", Scope::Quality, "Distance up to which trees use the voxel crown; simpler crowns beyond."),
+    info("lod2", 1.0, 20_000.0, "m", Scope::Quality, "Distance up to which trees use the simplified mesh; impostor cards beyond."),
     info("canopy_height", 0.0, 5.0, "x", Scope::World, "Height multiplier for the far canopy layer."),
     info("time_of_day", 0.0, 24.0, "h", Scope::World, "Hour of the day, 0-24. Values outside wrap around."),
     info("time_scale", -100_000.0, 100_000.0, "x", Scope::World, "Game seconds per real second for the day cycle. 0 freezes the sun."),

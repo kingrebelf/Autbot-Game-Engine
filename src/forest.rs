@@ -173,7 +173,15 @@ impl Forest {
             let tile_arc = face_arc(body_radius) / (1u64 << depth) as f64;
             let cells = ((tile_arc / cfg.cell as f64).round() as u32).clamp(1, 32);
             // a disc of tiles (pi/4 of the square), with tiles shrinking to ~70% area away from the face centres
-            let n = (2.0 * cfg.radius as f64 / tile_arc).ceil() + 3.0;
+            // Keep each layer's instance pool under ~1.5 GB (a GPU buffer binding may not exceed
+            // 2 GB): on small bodies tiles are smaller, so the same view distance needs more of them.
+            let max_count = (1_500_000_000u64 / (TILE_CAP as u64 * 16)) as f64;
+            let mut cfg = cfg;
+            let mut n = (2.0 * cfg.radius as f64 / tile_arc).ceil() + 3.0;
+            while n * n * 1.2 > max_count && cfg.radius > tile_arc as f32 {
+                cfg.radius *= 0.9;
+                n = (2.0 * cfg.radius as f64 / tile_arc).ceil() + 3.0;
+            }
             let count = (n * n * 1.2) as u32;
             self.layers.push(Layer { cfg, depth, cells, tile_arc, free: (base..base + count).rev().collect(), resident: HashMap::new() });
             base += count;
