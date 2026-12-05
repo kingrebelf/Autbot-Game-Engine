@@ -66,6 +66,17 @@ struct VOut {
     @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
 };
 
+const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
+
+// Shortest rotation taking +Y to the unit vector g (g.y > 0), applied to v.
+fn tilt_rot(g: vec3f, v: vec3f) -> vec3f {
+    let k = 1.0 / (1.0 + g.y);
+    return vec3f(
+        v.x * (1.0 - g.x * g.x * k) + v.y * g.x - v.z * g.x * g.z * k,
+        -v.x * g.x + v.y * g.y - v.z * g.z,
+        -v.x * g.x * g.z * k + v.y * g.z + v.z * (1.0 - g.z * g.z * k));
+}
+
 fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let t = G.cam_pos.w;
     let s = G.fog.w;
@@ -80,17 +91,20 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
     let inst = instances[id];
-    let arch = archs[inst.packed & 0xffu];
+    // packed: arch 0-5, yaw 6-11, ground tilt 12-18 / 19-25, scale 26-31 (see forest.rs)
+    let arch = archs[inst.packed & 0x3fu];
     // Work in the tile's local frame (+Y = up at the tile): the camera and the sun
     // are brought into it, the result is rotated to the render frame at the end.
     let T = tile_xf[id / TILE_CAP];
     let trot = mat3x3f(T.r0.xyz, T.r1.xyz, T.r2.xyz);
     let cam_l = -(vec3f(T.r0.w, T.r1.w, T.r2.w) * trot);
     let d = length(inst.pos - cam_l);
-    let base_scale = f32(inst.packed >> 16u) / 16383.75;
+    let base_scale = 0.25 * exp2(f32(inst.packed >> 26u) / 15.75);
     // far thinning: the surviving instances are drawn larger (see veg_thin in common.wgsl)
     let scale = base_scale * max(veg_thin(d, arch.bound.y * base_scale, arch.thin.xy, id), 1.0);
-    let ang = f32((inst.packed >> 8u) & 0xffu) / 255.0 * 6.2831853;
+    let ang = f32((inst.packed >> 6u) & 0x3fu) / 64.0 * 6.2831853;
+    // ground normal (x, z) / y at the instance, in the tile frame
+    let tilt = (vec2f(f32((inst.packed >> 12u) & 0x7fu), f32((inst.packed >> 19u) & 0x7fu)) - 64.0) * 0.02;
     let cs = cos(ang);
     let sn = sin(ang);
     let mat = v.flags & 0xffu;
@@ -100,6 +114,18 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let lp = v.pos * scale;
     var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
     var n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
+    if (mat != MAT_IMPOSTOR && mat != MAT_IMPOSTOR_TOP && (tilt.x != 0.0 || tilt.y != 0.0)) {
+        if ((v.flags & FLAG_LIES) != 0u) {
+            // Lying props (logs, rocks, twigs): rotate rigidly so local +Y becomes the ground normal.
+            let g = normalize(vec3f(tilt.x, 1.0, tilt.y));
+            rp = tilt_rot(g, rp);
+            n = tilt_rot(g, n);
+        } else {
+            // Upright plants grow against gravity; only their foot is sheared onto the slope,
+            // so the root flare neither hangs in the air downhill nor is buried uphill.
+            rp.y -= dot(tilt, rp.xz) * (1.0 - smoothstep(0.15, 1.8, lp.y));
+        }
+    }
     var o: VOut;
     o.imp = vec4f(0.0);
     o.basis = vec3f(cs, 0.0, sn);

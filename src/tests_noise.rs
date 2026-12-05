@@ -217,8 +217,8 @@ fn tiles_are_deterministic_bounded_and_inside_their_square() {
                 let p = geo.origin + geo.frame * local;
                 assert!((glam::DVec2::new(local.x, local.z).length()) < arc * 1.6, "instance far outside tile {key:?}");
                 assert!(p.length() - body.radius > body.sea_level as f64 - 1.0, "vegetation under water");
-                assert!((inst.arch() as usize) < 24);
-                assert!(inst.scale() > 0.0 && inst.scale() < 4.0);
+                assert!((inst.arch() as usize) < crate::treegen::ARCH_COUNT);
+                assert!(inst.scale() >= 0.25 && inst.scale() <= 4.0);
             }
         }
     }
@@ -253,12 +253,26 @@ fn instance_packing_round_trips() {
     for (arch, rot, scale) in [(0u32, 0.0f32, 1.0f32), (6, 0.5, 0.4), (3, 0.999, 3.9), (1, 0.25, 2.2)] {
         let i = Instance::new(glam::Vec3::new(1.0, 2.0, 3.0), arch, rot, scale);
         assert_eq!(i.arch(), arch);
-        assert!((i.scale() - scale).abs() < 1e-3);
+        // scale is logarithmic in 64 steps: within 2.3 % and exactly what quantize_scale promises
+        assert!((i.scale() / scale - 1.0).abs() < 0.023, "{} vs {scale}", i.scale());
+        assert_eq!(i.scale(), Instance::quantize_scale(scale));
+        assert!((i.yaw() / std::f32::consts::TAU - rot).abs() <= 1.0 / 64.0);
+        assert_eq!(i.tilt(), glam::Vec2::ZERO);
         assert_eq!(i.pos, [1.0, 2.0, 3.0]);
     }
-    // out-of-range scales are clamped, not wrapped into another field
-    assert_eq!(Instance::new(glam::Vec3::ZERO, 2, 0.0, 100.0).arch(), 2);
-    assert!(Instance::new(glam::Vec3::ZERO, 2, 0.0, -5.0).scale() == 0.0);
+    // ground tilt: within half a step (1 cm per metre), zero exact, fields do not bleed into each other
+    for (tx, tz) in [(0.0f32, 0.0f32), (0.4663, -0.2), (-1.1, 1.26), (0.013, -0.007)] {
+        let i = Instance::tilted(glam::Vec3::ZERO, 25, 0.7, 1.3, glam::Vec2::new(tx, tz));
+        assert!((i.tilt().x - tx).abs() <= 0.0101 && (i.tilt().y - tz).abs() <= 0.0101, "{:?} vs {tx} {tz}", i.tilt());
+        assert_eq!(i.arch(), 25);
+        assert_eq!(i.scale(), Instance::quantize_scale(1.3));
+    }
+    // out-of-range values are clamped, not wrapped into another field
+    let big = Instance::tilted(glam::Vec3::ZERO, 2, 0.0, 100.0, glam::Vec2::new(9.0, -9.0));
+    assert_eq!(big.arch(), 2);
+    assert!((big.scale() - 4.0).abs() < 0.01);
+    assert!((big.tilt().x - 1.26).abs() < 1e-4 && (big.tilt().y + 1.26).abs() < 1e-4);
+    assert_eq!(Instance::new(glam::Vec3::ZERO, 2, 0.0, -5.0).scale(), 0.25);
 }
 
 /// Prints the golden values; run with `cargo test print_golden -- --ignored --nocapture`.
