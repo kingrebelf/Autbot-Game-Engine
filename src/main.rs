@@ -13,12 +13,16 @@ mod forest;
 mod mcp;
 mod noise;
 mod player;
+#[allow(dead_code)]
+mod procgen;
 mod renderer;
 mod scene;
 mod script;
 mod settings;
 mod terrain;
 mod treegen;
+#[allow(dead_code)]
+mod universe;
 
 use engine::Engine;
 use glam::Vec3;

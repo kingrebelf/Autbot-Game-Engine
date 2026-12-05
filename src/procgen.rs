@@ -1,0 +1,906 @@
+//! Procedural generation core.
+//!
+//! Everything a world is made of comes from here: seeded 3D lattice noise,
+//! layered terrain recipes, biome rules and scatter rules. All of it is
+//! deterministic (same seed, same world) and the terrain/biome part has a
+//! twin in `shaders/planet.wgsl`, so the GPU (terrain vertices, far canopy,
+//! grass) and the CPU (physics, placement, agent queries) agree on the shape
+//! of a planet without ever storing a heightmap.
+//!
+//! Large-world precision: noise is sampled at a `WPos`, a body-fixed position
+//! split into integer metres and an f32 fraction. Lattice cells are derived
+//! with integer math, so the result is exact at any planet radius (no f32
+//! jitter 300 km from the origin, or 6000 km for an Earth-sized body).
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec3, IVec3, Vec3, Vec4};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_LAYERS: usize = 12;
+
+// ------------------------------------------------------------------ positions
+
+/// Body-fixed position: integer metres + fraction in [0,1).
+#[derive(Clone, Copy, Debug)]
+pub struct WPos {
+    pub i: IVec3,
+    pub f: Vec3,
+}
+
+impl WPos {
+    pub fn from_d(p: DVec3) -> Self {
+        let fl = p.floor();
+        WPos { i: fl.as_ivec3(), f: (p - fl).as_vec3() }
+    }
+    pub fn to_d(self) -> DVec3 {
+        self.i.as_dvec3() + self.f.as_dvec3()
+    }
+    /// Offset by a small f32 vector (metres), keeping the fraction normalised.
+    pub fn add(self, d: Vec3) -> Self {
+        let t = self.f + d;
+        let fl = t.floor();
+        WPos { i: self.i.wrapping_add(fl.as_ivec3()), f: t - fl }
+    }
+    /// self - other, in metres.
+    pub fn delta(self, o: WPos) -> Vec3 {
+        self.i.wrapping_sub(o.i).as_vec3() + (self.f - o.f)
+    }
+}
+
+// ------------------------------------------------------------------ noise
+
+#[inline]
+pub fn hash3(x: i32, y: i32, z: i32, s: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f) ^ s.wrapping_mul(0x9e37_79b1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    h
+}
+
+#[inline]
+fn hashf3(x: i32, y: i32, z: i32, s: u32) -> f32 {
+    (hash3(x, y, z, s) >> 8) as f32 * (1.0 / 16_777_216.0)
+}
+
+#[inline]
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Lattice cell and in-cell fraction of `p` for a lattice of wavelength
+/// 2^n / k metres. `shift` moves the lattice (in 1/2^n cell units).
+#[inline]
+fn lattice(p: WPos, k: i32, n: u32, shift: IVec3) -> (IVec3, Vec3) {
+    let fk = p.f * k as f32;
+    let fi = fk.floor();
+    let a = IVec3::new(p.i.x.wrapping_mul(k), p.i.y.wrapping_mul(k), p.i.z.wrapping_mul(k)).wrapping_add(fi.as_ivec3()).wrapping_add(shift);
+    let mask = (1i32 << n) - 1;
+    let cell = IVec3::new(a.x >> n, a.y >> n, a.z >> n);
+    let rem = IVec3::new(a.x & mask, a.y & mask, a.z & mask);
+    let f = (rem.as_vec3() + (fk - fi)) * (1.0 / (1u32 << n) as f32);
+    (cell, f)
+}
+
+/// 3D value noise with analytic derivatives on a lattice of wavelength
+/// 2^n / k metres. Returns (value in [-1,1], d/dx, d/dy, d/dz per cell).
+pub fn vnoise3_raw(p: WPos, k: i32, n: u32, seed: u32, shift: IVec3) -> Vec4 {
+    let (c, f) = lattice(p, k, n, shift);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    let v000 = hashf3(c.x, c.y, c.z, seed) * 2.0 - 1.0;
+    let v100 = hashf3(c.x.wrapping_add(1), c.y, c.z, seed) * 2.0 - 1.0;
+    let v010 = hashf3(c.x, c.y.wrapping_add(1), c.z, seed) * 2.0 - 1.0;
+    let v110 = hashf3(c.x.wrapping_add(1), c.y.wrapping_add(1), c.z, seed) * 2.0 - 1.0;
+    let v001 = hashf3(c.x, c.y, c.z.wrapping_add(1), seed) * 2.0 - 1.0;
+    let v101 = hashf3(c.x.wrapping_add(1), c.y, c.z.wrapping_add(1), seed) * 2.0 - 1.0;
+    let v011 = hashf3(c.x, c.y.wrapping_add(1), c.z.wrapping_add(1), seed) * 2.0 - 1.0;
+    let v111 = hashf3(c.x.wrapping_add(1), c.y.wrapping_add(1), c.z.wrapping_add(1), seed) * 2.0 - 1.0;
+    let x00 = mix(v000, v100, u.x);
+    let x10 = mix(v010, v110, u.x);
+    let x01 = mix(v001, v101, u.x);
+    let x11 = mix(v011, v111, u.x);
+    let y0 = mix(x00, x10, u.y);
+    let y1 = mix(x01, x11, u.y);
+    let v = mix(y0, y1, u.z);
+    let dx = du.x * mix(mix(v100 - v000, v110 - v010, u.y), mix(v101 - v001, v111 - v011, u.y), u.z);
+    let dy = du.y * mix(x10 - x00, x11 - x01, u.z);
+    let dz = du.z * (y1 - y0);
+    Vec4::new(v, dx, dy, dz)
+}
+
+pub fn vnoise3(p: WPos, k: i32, n: u32, seed: u32) -> Vec4 {
+    vnoise3_raw(p, k, n, seed, IVec3::ZERO)
+}
+
+/// Octave `o` of a noise whose base wavelength is 2^n / k: half the
+/// wavelength per octave, its own seed, and a lattice shift so that the
+/// octaves' cell borders do not line up.
+#[inline]
+pub fn noise_octave(p: WPos, k: i32, n: u32, o: u32, seed: u32) -> Vec4 {
+    let (ko, no) = if n >= o { (k, n - o) } else { (k << (o - n), 0) };
+    let unit = (1i32 << no) >> 4;
+    let shift = IVec3::new(unit * ((o * 6) & 15) as i32, unit * ((o * 11) & 15) as i32, unit * ((o * 13) & 15) as i32);
+    vnoise3_raw(p, ko, no, seed.wrapping_add(o), shift)
+}
+
+/// Plain fBm in roughly [-1,1].
+pub fn fbm3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
+    let mut a = 0.0;
+    let mut b = 0.5;
+    for o in 0..octaves {
+        a += b * noise_octave(p, k, n, o, seed).x;
+        b *= 0.5;
+    }
+    a * 2.0 * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))
+}
+
+/// Ridged fBm in roughly [-1,1] (sharp crests, e.g. dunes and ridgelines).
+pub fn ridged3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
+    let mut a = 0.0;
+    let mut b = 0.5;
+    for o in 0..octaves {
+        a += b * (1.0 - 2.0 * noise_octave(p, k, n, o, seed).x.abs());
+        b *= 0.5;
+    }
+    a * 2.0 * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))
+}
+
+/// Derivative-damped fBm ("erosion" look): slopes suppress small detail,
+/// giving sharp ridges and smooth valleys. `up` is the local surface normal
+/// of the sphere; only the tangential part of the gradient counts as slope.
+pub fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32, up: Vec3) -> f32 {
+    let mut a = 0.0;
+    let mut b = 1.0;
+    let mut d = Vec3::ZERO;
+    for o in 0..octaves {
+        let nz = noise_octave(p, k, n, o, seed);
+        let g = Vec3::new(nz.y, nz.z, nz.w);
+        d += g - up * g.dot(up);
+        a += b * nz.x / (1.0 + d.dot(d));
+        b *= 0.5;
+    }
+    a
+}
+
+/// Impact craters: one bowl-with-rim per lattice cell, summed over octaves.
+/// Roughly [-1, 0.3].
+pub fn craters3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
+    let mut a = 0.0;
+    let mut b = 1.0;
+    for o in 0..octaves {
+        let (ko, no) = if n >= o { (k, n - o) } else { (k << (o - n), 0) };
+        let (c, f) = lattice(p, ko, no, IVec3::ZERO);
+        // the 8 cells around the nearest lattice corner
+        let bx = if f.x < 0.5 { -1 } else { 0 };
+        let by = if f.y < 0.5 { -1 } else { 0 };
+        let bz = if f.z < 0.5 { -1 } else { 0 };
+        let mut best = 9.0f32;
+        for dz in 0..2 {
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let (ox, oy, oz) = (bx + dx, by + dy, bz + dz);
+                    let h = hash3(c.x.wrapping_add(ox), c.y.wrapping_add(oy), c.z.wrapping_add(oz), seed.wrapping_add(o));
+                    let jit = Vec3::new((h & 0x3ff) as f32, ((h >> 10) & 0x3ff) as f32, ((h >> 20) & 0x3ff) as f32) * (0.5 / 1023.0) + 0.25;
+                    let r = 0.16 + 0.26 * (h >> 30) as f32 * (1.0 / 3.0);
+                    let dist = (Vec3::new(ox as f32, oy as f32, oz as f32) + jit - f).length();
+                    best = best.min(dist / r);
+                }
+            }
+        }
+        let bowl = if best < 1.0 { best * best - 1.0 } else { 0.0 };
+        let rim = 0.3 * (1.0 - smoothstep(1.0, 1.5, best)) * smoothstep(0.7, 1.0, best);
+        a += b * (bowl + rim);
+        b *= 0.5;
+    }
+    a
+}
+
+/// Best (k, n) with wavelength 2^n / k close to `wavelength` metres.
+pub fn wavelength_to_kn(wavelength: f32) -> (i32, u32) {
+    let w = wavelength.max(0.05) as f64;
+    let mut best = (1i32, 0u32, f64::MAX);
+    for k in [1i32, 3, 5, 7] {
+        let n = (w * k as f64).log2().round().clamp(0.0, 24.0) as u32;
+        let err = (((1u64 << n) as f64 / k as f64) / w).ln().abs();
+        if err < best.2 {
+            best = (k, n, err);
+        }
+    }
+    (best.0, best.1)
+}
+
+pub fn kn_wavelength(k: i32, n: u32) -> f32 {
+    (1u64 << n) as f32 / k as f32
+}
+
+// ------------------------------------------------------------------ recipes
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NoiseKind {
+    #[default]
+    Fbm,
+    Erosion,
+    Ridged,
+    Craters,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Remap {
+    /// use the noise value as is ([-1,1])
+    #[default]
+    None,
+    /// smoothstep(lo, hi, v) -> [0,1]
+    Smoothstep,
+    /// max(v * 0.5 + 0.5, 0) -> [0,1]
+    Unit,
+    /// 1 - smoothstep(lo, hi, |v|): 1 along the zero set of the noise (rivers, canyons)
+    Valley,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    /// height += amplitude * (value + bias) * mask
+    #[default]
+    Add,
+    /// no height change; the value (times its own mask) is kept for later layers to use as a mask
+    Mask,
+    /// height = mix(height, sea_level + target, value * mask [* smoothstep(sea+blend_lo, sea+blend_hi, height)])
+    Blend,
+}
+
+/// One layer of a terrain recipe. Layers run in order.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layer {
+    pub name: String,
+    pub noise: NoiseKind,
+    /// base wavelength in metres (snapped to 2^n / k, k in 1,3,5,7)
+    pub wavelength: f32,
+    pub octaves: u32,
+    pub seed: u32,
+    pub amplitude: f32,
+    pub bias: f32,
+    pub remap: Remap,
+    pub lo: f32,
+    pub hi: f32,
+    /// value = pow(max(value, 0), power) after remap (1 = off)
+    pub power: f32,
+    /// name of an earlier layer whose value scales this one: factor = mask_bias + mask_scale * value
+    pub mask: String,
+    pub mask_bias: f32,
+    pub mask_scale: f32,
+    pub op: Op,
+    /// Blend: target height relative to sea level, and the optional height band
+    pub target: f32,
+    pub blend_lo: f32,
+    pub blend_hi: f32,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Layer {
+            name: String::new(),
+            noise: NoiseKind::Fbm,
+            wavelength: 1000.0,
+            octaves: 4,
+            seed: 0,
+            amplitude: 100.0,
+            bias: 0.0,
+            remap: Remap::None,
+            lo: 0.0,
+            hi: 1.0,
+            power: 1.0,
+            mask: String::new(),
+            mask_bias: 0.0,
+            mask_scale: 1.0,
+            op: Op::Add,
+            target: 0.0,
+            blend_lo: 0.0,
+            blend_hi: 0.0,
+        }
+    }
+}
+
+/// Layered terrain recipe: `height = base + layers...` (metres above the body's datum radius).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerrainRecipe {
+    pub base: f32,
+    /// sea level in metres above the datum radius; None = no water
+    pub sea_level: Option<f32>,
+    pub layers: Vec<Layer>,
+}
+
+impl Default for TerrainRecipe {
+    fn default() -> Self {
+        TerrainRecipe { base: 0.0, sea_level: None, layers: vec![] }
+    }
+}
+
+/// Vegetation and surface-cover rules.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Biome {
+    /// trees, ground cover and grass grow here
+    pub vegetation: bool,
+    pub forest_wavelength: f32,
+    /// forest noise thresholds (density ramps from 0 to 1 between them)
+    pub forest_lo: f32,
+    pub forest_hi: f32,
+    /// forests thin out between these heights (metres)
+    pub treeline: [f32; 2],
+    pub conifer_wavelength: f32,
+    /// broadleaf gives way to conifers between these heights
+    pub conifer_line: [f32; 2],
+    pub snow_line: [f32; 2],
+    /// metres added to the height used by the lines above at the poles (cold caps)
+    pub polar: f32,
+    /// surface colours for bodies without vegetation: plains and rock
+    pub tint_a: [f32; 3],
+    pub tint_b: [f32; 3],
+}
+
+impl Default for Biome {
+    fn default() -> Self {
+        Biome {
+            vegetation: true,
+            forest_wavelength: 1700.0,
+            forest_lo: 0.30,
+            forest_hi: 0.52,
+            treeline: [1050.0, 1300.0],
+            conifer_wavelength: 2300.0,
+            conifer_line: [260.0, 650.0],
+            snow_line: [1250.0, 1450.0],
+            polar: 1800.0,
+            tint_a: [0.30, 0.29, 0.27],
+            tint_b: [0.42, 0.40, 0.37],
+        }
+    }
+}
+
+impl Biome {
+    pub fn barren(a: [f32; 3], b: [f32; 3]) -> Self {
+        Biome { vegetation: false, polar: 0.0, snow_line: [1.0e9, 1.1e9], tint_a: a, tint_b: b, ..Default::default() }
+    }
+}
+
+// ---- compiled form (what the evaluators and the GPU use)
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct GpuLayer {
+    /// noise | remap << 8 | op << 16 | (mask index + 1) << 24, k, n, octaves
+    pub u: [u32; 4],
+    /// amplitude, lo, hi, power
+    pub v: [f32; 4],
+    /// bias, mask_bias, mask_scale, target
+    pub w: [f32; 4],
+    /// blend_lo, blend_hi, seed (bits), unused
+    pub x: [f32; 4],
+}
+
+/// Everything needed to evaluate one body's surface, shareable with worker threads.
+#[derive(Clone, Debug)]
+pub struct BodyData {
+    pub name: String,
+    pub radius: f64,
+    pub seed: u32,
+    pub base: f32,
+    pub sea_level: f32,
+    pub has_water: bool,
+    pub layers: Vec<GpuLayer>,
+    pub biome: Biome,
+    pub forest_kn: (i32, u32),
+    pub conifer_kn: (i32, u32),
+    pub min_height: f32,
+    pub max_height: f32,
+}
+
+impl BodyData {
+    pub fn compile(name: &str, radius: f64, seed: u32, recipe: &TerrainRecipe, biome: &Biome) -> Result<BodyData, String> {
+        if recipe.layers.len() > MAX_LAYERS {
+            return Err(format!("terrain recipe has {} layers, the maximum is {MAX_LAYERS}", recipe.layers.len()));
+        }
+        let mut layers = vec![];
+        let (mut lo, mut hi) = (recipe.base, recipe.base);
+        let sea = recipe.sea_level.unwrap_or(-1.0e6);
+        for (i, l) in recipe.layers.iter().enumerate() {
+            let mask = if l.mask.is_empty() {
+                0
+            } else {
+                match recipe.layers[..i].iter().position(|m| m.name == l.mask) {
+                    Some(m) => m as u32 + 1,
+                    None => return Err(format!("layer '{}': mask '{}' is not an earlier layer", l.name, l.mask)),
+                }
+            };
+            let (k, n) = wavelength_to_kn(l.wavelength);
+            let octaves = l.octaves.clamp(1, 12);
+            layers.push(GpuLayer {
+                u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24, k as u32, n, octaves],
+                v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
+                w: [l.bias, l.mask_bias, l.mask_scale, l.target],
+                x: [l.blend_lo, l.blend_hi, f32::from_bits(seed ^ l.seed.wrapping_mul(0x9e37_79b9).wrapping_add(i as u32 * 0x101)), 0.0],
+            });
+            // height bounds
+            let (vlo, vhi): (f32, f32) = match l.remap {
+                Remap::None => match l.noise {
+                    NoiseKind::Craters => (-2.0, 0.6),
+                    NoiseKind::Erosion => (-1.6, 1.6),
+                    _ => (-1.0, 1.0),
+                },
+                _ => (0.0, 1.0),
+            };
+            let (vlo, vhi) = if l.power != 1.0 { (0.0f32, vhi.max(0.0).powf(l.power)) } else { (vlo, vhi) };
+            let mmax = if mask > 0 { l.mask_bias.abs().max((l.mask_bias + l.mask_scale).abs()) } else { 1.0 };
+            match l.op {
+                Op::Add => {
+                    let a = l.amplitude * (vlo + l.bias) * mmax;
+                    let b = l.amplitude * (vhi + l.bias) * mmax;
+                    lo += a.min(b).min(0.0);
+                    hi += a.max(b).max(0.0);
+                }
+                Op::Blend => {
+                    lo = lo.min(sea + l.target);
+                    hi = hi.max(sea + l.target);
+                }
+                Op::Mask => {}
+            }
+        }
+        Ok(BodyData {
+            name: name.to_string(),
+            radius,
+            seed,
+            base: recipe.base,
+            sea_level: sea,
+            has_water: recipe.sea_level.is_some(),
+            layers,
+            biome: biome.clone(),
+            forest_kn: wavelength_to_kn(biome.forest_wavelength),
+            conifer_kn: wavelength_to_kn(biome.conifer_wavelength),
+            min_height: lo - 5.0,
+            max_height: hi + 5.0,
+        })
+    }
+
+    /// Height (metres above the datum radius) at `p`, a point on the datum
+    /// sphere, with `up` = normalised p. Twin of `terrain_height_base` in planet.wgsl.
+    pub fn height_base(&self, p: WPos, up: Vec3) -> f32 {
+        let mut h = self.base;
+        let mut reg = [0.0f32; MAX_LAYERS];
+        for (i, l) in self.layers.iter().enumerate() {
+            let noise = l.u[0] & 0xff;
+            let remap = (l.u[0] >> 8) & 0xff;
+            let op = (l.u[0] >> 16) & 0xff;
+            let mask = l.u[0] >> 24;
+            let mut mf = 1.0;
+            if mask > 0 {
+                mf = l.w[1] + l.w[2] * reg[mask as usize - 1];
+            }
+            if mf == 0.0 {
+                continue;
+            }
+            let (k, n, oct, seed) = (l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+            let mut v = match noise {
+                1 => erosion3(p, k, n, oct, seed, up),
+                2 => ridged3(p, k, n, oct, seed),
+                3 => craters3(p, k, n, oct, seed),
+                _ => fbm3(p, k, n, oct, seed),
+            };
+            v = match remap {
+                1 => smoothstep(l.v[1], l.v[2], v),
+                2 => (v * 0.5 + 0.5).max(0.0),
+                3 => 1.0 - smoothstep(l.v[1], l.v[2], v.abs()),
+                _ => v,
+            };
+            if l.v[3] != 1.0 {
+                v = v.max(0.0).powf(l.v[3]);
+            }
+            match op {
+                1 => reg[i] = v * mf,
+                2 => {
+                    reg[i] = v;
+                    let mut t = v * mf;
+                    if l.x[1] > l.x[0] {
+                        t *= smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h);
+                    }
+                    h = mix(h, self.sea_level + l.w[3], t.clamp(0.0, 1.0));
+                }
+                _ => {
+                    reg[i] = v;
+                    h += l.v[0] * (v + l.w[0]) * mf;
+                }
+            }
+        }
+        h
+    }
+
+    pub fn height(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> f32 {
+        apply_stamps(p, self.height_base(p, up), stamps)
+    }
+
+    /// Height above the datum for a direction from the body centre.
+    pub fn height_dir(&self, dir: DVec3, stamps: &[Stamp]) -> f32 {
+        self.height(WPos::from_d(dir * self.radius), dir.as_vec3(), stamps)
+    }
+
+    /// Surface normal (body frame) at `dir`, by central differences over `eps` metres.
+    pub fn normal_dir(&self, dir: DVec3, stamps: &[Stamp], eps: f32) -> Vec3 {
+        let up = dir.as_vec3();
+        let (t1, t2) = tangent_basis(up);
+        let p = WPos::from_d(dir * self.radius);
+        let hx0 = self.height(p.add(-t1 * eps), up, stamps);
+        let hx1 = self.height(p.add(t1 * eps), up, stamps);
+        let hz0 = self.height(p.add(-t2 * eps), up, stamps);
+        let hz1 = self.height(p.add(t2 * eps), up, stamps);
+        (up * (2.0 * eps) + t1 * (hx0 - hx1) + t2 * (hz0 - hz1)).normalize()
+    }
+
+    /// Height used for climate lines (tree line, snow line): colder towards the poles.
+    pub fn climate_height(&self, h: f32, up: Vec3) -> f32 {
+        h + self.biome.polar * smoothstep(0.6, 0.97, up.y.abs())
+    }
+
+    /// Forest density in [0,1] from position, height and slope (1 - normal.up).
+    pub fn forest_density(&self, p: WPos, up: Vec3, h: f32, slope: f32) -> f32 {
+        if !self.biome.vegetation {
+            return 0.0;
+        }
+        let b = &self.biome;
+        let n = fbm3(p, self.forest_kn.0, self.forest_kn.1, 4, self.seed ^ 0x77) * 0.5 + 0.5;
+        let mut d = smoothstep(b.forest_lo, b.forest_hi, n);
+        d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
+        d *= smoothstep(self.sea_level + 1.5, self.sea_level + 5.0, h);
+        d *= 1.0 - smoothstep(0.45, 0.75, slope);
+        d
+    }
+
+    /// 0 = broadleaf, 1 = conifer mix factor.
+    pub fn conifer_factor(&self, p: WPos, up: Vec3, h: f32) -> f32 {
+        let b = &self.biome;
+        let n = fbm3(p, self.conifer_kn.0, self.conifer_kn.1, 3, self.seed ^ 0x88);
+        (smoothstep(b.conifer_line[0], b.conifer_line[1], self.climate_height(h, up)) + n * 0.6).clamp(0.0, 1.0)
+    }
+
+    pub fn biome_name(&self, p: WPos, up: Vec3, h: f32, slope: f32) -> &'static str {
+        let ch = self.climate_height(h, up);
+        if self.has_water && h < self.sea_level {
+            "water"
+        } else if !self.biome.vegetation {
+            if slope > 0.4 { "rock" } else { "barren" }
+        } else if ch > self.biome.snow_line[0] {
+            "alpine"
+        } else if self.forest_density(p, up, h, slope) > 0.4 {
+            if self.conifer_factor(p, up, h) > 0.5 { "conifer forest" } else { "broadleaf forest" }
+        } else {
+            "meadow"
+        }
+    }
+}
+
+/// Two unit tangents for a unit `up` (same construction as planet.wgsl).
+pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
+    let a = if up.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let t1 = a.cross(up).normalize();
+    (t1, up.cross(t1))
+}
+
+// ------------------------------------------------------------------ stamps
+
+/// A terrain edit resolved onto a body: a circle on the surface.
+/// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only.
+#[derive(Clone, Copy, Debug)]
+pub struct Stamp {
+    pub center: WPos,
+    pub radius: f32,
+    pub height: f32,
+    pub kind: f32,
+    pub falloff: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct GpuStamp {
+    pub ci: [i32; 4], // xyz centre (integer metres), w body index
+    pub cf: [f32; 4], // xyz centre fraction, w radius
+    pub p: [f32; 4],  // height, kind, falloff, unused
+}
+
+pub fn apply_stamps(p: WPos, mut h: f32, stamps: &[Stamp]) -> f32 {
+    for st in stamps {
+        let d = p.delta(st.center).length();
+        let t = 1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d);
+        if t <= 0.0 {
+            continue;
+        }
+        if st.kind < 0.5 {
+            h = mix(h, st.height, t);
+        } else if st.kind < 1.5 {
+            h += st.height * t;
+        }
+    }
+    h
+}
+
+/// True inside flatten/clear edits (no vegetation there).
+pub fn cleared(p: WPos, stamps: &[Stamp]) -> bool {
+    stamps.iter().any(|s| (s.kind >= 1.5 || s.kind < 0.5) && p.delta(s.center).length() < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+}
+
+// ------------------------------------------------------------------ presets
+
+fn layer(name: &str, noise: NoiseKind, wavelength: f32, octaves: u32, seed: u32, amplitude: f32) -> Layer {
+    Layer { name: name.into(), noise, wavelength, octaves, seed, amplitude, ..Default::default() }
+}
+
+pub const PRESETS: &[&str] = &["earthlike", "moon", "desert", "archipelago", "ice"];
+
+/// Built-in recipes. `radius` scales the continent-sized features.
+pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
+    let r = radius as f32;
+    match name {
+        // The original 80 km forest playtest terrain, wrapped around a globe
+        // with oceans, highland belts and cold poles added.
+        "earthlike" | "forest" => Some((
+            TerrainRecipe {
+                base: 95.0,
+                sea_level: Some(40.0),
+                layers: vec![
+                    Layer { remap: Remap::Smoothstep, lo: -0.16, hi: 0.06, bias: -1.0, ..layer("continents", NoiseKind::Fbm, r * 0.65, 5, 1, 520.0) },
+                    layer("continental", NoiseKind::Fbm, 21000.0, 3, 0x11, 120.0),
+                    Layer { remap: Remap::Smoothstep, lo: -0.25, hi: 0.35, op: Op::Mask, ..layer("highlands", NoiseKind::Fbm, r * 0.3, 3, 2, 0.0) },
+                    Layer { remap: Remap::Smoothstep, lo: -0.15, hi: 0.45, op: Op::Mask, mask: "highlands".into(), mask_bias: 0.3, mask_scale: 0.7, ..layer("mountain_mask", NoiseKind::Fbm, 9000.0, 3, 0x22, 0.0) },
+                    Layer { remap: Remap::Unit, power: 1.7, mask: "mountain_mask".into(), ..layer("mountains", NoiseKind::Erosion, 2600.0, 9, 0x33, 1250.0) },
+                    Layer { mask: "mountain_mask".into(), mask_bias: 1.0, mask_scale: 1.0, ..layer("hills", NoiseKind::Erosion, 420.0, 5, 0x44, 40.0) },
+                    layer("mid", NoiseKind::Erosion, 1500.0, 4, 0x4a, 75.0),
+                    layer("detail", NoiseKind::Fbm, 38.0, 3, 0x55, 1.2),
+                    Layer { remap: Remap::Valley, lo: 0.0, hi: 0.045, op: Op::Blend, target: -5.0, blend_lo: -10.0, blend_hi: 60.0, mask: "mountain_mask".into(), mask_bias: 1.0, mask_scale: -0.6, ..layer("rivers", NoiseKind::Fbm, 7000.0, 4, 0x66, 0.0) },
+                ],
+            },
+            Biome::default(),
+        )),
+        "moon" => Some((
+            TerrainRecipe {
+                base: 0.0,
+                sea_level: None,
+                layers: vec![
+                    layer("maria", NoiseKind::Fbm, r * 0.5, 4, 1, 900.0),
+                    layer("big_craters", NoiseKind::Craters, r * 0.22, 3, 2, 700.0),
+                    layer("craters", NoiseKind::Craters, 2600.0, 4, 3, 160.0),
+                    layer("rubble", NoiseKind::Fbm, 300.0, 4, 4, 12.0),
+                    layer("detail", NoiseKind::Fbm, 24.0, 3, 5, 0.8),
+                ],
+            },
+            Biome::barren([0.23, 0.23, 0.24], [0.36, 0.35, 0.34]),
+        )),
+        "desert" => Some((
+            TerrainRecipe {
+                base: 200.0,
+                sea_level: None,
+                layers: vec![
+                    layer("basins", NoiseKind::Fbm, r * 0.5, 4, 1, 1400.0),
+                    Layer { remap: Remap::Smoothstep, lo: 0.0, hi: 0.5, op: Op::Mask, ..layer("mesa_mask", NoiseKind::Fbm, 30000.0, 3, 2, 0.0) },
+                    Layer { remap: Remap::Unit, power: 2.2, mask: "mesa_mask".into(), ..layer("mesas", NoiseKind::Erosion, 5000.0, 8, 3, 1800.0) },
+                    Layer { mask: "mesa_mask".into(), mask_bias: 1.0, mask_scale: -0.8, ..layer("dunes", NoiseKind::Ridged, 700.0, 3, 4, 28.0) },
+                    Layer { remap: Remap::Valley, lo: 0.0, hi: 0.03, op: Op::Add, bias: 0.0, ..layer("canyons", NoiseKind::Fbm, 12000.0, 4, 5, -260.0) },
+                    layer("detail", NoiseKind::Fbm, 30.0, 3, 6, 1.0),
+                ],
+            },
+            Biome::barren([0.46, 0.25, 0.13], [0.33, 0.17, 0.10]),
+        )),
+        "archipelago" => Some((
+            TerrainRecipe {
+                base: 20.0,
+                sea_level: Some(40.0),
+                layers: vec![
+                    Layer { remap: Remap::Smoothstep, lo: 0.1, hi: 0.5, op: Op::Mask, ..layer("islands", NoiseKind::Fbm, 16000.0, 4, 1, 0.0) },
+                    layer("seabed", NoiseKind::Fbm, 40000.0, 3, 2, 120.0),
+                    Layer { remap: Remap::Unit, power: 1.5, mask: "islands".into(), ..layer("peaks", NoiseKind::Erosion, 3000.0, 8, 3, 700.0) },
+                    Layer { mask: "islands".into(), ..layer("hills", NoiseKind::Erosion, 420.0, 5, 4, 45.0) },
+                    layer("detail", NoiseKind::Fbm, 38.0, 3, 5, 1.2),
+                ],
+            },
+            Biome { treeline: [500.0, 700.0], snow_line: [900.0, 1000.0], ..Default::default() },
+        )),
+        "ice" => Some((
+            TerrainRecipe {
+                base: 60.0,
+                sea_level: None,
+                layers: vec![
+                    layer("plates", NoiseKind::Fbm, r * 0.4, 4, 1, 500.0),
+                    layer("ridges", NoiseKind::Ridged, 9000.0, 6, 2, 220.0),
+                    Layer { remap: Remap::Valley, lo: 0.0, hi: 0.02, ..layer("cracks", NoiseKind::Fbm, 5000.0, 4, 3, -90.0) },
+                    layer("detail", NoiseKind::Fbm, 40.0, 3, 4, 1.5),
+                ],
+            },
+            Biome::barren([0.74, 0.80, 0.86], [0.50, 0.60, 0.72]),
+        )),
+        _ => None,
+    }
+}
+
+// ------------------------------------------------------------------ scatter
+
+/// Where things may be placed. All limits are optional.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScatterRule {
+    /// metres above the datum radius
+    pub min_height: f32,
+    pub max_height: f32,
+    pub max_slope_deg: f32,
+    pub min_forest: f32,
+    pub max_forest: f32,
+    /// minimum distance between placed items (metres)
+    pub spacing: f32,
+    pub allow_water: bool,
+    /// optional clumping: keep points where fbm(noise_wavelength) > noise_threshold
+    pub noise_wavelength: f32,
+    pub noise_threshold: f32,
+    pub scale: [f32; 2],
+    /// "up" keeps items vertical, "normal" tilts them with the ground
+    pub align: String,
+    pub random_yaw: bool,
+}
+
+impl Default for ScatterRule {
+    fn default() -> Self {
+        ScatterRule {
+            min_height: -1.0e9,
+            max_height: 1.0e9,
+            max_slope_deg: 90.0,
+            min_forest: 0.0,
+            max_forest: 1.0,
+            spacing: 0.0,
+            allow_water: false,
+            noise_wavelength: 0.0,
+            noise_threshold: 0.0,
+            scale: [1.0, 1.0],
+            align: "up".into(),
+            random_yaw: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ScatterPoint {
+    /// direction from the body centre
+    pub dir: DVec3,
+    pub height: f32,
+    pub normal: Vec3,
+    pub yaw_deg: f32,
+    pub scale: f32,
+}
+
+/// Deterministic random stream for placement.
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d)
+    }
+    pub fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Scatter up to `count` points inside the circle (`center`, `radius` metres
+/// along the surface) that satisfy `rule`. Same inputs, same points.
+pub fn scatter(body: &BodyData, stamps: &[Stamp], center: DVec3, radius: f64, count: usize, rule: &ScatterRule, seed: u64) -> Vec<ScatterPoint> {
+    let mut rng = Rng::new(seed);
+    let center = center.normalize();
+    let (t1, t2) = tangent_basis(center.as_vec3());
+    let (t1, t2) = (t1.as_dvec3(), t2.as_dvec3());
+    let mut out: Vec<ScatterPoint> = Vec::with_capacity(count);
+    let noise_kn = wavelength_to_kn(rule.noise_wavelength.max(1.0));
+    let cos_max = rule.max_slope_deg.to_radians().cos();
+    for _ in 0..count.saturating_mul(40).max(200) {
+        if out.len() >= count {
+            break;
+        }
+        let ang = rng.next() * std::f64::consts::TAU;
+        let dist = radius * rng.next().sqrt();
+        let (r_yaw, r_scale) = (rng.next(), rng.next());
+        let a = dist / body.radius;
+        let dir = (center * a.cos() + (t1 * ang.cos() + t2 * ang.sin()) * a.sin()).normalize();
+        let up = dir.as_vec3();
+        let p = WPos::from_d(dir * body.radius);
+        if rule.noise_wavelength > 0.0 && fbm3(p, noise_kn.0, noise_kn.1, 3, seed as u32 ^ 0x5ca7) < rule.noise_threshold {
+            continue;
+        }
+        let h = body.height(p, up, stamps);
+        if h < rule.min_height || h > rule.max_height || (!rule.allow_water && body.has_water && h < body.sea_level) {
+            continue;
+        }
+        let n = body.normal_dir(dir, stamps, 1.0);
+        if n.dot(up) < cos_max {
+            continue;
+        }
+        if rule.min_forest > 0.0 || rule.max_forest < 1.0 {
+            let d = body.forest_density(p, up, h, 1.0 - n.dot(up));
+            if d < rule.min_forest || d > rule.max_forest {
+                continue;
+            }
+        }
+        if rule.spacing > 0.0 {
+            let min_chord = rule.spacing as f64 / body.radius;
+            if out.iter().any(|q| (q.dir - dir).length() < min_chord) {
+                continue;
+            }
+        }
+        out.push(ScatterPoint {
+            dir,
+            height: h,
+            normal: n,
+            yaw_deg: if rule.random_yaw { (r_yaw * 360.0) as f32 } else { 0.0 },
+            scale: rule.scale[0] + (rule.scale[1] - rule.scale[0]) * r_scale as f32,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noise_is_continuous_and_bounded() {
+        let base = DVec3::new(123_456.7, -320_000.3, 77.7);
+        let mut prev = vnoise3(WPos::from_d(base), 3, 9, 42).x;
+        for s in 1..4000 {
+            let p = WPos::from_d(base + DVec3::new(s as f64 * 0.37, s as f64 * 0.11, -(s as f64) * 0.23));
+            let v = vnoise3(p, 3, 9, 42).x;
+            assert!(v.abs() <= 1.0001);
+            assert!((v - prev).abs() < 0.02, "jump at step {s}: {prev} -> {v}");
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn wpos_add_matches_f64() {
+        let a = DVec3::new(-200_000.25, 1.75, 319_999.9);
+        let p = WPos::from_d(a).add(Vec3::new(12.5, -3.25, 0.2));
+        assert!((p.to_d() - (a + DVec3::new(12.5, -3.25, 0.2))).length() < 1e-4);
+    }
+
+    #[test]
+    fn recipes_compile_and_are_deterministic() {
+        for name in PRESETS {
+            let (t, b) = preset(name, 320_000.0).unwrap();
+            let body = BodyData::compile(name, 320_000.0, 1337, &t, &b).unwrap();
+            let dir = DVec3::new(0.3, 0.5, -0.8).normalize();
+            let h1 = body.height_dir(dir, &[]);
+            let h2 = body.height_dir(dir, &[]);
+            assert_eq!(h1, h2);
+            assert!(h1 >= body.min_height && h1 <= body.max_height, "{name}: {h1} outside [{}, {}]", body.min_height, body.max_height);
+        }
+    }
+
+    #[test]
+    fn scatter_is_deterministic_and_respects_rules() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let rule = ScatterRule { spacing: 5.0, max_slope_deg: 25.0, ..Default::default() };
+        let c = DVec3::new(1.0, 0.1, 0.2);
+        let a = scatter(&body, &[], c, 800.0, 50, &rule, 7);
+        let b2 = scatter(&body, &[], c, 800.0, 50, &rule, 7);
+        assert_eq!(a.len(), b2.len());
+        for (p, q) in a.iter().zip(b2.iter()) {
+            assert_eq!(p.dir, q.dir);
+            assert!(p.height >= body.sea_level);
+        }
+    }
+}
