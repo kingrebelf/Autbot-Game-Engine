@@ -36,6 +36,7 @@ mod universe;
 mod nav;
 mod maps;
 mod navmap_api;
+mod destruction;
 
 use engine::Engine;
 use player::Mode;
@@ -1113,6 +1114,9 @@ impl ApplicationHandler for App {
                     }
                 } else if !st.captured {
                     st.set_capture(true);
+                } else if !st.engine.console.open {
+                    // the axe: chop the tree in front, or cut a fallen one into logs
+                    st.player_command("swing");
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

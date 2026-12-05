@@ -546,7 +546,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -986,4 +986,108 @@ Where NPCs are and what they are doing: state (idle, planning, moving, waiting, 
 | `tag` | string | no | By tag. |
 
 Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
+
+## destruction
+
+### `set_destruction`
+
+Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. Phase 1 covers trees: chopping, felling, stumps, logs, rot and regrowth.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `profile` | string | no | static, light, survival, sandbox, warfare or arcade. One of: static, light, survival, sandbox, warfare, arcade. |
+| `trees` | boolean | no | Trees can be damaged and felled. |
+| `causes` | array | no | What may damage trees: tool, melee, projectile, blast, vehicle, fire, script. |
+| `effort` | number | no | Multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0.1 = ten times easier, 0 = one hit. Range 0 to 100. |
+| `size_exponent` | number | no | How effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the diameter, 0.5 = gently, 0 = every tree the same. Range 0 to 3. |
+| `swing_energy` | number | no | Joules one swing of the player's axe puts into a cut (a strong swing is about 120). Range 0 to 10000000. |
+| `swing_reach` | number | no | Metres the player can reach with a swing. Range 0.5 to 20. |
+| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once). Range 0 to 1000000. |
+| `logs` | boolean | no | Felled trees leave logs. |
+| `stump_days` | number | no | Game days until stumps and logs rot away (0 = never). Range 0 to 100000. |
+| `regrow_days` | number | no | Game days until a felled or cleared tree has grown back (0 = never). Range 0 to 100000. |
+
+Returns: `{profile, trees, causes, effort, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
+
+### `describe_destruction`
+
+The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, and how many trees are damaged, felled, gone, falling or lying.
+
+No parameters.
+
+Returns: `{active, profiles, causes, breakable, wood: {toughness_j_per_m2, cut_fraction, formula, hardness}, state}`
+
+### `damage`
+
+Put energy into the nearest standing tree's cut (like an axe swing, a shot or a blast would). It falls when the cut is through. Obeys the destruction profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the spot. |
+| `radius` | number | no | How far from the spot to look for a tree, m (default 4). Range 0.1 to 100. |
+| `energy` | number | no | Joules (default: one axe swing, swing_energy). Range 0 to 1000000000. |
+| `cause` | string | no | tool, melee, projectile, blast, vehicle, fire or script (default script). One of: tool, melee, projectile, blast, vehicle, fire, script. |
+| `direction` | number | no | If it falls: the way it falls, yaw in degrees (0 north, 90 east). Default: downhill. Range -360 to 360. |
+
+Returns: `{species, position, felled, cut (0-1), energy_needed | direction, height, trunk_diameter}`
+
+### `fell_tree`
+
+Fell the nearest standing tree now, the way you choose. It falls about its stump, lands, lies whole for debris_seconds and is then cut into logs. Works whatever the profile (an author's action).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the spot. |
+| `radius` | number | no | How far from the spot to look for a tree, m (default 4). Range 0.1 to 100. |
+| `direction` | number | no | Yaw in degrees the tree falls towards (0 north, 90 east). Default: downhill. Range -360 to 360. |
+
+Returns: `{species, position, felled, direction, height, trunk_diameter}`
+
+### `clear_area`
+
+Logging in bulk: remove every standing tree within a radius at once (no falling), leaving stumps, stumps and logs, or nothing. Works whatever the profile. Undo with restore.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 20). Range 0.5 to 2000. |
+| `leave` | string | no | stumps (default), logs (stumps and logs) or nothing. One of: stumps, logs, nothing. |
+
+Returns: `{trees, leave, center, radius}`
+
+### `query_damage`
+
+Trees that have been cut, felled or cleared near a spot on the body the player is on: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 100). Range 0.1 to 1000000. |
+
+Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}]}`
+
+### `restore`
+
+Undo destruction: trees near a spot (or everywhere with all) stand again as generated.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 50). Range 0.1 to 10000000. |
+| `all` | boolean | no | Every record on every body. |
+
+Returns: `{restored, remaining}`
+
+### `swing`
+
+The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs.
+
+No parameters.
+
+Returns: `{result}`
 

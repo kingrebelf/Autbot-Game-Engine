@@ -147,6 +147,8 @@ pub struct Engine {
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
     pub nav: crate::navmap_api::NavState,
+    /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
+    pub destroy: crate::destruction::Destruction,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -233,6 +235,7 @@ impl Engine {
             agent: Default::default(),
             ui: Default::default(),
             nav: Default::default(),
+            destroy: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -362,6 +365,11 @@ impl Engine {
             self.forest.cleared_slots.clear();
         }
         self.forest.extra.clear(); // re-uploaded next frame
+    }
+
+    /// Terrain edits of body `b`, compiled.
+    pub fn body_stamps_of(&self, b: usize) -> Arc<Vec<Stamp>> {
+        self.body_stamps[b].clone()
     }
 
     /// Surface queries for navigation and maps on body `b` (cheap to clone, thread-safe).
@@ -602,6 +610,8 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         crate::navmap_api::tick(self, dt);
+        // felled trees fall and lie; stumps rot, trees grow back
+        crate::destruction::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1000,6 +1010,8 @@ impl Engine {
         if let Some(x) = tile_xf.get_mut(self.forest.extra_slot as usize) {
             *x = TileXf::new(a * site_frame, a * (site_origin - eye));
         }
+        // felled trees: each in a loose slot with its own turned frame
+        crate::destruction::write_xf(self, &mut tile_xf, a, eye);
 
         // entities
         let mut ents = vec![];
@@ -1779,6 +1791,7 @@ impl Engine {
                 Ok("bye".into())
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
+            "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -1828,6 +1841,7 @@ impl Engine {
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
+            "destruction": crate::destruction::save(self),
         })
     }
 
@@ -1984,6 +1998,11 @@ impl Engine {
         }
         if let Some(n) = v.get("nav") {
             if let Err(e) = crate::navmap_api::load(self, n) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("destruction") {
+            if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
             }
         }
@@ -2996,6 +3015,9 @@ census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
+destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
+swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
+fell                          fell the tree in front of you at once, away from you
 map [area|world|system|galaxy] [style] [size_m]   save a map image (styles: modern dark satellite topo scroll blueprint hologram pixel minimal sketch)
 npc spawn [n] [profile] | npc wander [r] | npc follow | npc goto <place | x z> | npc stop   quick NPC tests
 screenshot [path.png] | admin on|off | hud | cls | quit
@@ -3017,6 +3039,8 @@ is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
 npc_follow(id,target_id,distance) (-1 = the player), npc_patrol(id,[[x,z],...] or [names]), npc_stop(id), npc_state(id)->state,
 find_path(x0,z0,x1,z1)->[[x,y,z],...] (a walker's route through roads, doors and terrain; [] if there is no way).
+Destruction: damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
+clear_trees(x,z,radius) (leaves stumps), destruction_profile()->name. Events tree_damaged, tree_felled, tree_landed, tree_limbed.
 Positions are in the local site frame of the body the player is on (x east, z south, y above the datum).
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";
 

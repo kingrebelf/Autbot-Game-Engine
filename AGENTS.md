@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 69 tools. They are available three ways, with the same names and
+You control a running game engine through 77 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -99,6 +99,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
 
+## Destruction (trees you can chop)
+- What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),
+  `survival`, `sandbox`, `warfare` or `arcade`, plus any field (`effort`, `regrow_days`, `causes`...).
+  `describe_destruction` lists them and the wood model. Phase 1 covers trees.
+- `damage {x, z, energy, cause}` puts joules into the nearest tree's cut (obeys the profile); `fell_tree {x, z,
+  direction}` drops one now; `clear_area {x, z, radius, leave: stumps|logs|nothing}` logs in bulk; `query_damage`,
+  `restore {all}`. The player chops with the left mouse button (tool `swing`). Felled trees leave stumps and logs
+  that stay after you leave the area and are saved with scenes. Events `tree_felled`, `tree_landed`, `tree_limbed`.
+- Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
+
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time
   steps and reports pass or fail per check. `assert_state {checks}` checks conditions on their own.
@@ -124,6 +134,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
     time_of_day() day() sun_elevation() player_in_water() player_underwater()
+    damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
 
 Example: a lantern that bobs and spins.
 
