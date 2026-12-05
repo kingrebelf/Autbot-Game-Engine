@@ -769,12 +769,27 @@ impl Engine {
         }
     }
 
+    /// Where the camera is and where it looks (body frame), and a field of view in degrees
+    /// when the rig sets its own. "first" is the player's eyes; the other views stand back
+    /// from the player with a long lens, which is what gives 2.5D its flat look.
+    fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
+        let p = &self.player;
+        let look = match self.settings.view.as_str() {
+            "iso" => p.heading * 0.777 - p.up * 0.629,   // 39 degrees down
+            "top" => p.heading * 0.035 - p.up * 0.9994,
+            "side" => -p.right() * 0.951 - p.up * 0.309, // from the player's right, 18 degrees down
+            _ => return (p.eye(), p.forward(), None),
+        };
+        let look = look.normalize();
+        (p.eye() - look * self.settings.view_distance as f64, look, Some(24.0))
+    }
+
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
         let rots: Vec<DMat3> = (0..pos.len()).map(|i| self.cosmos.orientation(i, t)).collect();
-        let eye = self.player.eye();
+        let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
         // the render frame follows the camera in steps (a tangent frame at an anchor point)
@@ -803,10 +818,10 @@ impl Engine {
         let alt = eye.length() - radius;
 
         let s = &self.settings;
-        let fwd = (a * self.player.forward()).as_vec3().normalize();
+        let fwd = (a * look).as_vec3().normalize();
         let cam_up = (a * self.player.up).as_vec3();
         let aspect = width as f32 / height.max(1) as f32;
-        let fov = s.fov.to_radians();
+        let fov = rig_fov.unwrap_or(s.fov).to_radians();
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.1);
         let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, fwd, cam_up);
         let vp = proj * view;
@@ -1011,6 +1026,18 @@ impl Engine {
             let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+        }
+        // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
+        if self.settings.view != "first"
+            && let Some(mesh) = self.mesh_for("cylinder")
+            && let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+                let h = self.player.eye_height + 0.1;
+                let wp = self.player.pos + self.player.up * (h as f64 * 0.5);
+                let rel = (b2r * wp + center).as_vec3();
+                let (ex, eu, ez) = self.sites[fb].axes_at(wp);
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::new(0.5, h, 0.5));
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [0.75, 0.12, 0.08, 1.0], params: [0.0; 4] } });
         }
         extra.truncate(crate::forest::TILE_CAP);
         let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
@@ -1535,6 +1562,19 @@ impl Engine {
                 }
                 self.settings.style = name.to_string();
                 Ok(format!("style {name}"))
+            }
+            "view" => {
+                let Some(name) = args.first().copied() else {
+                    return Ok(format!("view {} at {} m (choices: {})", self.settings.view, self.settings.view_distance, crate::settings::VIEWS.join(", ")));
+                };
+                if !crate::settings::VIEWS.contains(&name) {
+                    return Err(format!("no view called '{name}' (choices: {})   usage: view iso [distance]", crate::settings::VIEWS.join(", ")));
+                }
+                if let Some(d) = args.get(1) {
+                    self.settings.view_distance = d.parse::<f32>().map_err(|_| "the distance must be a number of metres".to_string())?.clamp(5.0, 2000.0);
+                }
+                self.settings.view = name.to_string();
+                Ok(format!("view {name}"))
             }
             "physics" => {
                 let name = args.first().copied().unwrap_or("");
@@ -2825,6 +2865,7 @@ up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
 physics realistic|arcade       gravity, drag and day length presets
 style photoreal|toon|lowpoly|pixel|sketch|painterly   how the world is drawn
+view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straight down, side-scroller
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
