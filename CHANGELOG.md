@@ -4,6 +4,30 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Simulation core: one clock, physical bodies, matter, water
+
+- **One simulation clock.** Spin, orbits, sun direction, seasons, moon phases and eclipses all follow from it.
+  Time runs by default (`time_scale` is now 1; it was 0). New setting `day_length_minutes`. `autbot shot` holds
+  the clock, so stills stay repeatable. Scenes saved with `time_scale` 0 stay frozen.
+- **Terra's day is exactly 24 hours.** Its rotation period against the stars is now 23.76 h, so that noon to noon
+  is 24 h while it orbits. For a given `time_of_day` the sun's hour angle from noon is 1% larger than before:
+  nothing at 12:00, 0.4° at 9:30, 1.8° at midnight.
+- **Bodies are physical.** Mass, radius, density, surface gravity and escape velocity are one consistent set:
+  `define_body` takes any two and derives the rest, and refuses contradictions. Orbit periods follow from the
+  parent's mass (Kepler); a typed `period` is checked, never trusted. `get_body` and `list_bodies` report it all.
+- **Gravity from mass and distance**, with the tide of the other bodies, the centrifugal and Coriolis terms of
+  the spinning frame, and a smooth handover between spheres of influence. Air drag gives the falling player a
+  terminal velocity; orbits inside an atmosphere decay.
+- **Matter.** Entities have a material, density, mass and weight. `dynamic: true` entities fall, bounce, slide,
+  are slowed by air and water and float or sink. Tools `apply_impulse`, `list_materials`, `gravity_at`, `get_sky`.
+- **Water is no longer a floor.** The player wades, swims, dives (`Ctrl`/`C`, `crouch` in `set_input`) and
+  walks out again; fly mode can go under water. `get_state` has the water state of the player and the camera;
+  events `submerged` and `surfaced`.
+- Settings `gravity_scale`, `player_gravity_scale`, `air_drag`; physics presets `realistic` and `arcade`
+  (`set_settings {"physics": ...}`, console `physics ...`); console commands `timescale`, `daylength`.
+- Script functions for mass, weight, velocity, impulses, materials, gravity, the clock and the sun.
+- New guide: [docs/PHYSICS.md](docs/PHYSICS.md).
+
 The engine was rebuilt in five parallel lines of work (planet and procedural generation, lighting, vegetation,
 performance, and an audit of the player and agent experience) and documented afterwards. The version number
 in `Cargo.toml` is still 0.1.0.

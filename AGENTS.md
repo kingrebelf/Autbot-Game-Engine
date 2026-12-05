@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 54 tools. They are available three ways, with the same names and
+You control a running game engine through 58 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -29,7 +29,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Entities, terrain edits and tools without a `body` parameter work on the body the player is on.
 - Yaw 0 faces -Z (north), yaw 90 faces +X (east). Pitch is positive when looking up. Angles are degrees.
 - `time_of_day` is the solar time at Terra's spawn site, in hours: about 6 is sunrise, 12 noon, 18 sunset.
-  Other places and bodies have their own day and night.
+  Other places and bodies have their own day and night. **The clock runs** (real time by default): set
+  `time_scale: 0` to hold the sky still, `day_length_minutes: 20` for short days. Setting `time_of_day` moves
+  the one simulation clock, so the moon and planets move with it. `get_sky` gives sun, phases and eclipses.
+- **Physics is derived, not typed in.** Gravity comes from each body's mass and your distance (`gravity_at`),
+  orbits from Kepler's laws, days from the body's spin. See [docs/PHYSICS.md](docs/PHYSICS.md).
 - The world is procedural. `query_terrain` gives height, slope, forest density and biome at any point;
   `find_sites` returns flat dry building sites. Use them before building.
 
@@ -42,6 +46,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   or a path to a `.gltf`/`.glb` file relative to the engine's working directory. With `snap_to_ground: true`,
   `position[1]` is the height above the terrain. Primitives are 1 m across and centred on their origin, so a cube
   resting on the ground has `position[1] = scale[1] / 2`. Add `body`, or `lat`/`lon`/`height`, to place it elsewhere.
+- **Matter:** every entity has a mass (material density times volume; `material` is a name from
+  `list_materials`, or pass `density` or `mass`). `get_entity` returns `physics` with mass and weight. With
+  `dynamic: true` it falls, bounces, slides, is slowed by air and floats or sinks in water; `velocity` sets its
+  speed and `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
   copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
   `delete_entities` work on filters.
@@ -51,7 +59,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   is its id. Global scripts are installed with `set_script {name, source}`. Run code once with `run_script`;
   check code without running it with `lint_script`. Script errors appear in `console_log` and `list_scripts`.
 - **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 3000}` or `{"preset": "ultra"}`.
-  `describe_settings` lists every setting with its range.
+  `describe_settings` lists every setting with its range. `{"physics": "realistic"}` or `"arcade"` sets the
+  physics settings together (`gravity_scale`, `player_gravity_scale`, `air_drag`, `time_scale`, `day_length_minutes`).
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
 
@@ -59,8 +68,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
 - `set_terrain {body, preset | terrain | biome | seed}` changes how a body is generated.
-  `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon;
-  `remove_body {name}` removes one. Look at the result with `screenshot {body, lat, lon, alt}`.
+  `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
+  Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
+  contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
+  `orbit.period`); a day from `rotation_period` or `day_length`.
+  `remove_body {name}` removes a body. Look at the result with `screenshot {body, lat, lon, alt}`.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 
@@ -73,6 +85,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `command {line}` runs any console command: `fly`, `orbit`, `goto Selene`, `tp ll 45 10 1000`, `time 6.5`.
 - `poll_events` reports what happened (entities spawned, the player landed or entered water, script events
   raised with `emit`), and can wait for the next event.
+- **Water is not a floor.** The player wades, then swims (floats at the surface), dives with `crouch: true`
+  (or by swimming forward while looking down) and comes up with `jump: true`. `get_state` has
+  `player.in_water`, `swimming`, `head_under_water`, `depth`, and `camera.underwater`; events `entered_water`,
+  `left_water`, `submerged`, `surfaced`.
 
 ## Scripting API (Rhai)
     get_pos(id) set_pos(id,x,y,z) move_by(id,dx,dy,dz) get_rot(id) set_rot(id,yaw,pitch,roll)
@@ -82,6 +98,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     terrain_height(x,z) slope_deg(x,z) forest_density(x,z) biome(x,z) is_water(x,z)
     noise(x,z,wavelength,octaves,seed) scatter(mesh,count,x,z,radius,seed)
     time() rand() log(text) print(value) cmd(console_command) emit(name,data)
+    get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
+    set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
+    time_of_day() day() sun_elevation() player_in_water() player_underwater()
 
 Example: a lantern that bobs and spins.
 
@@ -114,6 +133,12 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
   as `set_camera` and `edit_terrain` are not restricted.
 - **Settings you change are not saved** to the player's settings file; they last until the engine stops, or
   travel with a scene you save.
+
+- **Time runs.** Two screenshots taken minutes apart differ slightly in light. For repeatable pictures set
+  `time_scale: 0` first (`autbot shot` does this itself). `step` and `play_test` advance the clock too.
+- **Low orbits decay.** Below 60 km on a body with air, drag slows you down. `orbit` without a number is safe.
+- **Dynamic entities do not collide with each other** or with trees, and do not tumble. They collide with the
+  terrain and float in water.
 
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.

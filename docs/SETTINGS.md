@@ -68,8 +68,12 @@ These describe the world. They are saved in scenes.
 | `world_size` | 80000 m | 1,000 to 250,000 | Size of the flat world of old scenes. Only used to re-base their heights when they are loaded onto the planet. |
 | `water_level` | 40 m | -1,000 to 5,000 | Sea level of the home planet, in metres above its datum radius. |
 | `canopy_height` | 1 | 0 to 5 | Height multiplier of the far canopy layer. |
-| `time_of_day` | 9.5 h | 0 to 24 | Hour of the day at the home planet's spawn site. Values outside wrap around. |
-| `time_scale` | 0 | -100,000 to 100,000 | Game seconds per real second for the day cycle. 0 freezes the sun; 60 makes a day last 24 minutes. |
+| `time_of_day` | 9.5 h | 0 to 24 | Hour of the day at the home planet's spawn site. Values outside wrap around. Setting it moves the simulation clock within the current day; while the clock runs, the value follows it. |
+| `time_scale` | 1 | -100,000 to 100,000 | Speed of the simulation clock. 1 is real time, 0 freezes the sky, 60 makes a day last 24 minutes. Scenes saved with 0 stay frozen. |
+| `day_length_minutes` | 0 | 0 to 100,000 | Real minutes that one day of the home planet takes at `time_scale` 1. 0 = real time (24 hours on Terra). 20 gives 20-minute days. |
+| `gravity_scale` | 1 | 0 to 100 | Multiplies all gravity. 1 is what the bodies' masses give. |
+| `player_gravity_scale` | 2 | 0 to 100 | Extra factor on gravity for the walking player. 2 gives a firm jump; 1 is realistic. |
+| `air_drag` | on | | Air slows moving things: terminal velocity when falling, and orbits inside an atmosphere decay. |
 | `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
 | `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
