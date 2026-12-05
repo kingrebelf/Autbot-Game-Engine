@@ -148,6 +148,23 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32) -> 
     return t;
 }
 
+// A ground layer on a steep face: projected from the two sides instead of from
+// above, so the texture does not stretch down cliffs. `p`, `dx`, `dy` are the
+// position and its screen derivatives in far-tile units.
+fn ground_steep(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32) -> GroundTex {
+    if (steep <= 0.0) { return top; }
+    let wx = n.x * n.x / (n.x * n.x + n.z * n.z + 1e-5);
+    var side: GroundTex;
+    if (wx > 0.02) { side = ground_layer(layer, p.zy, dx.zy, dy.zy, near_w); }
+    if (wx < 0.98) {
+        let c = ground_layer(layer, p.xy, dx.xy, dy.xy, near_w);
+        if (wx > 0.02) { side = GroundTex(mix(c.a, side.a, wx), mix(c.b, side.b, wx)); } else { side = c; }
+    }
+    // the tangent frame differs on a side projection: keep the relief, flatten the normal detail
+    side.b = vec4f(0.5, 0.5, side.b.z, side.b.w);
+    return GroundTex(mix(top.a, side.a, steep), mix(top.b, side.b, steep));
+}
+
 // Height-aware blend: the layer whose surface is higher wins near the boundary.
 fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
     let k = smoothstep(0.0, 1.0, clamp((w * 2.0 - 1.0) * 1.4 + (top.a.a - base.a.a) * 1.2 + 0.5, 0.0, 1.0));
@@ -179,6 +196,11 @@ fn terrain_material(i: VOut) -> GroundMat {
     let dxf = dpdx(i.rel.xz) / tile_far;
     let dyf = dpdy(i.rel.xz) / tile_far;
     let near_w = 1.0 - smoothstep(18.0, 70.0, dist);
+    let cam_off3 = G.cam_pos.xyz - floor(G.cam_pos.xyz / tile_far) * tile_far;
+    let p3 = (i.rel + cam_off3) / tile_far;
+    let d3x = dpdx(i.rel) / tile_far;
+    let d3y = dpdy(i.rel) / tile_far;
+    let steep = smoothstep(0.30, 0.55, slope);
 
     // Large-scale variation and biome masks.
     let var1 = fbm3(wp, 5, 8u, 3u, 21u) * 0.5 + 0.5;
@@ -205,16 +227,16 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12) * mix(0.55, 0.9, forest) + smoothstep(0.22, 0.38, slope) * 0.8, 0.0, 1.0);
-    if (soil_w > 0.0) { g = hblend(g, ground_layer(G_SOIL, uvf, dxf, dyf, near_w), soil_w); }
+    if (soil_w > 0.0) { g = hblend(g, ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep), soil_w); }
     // Moss carpets where it is damp and shaded.
     let moss_w = smoothstep(0.58, 0.80, moist * 0.7 + var2 * 0.35 + forest * 0.18 - slope * 0.5) * (0.35 + 0.65 * forest);
     if (moss_w > 0.0) { var ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w); ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.7) * 0.62, ms.a.a); g = hblend(g, ms, moss_w); }
     // Scree and stream gravel.
     let peb_w = clamp(smoothstep(0.30, 0.42, slope + (var2 - 0.5) * 0.1) * 0.8 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
-    if (peb_w > 0.0) { var pb = ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
+    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
     // Bedrock on steep slopes.
     let rock_w = smoothstep(0.40, 0.56, slope + (var1 - 0.5) * 0.15);
-    if (rock_w > 0.0) { g = hblend(g, ground_layer(G_ROCK, uvf, dxf, dyf, near_w), rock_w); }
+    if (rock_w > 0.0) { g = hblend(g, ground_steep(G_ROCK, ground_layer(G_ROCK, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep), rock_w); }
     // Sand at the waterline.
     let sand_w = select(0.0, 1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6), wet_world);
     if (sand_w > 0.0) { var sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w); sd.a = vec4f(sd.a.rgb * 0.6, sd.a.a); g = hblend(g, sd, sand_w); }
