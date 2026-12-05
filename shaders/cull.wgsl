@@ -78,6 +78,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
             if (a.bound.w < 0.5) { continue; }
             // Shadows never need more detail than the camera sees, and less when texels are coarse.
             l = min(max(main_lod, pick_lod(a, mpp * C.lod.x / max(scale, 0.5))), nl - 1u);
+            // trees (meshes with impostor LODs) cast their shadow from the reduced mesh: a shadow never shows
+            // single leaves, and the full mesh is the most expensive thing drawn into the cascades
+            if (nl >= 3u) { l = max(l, 1u); }
             if (v >= 3u && a.bound.w < 0.75) { continue; } // no ground cover in far cascades
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view

@@ -320,7 +320,13 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     } else if (mat == MAT_LEAF) {
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
-        m.albedo = a.rgb * i.color;
+        // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
+        // every card into a separate plate, so they fade out
+        let plate = smoothstep(14.0, 45.0, dist);
+        let lum_c = dot(i.color, vec3f(0.333));
+        m.albedo = a.rgb * mix(i.color, i.color * (0.88 / max(lum_c, 0.05)), plate * 0.75);
+        // the inside of a crown is dark: leaves there see little sky and less sun
+        m.albedo *= mix(0.66, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = layer == 4 || layer == 5 || layer == 18;
@@ -344,7 +350,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.4) * 0.85;
+            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.4 * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
     } else if (mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
@@ -551,6 +557,8 @@ fn veg_alpha(i: VOut) -> f32 {
         let needle = layer == 4 || layer == 5 || layer == 18;
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
+        // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
+        a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
         // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
         // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
         // temporal anti-aliasing resolve a clean, sharp outline.

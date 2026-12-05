@@ -722,7 +722,8 @@ impl Canvas {
         let (x0, x1) = ((cx.x - ext).floor() as i32, (cx.x + ext).ceil() as i32);
         let (y0, y1) = ((cx.y - ext).floor() as i32, (cx.y + ext).ceil() as i32);
         let phase = hashf(seed as i32, 3, 77);
-        let blem = if len > self.n as f32 * 0.45 { 0.0 } else { hashf(seed as i32, 5, 77) };
+        let cluster = len <= self.n as f32 * 0.45;
+        let blem = if cluster { hashf(seed as i32, 5, 77) } else { 0.0 };
         for py in y0..=y1 {
             for px in x0..=x1 {
                 let p = Vec2::new(px as f32 + 0.5, py as f32 + 0.5) - base;
@@ -762,7 +763,10 @@ impl Canvas {
                 let gy = (leaf_relief(st, x, y + e, phase) - leaf_relief(st, x, y - e, phase)) / (2.0 * e);
                 let nl = Vec2::new(-gx, -gy + y.signum() * st.fold * 0.7 + (y / w.max(0.02)).clamp(-1.0, 1.0) * 0.10);
                 let nl = nl * (0.8 / nl.length().max(0.8));
-                let nrm = ax * nl.x + ay * nl.y;
+                // every leaf of a spray is turned its own way: one card must not shade as one plane
+                let tilt = if cluster { Vec2::new(hashf(seed as i32, 11, 77) - 0.5, hashf(seed as i32, 13, 77) - 0.5) * 1.1 } else { Vec2::ZERO };
+                let nrm = ax * nl.x + ay * nl.y + tilt;
+                let nrm = nrm * (0.88 / nrm.length().max(0.88));
                 self.plot(px, py, d_px, col, nrm, 0.92 - 0.5 * vein, h0 + (1.0 - rel) * 0.004);
             }
         }
@@ -936,8 +940,11 @@ fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
     let nf = n as f32;
     grow_twig(&mut cv, &rng, &cfg, Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2 + rng.range(-0.08, 0.08), nf * 0.78, nf * 0.011, 0, &mut leaves);
     leaves.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap());
+    let count = leaves.len().max(1) as f32;
     for (i, l) in leaves.iter().enumerate() {
-        cv.leaf(l.base, l.ang, l.len, &cfg.style, l.tint, 0.0, seed as u32 * 131 + i as u32);
+        // leaves underneath are shaded by the ones drawn over them
+        let depth = 0.66 + 0.34 * (i as f32 / count).powf(0.7);
+        cv.leaf(l.base, l.ang, l.len, &cfg.style, l.tint * depth, 0.0, seed as u32 * 131 + i as u32);
     }
     cv.into_cutout()
 }
