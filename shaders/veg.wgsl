@@ -250,7 +250,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     if (mat == MAT_BARK) {
         let a = textureSampleGrad(surf_a, veg_samp, i.uv, layer, duv1, duv2);
         let b = textureSampleGrad(surf_b, veg_samp, i.uv, layer, duv1, duv2);
-        m.albedo = a.rgb * i.color.r;
+        m.albedo = a.rgb * i.color.r * 1.5; // 1 / BARK_TINT (treegen.rs)
         var tn = unpack_normal(b, 1.0);
         m.roughness = b.z;
         var cavity = b.w;

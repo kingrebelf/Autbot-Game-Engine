@@ -69,8 +69,45 @@ fn srgb_lut() -> Vec<u8> {
         .collect()
 }
 
+/// Edge length of the bark/rock/moss layers and of the leaf cut-outs.
+pub const SURF_SIZE: usize = 1024;
+pub const LEAF_SIZE: usize = 1024;
+
+/// Fraction of texels that pass the 0.5 cut-out test.
+pub fn coverage(a: &[[f32; 4]]) -> f32 {
+    a.iter().filter(|p| p[3] > 0.5).count() as f32 / a.len().max(1) as f32
+}
+
+/// Rescale the alpha of a minified cut-out so the same fraction of texels passes
+/// the 0.5 test as in the full-resolution image. Averaging alone thins fine shapes
+/// (needles, petioles) away and fattens dense ones into blobs.
+pub fn preserve_coverage(a: &mut [[f32; 4]], target: f32) {
+    if target <= 0.0 || target >= 1.0 {
+        return;
+    }
+    let (mut lo, mut hi) = (0.25f32, 8.0f32);
+    for _ in 0..14 {
+        let s = (lo * hi).sqrt();
+        let c = a.iter().filter(|p| p[3] * s > 0.5).count() as f32 / a.len() as f32;
+        if c < target { lo = s } else { hi = s }
+    }
+    let s = (lo * hi).sqrt();
+    for p in a.iter_mut() {
+        p[3] = (p[3] * s).min(1.0);
+    }
+}
+
 /// Pack square layers of equal size into a mip-mapped array.
 pub fn pack(layers: &[Layer], max_mips: u32) -> TexArray {
+    pack_impl(layers, max_mips, false)
+}
+
+/// As `pack`, for alpha cut-outs: every mip keeps the coverage of the full image.
+pub fn pack_cutout(layers: &[Layer], max_mips: u32) -> TexArray {
+    pack_impl(layers, max_mips, true)
+}
+
+fn pack_impl(layers: &[Layer], max_mips: u32, cutout: bool) -> TexArray {
     let n = layers[0].n;
     let full = (n as f32).log2() as u32 + 1;
     let mips = full.min(max_mips).max(1);
@@ -79,6 +116,7 @@ pub fn pack(layers: &[Layer], max_mips: u32) -> TexArray {
         .par_iter()
         .map(|l| {
             let (mut a, mut b, mut m) = (l.a.clone(), l.b.clone(), l.n);
+            let cov = if cutout { coverage(&a) } else { 0.0 };
             let (mut oa, mut ob) = (Vec::with_capacity(n * n * 6), Vec::with_capacity(n * n * 6));
             for level in 0..mips {
                 for p in &a {
@@ -111,6 +149,9 @@ pub fn pack(layers: &[Layer], max_mips: u32) -> TexArray {
                         out
                     };
                     a = down(&a);
+                    if cutout {
+                        preserve_coverage(&mut a, cov);
+                    }
                     b = down(&b);
                     m = h;
                 }
@@ -237,114 +278,190 @@ pub fn finish_surface(n: usize, bump: f32, col: &[Vec3], h: &[f32], rough: &[f32
 
 // --------------------------------------------------------------------- bark
 
-fn bark_oak(n: usize, fx: i32, fy: i32, ridge_c: Vec3, furrow_c: Vec3, depth: f32, s: u32) -> Layer {
-    surface(n, 9.0 * depth, move |u, v| {
-        // Long wandering ridges: a warped 1-D cell pattern across the trunk, so
-        // furrows run the length of the stem and merge instead of forming rows.
-        let warp = pfbm(u, v, 5, 2, 3, s + 11) * 0.045;
-        let wx = pfbm(u, v, 3, fy, 3, s + 12) * 2.0 + pfbm(u, v, 7, fy * 3, 3, s + 13) * 0.9;
-        let x = u * fx as f32 + wx;
-        let cell = x.floor();
-        let id = (cell * 0.618_034 + 0.31).fract();
-        let d = ((x - cell) - 0.5).abs() * 2.0;
-        let width = (0.66 + 0.5 * pfbm(u, v, 6, 5, 3, s + 27)).clamp(0.25, 1.0);
-        let ridge = 1.0 - smoothstep(width * 0.55, width, d);
-        let f1 = 0.0;
-        let (g1, g2, _) = pworley(u + warp * 2.0, v, fx, fy * 7, s + 22);
-        let crack = smoothstep(0.0, 0.16, g2 - g1);
-        let grain = pfbm(u, v, 56, 7, 3, s + 23);
-        let h = (ridge * (0.40 + 0.60 * crack) * (0.8 + 0.4 * id) + grain * 0.07 - f1 * 0.12 * ridge).clamp(0.0, 1.0);
-        let mut c = mix3(furrow_c, ridge_c * (0.82 + 0.36 * id), smoothstep(0.08, 0.75, h));
-        c *= 0.9 + 0.2 * grain;
-        // warm inner bark where furrows open, pale lichen on the ridge tops
-        c = mix3(c, Vec3::new(0.16, 0.085, 0.045), (1.0 - smoothstep(0.0, 0.3, (h - 0.2).abs())) * 0.05);
-        let lichen = smoothstep(0.15, 0.5, pfbm(u, v, 3, 3, 4, s + 31)) * smoothstep(0.55, 0.9, h);
-        c = mix3(c, Vec3::new(0.22, 0.24, 0.18), lichen * 0.3);
-        (c, h, 0.86 + 0.1 * (1.0 - h))
-    })
+/// As `pworley`, also returning the vector from the sample to the nearest feature point (lattice units).
+pub fn pworley_v(u: f32, v: f32, fx: i32, fy: i32, s: u32) -> (f32, f32, f32, Vec2) {
+    let (x, y) = (u * fx as f32, v * fy as f32);
+    let (xi, yi) = (x.floor() as i32, y.floor() as i32);
+    let (mut f1, mut f2, mut id, mut off) = (9.0f32, 9.0f32, 0.0, Vec2::ZERO);
+    for j in -1..=1 {
+        for i in -1..=1 {
+            let (cx, cy) = ((xi + i).rem_euclid(fx), (yi + j).rem_euclid(fy));
+            let jx = hashf(cx, cy, s);
+            let jy = hashf(cx, cy, s ^ 0x9e37);
+            let o = Vec2::new((xi + i) as f32 + 0.12 + jx * 0.76 - x, (yi + j) as f32 + 0.12 + jy * 0.76 - y);
+            let d = o.length();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+                off = o;
+                id = hashf(cx, cy, s ^ 0x51f1);
+            } else if d < f2 {
+                f2 = d;
+            }
+        }
+    }
+    (f1, f2, id, off)
 }
 
-fn bark_birch(n: usize) -> Layer {
-    surface(n, 3.2, |u, v| {
-        let band = pfbm(u, v, 2, 9, 3, 41);
-        let fine = pfbm(u, v, 24, 96, 2, 42);
-        let mut c = Vec3::new(0.54, 0.525, 0.48) * (0.9 + 0.12 * band + 0.04 * fine);
-        c = mix3(c, Vec3::new(0.56, 0.47, 0.38), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.35); // cream/pink flush
-        let mut h = 0.6 + fine * 0.03;
-        let mut rough = 0.5;
-        // lenticels: thin dark horizontal dashes
-        let (f1, _, id) = pworley(u, v, 5, 30, 44);
-        let dash = (1.0 - smoothstep(0.10, 0.24, f1)) * smoothstep(0.35, 0.5, id);
-        c = mix3(c, Vec3::new(0.06, 0.05, 0.045), dash * 0.9);
-        h -= dash * 0.12;
-        let (g1, _, gid) = pworley(u, v, 11, 64, 45);
-        let dash2 = (1.0 - smoothstep(0.08, 0.2, g1)) * smoothstep(0.5, 0.6, gid);
-        c = mix3(c, Vec3::new(0.20, 0.17, 0.14), dash2 * 0.7);
-        // peeling curls: faint horizontal steps
-        let peel = 1.0 - smoothstep(0.0, 0.05, pfbm(u, v, 2, 26, 2, 46).abs());
-        c *= 1.0 - peel * 0.18;
-        h += peel * 0.05;
-        // black, cracked scars
-        let scar_n = pfbm(u, v * 1.0, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
-        let scar = smoothstep(0.30, 0.42, scar_n);
-        let (k1, k2, _) = pworley(u, v, 14, 9, 49);
-        let cracks = smoothstep(0.0, 0.18, k2 - k1);
-        c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.8 * cracks), scar);
-        h = h * (1.0 - scar) + scar * (0.45 + 0.5 * cracks) ;
-        rough = rough * (1.0 - scar) + 0.95 * scar;
-        (c, h, rough)
-    })
+/// Parameters of a furrowed bark (oak, maple, old pine): long lens-shaped plates
+/// between a braided net of furrows, the plates broken into blocks by cross cracks.
+#[derive(Clone, Copy)]
+struct Furrow {
+    fx: i32,
+    fy: i32,
+    furrow: f32, // furrow width as a fraction of a plate
+    blocks: f32, // strength of the cross cracks
+    ridge: Vec3,
+    top: Vec3,
+    deep: Vec3,
+    seed: u32,
 }
 
-fn bark_beech(n: usize) -> Layer {
-    surface(n, 2.2, |u, v| {
-        let mott = pfbm(u, v, 3, 3, 4, 51);
-        let mut c = Vec3::new(0.21, 0.205, 0.185) * (0.88 + 0.22 * mott);
-        let wrinkle = pfbm(u, v, 2, 44, 2, 52);
-        let streak = smoothstep(0.25, 0.6, pfbm(u, v, 16, 1, 3, 53));
-        c *= 1.0 - streak * 0.22;
-        let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
-        let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
-        c = mix3(c, mix3(Vec3::new(0.25, 0.27, 0.21), Vec3::new(0.29, 0.29, 0.26), id), patch * 0.5);
-        let fine = pfbm(u, v, 64, 64, 2, 56);
-        let h = 0.5 + wrinkle * 0.10 + fine * 0.04 + patch * 0.03;
-        (c * (0.96 + 0.08 * fine), h, 0.72)
-    })
+const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.30, blocks: 1.0, ridge: Vec3::new(0.105, 0.088, 0.072), top: Vec3::new(0.175, 0.165, 0.148), deep: Vec3::new(0.026, 0.019, 0.015), seed: 100 };
+const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.045, 0.038, 0.032), seed: 300 };
+
+fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
+    let s = p.seed;
+    // the furrows wander sideways and the plates slip against each other
+    let wu = pfbm(u, v, 4, 3, 3, s + 11) * 0.035 + pfbm(u, v, 13, 9, 2, s + 13) * 0.008;
+    let wv = pfbm(u, v, 5, 2, 3, s + 12) * 0.10;
+    let (f1, f2, id, _) = pworley_v(u + wu, v + wv, p.fx, p.fy, s + 22);
+    let edge = f2 - f1;
+    let wide = p.furrow * (0.7 + 0.6 * (pfbm(u, v, 5, 4, 2, s + 27) * 0.5 + 0.5));
+    // V-shaped furrow, shoulder, then a nearly flat plate
+    let plate = smoothstep(0.0, wide, edge);
+    let top = 1.0 - (1.0 - plate) * (1.0 - plate);
+    // cross cracks cut the plates into blocks; they never reach the furrow floor
+    let (g1, g2, gid, _) = pworley_v(u + wu * 1.6, v + wv * 0.6, p.fx * 2, p.fy * 5, s + 33);
+    let crack = (1.0 - smoothstep(0.0, 0.09, g2 - g1)) * p.blocks * smoothstep(0.25, 0.6, gid + 0.3 * id);
+    let fib = pfbm(u, v, p.fx * 9, 7, 3, s + 23); // vertical fibres
+    let flake = pfbm(u, v, 40, 56, 3, s + 24);
+    let fine = pfbm(u, v, 160, 200, 2, s + 28);
+    let big = pfbm(u, v, 3, 3, 3, s + 25);
+    let h = (top * (0.66 + 0.22 * id + 0.10 * big) - crack * 0.20 * top + (fib * 0.045 + flake * 0.05 + fine * 0.02) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
+    let mut c = mix3(p.deep, p.ridge * (0.82 + 0.36 * id), smoothstep(0.06, 0.62, h));
+    // weathered, paler plate tops; the shoulders keep the warmer inner bark
+    c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
+    c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.30);
+    c *= (0.86 + 0.20 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.55);
+    // crustose lichen and a green algae film in patches, on the plate tops only
+    let lichen = smoothstep(0.18, 0.5, pfbm(u, v, 4, 4, 4, s + 31)) * smoothstep(0.6, 0.85, h) * smoothstep(-0.1, 0.4, flake);
+    c = mix3(c, Vec3::new(0.25, 0.27, 0.22), lichen * 0.45);
+    let algae = smoothstep(0.1, 0.6, pfbm(u, v, 3, 2, 3, s + 35)) * smoothstep(0.3, 0.7, h);
+    c = mix3(c, c * Vec3::new(0.72, 1.0, 0.55), algae * 0.35);
+    (c, h, 0.84 + 0.12 * (1.0 - h))
 }
 
-fn bark_pine(n: usize) -> Layer {
-    surface(n, 8.0, |u, v| {
-        let warp = pfbm(u, v, 4, 4, 3, 61) * 0.04;
-        let (f1, f2, id) = pworley(u + warp, v + warp * 0.5, 10, 3, 62);
-        let plate = smoothstep(0.03, 0.16, f2 - f1);
-        let q = pfbm(u, v, 9, 13, 3, 63) * 0.5 + 0.5 + (1.0 - f1) * 0.45 + id * 0.7;
-        let steps = 5.0;
-        let terrace = (q * steps).floor() / steps;
-        let edge = 1.0 - smoothstep(0.0, 0.10, (q * steps).fract());
-        let h = (plate * (0.45 + 0.5 * (terrace.fract() + 0.2).min(1.0)) - edge * 0.06 * plate).clamp(0.0, 1.0);
-        let tone = (terrace * 2.3 + id).fract();
-        let mut c = mix3(Vec3::new(0.30, 0.16, 0.09), Vec3::new(0.25, 0.165, 0.12), tone);
-        c = mix3(c, Vec3::new(0.40, 0.24, 0.13), smoothstep(0.6, 0.9, pfbm(u, v, 20, 20, 2, 64) * 0.5 + 0.5) * 0.5);
-        c *= 1.0 - edge * 0.2;
-        c = mix3(Vec3::new(0.035, 0.022, 0.018), c, plate);
-        (c, h, 0.88)
-    })
+fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let band = pfbm(u, v, 2, 9, 3, 41);
+    let fine = pfbm(u, v, 24, 96, 2, 42);
+    let silk = pfbm(u, v, 6, 220, 2, 40); // the papery skin has a fine horizontal grain
+    let mut c = Vec3::new(0.60, 0.585, 0.54) * (0.88 + 0.12 * band + 0.05 * fine + 0.05 * silk);
+    c = mix3(c, Vec3::new(0.58, 0.47, 0.38), smoothstep(0.2, 0.7, pfbm(u, v, 3, 5, 3, 43)) * 0.30); // cream/pink flush
+    c = mix3(c, Vec3::new(0.40, 0.42, 0.36), smoothstep(0.25, 0.7, pfbm(u, v, 4, 3, 3, 39)) * 0.22); // grey-green weathering
+    let mut h = 0.6 + fine * 0.03 + silk * 0.02;
+    let mut rough = 0.46;
+    // lenticels: thin dark horizontal dashes
+    let (f1, _, id) = pworley(u, v, 5, 34, 44);
+    let dash = (1.0 - smoothstep(0.07, 0.17, f1)) * smoothstep(0.30, 0.45, id);
+    c = mix3(c, Vec3::new(0.055, 0.045, 0.04), dash * 0.92);
+    h -= dash * 0.10;
+    let (g1, _, gid) = pworley(u, v, 13, 80, 45);
+    let dash2 = (1.0 - smoothstep(0.08, 0.2, g1)) * smoothstep(0.45, 0.6, gid);
+    c = mix3(c, Vec3::new(0.19, 0.16, 0.13), dash2 * 0.75);
+    h -= dash2 * 0.04;
+    // peeling: the skin lifts along horizontal tears; under the lifted edge it is shaded and pinkish
+    let pn = pfbm(u, v, 2, 13, 3, 46) + 0.3 * pfbm(u, v, 9, 40, 2, 38);
+    let lip = smoothstep(0.0, 0.07, pn) * (1.0 - smoothstep(0.07, 0.30, pn));
+    let under = (1.0 - smoothstep(0.0, 0.035, pn.abs())) * smoothstep(-0.2, 0.3, band);
+    h += lip * 0.16 - under * 0.10;
+    c = mix3(c, Vec3::new(0.50, 0.36, 0.26), under * 0.55) * (1.0 - under * 0.30);
+    // black, cracked scars
+    let scar_n = pfbm(u, v, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
+    let scar = smoothstep(0.32, 0.42, scar_n);
+    let (k1, k2, _) = pworley(u, v, 14, 9, 49);
+    let cracks = smoothstep(0.0, 0.18, k2 - k1);
+    c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.9 * cracks), scar);
+    h = h * (1.0 - scar) + scar * (0.40 + 0.55 * cracks);
+    rough = rough * (1.0 - scar) + 0.95 * scar;
+    (c, h.clamp(0.0, 1.0), rough)
 }
 
-fn bark_spruce(n: usize) -> Layer {
-    surface(n, 6.0, |u, v| {
-        let warp = pfbm(u, v, 9, 9, 3, 71) * 0.035;
-        let warp2 = pfbm(u, v, 9, 9, 3, 75) * 0.035;
-        let (f1, f2, id) = pworley(u + warp, v + warp2, 15, 9, 72);
-        let scale = smoothstep(0.0, 0.3, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.08);
-        let fine = pfbm(u, v, 48, 48, 2, 73);
-        let h = (scale * (0.55 + 0.45 * (1.0 - f1 * 0.9)) + fine * 0.06).clamp(0.0, 1.0);
-        let mut c = mix3(Vec3::new(0.19, 0.145, 0.125), Vec3::new(0.27, 0.22, 0.20), id) * (0.9 + 0.2 * fine);
-        c = mix3(Vec3::new(0.085, 0.062, 0.052), c, scale);
-        let lichen = smoothstep(0.35, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale;
-        c = mix3(c, Vec3::new(0.30, 0.34, 0.27), lichen * 0.4);
-        (c, h, 0.9)
-    })
+fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let mott = pfbm(u, v, 3, 3, 4, 51);
+    let mut c = Vec3::new(0.165, 0.160, 0.148) * (0.84 + 0.30 * mott);
+    let wrinkle = pfbm(u, v, 2, 44, 2, 52);
+    let wr2 = pfbm(u, v, 5, 140, 2, 57);
+    let streak = smoothstep(0.2, 0.6, pfbm(u, v, 18, 1, 3, 53));
+    c *= 1.0 - streak * 0.30; // rain tracks
+    // crustose lichens: sharp-edged pale and dark blotches
+    let (f1, _, lid) = pworley(u + mott * 0.03, v + wrinkle * 0.02, 7, 7, 58);
+    let blot = (1.0 - smoothstep(0.25, 0.32, f1 + 0.10 * pfbm(u, v, 30, 30, 2, 59))) * smoothstep(0.45, 0.5, lid);
+    let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.10, 0.105, 0.085), smoothstep(0.80, 0.82, lid));
+    c = mix3(c, pale, blot * 0.75);
+    let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
+    let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
+    c = mix3(c, mix3(Vec3::new(0.16, 0.19, 0.13), Vec3::new(0.20, 0.20, 0.18), id), patch * 0.40);
+    let fine = pfbm(u, v, 64, 64, 2, 56);
+    // branch-scar "eyes": a few lens-shaped wrinkle sets
+    let (e1, _, eid, eo) = pworley_v(u, v, 3, 3, 60);
+    let eye = if eid > 0.6 { let q = Vec2::new(eo.x * 3.2, eo.y * 7.0 + eo.x.abs() * 3.0).length(); (q * 9.0).sin() * (1.0 - smoothstep(0.3, 0.9, q)) } else { 0.0 * e1 };
+    let h = 0.5 + wrinkle * 0.10 + wr2 * 0.05 + fine * 0.04 + patch * 0.03 + blot * 0.035 + eye * 0.10;
+    c *= 1.0 - eye.max(0.0) * 0.25;
+    (c * (0.94 + 0.10 * fine + 0.06 * wr2), h.clamp(0.0, 1.0), 0.70 + 0.12 * blot)
+}
+
+fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let wu = pfbm(u, v, 4, 4, 3, 61) * 0.04;
+    let wv = pfbm(u, v, 4, 3, 3, 65) * 0.06;
+    let (f1, f2, id, _) = pworley_v(u + wu, v + wv, 9, 4, 62);
+    let plate = smoothstep(0.0, 0.26, f2 - f1);
+    // each plate is a stack of thin flakes: terraces stepping down towards its edge
+    let q = pfbm(u, v, 9, 13, 3, 63) * 0.35 + (1.0 - f1) * 0.9 + id * 0.7;
+    let steps = 5.0;
+    let terrace = (q * steps).floor() / steps;
+    let fr = (q * steps).fract();
+    let edge = 1.0 - smoothstep(0.0, 0.14, fr);
+    let fine = pfbm(u, v, 90, 120, 2, 66);
+    let h = (plate.sqrt() * (0.42 + 0.50 * terrace.fract()) + (0.10 - edge * 0.10) * plate + fine * 0.03).clamp(0.0, 1.0);
+    let tone = (terrace * 2.3 + id).fract();
+    // grey-violet weathered flakes over cinnamon fresh layers; rust-red in the furrow sides
+    let mut c = mix3(Vec3::new(0.105, 0.078, 0.066), Vec3::new(0.135, 0.118, 0.112), tone);
+    c = mix3(c, Vec3::new(0.20, 0.10, 0.05), smoothstep(0.55, 0.95, pfbm(u, v, 14, 14, 3, 64) * 0.5 + 0.5 + 0.3 * edge) * 0.55);
+    c *= (1.0 - edge * 0.30) * (0.9 + 0.2 * fine);
+    c = mix3(Vec3::new(0.022, 0.013, 0.010), mix3(Vec3::new(0.15, 0.065, 0.032), c, smoothstep(0.25, 0.7, plate)), smoothstep(0.0, 0.45, plate));
+    (c, h, 0.86)
+}
+
+fn spruce_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let warp = pfbm(u, v, 9, 9, 3, 71) * 0.035;
+    let warp2 = pfbm(u, v, 9, 9, 3, 75) * 0.035;
+    let (f1, f2, id, off) = pworley_v(u + warp, v + warp2, 15, 11, 72);
+    let scale = smoothstep(0.0, 0.22, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.05);
+    let fine = pfbm(u, v, 110, 110, 2, 73);
+    // round scales that lift at their lower rim like shingles
+    let lift = (0.5 + off.y * 0.9).clamp(0.0, 1.0);
+    let h = (scale * (0.38 + 0.42 * lift + 0.15 * id) + fine * 0.05).clamp(0.0, 1.0);
+    let mut c = mix3(Vec3::new(0.105, 0.080, 0.070), Vec3::new(0.160, 0.135, 0.125), id) * (0.88 + 0.24 * fine);
+    c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.5 * (1.0 - id)); // freshly exposed, reddish
+    c = mix3(Vec3::new(0.040, 0.028, 0.024), c, scale);
+    let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale * smoothstep(0.3, 0.6, id);
+    c = mix3(c, Vec3::new(0.19, 0.22, 0.175), lichen * 0.55);
+    (c, h, 0.9)
+}
+
+/// One texel of a bark layer: (albedo, height 0..1, roughness). The trunk mesher
+/// samples the same function to displace the near trunk, so geometry and texture agree.
+pub fn bark_texel(layer: u32, u: f32, v: f32) -> (Vec3, f32, f32) {
+    let (u, v) = (u.rem_euclid(1.0), v.rem_euclid(1.0));
+    match layer {
+        SURF_OAK => furrowed_texel(u, v, &OAK_BARK),
+        SURF_MAPLE => furrowed_texel(u, v, &MAPLE_BARK),
+        SURF_BIRCH => birch_texel(u, v),
+        SURF_BEECH => beech_texel(u, v),
+        SURF_PINE => pine_texel(u, v),
+        _ => spruce_texel(u, v),
+    }
 }
 
 fn bark_dead(n: usize) -> Layer {
@@ -418,34 +535,25 @@ pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
 }
 
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
+    let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
-        Box::new(move || bark_oak(n, 15, 2, Vec3::new(0.135, 0.115, 0.095), Vec3::new(0.045, 0.036, 0.030), 0.8, 100)),
-        Box::new(move || bark_birch(n)),
-        Box::new(move || bark_beech(n)),
-        Box::new(move || bark_oak(n, 18, 3, Vec3::new(0.24, 0.225, 0.20), Vec3::new(0.07, 0.06, 0.052), 0.55, 300)),
-        Box::new(move || bark_pine(n)),
-        Box::new(move || bark_spruce(n)),
+        bark(SURF_OAK, 9.0),
+        bark(SURF_BIRCH, 3.4),
+        bark(SURF_BEECH, 3.2),
+        bark(SURF_MAPLE, 6.0),
+        bark(SURF_PINE, 8.0),
+        bark(SURF_SPRUCE, 6.0),
         Box::new(move || bark_dead(n)),
         Box::new(move || wood_rings(n)),
         Box::new(move || rock_surface(n, 800)),
         Box::new(move || moss_surface(n, 20, 900)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
-    // Bark reflectance sits around 0.08-0.15 (birch higher); bring the painted
-    // colours down to that range so sunlit trunks do not blow out.
-    for (i, l) in layers.iter_mut().enumerate() {
-        let k = match i as u32 {
-            SURF_BIRCH => 0.66,
-            SURF_DEAD => 0.42,
-            SURF_PINE => 0.46,
-            SURF_OAK | SURF_BEECH | SURF_MAPLE | SURF_SPRUCE => 0.60,
-            _ => 1.0,
-        };
-        for p in l.a.iter_mut() {
-            p[0] *= k;
-            p[1] *= k;
-            p[2] *= k;
-        }
+    // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
+    for p in layers[SURF_DEAD as usize].a.iter_mut() {
+        p[0] *= 0.42;
+        p[1] *= 0.42;
+        p[2] *= 0.42;
     }
     layers
 }

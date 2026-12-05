@@ -175,6 +175,8 @@ pub struct Species {
     droop: f32,
     leaf_droop: f32,
     flare: f32,
+    /// depth of the bark furrows that are modelled in the near trunk mesh (metres; 0 = smooth bark)
+    relief: f32,
     seed: u64,
 }
 
@@ -182,7 +184,7 @@ impl Species {
     fn base(name: &'static str, form: Form) -> Species {
         Species {
             name, form, height: 1.0, trunk_radius: 0.0, bark: SURF_OAK, bark_tile: 0.8, leaf: LEAF_OAK, card: 0.5, crown_start: 0.3, trunk_frac: 0.6,
-            limbs: 0, limb_angle: 0.9, limb_len: 0.4, branch_n: 0, twig_n: 0, cards: 0, gnarl: 0.1, up: 0.3, droop: 0.2, leaf_droop: 0.1, flare: 0.5, seed: 1,
+            limbs: 0, limb_angle: 0.9, limb_len: 0.4, branch_n: 0, twig_n: 0, cards: 0, gnarl: 0.1, up: 0.3, droop: 0.2, leaf_droop: 0.1, flare: 0.5, relief: 0.0, seed: 1,
         }
     }
 }
@@ -227,12 +229,12 @@ pub fn species_catalog() -> Vec<Species> {
     let b = Species::base;
     let oak = Species {
         height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.75, leaf: LEAF_OAK, card: 0.82, crown_start: 0.26, trunk_frac: 0.5,
-        limbs: 8, limb_angle: 1.2, limb_len: 0.46, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.22, up: 0.40, droop: 0.15, leaf_droop: 0.15, flare: 0.75, seed: 101,
+        limbs: 8, limb_angle: 1.2, limb_len: 0.46, branch_n: 6, twig_n: 7, cards: 6, gnarl: 0.22, up: 0.40, droop: 0.15, leaf_droop: 0.15, flare: 0.75, relief: 0.020, seed: 101,
         ..b("oak", Broadleaf)
     };
     let birch = Species {
         height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 0.6, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.38, trunk_frac: 0.82,
-        limbs: 11, limb_angle: 0.80, limb_len: 0.31, branch_n: 5, twig_n: 6, cards: 6, gnarl: 0.12, up: 0.25, droop: 0.55, leaf_droop: 0.75, flare: 0.35, seed: 202,
+        limbs: 11, limb_angle: 0.80, limb_len: 0.31, branch_n: 5, twig_n: 6, cards: 6, gnarl: 0.12, up: 0.25, droop: 0.55, leaf_droop: 0.75, flare: 0.35, relief: 0.004, seed: 202,
         ..b("birch", Broadleaf)
     };
     let beech = Species {
@@ -242,17 +244,17 @@ pub fn species_catalog() -> Vec<Species> {
     };
     let maple = Species {
         height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 0.7, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.28, trunk_frac: 0.55,
-        limbs: 8, limb_angle: 0.95, limb_len: 0.42, branch_n: 6, twig_n: 6, cards: 6, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, seed: 404,
+        limbs: 8, limb_angle: 0.95, limb_len: 0.42, branch_n: 6, twig_n: 6, cards: 6, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, relief: 0.010, seed: 404,
         ..b("maple", Broadleaf)
     };
     let pine = Species {
         height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.72, crown_start: 0.46, trunk_frac: 1.0,
-        limbs: 30, limb_angle: 0.0, limb_len: 0.27, branch_n: 7, twig_n: 0, cards: 6, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, seed: 505,
+        limbs: 30, limb_angle: 0.0, limb_len: 0.27, branch_n: 7, twig_n: 0, cards: 6, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, relief: 0.018, seed: 505,
         ..b("pine", Conifer)
     };
     let spruce = Species {
         height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.85, crown_start: 0.14, trunk_frac: 1.0,
-        limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, seed: 606,
+        limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
     vec![
@@ -278,7 +280,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.55, seed: 1616, ..b("rock", Rock) },
         Species { height: 2.3, seed: 1717, ..b("boulder", Rock) },
         Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.75, seed: 1818, ..b("log", Log) },
-        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.75, flare: 0.7, seed: 1919, ..b("stump", Stump) },
+        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.75, flare: 0.7, relief: 0.020, seed: 1919, ..b("stump", Stump) },
         Species { height: 0.1, bark: SURF_DEAD, bark_tile: 0.3, seed: 2020, ..b("twigs", Twigs) },
         Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.75, seed: 2121, ..b("fallen", Fallen) },
         Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, seed: 2222, ..b("windthrow", Windthrow) },
@@ -291,6 +293,8 @@ struct Br {
     pts: Vec<(Vec3, f32)>,
     level: usize,
     flare: f32,
+    /// radius of the parent stem where this one grows out of it (0 = none): gives a branch collar
+    collar: f32,
 }
 
 struct LeafCard {
@@ -378,10 +382,10 @@ impl<'a> Gen<'a> {
         let (p, _, td) = sample_path(&pts, 1.0);
         let nt = (Vec3::Y + self.rng.unit() * 0.6).normalize();
         self.card(p - td * sp.card * 0.15, td + Vec3::Y * (-sp.leaf_droop * 0.7), nt, sp.card);
-        self.sk.brs.push(Br { pts, level: 3, flare: 0.0 });
+        self.sk.brs.push(Br { pts, level: 3, flare: 0.0, collar: 0.0 });
     }
 
-    fn branch(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
+    fn branch(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32, parent_r: f32) {
         let sp = self.sp;
         let pts = self.path(start, dir, len, r, 0.006, 5, sp.gnarl * 1.3, -sp.droop * 0.3, -sp.droop, 1.0);
         let n = sp.twig_n;
@@ -395,10 +399,10 @@ impl<'a> Gen<'a> {
         }
         let (p, _, bd) = sample_path(&pts, 1.0);
         self.twig(p, bd, 0.6, 0.006);
-        self.sk.brs.push(Br { pts, level: 2, flare: 0.0 });
+        self.sk.brs.push(Br { pts, level: 2, flare: 0.0, collar: parent_r });
     }
 
-    fn limb(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32) {
+    fn limb(&mut self, start: Vec3, dir: Vec3, len: f32, r: f32, parent_r: f32) {
         let sp = self.sp;
         let pts = self.path(start, dir, len, r, 0.012, 8, sp.gnarl, sp.up, sp.up * 0.3 - sp.droop * 0.5, 1.0);
         let n = sp.branch_n;
@@ -408,11 +412,11 @@ impl<'a> Gen<'a> {
             let perp = perp_to(ld, k as f32 * 2.4 + self.rng.range(-0.5, 0.5));
             let d = ld * 0.5 + perp * 0.9 + Vec3::Y * 0.12;
             let bl = len * 0.46 * (1.0 - 0.45 * t) * self.rng.range(0.8, 1.2);
-            self.branch(p, d, bl.max(0.8), (pr * 0.55).max(0.01));
+            self.branch(p, d, bl.max(0.8), (pr * 0.55).max(0.01), pr);
         }
         let (p, pr, ld) = sample_path(&pts, 1.0);
-        self.branch(p, ld, len * 0.28, pr);
-        self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+        self.branch(p, ld, len * 0.28, pr, 0.0);
+        self.sk.brs.push(Br { pts, level: 1, flare: 0.0, collar: parent_r });
     }
 
     fn broadleaf(&mut self) {
@@ -433,11 +437,11 @@ impl<'a> Gen<'a> {
             let dir = Vec3::Y * ang.cos() + Vec3::new(az.cos(), 0.0, az.sin()) * ang.sin();
             let ll = h * sp.limb_len * (1.0 - 0.35 * tt) * self.rng.range(0.85, 1.15);
             let lr = (pr * 0.62).min(sp.trunk_radius * 0.5) * (1.0 - 0.3 * tt);
-            self.limb(p, dir, ll, lr);
+            self.limb(p, dir, ll, lr, pr);
         }
         let (p, pr, td) = sample_path(&trunk, 1.0);
-        self.limb(p, td + self.rng.unit() * 0.08, (h - tl) * 0.72, pr);
-        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+        self.limb(p, td + self.rng.unit() * 0.08, (h - tl) * 0.72, pr, 0.0);
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare, collar: 0.0 });
     }
 
     fn conifer(&mut self) {
@@ -481,7 +485,7 @@ impl<'a> Gen<'a> {
                         let nt = (Vec3::Y + self.rng.unit() * 0.8).normalize();
                         self.card(cp, cd + self.rng.unit() * 0.15, nt, sp.card * (1.0 - 0.25 * ct));
                     }
-                    self.sk.brs.push(Br { pts: tp, level: 3, flare: 0.0 });
+                    self.sk.brs.push(Br { pts: tp, level: 3, flare: 0.0, collar: 0.0 });
                 }
                 let (ep, _, ed) = sample_path(&pts, 0.72);
                 self.card(ep, ed, Vec3::Y, sp.card);
@@ -505,10 +509,10 @@ impl<'a> Gen<'a> {
                         let nt2 = out.normalize_or_zero().cross(nt).normalize_or_zero();
                         self.card(cp - out.normalize_or_zero() * sp.card * 0.2, out, nt2, sp.card * 0.9);
                     }
-                    self.sk.brs.push(Br { pts: tp, level: 2, flare: 0.0 });
+                    self.sk.brs.push(Br { pts: tp, level: 2, flare: 0.0, collar: 0.0 });
                 }
             }
-            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0, collar: pr });
         }
         // dead stubs under the crown
         for k in 0..5 {
@@ -517,7 +521,7 @@ impl<'a> Gen<'a> {
             let az = k as f32 * 2.1 + self.rng.range(0.0, 1.0);
             let dir = Vec3::new(az.cos(), self.rng.range(-0.3, 0.2), az.sin());
             let pts = self.path(p, dir, self.rng.range(0.5, 1.6), pr * 0.22, 0.008, 3, 0.2, -0.3, -0.3, 1.0);
-            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0, collar: 0.0 });
         }
         // leader
         let top = Vec3::new(trunk[trunk.len() - 1].0.x, h, trunk[trunk.len() - 1].0.z);
@@ -527,7 +531,7 @@ impl<'a> Gen<'a> {
             let nt = out.cross(Vec3::Y).normalize_or_zero();
             self.card(top - Vec3::Y * sp.card * 0.9, out, nt, sp.card * 0.9);
         }
-        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare, collar: 0.0 });
     }
 
     fn snag(&mut self) {
@@ -547,11 +551,11 @@ impl<'a> Gen<'a> {
                 let (m, _, md) = sample_path(&pts, 0.6);
                 self.card(m, md + self.rng.unit() * 0.6, self.rng.unit(), sp.card);
             }
-            self.sk.brs.push(Br { pts, level: 1, flare: 0.0 });
+            self.sk.brs.push(Br { pts, level: 1, flare: 0.0, collar: 0.0 });
         }
         let (e, er, ed) = sample_path(&trunk, 1.0);
         self.sk.caps.push((e, ed, er));
-        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare });
+        self.sk.brs.push(Br { pts: trunk, level: 0, flare: sp.flare, collar: 0.0 });
     }
 
     fn bush(&mut self) {
@@ -576,11 +580,11 @@ impl<'a> Gen<'a> {
                     let nt = (Vec3::Y + self.rng.unit() * 0.7).normalize();
                     self.card(cp, cd * 0.5 + side * sgn * 0.8 + Vec3::Y * self.rng.range(-0.3, 0.3), nt, sp.card);
                 }
-                self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0 });
+                self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0, collar: 0.0 });
             }
             let (p, _, d) = sample_path(&pts, 1.0);
             self.card(p - d * 0.05, d, Vec3::Y, sp.card);
-            self.sk.brs.push(Br { pts, level: 2, flare: 0.0 });
+            self.sk.brs.push(Br { pts, level: 2, flare: 0.0, collar: 0.0 });
         }
     }
 
@@ -603,11 +607,11 @@ impl<'a> Gen<'a> {
                 let nt = (Vec3::Y + self.rng.unit() * 0.45).normalize();
                 self.card(cp, cd * 0.6 + side * sgn * 0.7 - Vec3::Y * 0.15, nt, sp.card);
             }
-            self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0 });
+            self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0, collar: 0.0 });
         }
         let (p, _, d) = sample_path(&stem, 1.0);
         self.card(p - d * 0.08, d, Vec3::X, sp.card);
-        self.sk.brs.push(Br { pts: stem, level: 2, flare: 0.0 });
+        self.sk.brs.push(Br { pts: stem, level: 2, flare: 0.0, collar: 0.0 });
     }
 }
 
@@ -684,9 +688,20 @@ struct Detail {
     bent: bool,
 }
 
-const LOD0: Detail = Detail { lod: 0, sides: [16, 7, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
+/// Near-trunk mesh budget: furrowed species get vertices every `NEAR_TRUNK_SPACING` metres around the
+/// butt (capped at `NEAR_TRUNK_MAX_SIDES`) up to `NEAR_TRUNK_TOP` metres. LOD0 only.
+const NEAR_TRUNK_SPACING: f32 = 0.024;
+const NEAR_TRUNK_MAX_SIDES: u32 = 128;
+const NEAR_TRUNK_TOP: f32 = 2.1;
+
+const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
 const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], card_keep: 2, card_scale: 1.42, bent: false };
 
+/// Bark vertices carry their tint in a unorm8, scaled by this so young twigs can be
+/// brighter than the trunk (veg.wgsl and the impostor baker multiply it back).
+pub const BARK_TINT: f32 = 1.0 / 1.5;
+
+#[derive(Clone, Copy)]
 struct TubeStyle {
     layer: u32,
     tile: f32,
@@ -697,54 +712,134 @@ struct TubeStyle {
     base_r: f32,
     /// albedo multiplier (rotting, soil-stained wood is darker)
     tint: f32,
+    /// parent radius at the attachment: swells the first stretch into a branch collar
+    collar: f32,
+    /// bark furrow depth modelled in the mesh (metres)
+    relief: f32,
+    /// the tube is continued above by one with this many sides: between `fade.0` and `fade.1`
+    /// (height, metres) the relief dies out and the rings settle onto that polygon, so the joint is watertight
+    coarse: u32,
+    fade: (f32, f32),
+    /// continue another tube: (frame normal, tangent, v coordinate) at its last ring
+    cont: Option<(Vec3, Vec3, f32)>,
+    /// radius the bark tiling is fitted to (0 = taken from the path)
+    r_ref: f32,
+}
+
+const TS: TubeStyle = TubeStyle { layer: 0, tile: 1.0, lod: 0, moss: 0.0, flare: 0.0, flare_seed: 0.0, base_r: 1.0, tint: 1.0, collar: 0.0, relief: 0.0, coarse: 0, fade: (0.0, 0.0), cont: None, r_ref: 0.0 };
+
+/// The main surface roots of a tree: (angle around the trunk, strength, angular half-width).
+fn root_lobes(seed: f32) -> Vec<(f32, f32, f32)> {
+    let h = |k: f32| ((seed * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
+    let n = 5 + (h(0.5) * 2.99) as usize;
+    (0..n)
+        .map(|k| {
+            let kf = k as f32;
+            ((kf + 0.15 + 0.7 * h(kf + 1.0)) / n as f32 * std::f32::consts::TAU, 0.45 + 0.55 * h(kf + 20.0), 0.20 + 0.16 * h(kf + 40.0))
+        })
+        .collect()
+}
+
+/// Radius multiplier of a trunk at angle `a`, `hgt` metres above the ground: a general
+/// widening of the butt plus buttress ridges that run out into the root lobes.
+fn flare_mul(lobes: &[(f32, f32, f32)], a: f32, hgt: f32, st: &TubeStyle) -> f32 {
+    let hn = hgt.max(0.0) / st.base_r;
+    let base = st.flare * (0.55 * (-hn / 1.6).exp() + 0.25 * (-hn / 0.5).exp());
+    let root = st.flare * (1.5 * (-hn / 0.55).exp() + 0.35 * (-hn / 1.8).exp());
+    let mut lobe = 0.0f32;
+    for &(la, w, sg) in lobes {
+        let mut d = (a - la).abs() % std::f32::consts::TAU;
+        if d > std::f32::consts::PI {
+            d = std::f32::consts::TAU - d;
+        }
+        lobe = lobe.max(w * (-(d / sg) * (d / sg)).exp());
+    }
+    // gentle out-of-round higher up
+    (1.0 + base + root * lobe) * (1.0 + 0.035 * (a * 2.0 + st.flare_seed + hgt * 0.3).cos() + 0.02 * (a * 3.0 + hgt * 0.9).cos())
 }
 
 /// Sweep rings along a path with a rotation-minimising frame. Vertices are
 /// shared between segments, normals come from the actual surface.
-fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &dyn Fn(Vec3) -> f32, wind: &dyn Fn(Vec3) -> f32) {
+/// Returns (frame normal, tangent, v coordinate) at the last ring.
+fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &dyn Fn(Vec3) -> f32, wind: &dyn Fn(Vec3) -> f32) -> (Vec3, Vec3, f32) {
     if pts.len() < 2 || sides < 3 {
-        return;
+        return (Vec3::X, Vec3::Y, 0.0);
     }
     let n = pts.len();
     let stride = sides + 1;
     let base = mesh.vertices.len() as u32;
-    let r_ref = pts[n / 3].1.max(0.004);
+    let r_ref = if st.r_ref > 0.0 { st.r_ref } else { pts[n / 3].1.max(0.004) };
     let rep = (std::f32::consts::TAU * r_ref / st.tile).round().max(1.0);
     let v_scale = rep / (std::f32::consts::TAU * r_ref);
     let mut tan = (pts[1].0 - pts[0].0).normalize_or_zero();
     let mut nrm = perp_to(tan, 0.0);
-    let mut ring_pos: Vec<Vec3> = Vec::with_capacity(n * stride as usize);
     let mut vlen = 0.0;
+    if let Some((cn, ct, cv)) = st.cont {
+        nrm = cn;
+        tan = ct;
+        vlen = cv / v_scale;
+    }
+    let lobes = if st.flare > 0.0 { root_lobes(st.flare_seed) } else { vec![] };
+    let mut ring_pos: Vec<Vec3> = Vec::with_capacity(n * stride as usize);
+    // the same rings without bark relief: the normal map carries the furrows, so the
+    // vertex normals stay those of the smooth stem
+    let mut ring_smooth: Vec<Vec3> = Vec::with_capacity(n * stride as usize);
     let mut vs = Vec::with_capacity(n);
+    let mut arc = 0.0f32;
     for i in 0..n {
-        let t2 = if i == 0 { pts[1].0 - pts[0].0 } else if i == n - 1 { pts[n - 1].0 - pts[n - 2].0 } else { pts[i + 1].0 - pts[i - 1].0 }.normalize_or_zero();
+        let mut t2 = if i == 0 { pts[1].0 - pts[0].0 } else if i == n - 1 { pts[n - 1].0 - pts[n - 2].0 } else { pts[i + 1].0 - pts[i - 1].0 }.normalize_or_zero();
+        if i == 0 && st.cont.is_some() {
+            t2 = tan;
+        }
         let q = Quat::from_rotation_arc(tan, t2);
         nrm = (q * nrm).normalize();
         tan = t2;
         let bin = tan.cross(nrm);
         if i > 0 {
-            vlen += (pts[i].0 - pts[i - 1].0).length();
+            let d = (pts[i].0 - pts[i - 1].0).length();
+            vlen += d;
+            arc += d;
         }
         vs.push(vlen * v_scale);
-        let (c, r) = pts[i];
-        for s in 0..=sides {
+        let (c, mut r) = pts[i];
+        if st.collar > 0.0 {
+            r *= 1.0 + 0.55 * (-(arc - st.collar).max(0.0) / (1.5 * pts[0].1.max(0.01))).exp();
+        }
+        let hgt = c.y + 0.05;
+        let settle = if st.coarse > 0 { smooth01((c.y - st.fade.0) / (st.fade.1 - st.fade.0).max(1e-3)) } else { 0.0 };
+        let dir = |s: u32| {
             let a = (s % sides) as f32 / sides as f32 * std::f32::consts::TAU;
-            let mut rad = r;
-            if st.flare > 0.0 {
-                // root flare with buttress lobes, fading out up the trunk
-                let hgt = (c.y + 0.1).max(0.0);
-                let f = (-hgt / (st.base_r * 2.2)).exp() * st.flare;
-                let lobes = 1.0 + 0.30 * (a * 5.0 + st.flare_seed).cos() + 0.18 * (a * 3.0 + st.flare_seed * 2.3).cos() + 0.10 * (a * 9.0 + st.flare_seed * 0.7).cos();
-                rad *= 1.0 + f * lobes;
-                // gentle out-of-round higher up
-                rad *= 1.0 + 0.035 * (a * 2.0 + st.flare_seed + c.y * 0.3).cos() + 0.02 * (a * 3.0 + c.y * 0.9).cos();
+            (a, nrm * a.cos() + bin * a.sin())
+        };
+        let smooth_at = |s: u32| {
+            let (a, d) = dir(s);
+            c + d * r * if st.flare > 0.0 { flare_mul(&lobes, a, hgt, st) } else { 1.0 }
+        };
+        for s in 0..=sides {
+            let mut p = smooth_at(s);
+            if st.coarse > 0 && settle > 0.0 {
+                // slide onto the chord between the two vertices the coarser ring above keeps
+                let m = sides / st.coarse;
+                let k = (s % sides) / m;
+                let chord = smooth_at(k * m).lerp(smooth_at((k + 1) * m), ((s % sides) - k * m) as f32 / m as f32);
+                p = p.lerp(chord, settle);
             }
-            ring_pos.push(c + (nrm * a.cos() + bin * a.sin()) * rad);
+            ring_smooth.push(p);
+            if st.relief > 0.0 && settle < 1.0 {
+                // prefilter the bark height over the vertex spacing so thin furrows do not alias
+                let du = rep / sides as f32;
+                let mut hsum = 0.0;
+                for k in [-0.33f32, 0.0, 0.33] {
+                    hsum += bark_texel(st.layer, (s % sides) as f32 * du + k * du, vs[i]).1;
+                }
+                p += dir(s).1 * ((hsum / 3.0 - 0.8) * 2.0 * st.relief * (1.0 - settle));
+            }
+            ring_pos.push(p);
         }
     }
     for i in 0..n {
         for s in 0..=sides {
-            let idx = |ii: usize, ss: i32| ring_pos[ii * stride as usize + ss.rem_euclid(sides as i32) as usize];
+            let idx = |ii: usize, ss: i32| ring_smooth[ii * stride as usize + ss.rem_euclid(sides as i32) as usize];
             let p = ring_pos[i * stride as usize + s as usize];
             let du = idx(i, s as i32 + 1) - idx(i, s as i32 - 1);
             let dv = idx((i + 1).min(n - 1), s as i32) - idx(i.saturating_sub(1), s as i32);
@@ -758,7 +853,7 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
             }
             // moss gathers near the ground and on the upper side of leaning wood
             let moss = st.moss;
-            mesh.vert_ex(p, nv, Vec3::new(st.tint, moss, 0.0), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
+            mesh.vert_ex(p, nv, Vec3::new(st.tint * BARK_TINT, moss, 0.0), wind(p), [s as f32 / sides as f32 * rep, vs[i]], MAT_BARK, ao(p), st.lod, st.layer);
         }
     }
     for i in 0..n - 1 {
@@ -767,6 +862,25 @@ fn tube(mesh: &mut Mesh, pts: &[(Vec3, f32)], sides: u32, st: &TubeStyle, ao: &d
             mesh.quad(a, a + 1, a + stride + 1, a + stride);
         }
     }
+    (nrm, tan, vs[n - 1])
+}
+
+/// Points along a path every `step` metres between heights `y0` and `y1` (the path must rise).
+fn resample(pts: &[(Vec3, f32)], y0: f32, y1: f32, step: f32) -> Vec<(Vec3, f32)> {
+    let mut out: Vec<(Vec3, f32)> = vec![];
+    for w in pts.windows(2) {
+        let ((a, ra), (b, rb)) = (w[0], w[1]);
+        let len = (b - a).length();
+        let k = (len / step).ceil().max(1.0) as usize;
+        for j in 0..k {
+            let t = j as f32 / k as f32;
+            let p = a.lerp(b, t);
+            if p.y >= y0 && p.y <= y1 {
+                out.push((p, ra + (rb - ra) * t));
+            }
+        }
+    }
+    out
 }
 
 /// End-grain disc (sawn or broken wood).
@@ -774,12 +888,12 @@ fn disc(mesh: &mut Mesh, c: Vec3, n: Vec3, r: f32, sides: u32, lod: u32, ao: f32
     let n = n.normalize_or_zero();
     let a = perp_to(n, 0.0);
     let b = n.cross(a);
-    let centre = mesh.vert_ex(c + n * r * 0.12, n, Vec3::new(1.0, 0.25, 0.0), 0.0, [0.5, 0.5], MAT_BARK, ao, lod, SURF_RINGS);
+    let centre = mesh.vert_ex(c + n * r * 0.12, n, Vec3::new(BARK_TINT, 0.25, 0.0), 0.0, [0.5, 0.5], MAT_BARK, ao, lod, SURF_RINGS);
     let mut ring = vec![];
     for s in 0..=sides {
         let ang = s as f32 / sides as f32 * std::f32::consts::TAU;
         let d = a * ang.cos() + b * ang.sin();
-        ring.push(mesh.vert_ex(c + d * r, (n + d * 0.3).normalize(), Vec3::new(1.0, 0.25, 0.0), 0.0, [0.5 + 0.46 * ang.cos(), 0.5 + 0.46 * ang.sin()], MAT_BARK, ao, lod, SURF_RINGS));
+        ring.push(mesh.vert_ex(c + d * r, (n + d * 0.3).normalize(), Vec3::new(BARK_TINT, 0.25, 0.0), 0.0, [0.5 + 0.46 * ang.cos(), 0.5 + 0.46 * ang.sin()], MAT_BARK, ao, lod, SURF_RINGS));
     }
     for s in 0..sides as usize {
         mesh.tri(centre, ring[s], ring[s + 1]);
@@ -863,8 +977,56 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         } else {
             b.pts.clone()
         };
-        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, base_r: sp.trunk_radius, tint: 1.0 };
-        tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+        // young wood is paler and smoother than the trunk
+        let tint = [1.0, 1.0, 1.15, 1.35][lvl];
+        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
+        if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
+            // The butt of the trunk, the part one stands next to, is meshed finely: buttresses running
+            // out into the roots and the bark furrows as real relief. Above head height the ordinary tube continues.
+            let furrowed = sp.relief >= 0.01;
+            let top = if furrowed { NEAR_TRUNK_TOP } else { 1.3 };
+            let r_ref = b.pts[b.pts.len() / 3].1.max(0.004);
+            let around = std::f32::consts::TAU * sp.trunk_radius * 1.25;
+            let fine = if furrowed { (((around / NEAR_TRUNK_SPACING) / sides as f32).round() as u32).clamp(2, NEAR_TRUNK_MAX_SIDES / sides) * sides } else { sides * 2 };
+            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 2.5 } else { 0.09 });
+            foot.insert(0, b.pts[0]);
+            let (jp, jr, _) = {
+                // the joint: where the path crosses `top`
+                let k = b.pts.iter().position(|q| q.0.y > top).unwrap_or(b.pts.len() - 1).max(1);
+                let (a0, a1) = (b.pts[k - 1], b.pts[k]);
+                let t = ((top - a0.0.y) / (a1.0.y - a0.0.y).max(1e-3)).clamp(0.0, 1.0);
+                (a0.0.lerp(a1.0, t), a0.1 + (a1.1 - a0.1) * t, 0.0)
+            };
+            foot.push((jp, jr));
+            let lower = TubeStyle { relief: sp.relief, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
+            let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
+            let mut upper = vec![(jp, jr)];
+            upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
+            tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
+            // surface roots continue the buttresses along the ground and dive into it
+            let tan = (b.pts[1].0 - b.pts[0].0).normalize_or_zero();
+            let (fa, fb) = (perp_to(tan, 0.0), tan.cross(perp_to(tan, 0.0)));
+            for (k, &(ang, w, _)) in root_lobes(st.flare_seed).iter().enumerate() {
+                if b.flare < 0.38 || w < 0.6 {
+                    continue;
+                }
+                let out = fa * ang.cos() + fb * ang.sin();
+                let side = Vec3::Y.cross(out).normalize_or_zero();
+                let r0 = sp.trunk_radius;
+                let wig = (k as f32 * 2.3 + sp.seed as f32).sin();
+                let pts: Vec<(Vec3, f32)> = (0..=6)
+                    .map(|j| {
+                        let t = j as f32 / 6.0;
+                        let dist = r0 * (1.2 + 3.4 * t * w);
+                        let y = 0.20 * r0 * (1.0 - t) * (1.0 - t) + 0.03 - 0.16 * t * t;
+                        (out * dist + side * (wig * 0.5 * r0 * t * (1.0 - 0.4 * t) + 0.12 * r0 * (t * 9.0 + wig * 3.0).sin() * t) + Vec3::Y * (y - 0.06), r0 * 0.36 * w * (1.0 - 0.6 * t))
+                    })
+                    .collect();
+                tube(&mut mesh, &pts, 7, &TubeStyle { flare: 0.0, tint: 0.9, collar: 0.0, ..st }, &ao_wood, &wind_wood);
+            }
+        } else {
+            tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+        }
     }
     for (c, n, r) in &sk.caps {
         disc(&mut mesh, *c, *n, *r, if d.lod == 0 { 8 } else { 5 }, d.lod, 0.9);
@@ -1116,7 +1278,7 @@ fn broken_end(mesh: &mut Mesh, rng: &Rng, c: Vec3, dir: Vec3, r: f32, sides: u32
     let n = dir.normalize_or_zero();
     let a = perp_to(n, 0.0);
     let b = n.cross(a);
-    let col = Vec3::new(tint, 0.15, 0.0);
+    let col = Vec3::new(tint * BARK_TINT / 1.15, 0.15, 0.0);
     let mut outer = vec![];
     let mut tips = vec![];
     for s in 0..=sides {
@@ -1159,14 +1321,14 @@ fn lying_trunk(mesh: &mut Mesh, g: &mut Gen, sp: &Species, lod: u32, x0: f32, le
         }
         let bare = k % 2 == 1;
         let sect: Vec<(Vec3, f32)> = pts[a..=b].iter().map(|&(p, r)| (p, if bare { r * 0.93 } else { r })).collect();
-        let st = TubeStyle { layer: if bare { SURF_DEAD } else { sp.bark }, tile: sp.bark_tile, lod, moss: if bare { 0.55 } else { 1.0 }, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: if bare { 0.8 } else { 0.85 } };
+        let st = TubeStyle { layer: if bare { SURF_DEAD } else { sp.bark }, tile: sp.bark_tile, lod, moss: if bare { 0.55 } else { 1.0 }, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: if bare { 0.8 } else { 0.85 }, ..TS };
         tube(mesh, &sect, sides, &st, &ao, &nowind);
     }
     let (a, ar, ad) = sample_path(&pts, 0.0);
     let (b, br, bd) = sample_path(&pts, 1.0);
     broken_end(mesh, &g.rng, a, -ad, ar, sides, lod, ar * 2.2, 0.9);
     broken_end(mesh, &g.rng, b, bd, br, sides, lod, br * 3.0, 0.9);
-    let st2 = TubeStyle { layer: SURF_DEAD, tile: 0.5, lod, moss: 0.5, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: 0.8 };
+    let st2 = TubeStyle { layer: SURF_DEAD, tile: 0.5, lod, moss: 0.5, flare: 0.0, flare_seed: 0.0, base_r: r0, tint: 0.8, ..TS };
     for k in 0..stubs {
         let t = 0.15 + 0.8 * (k as f32 + g.rng.next()) / stubs as f32;
         let (p, pr, _) = sample_path(&pts, t);
@@ -1234,7 +1396,7 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     let pr = 1.55;
     let rings = if lod == 0 { 4 } else { 2 };
     let sides = if lod == 0 { 18 } else { 9 };
-    let soil = Vec3::new(0.8, 0.1, 0.0);
+    let soil = Vec3::new(0.8 * BARK_TINT / 1.25, 0.1, 0.0);
     for face in [-1.0f32, 1.0] {
         let base = mesh.vertices.len() as u32;
         let centre = mesh.vert_ex(c + Vec3::X * (face * 0.28 - 0.25), Vec3::X * face, soil, 0.0, [0.5, 0.5], MAT_BARK, 0.6, lod, SURF_DEAD);
@@ -1264,7 +1426,7 @@ fn windthrow_mesh(sp: &Species, lod: u32) -> Mesh {
     // torn roots reaching out of the plate
     let nowind = |_: Vec3| 0.0;
     let ao = |_: Vec3| 0.6;
-    let st = TubeStyle { layer: SURF_DEAD, tile: 0.4, lod, moss: 0.2, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 0.75 };
+    let st = TubeStyle { layer: SURF_DEAD, tile: 0.4, lod, moss: 0.2, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 0.75, ..TS };
     let nroots = if lod == 0 { 11 } else { 5 };
     for k in 0..nroots {
         let ang = k as f32 / nroots as f32 * std::f32::consts::TAU + g.rng.range(-0.2, 0.2);
@@ -1285,7 +1447,7 @@ fn stump_mesh(sp: &Species, lod: u32) -> Mesh {
     let ao = |p: Vec3| 0.45 + 0.55 * smooth01(p.y / 0.5);
     let nowind = |_: Vec3| 0.0;
     let sides = if lod == 0 { 14 } else { 7 };
-    let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 1.0, flare: sp.flare, flare_seed: 2.0, base_r: r, tint: 0.9 };
+    let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 1.0, flare: sp.flare, flare_seed: 2.0, base_r: r, tint: 0.9, ..TS };
     tube(&mut mesh, &pts, sides, &st, &ao, &nowind);
     let (e, er, ed) = sample_path(&pts, 1.0);
     broken_end(&mut mesh, &g.rng, e, ed, er, sides, lod, 0.75, 0.95);
@@ -1305,7 +1467,7 @@ fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
         let len = g.rng.range(0.7, 1.7);
         let r = g.rng.range(0.009, 0.022);
         let pts = g.path(start, dir, len, r, r * 0.35, 4, 0.12, 0.0, 0.0, 1.0);
-        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 0.3, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 1.0 };
+        let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 0.3, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 1.0, ..TS };
         tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
         if lod == 0 {
             for j in 0..3 {

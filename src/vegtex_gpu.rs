@@ -38,9 +38,9 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup) {
     let t0 = std::time::Instant::now();
-    let ((surf_layers, leaf_layers), ground_layers) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(512), || vegtex::build_leaves(512)), || crate::groundtex::build_ground(1024));
+    let ((surf_layers, leaf_layers), ground_layers) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE)), || crate::groundtex::build_ground(1024));
     let t1 = t0.elapsed().as_secs_f32();
-    let imp_layers = crate::impostor::bake_all(archs, &surf_layers, &leaf_layers);
+    let (imp_layers, imp_depth) = crate::impostor::bake_all(archs, &surf_layers, &leaf_layers);
     let t2 = t0.elapsed().as_secs_f32();
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_TEXTURES") {
         dump(&dir, "surf", &surf_layers);
@@ -48,7 +48,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         dump(&dir, "ground", &ground_layers);
         dump(&dir, "impostor", &imp_layers);
     }
-    let ((surf, leaf), (ground, imp)) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || vegtex::pack(&imp_layers, 6)));
+    let ((surf, leaf), (ground, (imp, impc))) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || rayon::join(|| vegtex::pack(&imp_layers, 6), || vegtex::pack(&imp_depth, 6))));
     log::info!(
         "procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
         surf.layers,
@@ -72,7 +72,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     let samp_entry = |binding: u32| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
     let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("veg textures"),
-        entries: &[tex_entry(0), tex_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5), samp_entry(6)],
+        entries: &[tex_entry(0), tex_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5), samp_entry(6), tex_entry(7)],
     });
     let views = [
         upload(device, queue, "surface a", &surf, &surf.a, true),
@@ -82,8 +82,11 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         upload(device, queue, "impostor a", &imp, &imp.a, true),
         upload(device, queue, "impostor b", &imp, &imp.b, false),
     ];
+    // impostor depth in front of the card plane (red channel; see impostor.rs)
+    let imp_c = upload(device, queue, "impostor c", &impc, &impc.b, false);
     let mut entries: Vec<wgpu::BindGroupEntry> = views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect();
     entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&sampler) });
+    entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&imp_c) });
     let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg textures bg"), layout: &bgl_veg, entries: &entries });
 
     let bgl_ground = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground textures"), entries: &[tex_entry(0), tex_entry(1), samp_entry(2)] });
