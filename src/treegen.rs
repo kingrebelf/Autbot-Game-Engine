@@ -1083,7 +1083,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                         let t = j as f32 / 6.0;
                         let dist = r0 * (1.2 + 3.4 * t * w);
                         let y = 0.20 * r0 * (1.0 - t) * (1.0 - t) + 0.03 - 0.16 * t * t;
-                        (out * dist + side * (wig * 0.5 * r0 * t * (1.0 - 0.4 * t) + 0.12 * r0 * (t * 9.0 + wig * 3.0).sin() * t) + Vec3::Y * (y - 0.06), r0 * 0.36 * w * (1.0 - 0.6 * t))
+                        (out * dist + side * (wig * 0.5 * r0 * t * (1.0 - 0.4 * t) + 0.12 * r0 * (t * 9.0 + wig * 3.0).sin() * t) + Vec3::Y * (y - 0.06 - 0.14 * r0), r0 * 0.36 * w * (1.0 - 0.6 * t))
                     })
                     .collect();
                 tube(&mut mesh, &pts, 7, &TubeStyle { flare: 0.0, tint: 0.9, collar: 0.0, ..st }, &ao_wood, &wind_wood);

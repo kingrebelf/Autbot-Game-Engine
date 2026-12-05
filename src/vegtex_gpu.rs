@@ -9,6 +9,10 @@ use crate::vegtex::{self, TexArray};
 use wgpu::util::DeviceExt;
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &TexArray, data: &[u8], srgb: bool) -> wgpu::TextureView {
+    upload_as(device, queue, label, t, data, if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm })
+}
+
+fn upload_as(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &TexArray, data: &[u8], format: wgpu::TextureFormat) -> wgpu::TextureView {
     let tex = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
@@ -17,7 +21,7 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &TexArray,
             mip_level_count: t.mips,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         },
@@ -83,7 +87,8 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         upload(device, queue, "impostor b", &imp, &imp.b, false),
     ];
     // impostor depth in front of the card plane (red channel; see impostor.rs)
-    let imp_c = upload(device, queue, "impostor c", &impc, &impc.b, false);
+    let depth: Vec<u8> = impc.b.iter().step_by(4).copied().collect();
+    let imp_c = upload_as(device, queue, "impostor c", &impc, &depth, wgpu::TextureFormat::R8Unorm);
     let mut entries: Vec<wgpu::BindGroupEntry> = views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect();
     entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&sampler) });
     entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&imp_c) });

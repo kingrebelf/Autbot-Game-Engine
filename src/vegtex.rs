@@ -415,9 +415,9 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     c *= 1.0 - streak * 0.30; // rain tracks
     // crustose lichens: sharp-edged pale and dark blotches
     let (f1, _, lid) = pworley(u + mott * 0.03, v + wrinkle * 0.02, 7, 7, 58);
-    let blot = (1.0 - smoothstep(0.25, 0.32, f1 + 0.10 * pfbm(u, v, 30, 30, 2, 59))) * smoothstep(0.45, 0.5, lid);
-    let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.10, 0.105, 0.085), smoothstep(0.80, 0.82, lid));
-    c = mix3(c, pale, blot * 0.75);
+    let blot = (1.0 - smoothstep(0.10 + 0.22 * lid, 0.22 + 0.26 * lid, f1 + 0.16 * pfbm(u, v, 22, 22, 3, 59))) * smoothstep(0.66, 0.72, lid);
+    let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.10, 0.105, 0.085), smoothstep(0.88, 0.90, lid));
+    c = mix3(c, pale, blot * 0.45);
     let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
     let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
     c = mix3(c, mix3(Vec3::new(0.16, 0.19, 0.13), Vec3::new(0.20, 0.20, 0.18), id), patch * 0.40);
@@ -462,10 +462,10 @@ fn spruce_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let lift = (0.5 + off.y * 0.9).clamp(0.0, 1.0);
     let h = (scale * (0.38 + 0.42 * lift + 0.15 * id) + fine * 0.05).clamp(0.0, 1.0);
     let mut c = mix3(Vec3::new(0.105, 0.080, 0.070), Vec3::new(0.160, 0.135, 0.125), id) * (0.88 + 0.24 * fine);
-    c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.5 * (1.0 - id)); // freshly exposed, reddish
+    c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.28 * (1.0 - id)); // freshly exposed, reddish
     c = mix3(Vec3::new(0.040, 0.028, 0.024), c, scale);
     let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale * smoothstep(0.3, 0.6, id);
-    c = mix3(c, Vec3::new(0.19, 0.22, 0.175), lichen * 0.55);
+    c = mix3(c, Vec3::new(0.17, 0.19, 0.16), lichen * 0.28);
     (c, h, 0.9)
 }
 
@@ -769,8 +769,8 @@ fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32)
         let q = Vec2::new(x - 0.34, y);
         let r = q.length();
         let th = q.y.atan2(q.x);
-        let lobes: [(f32, f32, f32); 6] = [(0.0, 0.66, 0.58), (0.98, 0.58, 0.55), (-0.98, 0.58, 0.55), (1.95, 0.40, 0.55), (-1.95, 0.40, 0.55), (std::f32::consts::PI, 0.22, 0.9)];
-        let (mut rr, mut vein) = (0.21f32, 0.0f32);
+        let lobes: [(f32, f32, f32); 6] = [(0.0, 0.66, 0.72), (0.98, 0.58, 0.70), (-0.98, 0.58, 0.70), (1.95, 0.42, 0.66), (-1.95, 0.42, 0.66), (std::f32::consts::PI, 0.24, 0.9)];
+        let (mut rr, mut vein) = (0.33f32, 0.0f32);
         for (a, l, w) in lobes {
             let mut dth = (th - a).abs();
             if dth > std::f32::consts::PI {
@@ -778,7 +778,7 @@ fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32)
             }
             let k = (1.0 - dth / w).max(0.0);
             let teeth = 1.0 + 0.10 * tri(dth * 7.0 / w + phase) * (1.0 - k);
-            rr = rr.max(l * k.powf(0.95) * teeth);
+            rr = rr.max(l * k.powf(0.75) * teeth);
             vein = vein.max(1.0 - smoothstep(0.0, 0.012, dth * r) - smoothstep(l * 0.8, l, r));
             let sub = ((dth - w * 0.35).abs() * r).min(1.0);
             vein = vein.max((1.0 - smoothstep(0.0, 0.006, sub)) * 0.5 * (1.0 - smoothstep(l * 0.3, l * 0.7, r)));
@@ -904,7 +904,9 @@ fn single_leaf(n: usize, st: LeafStyle, len: f32, petiole: f32, seed: u32) -> La
     let mut cv = Canvas::new(n, false);
     let nf = n as f32;
     let base = Vec2::new(nf * 0.5, nf * petiole);
-    cv.seg(Vec2::new(nf * 0.5, 0.0), base + Vec2::new(0.0, nf * 0.02), nf * 0.011, nf * 0.008, st.vein * 0.7, st.vein, 0.3, 0.0);
+    // a palmate blade is attached at the centre of its fan
+    let reach = if st.kind == LeafKind::Maple { nf * len * 0.3 } else { nf * 0.02 };
+    cv.seg(Vec2::new(nf * 0.5, 0.0), base + Vec2::new(0.0, reach), nf * 0.011, nf * 0.008, st.vein * 0.7, st.vein, 0.3, 0.0);
     cv.leaf(base, std::f32::consts::FRAC_PI_2, nf * len, &st, Vec3::ONE, 0.0, seed);
     cv.into_cutout()
 }
