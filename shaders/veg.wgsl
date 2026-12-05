@@ -341,7 +341,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let sd = f32(i.seed % 17u);
         let crust_n = mix(fbm(i.opos.zy * 7.0 + sd, 2u, 85u), fbm(i.opos.xy * 7.0 + sd, 2u, 87u), cz) * 0.5 + 0.5;
         let crust = smoothstep(0.705, 0.73, crust_n * 0.72 + patch_n * 0.20 + (a.a - 0.5) * 0.10 + 0.06 * north) * (1.0 - young);
-        m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.52);
+        m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.42);
         m.roughness = mix(m.roughness, 0.96, crust);
         tn = normalize(vec3f(tn.xy * (1.0 - 0.5 * crust), tn.z));
         // rain track below a fork: dark, damp, a little green at its edges, broken into runnels
@@ -349,7 +349,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let run = fbm(vec2f(i.uv.x * 7.0, i.uv.y * 0.35 + f32(i.seed % 7u)), 2u, 83u);
             let wet = smoothstep(0.30, 0.85, rain_v * (0.70 + 0.9 * run));
             m.albedo = mix(m.albedo, m.albedo * vec3f(0.60, 0.63, 0.56), wet);
-            m.albedo = mix(m.albedo, m.albedo * vec3f(0.70, 0.98, 0.50), wet * (1.0 - wet) * 2.4 * i.color.g);
+            m.albedo = mix(m.albedo, m.albedo * vec3f(0.70, 0.98, 0.50), wet * (1.0 - wet) * 1.2 * i.color.g);
             m.roughness = mix(m.roughness, 0.55, wet * 0.6);
         }
         if (moss > 0.01) {
