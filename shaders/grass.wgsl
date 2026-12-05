@@ -76,6 +76,15 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     tufts_w[ii] = out;
 }
 
+// Seed of the tuft in buffer slot `ii`, taken from its world cell (the same cell the prep pass
+// places it by). The slot index itself slides whenever the camera crosses a cell, so seeding
+// from it reshuffled every blade as the player walked.
+fn tuft_seed(ii: u32) -> u32 {
+    let n_side = u32(2.0 * G.misc.y / SPACING);
+    let go = vec2i(i32(ii % n_side), i32(ii / n_side)) - vec2i(i32(n_side / 2u)) + vec2i(i32(PL.grass.morph_start), i32(PL.grass.morph_end));
+    return hash3(vec3i(PL.grass_cell.xy + go, PL.grass_cell.w), 0x51edu);
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut {
     var o: VOut;
@@ -92,7 +101,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
         let pl = G.frustum[i];
         if (dot(pl.xyz, relc) + pl.w < -1.0) { return o; }
     }
-    let h0 = ii * 2654435761u + 12345u;
+    let h0 = tuft_seed(ii);
     o.card = 0u;
     let blade = vid / VERTS_PER_BLADE;
     let k = vid % VERTS_PER_BLADE;
@@ -162,7 +171,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
         let pl = G.frustum[i];
         if (dot(pl.xyz, relc) + pl.w < -0.5) { return o; }
     }
-    let h0 = ii * 2654435761u + 12345u;
+    let h0 = tuft_seed(ii);
     let fade = 1.0 - smoothstep(G.misc.y * 0.24, G.misc.y * 0.38, length(relc));
     if (fade <= 0.0) { return o; }
     let cv = vid;
