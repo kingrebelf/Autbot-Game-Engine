@@ -9,6 +9,9 @@ const BETA_R: vec3f = vec3f(5.8e-6, 13.5e-6, 33.1e-6);
 const BETA_M: f32 = 21e-6;
 const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
+// Ozone absorbs orange and green light high up; without it the sky overhead turns green when the sun is low.
+const BETA_O: vec3f = vec3f(0.650e-6, 1.881e-6, 0.085e-6);
+fn ozone(h: f32) -> f32 { return max(1.0 - abs(h - 25000.0) / 15000.0, 0.0); }
 
 fn ray_sphere(o: vec3f, d: vec3f, r: f32) -> vec2f {
     let b = dot(o, d);
@@ -30,6 +33,7 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
     let ds = t_end / f32(steps);
     var od_r = 0.0;
     var od_m = 0.0;
+    var od_o = 0.0;
     var sum_r = vec3f(0.0);
     var sum_m = vec3f(0.0);
     for (var i = 0u; i < steps; i++) {
@@ -39,11 +43,13 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
         let hm = exp(-h / H_M) * ds;
         od_r += hr;
         od_m += hm;
+        od_o += ozone(h) * ds;
         // light ray
         let tl = ray_sphere(p, sun, R_ATMO).y;
         let ls = tl / 4.0;
         var lr = 0.0;
         var lm = 0.0;
+        var lo = 0.0;
         var lit = true;
         for (var j = 0u; j < 4u; j++) {
             let q = p + sun * (ls * (f32(j) + 0.5));
@@ -51,9 +57,10 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
             if (qh < 0.0) { lit = false; break; }
             lr += exp(-qh / H_R) * ls;
             lm += exp(-qh / H_M) * ls;
+            lo += ozone(qh) * ls;
         }
         if (lit) {
-            let tau = BETA_R * (od_r + lr) + BETA_M * 1.1 * (od_m + lm);
+            let tau = BETA_R * (od_r + lr) + BETA_M * 1.1 * (od_m + lm) + BETA_O * (od_o + lo);
             let att = exp(-tau);
             sum_r += att * hr;
             sum_m += att * hm;

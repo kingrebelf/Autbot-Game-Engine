@@ -42,6 +42,7 @@ struct Globals {
 @group(0) @binding(6) var fb_gi: texture_2d<f32>;     // last frame: rgb bounce light, a ambient occlusion
 @group(0) @binding(7) var fb_depth: texture_2d<f32>;  // last frame: view distance per pixel
 @group(0) @binding(8) var sky_map: texture_depth_2d;  // vegetation seen from straight above
+@group(0) @binding(10) var fb_color: texture_2d<f32>; // last frame: the finished picture before tone mapping
 
 const PI: f32 = 3.14159265;
 

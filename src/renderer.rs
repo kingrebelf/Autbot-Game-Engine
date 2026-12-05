@@ -484,6 +484,13 @@ impl Renderer {
                     count: None,
                 },
                 uniform_entry(9, false, ALL),
+                // last frame's finished colour (for reflections in water)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
@@ -505,7 +512,7 @@ impl Renderer {
         };
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
+        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
             Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf)
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
@@ -1014,7 +1021,7 @@ impl Renderer {
         shadow_sampler: &wgpu::Sampler,
         sky: &wgpu::TextureView,
         lin_sampler: &wgpu::Sampler,
-        feedback: (&wgpu::TextureView, &wgpu::TextureView),
+        feedback: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
         sky_map: &wgpu::TextureView,
         planets: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
@@ -1032,6 +1039,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(feedback.1) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky_map) },
                 wgpu::BindGroupEntry { binding: 9, resource: planets.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(feedback.2) },
             ],
         })
     }
