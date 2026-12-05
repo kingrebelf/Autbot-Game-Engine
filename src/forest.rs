@@ -805,7 +805,8 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     }
     let nrm = body.normal_dir(dir, stamps, 1.0);
     let slope = 1.0 - nrm.dot(up);
-    if extra && slope < 0.225 {
+    // (no slabs are laid on rock faces any more: the terrain shader cuts the beds into the face itself)
+    if extra {
         return None;
     }
     let nl = (inv * nrm.as_dvec3()).as_vec3();
@@ -839,7 +840,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     // rock faces (steeper than about 40 degrees) break into ledges every few metres
                     let cliff = procgen::smoothstep(0.22, 0.30, slope);
                     let big: [(u32, f32); 6] = [
-                        (ARCH_OUTCROP, if extra { 1.0 } else { 0.35 * cliff }),
+                        (ARCH_OUTCROP, if extra { 1.0 } else { 0.0 * cliff }),
                         (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),

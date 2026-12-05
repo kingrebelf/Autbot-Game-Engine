@@ -654,6 +654,7 @@ impl Engine {
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
         let mut shadow_node_counts = [0u32; 4];
+        let mut shadow_node_first = [0u32; 4];
         let mut frames: Vec<(usize, DMat3, DVec3)> = vec![]; // body, body -> render, centre
         for gi in 0..MAX_GPU_BODIES {
             let Some(&i) = order.get(gi) else {
@@ -701,7 +702,12 @@ impl Engine {
                 self.terrain.select(&view, &mut shadow_nodes, 8192);
                 let spheres = self.terrain.sphere_log.take().unwrap_or_default();
                 let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
-                shadow_node_counts = crate::shadows::sort_casters(&mut shadow_nodes, &spheres, &shadow_planes);
+                // (ground agent) each node travels with its bounding sphere, so that every cascade can
+                // then drop the nodes whose shadow cannot reach anything the camera sees
+                let mut keyed: Vec<(Node, Vec4)> = shadow_nodes.iter().copied().zip(spheres.iter().copied()).collect();
+                let counts = crate::shadows::sort_casters(&mut keyed, &spheres, &shadow_planes);
+                let intervals = [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far];
+                (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
@@ -858,6 +864,7 @@ impl Engine {
             ground_d: self.forest.layer_radius(1),
             cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
             shadow_node_counts,
+            shadow_node_first,
             rebase,
         }
     }
@@ -2242,6 +2249,7 @@ pub struct FrameOwned {
     pub ground_d: f32,
     pub cull: crate::culling::CullFrame,
     pub shadow_node_counts: [u32; 4],
+    pub shadow_node_first: [u32; 4],
     pub rebase: Option<(Mat4, Vec3)>,
 }
 
@@ -2265,6 +2273,7 @@ impl FrameOwned {
             ground_d: self.ground_d,
             cull: self.cull,
             shadow_node_counts: self.shadow_node_counts,
+            shadow_node_first: self.shadow_node_first,
             rebase: self.rebase,
         }
     }

@@ -153,6 +153,42 @@ impl Terrain {
         nodes.sort_by(|a, b| key(a).total_cmp(&key(b)));
     }
 
+    /// Shadow casters per cascade. `sorted` is the caster list from `shadows::sort_casters` (node,
+    /// camera-relative bounding sphere) and `counts` its nested prefixes. A node only matters to a
+    /// cascade if its shadow can fall on something the camera sees: the node's sphere, swept away
+    /// from the sun across the cascade, must touch the view frustum. Cascades that are reused for
+    /// several frames get a margin for the camera turning and moving meanwhile.
+    /// Returns one list with a section per cascade, and each section's start and length.
+    pub fn cull_shadow_casters(sorted: &[(Node, glam::Vec4)], counts: [u32; 4], view_planes: &[glam::Vec4; 6], sun_dir: glam::Vec3, splits: &[f32; 5], intervals: [u32; 4], max_nodes: usize) -> (Vec<Node>, [u32; 4], [u32; 4]) {
+        let mut out = Vec::with_capacity(sorted.len() * 2);
+        let (mut first, mut len) = ([0u32; 4], [0u32; 4]);
+        for c in 0..4 {
+            // degrees the camera may turn before the cascade is drawn again (10 a frame), and the
+            // distance it may move (see shadows::PAD)
+            let (turn, moved) = match intervals[c].max(1) {
+                1 => (2.0f32, 0.0),
+                n => ((n as f32 * 10.0).min(60.0), splits[c + 1] * 0.06),
+            };
+            let sin_t = turn.to_radians().sin();
+            // a shadow leaves the cascade after at most its diameter
+            let sweep = -sun_dir * (splits[c + 1] * 2.2);
+            first[c] = out.len() as u32;
+            for (node, s) in &sorted[..(counts[c] as usize).min(sorted.len())] {
+                let (a, r) = (s.truncate(), s.w + moved);
+                let b = a + sweep;
+                let hidden = view_planes[..5].iter().any(|p| {
+                    let n = p.truncate();
+                    (n.dot(a) + p.w + a.length() * sin_t).max(n.dot(b) + p.w + b.length() * sin_t) < -r
+                });
+                if !hidden && out.len() < max_nodes {
+                    out.push(*node);
+                }
+            }
+            len[c] = out.len() as u32 - first[c];
+        }
+        (out, first, len)
+    }
+
     /// Select the nodes of one body. Appends to `out`.
     pub fn select(&mut self, v: &BodyView, out: &mut Vec<Node>, max_nodes: usize) {
         let d = v.data;
