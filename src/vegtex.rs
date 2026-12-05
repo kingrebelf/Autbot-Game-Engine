@@ -37,12 +37,12 @@ pub const SURF_COUNT: u32 = 15;
 /// vertices in by it; 0 means the surface is drawn flat with its normal map only.
 /// `relief_depth()` in shaders/veg.wgsl holds the same numbers (checked by a test).
 pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
-    0.025, // oak: ridges and furrows
-    0.003, // birch: lenticels and peeling curls only
-    0.002, // beech: nearly smooth
-    0.015, // maple
+    0.030, // oak: ridges and furrows
+    0.008, // birch: smooth, but the peeling curls, lenticel lips and cracked scars are real
+    0.006, // beech: smooth skin with wrinkles, fissures and branch scars
+    0.018, // maple
     0.028, // pine: thick plates, deep furrows
-    0.011, // spruce: round scales
+    0.015, // spruce: lifted round scales
     0.006, // dead wood: weathering checks
     0.0, 0.0, 0.0, 0.0, 0.0, // rings, rock, moss, bedrock, litter: flat (ground agent's to set)
     0.012, // palm: ring scars
@@ -414,7 +414,7 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     // furrows open and pinch shut along their length, so the plates do not form an even net
     let wide = p.furrow * (0.22 + 1.25 * smoothstep(-0.35, 0.45, pfbm(u, v, 6, 4, 3, s + 27)));
     // V-shaped furrow, shoulder, then a nearly flat plate
-    let plate = smoothstep(0.0, wide, edge);
+    let plate = smoothstep(wide * 0.30, wide, edge);
     let top = 1.0 - (1.0 - plate) * (1.0 - plate);
     // cross cracks cut the plates into blocks; they never reach the furrow floor
     let (g1, g2, gid, _) = pworley_v(u + wu * 1.6, v + wv * 0.6, p.fx * 2, p.fy * 5, s + 33);
@@ -427,10 +427,10 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     let lam = top * 2.6 + flake * 0.55 + id * 3.0;
     let lip = smoothstep(0.0, 0.25, lam.fract()) * (1.0 - smoothstep(0.25, 1.0, lam.fract()));
     let h = (top * (0.60 + 0.22 * id + 0.10 * big) + lip * 0.09 * smoothstep(0.15, 0.6, top) - crack * 0.20 * top + (fib * 0.075 + flake * 0.06 + fine * 0.025) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
-    let mut c = mix3(p.deep, p.ridge * (0.82 + 0.36 * id), smoothstep(0.06, 0.62, h));
+    let mut c = mix3(p.deep * 1.35, p.ridge * (0.82 + 0.36 * id), smoothstep(0.0, 0.34, h));
     // weathered, paler plate tops; the shoulders keep the warmer inner bark
     c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
-    c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.30);
+    c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.12);
     c *= (0.84 + 0.30 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.35) * (0.90 + 0.22 * lip);
     // crustose lichen and a green algae film in patches, on the plate tops only
     let lichen = smoothstep(0.18, 0.5, pfbm(u, v, 4, 4, 4, s + 31)) * smoothstep(0.6, 0.85, h) * smoothstep(-0.1, 0.4, flake);
@@ -557,15 +557,25 @@ fn spruce_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let warp = pfbm(u, v, 9, 9, 3, 71) * 0.035;
     let warp2 = pfbm(u, v, 9, 9, 3, 75) * 0.035;
     let (f1, f2, id, off) = pworley_v(u + warp, v + warp2, 15, 11, 72);
-    let scale = smoothstep(0.0, 0.22, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.05);
     let fine = pfbm(u, v, 110, 110, 2, 73);
-    // round scales that lift at their lower rim like shingles
+    // Thin round scales lying like shingles: each one is a shallow dish whose lower rim has lifted clear
+    // of the stem, while its upper edge is tucked under the scale above. The gap between two scales is
+    // therefore a real step, deep under a lifted rim and shallow where a scale tucks in.
+    let rim = smoothstep(0.0, 0.13, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.04);
     let lift = (0.5 + off.y * 0.9).clamp(0.0, 1.0);
-    let h = (scale * (0.38 + 0.42 * lift + 0.15 * id) + fine * 0.05).clamp(0.0, 1.0);
-    let mut c = mix3(Vec3::new(0.105, 0.080, 0.070), Vec3::new(0.160, 0.135, 0.125), id) * (0.88 + 0.24 * fine);
-    c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.28 * (1.0 - id)); // freshly exposed, reddish
-    c = mix3(Vec3::new(0.070, 0.054, 0.046), c, scale);
-    let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale * smoothstep(0.3, 0.6, id);
+    let level = (id * 3.0).floor().min(2.0) / 2.0;
+    // a younger generation of small flakes on each scale, some of them already shed
+    let (g1, g2, gid, _) = pworley_v(u + warp * 2.0 + id * 0.31, v + warp2 * 2.0, 41, 31, 77);
+    let rim2 = smoothstep(0.0, 0.14, g2 - g1);
+    let shed = smoothstep(0.62, 0.70, gid) * rim2;
+    let dish = (f1 * 2.2).min(1.0); // 0 at the middle of a scale, 1 at its edge
+    let top = 0.34 + 0.20 * level + 0.34 * lift * dish * dish + 0.05 * rim2 - 0.09 * shed + fine * 0.04;
+    let h = (top * (0.25 + 0.75 * rim)).clamp(0.0, 1.0);
+    let mut c = mix3(Vec3::new(0.118, 0.092, 0.080), Vec3::new(0.165, 0.140, 0.128), id) * (0.88 + 0.24 * fine);
+    // where a flake has gone the fresher layer shows, reddish
+    c = mix3(c, Vec3::new(0.185, 0.105, 0.064), shed * 0.55 + (1.0 - level) * 0.12);
+    c *= 1.0 - (1.0 - rim) * 0.18;
+    let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * rim * smoothstep(0.3, 0.6, id);
     c = mix3(c, Vec3::new(0.17, 0.19, 0.16), lichen * 0.28);
     (c, h, 0.9)
 }
@@ -748,10 +758,10 @@ pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
-        bark(SURF_OAK, 9.0),
+        bark(SURF_OAK, bump_for(SURF_RELIEF_M[SURF_OAK as usize], 0.75)),
         bark(SURF_BIRCH, 4.6),
         bark(SURF_BEECH, 6.0),
-        bark(SURF_MAPLE, 6.0),
+        bark(SURF_MAPLE, bump_for(SURF_RELIEF_M[SURF_MAPLE as usize], 0.7)),
         bark(SURF_PINE, bump_for(SURF_RELIEF_M[SURF_PINE as usize], 0.8)),
         bark(SURF_SPRUCE, bump_for(SURF_RELIEF_M[SURF_SPRUCE as usize], 0.55)),
         Box::new(move || bark_dead(n)),

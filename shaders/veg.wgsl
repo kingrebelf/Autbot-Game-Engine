@@ -62,7 +62,7 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
     @location(3) uv: vec2f,
-    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer
+    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer, 16 relief already in the mesh
     @location(5) ao: f32,
     @location(6) fade: f32,
     @location(7) @interpolate(flat) seed: u32,
@@ -232,7 +232,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
-    o.mat = mat | (layer << 8u);
+    o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     o.seed = sid;
     o.opos = lp;
@@ -309,7 +309,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 // how much of the sun the relief around it hides. Nothing here is noise: the result is a function of
 // the view ray only, so it holds still under TAA and moves correctly with the camera.
 fn relief_depth(layer: i32) -> f32 {
-    var d = array<f32, 15>(0.025, 0.003, 0.002, 0.015, 0.028, 0.011, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.012, 0.0, 0.0);
+    var d = array<f32, 15>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.012, 0.0, 0.0);
     return d[clamp(layer, 0, 14)];
 }
 
@@ -413,7 +413,7 @@ fn is_needle(layer: i32) -> bool {
 
 fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, do1: vec3f, do2: vec3f) -> VegMaterial {
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     let dist = length(i.rel);
     let view = -i.rel / max(dist, 1e-3);
     var m: VegMaterial;
@@ -434,11 +434,22 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // Relief: within a few metres the bark is traced as a height field (see relief_trace). It fades out
         // by 15 m and on young, thin wood, so far trees and twigs pay nothing.
         var uvb = i.uv;
+        // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
+        // Each repeat of the texture is turned round the stem by its own amount (and cross-faded over
+        // the join, below), so no two stretches of trunk (and no two trees) show the same marks.
+        let row = floor(i.uv.y);
+        var o0 = 0.0;
+        if (layer == 1 || layer == 2) {
+            o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
+            uvb.x += o0;
+        }
         var relief_h = 1.0;
-        let relief_m = relief_depth(layer) * (1.0 - smoothstep(8.0, 15.0, dist)) * (1.0 - max(i.color.b * 2.0 - 1.0, 0.0));
-        let relief_on = clamp(relief_m / 0.004, 0.0, 1.0);
-        if (relief_m > 0.004) {
-            let rl = relief_trace(layer, i.uv, duv1, duv2, dp1, dp2, m.normal, view, relief_m);
+        // where the mesh itself already carries the broad relief (the fine near-trunk mesh), only the rest is traced
+        let residual = select(1.0, 0.4, (i.mat & 0x10000u) != 0u);
+        let relief_m = relief_depth(layer) * residual * (1.0 - smoothstep(8.0, 15.0, dist)) * (1.0 - max(i.color.b * 2.0 - 1.0, 0.0));
+        let relief_on = clamp(relief_m / 0.002, 0.0, 1.0);
+        if (relief_m > 0.001) {
+            let rl = relief_trace(layer, uvb, duv1, duv2, dp1, dp2, m.normal, view, relief_m);
             uvb = rl.uv;
             relief_h = rl.h;
             m.sun = mix(1.0, rl.sun, relief_on);
@@ -446,18 +457,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var a = textureSampleGrad(surf_a, veg_samp, uvb, layer, duv1, duv2);
         var b = textureSampleGrad(surf_b, veg_samp, uvb, layer, duv1, duv2);
         if (layer == 1 || layer == 2) {
-            // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
-            // Each repeat of the texture is turned round the stem by its own amount, cross-faded over
-            // the join, so no two stretches of trunk (and no two trees) show the same marks.
-            let row = floor(uvb.y);
-            let f = uvb.y - row;
-            let o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
-            let uv0 = vec2f(uvb.x + o0, uvb.y);
-            a = textureSampleGrad(surf_a, veg_samp, uv0, layer, duv1, duv2);
-            b = textureSampleGrad(surf_b, veg_samp, uv0, layer, duv1, duv2);
+            let f = i.uv.y - row;
             if (f < 0.14) {
                 let o1 = rand_u(u32(i32(row) + 4095) * 7u + i.seed * 13u);
-                let uv1 = vec2f(uvb.x + o1, uvb.y);
+                let uv1 = vec2f(uvb.x + o1 - o0, uvb.y);
                 let w = smoothstep(0.0, 0.14, f);
                 a = mix(textureSampleGrad(surf_a, veg_samp, uv1, layer, duv1, duv2), a, w);
                 b = mix(textureSampleGrad(surf_b, veg_samp, uv1, layer, duv1, duv2), b, w);
@@ -809,7 +812,7 @@ fn veg_alpha(i: VOut) -> f32 {
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
         let needle = is_needle(layer);
@@ -880,7 +883,7 @@ fn fs_shadow(i: VOut) {
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - 0.4;

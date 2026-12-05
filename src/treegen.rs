@@ -1414,9 +1414,11 @@ struct Detail {
 
 /// Near-trunk mesh budget: furrowed species get vertices every `NEAR_TRUNK_SPACING` metres around the
 /// butt (capped at `NEAR_TRUNK_MAX_SIDES`) up to `NEAR_TRUNK_TOP` metres. LOD0 only.
+/// Vertex flag bit 31: the vertex has been moved in by the low-frequency part of its bark relief.
+const FLAG_DISPLACED: u32 = 1 << 31;
 const NEAR_TRUNK_SPACING: f32 = 0.018;
 const NEAR_TRUNK_MAX_SIDES: u32 = 160;
-const NEAR_TRUNK_TOP: f32 = 2.1;
+const NEAR_TRUNK_TOP: f32 = 4.0;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 13.0;
@@ -1852,7 +1854,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             let r_ref = b.pts[b.pts.len() / 3].1.max(0.004);
             let around = std::f32::consts::TAU * sp.trunk_radius * 1.25;
             let fine = if furrowed { (((around / NEAR_TRUNK_SPACING) / sides as f32).round() as u32).clamp(2, NEAR_TRUNK_MAX_SIDES / sides) * sides } else if plank { 96 } else { sides * 3 };
-            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 2.5 } else if plank { 0.16 } else { 0.10 });
+            let mut foot = resample(&b.pts, -0.25, top, if furrowed { NEAR_TRUNK_SPACING * 3.0 } else if plank { 0.16 } else { 0.10 });
             foot.insert(0, b.pts[0]);
             let (jp, jr, _) = {
                 // the joint: where the path crosses `top`
@@ -1862,9 +1864,17 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 (a0.0.lerp(a1.0, t), a0.1 + (a1.1 - a0.1) * t, 0.0)
             };
             foot.push((jp, jr));
-            let lower = TubeStyle { relief: relief_m * 0.7, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
+            let lower = TubeStyle { relief: relief_m, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref, ..st };
             let trunk_v0 = mesh.vertices.len();
             let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
+            if furrowed {
+                // these vertices already carry the broad part of the relief: the shader traces only what is left
+                for v in &mut mesh.vertices[trunk_v0..] {
+                    if v.pos[1] < top - 0.4 {
+                        v.flags |= FLAG_DISPLACED;
+                    }
+                }
+            }
             let mut upper = vec![(jp, jr)];
             upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
             tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
