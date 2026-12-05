@@ -42,7 +42,7 @@ const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
-const LOD_BAND: f32 = 0.86; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
+const LOD_BAND: f32 = 0.72; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
 
 struct VIn {
     @location(0) pos: vec3f,
@@ -73,7 +73,7 @@ struct VOut {
 
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
-const NEAR_TIER: vec2f = vec2f(11.0, 20.0); // metres from the trunk over which the two cross-fade
+const NEAR_TIER: vec2f = vec2f(10.0, 24.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
 
@@ -198,6 +198,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         }
     }
     o.color = v.color.rgb;
+    if (mat == MAT_LEAF) {
+        // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
+        // every card into a separate plate, so they fade out. The tree's own tint stays: the impostor has it too.
+        let lum_c = dot(v.color.rgb, vec3f(0.333));
+        o.color = mix(o.color, o.color * (0.88 / max(lum_c, 0.05)), smoothstep(14.0, 45.0, length(rel)) * 0.75);
+    }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
     o.mat = mat | (layer << 8u);
@@ -397,11 +403,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     } else if (mat == MAT_LEAF) {
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
-        // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
-        // every card into a separate plate, so they fade out
         let plate = smoothstep(14.0, 45.0, dist);
-        let lum_c = dot(i.color, vec3f(0.333));
-        m.albedo = a.rgb * mix(i.color, i.color * (0.88 / max(lum_c, 0.05)), plate * 0.75);
+        m.albedo = a.rgb * i.color;
         // the inside of a crown is dark: leaves there see little sky and less sun
         m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
@@ -467,7 +470,16 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown_h = i.uv.y;
         if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(i.imp_r, 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
-        m.albedo *= mix(0.50, 1.14, pit);
+        m.albedo *= mix(0.50, 1.0, pit);
+        // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
+        // in the sun, the rest of the crown lies in its own shadow. A card cannot cast that shadow on itself,
+        // so it is worked out from where the texel sits in the crown.
+        var rad = right * (i.uv.x * 2.0 - 1.0) + up * (i.uv.y * 2.0 - 1.0) + vec3f(0.0, 0.7, 0.0);
+        if (mat == MAT_IMPOSTOR) {
+            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(i.imp_r, 0.01) + 0.25);
+        }
+        let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
+        m.albedo *= mix(0.46, 0.94, own_shade);
         m.alpha *= smoothstep(0.12, 0.55, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;

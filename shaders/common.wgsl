@@ -220,12 +220,16 @@ fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
     // Pixels coarser than the reference (below 1080p) pull the switches in only by the square root:
     // a 720p player still stands under real leaves, and the coarser meshes do not get closer than they bear.
     let px = G.screen.w * lodp.x;
-    return dist * select(px, sqrt(px), px > 1.0) / max(scale, 0.5) * jitter;
+    return dist * select(px, sqrt(px), px > 1.0) / max(scale, 0.5) * jitter * VEG_LOD_DEBUG;
 }
 
 // The seed of everything that is random about one plant (its tint, its build, where it changes LOD): made from
 // the instance itself, never from the buffer slot it happens to occupy. Tiles are loaded into whichever slot is
 // free, so a slot-based seed would give the same tree another colour and shape after flying away and back.
+// Debugging aid: 1 in the game. Below 1 every plant keeps its finer LODs further out, above 1 the coarser ones
+// come closer, so the same view can be rendered with either of two neighbouring LODs and compared.
+const VEG_LOD_DEBUG: f32 = 1.0;
+
 fn veg_seed(pos: vec3f, packed: u32) -> u32 {
     var h = bitcast<u32>(pos.x) * 2654435761u ^ (bitcast<u32>(pos.z) * 2246822519u + 374761393u) ^ (packed * 3266489917u);
     h = (h ^ (h >> 15u)) * 2246822519u;

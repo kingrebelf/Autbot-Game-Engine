@@ -25,7 +25,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
 
 const MAX_ARCH: u32 = 48u;   // must match renderer.rs
-const LOD_BAND: f32 = 0.86;  // must match veg.wgsl
+const LOD_BAND: f32 = 0.72;  // must match veg.wgsl
 const TREE_LOD0: f32 = 0.84; // must match veg.wgsl
 
 // Distance at which LOD `l` hands over to the next. Trees (meshes with impostor LODs) give up their
