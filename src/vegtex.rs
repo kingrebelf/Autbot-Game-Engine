@@ -523,25 +523,47 @@ fn wood_rings(n: usize) -> Layer {
     })
 }
 
+// (ground agent) Weathered granite for boulders and loose rock: crystal grain, a grey
+// weathering rind with rusty stains, a few hairline joints and crustose lichen. No cell
+// pattern of cracks: stone that size breaks along a handful of joints, not like dried mud.
 fn rock_surface(n: usize, s: u32) -> Layer {
-    surface(n, 7.0, move |u, v| {
-        let big = pfbm(u, v, 3, 3, 5, s + 1);
-        let mid = pfbm(u, v, 11, 11, 4, s + 2);
-        let speck = pfbm(u, v, 96, 96, 2, s + 3);
-        let (f1, f2, id) = pworley(u + mid * 0.04, v + big * 0.04, 4, 4, s + 4);
-        let crack = 1.0 - smoothstep(0.0, 0.035, f2 - f1);
-        let (g1, g2, _) = pworley(u + big * 0.05, v, 9, 9, s + 5);
-        let crack2 = 1.0 - smoothstep(0.0, 0.03, g2 - g1);
-        let strata = pfbm(u * 0.3 + big * 0.2, v, 2, 22, 2, s + 6);
-        let mut c = mix3(Vec3::new(0.24, 0.235, 0.225), Vec3::new(0.40, 0.385, 0.36), big * 0.5 + 0.5 + mid * 0.3);
-        c = mix3(c, Vec3::new(0.33, 0.28, 0.22), smoothstep(0.1, 0.6, strata) * 0.35);
-        c *= 0.9 + 0.22 * speck + (id - 0.5) * 0.12;
-        c = mix3(c, Vec3::new(0.06, 0.055, 0.05), (crack + crack2 * 0.6).min(1.0) * 0.85);
-        let lich = pworley(u + mid * 0.02, v + big * 0.02, 9, 9, s + 7);
-        let spot = (1.0 - smoothstep(0.05, 0.45 * lich.2, lich.0 + mid * 0.12)) * smoothstep(0.55, 0.7, lich.2) * smoothstep(-0.2, 0.3, big);
-        c = mix3(c, mix3(Vec3::new(0.40, 0.43, 0.34), Vec3::new(0.42, 0.31, 0.10), smoothstep(0.9, 0.93, lich.2)), spot * 0.6);
-        let h = (0.5 + big * 0.2 + mid * 0.16 + speck * 0.04 - crack * 0.45 - crack2 * 0.25 + f1 * 0.1).clamp(0.0, 1.0);
-        (c, h, 0.78 - 0.1 * spot)
+    surface(n, 5.0, move |u, v| {
+        let big = pfbm(u, v, 3, 3, 4, s + 1);
+        let mid = pfbm(u, v, 9, 9, 4, s + 2);
+        let fine = pfbm(u, v, 48, 48, 3, s + 3);
+        // crystals: feldspar (pale), quartz (grey, glassy), biotite (dark flecks)
+        let (c1, _, cid) = pworley(u + fine * 0.004, v, 110, 110, s + 4);
+        let (_, _, cid2) = pworley(u, v + fine * 0.004, 64, 64, s + 5);
+        let feld = Vec3::new(0.47, 0.44, 0.40);
+        let quartz = Vec3::new(0.36, 0.36, 0.35);
+        let mut c = mix3(quartz, feld, smoothstep(0.35, 0.65, cid2));
+        let biot = smoothstep(0.88, 0.93, cid) * (1.0 - smoothstep(0.15, 0.4, c1));
+        c = mix3(c, Vec3::new(0.10, 0.095, 0.09), biot * 0.55);
+        c *= 0.86 + 0.28 * cid;
+        // weathering rind: greyer and darker in broad patches, iron staining in streaks
+        let rind = smoothstep(-0.25, 0.45, big + mid * 0.4);
+        c = mix3(c, Vec3::new(0.25, 0.25, 0.245) * (0.8 + 0.4 * cid2), rind * 0.62);
+        let rust = smoothstep(0.25, 0.6, pfbm(u, v, 5, 2, 4, s + 6) + mid * 0.3);
+        c = mix3(c, Vec3::new(0.36, 0.25, 0.15), rust * 0.30);
+        // hairline joints: the zero lines of a smooth field, so they wander and rarely meet
+        let jf = pfbm(u + mid * 0.03, v, 2, 2, 3, s + 7);
+        let joint = (1.0 - smoothstep(0.0, 0.007, jf.abs())) * smoothstep(-0.1, 0.3, pfbm(u, v, 4, 4, 2, s + 8));
+        let jf2 = pfbm(u, v + mid * 0.03, 3, 3, 2, s + 9);
+        let joint2 = (1.0 - smoothstep(0.0, 0.004, jf2.abs())) * smoothstep(0.0, 0.35, pfbm(u, v, 5, 5, 2, s + 10));
+        let crack = (joint + joint2 * 0.7).min(1.0);
+        c = mix3(c, Vec3::new(0.05, 0.048, 0.045), crack * 0.8);
+        // crustose lichen: flat pale discs with a darker rim, a few mustard ones
+        let lich = pworley(u + mid * 0.015, v + big * 0.015, 11, 11, s + 11);
+        let rad = 0.42 * lich.2;
+        let disc = (1.0 - smoothstep(rad * 0.8, rad, lich.0 + fine * 0.05)) * smoothstep(0.5, 0.62, lich.2) * smoothstep(-0.15, 0.25, big);
+        let rim = disc * smoothstep(rad * 0.55, rad * 0.8, lich.0);
+        let lc = mix3(Vec3::new(0.46, 0.49, 0.42), Vec3::new(0.50, 0.40, 0.14), smoothstep(0.90, 0.93, lich.2));
+        c = mix3(c, lc * (0.85 + 0.3 * fine), disc * 0.75);
+        c = mix3(c, c * 0.7, rim * 0.5);
+        // pits where a crystal has weathered out
+        let pit = smoothstep(0.93, 0.97, cid2) * (1.0 - smoothstep(0.2, 0.5, pworley(u, v, 64, 64, s + 5).0));
+        let h = (0.55 + big * 0.10 + mid * 0.14 + fine * 0.06 + (cid - 0.5) * 0.05 - crack * 0.3 - pit * 0.12 + disc * 0.03).clamp(0.0, 1.0);
+        (c, h, 0.80 - 0.18 * (1.0 - smoothstep(0.35, 0.65, cid2)) * (1.0 - rind) + 0.1 * disc)
     })
 }
 

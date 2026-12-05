@@ -384,6 +384,110 @@ fn mound(_sp: &Species, lod: u32) -> Mesh {
     mesh
 }
 
+/// A boulder or loose rock: a block bounded by joint planes (flat facets that
+/// meet in blunt edges), one or two corners spalled off, weathered round where
+/// no joint cut it, and sunk a quarter into the ground. Vertex colour: r = tone,
+/// g = how readily moss settles (see MAT_TRIPLANAR in veg.wgsl).
+pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
+    let t = (1.0 + 5f32.sqrt()) / 2.0;
+    let mut verts: Vec<Vec3> = [
+        (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.), (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t), (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
+    ]
+    .iter()
+    .map(|&(x, y, z)| Vec3::new(x, y, z).normalize())
+    .collect();
+    let mut faces: Vec<[usize; 3]> = vec![
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+    for _ in 0..subdiv {
+        let mut cache = std::collections::HashMap::new();
+        let mut nf = vec![];
+        for f in &faces {
+            let mut mid = |a: usize, b: usize| -> usize {
+                *cache.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    verts.push(((verts[a] + verts[b]) * 0.5).normalize());
+                    verts.len() - 1
+                })
+            };
+            let (ab, bc, ca) = (mid(f[0], f[1]), mid(f[1], f[2]), mid(f[2], f[0]));
+            nf.extend_from_slice(&[[f[0], ab, ca], [f[1], bc, ab], [f[2], ca, bc], [ab, bc, ca]]);
+        }
+        faces = nf;
+    }
+    let seed = seed_of(sp);
+    let rng = Rng::new(seed);
+    // Two joint sets roughly at right angles plus the bedding give the blocky habit;
+    // a few oblique fractures take corners off.
+    let j1 = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.25, 0.25), rng.range(-1.0, 1.0)).normalize();
+    let bed = (Vec3::Y + Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3))).normalize();
+    let j2 = j1.cross(bed).normalize();
+    let mut planes: Vec<(Vec3, f32)> = vec![];
+    for (n, lo, hi) in [(j1, 0.62, 0.80), (-j1, 0.55, 0.78), (j2, 0.50, 0.72), (-j2, 0.52, 0.76), (bed, 0.60, 0.84)] {
+        planes.push(((n + rng.unit() * 0.12).normalize(), rng.range(lo, hi)));
+    }
+    for _ in 0..5 {
+        let mut n = rng.unit();
+        n.y = n.y.abs() * 0.8 + 0.1; // spalls come off the exposed upper corners
+        planes.push((n.normalize(), rng.range(0.66, 0.86)));
+    }
+    let stretch = Vec3::new(rng.range(1.05, 1.45), rng.range(0.70, 0.98), rng.range(0.85, 1.15));
+    let s = seed as u32;
+    let f = |a: f32, b: f32, k: u32| crate::noise::fbm(glam::Vec2::new(a, b), 4, s.wrapping_add(k));
+    let mut pos = vec![];
+    let mut nrm = vec![];
+    let mut flat = vec![];
+    for v in &verts {
+        // weathered core: a slightly lumpy ball
+        let nz = f(v.x * 1.1 + 7.0, v.y * 1.1, 1) + f(v.y * 1.1 + 3.0, v.z * 1.1, 2) + f(v.z * 1.1, v.x * 1.1 + 5.0, 3);
+        let mut p = *v * (1.0 + nz * 0.07);
+        let mut pn = Vec3::ZERO;
+        for _ in 0..3 {
+            for (n, d) in &planes {
+                let over = p.dot(*n) - d;
+                if over > -0.004 {
+                    p -= *n * over.max(0.0);
+                    pn += *n;
+                }
+            }
+        }
+        // facets are not machined: a little roughness, less on the fresh breaks
+        let fine = f(v.x * 5.0 + v.y * 2.0, v.z * 5.0 - v.y * 3.0, 4);
+        p *= 1.0 + fine * if pn == Vec3::ZERO { 0.03 } else { 0.012 };
+        flat.push(pn != Vec3::ZERO);
+        nrm.push(pn);
+        pos.push(Vec3::new(p.x * stretch.x, p.y * stretch.y + stretch.y * 0.36, p.z * stretch.z) * sp.height);
+    }
+    // smooth normals for the weathered parts, the joint plane's own normal on the facets
+    let mut smooth = vec![Vec3::ZERO; pos.len()];
+    for fc in &faces {
+        let n = (pos[fc[1]] - pos[fc[0]]).cross(pos[fc[2]] - pos[fc[0]]);
+        for &i in fc {
+            smooth[i] += n;
+        }
+    }
+    let mut mesh = Mesh::default();
+    let top = stretch.y * sp.height;
+    for i in 0..pos.len() {
+        let sn = smooth[i].normalize_or_zero();
+        let n = if flat[i] { ((nrm[i] / stretch).normalize_or_zero() * 0.8 + sn * 0.2).normalize_or_zero() } else { sn };
+        let hgt = (pos[i].y / top).clamp(0.0, 1.0);
+        // the foot sits in shade and damp; fresh breaks are paler and carry less moss
+        let ao = 0.30 + 0.70 * smoothstep(0.0, 0.35, hgt);
+        let tone = if flat[i] { 1.06 } else { 0.94 } + f(verts[i].x * 2.0, verts[i].z * 2.0, 5) * 0.10;
+        mesh.vert_ex(pos[i], n, Vec3::new(tone, if flat[i] { 0.75 } else { 1.0 }, 0.0), 0.0, [pos[i].x, pos[i].z], MAT_TRIPLANAR, ao, lod, SURF_ROCK);
+    }
+    for fc in &faces {
+        mesh.tri(fc[0] as u32, fc[1] as u32, fc[2] as u32);
+    }
+    mesh
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// LOD meshes, draw distance (fraction of the ground-cover radius) and shadow
 /// casting for one litter species; called from `treegen::build_archetypes`.
 pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {

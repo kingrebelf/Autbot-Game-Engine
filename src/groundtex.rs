@@ -543,7 +543,9 @@ fn rock(n: usize) -> Layer {
         // rounded arrises: blocks fall away towards their edges
         let round = (-(d_bed.min(d_joint * 1.5)) / 0.012).exp();
         let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
-        let h = (0.52 + (hb - 0.5) * 0.22 + (block_id - 0.5) * 0.02 + big * 0.20 + mid * 0.15 + fine * 0.05 - pit * 0.06 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
+        // blocks stand proud or have dropped out; each face is slightly out of true
+        let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
+        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.30 + skew * 0.16 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
         // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
         let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
         c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);

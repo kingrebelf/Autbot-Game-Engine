@@ -126,6 +126,7 @@ struct GroundMat {
 // world-space offset (so layers projected from the top and from the sides blend).
 struct GroundTex { a: vec4f, b: vec4f, w: vec3f };
 
+const ROCK_RELIEF: f32 = 0.60;  // metres between the proudest block and the deepest joint on a cliff
 const FAR_SOFT: f32 = 16.0;   // organic layers: the far tile only carries colour drift, not 9x enlarged leaves
 
 // One ground layer at two scales: a detailed tile near the camera and a
@@ -288,11 +289,13 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.55, 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
-    if (soil_w > 0.0) { g = hblend(g, ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT), soil_w); }
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
+    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(so.a.rgb * vec3f(0.74, 0.76, 0.80), mix(vec3f(0.070, 0.066, 0.040) * (0.8 + 0.4 * var2), g.a.rgb * 0.85, 0.6), smoothstep(60.0, 400.0, dist) * 0.8), so.a.a); g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
-    let moss_w = smoothstep(0.64, 0.84, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5) * (0.35 + 0.65 * forest);
+    // frayed edge: cushions break up into islands over the last half metre
+    let fray = mix(0.5, g.a.a, near_w);   // the relief of whatever lies there already
+    let moss_w = smoothstep(0.64, 0.84, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5 + (fray - 0.5) * 0.16) * (0.35 + 0.65 * forest);
     // ... and on the ledges and tops of damp rock
     let rock_moss = smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope));
     var ms: GroundTex;
@@ -304,18 +307,66 @@ fn terrain_material(i: VOut) -> GroundMat {
     // Scree and stream gravel.
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     let peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(0.42, 0.62, var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
-    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
+    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); pb.a = vec4f(mix(pb.a.rgb * 0.62, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a); g = hblend(g, pb, peb_w); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
     let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
-        var rk = ground_steep(G_ROCK, rk0, p3, d3x, d3y, geo_n, near_w, 1.0, 1.0);
+        // Beds are never ruled lines: they dip, roll and pinch over a few metres.
+        if (dist < 250.0) {
+            let rw = vnoise3(wp, 1, 4u, 41u).yzw * 0.55;
+            p3 += vec3f(rw.x * 0.3, rw.y + rw.z * 0.5, rw.z * 0.3) / tile_far;
+        }
+        p3 = vec3f(p3.x, p3.y + p3.x * 0.17 - p3.z * 0.11, p3.z);
+        var pr = p3;
+        var sunk = 0.0;
+        // Relief: within 70 m the beds and blocks of the far tile really stand proud of the face.
+        // Parallax occlusion along the view ray in the plane of the dominant side projection.
+        let pom_w = (1.0 - smoothstep(28.0, 55.0, dist)) * smoothstep(0.0, 0.5, rock_w);
+        if (pom_w > 0.0) {
+            let v = -i.rel / max(dist, 1e-3);
+            let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
+            let va = select(abs(v.z), abs(v.x), use_x);
+            let step3 = -v / max(va, 0.45) * (ROCK_RELIEF * pom_w / tile_far);
+            let gdx = select(d3x.xy, d3x.zy, use_x);
+            let gdy = select(d3y.xy, d3y.zy, use_x);
+            var t0 = 0.0;
+            var d0 = 0.0;
+            var t1 = 1.0;
+            var d1 = 1.0;
+            for (var k = 1; k <= 6; k++) {
+                let t = f32(k) / 6.0;
+                let q = p3 + step3 * t;
+                let hq = textureSampleGrad(ground_a, ground_samp, select(q.xy, q.zy, use_x) + vec2f(0.37, 0.61), G_ROCK, gdx, gdy).a;
+                let below = t - (1.0 - hq);
+                if (below >= 0.0) { t1 = t; d1 = below; break; }
+                t0 = t;
+                d0 = -below;
+            }
+            sunk = t0 + (t1 - t0) * d0 / max(d0 + d1, 1e-4);
+            pr = p3 + step3 * sunk;
+        }
+        var rk = ground_steep(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, 1.0, 1.0);
+        // recesses between blocks see less sky
+        rk.a = vec4f(rk.a.rgb * (1.0 - 0.45 * sunk * pom_w), rk.a.a);
+        rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * sunk * pom_w));
         // rain-washed faces are paler, sheltered and seeping ones darker and greener
-        rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.30 * smoothstep(0.55, 0.9, moist)), rk.a.a);
+        // broad weathering: darker damp bands and paler rain-washed ribs, 10 to 60 m across
+        let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
+        rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.30 * smoothstep(0.55, 0.9, moist)) * mix(0.58, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
+        // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
+        if (dist > 150.0) { rk.a = vec4f(mix(rk.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_ROCK, 9.0).rgb * mix(0.62, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(150.0, 700.0, dist) * 0.8), rk.a.a); }
+        // from a distance ledges carry grass and scrub: a face is never clean stone
+        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
+        rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);
         g = hblend(g, rk, rock_w);
-        if (rock_moss > 0.0) { g = hblend(g, ms, rock_moss * rock_w * 0.9); }
+        if (rock_moss > 0.0) {
+            // moss in irregular cushions (0.5 to 2 m), not block by block
+            let mw = rock_moss * rock_w * smoothstep(0.45, 0.70, fbm3(wp, 3, 1u, 3u, 27u) * 0.5 + 0.5 + (ms.a.a - 0.5) * 0.25);
+            g = GroundTex(mix(g.a, ms.a, mw), mix(g.b, ms.b, mw), mix(g.w, ms.w, mw));
+        }
     }
     // Sand at the waterline.
     let sand_w = select(0.0, 1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6), wet_world);
@@ -365,14 +416,22 @@ fn terrain_material(i: VOut) -> GroundMat {
         let footprint = dist * G.screen.w * 2.0 / 5.5;
         let sharp = 1.0 - smoothstep(0.3, 1.0, footprint);
         let cov = mix(0.82, 1.0 - smoothstep(0.55, 0.85, crown.x), sharp);
-        let leaf_b = vec3f(0.050, 0.105, 0.028) * (0.72 + 0.56 * crown.y);
-        let leaf_c = vec3f(0.028, 0.062, 0.030) * (0.75 + 0.5 * crown.y);
-        let leaf = mix(leaf_b, leaf_c, i.conif);
+        let leaf_b = vec3f(0.040, 0.092, 0.024) * (0.72 + 0.56 * crown.y);
+        let leaf_c = vec3f(0.026, 0.058, 0.028) * (0.75 + 0.5 * crown.y);
+        // Groups of crowns (16 m) and stands (130 m): lit tops, shaded gaps between them, and the
+        // tone drift from one stand to the next that the impostor trees show closer in.
+        let stand = var1 - 0.5;
+        let clump_w = 1.0 - smoothstep(6.0, 16.0, footprint * 5.5);
+        var clump = vec4f(0.0);
+        if (clump_w > 0.0) { clump = vnoise3(wp, 1, 3u, 33u); }
+        let leaf = mix(leaf_b, leaf_c, i.conif) * mix(0.80, mix(0.42, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
         m.canopy = clamp(i.canopy * cov * 1.4, 0.0, 1.0);
         m.albedo = mix(m.albedo, leaf, m.canopy);
         // crown dome normal
         let dome = (1.0 - crown.x) * sharp;
         m.normal = normalize(mix(m.normal, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), m.canopy * 0.7));
+        let cg = rot * clump.yzw;
+        m.normal = normalize(m.normal - (cg - up * dot(cg, up)) * (0.45 * clump_w * m.canopy));
         m.ao = mix(m.ao, 0.3 + 0.35 * dome, m.canopy);
         m.roughness = mix(m.roughness, 0.97, m.canopy);
     }

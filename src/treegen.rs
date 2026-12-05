@@ -1660,7 +1660,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                 Form::Mushroom => (vec![mushrooms(&sp, 0), mushrooms(&sp, 1)], 0.2, false),
                 Form::Rock => {
                     let big = sp.height > 1.0;
-                    (vec![rock(&sp, if big { 3 } else { 2 }, 0).lies(), rock(&sp, if big { 2 } else { 1 }, 1).lies()], if big { 1.0 } else { 0.7 }, true)
+                    (vec![crate::litter::boulder(&sp, if big { 3 } else { 2 }, 0).lies(), crate::litter::boulder(&sp, if big { 2 } else { 1 }, 1).lies()] /* ground agent: faceted boulders */, if big { 1.0 } else { 0.7 }, true)
                 }
                 Form::Log => (vec![log_mesh(&sp, 0).lies(), log_mesh(&sp, 1).lies()], 1.0, true),
                 Form::Stump => (vec![stump_mesh(&sp, 0), stump_mesh(&sp, 1)], 1.0, true),
