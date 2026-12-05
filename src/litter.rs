@@ -78,7 +78,7 @@ fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
     let tone = Vec3::from(TONES[(rng.next() * TONES.len() as f32) as usize % TONES.len()]);
     // weathered: most of the pigment has bleached out towards grey-brown
     let grey = tone.dot(Vec3::new(0.3, 0.6, 0.1));
-    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.1, 0.7)) * rng.range(0.42, 1.05);
+    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.35, 0.85)) * rng.range(0.42, 1.0);
     let wide = rng.range(0.26, 0.40);
     let cup = rng.range(-0.10, 0.45);
     // dry leaves curl: tip and stalk end lift, some roll right up along one edge
