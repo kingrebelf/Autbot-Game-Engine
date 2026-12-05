@@ -171,7 +171,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let v = -rel / max(dist, 1e-4);
     let n = s.n;
     let L = G.sun_dir.xyz;
-    let sun = G.sun_color.rgb * G.sun_dir.w;
+    var sun = G.sun_color.rgb * G.sun_dir.w;
+    // Under a lake or sea: sunlight loses its red on the way down, and the ripples focus it into
+    // moving caustic lines in the shallows.
+    let wdepth = G.world.y - altitude(rel);
+    if (wdepth > 0.0 && (body_flags(0u) & 1u) != 0u) {
+        let wp = wpos_from_rel(0u, rel);
+        let t = G.cam_pos.w;
+        // a slow swell bends the pattern and makes it brighter in some places than others
+        let sw = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, -t * 0.09)), 1, 1u, 73u).x;
+        let c1 = vnoise3(wpos_add(wp, vec3f(t * 0.35 + sw * 0.5, t * 0.1, t * 0.22 - sw * 0.4)), 2, 0u, 71u).x;
+        let c2 = vnoise3(wpos_add(wp, vec3f(-t * 0.21 - sw * 0.4, t * 0.1, t * 0.31 + sw * 0.5)), 3, 0u, 72u).x;
+        let ridge = pow(1.0 - min(min(abs(c1), abs(c2)) * 2.0, 1.0), 3.0) * (0.35 + smoothstep(-0.35, 0.45, sw));
+        let caust = (ridge * 1.5 - 0.2) * smoothstep(0.0, 0.4, wdepth) * exp(-wdepth * 0.18) * (1.0 - smoothstep(25.0, 60.0, dist));
+        sun *= exp(-wdepth * WATER_EXT / max(L.y, 0.25)) * (1.0 + caust);
+    }
     // planet-scale terminator: no sun where it is below the surface's own horizon
     var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag)) * smoothstep(-0.08, 0.05, dot(s.up, L));
     // the sky functions expect +Y up: express directions in the surface's own frame

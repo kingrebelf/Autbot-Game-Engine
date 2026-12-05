@@ -242,5 +242,6 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
     let cl = clouds(dir, col, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
     col = mix(col, cl.rgb, cl.a);
+    if (G.misc.w > 0.0) { col = water_fog(col, dir * 1.0e5); }
     return vec4f(col, 1.0);
 }

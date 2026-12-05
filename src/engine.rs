@@ -405,7 +405,8 @@ impl Engine {
         self.set_player_local(x as f64, (g + height) as f64, z as f64);
         self.set_yaw_deg(yaw);
         self.player.pitch = pitch.to_radians();
-        if height > 2.0 {
+        // a negative height is below the water surface: fly, so buoyancy does not lift the camera back out
+        if height > 2.0 || height < 0.0 {
             self.player.mode = Mode::Fly;
         }
     }
@@ -1020,7 +1021,7 @@ impl Engine {
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), gpu_stamps.len() as f32],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
-            misc: [s.canopy_height, s.grass_distance, s.shadow_strength, if self.renderer.msaa > 1 { 1.0 } else { 0.0 }],
+            misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],

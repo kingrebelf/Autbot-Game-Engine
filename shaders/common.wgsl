@@ -15,7 +15,7 @@ struct Globals {
     lod: vec4f,                // x lod0->1, y lod1->2, z lod2->3, w tree max distance
     world: vec4f,              // x planet radius, y water level, z seed (as float bits), w stamp count
     cascade_splits: vec4f,
-    misc: vec4f,               // x canopy height, y grass radius, z shadow strength, w debug
+    misc: vec4f,               // x canopy height, y grass radius, z shadow strength, w metres of water above the camera (0 = not under water)
     frustum: array<vec4f, 6>,
     prev_view_proj: mat4x4f,   // last frame's unjittered view-proj, relative to last frame's camera
     cam_delta: vec4f,          // xyz = camera move since last frame, w = frame index
@@ -177,7 +177,29 @@ fn atmo_mean(a0: f32, a1: f32, falloff: f32) -> f32 {
     return (exp(-falloff * a0) - exp(-falloff * a1)) / d;
 }
 
+// --- seen from under water ---------------------------------------------------------------
+// Water takes red first, then green; what it scatters back is a dim green-blue that fades with
+// the depth of the eye. Lake water: things are gone within about twenty metres.
+const WATER_EXT: vec3f = vec3f(0.34, 0.085, 0.075);
+fn water_glow() -> vec3f {
+    let sunl = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
+    let light = (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sunl * 0.6) * exp(-G.misc.w * WATER_EXT * 0.6);
+    return vec3f(0.016, 0.105, 0.095) * light;
+}
+// The part of a view ray that runs through water (the rest, above the surface, is air).
+fn water_path(dir: vec3f, dist: f32) -> f32 {
+    let c = dot(dir, local_up(vec3f(0.0)));
+    if (c > 1e-4) { return min(dist, G.misc.w / c); }
+    return dist;
+}
+fn water_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
+    let dist = length(rel_pos);
+    let t = water_path(rel_pos / max(dist, 1e-4), dist);
+    return col * exp(-t * WATER_EXT) + water_glow() * (1.0 - exp(-t * 0.13));
+}
+
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
+    if (G.misc.w > 0.0) { return water_fog(col, rel_pos); }
     let dist = length(rel_pos);
     let dir = rel_pos / max(dist, 1e-4);
     let density = G.fog.x * G.space.y;
