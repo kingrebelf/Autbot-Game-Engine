@@ -830,7 +830,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     // rock faces (steeper than about 40 degrees) break into ledges every few metres
                     let cliff = procgen::smoothstep(0.22, 0.30, slope);
                     let big: [(u32, f32); 6] = [
-                        (ARCH_OUTCROP, if extra { 1.0 } else { cliff }),
+                        (ARCH_OUTCROP, if extra { 1.0 } else { 0.35 * cliff }),
                         (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
@@ -903,10 +903,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                 let g = ground(ang.cos() * rr, ang.sin() * rr);
                                 let pick = rnd(0x250 + k as u32);
                                 let yaw = rnd(0x270 + k as u32);
-                                if pick < 0.45 {
-                                    let fs = Instance::quantize_scale(0.25 + 0.3 * pick);
-                                    out.push(Instance::new(g + Vec3::Y * 0.6 * fs, ARCH_OUTCROP, yaw, fs));
-                                } else if !barren {
+                                if pick >= 0.45 && !barren {
                                     out.push(Instance::tilted(g, if forest > 0.5 || moist > 0.6 { ARCH_MOSSPAD } else { ARCH_TURF }, yaw, 1.0 + 0.8 * pick, tilt_n));
                                 }
                             }
