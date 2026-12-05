@@ -16,6 +16,7 @@ struct Surface {
     sky_vis: f32,      // fraction of the sky dome visible (1 open ground, ~0.15 deep forest)
     trans: vec3f,      // translucency colour (zero for opaque materials)
     wrap: f32,         // diffuse wrap 0..1 (foliage, grass)
+    leak: f32,         // fraction of sunlight that still arrives in shadow (light filtering through a crown)
 };
 
 fn surface_default() -> Surface {
@@ -28,6 +29,7 @@ fn surface_default() -> Surface {
     s.sky_vis = 1.0;
     s.trans = vec3f(0.0);
     s.wrap = 0.0;
+    s.leak = 0.0;
     return s;
 }
 
@@ -164,7 +166,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let n = s.n;
     let L = G.sun_dir.xyz;
     let sun = G.sun_color.rgb * G.sun_dir.w;
-    var sh = shadow_soft(rel, n, dist, frag);
+    var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag));
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
     let ndl_raw = dot(n, L);
     let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);

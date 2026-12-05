@@ -360,7 +360,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.ao = mix(0.35, 1.0, m.ao);
     if (foliage) {
         s.wrap = 0.35;
-        s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * 0.8 * m.translucency;
+        s.leak = 0.22;
+        s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
         // leaves deep in the crown or near the ground see little open sky
         s.sky_vis = mix(0.3, 1.0, height01 * height01);
     } else {
