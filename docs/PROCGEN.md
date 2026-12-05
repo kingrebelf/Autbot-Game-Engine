@@ -106,7 +106,7 @@ measured, with the highest ground above the sea for scale:
 | Preset | What it is | Walkable | Highest |
 | --- | --- | --- | --- |
 | `default` | the terrain as the recipe makes it | 88% | 1,220 m |
-| `gentle` (`rolling`) | rolling country: low rounded mountains, shallow wide valleys, no cliffs | 98% | 550 m |
+| `gentle` (`rolling`) | rolling country: low rounded mountains, shallow wide valleys, no cliffs | 98% | 600 m |
 | `flat` (`plains`) | plains with low hills, hardly any mountains or valleys | 100% | 130 m |
 | `dramatic` (`epic`) | taller peaks, rougher ground, deeper canyons | 70% | 2,230 m |
 | `plateau` (`mesa`) | tablelands: level tops and benches with cliffs between them | 90% | 970 m |
