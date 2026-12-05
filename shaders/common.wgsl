@@ -242,3 +242,18 @@ fn rand_u(x: u32) -> f32 {
     h = (h >> 22u) ^ h;
     return f32(h >> 8u) * (1.0 / 16777216.0);
 }
+
+// Far-distance thinning of instanced vegetation. When an instance would cover
+// fewer than `thin.x` pixels, a stable random subset is dropped and the
+// survivors are scaled up so the covered area stays the same. Returns the
+// scale factor for a surviving instance, or 0 when it is dropped. Used by
+// both the culling pass and the vertex shader, which must agree.
+fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
+    if (thin.x <= 0.0) { return 1.0; }
+    let px = 2.0 * radius / max(dist * G.screen.w, 1e-6);
+    let t = px / thin.x;
+    if (t >= 1.0) { return 1.0; }
+    let keep = max(t * t, thin.y);
+    if (rand_u(id * 7u + 3u) >= keep) { return 0.0; }
+    return inverseSqrt(keep);
+}

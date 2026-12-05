@@ -8,6 +8,7 @@
 //!   autbot call <method> [json]  call the running engine from a shell
 
 mod api;
+mod culling;
 mod engine;
 mod forest;
 mod mcp;
@@ -18,6 +19,7 @@ mod renderer;
 mod scene;
 mod script;
 mod settings;
+mod shadows;
 mod terrain;
 mod treegen;
 
@@ -287,6 +289,15 @@ fn run_bench(o: Opts) -> anyhow::Result<()> {
         e.settings.msaa
     );
     println!("  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}", speed, uploads, pending_sum as f32 / o.frames.max(1) as f32, pending_max, e.forest.resident_tiles());
+    let st = &e.renderer.stats;
+    println!(
+        "  drawn (last frame): camera {} instances {:.2} M tris (tree LODs {:?}); cascades {:?} instances, {:?} k tris",
+        st.veg_instances[0],
+        st.veg_triangles[0] as f32 / 1e6,
+        st.tree_lod_instances,
+        &st.veg_instances[1..],
+        st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
+    );
     let (gpu, cpu) = e.renderer.perf.report();
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();

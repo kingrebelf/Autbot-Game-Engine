@@ -46,6 +46,7 @@ struct Stat {
 struct Table {
     stats: Vec<Stat>,
     frame: u32,
+    frames_reported: u32,
 }
 
 impl Table {
@@ -69,6 +70,7 @@ impl Table {
         self.stats.iter().filter(|s| self.frame.saturating_sub(s.seen) < 120).map(|s| (s.label, s.ema)).collect()
     }
     fn reset(&mut self) {
+        self.frames_reported = 0;
         for s in &mut self.stats {
             s.sum = 0.0;
             s.max = 0.0;
@@ -179,6 +181,7 @@ impl Perf {
                         }
                     }
                     self.gpu_t.add("gpu total", total);
+                    self.gpu_t.frames_reported += 1;
                 }
                 rb.buf.unmap();
                 rb.busy = false;
@@ -198,6 +201,9 @@ impl Perf {
 
     /// Record a CPU timing in milliseconds.
     pub fn cpu(&mut self, label: &'static str, ms: f32) {
+        if label == "render encode" {
+            self.cpu_t.frames_reported += 1;
+        }
         self.cpu_t.add(label, ms);
     }
 
@@ -214,9 +220,10 @@ impl Perf {
         self.cpu_t.reset();
     }
 
-    /// (label, average ms, worst ms) since the last `reset`, GPU then CPU.
+    /// (label, average ms per frame, worst ms) since the last `reset`, GPU then CPU.
+    /// Stages that do not run every frame (throttled shadow cascades) are averaged over all frames.
     pub fn report(&self) -> (Vec<(&'static str, f32, f32)>, Vec<(&'static str, f32, f32)>) {
-        let f = |t: &Table| t.stats.iter().filter(|s| s.n > 0).map(|s| (s.label, (s.sum / s.n as f64) as f32, s.max)).collect();
+        let f = |t: &Table| t.stats.iter().filter(|s| s.n > 0).map(|s| (s.label, (s.sum / t.frames_reported.max(1) as f64) as f32, s.max)).collect();
         (f(&self.gpu_t), f(&self.cpu_t))
     }
 
@@ -234,5 +241,59 @@ impl Stopwatch {
     }
     pub fn ms(&self) -> f32 {
         self.0.elapsed().as_secs_f32() * 1000.0
+    }
+}
+
+/// Asynchronous copy of a small GPU buffer back to the CPU (a few frames late,
+/// never blocks). Used to read the indirect draw arguments the culling pass
+/// wrote, i.e. how many instances and triangles were actually drawn.
+pub struct BufferPeek {
+    ring: Vec<(wgpu::Buffer, Arc<AtomicBool>, u8, u32)>, // state: 0 free, 1 copied, 2 mapping; tag
+    size: u64,
+    pub latest: Vec<u32>,
+    /// Caller's tag of the frame `latest` belongs to.
+    pub latest_tag: u32,
+}
+
+impl BufferPeek {
+    pub fn new(device: &wgpu::Device, size: u64) -> Self {
+        let ring = (0..3)
+            .map(|_| {
+                let b = device.create_buffer(&wgpu::BufferDescriptor { label: Some("peek"), size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+                (b, Arc::new(AtomicBool::new(false)), 0u8, 0u32)
+            })
+            .collect();
+        BufferPeek { ring, size, latest: vec![], latest_tag: 0 }
+    }
+
+    /// Queue a copy of `src` (call before `submit`).
+    pub fn copy(&mut self, enc: &mut wgpu::CommandEncoder, src: &wgpu::Buffer, tag: u32) {
+        if let Some(r) = self.ring.iter_mut().find(|r| r.2 == 0) {
+            enc.copy_buffer_to_buffer(src, 0, &r.0, 0, self.size);
+            r.2 = 1;
+            r.3 = tag;
+        }
+    }
+
+    /// Call after `submit` (and after the device was polled).
+    pub fn after_submit(&mut self) {
+        for r in &mut self.ring {
+            if r.2 == 1 {
+                let flag = r.1.clone();
+                r.0.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+                    if res.is_ok() {
+                        flag.store(true, Ordering::Release);
+                    }
+                });
+                r.2 = 2;
+            } else if r.2 == 2 && r.1.swap(false, Ordering::AcqRel) {
+                if let Ok(data) = r.0.slice(..).get_mapped_range() {
+                    self.latest = bytemuck::cast_slice::<u8, u32>(&data).to_vec();
+                    self.latest_tag = r.3;
+                }
+                r.0.unmap();
+                r.2 = 0;
+            }
+        }
     }
 }

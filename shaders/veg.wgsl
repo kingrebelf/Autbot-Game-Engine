@@ -2,7 +2,7 @@
 
 struct PassU { view_proj: mat4x4f, params: vec4u }; // params.x view index, y is_shadow
 struct Instance { pos: vec3f, packed: u32 };
-struct Arch { lod_d: vec4f, bound: vec4f };
+struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f };
 
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
@@ -43,7 +43,11 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
     let inst = instances[id];
-    let scale = f32(inst.packed >> 16u) / 16383.75;
+    let arch = archs[inst.packed & 0xffu];
+    let d = length(inst.pos - G.cam_pos.xyz);
+    let base_scale = f32(inst.packed >> 16u) / 16383.75;
+    // far thinning: the surviving instances are drawn larger (see veg_thin in common.wgsl)
+    let scale = base_scale * max(veg_thin(d, arch.bound.y * base_scale, arch.thin.xy, id), 1.0);
     let ang = f32((inst.packed >> 8u) & 0xffu) / 255.0 * 6.2831853;
     let cs = cos(ang);
     let sn = sin(ang);
@@ -63,8 +67,6 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.mat = v.flags & 0xffu;
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     // Far trees dissolve into the terrain canopy layer.
-    let arch = archs[inst.packed & 0xffu];
-    let d = length(inst.pos - G.cam_pos.xyz);
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
     o.seed = id;
     return o;

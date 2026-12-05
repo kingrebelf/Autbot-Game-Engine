@@ -28,6 +28,25 @@ pub struct Settings {
     pub shadow_resolution: u32,
     pub shadow_distance: f32,
     pub shadow_strength: f32,
+    /// Re-render the third / fourth shadow cascade every n-th frame (1 = every frame).
+    pub shadow_update_mid: u32,
+    pub shadow_update_far: u32,
+    /// Shadow caster detail: 1 = one LOD step per shadow texel like a screen pixel, lower = more detail.
+    pub shadow_lod_bias: f32,
+    /// Extra factor on `shadow_lod_bias` for the farthest cascade.
+    pub shadow_far_lod_bias: f32,
+    /// Casters smaller than this many shadow texels are skipped.
+    pub shadow_min_texels: f32,
+    // level of detail and culling
+    /// Random spread of each instance's LOD switch distance (fraction).
+    pub lod_jitter: f32,
+    /// Hi-Z occlusion culling of vegetation against last frame's depth.
+    pub occlusion_culling: bool,
+    /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
+    pub tree_thin_pixels: f32,
+    pub tree_thin_min_keep: f32,
+    /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
+    pub render_scale: f32,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -58,6 +77,16 @@ impl Default for Settings {
             shadow_resolution: 2048,
             shadow_distance: 700.0,
             shadow_strength: 1.0,
+            shadow_update_mid: 2,
+            shadow_update_far: 4,
+            shadow_lod_bias: 1.0,
+            shadow_far_lod_bias: 2.5,
+            shadow_min_texels: 2.0,
+            lod_jitter: 0.12,
+            occlusion_culling: true,
+            tree_thin_pixels: 3.0,
+            tree_thin_min_keep: 0.08,
+            render_scale: 1.0,
             msaa: 4,
             fov: 70.0,
             vsync: false,

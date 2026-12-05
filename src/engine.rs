@@ -64,6 +64,8 @@ pub struct Engine {
     pub input: Input,
     pub exposure_adapt: f32,
     shadow_nodes: Vec<Node>,
+    pub shadow_sched: crate::shadows::ShadowScheduler,
+    shadow_force: bool,
     mesh_failures: HashMap<String, String>,
     deferred: Vec<Deferred>,
     pub quit: bool,
@@ -96,6 +98,8 @@ impl Engine {
             input: Input::default(),
             exposure_adapt: 1.0,
             shadow_nodes: vec![],
+            shadow_sched: crate::shadows::ShadowScheduler::new(),
+            shadow_force: false,
             mesh_failures: HashMap::new(),
             deferred: vec![],
             quit: false,
@@ -299,7 +303,10 @@ impl Engine {
             }
             out
         };
-        let cascades = renderer::cascade_matrices(&corners, sun_dir, &splits, self.renderer.shadow_res, -eye);
+        let _ = &corners;
+        let force_shadows = std::mem::take(&mut self.shadow_force);
+        let shadow_plan = self.shadow_sched.plan(eye, sun_dir, &splits, self.renderer.shadow_res, [1, 1, s.shadow_update_mid, s.shadow_update_far], force_shadows);
+        let cascades = shadow_plan.vp;
         let main_planes = renderer::frustum_planes(&vp, false, true);
         let mut cull_planes = [[Vec4::ZERO; 6]; NUM_VIEWS];
         cull_planes[0] = main_planes;
@@ -319,6 +326,18 @@ impl Engine {
                 self.shadow_nodes.push(*n);
             }
         }
+        // each cascade draws only the terrain that can cast into it
+        let caster_spheres: Vec<Vec4> = self
+            .shadow_nodes
+            .iter()
+            .map(|n| {
+                let (cx, cz) = (n.origin[0] + n.size * 0.5, n.origin[1] + n.size * 0.5);
+                let c = Vec3::new(cx, self.ground(cx, cz), cz) - eye;
+                c.extend(n.size * 1.25 + 20.0)
+            })
+            .collect();
+        let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
+        let shadow_node_counts = crate::shadows::sort_casters(&mut self.shadow_nodes, &caster_spheres, &shadow_planes);
         // entities
         let mut ents = vec![];
         let list: Vec<Entity> = self.scripts.ctx.borrow().entities.clone();
@@ -380,6 +399,8 @@ impl Engine {
             grass_radius: s.grass_distance,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
             ground_d: self.forest.layer_radius(1),
+            cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
+            shadow_node_counts,
         }
     }
 
@@ -426,6 +447,7 @@ impl Engine {
         if (w, h) != (ow, oh) {
             self.renderer.resize(w, h);
         }
+        self.shadow_force = true; // stills never reuse a stale cascade
         let f = self.build_frame(w, h, hud);
         let img = self.renderer.render_to_image(&f.as_frame());
         if (w, h) != (ow, oh) {
@@ -491,6 +513,9 @@ impl Engine {
             format!("time {:02}:{:02}  trees to {:.1} km  world {:.0} km", tod as u32, ((tod.fract()) * 60.0) as u32, self.forest.layer_radius(0) / 1000.0, self.settings.world_size / 1000.0),
             format!("tiles {}  instances {}  nodes {}  draws {}", self.forest.resident_tiles(), self.forest.instance_count(), self.renderer.stats.terrain_nodes, self.renderer.stats.draw_calls),
         ];
+        let st = &self.renderer.stats;
+        lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
+        lines.push(format!("shadow casters {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
         // per-stage timings, wrapped to the panel width
         for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
             let mut line = String::from(tag);
@@ -1105,6 +1130,8 @@ pub struct FrameOwned {
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
     pub ground_d: f32,
+    pub cull: crate::culling::CullFrame,
+    pub shadow_node_counts: [u32; 4],
 }
 
 impl FrameOwned {
@@ -1122,6 +1149,8 @@ impl FrameOwned {
             grass_radius: self.grass_radius,
             lod_d: self.lod_d,
             ground_d: self.ground_d,
+            cull: self.cull,
+            shadow_node_counts: self.shadow_node_counts,
         }
     }
 }
