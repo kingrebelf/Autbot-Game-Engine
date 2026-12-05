@@ -302,7 +302,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown = m.normal;
         if (dot(crown, view) < -0.25) { crown = normalize(crown + view * 0.6); }
         m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist))));
-        m.translucency = b.z * select(1.0, 0.45, needle);
+        m.translucency = b.z * select(1.0, 0.25, needle);
         m.foliage = 1.0;
         m.roughness = 0.62;
         // the face turned towards the ground is the leaf's underside, whichever way the card was wound

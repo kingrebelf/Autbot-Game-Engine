@@ -270,7 +270,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
         Species { height: 2.1, trunk_radius: 0.022, bark: SURF_MAPLE, bark_tile: 0.3, leaf: LEAF_SHRUB, card: 0.42, limbs: 6, branch_n: 5, cards: 8, seed: 808, ..b("bush", Bush) },
-        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 10, cards: 4, seed: 909, ..b("sapling", Sapling) },
+        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 10, cards: 6, seed: 909, ..b("sapling", Sapling) },
         Species { height: 0.85, leaf: LEAF_FERN, limbs: 11, seed: 1010, ..b("fern", Fern) },
         Species { height: 0.75, leaf: LEAF_GRASS, limbs: 4, card: 0.7, seed: 1111, ..b("tallgrass", Card) },
         Species { height: 0.34, leaf: LEAF_FLOWER_W, limbs: 5, card: 0.34, seed: 1212, ..b("flower", Card) },
@@ -1119,10 +1119,17 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.35, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac, 6, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac, 8, sp.form != Form::Bush, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
-            _ => emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3)),
+            _ => {
+                emit_card(&mut mesh, c, d.card_scale, d.bent && (small || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                // the lowest spruce sprays get a second, crossed card: seen edge-on they are still a brush, not a sheet
+                if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < near_y {
+                    let crossed = LeafCard { base: c.base, along: c.along, side: face, len: c.len, width: c.width * 0.8, tint: (c.tint * 3.7).fract() };
+                    emit_card(&mut mesh, &crossed, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                }
+            }
         }
     }
     mesh
@@ -1607,7 +1614,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     }
                     let l0 = mesh_skeleton(&sp, &g.sk, LOD0);
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
+                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.cards >= 8 || sp.leaf == LEAF_SPRUCE { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let mut ysum = 0.0;

@@ -53,9 +53,9 @@ pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
     match cluster {
         LEAF_OAK => Some((LEAF_OAK1, 0.21)),
         LEAF_BIRCH => Some((LEAF_BIRCH1, 0.17)),
-        LEAF_BEECH => Some((LEAF_BEECH1, 0.19)),
+        LEAF_BEECH => Some((LEAF_BEECH1, 0.22)),
         LEAF_MAPLE => Some((LEAF_MAPLE1, 0.30)),
-        LEAF_SHRUB => Some((LEAF_SHRUB1, 0.25)),
+        LEAF_SHRUB => Some((LEAF_SHRUB1, 0.34)),
         _ => None,
     }
 }
@@ -336,7 +336,7 @@ struct Furrow {
     seed: u32,
 }
 
-const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.30, blocks: 1.0, ridge: Vec3::new(0.105, 0.088, 0.072), top: Vec3::new(0.175, 0.165, 0.148), deep: Vec3::new(0.026, 0.019, 0.015), seed: 100 };
+const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.20, blocks: 0.6, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.050, 0.038, 0.030), seed: 100 };
 const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.045, 0.038, 0.032), seed: 300 };
 
 fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
@@ -362,12 +362,12 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     // weathered, paler plate tops; the shoulders keep the warmer inner bark
     c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
     c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.30);
-    c *= (0.86 + 0.20 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.55);
+    c *= (0.86 + 0.20 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.35);
     // crustose lichen and a green algae film in patches, on the plate tops only
     let lichen = smoothstep(0.18, 0.5, pfbm(u, v, 4, 4, 4, s + 31)) * smoothstep(0.6, 0.85, h) * smoothstep(-0.1, 0.4, flake);
     c = mix3(c, Vec3::new(0.25, 0.27, 0.22), lichen * 0.45);
     let algae = smoothstep(0.1, 0.6, pfbm(u, v, 3, 2, 3, s + 35)) * smoothstep(0.3, 0.7, h);
-    c = mix3(c, c * Vec3::new(0.72, 1.0, 0.55), algae * 0.35);
+    c = mix3(c, c * Vec3::new(0.80, 1.0, 0.62), algae * 0.22);
     (c, h, 0.84 + 0.12 * (1.0 - h))
 }
 
@@ -417,7 +417,7 @@ fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let (f1, _, lid) = pworley(u + mott * 0.03, v + wrinkle * 0.02, 7, 7, 58);
     let blot = (1.0 - smoothstep(0.10 + 0.22 * lid, 0.22 + 0.26 * lid, f1 + 0.16 * pfbm(u, v, 22, 22, 3, 59))) * smoothstep(0.66, 0.72, lid);
     let pale = mix3(Vec3::new(0.27, 0.285, 0.25), Vec3::new(0.10, 0.105, 0.085), smoothstep(0.88, 0.90, lid));
-    c = mix3(c, pale, blot * 0.45);
+    c = mix3(c, pale, blot * 0.30);
     let id = pfbm(u, v, 5, 5, 2, 54) * 0.5 + 0.5;
     let patch = smoothstep(0.12, 0.48, pfbm(u, v, 4, 4, 5, 55)) * 0.8;
     c = mix3(c, mix3(Vec3::new(0.16, 0.19, 0.13), Vec3::new(0.20, 0.20, 0.18), id), patch * 0.40);
@@ -446,9 +446,9 @@ fn pine_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let tone = (terrace * 2.3 + id).fract();
     // grey-violet weathered flakes over cinnamon fresh layers; rust-red in the furrow sides
     let mut c = mix3(Vec3::new(0.105, 0.078, 0.066), Vec3::new(0.135, 0.118, 0.112), tone);
-    c = mix3(c, Vec3::new(0.20, 0.10, 0.05), smoothstep(0.55, 0.95, pfbm(u, v, 14, 14, 3, 64) * 0.5 + 0.5 + 0.3 * edge) * 0.55);
+    c = mix3(c, Vec3::new(0.17, 0.10, 0.06), smoothstep(0.55, 0.95, pfbm(u, v, 14, 14, 3, 64) * 0.5 + 0.5 + 0.3 * edge) * 0.30);
     c *= (1.0 - edge * 0.30) * (0.9 + 0.2 * fine);
-    c = mix3(Vec3::new(0.022, 0.013, 0.010), mix3(Vec3::new(0.15, 0.065, 0.032), c, smoothstep(0.25, 0.7, plate)), smoothstep(0.0, 0.45, plate));
+    c = mix3(Vec3::new(0.042, 0.026, 0.020), mix3(Vec3::new(0.12, 0.062, 0.036), c, smoothstep(0.15, 0.5, plate)), smoothstep(0.0, 0.45, plate));
     (c, h, 0.86)
 }
 
@@ -1010,7 +1010,7 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
                     continue;
                 }
                 let c = Vec3::new(0.020, 0.055, 0.028).lerp(Vec3::new(0.045, 0.095, 0.04), rng.next()).lerp(Vec3::new(0.08, 0.15, 0.05), fresh * 0.6);
-                cv.seg(base, tip, nf * 0.0036, nf * 0.0018, c * 0.85, c * 1.2, 0.4, 0.0);
+                cv.seg(base, tip, nf * 0.0024, nf * 0.0012, c * 0.85, c * 1.2, 0.4, 0.0);
             }
         }
     }
