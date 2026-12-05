@@ -339,7 +339,7 @@ struct Furrow {
     seed: u32,
 }
 
-const OAK_BARK: Furrow = Furrow { fx: 11, fy: 3, furrow: 0.20, blocks: 0.6, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.072, 0.056, 0.044), seed: 100 };
+const OAK_BARK: Furrow = Furrow { fx: 15, fy: 3, furrow: 0.20, blocks: 0.4, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.072, 0.056, 0.044), seed: 100 };
 const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.068, 0.058, 0.048), seed: 300 };
 
 fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {

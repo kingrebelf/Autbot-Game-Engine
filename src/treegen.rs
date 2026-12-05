@@ -234,6 +234,10 @@ pub const FALLEN_SPAN: (f32, f32) = (0.0, 11.0);
 pub const WINDTHROW_SPAN: (f32, f32) = (0.0, 13.5);
 /// Vertex flag bit 28 (see veg.wgsl).
 pub const FLAG_LIES: u32 = 1 << 28;
+/// Leaf-by-leaf foliage: drawn only for trees close to the camera (veg.wgsl fades it in by dither).
+pub const FLAG_NEAR: u32 = 1 << 29;
+/// The card a leaf-by-leaf spray stands in for: drawn only when the tree is too far for the leaves.
+pub const FLAG_FAR: u32 = 1 << 30;
 
 pub fn species_catalog() -> Vec<Species> {
     use Form::*;
@@ -734,8 +738,8 @@ const NEAR_TRUNK_MAX_SIDES: u32 = 128;
 const NEAR_TRUNK_TOP: f32 = 2.1;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
-const NEAR_LEAF_HEIGHT: f32 = 6.5;
-const NEAR_LEAF_SPRAYS: usize = 110;
+const NEAR_LEAF_HEIGHT: f32 = 8.5;
+const NEAR_LEAF_SPRAYS: usize = 400;
 const FLAT_CARD_HEIGHT: f32 = 10.0;
 
 const LOD0: Detail = Detail { lod: 0, sides: [16, 8, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: true };
@@ -1173,7 +1177,18 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             Some((layer, frac)) if !small && c.base.y < near_y => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                 // leaves at their true size (a beech leaf is 8 cm, not 18): more of them per shoot instead
-                emit_spray(&mut mesh, c, layer, c.len * frac * 0.78, 9, true, Some((&st, 3)), d.lod, nrm, ao, wind(mid).max(0.3));
+                // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
+                // next to, and as the card for the same tree seen from further off.
+                let v0 = mesh.vertices.len();
+                emit_spray(&mut mesh, c, layer, c.len * frac * 0.86, 13, false, Some((&st, 2)), d.lod, nrm, ao, wind(mid).max(0.3));
+                let v1 = mesh.vertices.len();
+                emit_card(&mut mesh, c, d.card_scale, d.bent, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                for v in &mut mesh.vertices[v0..v1] {
+                    v.flags |= FLAG_NEAR;
+                }
+                for v in &mut mesh.vertices[v1..] {
+                    v.flags |= FLAG_FAR;
+                }
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
