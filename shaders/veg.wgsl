@@ -232,6 +232,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             o.dither.y = min(o.dither.y, f);
         }
     }
+    // Bushes and saplings have no impostor: far off they are a few dark pixels each, specks on a meadow.
+    // They drop out one by one between 180 and 330 m instead.
+    if (arch.bound.z < 3.0 && arch.bound.y < 3.5 && !is_shadow) {
+        let gone = smoothstep(180.0, 330.0, length(inst.pos - cam_l));
+        if (rand_u(id * 11u + 5u) < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+    }
     return o;
 }
 

@@ -1221,7 +1221,10 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     };
     let (near_y, fold_y) = near_y;
     for (i, c) in sk.cards.iter().enumerate() {
-        if i % d.card_keep != 0 {
+        // The second LOD of a broadleaf keeps every bough, each a smaller flat card: at forty to a
+        // hundred and fifty metres a crown of half as many, larger cards is a stack of plates.
+        let broad = !small && single_leaf_of(sp.leaf).is_some();
+        if i % d.card_keep != 0 && !(broad && d.lod == 1) {
             continue;
         }
         // the near LOD of a spruce spends its triangles on the boughs one can touch, not on the top
@@ -1264,6 +1267,17 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                     emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else if d.lod == 0 && single.is_some() && !small {
                     emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                } else if broad {
+                    // (pairs here cost 1.4 ms on the cruise and 2.3 ms on the walk, most of it in the shadow passes)
+                    emit_card(&mut mesh, c, 1.0, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                } else if sp.leaf == LEAF_PINE {
+                    // pine: a tuft is needles all round the shoot, so two or three sprays crossed about its axis
+                    let planes = if d.lod == 0 { 3 } else { 2 };
+                    for k in 0..planes {
+                        let a = (k as f32 + 0.35 * (c.tint * 9.1).fract()) * std::f32::consts::PI / planes as f32;
+                        let part = LeafCard { base: c.base, along: c.along, side: (c.side * a.cos() + face * a.sin()).normalize_or_zero(), len: c.len, width: c.width * 0.86, tint: (c.tint + 0.23 * k as f32).fract() };
+                        emit_card(&mut mesh, &part, d.card_scale * if d.lod == 0 { 1.0 } else { 0.9 }, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    }
                 } else {
                     // (the high spruce sprays that remain are a little larger to keep the crown closed)
                     let grow = if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 { 1.2 } else { 1.0 };

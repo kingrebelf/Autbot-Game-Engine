@@ -217,7 +217,10 @@ fn rand_u(x: u32) -> f32 {
 // Used by the culler and by the vertex shader's cross-fade, which must agree.
 fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
     let jitter = 1.0 + lodp.y * (rand_u(id * 5u + 2u) - 0.5);
-    return dist * G.screen.w * lodp.x / max(scale, 0.5) * jitter;
+    // Pixels coarser than the reference (below 1080p) pull the switches in only by the square root:
+    // a 720p player still stands under real leaves, and the coarser meshes do not get closer than they bear.
+    let px = G.screen.w * lodp.x;
+    return dist * select(px, sqrt(px), px > 1.0) / max(scale, 0.5) * jitter;
 }
 
 fn veg_thin(dist: f32, radius: f32, thin: vec2f, id: u32) -> f32 {
