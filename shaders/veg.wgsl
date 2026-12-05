@@ -330,16 +330,20 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // Blend the true leaf normal with the smooth crown normal: detail up close, calm shading far away.
         var crown = m.normal;
         if (dot(crown, view) < -0.25) { crown = normalize(crown + view * 0.6); }
-        m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist))));
+        let near = 1.0 - smoothstep(2.5, 9.0, dist);
+        m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist)) * (1.0 - 0.3 * near)));
         m.translucency = b.z * select(1.0, 0.25, needle);
+        // the blade thins towards its margin: a bright rim when the sun is behind it
+        m.translucency = min(m.translucency + (1.0 - smoothstep(0.5, 0.85, a.a)) * 0.45 * near, 1.0);
         m.foliage = 1.0;
-        m.roughness = 0.62;
+        // waxy upper cuticle: a sheen that comes and goes with the angle, broken up by the veins
+        m.roughness = mix(0.62, 0.54 + 0.08 * b.z, near * select(1.0, 0.3, needle));
         // the face turned towards the ground is the leaf's underside, whichever way the card was wound
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, vec3f(l * 1.25, l * 1.4, l * 0.9), 0.4);
-            m.roughness = 0.75;
+            m.albedo = mix(m.albedo, vec3f(l * 1.25, l * 1.4, l * 0.9), 0.4) * 0.88;
+            m.roughness = 0.85;
         }
     } else if (mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
         var a: vec4f;
@@ -445,7 +449,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
-        s.f0 = mix(0.03, 0.006, far);
+        s.f0 = mix(select(0.035, 0.02, m.roughness > 0.8), 0.006, far);
         s.wrap = 0.35;
         s.leak = 0.22;
         s.trans = m.albedo * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
@@ -478,6 +482,13 @@ fn veg_alpha(i: VOut) -> f32 {
         let needle = layer == 4 || layer == 5;
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
+        // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
+        // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
+        // temporal anti-aliasing resolve a clean, sharp outline.
+        let w = max(length(duv1), length(duv2)) * 102.4;
+        if (w < 0.45 && a > -0.5 * w) {
+            a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
+        }
     } else if (mat == MAT_IMPOSTOR) {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
