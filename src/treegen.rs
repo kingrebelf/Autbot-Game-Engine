@@ -143,6 +143,8 @@ pub enum Form {
     Fallen,
     /// a whole windthrown tree with its root plate
     Windthrow,
+    /// small ground litter and cover, built in `litter.rs`
+    Litter,
 }
 
 /// Whether an archetype streams with the tree layer or the ground-cover layer.
@@ -216,7 +218,14 @@ pub const ARCH_STUMP: u32 = 22;
 pub const ARCH_TWIGS: u32 = 23;
 pub const ARCH_FALLEN: u32 = 24;
 pub const ARCH_WINDTHROW: u32 = 25;
-pub const ARCH_COUNT: usize = 26;
+// Ground litter (meshes in litter.rs, scattered by the litter layer of forest.rs).
+pub const ARCH_LEAFLITTER: u32 = 26;
+pub const ARCH_CONES: u32 = 27;
+pub const ARCH_PEBBLES: u32 = 28;
+pub const ARCH_MOSSPAD: u32 = 29;
+pub const ARCH_TURF: u32 = 30;
+pub const ARCH_MOUND: u32 = 31;
+pub const ARCH_COUNT: usize = 32;
 /// Length along local +X of the lying deadwood meshes at scale 1 (x0, x1), used to rest them on the ground.
 pub const LOG_SPAN: (f32, f32) = (-3.25, 3.25);
 pub const FALLEN_SPAN: (f32, f32) = (0.0, 11.0);
@@ -284,6 +293,12 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.1, bark: SURF_DEAD, bark_tile: 0.3, seed: 2020, ..b("twigs", Twigs) },
         Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.75, seed: 2121, ..b("fallen", Fallen) },
         Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, seed: 2222, ..b("windthrow", Windthrow) },
+        Species { height: 0.085, ..b("leaflitter", Litter) },
+        Species { height: 0.09, ..b("cones", Litter) },
+        Species { height: 0.045, ..b("pebbles", Litter) },
+        Species { height: 0.15, ..b("mosspad", Litter) },
+        Species { height: 0.30, ..b("turf", Litter) },
+        Species { height: 0.35, ..b("mound", Litter) },
     ]
 }
 
@@ -1648,6 +1663,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                 Form::Fallen => (vec![fallen_mesh(&sp, 0).lies(), fallen_mesh(&sp, 1).lies()], 1.0, true),
                 Form::Windthrow => (vec![windthrow_mesh(&sp, 0).lies(), windthrow_mesh(&sp, 1).lies()], 1.0, true),
                 Form::Twigs => (vec![twigs_mesh(&sp, 0).lies(), twigs_mesh(&sp, 1).lies()], 0.3, false),
+                Form::Litter => crate::litter::build(&sp),
             };
             let (lo, hi) = lods[0].bounds();
             let c = (lo + hi) * 0.5;

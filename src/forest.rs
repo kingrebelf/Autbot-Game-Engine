@@ -197,7 +197,12 @@ impl Forest {
 
     /// (Re)build the layers for the given view distances and planet radius.
     pub fn configure(&mut self, tree_radius: f32, ground_radius: f32, body_radius: f64) {
-        let cfgs = [LayerCfg { tile_size: 128.0, cell: 4.2, radius: tree_radius }, LayerCfg { tile_size: 64.0, cell: 2.1, radius: ground_radius }];
+        let cfgs = [
+            LayerCfg { tile_size: TREE_TILE as f32, cell: TREE_CELL as f32, radius: tree_radius },
+            LayerCfg { tile_size: GROUND_TILE as f32, cell: GROUND_CELL as f32, radius: ground_radius },
+            // fine litter around the camera: leaves, cones, pebbles, moss cushions, grass tufts
+            LayerCfg { tile_size: LITTER_TILE as f32, cell: LITTER_CELL as f32, radius: litter_radius(ground_radius) },
+        ];
         self.layers.clear();
         self.radius = body_radius;
         let mut base = 0;
@@ -280,6 +285,10 @@ impl Forest {
             return uploads;
         }
         let radius = self.radius;
+        // Tiles sit on the datum sphere, the camera stands on terrain that may be hundreds of metres
+        // above it: measure tile distances from the point of the sphere under the camera, or the
+        // short-range layers would never load on high ground.
+        let cam_s = if cam.length_squared() > 1.0 { cam.normalize() * radius } else { cam };
         // 1. receive finished tiles
         while uploads.len() < max_uploads {
             let Ok(res) = self.rx.try_recv() else { break };
@@ -290,7 +299,7 @@ impl Forest {
             }
             let layer = &mut self.layers[res.key.layer as usize];
             let geo = tile_geo(res.key.face as usize, layer.depth, res.key.x, res.key.y, radius);
-            if geo.origin.distance(cam) > layer.cfg.radius as f64 + layer.tile_arc * 1.5 {
+            if geo.origin.distance(cam_s) > layer.cfg.radius as f64 + layer.tile_arc * 1.5 {
                 continue;
             }
             if layer.resident.contains_key(&res.key) {
@@ -310,7 +319,7 @@ impl Forest {
             self.last_scan = Some(cam);
             for layer in self.layers.iter_mut() {
                 let r = layer.cfg.radius as f64 + layer.tile_arc * 1.5;
-                let evict: Vec<TileKey> = layer.resident.iter().filter(|(_, (_, g))| g.origin.distance(cam) > r).map(|(k, _)| *k).collect();
+                let evict: Vec<TileKey> = layer.resident.iter().filter(|(_, (_, g))| g.origin.distance(cam_s) > r).map(|(k, _)| *k).collect();
                 for k in evict {
                     if let Some((slot, _)) = layer.resident.remove(&k) {
                         layer.free.push(slot);
@@ -324,9 +333,9 @@ impl Forest {
             self.wanted.clear();
             for (li, layer) in self.layers.iter().enumerate() {
                 // ground cover is cheap to see; prioritise it slightly
-                let prio = if li == 1 { 0.5 } else { 1.0 };
+                let prio = [1.0, 0.5, 0.25][li.min(2)];
                 for face in 0..6 {
-                    scan(face, 0, 0, 0, layer, li as u8, cam, radius, prio, &mut self.wanted);
+                    scan(face, 0, 0, 0, layer, li as u8, cam_s, radius, prio, &mut self.wanted);
                 }
             }
             // nearest last, so they pop first
@@ -464,6 +473,9 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
     let seed = body.seed ^ (key.layer as u32 * 0x9e37) ^ ((face as u32 + 1) * 0x85eb_ca6b);
     let (gx0, gy0) = ((key.x * cells) as i32, (key.y * cells) as i32);
     let layer_z = key.layer as i32;
+    // Large props (boulders, deadwood, stumps) on and around this tile, and the ground they occupy.
+    let big: Vec<BigProp> = if key.layer >= 1 { big_props_near(face, (u_lo, v_lo), (u_lo + s, v_lo + s), body, stamps) } else { vec![] };
+    let keep_clear: Vec<(DVec3, DVec3, f32)> = big.iter().flat_map(|b| b.keep_clear.iter().copied()).collect();
     for j in 0..cells as i32 {
         for i in 0..cells as i32 {
             if out.len() >= TILE_CAP {
@@ -511,6 +523,52 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
             let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
             let ch = body.climate_height(h, up);
+            if key.layer == 2 {
+                // ---- fine litter and ground cover (see litter.rs for the meshes)
+                let forest = procgen::smoothstep(0.1, 0.5, dens);
+                let broad = 1.0 - conif;
+                let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
+                let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
+                let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
+                let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
+                // nothing loose stays beyond about 40 degrees; leaves and needles creep off from 26
+                // degrees and are gone by 37 (the same band where terrain.wgsl bares the soil)
+                let rests = 1.0 - procgen::smoothstep(0.20, 0.26, slope);
+                let lit_slope = 1.0 - procgen::smoothstep(0.10, 0.20, slope);
+                // grass thins out where grass.wgsl thins it: steep ground, the shore, the tree line
+                let grass_ok = if barren { 0.0 } else { (1.0 - procgen::smoothstep(0.13, 0.23, slope)) * procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 2.5, h) * (1.0 - procgen::smoothstep(body.biome.treeline[0] + 50.0, body.biome.treeline[1], ch)) };
+                let open = 1.0 - forest;
+                let grass_patch = procgen::smoothstep(0.4, 0.65, f2(17, 9, 2, 0xe3));
+                let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
+                let damp = procgen::smoothstep(0.55, 0.85, moist);
+                let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok) };
+                // (archetype, probability, min scale, max scale, clearance from large props in metres)
+                let table: [(u32, f32, f32, f32, f32); 10] = [
+                    (ARCH_LEAFLITTER, fl * broad * 0.62, 0.8, 1.3, -0.1),
+                    (ARCH_CONES, fl * conif * 0.16, 0.8, 1.2, 0.0),
+                    (ARCH_TWIGS, fl * 0.05, 0.3, 0.6, 0.1),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { (forest * damp * 0.12 + riparian * 0.05) * rests }, 0.7, 1.6, 0.05),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08) * rests, 0.6, 1.8, 0.0),
+                    (ARCH_MUSHROOM, fl * moist * 0.012, 0.7, 1.4, 0.15),
+                    (ARCH_TURF, fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10, 0.7, 1.4, 0.15),
+                    (ARCH_HERB, fo * 0.06 + fl * broad * 0.03, 0.7, 1.3, 0.15),
+                    (ARCH_FLOWER, fo * flower_patch * 0.025, 0.8, 1.2, 0.15),
+                    (ARCH_FLOWER2, fo * flower_patch * 0.025, 0.8, 1.2, 0.15),
+                ];
+                let mut pick = r1;
+                for (arch, prob, s0, s1, pad) in table {
+                    if pick < prob {
+                        let t = r2 * r2 * 0.6 + r2 * 0.4;
+                        let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
+                        if clear_gap(dir * (radius + h as f64), &keep_clear) >= pad {
+                            out.push(Instance::tilted(local(0.0), arch, rot, scale, tilt_n));
+                        }
+                        break;
+                    }
+                    pick -= prob;
+                }
+                continue;
+            }
             if key.layer == 0 {
                 // Stand density: open mature stands (trees ~8 m apart) to young thickets (~4.5 m).
                 let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge);
@@ -574,84 +632,15 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let rests = 1.0 - procgen::smoothstep(0.20, 0.26, slope);
                 let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
 
-                // ---- large props: a fixed slice of the lattice cells, known from the hash alone, so the
-                // small plants of neighbouring cells can keep clear of them cheaply.
+
+                // ---- large props: a fixed slice of the lattice cells (known from the hash alone);
+                // they were generated up front (see `big_props_near`), so small plants can keep
+                // clear of their whole footprint, including props of the neighbouring tiles.
                 if r1 < BIG_SLICE {
-                    let pick = r1 / BIG_SLICE;
-                    let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
-                    let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
-                    let big: [(u32, f32); 5] = [
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
-                        (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
-                        (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
-                        (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
-                        (ARCH_STUMP, 0.0010 * dead / BIG_SLICE),
-                    ];
-                    let mut pk = pick;
-                    let mut chosen = None;
-                    for (a, pr) in big {
-                        if pk < pr {
-                            chosen = Some(a);
-                            break;
-                        }
-                        pk -= pr;
-                    }
-                    let Some(arch) = chosen else { continue };
-                    let t = r2 * r2 * 0.6 + r2 * 0.4;
-                    // ground point (tile frame) at a horizontal offset from this cell's point
-                    let ground = |dx: f32, dz: f32| -> Vec3 {
-                        let d = (dir * radius + geo.frame.x_axis * dx as f64 + geo.frame.z_axis * dz as f64).normalize();
-                        let hh = body.height_dir(d, stamps);
-                        (inv * (d * (radius + hh as f64) - geo.origin)).as_vec3()
-                    };
-                    let here = local(0.0);
-                    let trees = tree_candidates(face, dir, radius, body.seed, &geo);
-                    let hits_tree = |a: Vec2, b: Vec2, r: f32| trees.iter().any(|t| seg_dist(*t, a, b) < r + 0.55);
-                    match arch {
-                        ARCH_BOULDER => {
-                            let scale = Instance::quantize_scale(0.5 + 1.0 * t);
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.6 * scale) {
-                                continue;
-                            }
-                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, arch, rot, scale, tilt_n));
-                        }
-                        ARCH_STUMP => {
-                            let scale = Instance::quantize_scale(0.7 + 0.7 * t);
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 0.5) {
-                                continue;
-                            }
-                            out.push(Instance::tilted(here, arch, rot, scale, tilt_n));
-                        }
-                        _ => {
-                            // Trees fall downhill more often than not; old logs lie any way they ended up.
-                            let steepness = tilt_n.length();
-                            let mut yaw = rot;
-                            if steepness > 0.06 {
-                                let down = tilt_n.y.atan2(tilt_n.x) / std::f32::consts::TAU;
-                                let w = rnd(0x59);
-                                yaw = if arch != ARCH_LOG || w < 0.6 { down + (r3 - 0.5) * 0.14 } else { down + 0.25 + (r3 - 0.5) * 0.12 };
-                            }
-                            let yaw = Instance::quantize_yaw(yaw);
-                            let ang = yaw * std::f32::consts::TAU;
-                            let axis = Vec2::new(ang.cos(), ang.sin());
-                            let (span, s0, s1, lift) = match arch {
-                                ARCH_LOG => (LOG_SPAN, 0.7, 1.25, 0.0),
-                                ARCH_FALLEN => (FALLEN_SPAN, 0.7, 1.2, 0.0),
-                                _ => (WINDTHROW_SPAN, 0.75, 1.25, 0.0),
-                            };
-                            let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
-                            // a snapped top lies beside its stump: butt a little way down the fall line
-                            let off = if arch == ARCH_FALLEN { axis * (0.5 + 0.9 * rnd(0x5a)) } else { Vec2::ZERO };
-                            if let Some((pos, tilt)) = rest_on_ground(&ground, off, axis, (span.0 * scale, span.1 * scale), tilt_n) {
-                                let a2 = Vec2::new(pos.x, pos.z) + axis * span.0 * scale;
-                                let b2 = Vec2::new(pos.x, pos.z) + axis * span.1 * scale;
-                                if hits_tree(a2, b2, 0.35 * scale) {
-                                    continue;
-                                }
-                                out.push(Instance::tilted(pos + Vec3::Y * lift, arch, yaw, scale, tilt));
-                                if arch == ARCH_FALLEN && out.len() < TILE_CAP {
-                                    out.push(Instance::tilted(here, ARCH_STUMP, r3, scale, tilt_n));
-                                }
+                    if let Some(bp) = big.iter().find(|b| b.cell == (gx, gy)) {
+                        for inst in &bp.insts {
+                            if out.len() < TILE_CAP {
+                                out.push(*inst);
                             }
                         }
                     }
@@ -659,31 +648,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 }
 
                 // ---- small ground cover
-                // keep clear of large props in the neighbouring cells (their cells are known from the hash)
-                let mut blocked = false;
-                'near: for dj in -1..=1 {
-                    for di in -1..=1 {
-                        if di == 0 && dj == 0 {
-                            continue;
-                        }
-                        let (nx, ny) = (gx + di, gy + dj);
-                        let r1n = (procgen::hash3(nx, ny, layer_z, seed ^ 0x51) >> 8) as f32 * (1.0 / 16_777_216.0);
-                        if r1n < BIG_SLICE {
-                            let hn = procgen::hash3(nx, ny, layer_z, seed);
-                            let ox = (di as f64 + (hn & 0xffff) as f64 / 65535.0 - jx) * cell_uv;
-                            let oy = (dj as f64 + (hn >> 16) as f64 / 65535.0 - jy) * cell_uv;
-                            // face coordinates to metres (close enough for a clearance test)
-                            let m = radius * std::f64::consts::FRAC_PI_4 * (keep as f64).sqrt();
-                            if (ox * ox + oy * oy).sqrt() * m < 1.25 {
-                                blocked = true;
-                                break 'near;
-                            }
-                        }
-                    }
-                }
-                if blocked {
-                    continue;
-                }
+                let gap = clear_gap(dir * (radius + h as f64), &keep_clear);
                 let fern_patch = clump(3, 6, 0xe1, 0.42, 0.62);
                 let flower_patch = clump(15, 8, 0xe2, 0.56, 0.7);
                 let grass_patch = clump(17, 9, 0xe3, 0.4, 0.65);
@@ -707,7 +672,15 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     if pick < prob {
                         let t = r2 * r2 * 0.6 + r2 * 0.4;
                         let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
-                        out.push(Instance::tilted(local(sink * scale), arch, rot, scale, tilt_n));
+                        // fronds and stems must not poke through deadwood anywhere along its length
+                        let pad = match arch {
+                            ARCH_ROCK => -0.2,
+                            ARCH_FERN | ARCH_BUSH | ARCH_SAPLING | ARCH_TALLGRASS => 0.35 * scale,
+                            _ => 0.15,
+                        };
+                        if gap >= pad {
+                            out.push(Instance::tilted(local(sink * scale), arch, rot, scale, tilt_n));
+                        }
                         break;
                     }
                     pick -= prob;
@@ -720,9 +693,265 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
 
 /// Fraction of the ground-cover lattice cells reserved for large props (boulders, deadwood, stumps).
 const BIG_SLICE: f32 = 0.035;
-/// Lattice of the tree layer (must match `Forest::configure`).
+
+/// Lattices of the streaming layers (must match `Forest::configure`).
 const TREE_TILE: f64 = 128.0;
 const TREE_CELL: f64 = 4.2;
+const GROUND_TILE: f64 = 64.0;
+const GROUND_CELL: f64 = 2.1;
+const LITTER_TILE: f64 = 16.0;
+const LITTER_CELL: f64 = 0.5;
+
+/// View distance of the fine litter layer for a given ground-cover distance (37 m at High).
+pub fn litter_radius(ground_radius: f32) -> f32 {
+    (ground_radius * 0.17).clamp(16.0, 64.0)
+}
+
+/// (quadtree depth, cells per tile edge) of a layer lattice on a body, as `Forest::configure` computes them.
+fn lattice_of(radius: f64, tile: f64, cell: f64) -> (u32, u32) {
+    let depth = (face_arc(radius) / tile).log2().ceil().clamp(0.0, 30.0) as u32;
+    let tile_arc = face_arc(radius) / (1u64 << depth) as f64;
+    (depth, ((tile_arc / cell).round() as u32).clamp(1, 32))
+}
+
+/// A large prop of the ground-cover layer with everything that belongs to it.
+pub struct BigProp {
+    /// its lattice cell (global cell coordinates of the ground-cover layer on this face)
+    pub cell: (i32, i32),
+    /// the prop and its companions (stump of a snapped tree, soil of a windthrow, leaves banked
+    /// against a log), in the frame of the tile that owns the cell
+    pub insts: Vec<Instance>,
+    /// ground it occupies: capsules (end, end, radius) in the body frame
+    pub keep_clear: Vec<(DVec3, DVec3, f32)>,
+}
+
+/// Distance from `p` (body frame) to the nearest occupied capsule, minus its radius (large when there is none).
+fn clear_gap(p: DVec3, caps: &[(DVec3, DVec3, f32)]) -> f32 {
+    let mut gap = f32::MAX;
+    for (a, b, r) in caps {
+        let ab = *b - *a;
+        let l2 = ab.length_squared();
+        let t = if l2 > 1e-9 { ((p - *a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        gap = gap.min((p - (*a + ab * t)).length() as f32 - r);
+    }
+    gap
+}
+
+/// Every large prop whose cell lies in the face rectangle `lo`..`hi` (face
+/// coordinates) or within about 16 m of it. Cheap: only the few percent of
+/// cells whose hash puts them in the large-prop slice are evaluated.
+fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, stamps: &[Stamp]) -> Vec<BigProp> {
+    let (depth, cells) = lattice_of(body.radius, GROUND_TILE, GROUND_CELL);
+    let n = (1i64 << depth) * cells as i64;
+    let cell_uv = 2.0 / n as f64;
+    let margin = 8;
+    let c = |x: f64| ((x + 1.0) / cell_uv).floor() as i64;
+    let (x0, x1) = ((c(lo.0) - margin).max(0), (c(hi.0) + margin).min(n - 1));
+    let (y0, y1) = ((c(lo.1) - margin).max(0), (c(hi.1) + margin).min(n - 1));
+    let mut out = vec![];
+    for gy in y0..=y1 {
+        for gx in x0..=x1 {
+            if let Some(b) = big_prop_at(face, gx as i32, gy as i32, depth, cells, body, stamps) {
+                out.push(b);
+            }
+        }
+    }
+    out
+}
+
+/// The large prop of one ground-cover cell, if it has one. Evaluated in the
+/// frame of the tile that owns the cell, so every tile that asks gets the
+/// identical answer (that tile draws it; its neighbours keep clear of it).
+fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Option<BigProp> {
+    let radius = body.radius;
+    let seed = body.seed ^ 0x9e37 ^ ((face as u32 + 1) * 0x85eb_ca6b);
+    let rnd = |k: u32| (procgen::hash3(gx, gy, 1, seed ^ k) >> 8) as f32 * (1.0 / 16_777_216.0);
+    let r1 = rnd(0x51);
+    if r1 >= BIG_SLICE {
+        return None;
+    }
+    let (tx, ty) = (gx as u32 / cells, gy as u32 / cells);
+    if rnd(0x57) > tile_keep(face, depth, tx, ty) {
+        return None;
+    }
+    let geo = tile_geo(face, depth, tx, ty, radius);
+    let inv = geo.frame.transpose();
+    let cell_uv = 2.0 / ((1u64 << depth) as f64 * cells as f64);
+    let h0 = procgen::hash3(gx, gy, 1, seed);
+    let (jx, jy) = ((h0 & 0xffff) as f64 / 65535.0, (h0 >> 16) as f64 / 65535.0);
+    let dir = cube_dir(face, -1.0 + (gx as f64 + jx) * cell_uv, -1.0 + (gy as f64 + jy) * cell_uv);
+    let up = dir.as_vec3();
+    let p = WPos::from_d(dir * radius);
+    let (r2, r3) = (rnd(0x52), rnd(0x53));
+    let h = body.height(p, up, stamps);
+    if h < body.sea_level + 0.5 {
+        return None;
+    }
+    let nrm = body.normal_dir(dir, stamps, 1.0);
+    let slope = 1.0 - nrm.dot(up);
+    let nl = (inv * nrm.as_dvec3()).as_vec3();
+    let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
+    let dens = body.forest_density(p, up, h, slope);
+    if procgen::cleared(p, stamps) {
+        return None;
+    }
+    let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
+    let rot = r3;
+    let f2 = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, body.seed ^ sd) * 0.5 + 0.5;
+    let near_water = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 14.0, h) } else { 0.0 };
+    let moist = (procgen::fbm3(p, 13, 12, 3, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
+    let conif = body.conifer_factor(p, up, h);
+    let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
+    let ch = body.climate_height(h, up);
+    let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
+    let forest = procgen::smoothstep(0.1, 0.5, dens);
+    let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
+    let rests = 1.0 - procgen::smoothstep(0.20, 0.26, slope);
+    let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
+    let mut out: Vec<Instance> = vec![];
+    let mut keep_clear: Vec<(DVec3, DVec3, f32)> = vec![];
+    // tile-frame point (x, height, z) -> body frame
+    let to_body = |l: Vec3| geo.origin + geo.frame * l.as_dvec3();
+    'prop: {
+        {
+                    let pick = r1 / BIG_SLICE;
+                    let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
+                    let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
+                    let big: [(u32, f32); 5] = [
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky) * rests / BIG_SLICE).min(0.5)),
+                        (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
+                        (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
+                        (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
+                        (ARCH_STUMP, 0.0010 * dead / BIG_SLICE),
+                    ];
+                    let mut pk = pick;
+                    let mut chosen = None;
+                    for (a, pr) in big {
+                        if pk < pr {
+                            chosen = Some(a);
+                            break;
+                        }
+                        pk -= pr;
+                    }
+                    let Some(arch) = chosen else { break 'prop };
+                    let t = r2 * r2 * 0.6 + r2 * 0.4;
+                    // ground point (tile frame) at a horizontal offset from this cell's point
+                    let ground = |dx: f32, dz: f32| -> Vec3 {
+                        let d = (dir * radius + geo.frame.x_axis * dx as f64 + geo.frame.z_axis * dz as f64).normalize();
+                        let hh = body.height_dir(d, stamps);
+                        (inv * (d * (radius + hh as f64) - geo.origin)).as_vec3()
+                    };
+                    let here = local(0.0);
+                    let trees = tree_candidates(face, dir, radius, body.seed, &geo);
+                    let hits_tree = |a: Vec2, b: Vec2, r: f32| trees.iter().any(|t| seg_dist(*t, a, b) < r + 0.55);
+                    match arch {
+                        ARCH_BOULDER => {
+                            let scale = Instance::quantize_scale(0.5 + 1.0 * t);
+                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.6 * scale) {
+                                break 'prop;
+                            }
+                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, arch, rot, scale, tilt_n));
+                            keep_clear.push((to_body(here), to_body(here), 1.5 * scale));
+                        }
+                        ARCH_STUMP => {
+                            let scale = Instance::quantize_scale(0.7 + 0.7 * t);
+                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 0.5) {
+                                break 'prop;
+                            }
+                            out.push(Instance::tilted(here, arch, rot, scale, tilt_n));
+                            keep_clear.push((to_body(here), to_body(here), 0.45 * scale));
+                        }
+                        _ => {
+                            // Trees fall downhill more often than not; old logs lie any way they ended up.
+                            let steepness = tilt_n.length();
+                            let mut yaw = rot;
+                            if steepness > 0.06 {
+                                let down = tilt_n.y.atan2(tilt_n.x) / std::f32::consts::TAU;
+                                let w = rnd(0x59);
+                                yaw = if arch != ARCH_LOG || w < 0.6 { down + (r3 - 0.5) * 0.14 } else { down + 0.25 + (r3 - 0.5) * 0.12 };
+                            }
+                            let yaw = Instance::quantize_yaw(yaw);
+                            let ang = yaw * std::f32::consts::TAU;
+                            let axis = Vec2::new(ang.cos(), ang.sin());
+                            // (span along the trunk, scale range, trunk radius at scale 1)
+                            let (span, s0, s1, trunk_r) = match arch {
+                                ARCH_LOG => (LOG_SPAN, 0.7, 1.25, 0.24),
+                                ARCH_FALLEN => (FALLEN_SPAN, 0.7, 1.2, 0.25),
+                                _ => (WINDTHROW_SPAN, 0.75, 1.25, 0.30),
+                            };
+                            let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
+                            // a snapped top lies beside its stump: butt a little way down the fall line
+                            let off = if arch == ARCH_FALLEN { axis * (0.5 + 0.9 * rnd(0x5a)) } else { Vec2::ZERO };
+                            let Some((pos, tilt)) = rest_on_ground(&ground, off, axis, (span.0 * scale, span.1 * scale), tilt_n) else { break 'prop };
+                            let a2 = Vec2::new(pos.x, pos.z) + axis * span.0 * scale;
+                            let b2 = Vec2::new(pos.x, pos.z) + axis * span.1 * scale;
+                            if hits_tree(a2, b2, 0.35 * scale) {
+                                break 'prop;
+                            }
+                            out.push(Instance::tilted(pos, arch, yaw, scale, tilt));
+                            // point on the prop's axis (tile frame), following its tilt
+                            let along = |x: f32, side: f32| {
+                                let q = Vec2::new(pos.x, pos.z) + axis * x + Vec2::new(-axis.y, axis.x) * side;
+                                Vec3::new(q.x, pos.y - tilt.dot(q - Vec2::new(pos.x, pos.z)), q.y)
+                            };
+                            // the whole trunk keeps small plants out, not just its middle; limbs and
+                            // broken crowns of fallen tops need more room than a bare log
+                            let reach = if arch == ARCH_LOG { trunk_r + 0.12 } else { trunk_r + 0.3 };
+                            keep_clear.push((to_body(along(span.0 * scale, 0.0)), to_body(along(span.1 * scale, 0.0)), reach * scale));
+                            if arch == ARCH_FALLEN {
+                                out.push(Instance::tilted(here, ARCH_STUMP, r3, scale, tilt_n));
+                                keep_clear.push((to_body(here), to_body(here), 0.45 * scale));
+                            }
+                            if arch == ARCH_WINDTHROW {
+                                // the upturned root plate, the scar it tore out and the soil slumped beneath it
+                                out.push(Instance::tilted(pos, ARCH_MOUND, yaw, scale, tilt));
+                                keep_clear.push((to_body(along(-1.9 * scale, 0.0)), to_body(along(0.5 * scale, 0.0)), 1.6 * scale));
+                            }
+                            // Leaves drift against deadwood: banked on the uphill side where the log lies
+                            // across the slope, a thinner line on one side on level ground. Broadleaf stands only.
+                            if conif < 0.6 && !barren {
+                                let perp = Vec2::new(-axis.y, axis.x);
+                                // tilt points downhill; the uphill side is against it
+                                let cross = -tilt_n.dot(perp);
+                                let side = if cross.abs() > 0.05 { cross.signum() } else if rnd(0x5b) < 0.5 { 1.0 } else { -1.0 };
+                                let banked = procgen::smoothstep(0.05, 0.25, cross.abs());
+                                let rows: &[(f32, f32, f32)] = if banked > 0.3 { &[(0.34, 0.035, 1.3), (0.10, 0.10, 1.15)] } else { &[(0.22, 0.03, 1.15)] };
+                                let len = (span.1 - span.0) * scale * if arch == ARCH_LOG { 1.0 } else { 0.45 };
+                                let n = (len / 0.55) as usize;
+                                for k in 0..n {
+                                    let x = span.0 * scale + (k as f32 + 0.5) * len / n as f32 + (rnd(0x60 + k as u32) - 0.5) * 0.3;
+                                    for (ri, &(gap, lift, sc)) in rows.iter().enumerate() {
+                                        if rnd(0x80 + (k * 2 + ri) as u32) > 0.55 + 0.4 * banked {
+                                            continue;
+                                        }
+                                        let d = (trunk_r * scale + gap) * side;
+                                        let q = Vec2::new(pos.x, pos.z) + axis * x + perp * d;
+                                        let g = ground(q.x - here.x, q.y - here.z);
+                                        out.push(Instance::tilted(g + Vec3::Y * lift * banked.max(0.3), ARCH_LEAFLITTER, rnd(0xa0 + (k * 2 + ri) as u32), sc, tilt_n));
+                                    }
+                                }
+                            }
+                        }
+                    }
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(BigProp { cell: (gx, gy), insts: out, keep_clear })
+}
+
+/// Area of a tile relative to one at the face centre (cells are thinned by it,
+/// so the density per square metre is the same all over the globe).
+fn tile_keep(face: usize, depth: u32, x: u32, y: u32) -> f32 {
+    let s = 2.0 / (1u64 << depth) as f64;
+    let (uc, vc) = (-1.0 + (x as f64 + 0.5) * s, -1.0 + (y as f64 + 0.5) * s);
+    let e = 1e-4;
+    let p0 = cube_dir(face, uc, vc);
+    let area = (cube_dir(face, uc + e, vc) - p0).cross(cube_dir(face, uc, vc + e) - p0).length() / (e * e * std::f64::consts::FRAC_PI_4 * std::f64::consts::FRAC_PI_4);
+    area.min(1.0) as f32
+}
+
 
 fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;

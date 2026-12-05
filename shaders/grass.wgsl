@@ -57,7 +57,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         + t2 * (terrain_height(0u, wpos_add(wp, -t2 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t2 * 0.6), sp.dir)));
     let slope = 1.0 - dot(nb, sp.dir);
     let dens_forest = forest_density(0u, wp, sp.dir, h, slope);
-    var amount = (1.0 - dens_forest * 0.75) * (1.0 - smoothstep(0.3, 0.5, slope)) * vegetation_mask(0u, wp);
+    var amount = (1.0 - dens_forest * 0.75) * (1.0 - smoothstep(0.13, 0.23, slope)) * vegetation_mask(0u, wp);
     let tl = PL.bodies[0].biome0.zw;
     amount *= smoothstep(body_sea(0u) + 1.0, body_sea(0u) + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);

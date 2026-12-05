@@ -103,6 +103,9 @@ pub struct Engine {
     pub sites: Vec<Site>,
     pub stamps: Vec<StampDef>,
     body_stamps: Vec<Arc<Vec<Stamp>>>,
+    /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
+    /// taken at: such entities lean with the slope like scattered vegetation does.
+    tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
     /// the body whose frame the player is in
     pub frame_body: usize,
     /// render-frame anchor on the frame body: (up, east)
@@ -180,6 +183,7 @@ impl Engine {
             sites,
             stamps: vec![],
             body_stamps: vec![Arc::new(vec![]); n],
+            tree_normals: Default::default(),
             frame_body: home,
             anchor: None,
             prev_eye: DVec3::ZERO,
@@ -267,6 +271,7 @@ impl Engine {
             per[b].push(Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff });
         }
         self.body_stamps = per.into_iter().map(Arc::new).collect();
+        self.tree_normals.clear(); // the ground may have changed under them
         self.terrain.clear_cache();
         self.forest.invalidate();
     }
@@ -759,7 +764,21 @@ impl Engine {
                 if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
                     if bi == fb {
                         let lp = (site_frame.transpose() * (wp - site_origin)).as_vec3();
-                        extra.push(crate::forest::Instance::new(lp, ai as u32, (e.rotation[0] / 360.0).rem_euclid(1.0), e.scale[1]));
+                        // Entities resting on the ground follow its slope (cached: recomputed only when moved).
+                        let mut tilt = glam::Vec2::ZERO;
+                        if e.snap_to_ground {
+                            let n = match self.tree_normals.get(&e.id) {
+                                Some((at, n)) if *at == e.position => *n,
+                                _ => {
+                                    let n = self.cosmos.bodies[bi].data.normal_dir(wp.normalize(), &self.body_stamps[bi], 1.0);
+                                    self.tree_normals.insert(e.id, (e.position, n));
+                                    n
+                                }
+                            };
+                            let nl = (site_frame.transpose() * n.as_dvec3()).as_vec3();
+                            tilt = glam::Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
+                        }
+                        extra.push(crate::forest::Instance::tilted(lp, ai as u32, (e.rotation[0] / 360.0).rem_euclid(1.0), e.scale[1], tilt));
                     }
                     continue;
                 }

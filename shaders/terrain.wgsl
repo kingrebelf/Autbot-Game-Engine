@@ -122,54 +122,82 @@ struct GroundMat {
     canopy: f32,   // 1 where this pixel is distant tree canopy rather than ground
 };
 
-struct GroundTex { a: vec4f, b: vec4f };
+// a: albedo + height, b: normal.xy + roughness + AO, w: the detail normal as a
+// world-space offset (so layers projected from the top and from the sides blend).
+struct GroundTex { a: vec4f, b: vec4f, w: vec3f };
+
+const FAR_SOFT: f32 = 16.0;   // organic layers: the far tile only carries colour drift, not 9x enlarged leaves
 
 // One ground layer at two scales: a detailed tile near the camera and a
-// larger one further out. `uvf` is in far-tile units.
-fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32) -> GroundTex {
+// larger one further out. `uvf` is in far-tile units. `soft` > 1 blurs the far
+// tile (litter, turf, moss, soil: a leaf must never be drawn a metre long); with
+// `soft` = 1 the far tile keeps its shapes and relief (rock beds, scree).
+fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, soft: f32) -> GroundTex {
     var t: GroundTex;
     // the far sample is rotated so its repetition never lines up with the near one
-    let ruv = vec2f(uvf.x * 0.8 - uvf.y * 0.6, uvf.x * 0.6 + uvf.y * 0.8);
-    let rdx = vec2f(dxf.x * 0.8 - dxf.y * 0.6, dxf.x * 0.6 + dxf.y * 0.8);
-    let rdy = vec2f(dyf.x * 0.8 - dyf.y * 0.6, dyf.x * 0.6 + dyf.y * 0.8);
+    // (layers with structure that must keep its direction, such as rock beds, are shifted instead)
+    var ruv = uvf + vec2f(0.37, 0.61);
+    var rdx = dxf;
+    var rdy = dyf;
+    if (soft > 1.0) {
+        ruv = vec2f(uvf.x * 0.8 - uvf.y * 0.6, uvf.x * 0.6 + uvf.y * 0.8);
+        rdx = vec2f(dxf.x * 0.8 - dxf.y * 0.6, dxf.x * 0.6 + dxf.y * 0.8) * soft;
+        rdy = vec2f(dyf.x * 0.8 - dyf.y * 0.6, dyf.x * 0.6 + dyf.y * 0.8) * soft;
+    }
     let fa = textureSampleGrad(ground_a, ground_samp, ruv, layer, rdx, rdy);
     t.a = fa;
     t.b = vec4f(0.5, 0.5, 0.85, 1.0);
+    var fn2 = vec2f(0.0);
+    if (soft <= 1.0) {
+        t.b = textureSampleGrad(ground_b, ground_samp, ruv, layer, rdx, rdy);
+        fn2 = t.b.xy * 2.0 - 1.0;
+    }
+    var nn2 = fn2;
     if (near_w > 0.0) {
         let na = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, layer, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL);
         let nb = textureSampleGrad(ground_b, ground_samp, uvf * TILE_FAR_MUL, layer, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL);
         // keep the large-scale colour variation of the far tile under the near detail
-        let far_avg = textureSampleLevel(ground_a, ground_samp, ruv, layer, 5.0);
+        var far_avg = fa;
+        if (soft <= 1.0) { far_avg = textureSampleLevel(ground_a, ground_samp, ruv, layer, 5.0); }
         let near_avg = textureSampleLevel(ground_a, ground_samp, uvf * TILE_FAR_MUL, layer, 9.0);
         let tinted = vec4f(na.rgb * clamp(far_avg.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.6), vec3f(1.6)), na.a);
         t.a = mix(fa, tinted, near_w);
         t.b = mix(t.b, nb, near_w);
+        // near bumps ride on the far relief instead of replacing it
+        nn2 = fn2 * (1.0 - 0.5 * near_w) + (nb.xy * 2.0 - 1.0) * near_w;
     }
+    t.b = vec4f(nn2 * 0.5 + 0.5, t.b.zw);
+    t.w = vec3f(nn2.x, 0.0, nn2.y);
     return t;
 }
 
 // A ground layer on a steep face: projected from the two sides instead of from
 // above, so the texture does not stretch down cliffs. `p`, `dx`, `dy` are the
-// position and its screen derivatives in far-tile units.
-fn ground_steep(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32) -> GroundTex {
+// position and its screen derivatives in far-tile units. The texture's v axis
+// runs up the face, which is what the bedding of the rock layer expects.
+fn ground_steep(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32, soft: f32) -> GroundTex {
     if (steep <= 0.0) { return top; }
     let wx = n.x * n.x / (n.x * n.x + n.z * n.z + 1e-5);
     var side: GroundTex;
-    if (wx > 0.02) { side = ground_layer(layer, p.zy, dx.zy, dy.zy, near_w); }
-    if (wx < 0.98) {
-        let c = ground_layer(layer, p.xy, dx.xy, dy.xy, near_w);
-        if (wx > 0.02) { side = GroundTex(mix(c.a, side.a, wx), mix(c.b, side.b, wx)); } else { side = c; }
+    if (wx > 0.02) {
+        side = ground_layer(layer, p.zy, dx.zy, dy.zy, near_w, soft);
+        let q = side.b.xy * 2.0 - 1.0;
+        side.w = vec3f(0.0, q.y, q.x);
     }
-    // the tangent frame differs on a side projection: keep the relief, flatten the normal detail
-    side.b = vec4f(0.5, 0.5, side.b.z, side.b.w);
-    return GroundTex(mix(top.a, side.a, steep), mix(top.b, side.b, steep));
+    if (wx < 0.98) {
+        var c = ground_layer(layer, p.xy, dx.xy, dy.xy, near_w, soft);
+        let q = c.b.xy * 2.0 - 1.0;
+        c.w = vec3f(q.x, q.y, 0.0);
+        if (wx > 0.02) { side = GroundTex(mix(c.a, side.a, wx), mix(c.b, side.b, wx), mix(c.w, side.w, wx)); } else { side = c; }
+    }
+    return GroundTex(mix(top.a, side.a, steep), mix(top.b, side.b, steep), mix(top.w, side.w, steep));
 }
 
 // Height-aware blend: the layer whose surface is higher wins near the boundary.
 fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
     let k = smoothstep(0.0, 1.0, clamp((w * 2.0 - 1.0) * 1.4 + (top.a.a - base.a.a) * 1.2 + 0.5, 0.0, 1.0));
     let m = select(k, w, w <= 0.0 || w >= 1.0);
-    return GroundTex(mix(base.a, top.a, m), mix(base.b, top.b, m));
+    return GroundTex(mix(base.a, top.a, m), mix(base.b, top.b, m), mix(base.w, top.w, m));
 }
 
 fn terrain_material(i: VOut) -> GroundMat {
@@ -192,15 +220,15 @@ fn terrain_material(i: VOut) -> GroundMat {
     // keep sub-millimetre precision anywhere on a planet (render frame: +Y is up near the camera).
     let tile_far = TILE_NEAR * TILE_FAR_MUL;
     let cam_off = G.cam_pos.xz - floor(G.cam_pos.xz / tile_far) * tile_far;
-    let uvf = (i.rel.xz + cam_off) / tile_far;
+    var uvf = (i.rel.xz + cam_off) / tile_far;
     let dxf = dpdx(i.rel.xz) / tile_far;
     let dyf = dpdy(i.rel.xz) / tile_far;
     let near_w = 1.0 - smoothstep(18.0, 70.0, dist);
     let cam_off3 = G.cam_pos.xyz - floor(G.cam_pos.xyz / tile_far) * tile_far;
-    let p3 = (i.rel + cam_off3) / tile_far;
+    var p3 = (i.rel + cam_off3) / tile_far;
     let d3x = dpdx(i.rel) / tile_far;
     let d3y = dpdy(i.rel) / tile_far;
-    let steep = smoothstep(0.30, 0.55, slope);
+    let steep = smoothstep(0.22, 0.40, slope);
 
     // Large-scale variation and biome masks.
     let var1 = fbm3(wp, 5, 8u, 3u, 21u) * 0.5 + 0.5;
@@ -211,45 +239,97 @@ fn terrain_material(i: VOut) -> GroundMat {
     let forest = smoothstep(0.12, 0.6, i.density);
     let conif = i.conif;
 
+    // Low-frequency lumps (2.3 m and 0.5 m): the floor is not a billiard table. The same
+    // field says where hollows are (damp: moss, deeper litter) and where crowns are (drier, worn).
+    let lump_fade = 1.0 - smoothstep(60.0, 250.0, dist);
+    var lump_g = vec3f(0.0);
+    var hollow = 0.0;
+    var crown_w = 0.0;
+    if (lump_fade > 0.0) {
+        let l1 = vnoise3(wp, 7, 4u, 17u);
+        lump_g = l1.yzw * 0.18 + vnoise3(wp, 2, 0u, 18u).yzw * 0.05;
+        hollow = smoothstep(0.05, 0.6, -l1.x) * lump_fade;
+        crown_w = smoothstep(0.25, 0.75, l1.x) * lump_fade;
+    }
+    // shaded side of slopes (same convention as the moss on trunks in veg.wgsl)
+    let shady = smoothstep(0.02, 0.25, geo_n.z) * smoothstep(0.01, 0.08, slope);
+
+    if (near_w > 0.0) {
+        // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
+        let wv = vnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
+        uvf += wv;
+        p3 += vec3f(wv.x, 0.0, wv.y);
+        // Parallax: close to the camera the litter, turf and stones have depth. One step along
+        // the view ray using the height of the layer that covers most of this spot.
+        let par_w = (1.0 - smoothstep(5.0, 12.0, dist)) * (1.0 - steep);
+        if (par_w > 0.0) {
+            let vdir = -i.rel / max(dist, 1e-3);
+            let pl = select(G_TURF, select(G_LITTER, G_NEEDLES, conif > 0.5), forest > 0.5);
+            let hp = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, pl, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL).a;
+            let shift = vdir.xz / max(dot(vdir, geo_n), 0.35) * ((hp - 0.4) * 0.04 * par_w / tile_far);
+            uvf += shift;
+            p3 += vec3f(shift.x, 0.0, shift.y);
+        }
+    }
+
     // Forest floor: broadleaf litter or needle carpet; open ground: turf.
-    var g = ground_layer(G_TURF, uvf, dxf, dyf, near_w);
+    var g = ground_layer(G_TURF, uvf, dxf, dyf, near_w, FAR_SOFT);
     // dry/lush colour drift across meadows
     g.a = vec4f(g.a.rgb * mix(vec3f(0.34, 0.50, 0.44), vec3f(0.52, 0.60, 0.50), var1) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), smoothstep(0.62, 0.9, var2) * 0.5), g.a.a);
     if (forest > 0.0) {
         var fl: GroundTex;
-        if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w); }
+        if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }
         if (conif > 0.02) {
-            let nd = ground_layer(G_NEEDLES, uvf, dxf, dyf, near_w);
+            let nd = ground_layer(G_NEEDLES, uvf, dxf, dyf, near_w, FAR_SOFT);
             if (conif < 0.98) { fl = hblend(fl, nd, smoothstep(0.25, 0.75, conif + (patch_n - 0.5) * 0.5)); } else { fl = nd; }
         }
         fl.a = vec4f(fl.a.rgb * 1.25, fl.a.a);
         g = hblend(g, fl, forest);
     }
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12) * mix(0.55, 0.9, forest) + smoothstep(0.22, 0.38, slope) * 0.8, 0.0, 1.0);
-    if (soil_w > 0.0) { g = hblend(g, ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep), soil_w); }
+    // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.55, 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
+    if (soil_w > 0.0) { g = hblend(g, ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT), soil_w); }
     // Moss carpets where it is damp and shaded.
-    let moss_w = smoothstep(0.58, 0.80, moist * 0.7 + var2 * 0.35 + forest * 0.18 - slope * 0.5) * (0.35 + 0.65 * forest);
-    if (moss_w > 0.0) { var ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w); ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.7) * 0.62, ms.a.a); g = hblend(g, ms, moss_w); }
+    // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
+    let moss_w = smoothstep(0.64, 0.84, moist * 0.35 + var2 * 0.45 + hollow * 0.20 + shady * 0.05 - slope * 0.5) * (0.35 + 0.65 * forest);
+    // ... and on the ledges and tops of damp rock
+    let rock_moss = smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope));
+    var ms: GroundTex;
+    if (moss_w > 0.0 || rock_moss > 0.0) {
+        ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
+        ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.6) * 0.72, ms.a.a);
+    }
+    if (moss_w > 0.0) { g = hblend(g, ms, moss_w); }
     // Scree and stream gravel.
-    let peb_w = clamp(smoothstep(0.30, 0.42, slope + (var2 - 0.5) * 0.1) * 0.8 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
-    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
+    // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
+    let peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(0.42, 0.62, var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, 1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2), wet_world), 0.0, 1.0);
+    if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); pb.a = vec4f(pb.a.rgb * 0.62, pb.a.a); g = hblend(g, pb, peb_w); }
     // Bedrock on steep slopes.
-    let rock_w = smoothstep(0.40, 0.56, slope + (var1 - 0.5) * 0.15);
-    if (rock_w > 0.0) { g = hblend(g, ground_steep(G_ROCK, ground_layer(G_ROCK, uvf, dxf, dyf, near_w), p3, d3x, d3y, geo_n, near_w, steep), rock_w); }
+    // Bedrock where nothing loose can stay (from about 40 degrees).
+    let rock_w = smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10);
+    if (rock_w > 0.0) {
+        // always projected from the sides: beds stay level whichever way the face looks
+        var rk0: GroundTex;
+        var rk = ground_steep(G_ROCK, rk0, p3, d3x, d3y, geo_n, near_w, 1.0, 1.0);
+        // rain-washed faces are paler, sheltered and seeping ones darker and greener
+        rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.30 * smoothstep(0.55, 0.9, moist)), rk.a.a);
+        g = hblend(g, rk, rock_w);
+        if (rock_moss > 0.0) { g = hblend(g, ms, rock_moss * rock_w * 0.9); }
+    }
     // Sand at the waterline.
     let sand_w = select(0.0, 1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6), wet_world);
-    if (sand_w > 0.0) { var sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w); sd.a = vec4f(sd.a.rgb * 0.6, sd.a.a); g = hblend(g, sd, sand_w); }
+    if (sand_w > 0.0) { var sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, 1.0); sd.a = vec4f(sd.a.rgb * 0.6, sd.a.a); g = hblend(g, sd, sand_w); }
 
     m.albedo = g.a.rgb;
     if ((flags & 2u) == 0u) {
         // bodies without vegetation: two-tone regolith with the rock texture's relief, darker on slopes
-        let rk = ground_layer(G_ROCK, uvf, dxf, dyf, near_w);
+        let rk = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, 1.0);
         let ta = PL.bodies[b].tint_a.rgb;
         let tb = PL.bodies[b].tint_b.rgb;
         m.albedo = mix(ta, tb, var1) * (0.7 + 0.3 * var2 + 0.3 * rk.a.a);
         m.albedo = mix(m.albedo, tb * 0.7, smoothstep(0.3, 0.6, slope));
-        g = GroundTex(vec4f(m.albedo, rk.a.a), rk.b);
+        g = GroundTex(vec4f(m.albedo, rk.a.a), rk.b, rk.w);
     }
     // From far away the eye sees understorey and crowns rather than litter.
     m.albedo = mix(m.albedo, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest * smoothstep(70.0, 260.0, length(i.rel)) * 0.85);
@@ -265,16 +345,17 @@ fn terrain_material(i: VOut) -> GroundMat {
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
 
-    // Detail normal from the texture (tangent frame of a mostly-flat surface),
-    // plus low-frequency lumps so the floor is not a billiard table.
+    // Detail normal from the textures (already a world-space offset, see GroundTex),
+    // plus the low-frequency lumps.
     var n = geo_n;
-    let tn = (g.b.xy * 2.0 - 1.0) * (1.0 - snow_amt * 0.7);
-    n = normalize(n + (vec3f(1.0, 0.0, 0.0) * tn.x + vec3f(0.0, 0.0, 1.0) * tn.y) * 1.15 * near_w);
-    let lump_fade = 1.0 - smoothstep(60.0, 250.0, dist);
+    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt * 0.7)));
     if (lump_fade > 0.0) {
-        let dg = rot * (vnoise3(wp, 7, 4u, 17u).yzw * 0.18 + vnoise3(wp, 2, 0u, 18u).yzw * 0.05);
+        let dg = rot * lump_g;
         n = normalize(n - (dg - up * dot(dg, up)) * lump_fade);
     }
+    // damp hollows: darker, slightly glossier litter
+    m.albedo *= 1.0 - 0.18 * hollow * (1.0 - snow_amt);
+    m.roughness = mix(m.roughness, 0.6, hollow * 0.25);
     m.normal = n;
 
     // Distant canopy: individual crowns from cellular noise.
