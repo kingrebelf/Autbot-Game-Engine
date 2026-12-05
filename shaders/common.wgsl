@@ -32,6 +32,7 @@ struct Globals {
     inertial0: vec4f,          // rows of the render -> star-system rotation (fixed stars)
     inertial1: vec4f,
     inertial2: vec4f,
+    style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

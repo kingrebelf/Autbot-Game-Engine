@@ -169,7 +169,22 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
-    let n = s.n;
+    var n = s.n;
+    var albedo = s.albedo;
+    if (G.style.x > 1.5 && G.style.x < 2.5) {
+        // Low-poly look: every surface is shaded as a few flat facets (the true face normal,
+        // snapped to a coarse set of directions) with plain, even colours.
+        var gn = normalize(cross(dpdx(rel), dpdy(rel)));
+        if (dot(gn, rel) > 0.0) { gn = -gn; }
+        if (dot(gn, s.n) < 0.0 && s.wrap > 0.0) { gn = -gn; }
+        n = normalize(floor(gn * 5.0 + 0.5) + gn * 0.5);
+        if (dot(n, gn) < 0.6) { n = gn; }
+        // thin things (blades, leaves) have no usable face normal: keep their own
+        if (s.wrap > 0.0 || dot(gn, s.n) < 0.3) { n = s.n; }
+        let lum = dot(albedo, vec3f(0.3, 0.5, 0.2));
+        let ql = max(floor(sqrt(lum) * 8.0 + 0.5) / 8.0, 0.125);
+        albedo = albedo / max(lum, 1e-3) * ql * ql;
+    }
     let L = G.sun_dir.xyz;
     var sun = G.sun_color.rgb * G.sun_dir.w;
     // Under a lake or sea: sunlight loses its red on the way down, and the ripples focus it into
@@ -197,7 +212,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let ss = screen_gi(rel);
 
     // direct diffuse
-    var col = s.albedo * sun * ndl * sh;
+    var col = albedo * sun * ndl * sh;
 
     // direct specular (GGX)
     let ndl_s = max(ndl_raw, 0.0);
@@ -230,7 +245,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
     var amb = sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down;
-    col += s.albedo * (amb * occ + ss.rgb * s.ao);
+    col += albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5;
     }
@@ -258,7 +273,18 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let rise = h * 0.06 + h * h * 0.34;
     let lo = 0.60 + rise;
     let amp = 0.16 + 0.22 * h;
-    var v = fbm3(wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5)), 4, 14u, select(3u, 5u, fine), 101u) * 0.5 + 0.5;
+    // The two largest octaves first: most of the sky is clear, and there they already rule cloud out.
+    let pb = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
+    let oct = select(3u, 5u, fine);
+    let norm = 1.0 / (1.0 - pow(0.5, f32(oct)));
+    var acc = 0.5 * noise_octave(pb, 4, 14u, 0u, 101u).x + 0.25 * noise_octave(pb, 4, 14u, 1u, 101u).x;
+    if ((acc + 0.2) * norm + 0.5 + 0.5 * amp < lo) { return 0.0; }
+    var wgt = 0.125;
+    for (var o = 2u; o < oct; o++) {
+        acc += wgt * noise_octave(pb, 4, 14u, o, 101u).x;
+        wgt *= 0.5;
+    }
+    var v = acc * norm + 0.5;
     if (v + 0.5 * amp < lo) { return 0.0; }
     if (fine) { v += fbm3(wpos_add(p, vec3f(tm * 13.0, tm * 4.0, tm * 5.0)), 3, 11u, 4u, 102u) * 0.5 * amp; }
     // close to the eye the edges break up into small puffs
@@ -302,7 +328,7 @@ fn cloud_march(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     if (t1 <= t0 + 1.0) { return none; }
     let len = t1 - t0;
     // Short paths are sampled evenly; long slanting ones put their samples close to the eye first.
-    let n = i32(clamp(len / 150.0, 8.0, 20.0));
+    let n = i32(clamp(len / 260.0, 6.0, 16.0));
     let g = clamp(log2(len / 1500.0), 0.02, 4.0);
     let eg = exp(g) - 1.0;
     let L = G.sun_dir.xyz;

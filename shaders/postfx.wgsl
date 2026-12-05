@@ -394,16 +394,81 @@ fn display(hdr_in: vec3f, e: f32) -> vec3f {
     return c;
 }
 
+// ---------------------------------------------------------------- art styles
+// The same world drawn another way (G.style.x). Everything here works on the finished picture
+// and its depth, so it applies to terrain, plants, water and sky alike.
+
+fn style_src(uv: vec2f, e: f32) -> vec3f {
+    let bloom = textureSampleLevel(t_b, s_clamp, uv, 0.0).rgb;
+    return display(mix(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb, bloom, G.light2.x), e);
+}
+
+// 0..1 outline strength at a pixel. Reverse-Z depth is linear across a flat surface on screen, so
+// its second difference is zero on any plane and large at silhouettes and creases.
+fn style_edge(px: vec2i, r: i32) -> f32 {
+    let c = depth_at(px);
+    let l = depth_at(px - vec2i(r, 0));
+    let rr = depth_at(px + vec2i(r, 0));
+    let u = depth_at(px - vec2i(0, r));
+    let d = depth_at(px + vec2i(0, r));
+    let m = max(max(c, max(l, rr)), max(u, d));
+    if (m <= 0.0) { return 0.0; }
+    let lap = abs(l + rr - 2.0 * c) + abs(u + d - 2.0 * c);
+    return smoothstep(0.02, 0.07, lap / m);
+}
+
+// Painterly: of four neighbourhoods around the pixel, take the mean of the calmest one. Detail
+// melts into flat dabs while edges stay crisp.
+fn style_paint(uv: vec2f, px: vec2f, e: f32) -> vec3f {
+    var best = vec3f(0.0);
+    var best_v = 1e9;
+    for (var q = 0; q < 4; q++) {
+        let sg = vec2f(select(-1.0, 1.0, (q & 1) == 1), select(-1.0, 1.0, (q & 2) == 2));
+        var m = vec3f(0.0);
+        var m2 = 0.0;
+        for (var y = 0; y < 3; y++) {
+            for (var x = 0; x < 3; x++) {
+                let c = style_src(uv + sg * vec2f(f32(x), f32(y)) * px * 2.0, e);
+                m += c;
+                m2 += dot(c, c);
+            }
+        }
+        m /= 9.0;
+        let v = m2 / 9.0 - dot(m, m);
+        if (v < best_v) { best_v = v; best = m; }
+    }
+    return best;
+}
+
+fn bayer4(p: vec2i) -> f32 {
+    let x = u32(p.x) & 3u;
+    let y = u32(p.y) & 3u;
+    let m = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+    return (f32(m[y * 4u + x]) + 0.5) / 16.0;
+}
+
 @fragment
 fn fs_final(i: VOut) -> @location(0) vec4f {
     let e = exposure_scale();
-    let px = 1.0 / vec2f(textureDimensions(t_a));
-    let bloom = textureSampleLevel(t_b, s_clamp, i.uv, 0.0).rgb;
+    let dims = vec2f(textureDimensions(t_a));
+    let px = 1.0 / dims;
+    let style = i32(G.style.x + 0.5);
+    var uv = i.uv;
+    var ipx = vec2i(i.clip.xy);
+    // pixel art: the picture is made of big square pixels (about 240 rows)
+    let cell = max(floor(dims.y / 180.0), 1.0);
+    if (style == 3) {
+        let cpx = (floor(i.clip.xy / cell) + 0.5) * cell;
+        uv = cpx * px;
+        ipx = vec2i(cpx);
+    }
+    let bloom = textureSampleLevel(t_b, s_clamp, uv, 0.0).rgb;
     let k = G.light2.x;
-    let centre = mix(textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb, bloom, k);
+    let centre = mix(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb, bloom, k);
     var c = display(centre, e);
+    if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
     // contrast-adaptive sharpen in display space
-    let sharp = G.light2.z;
+    let sharp = select(0.0, G.light2.z, style == 0 || style == 2);
     if (sharp > 0.0) {
         let n0 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv + vec2f(px.x, 0.0), 0.0).rgb, bloom, k), e);
         let n1 = display(mix(textureSampleLevel(t_a, s_clamp, i.uv - vec2f(px.x, 0.0), 0.0).rgb, bloom, k), e);
@@ -421,6 +486,42 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
     let l = luma(c);
     c = mix(vec3f(l), c, G.post.y);
+    let line_r = i32(max(round(dims.y / 1080.0), 1.0));
+    if (style == 1) {
+        // toon: a few flat tones per colour, richer colour, ink outlines
+        let lt = luma(c);
+        let bands = 5.0;
+        let q = (floor(lt * bands) + smoothstep(0.42, 0.58, fract(lt * bands))) / bands;
+        c = c / max(lt, 1e-3) * (q + 0.5 / bands) * 0.95;
+        c = mix(vec3f(luma(c)), c, 1.3);
+        c = mix(c, vec3f(0.03, 0.03, 0.05), style_edge(ipx, line_r) * 0.9);
+    } else if (style == 2) {
+        // low-poly: the facets come from the shading; here only a cleaner, slightly brighter palette
+        c = mix(vec3f(luma(c)), c, 1.15);
+    } else if (style == 3) {
+        // pixel art: a small palette, ordered dither between its steps
+        let levels = 7.0;
+        let dth = bayer4(vec2i(floor(i.clip.xy / cell))) - 0.5;
+        c = mix(vec3f(luma(c)), c, 1.25);
+        c = floor(c * levels + 0.5 + dth * 0.25) / levels;
+    } else if (style == 4) {
+        // pencil sketch: outlines and cross-hatching on paper; darker tones get more strokes
+        var lt = luma(c);
+        if (depth_at(ipx) <= 0.0) { lt = mix(lt, 1.0, 0.55); } // the sky stays mostly paper
+        let sp = i.clip.xy / max(dims.y / 1080.0, 1.0);
+        let h1 = smoothstep(0.35, 0.65, abs(fract((sp.x + sp.y) / 7.0) - 0.5) * 2.0);
+        let h2 = smoothstep(0.35, 0.65, abs(fract((sp.x - sp.y) / 7.0) - 0.5) * 2.0);
+        let h3 = smoothstep(0.35, 0.65, abs(fract((sp.x + sp.y * 0.3) / 5.0) - 0.5) * 2.0);
+        var ink = (1.0 - h1) * smoothstep(0.52, 0.36, lt);
+        ink = max(ink, (1.0 - h2) * smoothstep(0.32, 0.20, lt));
+        ink = max(ink, (1.0 - h3) * smoothstep(0.16, 0.06, lt));
+        ink = max(ink * 0.75, style_edge(ipx, line_r));
+        let paper = vec3f(0.95, 0.93, 0.87);
+        c = mix(paper, mix(vec3f(0.13, 0.13, 0.16), c * 0.4, 0.25), ink);
+    } else if (style == 5) {
+        c = mix(vec3f(luma(c)), c, 1.2);
+    }
+    c = clamp(c, vec3f(0.0), vec3f(1.0));
     let d = length(i.uv - 0.5);
     c *= 1.0 - G.post.z * d * d;
     // dither against banding

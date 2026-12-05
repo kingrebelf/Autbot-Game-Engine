@@ -60,6 +60,8 @@ pub struct Globals {
     pub planet: [f32; 4],
     pub space: [f32; 4],
     pub inertial: [[f32; 4]; 3],
+    /// x = art style id (see `settings::STYLES`), yzw unused.
+    pub style: [f32; 4],
 }
 
 #[repr(C)]
