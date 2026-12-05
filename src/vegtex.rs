@@ -403,7 +403,7 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     c = mix3(c, Vec3::new(0.50, 0.36, 0.26), under * 0.55) * (1.0 - under * 0.30);
     // black, cracked scars
     let scar_n = pfbm(u, v, 3, 2, 4, 47) + 0.25 * pfbm(u, v, 9, 14, 2, 48);
-    let scar = smoothstep(0.50, 0.57, scar_n);
+    let scar = smoothstep(0.47, 0.61, scar_n + 0.05 * pfbm(u, v, 40, 30, 2, 149));
     let (k1, k2, _) = pworley(u, v, 14, 9, 49);
     let cracks = smoothstep(0.0, 0.18, k2 - k1);
     c = mix3(c, Vec3::new(0.035, 0.03, 0.028) * (0.6 + 0.9 * cracks), scar);
@@ -988,68 +988,60 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
 }
 
 fn spruce_spray(n: usize, seed: u64) -> Layer {
-    // A drooping shoot system, drawn for a card half as wide as it is long: x is stretched 2x here so
-    // that it comes out right on the card. Shoots point forward at a narrow angle and carry needles all
-    // round, so the spray is a bundle of bottle-brushes and not a flat fern frond.
+    // A bough end as it hangs on the tree: a leader and a tail of long side twigs that run nearly
+    // parallel to it, each a bottle-brush with needles all round. No fern-like branching in one plane.
+    // Drawn for a card half as wide as it is long (x is stretched 2x here).
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
     let nf = n as f32;
     let m = |w: Vec2| Vec2::new(nf * (0.5 + 2.0 * w.x), nf * w.y);
-    let twig = Vec3::new(0.13, 0.085, 0.05);
-    // (start, end, order) in card units: length 1, width 0.5
-    let mut shoots: Vec<(Vec2, Vec2, u32)> = vec![];
+    let twig = Vec3::new(0.12, 0.08, 0.05);
+    // twigs as two-segment curves: (start, knee, end)
+    let mut twigs: Vec<(Vec2, Vec2, Vec2)> = vec![];
     let tip = Vec2::new(rng.range(-0.02, 0.02), 0.95);
-    shoots.push((Vec2::new(0.0, 0.0), tip, 0));
-    let rows = 17;
+    twigs.push((Vec2::ZERO, tip * 0.5 + Vec2::new(rng.range(-0.01, 0.01), 0.0), tip));
+    let rows = 20;
     for k in 0..rows {
-        let t = 0.04 + 0.86 * (k as f32 + rng.range(0.0, 0.6)) / rows as f32;
-        let p = Vec2::new(0.0, 0.0).lerp(tip, t);
+        let t = 0.02 + 0.74 * (k as f32 + rng.range(0.0, 0.7)) / rows as f32;
+        let p = tip * t;
         let sgn = if k % 2 == 0 { 1.0f32 } else { -1.0 };
-        let a = sgn * rng.range(0.50, 0.78);
-        let len = 0.36 * (1.0 - t).powf(0.7) * rng.range(0.7, 1.05) + 0.04;
-        let e = p + Vec2::new(a.sin(), a.cos()) * len;
-        shoots.push((p, e, 1));
-        let subs = (len / 0.10) as i32;
-        for j in 1..subs {
-            let st = (j as f32 + rng.range(-0.2, 0.2)) / subs as f32;
-            let sp = p.lerp(e, st);
-            let s2 = if j % 2 == 0 { 1.0f32 } else { -1.0 };
-            let sa = a + s2 * rng.range(0.5, 0.8);
-            let sl = (len * rng.range(0.28, 0.46) * (1.0 - st * 0.5)).max(0.05);
-            shoots.push((sp, sp + Vec2::new(sa.sin(), sa.cos()) * sl, 2));
-        }
+        let a0 = rng.range(0.35, 0.65);
+        let a1 = a0 * rng.range(0.25, 0.55); // the twig turns to hang along the leader
+        let len = (rng.range(0.30, 0.52) * (1.0 - 0.45 * t)).min(0.93 - p.y);
+        let knee = p + Vec2::new(sgn * a0.sin(), a0.cos()) * len * 0.45;
+        let mut e = knee + Vec2::new(sgn * a1.sin(), a1.cos()) * len * 0.55;
+        e.x = e.x.clamp(-0.205, 0.205);
+        twigs.push((p, knee, e));
     }
-    let inside = |w: Vec2| w.x.abs() < 0.243 && w.y > 0.004 && w.y < 0.996;
-    for (a, b, o) in &shoots {
-        if inside(*b) {
-            let w = nf * [0.0065, 0.004, 0.0028][*o as usize];
-            cv.seg(m(*a), m(*b), w, w * 0.5, twig, twig * 1.2, 0.0, 0.0);
-        }
+    for (a, k, e) in &twigs {
+        cv.seg(m(*a), m(*k), nf * 0.005, nf * 0.004, twig, twig, 0.0, 0.0);
+        cv.seg(m(*k), m(*e), nf * 0.004, nf * 0.002, twig, twig * 1.2, 0.0, 0.0);
     }
-    for (a, b, _) in &shoots {
-        if !inside(*b) {
-            continue;
-        }
-        let d = (*b - *a).normalize_or_zero();
-        let side = Vec2::new(d.y, -d.x);
-        let len = (*b - *a).length();
-        let count = (len / 0.0015) as u32;
-        for i in 0..=count {
-            let f = i as f32 / count.max(1) as f32;
-            let base = *a + d * (len * f);
-            // this year's growth at the shoot ends is paler and yellower
-            let fresh = smoothstep(0.72, 1.0, f);
-            // needles stand all round the shoot: seen flat, most lie to the sides, some are foreshortened on top
-            let turn = rng.range(-1.0f32, 1.0);
-            let lean = rng.range(0.7, 1.25);
-            let nl = rng.range(0.032, 0.046) * (0.35 + 0.65 * turn.abs().sqrt());
-            let t2 = base + (d * lean.cos() + side * turn.signum() * turn.abs().sqrt() * lean.sin()) * nl;
-            if !inside(t2) {
-                continue;
+    // two coats of needles: a dark one underneath (the far side of each brush), then the lit one
+    for coat in 0..2 {
+        for (a, k, e) in &twigs {
+            for (s0, s1, w0) in [(*a, *k, 0.0f32), (*k, *e, 0.45)] {
+                let d = (s1 - s0).normalize_or_zero();
+                let side = Vec2::new(d.y, -d.x);
+                let len = (s1 - s0).length();
+                let count = (len / if coat == 0 { 0.0016 } else { 0.0012 }) as u32;
+                for i in 0..=count {
+                    let f = i as f32 / count.max(1) as f32;
+                    let along = w0 + f * (1.0 - w0).min(0.55);
+                    let base = s0 + d * (len * f);
+                    let fresh = smoothstep(0.80, 1.0, along + if w0 > 0.0 { 0.0 } else { -1.0 });
+                    let turn = rng.range(-1.0f32, 1.0);
+                    let lean = rng.range(0.75, 1.30);
+                    let nl = rng.range(0.028, 0.042) * (0.35 + 0.65 * turn.abs().sqrt()) * if coat == 0 { 1.12 } else { 1.0 };
+                    let t2 = base + (d * lean.cos() + side * turn.signum() * turn.abs().sqrt() * lean.sin()) * nl;
+                    if t2.x.abs() > 0.243 || t2.y < 0.004 || t2.y > 0.996 {
+                        continue;
+                    }
+                    let shade = if coat == 0 { 0.42 + 0.2 * rng.next() } else { 0.75 + 0.5 * rng.next() };
+                    let c = Vec3::new(0.020, 0.052, 0.026).lerp(Vec3::new(0.040, 0.085, 0.036), rng.next()).lerp(Vec3::new(0.075, 0.135, 0.045), fresh * 0.55) * shade;
+                    cv.seg(m(base), m(t2), nf * 0.0034, nf * 0.0016, c * 0.85, c * 1.2, 0.4, 0.0);
+                }
             }
-            let shade = 0.75 + 0.5 * rng.next();
-            let c = Vec3::new(0.020, 0.052, 0.026).lerp(Vec3::new(0.040, 0.085, 0.036), rng.next()).lerp(Vec3::new(0.075, 0.135, 0.045), fresh * 0.55) * shade;
-            cv.seg(m(base), m(t2), nf * 0.0034, nf * 0.0016, c * 0.85, c * 1.2, 0.4, 0.0);
         }
     }
     cv.into_cutout()
