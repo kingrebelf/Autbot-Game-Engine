@@ -100,7 +100,7 @@ fn sky_visibility(rel_pos: vec3f, n: vec3f, frag: vec2f, fallback: f32) -> f32 {
     }
     open *= 0.125;
     // even a closed canopy leaks some sky
-    let vis = mix(0.20, 1.0, open * open);
+    let vis = mix(0.28, 1.0, open * open);
     return mix(fallback, vis, smoothstep(0.0, 0.08, edge) * G.sky_occ.w);
 }
 
@@ -157,7 +157,7 @@ fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
     let leaf = vec3f(0.56, 0.62, 0.40);
-    return (1.0 - sky_vis) * leaf * (sun * 0.15 + up * 0.38);
+    return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
 
 // Full shading for an opaque or foliage surface. `rel` is camera-relative

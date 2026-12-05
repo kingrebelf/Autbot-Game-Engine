@@ -128,6 +128,10 @@ fn sky_radiance(d: vec3f) -> vec3f {
     return textureSampleLevel(sky_lut, lin_sampler, dir_to_lut_uv(normalize(dd)), 0.0).rgb;
 }
 
+// The sky table holds radiance for a sun of irradiance E, while surfaces are lit with E / PI:
+// diffuse sky light needs most of that factor back or open shade comes out several times too dark.
+const SKY_FILL: f32 = 2.6;
+
 fn sky_ambient(n: vec3f) -> vec3f {
     // Cheap irradiance: blend of zenith and horizon sky, weighted by normal.
     let up = sky_radiance(vec3f(0.0, 1.0, 0.0));
@@ -136,7 +140,10 @@ fn sky_ambient(n: vec3f) -> vec3f {
     let t = n.y * 0.5 + 0.5;
     let side = mix(hor2, hor, dot(n.xz, normalize(G.sun_dir.xz + vec2f(1e-4))) * 0.5 + 0.5);
     let ground = vec3f(0.08, 0.07, 0.05) * G.sun_dir.w * max(G.sun_dir.y, 0.0);
-    return mix(mix(ground, side, smoothstep(0.0, 0.5, t)), up, smoothstep(0.5, 1.0, t)) * G.sun_color.w;
+    // An upward surface sees the whole dome, which is brighter than the zenith alone:
+    // horizon brightening, the glow around the sun and sunlit cloud.
+    let dome = mix(up, 0.5 * (hor + hor2), 0.45) * SKY_FILL;
+    return mix(mix(ground, side * SKY_FILL, smoothstep(0.0, 0.5, t)), dome, smoothstep(0.5, 1.0, t)) * G.sun_color.w;
 }
 
 fn shadow_factor(rel_pos: vec3f, n: vec3f, view_dist: f32) -> f32 {
