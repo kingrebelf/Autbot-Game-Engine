@@ -30,8 +30,10 @@ No. Building from source downloads Rust crates once. The engine itself makes no 
 server listens only on your own machine (`127.0.0.1`).
 
 **What licence is it under?**
-The MIT licence: you may use, change and redistribute it, including commercially, as long as the copyright
-notice stays. See [LICENSE](../LICENSE).
+The Autbot Engine License, which is MIT plus one condition: you may use, change and redistribute it, including
+commercially, as long as the copyright notice stays and every game made with it opens with the unchanged
+"Made with Autbot" splash screen. The Autbot name and logo stay Autbot's. See [LICENSE](../LICENSE) and
+[BRANDING.md](../BRANDING.md). Other terms (for example a game without the splash) need written permission.
 
 ## The world
 

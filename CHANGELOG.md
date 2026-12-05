@@ -11,6 +11,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   executable. Once the logo is shown, a key or click skips to the fade-out. See [BRANDING.md](BRANDING.md).
 - **Autbot icon** on the game window and on `autbot.exe` in Explorer.
 - Logo, splash and icon files in `assets/branding/`.
+- **Licence:** now the Autbot Engine License, MIT plus a condition that games show the unchanged splash first
+  and do not use the Autbot name or logo as their own.
 
 ### Maps, pathfinding and NPCs
 

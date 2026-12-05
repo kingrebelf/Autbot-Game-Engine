@@ -292,5 +292,6 @@ Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTR
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Games made with Autbot open with the "Made with Autbot" splash screen and keep
-the Autbot logo unchanged; see [BRANDING.md](BRANDING.md).
+The Autbot Engine License: MIT plus one condition. You may use, change and redistribute the engine for free,
+including in commercial games, as long as your game opens with the unchanged "Made with Autbot" splash screen
+and you do not use the Autbot name or logo as your own. See [LICENSE](LICENSE) and [BRANDING.md](BRANDING.md).

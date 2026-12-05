@@ -138,7 +138,7 @@ only run in an optional second job on a self-hosted runner, enabled by setting t
 
 | File | Purpose |
 | --- | --- |
-| `Cargo.toml` | Package `autbot`, edition 2024, dependencies, release profile (`strip = true`, `codegen-units = 4`). The licence is MIT (see `LICENSE`); adding `license = "MIT"` to the manifest is left to the maintainer. |
+| `Cargo.toml` | Package `autbot`, edition 2024, dependencies, release profile (`strip = true`, `codegen-units = 4`). The licence is the Autbot Engine License, MIT with a splash screen condition (`license-file = "LICENSE"`). |
 | `Cargo.lock` | Exact dependency versions. Committed, so builds are reproducible. |
 | `rust-toolchain.toml` | Selects the stable toolchain. |
 | `.cargo/config.toml` | Empty apart from a comment; no custom linker or target is configured. |

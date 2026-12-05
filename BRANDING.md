@@ -1,7 +1,8 @@
 # Autbot branding
 
 Autbot Engine is free to use, and its source is open. In return, games made with it keep the engine's
-branding. This page says what that means in practice.
+branding: that is a condition of the [licence](LICENSE) (MIT plus a splash screen clause). This page says what
+that means in practice. To ship a game without the splash, ask for written permission.
 
 ![The Autbot splash screen](assets/branding/autbot_splash.png)
 
