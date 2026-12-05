@@ -205,7 +205,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let disk = smoothstep(0.99985, 0.99993, mu);
     col += G.sun_color.rgb * G.sun_dir.w * disk * 40.0;
     // stars, fixed to the star system (cube-mapped so they cover the whole sphere)
-    let star_vis = max(select(0.0, smoothstep(0.05, -0.1, G.sun_dir.y), dir.y > 0.0), sp);
+    let star_vis = max(select(0.0, smoothstep(-0.07, -0.2, G.sun_dir.y), dir.y > 0.0), sp);
     if (star_vis > 0.0) {
         let di = vec3f(dot(G.inertial0.xyz, dir), dot(G.inertial1.xyz, dir), dot(G.inertial2.xyz, dir));
         let ad = abs(di);
