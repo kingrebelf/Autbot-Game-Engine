@@ -154,7 +154,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     var col = lit(s, i.rel, i.clip.xy);
     // Beyond the shadow cascades tree shadows are not rendered: darken the forest floor instead.
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
-    col *= 1.0 - 0.6 * far_shade;
+    col *= 1.0 - 0.4 * far_shade;
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 

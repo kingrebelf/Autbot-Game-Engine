@@ -150,6 +150,19 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             Ok(m) => e.console.print(m),
             Err(err) => e.console.print(format!("scene load failed: {err}")),
         }
+        // command-line flags win over the scene's saved settings
+        let old = e.settings.clone();
+        if let Some(p) = &o.preset {
+            e.settings.apply_preset(p);
+        }
+        for (k, v) in &o.sets {
+            let val = serde_json::from_str(v).unwrap_or(serde_json::Value::String(v.clone()));
+            let _ = e.settings.set_field(k, val);
+        }
+        if let Some(t) = o.time {
+            e.settings.time_of_day = t;
+        }
+        e.apply_settings_change(&old);
     }
     if let Some([x, z, hgt, yaw, pitch]) = o.cam {
         let g = e.ground(x, z);

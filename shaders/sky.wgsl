@@ -124,14 +124,14 @@ fn clouds(dir: vec3f, sky: vec3f) -> vec4f {
     }
     od += d * 0.5;
     // multiple scattering keeps thick cloud from going black
-    let beer = 0.22 + 0.78 * exp(-od * 0.9);
+    let beer = 0.42 + 0.58 * exp(-od * 0.7);
     let powder = 1.0 - exp(-d * 5.0);
     let mu = dot(dir, L);
     let g = 0.75;
     let hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.25;
     let sun = G.sun_color.rgb * G.sun_dir.w;
     let zen = sky_radiance(vec3f(0.0, 1.0, 0.0));
-    var col = sun * (beer * (0.6 + 0.5 * powder) * (0.8 + hg));
+    var col = sun * (beer * (1.0 + 0.7 * powder) * (1.1 + hg));
     col += zen * (1.1 + 0.5 * (1.0 - d));          // sky light from above and the sides
     col += sun * max(L.y, 0.0) * 0.06 * d;          // ground bounce on the base
     let alpha = smoothstep(0.0, 0.5, d) * smoothstep(0.01, 0.12, dir.y);
