@@ -29,6 +29,12 @@ pub struct ScriptCtx {
     pub emitted: Vec<(String, serde_json::Value)>,
     /// The physical world of the body the player is on, refreshed every frame.
     pub phys: ScriptPhys,
+    /// NPC requests from scripts (npc_goto, npc_wander...), carried out after the scripts run.
+    pub nav_requests: Vec<(String, serde_json::Value)>,
+    /// Each NPC's state (idle, planning, moving, waiting, arrived, failed), refreshed every frame.
+    pub nav_status: HashMap<u32, String>,
+    /// Roads, buildings and places on the body the player is on (for find_path).
+    pub nav_world: Option<Arc<crate::nav::NavWorld>>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -102,6 +108,14 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("sun_elevation", 0, "sun_elevation() -> degrees above the horizon at the player (negative at night)"),
     ("player_in_water", 0, "player_in_water() -> bool"),
     ("player_underwater", 0, "player_underwater() -> bool: the camera is below the surface"),
+    ("npc_goto", 3, "npc_goto(id, x, z): walk there along a planned path"),
+    ("npc_goto_place", 2, "npc_goto_place(id, name): walk to a named place, building or room (\"tavern\", \"Inn/kitchen\") or \"player\""),
+    ("npc_wander", 2, "npc_wander(id, radius): wander around where it stands"),
+    ("npc_follow", 3, "npc_follow(id, target_id, distance): follow an entity (-1 = the player)"),
+    ("npc_patrol", 2, "npc_patrol(id, [[x,z], ...] or [\"place\", ...]): walk between points in a loop"),
+    ("npc_stop", 1, "npc_stop(id)"),
+    ("npc_state", 1, "npc_state(id) -> \"idle\", \"planning\", \"moving\", \"waiting\", \"arrived\", \"failed\" or \"\" (not an NPC)"),
+    ("find_path", 4, "find_path(x0, z0, x1, z1) -> [[x,y,z], ...] for a walker, or [] if there is no way"),
 ];
 
 impl ScriptCtx {
@@ -340,6 +354,51 @@ impl Scripts {
             let mut c = c.borrow_mut();
             if c.logs.len() < MAX_LOGS_PER_FRAME {
                 c.logs.push(s.chars().take(2000).collect());
+            }
+        });
+        // ---- NPCs and navigation
+        let c = ctx.clone();
+        r.register_fn("npc_goto", move |id: i64, x: f64, z: f64| {
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "goto": [x, z]})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_goto_place", move |id: i64, name: &str| {
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "goto": name})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_wander", move |id: i64, radius: f64| {
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "wander": radius})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_follow", move |id: i64, target: i64, distance: f64| {
+            let t = if target < 0 { serde_json::json!("player") } else { serde_json::json!(target) };
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "follow": t, "distance": distance})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_patrol", move |id: i64, pts: Array| {
+            let pts: Vec<serde_json::Value> = pts.iter().map(dyn_to_json).collect();
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "patrol": pts})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_stop", move |id: i64| {
+            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "stop": true})));
+        });
+        let c = ctx.clone();
+        r.register_fn("npc_state", move |id: i64| -> String { c.borrow().nav_status.get(&(id as u32)).cloned().unwrap_or_default() });
+        let c = ctx.clone();
+        r.register_fn("find_path", move |x0: f64, z0: f64, x1: f64, z1: f64| -> Array {
+            let c = c.borrow();
+            let Some((body, site, stamps)) = c.world.clone() else { return Array::new() };
+            let probe = crate::nav::BodyProbe { data: body, stamps, site };
+            let empty = crate::nav::NavWorld::default();
+            let w = c.nav_world.as_deref().unwrap_or(&empty);
+            let pr = crate::nav::Profile::default();
+            let pl = crate::nav::Planner { ground: &probe, world: w, profile: &pr, cell: None };
+            let from = crate::nav::plan::locate(w, [x0 as f32, z0 as f32], None);
+            let to = crate::nav::plan::locate(w, [x1 as f32, z1 as f32], None);
+            match pl.plan(&from, &to) {
+                Ok(r) => r.waypoints.iter().map(|p| Dynamic::from_array(arr3([p.x, p.y, p.z]))).collect(),
+                Err(_) => Array::new(),
             }
         });
         let c = ctx.clone();
@@ -790,6 +849,10 @@ mod tests {
                 "set_dynamic" => vec!["1", "true"],
                 "set_material" => vec!["1", "\"wood\""],
                 "gravity_at" | "air_density" => vec!["0.0"],
+                "npc_goto_place" => vec!["1", "\"tavern\""],
+                "npc_patrol" => vec!["1", "[[0.0, 0.0], [5.0, 5.0]]"],
+                "npc_follow" => vec!["1", "-1", "3.0"],
+                "find_path" => vec!["0.0", "0.0", "30.0", "10.0"],
                 _ => std::iter::once("1").chain(std::iter::repeat("0.0")).take(*argc).collect(),
             };
             assert_eq!(args.len(), *argc, "{name}");

@@ -145,6 +145,8 @@ pub struct Engine {
     pub agent: crate::agent::AgentState,
     /// Help overlay and pause menu (see ui.rs).
     pub ui: crate::ui::Ui,
+    /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
+    pub nav: crate::navmap_api::NavState,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -230,6 +232,7 @@ impl Engine {
             mesh_failures: HashMap::new(),
             agent: Default::default(),
             ui: Default::default(),
+            nav: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -359,6 +362,11 @@ impl Engine {
             self.forest.cleared_slots.clear();
         }
         self.forest.extra.clear(); // re-uploaded next frame
+    }
+
+    /// Surface queries for navigation and maps on body `b` (cheap to clone, thread-safe).
+    pub fn probe(&self, b: usize) -> crate::nav::BodyProbe {
+        crate::nav::BodyProbe { data: self.cosmos.bodies[b].data.clone(), stamps: self.body_stamps[b].clone(), site: self.sites[b] }
     }
 
     /// Height of the ground above the datum at site-local (x, z) of body `b`.
@@ -591,6 +599,8 @@ impl Engine {
                 _ => {}
             }
         }
+        // NPCs walk their routes; the minimap follows the player
+        crate::navmap_api::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1087,7 +1097,11 @@ impl Engine {
             ..bytemuck::Zeroable::zeroed()
         };
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
-        let glyphs = if with_hud { self.hud_glyphs(width, height) } else { vec![] };
+        let mut glyphs = vec![];
+        if with_hud {
+            crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            glyphs.extend(self.hud_glyphs(width, height));
+        }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         FrameOwned {
@@ -1181,7 +1195,9 @@ impl Engine {
             let t = crate::agent::time_frames(self, w, h, 4);
             self.agent.capture_ms = Some(t[1..].iter().sum::<f32>() / (t.len() - 1) as f32);
         }
+        self.nav.capturing = true;
         let f = self.build_frame(w, h, hud);
+        self.nav.capturing = false;
         self.agent.capture_ms = None;
         if f.cull.occlusion {
             // occlusion culling tests against the previous frame; a still starts clean
@@ -1761,6 +1777,7 @@ impl Engine {
                 self.quit = true;
                 Ok("bye".into())
             }
+            "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -1809,6 +1826,7 @@ impl Engine {
             "entities": c.entities,
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
+            "nav": crate::navmap_api::save(self),
         })
     }
 
@@ -1962,6 +1980,11 @@ impl Engine {
         }
         for w in &warnings {
             self.console.print(format!("scene warning: {w}"));
+        }
+        if let Some(n) = v.get("nav") {
+            if let Err(e) = crate::navmap_api::load(self, n) {
+                warnings.push(e);
+            }
         }
         Ok(warnings)
     }
@@ -2971,6 +2994,9 @@ flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at yo
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>
+minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
+map [area|world|system|galaxy] [style] [size_m]   save a map image (styles: modern dark satellite topo scroll blueprint hologram pixel minimal sketch)
+npc spawn [n] [profile] | npc wander [r] | npc follow | npc goto <place | x z> | npc stop   quick NPC tests
 screenshot [path.png] | admin on|off | hud | cls | quit
 controls | menu | pause | resume | version   overlays and pausing";
 
@@ -2987,6 +3013,9 @@ air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation(
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
+NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
+npc_follow(id,target_id,distance) (-1 = the player), npc_patrol(id,[[x,z],...] or [names]), npc_stop(id), npc_state(id)->state,
+find_path(x0,z0,x1,z1)->[[x,y,z],...] (a walker's route through roads, doors and terrain; [] if there is no way).
 Positions are in the local site frame of the body the player is on (x east, z south, y above the datum).
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";
 

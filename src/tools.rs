@@ -542,7 +542,7 @@ pub fn filter_params() -> Vec<Param> {
 
 fn build() -> Vec<Tool> {
     use crate::agent as a;
-    vec![
+    let mut v = vec![
         // ------------------------------------------------------------ start here
         Tool::new("describe_engine", "start here", "Start here. Engine overview: coordinate conventions, every tool by category, console commands, settings, species, scripting reference and current state.")
             .alias("describe")
@@ -865,7 +865,9 @@ fn build() -> Vec<Tool> {
             .param(string("to", "Newer side (default 'current')."))
             .returns("{identical, entities: {added, removed, changed}, settings, terrain_edits, scripts, player}")
             .run(a::scene_diff),
-    ]
+    ];
+    v.extend(crate::navmap_api::tools());
+    v
 }
 
 #[cfg(test)]
