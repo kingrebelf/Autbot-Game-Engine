@@ -620,7 +620,7 @@ Full definition of one body, including the terrain recipe and biome in effect.
 | --- | --- | --- | --- |
 | `body` | string | no | Body name (default: the one the player is on). |
 
-Returns: `{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, atmosphere, seed, spawn, physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}`
+Returns: `{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, biomes, climate, flora, shape, atmosphere, seed, spawn, climate_in_effect, flora_in_effect, shape_in_effect: {relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, preset, biomes}, walkability (share of the land under 30 degrees, 0..1), physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}`
 
 ### `gravity_at`
 
@@ -676,6 +676,7 @@ Add a planet or moon, or change fields of an existing one (matched by name). Siz
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `spawn` | array | no | [lat, lon] of the body's site frame origin, in degrees. |
 | `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Other parameters are accepted (see description).
 
@@ -693,7 +694,7 @@ Returns: `{bodies}`
 
 ### `set_terrain`
 
-Change how a body's terrain is generated: pick a preset, or pass a layered noise recipe and/or biome rules.
+Change how a body's terrain is generated: pick a preset, pass a layered noise recipe and/or biome rules, a biome mix, or shape knobs (how drastic or level the land is).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -705,6 +706,7 @@ Change how a body's terrain is generated: pick a preset, or pass a layered noise
 | `biomes` | any | no | Biomes from the library (list_biomes), placed by climate: "all", one name, a list of names, or weights such as {"forest": 3, "tundra": 1, "hot_desert": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call. |
 | `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules. |
 | `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Returns: `the body, as get_body`
 
@@ -714,7 +716,7 @@ The biome library: every Earth biome with its climate envelope, ground, grass an
 
 No parameters.
 
-Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, usage}`
+Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, shape: {usage, knobs, presets}, usage}`
 
 ### `procgen_presets`
 

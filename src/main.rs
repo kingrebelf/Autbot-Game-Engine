@@ -16,6 +16,7 @@ mod player;
 mod postfx;
 mod biomes;
 mod procgen;
+mod shape;
 mod renderer;
 mod scene;
 mod script;
