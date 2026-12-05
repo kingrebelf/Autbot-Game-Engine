@@ -122,44 +122,36 @@ fn shade(i: VOut, front: bool) -> vec3f {
         // moss on top
         albedo = mix(albedo, vec3f(0.16, 0.24, 0.07), smoothstep(0.55, 0.9, n.y) * 0.7);
     }
-    let L = G.sun_dir.xyz;
-    var sh = shadow_factor(i.rel, n, dist);
-    if (foliage) { sh = mix(0.3, 1.0, sh); } // light leaks through foliage
-    var ndl = dot(n, L);
-    var diffuse: f32;
-    var trans = 0.0;
-    if (foliage) {
-        diffuse = clamp(ndl * 0.6 + 0.4, 0.0, 1.0);
-        let vdir = -i.rel / max(dist, 1e-3);
-        trans = pow(max(dot(-vdir, L), 0.0), 4.0) * 0.6;
-    } else {
-        diffuse = max(ndl, 0.0);
-    }
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    // Under-canopy ambient: bark and low foliage see mostly leaves, not sky.
+    // Material -> shared lighting model (shaders/lighting.wgsl).
     let height01 = clamp(i.ao, 0.0, 1.0);
-    let canopy_occ = select(1.0, mix(0.35, 1.0, height01 * height01), i.mat == 0u || i.mat == 4u);
-    let leaf_bounce = vec3f(0.6, 0.85, 0.45);
-    let amb = sky_ambient(n) * i.ao * canopy_occ * mix(leaf_bounce, vec3f(1.0), height01);
-    let sun_occ = select(mix(0.6, 1.0, i.ao), 0.2 + 0.8 * i.ao, foliage);
-    var col = albedo * (amb + sun * (diffuse * sh * sun_occ));
-    col += albedo * vec3f(0.9, 1.1, 0.5) * sun * trans * sh * i.ao * 0.7;
+    var s = surface_default();
+    s.albedo = albedo;
+    s.n = n;
+    s.ao = mix(0.35, 1.0, i.ao);
+    if (foliage) {
+        s.rough = 0.55;
+        s.wrap = 0.35;
+        s.trans = albedo * vec3f(0.85, 1.05, 0.45) * 0.8;
+        // leaves deep in the crown or near the ground see little open sky
+        s.sky_vis = mix(0.3, 1.0, height01 * height01);
+    } else {
+        s.rough = 0.9;
+        s.f0 = 0.03;
+        // trunks stand under the canopy
+        s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), i.mat == 0u);
+    }
+    let col = lit(s, i.rel, i.clip.xy);
     return apply_fog(col, i.rel);
 }
 
 @fragment
 fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     var a = leaf_mask(i.uv, i.mat, i.seed);
-    if (i.mat == 1u || i.mat == 2u || i.mat == 4u) {
-        if (G.misc.w > 0.5) {
-            // sharpen for alpha-to-coverage
-            a = clamp((a - 0.0) / max(fwidth(a), 1e-4) + 0.5, 0.0, 1.0);
-        } else {
-            a = select(0.0, 1.0, a > 0.0);
-        }
-    }
-    a *= i.fade;
-    if (a < 0.02) { discard; }
+    // Hard cut-out; temporal anti-aliasing resolves the edge. The distance
+    // fade is a dither so far trees dissolve instead of popping.
+    if (a <= 0.0) { discard; }
+    if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { discard; }
+    a = 1.0;
     return FOut(vec4f(shade(i, front), a));
 }
 

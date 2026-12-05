@@ -137,18 +137,24 @@ fn fs(i: VOut) -> @location(0) vec4f {
         ao = mix(1.0, 0.3 + 0.35 * dome, is_canopy);
     }
 
-    let L = G.sun_dir.xyz;
-    let sh = shadow_factor(i.rel, n, dist);
-    // Under-forest shade where real tree shadows are not rendered.
-    let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * (1.0 - is_canopy);
-    let floor_shade = 1.0 - 0.6 * i.density * far_shade;
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    var diffuse = max(dot(n, L), 0.0);
-    if (is_canopy > 0.0) { diffuse = mix(diffuse, clamp(dot(n, L) * 0.6 + 0.4, 0.0, 1.0), is_canopy); }
-    let amb = sky_ambient(n) * ao * mix(1.0, 0.65, i.density * (1.0 - is_canopy));
-    var col = albedo * (amb + sun * diffuse * sh * floor_shade * mix(1.0, ao, is_canopy));
-    // wet sheen near water
-    col *= 1.0 - 0.25 * (1.0 - smoothstep(wl, wl + 1.5, h));
+    // Material -> shared lighting model (shaders/lighting.wgsl).
+    var s = surface_default();
+    let wet = 1.0 - smoothstep(wl, wl + 1.5, h);
+    s.albedo = albedo * (1.0 - 0.35 * wet);
+    s.n = n;
+    s.rough = mix(mix(0.92, 0.35, wet), 0.6, is_canopy);
+    s.ao = ao;
+    // Under trees the ground sees the sky only through gaps in the canopy.
+    let under = i.density * (1.0 - is_canopy);
+    s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
+    if (is_canopy > 0.0) {
+        s.wrap = 0.4 * is_canopy;
+        s.trans = albedo * 0.5 * is_canopy;
+    }
+    var col = lit(s, i.rel, i.clip.xy);
+    // Beyond the shadow cascades tree shadows are not rendered: darken the forest floor instead.
+    let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
+    col *= 1.0 - 0.6 * far_shade;
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 

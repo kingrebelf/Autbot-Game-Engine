@@ -103,15 +103,13 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
-    let dist = length(i.rel);
-    let n = normalize(i.normal);
-    let L = G.sun_dir.xyz;
-    let sh = shadow_factor(i.rel, n, dist);
-    let sun = G.sun_color.rgb * G.sun_dir.w;
-    let diffuse = clamp(dot(n, L) * 0.5 + 0.5, 0.0, 1.0);
-    let vdir = i.rel / max(dist, 1e-3);
-    let trans = pow(max(dot(vdir, L), 0.0), 3.0) * 0.5 * i.t;
-    let ao = 0.65 + 0.35 * i.t;
-    var col = i.color * (sky_ambient(n) * ao + sun * (diffuse + trans) * sh * ao);
+    var s = surface_default();
+    s.albedo = i.color;
+    s.n = normalize(i.normal);
+    s.rough = 0.5;
+    s.wrap = 0.5;
+    s.ao = 0.55 + 0.45 * i.t;
+    s.trans = i.color * vec3f(0.9, 1.1, 0.4) * 0.7 * i.t;
+    let col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }

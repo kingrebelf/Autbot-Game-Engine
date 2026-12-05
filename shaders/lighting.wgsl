@@ -124,8 +124,8 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
-    let leaf = vec3f(0.42, 0.62, 0.20);
-    return (1.0 - sky_vis) * leaf * (sun * 0.10 + up * 0.30);
+    let leaf = vec3f(0.50, 0.62, 0.22);
+    return (1.0 - sky_vis) * leaf * (sun * 0.26 + up * 0.55);
 }
 
 // Full shading for an opaque or foliage surface. `rel` is camera-relative
@@ -164,7 +164,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 
     // sky light, canopy-filtered light, and screen-space bounce
     let occ = s.ao * ss.a;
-    var amb = sky_ambient(n) * s.sky_vis + canopy_light(s.sky_vis);
+    // sky light that reaches a shaded surface has been filtered by leaves on the way
+    let sky_tint = mix(vec3f(0.80, 1.0, 0.55), vec3f(1.0), s.sky_vis);
+    var amb = sky_ambient(n) * s.sky_vis * sky_tint + canopy_light(s.sky_vis);
     col += s.albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-n) * s.sky_vis * occ * 0.5;

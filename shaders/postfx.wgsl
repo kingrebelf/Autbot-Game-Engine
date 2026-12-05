@@ -376,7 +376,7 @@ fn agx(c: vec3f) -> vec3f {
 fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones.
-    let auto_e = 0.16 / pow(avg, 0.82);
+    let auto_e = 0.26 / pow(avg, 0.85);
     return clamp(auto_e, 0.05, 40.0) * G.post.x;
 }
 
