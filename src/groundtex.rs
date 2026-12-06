@@ -21,6 +21,28 @@ pub const GROUND_PEBBLES: u32 = 5;
 pub const GROUND_ROCK: u32 = 6;
 pub const GROUND_SAND: u32 = 7;
 
+/// The relief rule for the ground (the same rule as `vegtex::SURF_RELIEF_M` for bark): how deep each
+/// layer really is, in metres, and where its heights lie in the alpha of its first texture (lowest,
+/// highest: the layers are stamped, not normalised, and other blends read those raw heights). Within
+/// about 8 m the terrain shader traces the view ray through this height field (parallax, the layer's own
+/// shadow towards the sun, darker cavities); it fades out by 15 m. The top of the relief is the mesh
+/// surface, so whatever stands on the mesh still stands on the ground.
+/// `ground_relief()` in shaders/terrain.wgsl holds the same numbers (checked by a test).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const GROUND_RELIEF: [[f32; 3]; 8] = [
+    [0.012, 0.11, 0.45], // leaf litter: leaves and twigs lying on one another
+    [0.008, 0.06, 0.79], // needle carpet
+    [0.015, 0.13, 0.36], // bare soil, dry mud: crumbs and clods
+    [0.020, 0.18, 0.44], // moss cushions
+    [0.004, 0.08, 0.86], // turf: the soil between the blades is nearly flat
+    [0.035, 0.10, 0.91], // scree and gravel: stones standing proud
+    [0.050, 0.07, 0.69], // bedrock: blocks with open joints
+    [0.006, 0.33, 0.49], // sand
+];
+/// Depth of the sun cracks in dry mud, which the shader draws by rule (`MUD_CRACK_M` in terrain.wgsl).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const MUD_CRACK_M: f32 = 0.015;
+
 fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
@@ -615,6 +637,26 @@ mod tests {
         }
     }
 
+    /// The shader keeps its own copy of the relief table: it must be the one above, and the height
+    /// ranges in it must be where the textures' heights really lie.
+    #[test]
+    fn shader_relief_table_matches() {
+        let src = include_str!("../shaders/terrain.wgsl");
+        let a = src.find("var d = array<vec3f, 8>(").expect("relief table in terrain.wgsl");
+        let body = &src[a..a + src[a..].find("return d[").unwrap()];
+        let nums: Vec<f32> = body.lines().skip(1).flat_map(|l| l.split("//").next().unwrap().split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|t| if t.contains('.') { t.parse().ok() } else { None }).collect::<Vec<f32>>()).collect();
+        let want: Vec<f32> = GROUND_RELIEF.iter().flatten().copied().collect();
+        assert_eq!(nums, want, "ground_relief() in terrain.wgsl differs from GROUND_RELIEF");
+        assert!(src.contains(&format!("const MUD_CRACK_M: f32 = {MUD_CRACK_M:?};")), "MUD_CRACK_M differs");
+        for (i, ly) in build_ground(1024).iter().enumerate() {
+            let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
+            h.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let q = |f: f32| h[((h.len() - 1) as f32 * f) as usize];
+            let [_, lo, hi] = GROUND_RELIEF[i];
+            assert!((q(0.02) - lo).abs() < 0.03 && (q(0.98) - hi).abs() < 0.03, "layer {i}: heights lie in {:.2}..{:.2}, the table says {lo}..{hi}", q(0.02), q(0.98));
+        }
+    }
+
     /// Lists camera sites for ground screenshots (flat / 20-30 degree slope, forest / meadow)
     /// on the default home planet: `cargo test --release find_shot_sites -- --ignored --nocapture`
     #[test]
@@ -789,7 +831,7 @@ mod tests {
     #[test]
     #[ignore]
     fn ground_height_stats() {
-        let n = 512;
+        let n = 1024;
         for (i, ly) in build_ground(n).iter().enumerate() {
             let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
             h.sort_by(|a, b| a.partial_cmp(b).unwrap());
