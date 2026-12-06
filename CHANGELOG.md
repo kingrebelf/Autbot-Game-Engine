@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Far terrain (audit W8)
+- Land seen from 400 m to 5 km up no longer reads as one green: open ground has world-anchored drifts of dry straw, rank dark and thin soil ground from 50 m to kilometres wide, taken from the noise that already places forest, so it costs almost nothing.
+- Far mountains have an alpine zone of scree and rock above the tree line, a snow cap that reaches lower in gullies and on shaded sides, and gullies and ribs that run down the fall line (shading and material, not geometry).
+- The far forest canopy has tone drift, darker gaps and stand-scale relief.
+- Default tree line is now 520 to 700 m and default snow line 980 to 1130 m (were 1050 to 1300 m and 1250 to 1450 m), so Terra's 1100 m summits get bare rock and snow. Planets that set their own `treeline` and `snow_line` are unchanged.
+- Fixed neon green stones and boulders in tundra and other biome scenes (the stone hue was rotated with the instance).
+- Sagebrush leaves are silvery grey-green.
+- `w8_shots.sh` retakes the far-terrain review cameras.
+
 ### Particles
 
 - **Particle effects**: smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves,

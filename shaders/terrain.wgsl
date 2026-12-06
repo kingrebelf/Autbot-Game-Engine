@@ -57,6 +57,7 @@ struct VOut {
     @location(7) conif: f32,
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
     @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
+    @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -465,6 +466,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.body = b;
     o.conif = conif;
     o.clim = cp;
+    // (the noise that places the woods and their clearings, see g_forest_fields: the far field's drifts)
+    o.slow = g_forest_fields;
     o.lp = vec4f(0.0);
     if (lp_on) {
         // every facet near the eye a slightly different tone (from its own height: stable from frame to
@@ -867,6 +870,57 @@ fn terrain_material(i: VOut) -> GroundMat {
     // shaded side of slopes (same convention as the moss on trunks in veg.wgsl)
     let shady = smoothstep(0.02, 0.25, geo_n.z) * smoothstep(0.01, 0.08, slope);
 
+    // Far field (audit W8). From a few hundred metres up, or across a valley, the noise above (50 m
+    // and finer) is below a pixel and the land was one green. What the eye reads from there is
+    // larger: drifts of dry and rank ground hundreds of metres across, and on hillsides the gullies
+    // and ribs that run down them. All of it is fixed in the world and comes in with distance.
+    let far_w = smoothstep(70.0, 450.0, dist);
+    // The drifts come from fields that exist already. The widest is the noise that places the woods
+    // (kilometres; from the vertex): open ground is ranker towards the trees and in glades, drier out
+    // on the plain, and a wood changes tone from its edge to its heart. Then the moisture field
+    // (315 and 160 m) and the field of the clearings (170 m, from the vertex).
+    let mac = -(i.slow.x + 0.45) * 2.0;     // open ground: about -0.4 next to the trees, +0.5 far out
+    let mac_c = (i.slow.x - 0.15) * 1.6;    // woods: about -0.5 at the edge, +0.5 in the heart
+    let mac2 = moist_n * 0.7 + i.slow.y * 0.5;
+    // the alpine zone: from where the trees begin to thin out (0) to the snow line (1)
+    let tree_l = PL.bodies[b].biome0.zw;
+    let snow_l = PL.bodies[b].biome1.zw;
+    let alp = smoothstep(tree_l.x, snow_l.x, hc);
+    // Gullies: the far mesh is too coarse to carry them, so a hillside was a smooth cone. A noise
+    // field is read at a point pushed along the fall line to the foot of the slope (for a cone:
+    // every point of one fall line reads the same place), which draws it out into lines running
+    // downhill: -1 in the bed of a gully, +1 on the rib between two.
+    let gul_w = smoothstep(300.0, 1300.0, dist) * smoothstep(0.045, 0.15, slope) * select(0.0, 1.0, (flags & 2u) != 0u);
+    var gv = 0.0;
+    var gul_g = vec3f(0.0);   // its gradient along the contour (body space)
+    if (gul_w > 0.0) {
+        let upb = up * rot;
+        let nb = geo_n * rot;
+        let cs = dot(nb, upb);
+        let hz = nb - upb * cs;
+        let sn = max(length(hz), 1e-3);
+        let dn = hz / sn;
+        let hr = (h - wl) * 0.8;
+        // ravines 256 m apart, and the gullies between them (93 m) for as long as they are a few pixels wide
+        let q = wpos_add(wp, dn * (hr * min(cs / sn, 2.2)) - upb * hr);
+        let g0 = vnoise3(q, 4, 10u, 0x74u);
+        let ct = cross(upb, dn);
+        gv = abs(g0.x) * 2.0 - 1.0;
+        var gg = dot(g0.yzw, ct) * sign(g0.x) * 2.0;
+        let fine = 1.0 - smoothstep(12.0, 30.0, fpx);
+        if (fine > 0.0) {
+            let g1 = vnoise3(q, 11, 10u, 0x73u);
+            gv = mix(gv, gv * 0.55 + (abs(g1.x) * 2.0 - 1.0) * 0.45, fine);
+            gg = mix(gg, gg * 0.55 + dot(g1.yzw, ct) * sign(g1.x) * 2.0 * 0.45 * 2.75, fine);
+        }
+        gul_g = ct * gg;
+    }
+    // earth banks far away read as overgrown, but not above the trees or in the bed of a gully
+    let bare_far = clamp(alp * 0.9 + gul_w * smoothstep(0.0, 0.8, -gv) * 0.5, 0.0, 1.0);
+    // far slopes are smoother in the mesh than they are: bedrock shows a little sooner there, in
+    // gully beds first, and sooner still above the trees
+    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5));
+
     // The weights of the layers that are laid further down, needed here already: the relief is
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
@@ -874,11 +928,14 @@ fn terrain_material(i: VOut) -> GroundMat {
     let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9, 0.0, 1.0);
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
-    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    let rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
     var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
+    // scree chutes in the gullies of high ground, and scree fields above the trees
+    let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
+    peb_w = max(peb_w, scree_far);
     if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
     // Sand at the waterline.
     let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
@@ -946,14 +1003,26 @@ fn terrain_material(i: VOut) -> GroundMat {
     let sunny = smoothstep(0.0, 0.2, -geo_n.z) * smoothstep(0.01, 0.08, slope);
     // (biomes whose grass is straw-coloured are dry everywhere, not only on their sunny brows)
     let dry_bio = select(0.0, smoothstep(1.02, 1.30, bs.a.r / max(bs.a.g, 0.01)), bio);
-    let dryness = max(dry_bio, clamp(smoothstep(0.015, 0.16, slope) * (0.42 + 0.38 * sunny - 0.30 * shady) + 0.30 * curv + 0.22 * smoothstep(wl + 30.0, wl + 320.0, h) - (moist - 0.5) * 0.55 + grain * 0.30 + 0.12, 0.0, 1.0));
+    let dryness = max(dry_bio, clamp(smoothstep(0.015, 0.16, slope) * (0.42 + 0.38 * sunny - 0.30 * shady) + 0.30 * curv + 0.22 * smoothstep(wl + 30.0, wl + 320.0, h) - (moist - 0.5) * 0.55 + grain * 0.30 + 0.12 + far_w * (mac * 0.85 - mac2 * 0.90) + gul_w * gv * 0.30 + alp * 0.40, 0.0, 1.0));
     var canopy_c = mix(vec3f(0.044, 0.092, 0.028), vec3f(0.118, 0.126, 0.058), dryness) * (1.0 + 0.32 * grain);
+    if (far_w > 0.0) {
+        // cured, straw-coloured drifts where it is driest; rank dark sward on low wet ground and in
+        // gully beds; thin turf with the soil showing through on poor ground
+        canopy_c = mix(canopy_c, vec3f(0.200, 0.172, 0.076) * (1.0 + 0.32 * grain), smoothstep(0.45, 0.95, dryness + mac * 0.25) * far_w * 0.45);
+        let rank = max(smoothstep(0.34, 0.0, dryness), gul_w * smoothstep(0.2, 0.9, -gv) * 0.7);
+        canopy_c *= mix(vec3f(1.0), vec3f(0.64, 0.78, 0.72), rank * far_w);
+        // (seen through a kilometre of grass stems and seed heads a meadow is olive, not lawn green)
+        canopy_c *= mix(vec3f(1.0), vec3f(1.04, 0.90, 0.94), far_w);
+        let thin = smoothstep(0.30, 0.75, mac * 0.5 - mac2 * 0.6 + (patch_n - 0.5) * 0.6 + slope * 1.5 + alp * 0.4);
+        canopy_c = mix(canopy_c, vec3f(0.115, 0.092, 0.060) * (0.85 + 0.3 * var2), thin * far_w * 0.55);
+    }
     // worn ground: rare and small
     canopy_c = mix(canopy_c, vec3f(0.092, 0.086, 0.052), smoothstep(0.90, 0.98, patch_n + (var2 - 0.5) * 0.3) * 0.3);
     // (straw-coloured biomes: the thatch underfoot is cured too)
     // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
     if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
-    g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.80), g.a.a);
+    // (a far hillside too steep for the blades is still grass to the eye: the same sward, not the turf tile's green)
+    g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
@@ -1053,7 +1122,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
     // Bare soil (soil_w, above).
-    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
+    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
     // frayed edge: cushions break up into islands over the last half metre
@@ -1095,7 +1164,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     // (peb_w, above)
     if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
-        pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a);
+        pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6 * (1.0 - 0.75 * alp)), pb.a.a);
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         // (biomes: a stone pavement to the horizon must not show its tile: beyond 6 to 24 m it keeps its tone, not its stones)
         if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, mix(textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb, bs.b.rgb * 0.78, bs.e.w * 0.7) * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
@@ -1462,9 +1531,11 @@ fn terrain_material(i: VOut) -> GroundMat {
         m.ao = mix(m.ao, 1.0, pool_w);
     }
     // snow
-    let sl = PL.bodies[b].biome1.zw;
+    let sl = snow_l;
+    // (from afar: it lies longer in gully beds and on the shaded side, and the line wanders)
+    let snow_far = far_w * mac * 60.0 + gul_w * (-gv) * 70.0 + (shady - sunny) * 50.0;
     // (biomes: lying snow in patches that close up as the biome gets colder)
-    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.35, 0.6, slope)) * (1.0 - pool_w);
+    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.35, 0.6, slope)) * (1.0 - pool_w);
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
 
@@ -1487,6 +1558,11 @@ fn terrain_material(i: VOut) -> GroundMat {
         n = normalize(n - (dg - up * dot(dg, up)) * meso_w);
         // hollows are ranker and see less sky, crowns are drier and paler
         m.albedo *= 1.0 + meso_w * (0.15 * smoothstep(-0.1, 0.7, meso_v) - 0.22 * smoothstep(-0.1, 0.7, -meso_v));
+    }
+    // gullies and ribs of far hillsides: lit and shaded walls, a darker bed
+    if (gul_w > 0.0) {
+        n = normalize(n - (rot * gul_g) * (0.50 * gul_w * (1.0 - 0.5 * snow_amt)));
+        m.albedo *= 1.0 + gul_w * (0.12 * smoothstep(0.0, 0.8, gv) - 0.36 * smoothstep(0.1, 0.9, -gv)) * (1.0 - snow_amt);
     }
     // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
     let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - bare_w);
@@ -1538,15 +1614,27 @@ fn terrain_material(i: VOut) -> GroundMat {
         let clump_w = 1.0 - smoothstep(6.0, 16.0, footprint * 5.5);
         var clump = vec4f(0.0);
         if (clump_w > 0.0) { clump = vnoise3(wp, 1, 3u, 33u); }
-        let leaf = mix(leaf_b, leaf_c, i.conif) * mix(0.80, mix(0.42, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
+        var leaf = mix(leaf_b, leaf_c, i.conif) * mix(0.80, mix(0.36, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
+        // Stands (60 m): the roof of a forest is not level. Old stands stand above young ones, and
+        // where a few trees have fallen there is a hole with the dark floor at the bottom of it.
+        // (the 50 m and 20 m fields the ground uses, worked out already)
+        let stn = (var1 - 0.5) * 2.2 + (patch_n - 0.5) * 1.2;
+        // (a hole is a few crowns wide: beyond a few kilometres it is part of the wood's tone)
+        let gap = smoothstep(0.50, 0.80, -stn + mac_c * 0.5) * far_w * (1.0 - 0.7 * smoothstep(1500.0, 4500.0, dist));
+        // from one valley to the next the wood changes: paler and yellower where birch and aspen
+        // stand, darker and bluer where the soil is deep (the same drifts as the open ground)
+        leaf *= (1.0 + far_w * (0.26 * mac2 - 0.16 * mac_c)) * mix(vec3f(1.0), mix(vec3f(0.84, 0.95, 1.06), vec3f(1.20, 1.08, 0.80), smoothstep(-0.8, 0.8, mac2 * 1.4 - mac_c * 0.6)), far_w * 0.5) * (1.0 + 0.14 * stn);
         m.canopy = clamp(i.canopy * cov * 1.4, 0.0, 1.0);
-        m.albedo = mix(m.albedo, leaf, m.canopy);
+        m.albedo = mix(m.albedo, mix(leaf, leaf * vec3f(0.30, 0.34, 0.36), gap), m.canopy);
         // crown dome normal
         let dome = (1.0 - crown.x) * sharp;
         m.normal = normalize(mix(m.normal, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), m.canopy * 0.7));
         let cg = rot * clump.yzw;
-        m.normal = normalize(m.normal - (cg - up * dot(cg, up)) * (0.45 * clump_w * m.canopy));
-        m.ao = mix(m.ao, 0.3 + 0.35 * dome, m.canopy);
+        m.normal = normalize(m.normal - (cg - up * dot(cg, up)) * (0.80 * clump_w * m.canopy));
+        // the roof of the wood rises and falls from stand to stand (60 m): sunlit and shaded sides
+        let roof = rot * vnoise3(wp, 17, 10u, 34u).yzw;
+        m.normal = normalize(m.normal - (roof - up * dot(roof, up)) * (0.50 * far_w * m.canopy));
+        m.ao = mix(m.ao, (0.3 + 0.35 * dome) * (1.0 - 0.6 * gap), m.canopy);
         m.roughness = mix(m.roughness, 0.97, m.canopy);
     }
     return m;

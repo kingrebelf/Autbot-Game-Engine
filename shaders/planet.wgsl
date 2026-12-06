@@ -767,12 +767,19 @@ fn forest_density(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> f32 {
     return forest_density_f(b, p, up, h, slope, biome_here(b, p, up, h, slope).d.x);
 }
 
+// The two noise fields of the last forest_density_f call, as they came out (-1..1): where the woods
+// stand (1.7 km on the default planet, four octaves) and where their clearings lie (170 m, three).
+// The terrain hands them to its pixels, which colour far ground and far canopy by them: slow fields
+// like these cost the vertex shader nothing more here, and cost a great deal anywhere else.
+var<private> g_forest_fields: vec2f = vec2f(0.0);
+
 // The same with the biome's tree cover already known (below 0: this body has no biomes).
 fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> f32 {
     if ((body_flags(b) & 2u) == 0u) { return 0.0; }
     let kn = PL.bodies[b].layers.z;
     let bi = PL.bodies[b].biome0;
-    let n = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u) * 0.5 + 0.5;
+    let nr = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u);
+    let n = nr * 0.5 + 0.5;
     var d = smoothstep(bi.x, bi.y, n);
     var glades = 1.0;
     if (bf >= 0.0) {
@@ -786,7 +793,9 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
     d *= smoothstep(body_sea(b) + 1.5, body_sea(b) + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
     // natural clearings and glades inside the forest
-    d *= 1.0 - smoothstep(0.60, 0.72, fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u) * 0.5 + 0.5) * glades;
+    let cl = fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u);
+    g_forest_fields = vec2f(nr, cl);
+    d *= 1.0 - smoothstep(0.60, 0.72, cl * 0.5 + 0.5) * glades;
     return d * vegetation_mask(b, p);
 }
 
