@@ -39,6 +39,7 @@ pub fn qpos(p: [f32; 3]) -> [i32; 2] {
 }
 
 pub use crate::treegen::{ARCH_BOULDER, ARCH_ROCK};
+use crate::treegen::{ARCH_BUNCHGRASS, ARCH_FROSTBLOCK, ARCH_SAGEBRUSH};
 use crate::treegen::*;
 
 #[repr(C)]
@@ -657,6 +658,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             // green plant meshes belong to green biomes: where the grass is straw they would stand out like plastic
             let green = bsamp.as_ref().map(|b| 1.0 - procgen::smoothstep(1.02, 1.30, b.grass_tint.x / b.grass_tint.y.max(0.01))).unwrap_or(1.0);
             let (arid, stones, scrub, pools) = bsamp.as_ref().map(|b| (b.arid, b.stones, b.scrub, b.pools)).unwrap_or((0.0, 0.0, 0.0, 0.0));
+            // (a slope of sand is a dune face, not talus: no stones gather on it)
+            let no_sand = 1.0 - bsamp.as_ref().map(|b| procgen::smoothstep(0.6, 0.9, b.sand)).unwrap_or(0.0);
             let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
             let dens = body.forest_density_bs(p, up, h, slope, bsamp.as_ref());
             // how closed the woods of the biomes here are, and how often a lone tree or shrub stands outside them
@@ -722,7 +725,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0), 0.7, 1.3, 0.15),
@@ -914,10 +917,12 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
-                let mut table: [(u32, f32, f32, f32, f32); 13] = [
+                let frost = bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0) > 0.2 && rnd(0x5c) < 0.6;
+                let dry_open = slope <= 0.30 && !barren && body.climate.is_some();
+                let mut table: [(u32, f32, f32, f32, f32); 15] = [
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
-                    (if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
+                    (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { (forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
                     (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.22 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * cw("bush") }, 0.05, 0.6, 1.4),
                     (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.02 + 0.05 * thick) + edge * 0.05) * cw("sapling") }, 0.0, 0.5, 1.4),
@@ -931,12 +936,16 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
                     (ARCH_DWARF_BIRCH, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * fern_patch) * cw("dwarf_birch").min(3.0) }, 0.0, 0.9, 1.9),
                     (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow").min(3.0) }, 0.0, 0.9, 2.0),
+                    // (biomes) dry shrubland and stony desert: sagebrush in loose drifts, bunch grass between; they do not
+                    // need turf under them, so the grass cover of the place does not thin them
+                    (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
+                    (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
                 // flora dials: stones and undergrowth, each kind by its name
-                let mut size = [1.0f32; 13];
+                let mut size = [1.0f32; 15];
                 if let Some(f) = fl {
                     for (k, e) in table.iter_mut().enumerate() {
-                        if e.0 == ARCH_ROCK || e.0 == ARCH_DRYSTONE {
+                        if e.0 == ARCH_ROCK || e.0 == ARCH_DRYSTONE || e.0 == ARCH_FROSTBLOCK {
                             e.1 *= f.rock_density;
                             size[k] = f.rock_scale;
                         } else {
@@ -950,6 +959,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                                 ARCH_MUSHROOM => "mushroom",
                                 ARCH_TALLGRASS => "tallgrass",
                                 ARCH_FLOWER2 => "flower2",
+                                ARCH_SAGEBRUSH => "sagebrush",
+                                ARCH_BUNCHGRASS => "bunchgrass",
                                 a => tree_name(a),
                             };
                             if e.0 != ARCH_TWIGS {
@@ -967,8 +978,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                         let scale = Instance::quantize_scale((s0 + (s1 - s0) * t) * size[k]);
                         // fronds and stems must not poke through deadwood anywhere along its length
                         let pad = match arch {
-                            ARCH_ROCK | ARCH_DRYSTONE => -0.2,
-                            ARCH_FERN | ARCH_BUSH | ARCH_SAPLING | ARCH_TALLGRASS => 0.35 * scale,
+                            ARCH_ROCK | ARCH_DRYSTONE | ARCH_FROSTBLOCK => -0.2,
+                            ARCH_FERN | ARCH_BUSH | ARCH_SAPLING | ARCH_TALLGRASS | ARCH_SAGEBRUSH => 0.35 * scale,
                             _ => 0.15,
                         };
                         if gap >= pad {
@@ -1116,14 +1127,14 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
         {
                     let pick = if extra { 0.0 } else { r1 / BIG_SLICE };
                     // (biomes) dry air: boulders without moss, nothing rank growing at their foot; stony biomes have more of them
-                    let dry_stones = body.biome_at(p, up, h, slope).map(|b| (b.arid > 0.4, b.stones)).unwrap_or((false, 0.0));
+                    let (dry_stones, frost, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), b.snow > 0.2 && b.arid <= 0.4, b.sand)).unwrap_or(((false, 0.0), false, 0.0));
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
                     // rock faces (steeper than about 40 degrees) break into ledges every few metres
                     let cliff = procgen::smoothstep(0.22, 0.30, slope);
                     let big: [(u32, f32); 6] = [
                         (ARCH_OUTCROP, if extra { 1.0 } else { 0.0 * cliff }),
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus + 0.012 * rocky + 0.006 * dry_stones.1) * rests / BIG_SLICE).min(0.5)),
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1) * rests / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
                         (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
@@ -1155,7 +1166,16 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 2.3 * scale) {
                                 break 'prop;
                             }
-                            out.push(Instance::tilted(here - Vec3::Y * 0.12 * scale, if dry_stones.0 { ARCH_DRYBOULDER } else { arch }, rot, scale, tilt_n));
+                            // (frost ground: about two boulders in three are angular blocks split off by frost; in a sand
+                            // sea a boulder stands half drowned in the sand)
+                            if frost && r3 < 0.65 {
+                                let fs = Instance::quantize_scale(0.9 + 1.3 * t);
+                                out.push(Instance::tilted(here - Vec3::Y * 0.08 * fs, ARCH_FROSTBLOCK, rot, fs, tilt_n));
+                                keep_clear.push((to_body(here), to_body(here), 0.9 * fs));
+                                break 'prop;
+                            }
+                            let sink = 0.12 + 0.75 * procgen::smoothstep(0.7, 1.0, sandy);
+                            out.push(Instance::tilted(here - Vec3::Y * sink * scale, if dry_stones.0 { ARCH_DRYBOULDER } else { arch }, rot, scale, tilt_n));
                             keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
                             // What gathers at the foot of a stone: drifted leaves or cones under trees,
                             // ranker grass in the open where nothing grazes or mows right up to it.
