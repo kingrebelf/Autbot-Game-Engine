@@ -1094,3 +1094,54 @@ No parameters.
 
 Returns: `{result}`
 
+## saves
+
+### `save_game`
+
+Save the game to a named slot in the saves folder (default 'quicksave'): the whole world as save_scene writes it, minus this machine's quality and display settings, plus play time and where the player is. Use it to checkpoint before a risky change and load_game to roll back.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | no | Slot name: letters, digits, '-' or '_' (default quicksave). 'autosave' is the autosave slot. |
+| `note` | string | no | Free text shown in list_saves. |
+
+Returns: `{slot, path, saved_at, play_seconds, body, position, entities, bytes}`
+
+### `load_game`
+
+Load a saved game. Keeps this machine's quality and display settings. Without a slot, loads the newest save.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | no | Slot name (default: the newest save). |
+
+Returns: `{slot, saved_at, play_seconds, body, position, warnings}`
+
+### `list_saves`
+
+Every save in the saves folder, newest first, with play time, place and size; also the autosave interval.
+
+No parameters.
+
+Returns: `{dir, autosave_minutes, saves: [{slot, note, saved_at, play_seconds, body, position, day, entities}]}`
+
+### `delete_save`
+
+Delete one save.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | yes | Slot name. |
+
+Returns: `{deleted}`
+
+### `set_autosave`
+
+How often the game saves itself to the 'autosave' slot while playing. On by default (5 minutes) in a game window, off when headless.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `minutes` | number | yes | Minutes between autosaves; 0 turns autosave off. Range 0 to 1440. |
+
+Returns: `{autosave_minutes}`
+

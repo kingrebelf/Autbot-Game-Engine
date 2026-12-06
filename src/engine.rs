@@ -155,6 +155,8 @@ pub struct Engine {
     pub nav: crate::navmap_api::NavState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
+    /// Save slots, play time and autosave (see savegame.rs).
+    pub saves: crate::savegame::SaveState,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -244,6 +246,7 @@ impl Engine {
             ui: Default::default(),
             nav: Default::default(),
             destroy: Default::default(),
+            saves: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -620,6 +623,8 @@ impl Engine {
         crate::navmap_api::tick(self, dt);
         // felled trees fall and lie; stumps rot, trees grow back
         crate::destruction::tick(self, dt);
+        // play time and autosave
+        crate::savegame::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1861,6 +1866,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -3086,7 +3092,7 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F11 fullscreen, ` or T console
+toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
 fly | noclip | walk            change movement mode (admin); flying speeds up with height, all the way to orbit
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
@@ -3109,7 +3115,9 @@ spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
-save <file.json> | load <file.json>
+save <file.json> | load <file.json>   write or read a scene file
+quicksave | quickload          F5 / F9: the quicksave slot
+savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs

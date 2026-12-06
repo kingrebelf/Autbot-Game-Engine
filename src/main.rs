@@ -39,6 +39,7 @@ mod nav;
 mod maps;
 mod navmap_api;
 mod destruction;
+mod savegame;
 
 use engine::Engine;
 use player::Mode;
@@ -885,6 +886,8 @@ impl App {
         }
         splash.world_loaded();
         engine.ui.windowed = true;
+        // a game window saves itself now and then (headless and agent runs do not)
+        engine.saves.autosave_minutes = 5.0;
         engine.ui.fullscreen = fullscreen;
         engine.ui.window_size = (config.width, config.height);
         engine.ui.monitor_size = mon_size;
@@ -1037,6 +1040,8 @@ impl App {
                 }
                 KeyCode::F2 => st.player_command("screenshot"),
                 KeyCode::F3 => st.player_command("hud"),
+                KeyCode::F5 => st.player_command("quicksave"),
+                KeyCode::F9 => st.player_command("quickload"),
                 KeyCode::KeyM => st.player_command("minimap"),
                 KeyCode::F11 => {
                     let on = !st.engine.ui.fullscreen;

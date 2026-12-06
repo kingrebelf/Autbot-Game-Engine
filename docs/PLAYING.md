@@ -29,6 +29,7 @@ Every control, the menu, and every console command.
 | `F1` or `H` | controls screen |
 | `F2` | screenshot to `screenshots\` |
 | `F3` | statistics display (HUD) on / off |
+| `F5` / `F9` | quicksave / quickload (see [SAVES.md](SAVES.md)) |
 | `F11` | fullscreen on / off |
 | `` ` `` (backtick) or `T` | console; Enter runs a command, `Esc` closes it |
 
@@ -42,6 +43,8 @@ or start with `--no-help`.
 | Entry | What it does |
 | --- | --- |
 | Resume | back to the game |
+| Quicksave (F5) | save to the quicksave slot |
+| Load last save | load the newest save (quicksave, autosave or a named slot) |
 | Quality | low, medium, high, ultra, extreme |
 | Resolution | window size |
 | Fullscreen | on / off (same as `F11`) |
