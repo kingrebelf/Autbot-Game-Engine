@@ -961,7 +961,7 @@ Returns: `{identical, entities: {added, removed, changed}, settings, terrain_edi
 
 ### `make_map`
 
-Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.
+Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch, minimap) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1002,18 +1002,19 @@ Returns: `{presets: [{name, about}], fields, usage}`
 
 ### `set_minimap`
 
-The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size.
+The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size, labels.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `enabled` | boolean | no | Show it. |
-| `style` | any | no | Style name or object, as for make_map (default minimal). |
-| `radius_m` | number | no | Metres from the centre to the edge (default 300). Range 20 to 200000. |
-| `size` | number | no | Fraction of the screen height (default 0.26). Range 0.08 to 0.9. |
+| `style` | any | no | Style name or object, as for make_map (default minimap). |
+| `radius_m` | number | no | Metres from the centre to the edge (default 250; houses are named below 180). Range 20 to 200000. |
+| `size` | number | no | Fraction of the screen height (default 0.2). Range 0.08 to 0.9. |
 | `rotate` | boolean | no | Heading up instead of north up. |
 | `round` | boolean | no | Round (default) or square. |
 | `corner` | string | no | Where on screen. One of: top-right, top-left, bottom-right, bottom-left. |
-| `cells` | integer | no | Detail: cells across (16-96, default 64). Range 16 to 96. |
+| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-192, default 160). Range 16 to 192. |
+| `labels` | boolean | no | Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true). |
 
 Returns: `the minimap settings`
 
@@ -1232,4 +1233,55 @@ The player swings their axe at what is in front of them (the left mouse button):
 No parameters.
 
 Returns: `{result}`
+
+## saves
+
+### `save_game`
+
+Save the game to a named slot in the saves folder (default 'quicksave'): the whole world as save_scene writes it, minus this machine's quality and display settings, plus play time and where the player is. Use it to checkpoint before a risky change and load_game to roll back.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | no | Slot name: letters, digits, '-' or '_' (default quicksave). 'autosave' is the autosave slot. |
+| `note` | string | no | Free text shown in list_saves. |
+
+Returns: `{slot, path, saved_at, play_seconds, body, position, entities, bytes}`
+
+### `load_game`
+
+Load a saved game. Keeps this machine's quality and display settings. Without a slot, loads the newest save.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | no | Slot name (default: the newest save). |
+
+Returns: `{slot, saved_at, play_seconds, body, position, warnings}`
+
+### `list_saves`
+
+Every save in the saves folder, newest first, with play time, place and size; also the autosave interval.
+
+No parameters.
+
+Returns: `{dir, autosave_minutes, saves: [{slot, note, saved_at, play_seconds, body, position, day, entities}]}`
+
+### `delete_save`
+
+Delete one save.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | yes | Slot name. |
+
+Returns: `{deleted}`
+
+### `set_autosave`
+
+How often the game saves itself to the 'autosave' slot while playing. On by default (5 minutes) in a game window, off when headless.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `minutes` | number | yes | Minutes between autosaves; 0 turns autosave off. Range 0 to 1440. |
+
+Returns: `{autosave_minutes}`
 

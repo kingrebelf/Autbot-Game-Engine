@@ -58,7 +58,7 @@ pub const SHAPE_PRESETS: &[(&str, &[&str], &str, &[(&str, f32)])] = &[
     ("dramatic", &["epic", "alpine", "extreme"], "taller peaks, rougher ground, deeper canyons",
         &[("relief", 1.15), ("ruggedness", 1.35), ("mountain_height", 1.6), ("valley_depth", 1.8)]),
     ("plateau", &["mesa", "mesas", "tableland"], "tablelands: level tops and benches with cliffs between them",
-        &[("cliffiness", 3.0), ("flatness", 1.8), ("ruggedness", 0.7), ("mountain_height", 0.8), ("valley_depth", 1.4)]),
+        &[("cliffiness", 3.0), ("flatness", 1.4), ("ruggedness", 0.8), ("mountain_height", 0.8), ("valley_depth", 1.4)]),
     ("playable", &["gameplay", "walkable"], "the default look with slopes capped at 32 degrees and valley floors widened, so nothing traps a player",
         &[("max_slope", 32.0), ("valley_width", 2.2), ("valley_depth", 0.8)]),
 ];
@@ -451,13 +451,21 @@ impl Shape {
         h += (q.rel - 1.0) * (h - zl);
         let a0 = h - zl;
         if q.cliff > 1.0 && a0 > 0.0 {
-            // terraces: level benches 70 m apart with a steep riser between; the levels drift with the flatness noise
+            // terraces: level benches 70 m apart with a steep riser between; the levels drift with the flatness noise.
+            // From 2 to 3 the benches turn into tablelands: the riser narrows to a scarp (a cliff above, a
+            // talus apron at its foot), the tops keep a twelfth of their fall so they drain and are not dead level,
+            // and the flatness noise itself lifts the land through the levels, so that plains break into mesas
+            // some kilometres across too (low ground stays a broad floor above the sea).
             let k = ((q.cliff - 1.0) * 0.5).min(1.0) * smoothstep(4.0, 30.0, a0);
+            let m = (q.cliff - 2.0).clamp(0.0, 1.0);
             let wob = (q.f - 0.5) * 60.0;
-            let u = (a0 + wob) * (1.0 / 70.0);
+            let u = (a0 + wob + (q.f - 0.5) * 300.0 * m) * (1.0 / 70.0);
             let fl = u.floor();
-            let at = (fl + smoothstep(0.3, 0.7, u - fl)) * 70.0 - wob;
-            h += (at - a0) * k;
+            let t = u - fl;
+            let r = ((t - (0.3 + 0.11 * m)) / (0.4 - 0.22 * m)).clamp(0.0, 1.0);
+            let r = r * (1.0 + m * (r - 1.0));
+            let at = (fl + (r * r * (3.0 - 2.0 * r)) * (1.0 - 0.08 * m) + t * (0.08 * m)) * 70.0 - wob;
+            h += (at + m * (a0 * 0.25 - at).max(0.0) - a0) * k;
         }
         h
     }
@@ -965,7 +973,7 @@ mod tests {
         };
         let (rs, sh) = (body(cpu, "pub fn field_apply(", "\n    }\n"), body(wgsl, "fn shape_apply(", "\n}\n"));
         for line in ["varh0=land+mm*s.mtn_r+mr*s.rug_r+q.val*s.carve_r", "varmc=q.val*mv", "varh=s.h+u*(land-(s.h-s.mtn-s.rug-s.carve-s.tc))-u*s.tc",
-            "h+=mm*(s.mtn+u*(s.mtn_r-s.mtn))-s.mtn", "h+=mr*(s.rug+u*(s.rug_r-s.rug))-s.rug", "h+=mc*(s.carve+u*(s.carve_r-s.carve))-s.carve", "h+=(q.rel-1.0)*(h-zl)", "varwob=(q.f-0.5)*60.0", "varu=(a0+wob)*(1.0/70.0)", "h+=(at-a0)*k"] {
+            "h+=mm*(s.mtn+u*(s.mtn_r-s.mtn))-s.mtn", "h+=mr*(s.rug+u*(s.rug_r-s.rug))-s.rug", "h+=mc*(s.carve+u*(s.carve_r-s.carve))-s.carve", "h+=(q.rel-1.0)*(h-zl)", "varwob=(q.f-0.5)*60.0", "varu=(a0+wob+(q.f-0.5)*300.0*m)*(1.0/70.0)", "r=r*(1.0+m*(r-1.0))", "varat=(fl+(r*r*(3.0-2.0*r))*(1.0-0.08*m)+t*(0.08*m))*70.0-wob"] {
             assert!(rs.contains(line), "field_apply lost the line {line}");
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }

@@ -32,11 +32,16 @@ pub struct Ui {
     pub show_help_on_start: bool,
     /// Whether the simulation was already paused when the menu opened.
     was_paused: bool,
+    /// Result of the last save or load from the menu, shown beside those rows.
+    pub save_status: String,
+    pub load_status: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row {
     Resume,
+    SaveGame,
+    LoadGame,
     Preset,
     Resolution,
     Fullscreen,
@@ -49,7 +54,7 @@ pub enum Row {
     Quit,
 }
 
-pub const ROWS: &[Row] = &[Row::Resume, Row::Preset, Row::Resolution, Row::Fullscreen, Row::TimeOfDay, Row::Fov, Row::Vsync, Row::Hud, Row::HelpAtStart, Row::Controls, Row::Quit];
+pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::TimeOfDay, Row::Fov, Row::Vsync, Row::Hud, Row::HelpAtStart, Row::Controls, Row::Quit];
 
 const RESOLUTIONS: &[(u32, u32)] = &[(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
@@ -61,6 +66,8 @@ impl Ui {
         self.menu_open = true;
         self.help_open = false;
         self.menu_sel = 0;
+        self.save_status.clear();
+        self.load_status.clear();
         self.was_paused = agent.paused;
         agent.paused = true;
     }
@@ -92,6 +99,8 @@ fn row_text(e: &Engine, row: Row) -> (&'static str, String) {
     let s = &e.settings;
     match row {
         Row::Resume => ("Resume", String::new()),
+        Row::SaveGame => ("Quicksave (F5)", e.ui.save_status.clone()),
+        Row::LoadGame => ("Load last save", if e.ui.load_status.is_empty() { e.saves.last_slot.clone().unwrap_or_default() } else { e.ui.load_status.clone() }),
         Row::Preset => ("Quality", s.preset_name().unwrap_or("custom").to_string()),
         Row::Resolution => ("Resolution", if e.ui.fullscreen { format!("{}x{} (fullscreen)", e.ui.window_size.0, e.ui.window_size.1) } else { format!("{}x{}", e.ui.window_size.0, e.ui.window_size.1) }),
         Row::Fullscreen => ("Fullscreen", on_off(e.ui.fullscreen).to_string()),
@@ -126,6 +135,21 @@ pub fn activate(e: &mut Engine, dir: i32) {
     match row {
         Row::Resume => {
             e.ui.close_menu(&mut e.agent);
+            changed = false;
+        }
+        Row::SaveGame => {
+            e.ui.save_status = match crate::savegame::save(e, crate::savegame::QUICKSAVE, "") {
+                Ok(_) => "saved".into(),
+                Err(err) => format!("failed: {err}"),
+            };
+            changed = false;
+        }
+        Row::LoadGame => {
+            let r = crate::savegame::newest(e).ok_or_else(|| "no saves yet".to_string()).and_then(|slot| crate::savegame::load(e, &slot));
+            match r {
+                Ok(_) => e.ui.close_menu(&mut e.agent),
+                Err(err) => e.ui.load_status = err,
+            }
             changed = false;
         }
         Row::Preset => {
@@ -249,6 +273,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("` or T", "console"),
     ("F2", "save a screenshot"),
     ("F3", "stats HUD on/off"),
+    ("F5 / F9", "quicksave / quickload"),
     ("F11", "fullscreen on/off"),
 ];
 

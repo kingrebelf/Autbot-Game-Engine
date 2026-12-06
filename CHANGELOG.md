@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Save games
+
+- **Save slots** in `saves/`: the whole world plus play time and position, without the machine's quality settings.
+  `F5` quicksave, `F9` quickload, **Quicksave** and **Load last save** in the Esc menu, autosave every 5 minutes in a
+  game window. Saves carry a format version so later engines can migrate them.
+- Tools `save_game`, `load_game`, `list_saves`, `delete_save`, `set_autosave`; console `quicksave`, `quickload`,
+  `savegame`, `loadgame`, `saves`, `autosave`; events `game_saved`, `game_loaded`. Guide: [docs/SAVES.md](docs/SAVES.md).
+
+### Autbot branding
+
+- **"Made with Autbot" splash screen.** Every game window opens with the animated Autbot splash: the planet rises,
+  the logo fades in and holds while the world loads, then fades out into the game. It is compiled into the
+  executable. Once the logo is shown, a key or click skips to the fade-out. See [BRANDING.md](BRANDING.md).
+- **Autbot icon** on the game window and on `autbot.exe` in Explorer.
+- Logo, splash and icon files in `assets/branding/`.
+- **Licence:** now the Autbot Engine License, MIT plus a condition that games show the unchanged splash first
+  and do not use the Autbot name or logo as their own.
+
 ### Windows, Linux and macOS
 
 - **Runs on all three.** New launchers for Linux and macOS: `./play.sh`, `Play Autbot.command` (double-click on a

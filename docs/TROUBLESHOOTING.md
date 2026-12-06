@@ -33,7 +33,7 @@ Faults of this build that were found while writing the documentation. Each was r
 | **Faint grey sky on the night side of Selene**, which has no atmosphere and should have a black sky. Seen once in a screenshot; not investigated. | None needed; cosmetic. |
 | **More than 4,096 entities:** the scene accepts up to 20,000 but only the first 4,096 are drawn. | Use vegetation or `scatter` with fewer, larger pieces; keep entity counts in the low thousands. |
 
-The engine's own review of open issues is in [AUDIT.md](AUDIT.md).
+The engine's hardening review of open issues is in [HARDENING.md](HARDENING.md); the feature-gap audit is [AUDIT.md](AUDIT.md).
 
 ## Starting
 

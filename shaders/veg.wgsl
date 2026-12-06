@@ -20,6 +20,11 @@ struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f }; // thin: x pixels, y mi
 // in xyz, camera-relative tile origin in w.
 struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
 @group(2) @binding(3) var<storage, read> tile_xf: array<TileXf>;
+// Per-tile climate (engine.rs tile_climate): a.x dryness at the tile origin (0 humid .. 1 desert),
+// a.yz its change per metre along the tile's x and z; b.rgb the hue loose stones take from the
+// country they lie in, as an offset from white. All zero where there is no climate: nothing changes.
+struct TileAux { a: vec4f, b: vec4f };
+@group(2) @binding(4) var<storage, read> tile_aux: array<TileAux>;
 const TILE_CAP: u32 = 1024u;
 
 // Procedural texture arrays (A = albedo + height/alpha, B = normal.xy + 2 params).
@@ -72,6 +77,7 @@ struct VOut {
     @location(11) @interpolate(flat) dither: vec2f, // keep fragment when noise is inside [x, y)
     @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
     @location(13) @interpolate(flat) imp_r: f32,    // impostor: half-width of the card in metres
+    @location(14) @interpolate(flat) dry: f32,      // share of its foliage a tree has shed to drought (0 in humid country)
 };
 
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
@@ -206,7 +212,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let r1 = rand_u(sid * 3u + 1u);
     let r2 = rand_u(sid * 7u + 5u);
     var tint = vec3f(0.86 + 0.26 * r1);
-    if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
+    // (layer 3 of the plain-colour material is the foliage of the low-poly art style: treegen_lowpoly.rs)
+    if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
         // every tree has its own green, stands drift together (soil, age, water), and now and then a
         // tree is already turning: a forest seen from a hill is never one colour
         let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
@@ -223,6 +230,25 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             tint = vec3f(1.55, 0.76, 1.75);
         }
     }
+    // Dry country (savanna, dry forest, shrubland, desert): crowns are olive and yellowed, each tree
+    // as far gone as its own roots let it be, and the worst off have shed most of their leaves.
+    let AX = tile_aux[id / TILE_CAP];
+    o.dry = 0.0;
+    if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
+        let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
+        let own = rand_u(sid * 23u + 9u);
+        if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
+            let d = dryk * (0.45 + 0.55 * own);
+            let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
+            tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
+            if (arch.bound.z >= 3.0) {
+                o.dry = dryk * (0.06 + 0.80 * own * own);
+                // a shed spray is not drawn (every vertex of a card has the card's own colour: one draw for all four)
+                let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
+                if (mat == MAT_LEAF && ch < o.dry) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+            }
+        }
+    }
     o.color = v.color.rgb;
     if (mat == MAT_LEAF) {
         // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
@@ -231,6 +257,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         o.color = mix(o.color, o.color * (0.88 / max(lum_c, 0.05)), smoothstep(14.0, 45.0, length(rel)) * 0.75);
     }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
+    if (mat == MAT_TRIPLANAR) {
+        // stones of dry country: no moss, and the colour of the rock and dust around them
+        // (basis is free on everything but impostors: it carries the hue to veg_material)
+        o.color.g *= 1.0 - smoothstep(0.25, 0.5, AX.a.x);
+        o.basis = vec3f(1.0) + AX.b.rgb;
+    }
     o.uv = v.uv;
     o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
@@ -295,7 +327,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let rg = rand_u(sid * 11u + 5u);
         if (rg < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         // each fades out over the last stretch before it goes
-        o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg));
+        // (with gone = 0 this still thins the tenth of them with the lowest rg, close by as well: unnoticed on
+        // sprays of leaves, a ghost on the solid lumps of the low-poly art style, which therefore skips it there)
+        if (gone > 0.0 || !(G.style.x > 1.5 && G.style.x < 2.5)) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
     }
     return o;
 }
@@ -712,7 +746,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // never reads as a pattern, darker rain-streaked sides and paler bleached tops
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
-        m.albedo = a.rgb * i.color.r * select(0.36, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
+        m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.36, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
         if (bedrock) {
             // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)
@@ -825,7 +859,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
-        if ((i.mat & 0xffu) == MAT_CAP) { s.sky_vis = 0.4; }
+        // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
+        if ((i.mat & 0xffu) == MAT_CAP && ((i.mat >> 8u) & 0xffu) < 2u) { s.sky_vis = 0.4; }
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.
@@ -856,15 +891,19 @@ fn veg_alpha(i: VOut) -> f32 {
         if (w < 0.45 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
+    } else if (mat == MAT_CAP && layer == 3) {
+        // low-poly crowns: a lump the camera is about to enter thins out instead of filling the screen
+        let r = length(i.rel);
+        if (r < 3.0 && smoothstep(0.8, 3.0, r) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
     } else if (mat == MAT_IMPOSTOR) {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16, 0.66, ta) - 0.5;
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * i.dry, 0.66 + 0.5 * i.dry, ta) - 0.5;
     } else if (mat == MAT_IMPOSTOR_TOP) {
         let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
         let ta = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a;
-        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16, 0.66, ta) - 0.5;
+        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16 + 0.5 * i.dry, 0.66 + 0.5 * i.dry, ta) - 0.5;
     }
     if (a <= 0.0) { return 0.0; }
     // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 85 tools. They are available three ways, with the same names and
+You control a running game engine through 90 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -63,6 +63,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   physics settings together (`gravity_scale`, `player_gravity_scale`, `air_drag`, `time_scale`, `day_length_minutes`).
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
+- **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in
+  `saves/`; loading keeps the machine's quality settings. Checkpoint with a slot before a risky change and load it to roll
+  back. Players use F5/F9 and the Esc menu. See [docs/SAVES.md](docs/SAVES.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
@@ -104,7 +107,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
   a world map (`projection: globe|flat`), the solar `system`, the `galaxy` or a building's floor plan (`interior`).
-  Ten styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch;
+  Eleven styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch, minimap;
   reskin with `style: {preset: "scroll", route: "#2050a0", paper_texture: "art/paper.png"}`. `routes: [{to}]`
   plans and draws routes; `markers` pins things. `set_minimap` sets the in-game minimap (the player toggles it with M).
 - **Pathfinding:** `find_path {to, from?, profile?}` plans across terrain, along roads, through doors and up stairs.

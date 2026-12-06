@@ -53,7 +53,47 @@ struct VOut {
     @location(6) @interpolate(flat) body: u32,
     @location(7) conif: f32,
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
+    @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
 };
+
+// The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
+// switches this constant on for them), so that the photoreal shader does not carry a line of it.
+const LOWPOLY_CODE: bool = false;
+
+// Low-poly art style: the one flat colour of a ground facet, from what the vertex knows of its
+// biome, slope, height and tree cover. No texture, no detail: the facets and their colours are the look.
+fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, conif: f32, canopy: f32) -> vec3f {
+    let flags = body_flags(b);
+    let wl = body_sea(b);
+    let wet_world = (flags & 1u) != 0u;
+    var bs = bs_in;
+    var snow = smoothstep(0.35, 0.65, bs.d.z);
+    if (!biome_mode(b)) {
+        // one biome everywhere: temperate grass over brown soil, snow above the body's snow line
+        bs = BiomeSample(vec4f(1.0), vec4f(0.19, 0.14, 0.09, 0.0), vec4f(1.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
+        let sl = PL.bodies[b].biome1.zw;
+        snow = smoothstep(sl.x, sl.y, h);
+    }
+    let grass = vec3f(0.085, 0.165, 0.040) * bs.a.rgb;
+    var col = mix(bs.b.rgb, grass, smoothstep(0.25, 0.60, bs.a.w));
+    col = mix(col, bs.f.rgb, bs.f.w * 0.6);
+    let floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
+    col = mix(col, floor_c, smoothstep(0.24, 0.62, dens));
+    if ((flags & 2u) == 0u) {
+        // a barren body: its own two surface colours, the second on slopes
+        col = mix(PL.bodies[b].tint_a.rgb, PL.bodies[b].tint_b.rgb, smoothstep(0.08, 0.30, slope));
+        return col;
+    }
+    if (wet_world) {
+        col = mix(col, vec3f(0.40, 0.34, 0.22), 1.0 - smoothstep(wl + 0.3, wl + 2.2, h));
+        col = mix(col, vec3f(0.17, 0.17, 0.12), 1.0 - smoothstep(wl - 3.0, wl - 0.5, h));
+    }
+    let rock = vec3f(0.235, 0.228, 0.212) * bs.c.rgb;
+    col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
+    col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
+    col = mix(col, mix(vec3f(0.070, 0.160, 0.036), vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
+    return col;
+}
 
 fn canopy_fade(dist: f32) -> f32 {
     return smoothstep(G.lod.w * 0.8, G.lod.w * 0.97, dist);
@@ -381,11 +421,14 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var cp = vec4f(0.0);
     var bf = -1.0;
     var bc = -1.0;
+    var lbs: BiomeSample;   // (low-poly art style only)
+    let lp_on = LOWPOLY_CODE && !is_shadow;
     if ((cf > 0.0 || !is_shadow) && biome_mode(b)) {
         cp = climate_at(b, gp.wp, gp.dir, h);
         let bsv = biome_sample(b, cp, max(h - zero_level(b), 0.0), slope);
         bf = bsv.d.x;
         bc = bsv.d.y;
+        if (lp_on) { lbs = bsv; }
     }
     if (cf > 0.0 || !is_shadow) {
         dens = forest_density_f(b, gp.wp, gp.dir, h, slope, bf);
@@ -407,6 +450,13 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.body = b;
     o.conif = conif;
     o.clim = cp;
+    o.lp = vec4f(0.0);
+    if (lp_on) {
+        // every facet near the eye a slightly different tone (from its own height: stable from frame to
+        // frame); none further out, where it would only make a mosaic of the big far cells
+        let tone = 1.0 + (fract(h * 3.17 + slope * 91.0) - 0.5) * 0.07 * (1.0 - smoothstep(40.0, 140.0, dist));
+        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy) * tone, 1.0 + dens * (1.0 - cf));
+    }
     return o;
 }
 
@@ -885,7 +935,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // worn ground: rare and small
     canopy_c = mix(canopy_c, vec3f(0.092, 0.086, 0.052), smoothstep(0.90, 0.98, patch_n + (var2 - 0.5) * 0.3) * 0.3);
     // (straw-coloured biomes: the thatch underfoot is cured too)
-    if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.75, 1.50, 0.85), dry_bio * 0.75), g.a.a); }
+    // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
+    if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
@@ -1025,7 +1076,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a);
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         // (biomes: a stone pavement to the horizon must not show its tile: beyond 6 to 24 m it keeps its tone, not its stones)
-        if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
+        if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, mix(textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb, bs.b.rgb * 0.78, bs.e.w * 0.7) * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
@@ -1288,10 +1339,11 @@ fn terrain_material(i: VOut) -> GroundMat {
             rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.72, 1.10, blk.y) * (1.0 - 0.40 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
-        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
+        // (not in the dry: desert rock is bare from any distance)
+        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
         rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
-        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
+        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
         g = hblend(g, rk, rock_w);
@@ -1466,7 +1518,13 @@ fn terrain_material(i: VOut) -> GroundMat {
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
-    let mat = terrain_material(i);
+    var mat: GroundMat;
+    if (LOWPOLY_CODE) {
+        // low-poly art style: the facet's flat colour (see lowpoly_ground), nothing else
+        mat = GroundMat(i.lp.rgb, normalize(i.normal), 0.9, 1.0, 0.0, 1.0);
+    } else {
+        mat = terrain_material(i);
+    }
     let albedo = mat.albedo;
     let n = mat.normal;
     let ao = mat.ao;
@@ -1481,7 +1539,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.up = normalize(i.up);
     s.sun_occ = mix(mat.sun, 1.0, is_canopy);
     // Under trees the ground sees the sky only through gaps in the canopy.
-    let under = i.density * (1.0 - is_canopy);
+    var under = i.density * (1.0 - is_canopy);
+    if (LOWPOLY_CODE) { under = i.lp.w - 1.0; }
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
     if (is_canopy > 0.0) {
         s.wrap = 0.4 * is_canopy;

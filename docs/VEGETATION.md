@@ -74,7 +74,7 @@ thickets about 4.5 m apart in others. The species is drawn from weights:
 | birch | forest edges, thickets, a little everywhere |
 | spruce | conifer areas, moist ground |
 | pine | conifer areas, dry ground and dry ridges |
-| snag | rare everywhere, a little more among conifers |
+| snag | rare everywhere, a little more among conifers; a biome can list `snag` in its `vegetation` for leafless standing trees (tropical dry forest does) |
 
 Conifers take over with altitude (`conifer_line` in the biome). Oak, birch, pine and spruce each have a second
 growth form that is used for 45 % of their trees. Trees in a stand share an age, edges and thickets are younger,

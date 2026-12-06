@@ -123,7 +123,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let up = normalize(i.up);
     let dist = length(i.rel);
     let v = i.rel / max(dist, 1e-3);
-    let n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
+    // low-poly art style: flat water, no ripples
+    var n = up;
+    if (!(G.style.x > 1.5 && G.style.x < 2.5)) { n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist); }
     if (G.misc.w > 0.0) {
         // The surface from below: inside Snell's window the world above shows through, outside
         // it the surface is a mirror of the water itself.
@@ -160,7 +162,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
-    let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 30.0 * sh;
+    // (flat low-poly water mirrors the whole sun disc at once: a small plain highlight instead of a glare)
+    let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * select(30.0, 1.2, G.style.x > 1.5 && G.style.x < 2.5) * sh;
     // Light travels down to the bed and back up along the refracted ray: what is left of the bed
     // falls off with that path, not with the plain depth, so shallows stay clear and the bed is
     // gone within a few metres (lake water, not a swimming pool).

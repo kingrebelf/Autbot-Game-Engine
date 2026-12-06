@@ -1,0 +1,27 @@
+{
+ "engine": "autbot",
+ "version": "0.1.0",
+ "universe": {},
+ "terrain_edits": [],
+ "scripts": [],
+ "entities": [
+  {
+   "id": 1,
+   "name": "feller",
+   "mesh": "cube",
+   "position": [
+    35500.0,
+    -3.0,
+    -14300.0
+   ],
+   "scale": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "snap_to_ground": true,
+   "collider": false,
+   "script": "fn init() { set_data(ID, \"n\", 0); }\nfn update(dt) { let n = get_data(ID, \"n\"); if n < 61 { set_data(ID, \"n\", n + 1); if n == 20 { fell_tree(35490.0, -14320.0, 90.0); } if n == 40 { fell_tree(35505.0, -14325.0, 200.0); } if n == 60 { cmd(\"destroy\"); } } }"
+  }
+ ]
+}

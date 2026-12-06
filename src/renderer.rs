@@ -19,6 +19,8 @@ pub const MAX_STAMPS: usize = 128;
 pub const PLANETS_SIZE: u64 = 8 * 272 + 96 * 64 + 64 + 16 + 8 * (crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4 * 16) as u64 + (crate::biomes::GRID * crate::biomes::GRID * 16) as u64; // (ground agent) + climate fields per body, the biome table, the terrain shape fields and one per-biome shape table
 const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
+/// side of the minimap texture: the most cells a minimap can have
+pub const MINIMAP_TEX: u32 = 192;
 const MAX_ENTS: usize = 4096;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
@@ -134,11 +136,15 @@ pub struct FrameData<'a> {
     pub shaped: bool,
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
+    /// per vegetation tile slot: climate the plants read (see TileAux in veg.wgsl); empty = unchanged
+    pub tile_aux: &'a [[f32; 8]],
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
     pub entities: &'a [EntityDraw],
     pub glyphs: &'a [Glyph],
+    /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR)
+    pub minimap: Option<(u64, u32, &'a [u32])>,
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
@@ -208,6 +214,11 @@ pub struct Renderer {
     counts_buf: wgpu::Buffer,
     args_buf: wgpu::Buffer,
     args_template: Vec<u32>,
+    /// The same draw slots pointing at the meshes of the low-poly art style (`Archetype::lowpoly`);
+    /// `args_live` is whichever of the two this frame draws from.
+    args_template_lp: Vec<u32>,
+    lod_cutout_lp: Vec<Vec<bool>>,
+    lowpoly: bool,
     cull_buf: wgpu::Buffer,
     total_slots: u32,
     bg_cull: wgpu::BindGroup,
@@ -232,6 +243,7 @@ pub struct Renderer {
     water_nodes_buf: wgpu::Buffer,
     bg_water: wgpu::BindGroup,
     tile_xf_buf: wgpu::Buffer,
+    tile_aux_buf: wgpu::Buffer,
     bg_terrain: wgpu::BindGroup,
     bg_terrain_shadow: wgpu::BindGroup,
     // (ground agent) terrain shape multipliers baked per node, see shape::BakeSlots and shape_bake.wgsl;
@@ -260,13 +272,17 @@ pub struct Renderer {
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
     bg_text: wgpu::BindGroup,
+    /// the minimap image (MINIMAP_TEX square; the minimap uses the top-left cells x cells)
+    minimap_tex: wgpu::Texture,
+    minimap_ver: u64,
     // pipelines
     p_cull: wgpu::ComputePipeline,
     p_finalize: wgpu::ComputePipeline,
     p_skybake: wgpu::ComputePipeline,
     // (ground agent) the five pipelines that read terrain heights exist twice: [without, with] the shape field
     p_grass_prep: [wgpu::ComputePipeline; 2],
-    p_terrain: [wgpu::RenderPipeline; 2],
+    /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
+    p_terrain: [wgpu::RenderPipeline; 4],
     p_terrain_shadow: [wgpu::RenderPipeline; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
@@ -589,6 +605,18 @@ impl Renderer {
             let shadow = if !a.casts_shadow { 0.0 } else if tree { 1.0 } else { 0.5 };
             arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow], thin: [0.0; 4] });
         }
+        // the low-poly art style's meshes share the buffers; only the draw arguments differ
+        let mut lp_ranges = vec![];
+        for a in archs {
+            let mut ranges = vec![];
+            for m in &a.lowpoly {
+                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32 });
+                all.vertices.extend_from_slice(&m.vertices);
+                all.indices.extend_from_slice(&m.indices);
+            }
+            lp_ranges.push(ranges);
+        }
+        let lod_cutout_lp: Vec<Vec<bool>> = lod_cutout.iter().map(|c| vec![false; c.len()]).collect();
         let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
         let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
@@ -600,6 +628,7 @@ impl Renderer {
         // slot capacities
         let mut slots = vec![[0u32; 2]; NUM_SLOTS];
         let mut args_template = vec![0u32; NUM_SLOTS * 5];
+        let mut args_template_lp = vec![0u32; NUM_SLOTS * 5];
         let mut offset = 0u32;
         for v in 0..NUM_VIEWS {
             for a in 0..MAX_ARCH {
@@ -635,6 +664,12 @@ impl Renderer {
                         args_template[slot * 5 + 2] = r.first_index;
                         args_template[slot * 5 + 3] = r.base_vertex as u32;
                         args_template[slot * 5 + 4] = offset;
+                        if let Some(r) = lp_ranges[a].get(l) {
+                            args_template_lp[slot * 5] = r.index_count;
+                            args_template_lp[slot * 5 + 2] = r.first_index;
+                            args_template_lp[slot * 5 + 3] = r.base_vertex as u32;
+                            args_template_lp[slot * 5 + 4] = offset;
+                        }
                     }
                     offset += cap;
                 }
@@ -649,6 +684,7 @@ impl Renderer {
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
         let counts_buf = buf(&device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | copy_dst);
         let tile_xf_buf = buf(&device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | copy_dst);
+        let tile_aux_buf = buf(&device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | copy_dst);
         log::info!("instance pool: {} tile slots, {} MB", total_slots, inst_bytes / 1_000_000);
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -675,9 +711,9 @@ impl Renderer {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
-            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf)],
+            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf), storage_entry(4, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf, &tile_aux_buf);
         let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf, &tile_xf_buf);
 
         // --- terrain
@@ -741,7 +777,19 @@ impl Renderer {
         let fs = wgpu::ShaderStages::FRAGMENT;
         let atlas = Self::font_atlas(&device, &queue);
         let glyph_buf = buf(&device, "glyphs", (MAX_GLYPHS * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
-        let text_screen_buf = buf(&device, "text screen", 16, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let text_screen_buf = buf(&device, "text screen", 32, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let minimap_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("minimap"),
+            size: wgpu::Extent3d { width: MINIMAP_TEX, height: MINIMAP_TEX, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let minimap_view = minimap_tex.create_view(&Default::default());
+        let minimap_sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("minimap"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let bgl_text = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("text"),
             entries: &[
@@ -752,7 +800,14 @@ impl Renderer {
                     count: None,
                 },
                 storage_entry(1, true, wgpu::ShaderStages::VERTEX),
-                uniform_entry(2, false, wgpu::ShaderStages::VERTEX),
+                uniform_entry(2, false, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 4, visibility: fs, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
         let bg_text = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -762,6 +817,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas) },
                 wgpu::BindGroupEntry { binding: 1, resource: glyph_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: text_screen_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&minimap_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&minimap_sampler) },
             ],
         });
 
@@ -776,6 +833,12 @@ impl Renderer {
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
         let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
+        // the low-poly art style's flat ground: the same shader with its `LOWPOLY_CODE` switched on
+        const LP_OFF: &str = "const LOWPOLY_CODE: bool = false;";
+        assert!(include_str!("../shaders/terrain.wgsl").contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
+        let terrain_lp = include_str!("../shaders/terrain.wgsl").replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
+        let m_terrain_lp = module(&device, "terrain low-poly", &terrain_lp, true);
+        let m_terrain_lp_s = module_shaped(&device, "terrain low-poly shaped", &terrain_lp);
         let m_grass_s = module_shaped(&device, "grass shaped", include_str!("../shaders/grass.wgsl"));
         let m_water_s = module_shaped(&device, "water shaped", include_str!("../shaders/water.wgsl"));
         let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
@@ -847,7 +910,7 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = [render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)), render("terrain", &l_terrain, &m_terrain_s, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false))];
+        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)));
         let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
@@ -924,6 +987,9 @@ impl Renderer {
             counts_buf,
             args_buf,
             args_template,
+            args_template_lp,
+            lod_cutout_lp,
+            lowpoly: false,
             cull_buf,
             total_slots,
             bg_cull,
@@ -946,6 +1012,7 @@ impl Renderer {
             water_nodes_buf,
             bg_water,
             tile_xf_buf,
+            tile_aux_buf,
             bg_terrain,
             bg_terrain_shadow,
             bgl_nodes,
@@ -969,6 +1036,8 @@ impl Renderer {
             glyph_buf,
             text_screen_buf,
             bg_text,
+            minimap_tex,
+            minimap_ver: 0,
             p_cull,
             p_finalize,
             p_skybake,
@@ -1032,6 +1101,7 @@ impl Renderer {
         cull: &wgpu::Buffer,
         tile_list: &wgpu::Buffer,
         tile_xf: &wgpu::Buffer,
+        tile_aux: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -1041,7 +1111,7 @@ impl Renderer {
             layout: bgl_cull,
             entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list), e(8, tile_xf)],
         });
-        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf)] });
+        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf), e(4, tile_aux)] });
         (bg_cull, bg_veg)
     }
 
@@ -1173,11 +1243,12 @@ impl Renderer {
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.tile_xf_buf = buf(&self.device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        self.tile_aux_buf = buf(&self.device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
         self.tile_bounds_buf = tb;
         self.tile_list_buf = tl;
         self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf, &self.tile_xf_buf);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf, &self.tile_aux_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -1351,7 +1422,9 @@ impl Renderer {
             a.thin = if k <= 0.0 { [f.cull.thin_pixels, f.cull.thin_min_keep, lodp[0], lodp[1]] } else { [0.0, 0.0, lodp[0], lodp[1]] };
         }
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
-        q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
+        // art style 2 (low-poly) draws every vegetation slot from its purpose-built mesh
+        self.lowpoly = f.globals.style[0] > 1.5 && f.globals.style[0] < 2.5;
+        q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(if self.lowpoly { &self.args_template_lp } else { &self.args_template }));
         let total_threads = self.total_slots * TILE_CAP as u32;
         // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
         let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
@@ -1433,6 +1506,10 @@ impl Renderer {
         if n_xf > 0 {
             q.write_buffer(&self.tile_xf_buf, 0, bytemuck::cast_slice(&f.tile_xf[..n_xf]));
         }
+        let n_aux = f.tile_aux.len().min(self.total_slots as usize);
+        if n_aux > 0 {
+            q.write_buffer(&self.tile_aux_buf, 0, bytemuck::cast_slice(&f.tile_aux[..n_aux]));
+        }
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));
         }
@@ -1445,11 +1522,26 @@ impl Renderer {
         if n_glyphs > 0 {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
         }
-        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32]));
+        let srgb = if self.out_format.is_srgb() { 1.0f32 } else { 0.0 };
+        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, 0.0, 0.0, 0.0]));
+        if let Some((ver, n, px)) = f.minimap {
+            let n = n.min(MINIMAP_TEX);
+            if ver != self.minimap_ver && px.len() >= (n * n) as usize {
+                self.minimap_ver = ver;
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.minimap_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    bytemuck::cast_slice(&px[..(n * n) as usize]),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+                    wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+                );
+            }
+        }
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
         let mut draws = 0u32;
+        let args_live = if self.lowpoly { &self.args_template_lp } else { &self.args_template };
+        let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
@@ -1529,7 +1621,7 @@ impl Renderer {
                 for a in 0..self.lod_ranges.len() {
                     for l in 0..self.lod_ranges[a].len() {
                         let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
-                        if self.args_template[slot * 5] == 0 || self.lod_cutout[a][l] != cutout {
+                        if args_live[slot * 5] == 0 || cutout_live[a][l] != cutout {
                             continue;
                         }
                         pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1572,7 +1664,7 @@ impl Renderer {
             for a in 0..self.lod_ranges.len() {
                 for l in 0..self.lod_ranges[a].len() {
                     let slot = (4 * MAX_ARCH + a) * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
+                    if args_live[slot * 5] == 0 {
                         continue;
                     }
                     pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1626,7 +1718,7 @@ impl Renderer {
                 for a in 0..self.lod_ranges.len() {
                     for l in 0..self.lod_ranges[a].len() {
                         let slot = a * 4 + l;
-                        if self.args_template[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                        if args_live[slot * 5] == 0 || (l < pre) != (stage < 2) {
                             continue;
                         }
                         pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1647,7 +1739,7 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
-                pass.set_pipeline(&self.p_terrain[f.shaped as usize]);
+                pass.set_pipeline(&self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1]);
                 pass.set_bind_group(2, &self.bg_terrain, &[]);
                 pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1835,3 +1927,100 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
     p
 }
 
+
+/// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
+/// background picture, into an sRGB target like the game window. For previews in tests.
+#[cfg(test)]
+pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>) -> image::RgbaImage {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: None,
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("device");
+    let (w, h) = bg.dimensions();
+    let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture_with_data(
+        &queue,
+        &wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bg.as_raw(),
+    );
+    let atlas = Renderer::font_atlas(&device, &queue);
+    let mm = device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: MINIMAP_TEX, height: MINIMAP_TEX, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+    if let Some((n, px)) = minimap {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &mm, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&px[..(n * n) as usize]),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+            wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        );
+    }
+    let gb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(glyphs), usage: wgpu::BufferUsages::STORAGE });
+    let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, 1.0, 0.0, 0.0, 0.0]), usage: wgpu::BufferUsages::UNIFORM });
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+    let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("text"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/text.wgsl").into()) });
+    let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &m, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState { module: &m, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: fmt, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let mv = mm.create_view(&Default::default());
+    let bg_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipe.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas) },
+            wgpu::BindGroupEntry { binding: 1, resource: gb.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: sb.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&mv) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    });
+    let view = target.create_view(&Default::default());
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipe);
+        pass.set_bind_group(0, &bg_group, &[]);
+        pass.draw(0..6, 0..glyphs.len() as u32);
+    }
+    let bpr = (w * 4).div_ceil(256) * 256;
+    let rb = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (bpr * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture: &target, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo { buffer: &rb, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit(Some(enc.finish()));
+    let slice = rb.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let data = slice.get_mapped_range().expect("map");
+    let mut img = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * bpr + x * 4) as usize;
+            img.put_pixel(x, y, image::Rgba([data[o], data[o + 1], data[o + 2], 255]));
+        }
+    }
+    img
+}

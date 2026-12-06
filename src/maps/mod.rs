@@ -701,7 +701,8 @@ pub fn render_area(ground: &dyn Ground, nav: &NavWorld, spec: &AreaSpec, st: &St
         if mpp < spec.plans_below_mpp.max(0.0) && !b.floors.is_empty() {
             draw_plan(&mut cv, b, b.floors.iter().map(|f| f.level).min().unwrap_or(0), &|p| xf.pixel(p), mpp, st, spec.labels);
         } else {
-            cv.polygon(&poly, st.building.0, 1.0);
+            let fill = if st.kind_colors { style::building_group_color(style::building_group(&b.kind)).unwrap_or(st.building.0) } else { st.building.0 };
+            cv.polygon(&poly, fill, 1.0);
             let mut ring = poly.clone();
             ring.push(poly[0]);
             cv.polyline(&ring, 1.0, st.building_edge.0, 1.0, None, st.wobble * 0.3, 7);

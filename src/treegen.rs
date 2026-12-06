@@ -12,6 +12,9 @@
 //! Surfaces are textured from the arrays built in `vegtex.rs`.
 
 use crate::vegtex::*;
+
+#[path = "treegen_lowpoly.rs"]
+pub mod lowpoly;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Quat, Vec3};
 
@@ -315,7 +318,13 @@ pub const ARCH_FIG: u32 = 57;
 pub const ARCH_BANANA: u32 = 58;
 pub const ARCH_DRYSTONE: u32 = 59; // (ground agent) stones of dry biomes: no moss, sun-bleached
 pub const ARCH_DRYBOULDER: u32 = 60;
-pub const ARCH_COUNT: usize = 61;
+#[allow(dead_code)]
+pub const ARCH_FROSTBLOCK: u32 = 61;
+#[allow(dead_code)]
+pub const ARCH_SAGEBRUSH: u32 = 62;
+#[allow(dead_code)]
+pub const ARCH_BUNCHGRASS: u32 = 63;
+pub const ARCH_COUNT: usize = 64; // (the instance format has six bits for it: the list is full)
 /// Length along local +X of the lying deadwood meshes at scale 1 (x0, x1), used to rest them on the ground.
 pub const LOG_SPAN: (f32, f32) = (-3.25, 3.25);
 pub const FALLEN_SPAN: (f32, f32) = (0.0, 11.0);
@@ -450,8 +459,8 @@ pub fn species_catalog() -> Vec<Species> {
             ..b("mangrove", Mangrove)
         },
         Species { height: 11.0, trunk_radius: 0.045, bark: SURF_BAMBOO, bark_tile: 0.32, leaf: LEAF_BAMBOO, card: 0.58, limbs: 18, droop: 0.9, seed: 4815, ..b("bamboo", Bamboo) },
-        Species { height: 0.55, trunk_radius: 0.008, bark: SURF_BIRCH, bark_tile: 0.2, leaf: LEAF_BIRCH, card: 0.20, limbs: 8, branch_n: 4, cards: 5, spread: 1.6, seed: 4916, ..b("dwarf_birch", Bush) },
-        Species { height: 0.22, trunk_radius: 0.006, bark: SURF_MAPLE, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.13, limbs: 9, branch_n: 4, cards: 5, spread: 3.2, seed: 5017, ..b("dwarf_willow", Bush) },
+        Species { height: 0.85, trunk_radius: 0.010, bark: SURF_BIRCH, bark_tile: 0.2, leaf: LEAF_BIRCH, card: 0.24, limbs: 8, branch_n: 4, cards: 5, spread: 1.6, seed: 4916, ..b("dwarf_birch", Bush) },
+        Species { height: 0.34, trunk_radius: 0.007, bark: SURF_MAPLE, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.13, limbs: 9, branch_n: 4, cards: 5, spread: 3.2, seed: 5017, ..b("dwarf_willow", Bush) },
         Species { height: 0.42, trunk_radius: 0.005, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_HEATHER, card: 0.26, limbs: 9, branch_n: 4, cards: 3, spread: 1.4, seed: 5118, ..b("heather", Bush) },
         Species { height: 19.0, trunk_radius: 0.30, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.1, limbs: 13, flare: 0.45, seed: 5219, ..b("snag2", Snag) },
         Species {
@@ -479,6 +488,11 @@ pub fn species_catalog() -> Vec<Species> {
         },
         Species { height: 0.55, seed: 1616, ..b("drystone", Litter) },
         Species { height: 2.3, seed: 1717, ..b("dryboulder", Litter) },
+        // tundra and high ground: angular blocks split off by frost, not rounded boulders
+        Species { height: 0.8, seed: 1818, moss: 0.0, ..b("frostblock", Litter) },
+        // dry shrubland: a grey-green, twiggy sagebrush and the bunch grass between
+        Species { height: 0.95, trunk_radius: 0.012, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.20, limbs: 10, branch_n: 4, cards: 4, spread: 1.5, tint: [0.84, 0.92, 0.88], seed: 5926, moss: 0.0, ..b("sagebrush", Bush) },
+        Species { height: 0.50, leaf: LEAF_GRASS, limbs: 7, card: 0.55, tint: [1.35, 1.12, 0.62], seed: 6027, ..b("bunchgrass", Card) },
     ]
 }
 
@@ -2902,6 +2916,8 @@ pub struct Archetype {
     pub species: Species,
     pub class: Class,
     pub lods: Vec<Mesh>,
+    /// The meshes of the low-poly art style, one per entry of `lods` (see `treegen_lowpoly.rs`).
+    pub lowpoly: Vec<Mesh>,
     pub bound_center_y: f32,
     pub bound_radius: f32,
     pub collision_radius: f32,
@@ -2919,6 +2935,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
         .map(|sp| {
             let tree = sp.form.is_tree();
             let mut impostor = None;
+            let mut skel: Option<Skel> = None;
             let (lods, draw_dist, shadow) = match sp.form {
                 f if f.is_tree() => {
                     let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
@@ -2956,6 +2973,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let top_y = if fol.is_empty() { hi.y * 0.5 } else { ysum / fol.len() as f32 };
                     let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y, crown: crown_shape(&fol, lo, hi, radius) };
                     impostor = Some(info);
+                    skel = Some(g.sk);
                     (vec![l0, l1], 1.0, true)
                 }
                 Form::Bush | Form::Sapling => {
@@ -2964,12 +2982,16 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let d0 = Detail { lod: 0, sides: [5, 5, 5, 3], step: [1, 1, 1, 1], card_keep: 1, card_scale: 1.0, bent: false };
                     // (keeping every spray here doubled the triangles of the most numerous shadow caster near the camera)
                     let d1 = Detail { lod: 1, sides: [3, 3, 3, 0], step: [2, 2, 2, 2], card_keep: 2, card_scale: 1.42, bent: false };
-                    (vec![mesh_skeleton(&sp, &g.sk, d0), mesh_skeleton(&sp, &g.sk, d1)], 1.0, true)
+                    let l = vec![mesh_skeleton(&sp, &g.sk, d0), mesh_skeleton(&sp, &g.sk, d1)];
+                    skel = Some(g.sk);
+                    (l, 1.0, true)
                 }
                 Form::Barrel => {
                     let mut g = Gen { sp: &sp, rng: Rng::new(sp.seed), sk: Skel::default() };
                     g.barrel();
-                    (vec![mesh_skeleton(&sp, &g.sk, LOD0), mesh_skeleton(&sp, &g.sk, LOD1)], 1.0, true)
+                    let l = vec![mesh_skeleton(&sp, &g.sk, LOD0), mesh_skeleton(&sp, &g.sk, LOD1)];
+                    skel = Some(g.sk);
+                    (l, 1.0, true)
                 }
                 Form::Fern => (vec![fern(&sp, 0), fern(&sp, 1)], 0.8, true),
                 Form::Card => (vec![card_plant(&sp, 0), card_plant(&sp, 1)], if sp.leaf == LEAF_GRASS { 0.7 } else { 0.45 }, false),
@@ -2996,7 +3018,8 @@ pub fn build_archetypes() -> Vec<Archetype> {
                 f if f.is_tree() => sp.trunk_radius * 1.1,
                 _ => 0.0,
             };
-            Archetype { bound_center_y: c.y, bound_radius: r, collision_radius, species: sp, class: if tree { Class::Tree } else { Class::Ground }, lods, impostor, draw_dist, casts_shadow: shadow }
+            let lowpoly = lowpoly::build(&sp, skel.as_ref(), &lods, if tree { 4 } else { lods.len() });
+            Archetype { bound_center_y: c.y, bound_radius: r, collision_radius, species: sp, class: if tree { Class::Tree } else { Class::Ground }, lods, lowpoly, impostor, draw_dist, casts_shadow: shadow }
         })
         .collect();
     // impostor atlas layers are assigned in catalogue order
@@ -3043,6 +3066,24 @@ mod tests {
             if a.species.form.is_tree() {
                 assert!(t1 < t0, "{}: the mid LOD must be lighter than the near one", a.species.name);
                 assert!(a.impostor.is_some());
+            }
+            assert_eq!(a.lowpoly.len(), a.lods.len(), "{}: one low-poly mesh per LOD slot", a.species.name);
+            let lp: Vec<usize> = a.lowpoly.iter().map(|m| m.triangles()).collect();
+            println!("{:14} low-poly {:?}", a.species.name, lp);
+            let (lo, hi) = a.lods[0].bounds();
+            for (l, m) in a.lowpoly.iter().enumerate() {
+                assert!(m.vertices.iter().all(|v| v.pos.iter().all(|c| c.is_finite())), "{}: bad low-poly vertex", a.species.name);
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+                assert!(m.vertices.iter().all(|v| v.flags & 0xff == MAT_CAP && (v.flags >> 16) & 15 == l as u32), "{}: low-poly meshes are plain-coloured and carry their LOD", a.species.name);
+                assert!(m.triangles() <= 700, "{}: {} triangles is not low-poly", a.species.name, m.triangles());
+                if m.triangles() > 0 {
+                    let (l2, h2) = m.bounds();
+                    assert!(h2.x <= hi.x + 0.01 && h2.y <= hi.y + 0.01 && h2.z <= hi.z + 0.01 && l2.x >= lo.x - 0.01 && l2.z >= lo.z - 0.01, "{}: low-poly mesh leaves the culling bounds", a.species.name);
+                }
+            }
+            if a.species.form.is_tree() {
+                assert!(lp.iter().all(|&t| t > 0), "{}: a tree needs a low-poly mesh in every LOD", a.species.name);
+                assert!(lp[3] <= 40 && lp[2] <= lp[1], "{}: far low-poly LODs must be cheap: {:?}", a.species.name, lp);
             }
             for m in &a.lods {
                 // (the litter meshes of litter.rs are not checked here: `cones` has a non-finite vertex)

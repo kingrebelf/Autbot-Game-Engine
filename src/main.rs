@@ -22,6 +22,7 @@ mod renderer;
 mod scene;
 mod script;
 mod settings;
+mod splash;
 mod shadows;
 mod terrain;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod nav;
 mod maps;
 mod navmap_api;
 mod destruction;
+mod savegame;
 
 use engine::Engine;
 use player::Mode;
@@ -648,6 +650,8 @@ struct WinState {
     windowed_size: (u32, u32),
     save_at: Option<Instant>,
     port: Option<u16>,
+    /// The "Made with Autbot" splash, until it has finished.
+    splash: Option<splash::Splash>,
 }
 
 struct App {
@@ -814,7 +818,7 @@ impl App {
         if mon_size.0 > 0 && (size.0 > mon_size.0 || size.1 > mon_size.1) {
             size = (size.0.min(mon_size.0), size.1.min(mon_size.1));
         }
-        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200));
+        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200)).with_window_icon(splash::window_icon());
         if fullscreen {
             attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
@@ -841,6 +845,21 @@ impl App {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
+        // "Made with Autbot": play the intro, then hold the logo on screen while the world loads
+        let mut splash = splash::Splash::new(&gpu.device, &gpu.queue, format);
+        loop {
+            let done = splash.time() >= splash::INTRO_END;
+            if let wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) = surface.get_current_texture() {
+                let view = f.texture.create_view(&Default::default());
+                splash.draw(&gpu.device, &gpu.queue, &view, config.width, config.height, false);
+                window.pre_present_notify();
+                gpu.queue.present(f);
+            }
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
         let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o) {
             Ok(e) => e,
             Err(scene_err) => {
@@ -866,7 +885,10 @@ impl App {
                 Err(e) => engine.console.print(format!("Agent API is off: {e}")),
             }
         }
+        splash.world_loaded();
         engine.ui.windowed = true;
+        // a game window saves itself now and then (headless and agent runs do not)
+        engine.saves.autosave_minutes = 5.0;
         engine.ui.fullscreen = fullscreen;
         engine.ui.window_size = (config.width, config.height);
         engine.ui.monitor_size = mon_size;
@@ -889,6 +911,7 @@ impl App {
             windowed_size: size,
             save_at: None,
             port,
+            splash: Some(splash),
         };
         // the controls screen needs the cursor free; otherwise start playing right away
         let play = !st.engine.ui.help_open;
@@ -898,6 +921,13 @@ impl App {
 
     fn key(&mut self, el: &ActiveEventLoop, code: KeyCode, pressed: bool, repeat: bool, text: Option<&str>) {
         let Some(st) = self.state.as_mut() else { return };
+        // --- splash: a key skips to its fade-out once the logo has been shown
+        if let Some(s) = st.splash.as_mut() {
+            if pressed && !repeat {
+                s.skip();
+            }
+            return;
+        }
         // --- console
         if st.engine.console.open {
             if !pressed {
@@ -1011,6 +1041,8 @@ impl App {
                 }
                 KeyCode::F2 => st.player_command("screenshot"),
                 KeyCode::F3 => st.player_command("hud"),
+                KeyCode::F5 => st.player_command("quicksave"),
+                KeyCode::F9 => st.player_command("quickload"),
                 KeyCode::KeyM => st.player_command("minimap"),
                 KeyCode::F11 => {
                     let on = !st.engine.ui.fullscreen;
@@ -1060,7 +1092,14 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let (w, h) = (st.config.width, st.config.height);
+        if st.splash.as_ref().is_some_and(|s| s.finished()) {
+            st.splash = None;
+        }
+        // the world renders (and streams in) under the splash, which then fades off it
         st.engine.render_to(&view, w, h);
+        if let Some(s) = &st.splash {
+            s.draw(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h, true);
+        }
         st.window.pre_present_notify();
         st.engine.renderer.queue.present(frame);
         st.window.set_title(&format!("Autbot Engine - {:.0} fps{}", st.engine.fps, if st.engine.agent.paused { " (paused)" } else { "" }));
@@ -1084,6 +1123,7 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: DeviceEvent) {
         let Some(st) = self.state.as_mut() else { return };
         if let DeviceEvent::MouseMotion { delta } = event
+            && st.splash.is_none()
             && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let sens = 0.0022 * (st.engine.settings.fov / 70.0);
                 st.engine.player.turn(delta.0 as f32 * sens, -delta.1 as f32 * sens);
@@ -1115,7 +1155,9 @@ impl ApplicationHandler for App {
                     }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                if st.engine.ui.help_open {
+                if let Some(s) = st.splash.as_mut() {
+                    s.skip();
+                } else if st.engine.ui.help_open {
                     st.close_overlays_and_play();
                 } else if st.engine.ui.menu_open {
                     if let Some((row, left)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {

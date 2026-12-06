@@ -31,13 +31,15 @@ pub struct MinimapCfg {
     pub round: bool,
     /// top-right, top-left, bottom-right, bottom-left
     pub corner: String,
-    /// cells across (detail; each cell is one quad)
+    /// cells across (detail of the map image)
     pub cells: u32,
+    /// name buildings (hospital, school, house...), districts and places
+    pub labels: bool,
 }
 
 impl Default for MinimapCfg {
     fn default() -> Self {
-        MinimapCfg { enabled: true, style: json!("minimal"), radius_m: 300.0, size: 0.26, rotate: false, round: true, corner: "bottom-right".into(), cells: 64 }
+        MinimapCfg { enabled: true, style: json!("minimap"), radius_m: 250.0, size: 0.2, rotate: false, round: true, corner: "bottom-right".into(), cells: 160, labels: true }
     }
 }
 
@@ -49,9 +51,13 @@ struct MiniCache {
     time: f64,
     body: usize,
     n: u32,
-    colors: Vec<u32>,
+    colors: std::sync::Arc<Vec<u32>>,
     radius: f32,
+    /// changes whenever the image does (the renderer uploads it then)
+    ver: u64,
 }
+
+static MINIMAP_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Default)]
 pub struct NavState {
@@ -61,6 +67,8 @@ pub struct NavState {
     pub minimap: MinimapCfg,
     mini: MiniCache,
     mini_style: Option<(String, Style)>,
+    /// the minimap image being drawn on another thread
+    mini_job: Option<std::sync::mpsc::Receiver<MiniCache>>,
     /// set while the engine renders a still for an agent (no minimap in those)
     pub capturing: bool,
     pub frame: u64,
@@ -114,6 +122,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     e.nav.minimap = s.minimap;
     e.nav.mini = MiniCache::default();
     e.nav.mini_style = None;
+    e.nav.mini_job = None;
     Ok(())
 }
 
@@ -589,7 +598,7 @@ pub fn set_minimap(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cur = serde_json::to_value(&e.nav.minimap).unwrap();
     for (k, v) in p.as_object().ok_or("expected an object")? {
         if cur.get(k).is_none() {
-            return Err(format!("unknown minimap field '{k}'. Fields: enabled, style, radius_m, size, rotate, round, corner, cells"));
+            return Err(format!("unknown minimap field '{k}'. Fields: enabled, style, radius_m, size, rotate, round, corner, cells, labels"));
         }
         cur[k] = v.clone();
     }
@@ -598,9 +607,10 @@ pub fn set_minimap(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if !["top-right", "top-left", "bottom-right", "bottom-left"].contains(&m.corner.as_str()) {
         return Err("corner: top-right, top-left, bottom-right or bottom-left".into());
     }
-    e.nav.minimap = MinimapCfg { radius_m: m.radius_m.clamp(20.0, 200_000.0), size: m.size.clamp(0.08, 0.9), cells: m.cells.clamp(16, 96), ..m };
+    e.nav.minimap = MinimapCfg { radius_m: m.radius_m.clamp(20.0, 200_000.0), size: m.size.clamp(0.08, 0.9), cells: m.cells.clamp(16, crate::renderer::MINIMAP_TEX), ..m };
     e.nav.mini = MiniCache::default();
     e.nav.mini_style = None;
+    e.nav.mini_job = None;
     Ok(serde_json::to_value(&e.nav.minimap).unwrap())
 }
 
@@ -829,6 +839,7 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
             }
             e.nav.mini = MiniCache::default();
             e.nav.mini_style = None;
+            e.nav.mini_job = None;
             let m = &e.nav.minimap;
             Ok(format!("minimap {} radius {:.0} m style {} {}", if m.enabled { "on" } else { "off" }, m.radius_m, m.style.as_str().unwrap_or("custom"), if m.rotate { "heading-up" } else { "north-up" }))
         }
@@ -1035,111 +1046,281 @@ fn refresh_minimap(e: &mut Engine) {
     let c = &e.nav.mini;
     let moved = crate::nav::world::dist(c.center, [p[0], p[2]]);
     let turn = ((heading - c.heading + 540.0).rem_euclid(360.0) - 180.0).abs();
-    let fresh = !c.colors.is_empty() && c.body == e.frame_body && c.rev == rev && moved < m.radius_m * 2.0 / m.cells as f32 * 1.5 && turn < 3.0 && c.radius == m.radius_m && e.time - c.time < 10.0;
-    if fresh || e.time - c.time < 0.12 && !c.colors.is_empty() && c.body == e.frame_body && c.radius == m.radius_m {
+    let same = !c.colors.is_empty() && c.body == e.frame_body && c.radius == m.radius_m && c.n == m.cells;
+    let fresh = same && c.rev == rev && moved < m.radius_m * 2.0 / m.cells as f32 * 1.5 && turn < 3.0 && e.time - c.time < 10.0;
+    if fresh || same && e.time - c.time < 0.12 {
+        return;
+    }
+    // the image is drawn on another thread so walking never stalls a frame
+    if let Some(rx) = &e.nav.mini_job {
+        match rx.try_recv() {
+            Ok(done) => {
+                e.nav.mini_job = None;
+                if done.body == e.frame_body && done.radius == m.radius_m && done.n == m.cells {
+                    e.nav.mini = done;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => e.nav.mini_job = None,
+        }
         return;
     }
     let key = serde_json::to_string(&m.style).unwrap_or_default();
     let st = match &e.nav.mini_style {
         Some((k, s)) if *k == key => s.clone(),
         _ => {
-            let mut s = Style::resolve(&m.style).unwrap_or_else(|_| Style::preset("minimal").unwrap());
-            // cells are coarse: no paper or wobble; the round frame is drawn with quads
-            s.paper = 0.0;
-            s.wobble = 0.0;
-            s.vignette = 0.0;
-            s.round = false;
-            s.pixelate = 0;
+            let s = minimap_style(&m.style);
             e.nav.mini_style = Some((key, s.clone()));
             s
         }
     };
     let w = world(e);
     let g = probe(e);
+    let (time, body) = (e.time, e.frame_body);
     let spec = AreaSpec { center: [p[0], p[2]], size_m: m.radius_m * 2.0, width: m.cells, height: m.cells, heading, labels: false, bare: true, ..Default::default() };
-    let (cv, _) = maps::render_area(&g, &w, &spec, &st, &Overlay::default());
-    let colors = cv.px.iter().map(|c| pack(*c, 1.0)).collect();
-    e.nav.mini = MiniCache { center: [p[0], p[2]], heading, rev, time: e.time, body: e.frame_body, n: m.cells, colors, radius: m.radius_m };
+    let (tx, rx) = std::sync::mpsc::channel();
+    e.nav.mini_job = Some(rx);
+    std::thread::spawn(move || {
+        let (cv, _) = maps::render_area(&g, &w, &spec, &st, &Overlay::default());
+        let colors = std::sync::Arc::new(cv.px.iter().map(|c| pack(*c, 1.0)).collect());
+        let ver = MINIMAP_VER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: spec.size_m * 0.5, ver });
+    });
 }
 
-/// Quads for the minimap, added to the HUD glyphs (colour 0xAABBGGRR, ch 0 = solid).
-pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
+/// The style the minimap draws its image with: the named style, without paper, wobble,
+/// vignette or pixelation (the frame and edge are drawn by the HUD).
+fn minimap_style(v: &Value) -> Style {
+    let mut s = Style::resolve(v).unwrap_or_else(|_| Style::preset("minimap").unwrap());
+    s.paper = 0.0;
+    s.wobble = 0.0;
+    s.vignette = 0.0;
+    s.round = false;
+    s.pixelate = 0;
+    s
+}
+
+/// What a building is called on the minimap: its name, or else what it is.
+fn building_label(b: &Building) -> String {
+    if !b.name.is_empty() {
+        return b.name.clone();
+    }
+    let k = if b.kind.is_empty() { "building" } else { b.kind.as_str() };
+    let mut out = String::new();
+    for (i, wd) in k.split(['_', '-', ' ']).filter(|x| !x.is_empty()).enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let mut ch = wd.chars();
+        if let Some(f) = ch.next() {
+            out.extend(f.to_uppercase());
+            out.push_str(ch.as_str());
+        }
+    }
+    out
+}
+
+/// Places that name an area (drawn larger, in capitals) rather than a spot.
+fn is_area_place(kind: &str) -> bool {
+    matches!(kind.to_ascii_lowercase().as_str(), "district" | "zone" | "neighbourhood" | "neighborhood" | "quarter" | "suburb" | "ward" | "borough" | "area" | "region" | "town" | "city" | "village" | "hamlet" | "park")
+}
+
+/// A label the minimap may draw: where (world x, z), the text, how important (lower first) and its look.
+struct MiniLabel {
+    at: P2,
+    text: String,
+    rank: u32,
+    big: bool,
+    accent: Option<[f32; 3]>,
+}
+
+/// Labels for the minimap around `center` within `radius` metres, most important first.
+fn minimap_labels(w: &NavWorld, center: P2, radius: f32) -> Vec<MiniLabel> {
+    let mut out = vec![];
+    let near = |q: P2| crate::nav::world::dist(q, center) < radius * 1.05;
+    for p in w.places.iter().filter(|p| p.room.is_none() && p.building.is_none() && near(p.pos)) {
+        let area = is_area_place(&p.kind);
+        out.push(MiniLabel { at: p.pos, text: if area { p.name.to_uppercase() } else { p.name.clone() }, rank: if area { 0 } else { 3 }, big: area, accent: None });
+    }
+    for b in &w.buildings {
+        if b.footprint.is_empty() {
+            continue;
+        }
+        let n = b.footprint.len() as f32;
+        let at = [b.footprint.iter().map(|q| q[0]).sum::<f32>() / n, b.footprint.iter().map(|q| q[1]).sum::<f32>() / n];
+        if !near(at) {
+            continue;
+        }
+        let group = maps::style::building_group(&b.kind);
+        let rank = match group {
+            "medical" | "civic" => 1,
+            "worship" | "transit" | "commercial" => 2,
+            "industrial" => 4,
+            _ => 5,
+        };
+        // houses only when zoomed in far enough to tell them apart
+        if rank == 5 && radius > 180.0 {
+            continue;
+        }
+        out.push(MiniLabel { at, text: building_label(b), rank, big: false, accent: maps::style::building_group_color(group) });
+    }
+    out.sort_by(|a, b| a.rank.cmp(&b.rank).then(crate::nav::world::dist(a.at, center).total_cmp(&crate::nav::world::dist(b.at, center))));
+    out
+}
+
+fn quad(pos: [f32; 2], size: [f32; 2], color: u32, radius: f32, ring: f32) -> Glyph {
+    Glyph { pos, size, ch: 0, color, _pad: [radius.to_bits(), ring.to_bits()] }
+}
+
+/// Glyph code of the minimap image and of the player arrow (see shaders/text.wgsl).
+const CH_MINIMAP: u32 = 0xFFFF_FF01;
+const CH_ARROW: u32 = 0xFFFF_FF02;
+
+/// Smooth text (any size) centred on `c`, `ch` pixels tall.
+fn smooth_text(g: &mut Vec<Glyph>, c: [f32; 2], text: &str, chh: f32, color: u32) {
+    let adv = chh * 0.92;
+    let tw = text.chars().count() as f32 * adv;
+    for (k, chr) in text.chars().enumerate() {
+        let code = chr as u32;
+        if code == ' ' as u32 || code >= 128 {
+            continue;
+        }
+        g.push(Glyph { pos: [c[0] - tw * 0.5 + k as f32 * adv, c[1] - chh * 0.5], size: [chh, chh], ch: code, color, _pad: [1, 0] });
+    }
+}
+
+/// Draws the minimap into the HUD glyphs (colours 0xAABBGGRR, sRGB) and returns its image
+/// for the renderer: (version, cells across, pixels).
+pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<(u64, u32, std::sync::Arc<Vec<u32>>)> {
     let m = &e.nav.minimap;
     let c = &e.nav.mini;
     if !m.enabled || e.nav.capturing || c.colors.is_empty() || c.body != e.frame_body {
-        return;
+        return None;
     }
+    let st = e.nav.mini_style.as_ref().map(|s| s.1.clone()).unwrap_or_else(|| Style::preset("minimap").unwrap());
+    let ctx = e.scripts.ctx.borrow();
+    let npcs: Vec<P2> = e.nav.agents.keys().filter_map(|id| ctx.entities.iter().find(|x| x.id == *id)).map(|x| [x.position[0], x.position[2]]).collect();
+    let view = MiniView { cfg: m, heading: c.heading, radius: c.radius, n: c.n, center: c.center, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)), npcs: &npcs };
+    draw_minimap(&view, w, h, g);
+    Some((c.ver, c.n, c.colors.clone()))
+}
+
+/// Everything the minimap frame needs, apart from the image itself.
+pub struct MiniView<'a> {
+    pub cfg: &'a MinimapCfg,
+    /// degrees that point up (0 = north up)
+    pub heading: f32,
+    pub radius: f32,
+    pub n: u32,
+    /// the point (x, z) the image is centred on: the player when it was drawn
+    pub center: P2,
+    pub player: [f32; 3],
+    pub yaw_deg: f32,
+    pub style: &'a Style,
+    pub world: Option<&'a NavWorld>,
+    pub npcs: &'a [P2],
+}
+
+/// The minimap's quads: shadow, image, frame, labels, NPCs, the player arrow and north.
+pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
+    let m = v.cfg;
+    let st = v.style;
+    // one "unit" is a pixel at 1440p, so the frame keeps its look at every resolution
+    let u = (h as f32 / 1440.0).max(0.6);
     let size = (h as f32 * m.size).round();
-    let n = c.n as f32;
-    let cell = size / n;
-    let margin = 14.0;
+    let margin = (24.0 * u).round();
     let x0 = if m.corner.ends_with("left") { margin } else { w as f32 - size - margin };
-    let y0 = if m.corner.starts_with("bottom") { h as f32 - size - margin - 40.0 } else { margin };
-    let st = e.nav.mini_style.as_ref().map(|s| s.1.clone()).unwrap_or_else(Style::modern);
-    let inside = |i: f32, j: f32| -> bool { !m.round || ((i + 0.5 - n * 0.5).powi(2) + (j + 0.5 - n * 0.5).powi(2)).sqrt() <= n * 0.5 };
-    // frame
-    let edge = pack(st.border_color.0, 0.95);
-    if m.round {
-        let r = size * 0.5 + 3.0;
-        let k = 40;
-        for s in 0..k {
-            let a = s as f32 / k as f32 * std::f32::consts::TAU;
-            let (cx, cy) = (x0 + size * 0.5 + a.cos() * (r - 1.5), y0 + size * 0.5 + a.sin() * (r - 1.5));
-            g.push(Glyph { pos: [cx - 3.0, cy - 3.0], size: [6.0, 6.0], ch: 0, color: edge, _pad: [0; 2] });
-        }
-    } else {
-        g.push(Glyph { pos: [x0 - 3.0, y0 - 3.0], size: [size + 6.0, size + 6.0], ch: 0, color: edge, _pad: [0; 2] });
+    let y0 = if m.corner.starts_with("bottom") { h as f32 - size - margin - 44.0 * u } else { margin };
+    let r = size * 0.5;
+    let corner = if m.round { r } else { 14.0 * u };
+    let center = [x0 + r, y0 + r];
+    let frame = pack(st.border_color.0, 0.92);
+    let ring_w = (3.0 * u).max(2.0);
+    // soft shadow, the map, then a thin frame
+    for (grow, a) in [(6.0 * u, 0.10), (3.5 * u, 0.16), (1.5 * u, 0.22)] {
+        g.push(quad([x0 - grow, y0 - grow + 2.0 * u], [size + grow * 2.0, size + grow * 2.0], pack([0.0; 3], a), corner + grow, 0.0));
     }
-    for j in 0..c.n {
-        for i in 0..c.n {
-            if !inside(i as f32, j as f32) {
+    g.push(Glyph { pos: [x0, y0], size: [size, size], ch: CH_MINIMAP, color: pack([1.0; 3], 1.0), _pad: [corner.to_bits(), v.n] });
+    g.push(quad([x0, y0], [size, size], frame, corner, ring_w));
+    g.push(quad([x0 + ring_w, y0 + ring_w], [size - ring_w * 2.0, size - ring_w * 2.0], pack([1.0; 3], 0.18), (corner - ring_w).max(0.0), (1.0 * u).max(1.0)));
+
+    let mpp = v.radius * 2.0 / size;
+    let a = v.heading.to_radians();
+    let (ca, sa) = (a.cos(), a.sin());
+    let p = [v.center[0], 0.0, v.center[1]];
+    let inside = |q: [f32; 2], pad: f32| -> bool {
+        let (du, dv) = (q[0] - center[0], q[1] - center[1]);
+        if m.round {
+            (du * du + dv * dv).sqrt() <= r - pad
+        } else {
+            du.abs() <= r - pad && dv.abs() <= r - pad
+        }
+    };
+    let to_px = |q: [f32; 2]| -> [f32; 2] {
+        let (dx, dz) = (q[0] - p[0], q[1] - p[2]);
+        [center[0] + (dx * ca + dz * sa) / mpp, center[1] + (-dx * sa + dz * ca) / mpp]
+    };
+    // NPCs: small dots with a dark rim
+    let npc = pack(st.npc.0, 1.0);
+    let rim = pack([0.08, 0.08, 0.1], 0.85);
+    let nd = (7.0 * u).max(5.0);
+    for q in v.npcs {
+        let q = to_px(*q);
+        if inside(q, ring_w + nd) {
+            g.push(quad([q[0] - nd * 0.5 - 1.5 * u, q[1] - nd * 0.5 - 1.5 * u], [nd + 3.0 * u, nd + 3.0 * u], rim, nd, 0.0));
+            g.push(quad([q[0] - nd * 0.5, q[1] - nd * 0.5], [nd, nd], npc, nd, 0.0));
+        }
+    }
+    // labels: districts, then hospitals, schools and other civic buildings, then shops and
+    // the like, then houses when zoomed in; any that would overlap are left out
+    if let Some(wd) = v.world.filter(|_| m.labels) {
+        let chh = (11.0 * u).round().max(8.0);
+        let pad = (4.0 * u).round();
+        let mut taken: Vec<[f32; 4]> = vec![[center[0] - 12.0 * u, center[1] - 12.0 * u, center[0] + 12.0 * u, center[1] + 12.0 * u]];
+        let mut drawn = 0;
+        for l in minimap_labels(wd, [p[0], p[2]], v.radius) {
+            if drawn >= 12 {
+                break;
+            }
+            let sz = if l.big { (chh * 1.2).round() } else { chh };
+            let q = to_px(l.at);
+            let tw = l.text.chars().count() as f32 * sz * 0.92;
+            let dot = if l.accent.is_some() { sz * 0.55 + pad * 0.5 } else { 0.0 };
+            let (bw, bh) = (tw + pad * 2.0 + dot, sz + pad * 1.4);
+            // the building itself stays visible: the label sits just above it
+            let cy = if l.big { q[1] } else { q[1] - bh * 0.5 - 3.0 * u };
+            let rect = [q[0] - bw * 0.5, cy - bh * 0.5, q[0] + bw * 0.5, cy + bh * 0.5];
+            let corners = [[rect[0], rect[1]], [rect[2], rect[1]], [rect[0], rect[3]], [rect[2], rect[3]]];
+            if !corners.iter().all(|k| inside(*k, ring_w + 2.0 * u)) {
                 continue;
             }
-            g.push(Glyph { pos: [x0 + i as f32 * cell, y0 + j as f32 * cell], size: [cell + 0.6, cell + 0.6], ch: 0, color: c.colors[(j * c.n + i) as usize], _pad: [0; 2] });
-        }
-    }
-    let mpp = c.radius * 2.0 / size;
-    let a = c.heading.to_radians();
-    let (ca, sa) = (a.cos(), a.sin());
-    let p = player_xyz(e);
-    let to_px = |q: [f32; 2]| -> Option<[f32; 2]> {
-        let (dx, dz) = (q[0] - p[0], q[1] - p[2]);
-        let u = (dx * ca + dz * sa) / mpp;
-        let v = (-dx * sa + dz * ca) / mpp;
-        let r = size * 0.5;
-        if (m.round && (u * u + v * v).sqrt() > r - 3.0) || (!m.round && (u.abs() > r - 3.0 || v.abs() > r - 3.0)) {
-            return None;
-        }
-        Some([x0 + r + u, y0 + r + v])
-    };
-    // NPCs
-    let npc = pack(st.npc.0, 1.0);
-    let ctx = e.scripts.ctx.borrow();
-    for id in e.nav.agents.keys() {
-        if let Some(x) = ctx.entities.iter().find(|x| x.id == *id) {
-            if let Some(q) = to_px([x.position[0], x.position[2]]) {
-                g.push(Glyph { pos: [q[0] - 2.5, q[1] - 2.5], size: [5.0, 5.0], ch: 0, color: npc, _pad: [0; 2] });
+            if taken.iter().any(|t| !(rect[2] < t[0] || rect[0] > t[2] || rect[3] < t[1] || rect[1] > t[3])) {
+                continue;
             }
+            taken.push(rect);
+            drawn += 1;
+            let bg_a = if l.big { 0.45 } else { 0.78 };
+            g.push(quad([rect[0], rect[1]], [bw, bh], pack(st.halo.map(|h| h.0).unwrap_or([0.08, 0.1, 0.12]), bg_a), bh * 0.5, 0.0));
+            if let Some(ac) = l.accent {
+                let d = sz * 0.55;
+                g.push(quad([rect[0] + pad, cy - d * 0.5], [d, d], pack(ac, 1.0), d * 0.5, 0.0));
+            }
+            let ink = if l.big { pack([1.0, 0.93, 0.72], 1.0) } else { pack(st.ink.0, 1.0) };
+            smooth_text(g, [q[0] + dot * 0.5, cy + 0.5 * u], &l.text, sz, ink);
         }
     }
-    // the player: a dot with a heading tick
-    let center = [x0 + size * 0.5, y0 + size * 0.5];
-    let yaw = (e.yaw_deg() - c.heading).to_radians();
-    let pc = pack(st.player.0, 1.0);
-    let halo = pack(st.halo.map(|h| h.0).unwrap_or([1.0; 3]), 1.0);
-    g.push(Glyph { pos: [center[0] - 5.0, center[1] - 5.0], size: [10.0, 10.0], ch: 0, color: halo, _pad: [0; 2] });
-    g.push(Glyph { pos: [center[0] - 3.5, center[1] - 3.5], size: [7.0, 7.0], ch: 0, color: pc, _pad: [0; 2] });
-    for k in 1..4 {
-        let d = 4.0 + k as f32 * 3.0;
-        let q = [center[0] + yaw.sin() * d, center[1] - yaw.cos() * d];
-        g.push(Glyph { pos: [q[0] - 1.6, q[1] - 1.6], size: [3.2, 3.2], ch: 0, color: pc, _pad: [0; 2] });
-    }
-    // north marker
-    let nn = [center[0] - (c.heading.to_radians()).sin() * (size * 0.5 - 9.0), center[1] - (c.heading.to_radians()).cos() * (size * 0.5 - 9.0)];
-    let ink = pack(st.ink.0, 1.0);
-    let cw = (size / 18.0).clamp(8.0, 16.0);
-    g.push(Glyph { pos: [nn[0] - cw * 0.5 - 2.0, nn[1] - cw * 0.5 - 2.0], size: [cw + 4.0, cw + 4.0], ch: 0, color: halo, _pad: [0; 2] });
-    g.push(Glyph { pos: [nn[0] - cw * 0.5, nn[1] - cw * 0.5], size: [cw, cw], ch: 'N' as u32, color: ink, _pad: [0; 2] });
+    // the player: an arrow pointing where they face
+    let yaw = (v.yaw_deg - v.heading).to_radians();
+    let ar = (30.0 * u).round();
+    let me = to_px([v.player[0], v.player[2]]);
+    g.push(quad([me[0] - ar * 0.42, me[1] - ar * 0.42 + 1.5 * u], [ar * 0.84, ar * 0.84], pack([0.0; 3], 0.25), ar, 0.0));
+    g.push(Glyph { pos: [me[0] - ar * 0.5, me[1] - ar * 0.5], size: [ar, ar], ch: CH_ARROW, color: pack(st.player.0, 1.0), _pad: [yaw.to_bits(), 0] });
+    // north: a small badge on the rim
+    let nr = r - ring_w * 0.5;
+    let nn = [center[0] - a.sin() * nr, center[1] - a.cos() * nr];
+    let bd = (22.0 * u).round();
+    g.push(quad([nn[0] - bd * 0.5, nn[1] - bd * 0.5], [bd, bd], frame, bd, 0.0));
+    smooth_text(g, [nn[0] + 0.5 * u, nn[1] + 0.5 * u], "N", (bd * 0.55).round(), pack([1.0; 3], 1.0));
 }
 
 // ------------------------------------------------------------------ tool registry
@@ -1149,7 +1330,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     const TARGET: &str = "[x, z], [x, y, z], {x, z}, {lat, lon}, an entity id, \"player\", a place name (\"tavern\", \"The Inn/kitchen\") or {building, room, floor}";
     vec![
         // ------------------------------------------------------------ maps
-        Tool::new("make_map", "maps and navigation", "Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.")
+        Tool::new("make_map", "maps and navigation", "Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch, minimap) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.")
             .param(string("kind", "area (default), world, system, galaxy or interior.").choices(&["area", "world", "globe", "system", "galaxy", "interior"]))
             .param(any("style", "Style name, or {preset, ...fields} to reskin (see map_styles): colours as \"#rrggbb\", paper_texture as an image path, and so on."))
             .param(any("center", "Area maps: centre of the map. A target: [x, z], a place name, \"player\"... Default: the player."))
@@ -1180,15 +1361,16 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("map_styles", "maps and navigation", "The built-in map styles and every style field with the modern style's values (for reskinning with make_map {style: {preset, ...}} or set_minimap).")
             .returns("{presets: [{name, about}], fields, usage}")
             .run(map_styles),
-        Tool::new("set_minimap", "maps and navigation", "The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size.")
+        Tool::new("set_minimap", "maps and navigation", "The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size, labels.")
             .param(boolean("enabled", "Show it."))
-            .param(any("style", "Style name or object, as for make_map (default minimal)."))
-            .param(num("radius_m", "Metres from the centre to the edge (default 300).").range(20.0, 200_000.0))
-            .param(num("size", "Fraction of the screen height (default 0.26).").range(0.08, 0.9))
+            .param(any("style", "Style name or object, as for make_map (default minimap)."))
+            .param(num("radius_m", "Metres from the centre to the edge (default 250; houses are named below 180).").range(20.0, 200_000.0))
+            .param(num("size", "Fraction of the screen height (default 0.2).").range(0.08, 0.9))
             .param(boolean("rotate", "Heading up instead of north up."))
             .param(boolean("round", "Round (default) or square."))
             .param(string("corner", "Where on screen.").choices(&["top-right", "top-left", "bottom-right", "bottom-left"]))
-            .param(int("cells", "Detail: cells across (16-96, default 64).").range(16.0, 96.0))
+            .param(int("cells", "Detail: pixels across the map image, smoothed on screen (16-192, default 160).").range(16.0, 192.0))
+            .param(boolean("labels", "Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true)."))
             .returns("the minimap settings")
             .run(set_minimap),
         // ------------------------------------------------------------ navigation
@@ -1438,13 +1620,68 @@ mod tests {
             cv.to_image().save(format!("{dir}/interior_{name}.png")).unwrap();
         }
         // what the minimap draws (64 cells, scaled up)
-        for name in ["minimal", "dark", "scroll"] {
-            let mut st = Style::preset(name).unwrap();
-            st.paper = 0.0;
-            st.wobble = 0.0;
-            st.vignette = 0.0;
-            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: c, size_m: 600.0, width: 64, height: 64, labels: false, bare: true, ..Default::default() }, &st, &Overlay::default());
+        for name in ["minimap", "dark", "scroll"] {
+            let st = minimap_style(&json!(name));
+            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: c, size_m: 600.0, width: 160, height: 160, labels: false, bare: true, ..Default::default() }, &st, &Overlay::default());
             image::imageops::resize(&cv.to_image(), 256, 256, image::imageops::FilterType::Nearest).save(format!("{dir}/minimap_{name}.png")).unwrap();
+        }
+    }
+
+    /// AUTBOT_MAP_PREVIEW=<folder> [AUTBOT_MINIMAP_BG=<screenshot.png>] cargo test --release preview_minimap -- --ignored --nocapture
+    /// draws the in-game minimap with the real HUD shader (needs a GPU or lavapipe) over a
+    /// screenshot, for a town at the default zoom and zoomed in.
+    #[test]
+    #[ignore]
+    fn preview_minimap() {
+        let dir = std::env::var("AUTBOT_MAP_PREVIEW").unwrap_or_else(|_| "map_preview".into());
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_cosmos, g) = planet();
+        let (c, mut w) = hamlet(&g);
+        // a bigger town: civic buildings, shops, a station and two districts
+        let b = |id: &str, n: &str, k: &str, dx: f32, dz: f32| house(id, n, k, c[0] + dx, c[1] + dz, false);
+        for bd in [
+            b("hosp", "", "hospital", 70.0, -80.0),
+            b("school", "", "school", -90.0, -85.0),
+            b("police", "", "police_station", 95.0, 40.0),
+            b("shop", "Corner Shop", "shop", -60.0, 55.0),
+            b("station", "", "train_station", 180.0, -30.0),
+            b("h1", "", "house", -30.0, 60.0),
+            b("h2", "", "house", 50.0, 70.0),
+            b("h3", "", "house", -140.0, -20.0),
+            b("mill", "", "mill", -200.0, 30.0),
+        ] {
+            let cc = bd.floors[0].rooms[0].center();
+            let base = g.height(cc[0] as f64, cc[1] as f64);
+            w.add_building(bd, base).unwrap();
+        }
+        w.places.push(Place { name: "Old Town".into(), kind: "district".into(), pos: [c[0] - 70.0, c[1] - 140.0], ..Default::default() });
+        w.places.push(Place { name: "Riverside".into(), kind: "district".into(), pos: [c[0] + 150.0, c[1] + 140.0], ..Default::default() });
+        w.reindex();
+        let bg = match std::env::var("AUTBOT_MINIMAP_BG") {
+            Ok(p) => image::open(p).unwrap().to_rgba8(),
+            Err(_) => image::RgbaImage::from_pixel(2560, 1440, image::Rgba([60, 90, 50, 255])),
+        };
+        let (bw, bh) = bg.dimensions();
+        let player = [c[0] - 5.0, 0.0, c[1] + 10.0];
+        let npcs = vec![[c[0] + 30.0, c[1] - 20.0], [c[0] - 70.0, c[1] + 40.0]];
+        for (name, radius, style, rotate) in [("town", 250.0, "minimap", false), ("zoomed", 110.0, "minimap", false), ("heading_up", 250.0, "minimap", true), ("dark", 250.0, "dark", false)] {
+            let cfg = MinimapCfg { radius_m: radius, style: json!(style), rotate, ..Default::default() };
+            let st = minimap_style(&cfg.style);
+            let heading = if rotate { 35.0 } else { 0.0 };
+            let t = std::time::Instant::now();
+            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: [player[0], player[2]], size_m: radius * 2.0, width: cfg.cells, height: cfg.cells, heading, labels: false, bare: true, ..Default::default() }, &st, &Overlay::default());
+            let ms = t.elapsed().as_millis();
+            let px: Vec<u32> = cv.px.iter().map(|q| pack(*q, 1.0)).collect();
+            let view = MiniView { cfg: &cfg, heading, radius, n: cfg.cells, center: [player[0], player[2]], player, yaw_deg: 35.0, style: &st, world: Some(&w), npcs: &npcs };
+            let mut glyphs = vec![];
+            draw_minimap(&view, bw, bh, &mut glyphs);
+            let img = crate::renderer::hud_preview(&bg, &glyphs, Some((cfg.cells, &px)));
+            img.save(format!("{dir}/minimap_hud_{name}.png")).unwrap();
+            // and a close crop of the corner
+            let size = (bh as f32 * cfg.size) as u32 + 120;
+            let crop = image::imageops::crop_imm(&img, bw - size, bh - size - 60, size, size + 60).to_image();
+            crop.save(format!("{dir}/minimap_crop_{name}.png")).unwrap();
+            println!("minimap {name}: image {ms} ms, {} quads", glyphs.len());
         }
     }
 }

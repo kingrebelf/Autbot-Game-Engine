@@ -110,6 +110,10 @@ pub struct Engine {
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
+    /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
+    /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
+    tile_aux: Vec<(DVec3, [f32; 8])>,
+    tile_aux_key: (u64, usize, u32),
     /// the body whose frame the player is in
     pub frame_body: usize,
     /// render-frame anchor on the frame body: (up, east)
@@ -151,6 +155,8 @@ pub struct Engine {
     pub nav: crate::navmap_api::NavState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
+    /// Save slots, play time and autosave (see savegame.rs).
+    pub saves: crate::savegame::SaveState,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -208,6 +214,8 @@ impl Engine {
             stamps: vec![],
             body_stamps: vec![Arc::new(vec![]); n],
             tree_normals: Default::default(),
+            tile_aux: vec![],
+            tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
             anchor: None,
             prev_eye: DVec3::ZERO,
@@ -238,6 +246,7 @@ impl Engine {
             ui: Default::default(),
             nav: Default::default(),
             destroy: Default::default(),
+            saves: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -614,6 +623,8 @@ impl Engine {
         crate::navmap_api::tick(self, dt);
         // felled trees fall and lie; stumps rot, trees grow back
         crate::destruction::tick(self, dt);
+        // play time and autosave
+        crate::savegame::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1014,6 +1025,29 @@ impl Engine {
                 *x = TileXf::new(a * geo.frame, a * (geo.origin - eye));
             }
         }
+        // what each tile's plants read of the climate: worked out once per tile, sent when any changed
+        // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
+        let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
+        if aux_dirty {
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 8]); tile_xf.len()];
+        }
+        self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
+        if self.cosmos.bodies[fb].data.climate.is_some() {
+            let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
+            for (slot, geo) in self.forest.tiles() {
+                if let Some(x) = self.tile_aux.get_mut(slot as usize)
+                    && x.0 != geo.origin {
+                        *x = (geo.origin, tile_climate(body, stamps, geo));
+                        aux_dirty = true;
+                    }
+            }
+        }
+        let tile_aux: Vec<[f32; 8]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
+            self.tile_aux_key.2 = 0;
+            self.tile_aux.iter().map(|x| x.1).collect()
+        } else {
+            vec![]
+        };
         // agent-placed trees live in the site frame of the frame body
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
@@ -1123,8 +1157,9 @@ impl Engine {
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
+        let mut minimap = None;
         if with_hud {
-            crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
             glyphs.extend(self.hud_glyphs(width, height));
         }
         let srgb = self.renderer.out_format.is_srgb();
@@ -1140,8 +1175,10 @@ impl Engine {
             planets,
             shaped,
             tile_xf,
+            tile_aux,
             entities: ents,
             glyphs,
+            minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
             grass_radius,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
@@ -1154,6 +1191,17 @@ impl Engine {
     }
 
     fn mesh_for(&mut self, name: &str) -> Option<renderer::MeshRange> {
+        // (tree entities on the body in view are drawn as vegetation instances; this is the mesh for the rest)
+        if name.starts_with("tree:") && self.settings.style == "lowpoly" {
+            let key = format!("{name}#lowpoly");
+            if let Some(m) = self.renderer.ent_meshes.get(&key) {
+                return Some(*m);
+            }
+            if let Some(a) = self.archetypes.iter().find(|a| Some(a.species.name) == name.strip_prefix("tree:")) {
+                let m = a.lowpoly[0].clone();
+                return Some(self.renderer.add_entity_mesh(&key, &m));
+            }
+        }
         if let Some(m) = self.renderer.ent_meshes.get(name) {
             return Some(*m);
         }
@@ -1818,6 +1866,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -2989,8 +3038,10 @@ pub struct FrameOwned {
     pub planets: Vec<u8>,
     pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
+    pub tile_aux: Vec<[f32; 8]>,
     pub entities: Vec<EntityDraw>,
     pub glyphs: Vec<Glyph>,
+    pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>)>,
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
@@ -3014,8 +3065,10 @@ impl FrameOwned {
             planets: &self.planets,
             shaped: self.shaped,
             tile_xf: &self.tile_xf,
+            tile_aux: &self.tile_aux,
             entities: &self.entities,
             glyphs: &self.glyphs,
+            minimap: self.minimap.as_ref().map(|(v, n, px)| (*v, *n, px.as_slice())),
             post: self.post,
             grass_radius: self.grass_radius,
             lod_d: self.lod_d,
@@ -3039,7 +3092,7 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F11 fullscreen, ` or T console
+toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
 fly | noclip | walk            change movement mode (admin); flying speeds up with height, all the way to orbit
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
@@ -3062,7 +3115,9 @@ spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
-save <file.json> | load <file.json>
+save <file.json> | load <file.json>   write or read a scene file
+quicksave | quickload          F5 / F9: the quicksave slot
+savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
@@ -3112,3 +3167,23 @@ Scatter rule = {min_height, max_height, max_slope_deg, min_forest, max_forest, s
          noise_wavelength, noise_threshold (clumping), scale:[min,max], align: up|normal, random_yaw}
 Everything is deterministic: same seed and recipe, same world. Workflow: procgen_presets -> edit JSON -> set_terrain or define_body
 -> screenshot from orbit (alt) and on the ground; query_terrain / scatter dry_run to pick sites.";
+
+/// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
+/// and its slope across the tile, and the colour loose stones take from the country they lie in
+/// (as an offset from white, so an unset slot changes nothing).
+fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 8] {
+    const STEP: f64 = 60.0;
+    let at = |x: f64, z: f64| {
+        let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
+        let (p, up) = (WPos::from_d(dir * body.radius), dir.as_vec3());
+        body.biome_at(p, up, body.height(p, up, stamps), 0.0)
+    };
+    let Some(c) = at(0.0, 0.0) else { return [0.0; 8] };
+    let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
+    let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
+    let k = procgen::smoothstep(0.3, 0.7, c.arid);
+    let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
+    // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
+    let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
+    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
+}

@@ -955,6 +955,7 @@ fn build() -> Vec<Tool> {
     ];
     v.extend(crate::navmap_api::tools());
     v.extend(crate::destruction::tools());
+    v.extend(crate::savegame::tools());
     v
 }
 

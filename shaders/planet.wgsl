@@ -487,12 +487,18 @@ fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
     let a0 = h - zl;
     if (q.cliff > 1.0 && a0 > 0.0) {
         // terraces: level benches 70 m apart with a steep riser between; the levels drift with the flatness noise
+        // (from 2 to 3 the riser narrows to a scarp with a talus apron, the tops keep a twelfth of their fall,
+        // and the flatness noise lifts the land through the levels: mesas on the plains too)
         let k = min((q.cliff - 1.0) * 0.5, 1.0) * smoothstep(4.0, 30.0, a0);
+        let m = clamp(q.cliff - 2.0, 0.0, 1.0);
         let wob = (q.f - 0.5) * 60.0;
-        let u = (a0 + wob) * (1.0 / 70.0);
+        let u = (a0 + wob + (q.f - 0.5) * 300.0 * m) * (1.0 / 70.0);
         let fl = floor(u);
-        let at = (fl + smoothstep(0.3, 0.7, u - fl)) * 70.0 - wob;
-        h += (at - a0) * k;
+        let t = u - fl;
+        var r = clamp((t - (0.3 + 0.11 * m)) / (0.4 - 0.22 * m), 0.0, 1.0);
+        r = r * (1.0 + m * (r - 1.0));
+        let at = (fl + (r * r * (3.0 - 2.0 * r)) * (1.0 - 0.08 * m) + t * (0.08 * m)) * 70.0 - wob;
+        h += (at + m * max(a0 * 0.25 - at, 0.0) - a0) * k;
     }
     return h;
 }
