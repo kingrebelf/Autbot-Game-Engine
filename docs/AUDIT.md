@@ -90,3 +90,4 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 | 1 Audio | done ([AUDIO.md](AUDIO.md)); music playback (streamed .ogg) and reverb still to do |
 | 10 Profiler | done: simulation steps timed, `profile` returns the breakdown |
 | 11 Packaging a game | done ([GAMES.md](GAMES.md)) |
+| 8 Game UI | text, panels, bars and toasts done ([GAME_UI.md](GAME_UI.md)); images, buttons, focus and click events still to do |

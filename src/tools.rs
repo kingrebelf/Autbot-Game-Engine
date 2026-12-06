@@ -197,6 +197,9 @@ pub fn string(name: &'static str, doc: &'static str) -> Param {
 pub fn boolean(name: &'static str, doc: &'static str) -> Param {
     Param::new(name, Ty::Bool, doc)
 }
+pub fn vec2(name: &'static str, doc: &'static str) -> Param {
+    Param::new(name, Ty::Vec(2), doc)
+}
 pub fn vec3(name: &'static str, doc: &'static str) -> Param {
     Param::new(name, Ty::Vec(3), doc)
 }
@@ -960,6 +963,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::input::tools());
     v.extend(crate::audio::tools());
     v.extend(crate::package::tools());
+    v.extend(crate::game_ui::tools());
     v
 }
 

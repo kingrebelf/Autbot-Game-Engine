@@ -157,6 +157,8 @@ pub struct Engine {
     pub destroy: crate::destruction::Destruction,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
+    /// Text, panels, bars and toasts a game shows on screen.
+    pub game_ui: crate::game_ui::GameUi,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
     pub input_map: crate::input::InputMap,
     pub input_raw: crate::input::Raw,
@@ -252,6 +254,7 @@ impl Engine {
             nav: Default::default(),
             destroy: Default::default(),
             saves: Default::default(),
+            game_ui: Default::default(),
             input_map: Default::default(),
             input_raw: Default::default(),
             audio: Default::default(),
@@ -653,6 +656,9 @@ impl Engine {
         self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         crate::savegame::tick(self, dt);
+        // game UI: what scripts asked for, and toasts running out
+        crate::game_ui::script_requests(self);
+        self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
         crate::audio::tick(self, dt);
@@ -1225,6 +1231,8 @@ impl Engine {
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
+        // the game's own widgets, under the engine HUD and in screenshots too
+        self.game_ui.glyphs(width, height, &mut glyphs);
         let mut minimap = None;
         if with_hud {
             minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
@@ -3239,7 +3247,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

@@ -43,6 +43,8 @@ pub struct ScriptCtx {
     pub actions: std::collections::BTreeMap<String, f32>,
     /// Sounds scripts asked for: name and an optional site-frame position.
     pub sound_requests: Vec<(String, Option<[f64; 3]>)>,
+    /// Game UI requests from scripts: (show|update|remove|toast, id, fields).
+    pub ui_requests: Vec<(String, String, serde_json::Value)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -117,6 +119,10 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("player_in_water", 0, "player_in_water() -> bool"),
     ("player_underwater", 0, "player_underwater() -> bool: the camera is below the surface"),
     ("play_sound", 1, "play_sound(name): a sound at the player (chop, thud, splash, creak, crash, tone, footstep, or a .wav path)"),
+    ("ui_text", 2, "ui_text(id, text): show or change a line of text on screen (place and style it with the ui_show tool)"),
+    ("ui_bar", 4, "ui_bar(id, label, value, max): show or change a bar such as health or stamina"),
+    ("ui_remove", 1, "ui_remove(id): take a widget off the screen"),
+    ("ui_toast", 2, "ui_toast(text, seconds): a short message that fades"),
     ("play_sound_at", 4, "play_sound_at(name, x, y, z): a sound at a place; it is panned and fades with distance"),
     ("action_down", 1, "action_down(name) -> bool: an input action (\"jump\", or one added with define_action) is held"),
     ("action_value", 1, "action_value(name) -> 0..1: how far an action is held (gamepad sticks give fractions)"),
@@ -533,6 +539,34 @@ impl Scripts {
             }
         });
         let c = ctx.clone();
+        r.register_fn("ui_text", move |id: &str, text: &str| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                c.ui_requests.push(("update".into(), id.to_string(), serde_json::json!({"kind": "text", "text": text})));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("ui_bar", move |id: &str, label: &str, value: f64, max: f64| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                c.ui_requests.push(("update".into(), id.to_string(), serde_json::json!({"kind": "bar", "text": label, "value": value, "max": max})));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("ui_remove", move |id: &str| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                c.ui_requests.push(("remove".into(), id.to_string(), serde_json::Value::Null));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("ui_toast", move |text: &str, seconds: f64| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                c.ui_requests.push(("toast".into(), String::new(), serde_json::json!({"text": text, "seconds": seconds})));
+            }
+        });
+        let c = ctx.clone();
         r.register_fn("action_down", move |name: &str| -> bool { c.borrow().actions.get(name).is_some_and(|v| *v > 0.0) });
         let c = ctx.clone();
         r.register_fn("action_value", move |name: &str| -> f64 { c.borrow().actions.get(name).copied().unwrap_or(0.0) as f64 });
@@ -893,6 +927,10 @@ mod tests {
                 "log" | "cmd" | "find" | "tagged" | "action_down" | "action_value" => vec!["\"x\""],
                 "play_sound" => vec!["\"chop\""],
                 "play_sound_at" => vec!["\"chop\"", "0.0", "0.0", "0.0"],
+                "ui_text" => vec!["\"a\"", "\"b\""],
+                "ui_bar" => vec!["\"a\"", "\"b\"", "1.0", "2.0"],
+                "ui_remove" => vec!["\"a\""],
+                "ui_toast" => vec!["\"a\"", "2.0"],
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
