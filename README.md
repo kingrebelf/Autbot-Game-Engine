@@ -116,6 +116,8 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | --- | --- |
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
+| rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
+| change the volume, play and record sounds | [docs/AUDIO.md](docs/AUDIO.md) |
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
 | make trees (and later anything) choppable and destructible per game | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
@@ -143,7 +145,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 90 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 97 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 

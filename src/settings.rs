@@ -97,6 +97,12 @@ pub struct Settings {
     pub fov: f32,
     pub vsync: bool,
     pub hud: bool,
+    // sound
+    pub volume: f32,
+    pub volume_ambience: f32,
+    pub volume_effects: f32,
+    pub volume_music: f32,
+    pub volume_ui: f32,
 }
 
 impl Default for Settings {
@@ -158,6 +164,11 @@ impl Default for Settings {
             fov: 70.0,
             vsync: false,
             hud: true,
+            volume: 0.8,
+            volume_ambience: 1.0,
+            volume_effects: 1.0,
+            volume_music: 0.7,
+            volume_ui: 0.6,
         }
     }
 }
@@ -325,6 +336,11 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
     info("hud", 0.0, 1.0, "", Scope::Display, "Show the stats HUD."),
+    info("volume", 0.0, 1.0, "", Scope::Display, "Master volume. 0 is silent."),
+    info("volume_ambience", 0.0, 1.0, "", Scope::Display, "Volume of the world's ambience: wind, leaves, water, birds and insects."),
+    info("volume_effects", 0.0, 1.0, "", Scope::Display, "Volume of sound effects: footsteps, chopping, falling trees, splashes."),
+    info("volume_music", 0.0, 1.0, "", Scope::Display, "Volume of music played by games."),
+    info("volume_ui", 0.0, 1.0, "", Scope::Display, "Volume of interface sounds (saving, menus)."),
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
@@ -563,11 +579,14 @@ pub struct UserConfig {
     pub window_height: u32,
     pub fullscreen: bool,
     pub show_help_on_start: bool,
+    /// Key, mouse and gamepad bindings and look options (see input.rs).
+    #[serde(default)]
+    pub input: crate::input::InputConfig,
 }
 
 impl Default for UserConfig {
     fn default() -> Self {
-        UserConfig { settings: serde_json::json!({}), window_width: 0, window_height: 0, fullscreen: false, show_help_on_start: true }
+        UserConfig { settings: serde_json::json!({}), window_width: 0, window_height: 0, fullscreen: false, show_help_on_start: true, input: Default::default() }
     }
 }
 
@@ -708,7 +727,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("s.json");
         let p = p.to_str().unwrap();
-        let c = UserConfig { settings: json!({"fov": 80.0}), window_width: 1920, window_height: 1080, fullscreen: true, show_help_on_start: false };
+        let c = UserConfig { settings: json!({"fov": 80.0}), window_width: 1920, window_height: 1080, fullscreen: true, show_help_on_start: false, ..Default::default() };
         c.save(p).unwrap();
         assert_eq!(UserConfig::load(p).0, c);
         // old flat format

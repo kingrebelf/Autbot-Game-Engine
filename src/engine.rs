@@ -157,6 +157,11 @@ pub struct Engine {
     pub destroy: crate::destruction::Destruction,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
+    /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
+    pub input_map: crate::input::InputMap,
+    pub input_raw: crate::input::Raw,
+    /// Sound (see audio.rs); off until main.rs starts it.
+    pub audio: crate::audio::AudioState,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -247,6 +252,9 @@ impl Engine {
             nav: Default::default(),
             destroy: Default::default(),
             saves: Default::default(),
+            input_map: Default::default(),
+            input_raw: Default::default(),
+            audio: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -529,6 +537,18 @@ impl Engine {
     pub fn update(&mut self, dt: f32) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        if !self.ui.windowed {
+            // without a window nobody else reads the actions: run press-once actions here
+            let (pressed, _) = self.poll_actions();
+            for a in pressed {
+                let r = if a == "primary" { self.exec("swing") } else if let Some(c) = crate::input::builtin_command(&a) { self.exec(c) } else { continue };
+                match r {
+                    Ok(s) if !s.is_empty() => self.console.print(s),
+                    Err(e) => self.console.print(format!("error: {e}")),
+                    _ => {}
+                }
+            }
+        }
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
             self.stream(48);
@@ -625,6 +645,8 @@ impl Engine {
         crate::destruction::tick(self, dt);
         // play time and autosave
         crate::savegame::tick(self, dt);
+        // what the player hears
+        crate::audio::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -871,6 +893,11 @@ impl Engine {
             _ => (Vec3::new(0.3, 0.9, 0.3).normalize(), 0.9),
         };
         let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
+        // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
+        // horizon. Night stays dark instead of being exposed up to look like day.
+        let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
+        // moonlight comes up as the twilight goes, and is far weaker than the afterglow
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
         let sd = s.shadow_distance;
         let splits = [0.1, sd * 0.035, sd * 0.11, sd * 0.32, sd];
         // camera position relative to the anchor point (y = height above the datum)
@@ -1144,6 +1171,8 @@ impl Engine {
             self.renderer.upload_tiles(&[up], &[]);
         }
         let s = &self.settings;
+        // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
+        // horizon. Night stays dark instead of being exposed up to look like day.
         let exposure = s.exposure * (1.0 + 5.0 * night) * self.exposure_adapt;
         let tree_max = self.forest.layer_radius(0);
         let planet_c = -(a * eye);
@@ -1171,8 +1200,9 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
-            style: [crate::settings::style_id(&s.style) as f32, 0.0, 0.0, 0.0],
-            post: [s.exposure, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            style: [crate::settings::style_id(&s.style) as f32, dark, 0.0, 0.0],
+            sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
+            post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
@@ -1892,6 +1922,8 @@ impl Engine {
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
+            "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
+            "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" => crate::input::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -2109,6 +2141,20 @@ impl Engine {
         Ok(warnings)
     }
 
+    /// Work out the input actions from what is held. Game-defined actions raise
+    /// `action` events; scripts see every action. Returns (pressed, released).
+    pub fn poll_actions(&mut self) -> (Vec<String>, Vec<String>) {
+        let (pressed, released) = self.input_map.update(&mut self.input_raw);
+        let t = self.time;
+        for (list, down) in [(&pressed, true), (&released, false)] {
+            for a in list.iter().filter(|a| self.input_map.custom.contains_key(*a)) {
+                self.agent.emit(t, "action", json!({"action": a, "pressed": down}));
+            }
+        }
+        self.scripts.ctx.borrow_mut().actions = self.input_map.now.clone();
+        (pressed, released)
+    }
+
     /// Write the scene to a .json file (temp file first, so a failure cannot truncate an existing scene).
     pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
         let pb = crate::agent::check_path(path, Some(&["json"]))?;
@@ -2149,6 +2195,12 @@ impl Engine {
         let n = self.body().normal_dir(dir, &self.body_stamps[self.frame_body], eps).as_dvec3();
         let (ex, up, ez) = site.axes_at(dir);
         Vec3::new(n.dot(ex) as f32, n.dot(up) as f32, n.dot(ez) as f32)
+    }
+
+    /// Height, slope, forest density, biome and water at site-local (x, z) on the body the player is on.
+    pub fn query_point(&self, x: f32, z: f32) -> Value {
+        let dir = self.site().dir(x as f64, z as f64);
+        self.terrain_info(self.frame_body, dir)
     }
 
     /// Forest density (0..1) at site-local (x, z).
@@ -2734,6 +2786,17 @@ impl Engine {
                 self.input.run = p["run"].as_bool().unwrap_or(false);
                 self.input.jump = p["jump"].as_bool().unwrap_or(false);
                 self.input.crouch = p["crouch"].as_bool().unwrap_or(false);
+                let mut held = std::collections::HashSet::new();
+                if let Some(list) = p["actions"].as_array() {
+                    for a in list {
+                        let a = a.as_str().ok_or("actions must be action names")?;
+                        if !self.input_map.is_action(a) {
+                            return Err(format!("unknown action '{a}' (get_bindings lists them)"));
+                        }
+                        held.insert(a.to_string());
+                    }
+                }
+                self.input_map.agent_held = held;
                 Ok(json!({"ok": true}))
             }
             // ---- universe and procedural generation
@@ -3143,6 +3206,8 @@ script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
 quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
+volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
+bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
@@ -3161,7 +3226,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

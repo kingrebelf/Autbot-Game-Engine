@@ -86,7 +86,7 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 | Item | Status |
 |---|---|
 | 2 Save games | done ([SAVES.md](SAVES.md)) |
-| 3 Input mapping and gamepads | next |
-| 1 Audio | next |
+| 3 Input mapping and gamepads | done ([INPUT.md](INPUT.md)); rebinding from the Esc menu still to do |
+| 1 Audio | done ([AUDIO.md](AUDIO.md)); music playback (streamed .ogg) and reverb still to do |
 | 10 Profiler | planned |
 | 11 Packaging a game | planned |

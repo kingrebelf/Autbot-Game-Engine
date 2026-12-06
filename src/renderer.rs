@@ -62,8 +62,10 @@ pub struct Globals {
     pub planet: [f32; 4],
     pub space: [f32; 4],
     pub inertial: [[f32; 4]; 3],
-    /// x = art style id (see `settings::STYLES`), yzw unused.
+    /// x = art style id (see `settings::STYLES`), y = how dark the night is (0 day .. 1 deep night).
     pub style: [f32; 4],
+    /// xyz = direction to the star even when it is below the horizon, w = its intensity for the sky.
+    pub sun_true: [f32; 4],
 }
 
 #[repr(C)]

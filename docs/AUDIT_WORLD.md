@@ -36,5 +36,5 @@ then W5 and W8 with the terrain work, then W4, W6 and W7.
 
 | Item | Status |
 |---|---|
-| W1 Night, W2 Twilight | in progress |
-| W3 Planet from orbit | next |
+| W1 Night, W2 Twilight | done (first pass: dark nights, stars from the ground, afterglow; Milky Way band and lit cloud undersides still open) |
+| W3 Planet from orbit | in progress |

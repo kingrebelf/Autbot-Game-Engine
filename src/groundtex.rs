@@ -37,7 +37,7 @@ pub const GROUND_RELIEF: [[f32; 3]; 8] = [
     [0.004, 0.08, 0.86], // turf: the soil between the blades is nearly flat
     [0.035, 0.10, 0.91], // scree and gravel: stones standing proud
     [0.050, 0.07, 0.69], // bedrock: blocks with open joints
-    [0.006, 0.33, 0.49], // sand
+    [0.006, 0.32, 0.40], // sand
 ];
 /// Depth of the sun cracks in dry mud, which the shader draws by rule (`MUD_CRACK_M` in terrain.wgsl).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -610,10 +610,13 @@ fn sand(n: usize) -> Layer {
         let ripple = (pfbm(u + big * 0.08, v, 3, 26, 2, 641) * 6.0).sin() * 0.5 + 0.5;
         let grain = pfbm(u, v, 200, 200, 2, 642);
         let (f1, _, id) = pworley(u, v, 40, 40, 643);
-        let peb = (1.0 - smoothstep01((f1 - 0.08) / 0.1)) * if id > 0.8 { 1.0 } else { 0.0 };
-        let mut c = mix3(Vec3::new(0.27, 0.235, 0.165), Vec3::new(0.38, 0.34, 0.25), big * 0.6 + ripple * 0.2) * (0.92 + 0.16 * grain);
+        // (few pebbles: one in every five cells of the lattice read as a ruled grid of dots on a dune)
+        let peb = (1.0 - smoothstep01((f1 - 0.08) / 0.1)) * if id > 0.975 { 1.0 } else { 0.0 };
+        let mut c = mix3(Vec3::new(0.27, 0.235, 0.165), Vec3::new(0.38, 0.34, 0.25), big * 0.6 + ripple * 0.05) * (0.92 + 0.16 * grain);
         c = mix3(c, mix3(Vec3::new(0.22, 0.21, 0.20), Vec3::new(0.40, 0.36, 0.30), id * 5.0 % 1.0), peb);
-        (c, (0.3 + ripple * 0.12 + big * 0.1 + grain * 0.03 + peb * 0.4).clamp(0.0, 1.0), 0.8 - 0.2 * peb)
+        // (the ripples of the tile are faint: the terrain shader rules wind ripples in the world, and a tile's own,
+        // drawn at two scales and two angles, crossed them into a moire)
+        (c, (0.3 + ripple * 0.03 + big * 0.1 + grain * 0.03 + peb * 0.4).clamp(0.0, 1.0), 0.8 - 0.2 * peb)
     })
 }
 

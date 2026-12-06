@@ -33,6 +33,8 @@ Every control, the menu, and every console command.
 | `F11` | fullscreen on / off |
 | `` ` `` (backtick) or `T` | console; Enter runs a command, `Esc` closes it |
 
+Every key can be rebound and a gamepad works too: see [INPUT.md](INPUT.md) (console: `bindings`, `bind jump key:space pad:a`).
+
 The controls screen is shown at every start until you turn that off in the menu ("Show controls at startup")
 or start with `--no-help`.
 
@@ -52,6 +54,7 @@ or start with `--no-help`.
 | Field of view | degrees |
 | VSync | on / off; takes effect after a restart |
 | Stats HUD | on / off (same as `F3`) |
+| Volume | master volume in steps of 10% |
 | Show controls at startup | on / off |
 | Controls and commands... | the controls screen |
 | Quit | close the engine |

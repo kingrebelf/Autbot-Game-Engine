@@ -71,7 +71,10 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
     let g = 0.76;
     let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
     // Solar irradiance is PI * sun (see lighting.wgsl); 1.3 stands in for multiple scattering.
-    var c = PI * 1.3 * G.sun_dir.w * (sum_r * BETA_R * phase_r + sum_m * BETA_M * phase_m);
+    // With the sun under the horizon nearly all the light left has been scattered more than once,
+    // which this single-scattering march leaves out: lift it by the missing share.
+    let twi = 1.0 + 5.0 * smoothstep(0.0, -0.16, sun.y);
+    var c = PI * 1.3 * twi * G.sun_true.w * (sum_r * BETA_R * phase_r + sum_m * BETA_M * phase_m);
     // Single scattering alone turns long, low paths olive: the blue is scattered out and nothing
     // puts it back. In a real sky light scattered many times fills the thick air near the horizon
     // with a pale, almost white haze. Stand-in: where the path is optically thick, pull the colour
@@ -81,6 +84,17 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
     let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
     let pale = lum * vec3f(0.93, 0.99, 1.10);
     c = mix(c, pale, thick * 0.85 * smoothstep(0.03, 0.30, sun.y));
+    // Afterglow: for a while after sunset the horizon over the sun stays orange and pink, lit by
+    // light that has crossed the air many times. The single-scattering march loses it, so it is
+    // put back as a band low over the sun's side, in proportion to the sky's own brightness.
+    let after = smoothstep(0.02, -0.03, sun.y) * smoothstep(-0.34, -0.10, sun.y);
+    if (after > 0.0) {
+        let az = max(dot(normalize(dir.xz + vec2f(1e-5)), normalize(sun.xz + vec2f(1e-5))), 0.0);
+        let low = exp(-max(dir.y, 0.0) * 6.0);
+        let lum2 = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+        let warm = mix(vec3f(0.75, 0.30, 0.50), vec3f(1.0, 0.45, 0.12), exp(-max(dir.y, 0.0) * 14.0));
+        c += after * low * (0.15 + 0.85 * az * az) * lum2 * 6.0 * warm;
+    }
     return c;
 }
 
@@ -98,7 +112,8 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
         theta = -(uv.y - 0.98) / 0.02 * 0.2;
     }
     let dir = vec3f(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
-    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), G.sun_dir.xyz);
+    // the real sun, also when it is under the horizon: that is what makes twilight
+    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), G.sun_true.xyz);
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
@@ -146,7 +161,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let disk = smoothstep(0.99985, 0.99993, mu);
     col += G.sun_color.rgb * G.sun_dir.w * disk * 40.0;
     // stars, fixed to the star system (cube-mapped so they cover the whole sphere)
-    let star_vis = max(select(0.0, smoothstep(-0.07, -0.2, G.sun_dir.y), dir.y > 0.0), sp);
+    // stars, fixed to the star system (cube-mapped so they cover the whole sphere): one per cell at
+    // most, at a random spot in it, with far more faint ones than bright ones
+    let star_vis = max(select(0.0, G.style.y * G.style.y, dir.y > -0.02), sp);
     if (star_vis > 0.0) {
         let di = vec3f(dot(G.inertial0.xyz, dir), dot(G.inertial1.xyz, dir), dot(G.inertial2.xyz, dir));
         let ad = abs(di);
@@ -154,9 +171,21 @@ fn fs(i: VOut) -> @location(0) vec4f {
         var fid = select(0u, 1u, di.y < 0.0);
         if (ad.x >= ad.y && ad.x >= ad.z) { s2 = di.yz / ad.x; fid = select(2u, 3u, di.x < 0.0); }
         else if (ad.z >= ad.y) { s2 = di.xy / ad.z; fid = select(4u, 5u, di.z < 0.0); }
-        let s = s2 * 300.0;
-        let h = hash2(i32(floor(s.x)), i32(floor(s.y)), 77u + fid);
-        col += vec3f(select(0.0, 0.6, (h & 0xfffu) < 3u) * star_vis);
+        let s = s2 * 220.0;
+        let cell = floor(s);
+        let h = hash2(i32(cell.x), i32(cell.y), 77u + fid);
+        if ((h & 0xffu) < 26u) {
+            let sp_xy = vec2f(f32((h >> 8u) & 0xffu), f32((h >> 16u) & 0xffu)) / 255.0 * 0.6 + 0.2;
+            let d = (s - cell - sp_xy) * (1.0 + 0.0 * ad.x);
+            let m = f32((h >> 24u) & 0xffu) / 255.0;
+            // brightness: most are faint, a few stand out
+            let mag = 0.004 + 0.25 * pow(m, 10.0);
+            let r = 0.10 + 0.07 * pow(m, 10.0);
+            let tint = mix(vec3f(1.0, 0.86, 0.72), vec3f(0.78, 0.88, 1.0), f32((h >> 12u) & 0xfu) / 15.0);
+            // air near the horizon hides them
+            let haze = mix(smoothstep(-0.02, 0.25, dir.y), 1.0, sp);
+            col += tint * mag * exp(-dot(d, d) / (r * r)) * star_vis * haze;
+        }
     }
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
     let cl = cloud_march(dir, 1.0e9, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));

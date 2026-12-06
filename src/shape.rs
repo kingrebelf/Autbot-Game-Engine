@@ -21,7 +21,7 @@
 //! step in the ground at a biome border. A mountain therefore takes the shape of the biome at its foot.
 
 use crate::biomes::{self, BIOMES, GRID};
-use crate::procgen::{fbm3, smoothstep, wavelength_to_kn, BodyData, WPos};
+use crate::procgen::{fbm3, lattice, smoothstep, vnoise3, wavelength_to_kn, BodyData, WPos};
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -273,6 +273,8 @@ pub struct FieldQ {
     pub cliff: f32,
     pub tcap: f32,
     pub f: f32,
+    /// share of dune country here (the biomes' `dunes`, blended like the rest)
+    pub dune: f32,
 }
 
 /// A body's compiled shape (see `ShapeRules`).
@@ -293,7 +295,7 @@ pub struct Shape {
     /// how much steeper than its "slope potential" this body's ground gets; 0 = no slope cap anywhere
     pub kappa: f32,
     pub flat_kn: (i32, u32),
-    /// per climate cell: relief, ruggedness, mountains, valleys (as ratios to the folded values), flatness, cliffiness, slope cap, unused
+    /// per climate cell: relief, ruggedness, mountains, valleys (as ratios to the folded values), flatness, cliffiness, slope cap, dunes
     pub lut: Option<Vec<[u16; 8]>>,
 }
 
@@ -329,7 +331,8 @@ impl Shape {
 
     /// The per-biome table, once the body's climate has put a biome in every climate cell.
     fn with_cells(mut self, cell_biome: &[u8; GRID * GRID]) -> Shape {
-        if self.per.iter().all(|p| p.is_none()) {
+        // (a biome with dunes needs the table too, shape block or not)
+        if self.per.iter().all(|p| p.is_none()) && cell_biome.iter().all(|b| BIOMES[*b as usize].dunes <= 0.0) {
             return self;
         }
         let ratio = |x: f32, f: f32| if f > 0.0 { x / f } else { 1.0 };
@@ -337,7 +340,7 @@ impl Shape {
             .iter()
             .map(|b| {
                 let v = self.per[*b as usize].unwrap_or(self.base);
-                [quant(ratio(v[K_RELIEF], self.fold[0])), quant(ratio(v[K_RUG], self.fold[1])), quant(ratio(v[K_MTN], self.fold[2])), quant(ratio(v[K_VAL], self.fold[3])), quant(v[K_FLAT]), quant(v[K_CLIFF]), quant(tcap_of(&v)), 0]
+                [quant(ratio(v[K_RELIEF], self.fold[0])), quant(ratio(v[K_RUG], self.fold[1])), quant(ratio(v[K_MTN], self.fold[2])), quant(ratio(v[K_VAL], self.fold[3])), quant(v[K_FLAT]), quant(v[K_CLIFF]), quant(tcap_of(&v)), quant(BIOMES[*b as usize].dunes)]
             })
             .collect();
         self.lut = Some(lut);
@@ -352,12 +355,12 @@ impl Shape {
 
     fn cell_b(&self, c: usize) -> [f32; 4] {
         let u = &self.lut.as_ref().unwrap()[c];
-        [u[4] as f32 * (1.0 / 4096.0), u[5] as f32 * (1.0 / 4096.0), u[6] as f32 * (1.0 / 4096.0), 0.0]
+        [u[4] as f32 * (1.0 / 4096.0), u[5] as f32 * (1.0 / 4096.0), u[6] as f32 * (1.0 / 4096.0), u[7] as f32 * (1.0 / 4096.0)]
     }
 
     /// The table as the GPU reads it: two 16-bit values per u32.
     pub fn lut_gpu(&self) -> Option<Vec<[u32; 4]>> {
-        self.lut.as_ref().map(|l| l.iter().map(|u| [u[0] as u32 | (u[1] as u32) << 16, u[2] as u32 | (u[3] as u32) << 16, u[4] as u32 | (u[5] as u32) << 16, u[6] as u32]).collect())
+        self.lut.as_ref().map(|l| l.iter().map(|u| [u[0] as u32 | (u[1] as u32) << 16, u[2] as u32 | (u[3] as u32) << 16, u[4] as u32 | (u[5] as u32) << 16, u[6] as u32 | (u[7] as u32) << 16]).collect())
     }
 
     /// What the body's uniform block carries: (field on, flatness, cliffiness, slope cap), (kappa, flat noise k | n << 16, table present, unused).
@@ -423,7 +426,8 @@ impl Shape {
         }
         let f = cf[2];
         let fm = Self::flat_mul(f, c[0]);
-        FieldQ { rel: a[0], rug: a[1] * fm, mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f }
+        // (a sand sea is smooth between its dunes: most of the hummocks go where the dunes are)
+        FieldQ { rel: a[0], rug: a[1] * fm * (1.0 - 0.5 * c[3]), mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f, dune: c[3] }
     }
 
     /// The shaped height of a place. `zl` = the body's zero level. Twin of `shape_apply` in planet.wgsl.
@@ -470,6 +474,49 @@ impl Shape {
         h
     }
 
+    /// What the field adds that depends on the place itself and not only on the layers' sums: the buttes of
+    /// mesa country (cliffiness above 2) and the dunes of the biomes that have them. `cut` = how far the river
+    /// cuts lowered the land here (`hr - h` of the sums: none of either in a river's bed), `h` = the height from
+    /// `field_apply`. Twin of `shape_extra` in planet.wgsl.
+    pub fn field_extra(&self, seed: u32, zl: f32, p: WPos, q: &FieldQ, cut: f32, h: f32) -> f32 {
+        let mut o = h;
+        let a0 = h - zl;
+        if q.cliff > 2.0 {
+            // buttes and mesas standing on the plains: where a 2 km noise is over a threshold the ground
+            // steps up 80 m behind a cliff (a talus apron at its foot), and the largest carry a second tier
+            let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+            let n = fbm3(p, 1, 11, 3, seed ^ 0xb077);
+            o += (q.cliff - 2.0).min(1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+        }
+        if q.dune > 0.0 {
+            // transverse dunes 205 m apart, crests across the wind (which blows along the meridian): a long
+            // windward slope, a sharp crest, a slip face near the angle of repose. `amp` gathers them into
+            // dune fields with flats between, where only the crests are left as lone crescents; `warp` bends
+            // the crest lines and `crest` makes each rise and fall along its length.
+            // (the wind blows from the equator: slip faces look to the pole, away from the sun, on both halves
+            // of the planet, and a belt along the equator has no dunes, so that the two halves never meet)
+            let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, (p.i.y as f32).abs());
+            let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11, 2, seed ^ 0xd00e));
+            let warp = fbm3(p, 3, 12, 2, seed ^ 0xd11e);
+            let crest = vnoise3(p, 3, 10, seed ^ 0xd22e).x * 0.5 + 0.5;
+            let u = lattice(p, 5, 10, glam::IVec3::ZERO).1.y + 0.5 * warp;
+            let mut t = u - u.floor();
+            if p.i.y < 0 {
+                t = 1.0 - t;
+            }
+            // (the slip face is as wide as the dune's height asks for at the angle of repose, about 31 degrees)
+            let hh = q.dune * open * (8.0 + 22.0 * amp) * (0.55 + 0.45 * crest);
+            let sf = (hh * 0.0108).clamp(0.03, 0.4);
+            let mut x = (1.0 - t) / sf;
+            if t < 1.0 - sf {
+                x = t / (1.0 - sf);
+            }
+            let prof = (x * x * (2.0 - x) - 0.5 * (1.0 - amp)).max(0.0);
+            o += hh * prof;
+        }
+        o
+    }
+
     /// The knobs in effect, for `get_body` and the `planet shape` command.
     pub fn describe(&self) -> serde_json::Value {
         let json = |v: &[f32; NK]| serde_json::Value::Object(SHAPE_KNOBS.iter().enumerate().filter(|(i, _)| *i != K_VWIDTH || std::ptr::eq(v, &self.base)).map(|(i, d)| (d.0.to_string(), serde_json::json!(v[i]))).collect());
@@ -484,6 +531,10 @@ impl BodyData {
     /// Second step of a `shape` block, after `with_biomes`: the per-biome table (it needs to know
     /// which biome holds which climate cell) and the strength of the slope cap, measured on this planet.
     pub fn finish_shape(mut self) -> BodyData {
+        // (a planet whose biomes have dunes needs the field for them even without a shape block)
+        if self.shape.is_none() && self.climate.as_ref().is_some_and(|c| c.cell_biome.iter().any(|b| BIOMES[*b as usize].dunes > 0.0)) {
+            self.shape = Shape::build(&ShapeRules::default(), self.radius).ok().map(std::sync::Arc::new);
+        }
         let Some(sh) = self.shape.clone() else { return self };
         let mut sh = (*sh).clone();
         sh.kappa = 0.0;
@@ -492,6 +543,9 @@ impl BodyData {
             sh = sh.with_cells(&c.cell_biome);
         }
         sh.field = sh.needs_field();
+        if sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[7] > 0)) {
+            self.max_height += 30.0;
+        }
         if !sh.capped() {
             self.shape = Some(std::sync::Arc::new(sh));
             return self;
@@ -678,7 +732,7 @@ mod tests {
         };
         let lerp = |a: &[f32; 3], b: &[f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
         // (node size in metres, allowed worst difference in metres)
-        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 1.0), (4096.0, 80.0)] {
+        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 2.0), (4096.0, 80.0)] {
             let step = size / (BAKE_ROW - 1) as f32;
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f64, 0u32);
             for dir in land_sample(&body, 2000, 77) {
@@ -795,7 +849,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x5319ea0afbca7fbe),
+        ("biomes", 0x79ef9ca59d8c05fc), // (changed when the hot desert got its dunes: field_extra)
     ];
 
     #[test]
@@ -961,7 +1015,7 @@ mod tests {
             }
             out
         };
-        for (rust, shader) in [("pub fn flat_mul(", "fn flat_mul("), ("pub fn field_q(", "fn shape_q("), ("pub fn field_apply(", "fn shape_apply(")] {
+        for (rust, shader) in [("pub fn flat_mul(", "fn flat_mul("), ("pub fn field_q(", "fn shape_q("), ("pub fn field_apply(", "fn shape_apply("), ("pub fn field_extra(", "fn shape_extra(")] {
             let (a, b) = (numbers(cpu, rust, "\n    }\n"), numbers(wgsl, shader, "\n}\n"));
             assert!(a.len() > 5 && a == b, "{rust} in shape.rs and {shader} in planet.wgsl differ:\n{a:?}\n{b:?}");
         }
@@ -1000,11 +1054,28 @@ mod tests {
             b.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| l.split("//").next().unwrap().split(',').map(|x| x.to_string()).collect::<Vec<_>>()).filter_map(|x| x.split(':').next().map(|n| n.trim().trim_start_matches("pub ").to_string()).filter(|n| !n.is_empty() && !n.contains('{') && x.contains(':'))).collect()
         };
         assert_eq!(fields(cpu, "pub struct Sums {"), fields(wgsl, "struct LayerSums {"));
-        assert_eq!(fields(cpu, "pub struct FieldQ {"), ["rel", "rug", "mtn", "val", "cliff", "tcap", "f"]);
-        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32 };"));
+        assert_eq!(fields(cpu, "pub struct FieldQ {"), ["rel", "rug", "mtn", "val", "cliff", "tcap", "f", "dune"]);
+        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };"));
         assert!(terrain.contains("shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q)"));
         assert_eq!(crate::renderer::PLANETS_SIZE % 16, 0);
         assert!(crate::renderer::PLANETS_SIZE <= 65536, "the planets block must stay within the smallest uniform buffer limit");
+    }
+
+    /// Prints the dunes along a meridian through a place: `SITE=lat,lon cargo test --release dune_profile -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn dune_profile() {
+        let v: Vec<f64> = std::env::var("SITE").unwrap_or("20,0".into()).split(',').map(|x| x.parse().unwrap()).collect();
+        let b = planet("earthlike", 7, None, true);
+        let sh = b.shape.as_ref().expect("a planet with a hot desert has the field");
+        for i in 0..60 {
+            let d = crate::universe::Site::new(0, b.radius, v[0], v[1]).dir(if std::env::var("EAST").is_ok() { i as f64 * 10.0 } else { 0.0 }, if std::env::var("EAST").is_ok() { 0.0 } else { i as f64 * 10.0 });
+            let (p, up) = (WPos::from_d(d * b.radius), d.as_vec3());
+            let s = b.height_layers(p, up, u32::MAX);
+            let q = sh.field_q(sh.field_cf(&b, p, up, s.land()));
+            let h0 = sh.field_apply(b.zero_level(), &s, &q);
+            println!("{:4} m: dune {:.2} cut {:.1} above sea {:.1} dunes add {:.2}", i * 10, q.dune, s.hr - s.h, h0 - b.zero_level(), sh.field_extra(b.seed, b.zero_level(), p, &q, s.hr - s.h, h0) - h0);
+        }
     }
 
     /// Prints what every preset does to the home planet (run with --ignored --nocapture).

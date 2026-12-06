@@ -450,6 +450,7 @@ Hold movement input like a player. Inputs you leave out are released, so {} stop
 | `run` | boolean | no | Hold run. |
 | `jump` | boolean | no | Hold jump. In water: swim up. |
 | `crouch` | boolean | no | Hold crouch. In water: dive and swim down. |
+| `actions` | array | no | Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement. |
 
 Returns: `{ok}`
 
@@ -1284,4 +1285,89 @@ How often the game saves itself to the 'autosave' slot while playing. On by defa
 | `minutes` | number | yes | Minutes between autosaves; 0 turns autosave off. Range 0 to 1440. |
 
 Returns: `{autosave_minutes}`
+
+## input
+
+### `get_bindings`
+
+Every input action (built-in and game-defined) with its key, mouse and gamepad bindings, whether it is held now, the look options and the connected gamepads.
+
+No parameters.
+
+Returns: `{actions: [{action, bindings, default, builtin, doc, down}], mouse_sensitivity, invert_y, pad_look_speed, deadzone, gamepads}`
+
+### `set_bindings`
+
+Rebind actions and change look options. Bindings are 'key:w', 'key:space', 'key:f5', 'mouse:left', 'pad:south' (A), 'pad:rt', 'pad:ly+' (left stick up)... An empty list unbinds. Applies at once; with save: true it is also written to the player's settings file.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `bindings` | object | no | {action: [binding, ...]} for each action to change. |
+| `mouse_sensitivity` | number | no | Mouse look multiplier (1 = default). Range 0.05 to 10. |
+| `invert_y` | boolean | no | Invert vertical look. |
+| `pad_look_speed` | number | no | Gamepad turn speed at full stick, degrees per second. Range 10 to 1000. |
+| `deadzone` | number | no | Gamepad stick dead zone, 0..0.9. Range 0 to 0.9. |
+| `reset` | string | no | 'all' or an action name: back to the defaults (applied before the other changes). |
+| `save` | boolean | no | Also write the player's settings file (default false). |
+
+Returns: `{actions, warnings}`
+
+### `define_action`
+
+Add a game action (for example 'interact' on key:e and pad:west). Scripts read it with action_down(name) and action_value(name); agents get 'action' events when it is pressed and released; set_input {actions: [name]} holds it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Lower-case letters, digits and '_'. |
+| `bindings` | array | yes | Bindings, for example ["key:e", "pad:west"]. |
+| `doc` | string | no | What it does (shown in get_bindings). |
+
+Returns: `{action, bindings, warnings}`
+
+## audio
+
+### `play_sound`
+
+Play a sound: a procedural one (footstep, thud, chop, creak, crash, splash, tone) or a .wav file. With position it is placed in the world (panned and quieter with distance from the player).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player. |
+| `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
+| `pitch` | number | no | Playback speed / pitch, 0.25..4. Range 0.25 to 4. |
+| `pan` | number | no | -1 left .. 1 right (overrides the position's). Range -1 to 1. |
+| `bus` | string | no | effects (default), ambience, music or ui. One of: effects, ambience, music, ui. |
+| `surface` | string | no | For footstep: grass, dirt, rock, sand, snow, wood or water. Default: the ground under the player. One of: grass, dirt, rock, sand, snow, wood, water. |
+| `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
+| `seconds` | number | no | For tone: length. Range 0.02 to 10. |
+
+Returns: `{playing, gain, pan}`
+
+### `audio_state`
+
+What is being heard: output device, volumes, level meters (peak and RMS) per bus and for the mix, sounds playing, and the ambience the world drives (wind, forest, water, birds, insects, under water). Use it to check sound without listening.
+
+No parameters.
+
+Returns: `{output, device, sample_rate, volume, master: {peak, rms}, buses, voices, playing, ambience, listener}`
+
+### `record_audio`
+
+Record the final mix for some seconds (real time) to a 16-bit stereo .wav file. The event audio_recorded {path, seconds, peak, rms} says when it is written.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File ending in .wav. |
+| `seconds` | number | yes | How long, 0.1..60. Range 0.1 to 60. |
+
+Returns: `{recording, seconds}`
+
+### `stop_sounds`
+
+Stop every sound effect that is playing (the ambience goes on).
+
+No parameters.
+
+Returns: `{stopped}`
 
