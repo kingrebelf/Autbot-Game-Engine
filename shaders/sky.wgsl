@@ -357,6 +357,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
     // as a thin jagged line from the cloud to the ground.
+    // thick fog hides the sky too: the same height fog that veils the land, looked through to its top
+    let fog_x = max(G.fog.x - 0.0004, 0.0) * G.space.y;
+    if (fog_x > 0.0) {
+        let a0 = max(G.space.x - G.world.y, 0.0);
+        let tau = fog_x * exp(-a0 * G.fog.y) / max(G.fog.y, 1e-5) / max(dir.y, 0.04);
+        let veil = sky_radiance(normalize(vec3f(dir.x, 0.02, dir.z)));
+        let sun_amt = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 8.0);
+        col = mix(col, veil + G.sun_color.rgb * G.sun_dir.w * 0.25 * sun_amt, 1.0 - exp(-tau));
+    }
     let fl = G.inertial0.w;
     if (fl > 0.0) {
         let az = G.inertial1.w;
