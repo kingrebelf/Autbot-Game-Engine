@@ -186,8 +186,9 @@ pub struct FrameData<'a> {
     /// nearest first
     pub lights: &'a [LightGpu],
     pub glyphs: &'a [Glyph],
-    /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR)
-    pub minimap: Option<(u64, u32, &'a [u32])>,
+    /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR,
+    /// view: [shift u, shift v, scale, rotation] from the screen's minimap to the image, see text.wgsl)
+    pub minimap: Option<(u64, u32, &'a [u32], [f32; 4])>,
     pub post: [f32; 4],
     pub grass_radius: f32,
     pub lod_d: [f32; 4],
@@ -829,7 +830,7 @@ impl Renderer {
         let fs = wgpu::ShaderStages::FRAGMENT;
         let atlas = Self::font_atlas(&device, &queue);
         let glyph_buf = buf(&device, "glyphs", (MAX_GLYPHS * 32) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
-        let text_screen_buf = buf(&device, "text screen", 32, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let text_screen_buf = buf(&device, "text screen", 48, wgpu::BufferUsages::UNIFORM | copy_dst);
         let minimap_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("minimap"),
             size: wgpu::Extent3d { width: MINIMAP_TEX, height: MINIMAP_TEX, depth_or_array_layers: 1 },
@@ -1608,8 +1609,9 @@ impl Renderer {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
         }
         let srgb = if self.out_format.is_srgb() { 1.0f32 } else { 0.0 };
-        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, 0.0, 0.0, 0.0]));
-        if let Some((ver, n, px)) = f.minimap {
+        let mv = f.minimap.map(|m| m.3).unwrap_or([0.0, 0.0, 1.0, 0.0]);
+        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, 0.0, 0.0, 0.0, mv[0], mv[1], mv[2], mv[3]]));
+        if let Some((ver, n, px, _)) = f.minimap {
             let n = n.min(MINIMAP_TEX);
             if ver != self.minimap_ver && px.len() >= (n * n) as usize {
                 self.minimap_ver = ver;
@@ -2023,7 +2025,7 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
 /// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
 /// background picture, into an sRGB target like the game window. For previews in tests.
 #[cfg(test)]
-pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>) -> image::RgbaImage {
+pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>, view: [f32; 4]) -> image::RgbaImage {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -2054,7 +2056,7 @@ pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32
         );
     }
     let gb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(glyphs), usage: wgpu::BufferUsages::STORAGE });
-    let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, 1.0, 0.0, 0.0, 0.0]), usage: wgpu::BufferUsages::UNIFORM });
+    let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, 1.0, 0.0, 0.0, 0.0, view[0], view[1], view[2], view[3]]), usage: wgpu::BufferUsages::UNIFORM });
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
     let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("text"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/text.wgsl").into()) });
     let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
