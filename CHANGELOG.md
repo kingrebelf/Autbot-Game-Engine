@@ -8,6 +8,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.
 
+### Fixes
+- Water tiles over deep water were dropped at the edge of the view, leaving small triangles of lake bed at the bottom of the screen. The tile bounds now reach the water surface.
+### Season polish: bare woods, mid-distance bare trees, a wider autumn
+- Winter woods seen from far off are grey-brown and let the ground show through, instead of dark maroon: every part
+  of a far tree's crown is bare once the fall is over (a share of each impostor used to keep its dead leaves for
+  good), and the haze of twigs is thinner.
+- Bare trees at middle distance keep their crowns: a bare spray further than about 15 m is drawn as a haze as dense
+  as its twigs, in the colour of twigs, instead of a cut-out that lost them. Dead leaves a tree holds are single
+  leaves near the camera only, and the last sprays of a far crown go early, so no brown plates hang in empty crowns.
+- Autumn is spread wider: each tree's turning differs more, yellow species (birch, larch, willow) turn before russet
+  ones (oak), beech is golden-orange, maples range from yellow to red. In mid autumn some crowns are still green and
+  the first are brown. Summer (season 1) is unchanged.
+
 ### Seasons (audit W9)
 - New world setting `season` (0 spring, 1 summer, 2 autumn, 3 winter, fractions blend, the value wraps) and console command `season spring|summer|autumn|winter|auto|<number>`. The default 1 is the look the world had.
 - The ground follows the season too: grass on the terrain and far meadows turns straw, the far forest turns with the near trees and stands bare in winter, conifers stay green.

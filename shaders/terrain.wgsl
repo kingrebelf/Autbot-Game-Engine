@@ -155,10 +155,11 @@ fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
         o = mix(c, c * vec3f(1.50, 1.46, 0.72), (1.0 - smoothstep(4.2, 4.95, tl)) * 0.9);
     } else {
         // summer to winter: dull yellow, the crown's own autumn colour, brown, bare
-        let u = (sw + off - 1.5) / 0.6;
+        // (yellow species turn before russet ones, and each tree differs more: veg.wgsl's turning time)
+        let h = 0.08 + 0.55 * fract(r * 5.31 + 0.2);
+        let u = (sw + clamp(off * 1.3 + (0.45 - h) * 0.27, -0.45, 0.35) - 1.5) / 0.6;
         let p = clamp(select(u, 1.0 + (u - 1.0) * 0.667, u > 1.0), 0.0, 2.2);
         let l = clamp(dot(c, vec3f(0.25, 0.60, 0.15)) / 0.066, 0.45, 1.6);
-        let h = 0.08 + 0.55 * fract(r * 5.31 + 0.2);
         var peak = mix(vec3f(0.235, 0.165, 0.024), vec3f(0.220, 0.104, 0.024), smoothstep(0.0, 0.4, h));
         peak = mix(peak, vec3f(0.160, 0.046, 0.022), smoothstep(0.4, 0.72, h));
         var a = mix(vec3f(0.150, 0.140, 0.030), peak, smoothstep(0.40, 1.0, p));
@@ -167,7 +168,8 @@ fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
         shed = smoothstep(1.95, 2.85, sw + max(off, -0.25) * 0.6);
     }
     // a bare wood from far off: grey-brown twigs and the floor between them
-    return mix(o, vec3f(0.074, 0.064, 0.052) * (0.8 + 0.4 * r), shed);
+    // (a haze of twigs, (0.100, 0.086, 0.074) over a sixth of the view, with the litter showing through)
+    return mix(o, mix(vec3f(0.080, 0.066, 0.048), vec3f(0.100, 0.086, 0.074), 0.17) * (0.8 + 0.4 * r), shed);
 }
 
 fn canopy_fade(dist: f32) -> f32 {
