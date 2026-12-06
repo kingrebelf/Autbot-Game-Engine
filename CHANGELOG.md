@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fixes
+- Water tiles over deep water were dropped at the edge of the view, leaving small triangles of lake bed at the bottom of the screen. The tile bounds now reach the water surface.
+
 ### Seasons (audit W9)
 - New world setting `season` (0 spring, 1 summer, 2 autumn, 3 winter, fractions blend, the value wraps) and console command `season spring|summer|autumn|winter|auto|<number>`. The default 1 is the look the world had.
 - The ground follows the season too: grass on the terrain and far meadows turns straw, the far forest turns with the near trees and stands bare in winter, conifers stay green.

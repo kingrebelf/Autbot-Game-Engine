@@ -241,6 +241,9 @@ impl Terrain {
         let (lo, hi, rbits) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
         let river = rbits & 0x8000 != 0;
         let (lo, hi) = (lo as f64, hi as f64);
+        // A node with water draws the water's surface too, which lies above a deep bed: the box must
+        // reach it, or the water of a tile at the edge of the view is culled while its surface still shows.
+        let hi = if d.has_water && lo < d.sea_level as f64 { hi.max(d.sea_level as f64 + 3.0) } else { hi };
         let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
         // behind the horizon?
         if c.occluder > 0.0 {
