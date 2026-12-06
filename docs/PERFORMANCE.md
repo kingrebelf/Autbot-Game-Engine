@@ -62,6 +62,9 @@ For a fair number: close other programs that use the GPU, and run it twice (the 
 
 `profile {"frames": 120, "width": 2560, "height": 1440}` renders frames off-screen from the current camera and
 returns average, median and 99th-percentile times plus render statistics. It works in headless mode.
+`stages` breaks the frame down: `gpu_ms` per render pass (on GPUs with timestamp queries) and `cpu_ms` per CPU step,
+including the simulation (`sim player`, `sim scripts`, `sim npcs`, `sim destruction`, `sim audio`). Run it before
+and after a change and compare the stages to see what got slower.
 
 ### While playing
 

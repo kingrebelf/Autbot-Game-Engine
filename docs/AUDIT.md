@@ -48,7 +48,7 @@ Each gap has a priority:
 | 7 | **Particles and effects** | None (no dust, splashes, sparks, smoke, fire, leaves). | A GPU particle system with emitters defined in JSON (rate, lifetime, velocity, size and colour over life, collision with terrain and water) and built-ins for splash, dust, smoke, fire, leaves, rain and snow. | `spawn_effect {kind, position}`; effects listed in `describe_engine`. |
 | 8 | **Game UI for games** | The engine has its own HUD, console, menu and minimap, but a game cannot show its own text, bars, prompts or menus. | Retained UI widgets (text, image, bar, button, list, panel) laid out by anchors, styled by theme, defined from scripts and JSON, with focus that works on gamepad. | `ui_show`, `ui_update`, `ui_remove`; screenshots include UI; events for clicks. |
 | 9 | **Local lights** | Only the sun, sky and emissive entities. No point or spot lights, so no lanterns, fires, windows at night or torches. | Clustered forward lights (thousands) with a few shadowed spot lights; emissive entities can own a light. | `light` parameter on `spawn_entity`; `set_light`. |
-| 10 | **Profiler** | `bench` and the HUD give frame times, and `perf::Stopwatch` times some steps, but there is no per-system breakdown, GPU timing or capture an agent can read. | Named CPU scopes and GPU timestamp queries collected each frame; a rolling history; an optional Tracy or Chrome-trace export. | `profile {frames}` returns per-system CPU and GPU milliseconds, so an agent can find what got slower after a change. |
+| 10 | **Profiler** | Mostly there: `profile` and the HUD give GPU timestamps per render pass and CPU times for streaming and frame building. The simulation (player, scripts, NPCs, destruction, sound) was not timed, and `profile` did not return the per-stage breakdown. | Time every simulation step and return the breakdown from `profile` (done). Later: a Chrome-trace or Tracy export for deep dives. | `profile {frames}` returns `stages.gpu_ms` and `stages.cpu_ms`, so an agent can compare two runs and see what got slower. |
 | 11 | **Packaging a game** | Releases ship the engine. A game made with it (its scenes, scripts, assets, settings, start scene) has no way to be packaged as its own product. | `autbot package --game <folder> --out <dir>`: copies the engine executable, the game's content and a launcher per platform, sets the start scene, window title and icon, and keeps the required Autbot splash. Uses the existing release workflow. | `package_game` tool; a `game.json` manifest agents can write. |
 
 ## P2: scale, polish and range
@@ -88,5 +88,5 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 | 2 Save games | done ([SAVES.md](SAVES.md)) |
 | 3 Input mapping and gamepads | done ([INPUT.md](INPUT.md)); rebinding from the Esc menu still to do |
 | 1 Audio | done ([AUDIO.md](AUDIO.md)); music playback (streamed .ogg) and reverb still to do |
-| 10 Profiler | planned |
+| 10 Profiler | done: simulation steps timed, `profile` returns the breakdown |
 | 11 Packaging a game | planned |
