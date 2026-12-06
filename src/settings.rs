@@ -40,6 +40,10 @@ pub struct Settings {
     pub rain: f32,
     /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
     pub weather_auto: bool,
+    /// How hard it snows: 0 none, 1 heavy snowfall.
+    pub snow: f32,
+    /// How much snow lies on the ground and on plants: 0 none, 1 everything open to the sky is white.
+    pub snow_cover: f32,
     /// How much lightning a storm carries: 0 none, 1 natural, 2 holds one flash on (for photographs).
     pub lightning: f32,
     pub exposure: f32,
@@ -138,6 +142,8 @@ impl Default for Settings {
             cloud_cover: 0.35,
             rain: 0.0,
             weather_auto: false,
+            snow: 0.0,
+            snow_cover: 0.0,
             lightning: 1.0,
             exposure: 1.0,
             saturation: 1.05,
@@ -238,6 +244,8 @@ impl Settings {
             "rain" => (1.0, 0.6, 0.00030, 1.6),
             "storm" => (1.0, 1.0, 0.00045, 3.5),
             "fog" => (1.0, 0.0, 0.0100, 0.4),
+            "snow" => (1.0, 0.0, 0.00040, 0.8),
+            "blizzard" => (1.0, 0.0, 0.0030, 3.5),
             // weather that changes by itself: the engine sets the four values from the clock every frame
             "changing" => {
                 self.weather_auto = true;
@@ -246,6 +254,11 @@ impl Settings {
             _ => return false,
         };
         self.weather_auto = false;
+        (self.snow, self.snow_cover) = match name {
+            "snow" => (0.55, 0.85),
+            "blizzard" => (1.0, 1.0),
+            _ => (0.0, 0.0),
+        };
         self.cloud_cover = cover;
         self.rain = rain;
         self.fog_density = fog;
@@ -355,6 +368,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
+    info("snow", 0.0, 1.0, "", Scope::World, "How hard it snows: 0 none, 1 heavy snowfall. Flakes drift with the wind and the air thickens. The weather presets snow and blizzard set it with cloud, fog, wind and snow_cover."),
+    info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
     info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
@@ -406,7 +421,7 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
-pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "changing"];
+pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "snow", "blizzard", "changing"];
 
 /// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,
 /// fog density and wind. One slow curve, the "state of the sky", wanders between settled and stormy

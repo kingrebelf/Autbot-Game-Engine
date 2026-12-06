@@ -508,6 +508,26 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         }
         c += vec3f(0.60, 0.64, 0.70) * acc * 0.22 * (0.2 + 0.8 * (1.0 - dk));
     }
+    // snow: soft flakes drifting down and sideways in four layers, the near ones large and few
+    let sn = snow_fall() * (1.0 - G.space.w);
+    if (sn > 0.0 && G.misc.w <= 0.0) {
+        var acc = 0.0;
+        let tt = G.cam_pos.w;
+        for (var layer = 0; layer < 4; layer++) {
+            let lf = f32(layer);
+            let sc = 9.0 * (1.0 + lf * 0.9);
+            var p = vec2f(i.uv.x * dims.x / dims.y, i.uv.y) * sc;
+            p.y -= tt * (1.5 + 0.2 * lf) * (0.35 + 0.15 * G.fog.w);
+            p.x += tt * 0.45 * G.fog.w + lf * 3.7 + 0.35 * sin(tt * 0.6 + floor(p.y) * 1.7 + lf);
+            let cell = floor(p);
+            let h = fract(sin(dot(cell, vec2f(127.1, 311.7)) + lf * 17.0) * 43758.5453);
+            let h2 = fract(h * 91.345 + 0.37);
+            let f = fract(p) - 0.5 - (vec2f(h, h2) - 0.5) * 0.7;
+            let r = 0.035 + 0.05 * h2;
+            acc += (1.0 - smoothstep(r * 0.3, r, length(f))) * step(1.0 - 0.2 - 0.75 * sn, fract(h * 7.31)) * (0.55 + 0.45 * h);
+        }
+        c = mix(c, vec3f(0.92, 0.94, 0.98) * (0.25 + 0.75 * (1.0 - dk)), min(acc, 1.0) * 0.85);
+    }
     let line_r = i32(max(round(dims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines

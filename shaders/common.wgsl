@@ -31,7 +31,7 @@ struct Globals {
     space: vec4f,              // x camera altitude above the datum, y atmosphere (0 airless..1), z body count, w 0..1 "in space" factor
     inertial0: vec4f,          // rows of the render -> star-system rotation (fixed stars); w = lightning flash 0..1
     inertial1: vec4f,          // w = compass direction of the lightning strike (radians)
-    inertial2: vec4f,
+    inertial2: vec4f,          // w = snow: whole part / 100 = snow lying on the ground 0..1, fraction / 0.9 = snowfall 0..1
     style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly; y how dark the night is (0..1)
     sun_true: vec4f,           // xyz direction to the star even below the horizon, w its intensity for the sky
 };
@@ -89,6 +89,10 @@ fn rot2(p: vec2f) -> vec2f {
 // Gusts: patches of stronger wind 50 to 150 m across that travel downwind at about 9 m/s, wider across the
 // wind than along it, with smaller puffs riding on them. 0 in a lull, about 1 in a gust. Grass and crowns
 // both read it, so a gust is seen crossing a meadow and then reaching the trees behind it.
+// How hard it is snowing (0..1) and how much snow lies (0..1); see Globals.inertial2.
+fn snow_fall() -> f32 { return fract(G.inertial2.w) / 0.9; }
+fn snow_lying() -> f32 { return floor(G.inertial2.w) * 0.01; }
+
 fn wind_gust(p: vec2f, t: f32) -> f32 {
     let wd = vec2f(0.9439, 0.3304);
     let q = p - wd * (t * 9.0);

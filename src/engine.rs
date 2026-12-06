@@ -1320,10 +1320,12 @@ impl Engine {
         let tree_max = self.forest.layer_radius(0);
         let planet_c = -(a * eye);
         let inertial = rots[fb] * a.transpose(); // render -> star system
+        let air = atmosphere * (1.0 - in_space);
+        let snow_pack = (s.snow_cover.clamp(0.0, 1.0) * 100.0 * air).round() + s.snow.clamp(0.0, 1.0) * 0.9 * air;
         let (flash, flash_az) = Self::lightning(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
         let row = |k: usize| {
             let r = inertial.row(k);
-            [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, 0.0][k]]
+            [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, snow_pack][k]]
         };
         let ground_h = cam_anchor.y - (alt as f32 - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]));
         let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
@@ -1334,7 +1336,7 @@ impl Engine {
             cam_pos: [cam_anchor.x, cam_anchor.y, cam_anchor.z, self.time as f32],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int],
             sun_color: [sun_col.x, sun_col.y, sun_col.z, amb],
-            fog: [s.fog_density * (1.0 + 4.0 * s.rain), s.fog_falloff, exposure, s.wind],
+            fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), gpu_stamps.len() as f32],
