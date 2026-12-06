@@ -124,6 +124,7 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
+const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -283,8 +284,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // Dry country (savanna, dry forest, shrubland, desert): crowns are olive and yellowed, each tree
     // as far gone as its own roots let it be, and the worst off have shed most of their leaves.
     // (only bodies with a climate have the record: elsewhere it is not even read)
-    var AX = TileAux(vec4f(0.0), vec4f(0.0));
-    if (biome_mode(0u)) { AX = tile_aux[id / TILE_CAP]; }
+    // (a is zero on bodies without a climate; b, the colour of the local rock, is set everywhere)
+    let AX = tile_aux[id / TILE_CAP];
     if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
         let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
         let own = rand_u(sid * 23u + 9u);
@@ -378,7 +379,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         o.basis = vec3f(1.0) + AX.b.rgb;
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
-    if (mat == MAT_CAP && layer == 4u) { o.color *= vec3f(1.0) + AX.b.rgb * 1.3; }
+    if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
     o.uv = v.uv;
     o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
@@ -1031,6 +1032,15 @@ fn veg_alpha(i: VOut) -> f32 {
         a = ta - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
         a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
+        if (needle) {
+            // Needle sprays further off: the needles are finer than a pixel, and a hard cut-out turns every
+            // spray into a tongue-shaped plate with a clean edge. The fringe of a spray is drawn as what it is,
+            // a thinning brush of needles: dense at the shoot, a haze at the tips.
+            let far = smoothstep(9.0, 30.0, length(i.rel));
+            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
+                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+            }
+        }
         if (i.sea.w > 0.5) {
             // a bare spray further off: its twigs are finer than a pixel, and a hard cut-out either loses them
             // or fills the card. They are a haze as dense as the twigs are, and the crown keeps its shape.
@@ -1118,7 +1128,16 @@ fn fs_shadow(i: VOut) {
     let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
-        a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - 0.4;
+        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
+        a = ta - 0.4;
+        if (i.sea.w > 0.5) {
+            // a bare spray where the shadow map is too coarse for its twigs: the shade of a haze of twigs, as it
+            // is drawn from afar (veg_alpha), not of a cut-out that lost them or filled the card
+            let coarse = smoothstep(1.5, 4.0, max(length(duv1), length(duv2)) * 1024.0);
+            if (coarse > hashf(i32(cell.y), i32(cell.x), i.seed + 91u)) {
+                a = smoothstep(BARE_HAZE.x, BARE_HAZE.y, ta) * BARE_HAZE.z - hashf(i32(cell.x), i32(cell.y), i.seed + 77u);
+            }
+        }
     } else if (mat == MAT_IMPOSTOR) {
         // (the nearer of the two frames: the outline of the tree as the sun sees it)
         let u0 = imp_uv(select(i.imp.x, i.imp.y, i.imp.z > 0.5), i.uv);

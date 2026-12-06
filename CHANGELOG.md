@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Boulders of the local rock, softer conifers
+- Boulders and loose stones take the colour of the rock they lie on (granite, limestone, sandstone, basalt), on
+  every body: pale cream stones under a limestone cliff, dark ones on basalt. They keep the rock's hue in full and
+  most of its tone, since a loose stone is weathered. The low-poly art style's stones follow too.
+- Spruce: the sprays taper to a point with notched sides instead of ending as tongue-shaped plates, the boughs
+  differ more in length and carry more hanging sprays, so the crown is fuller and its outline ragged.
+- Pine tufts are round with an uneven rim instead of square, and needle sprays further than about 10 m end in a
+  thinning fringe instead of a hard edge.
+- Bare winter sprays cast the thin shade of twigs where the shadow map is too coarse to hold them.
+
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.

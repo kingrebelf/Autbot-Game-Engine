@@ -1263,6 +1263,12 @@ fn pine_spray(n: usize, seed: u64) -> Layer {
         if tip.x < 5.0 || tip.x > nf - 5.0 || tip.y < 5.0 || tip.y > nf - 5.0 {
             continue;
         }
+        // (the tuft is round, with an uneven rim: needles cut off by the sides of the card would give it the
+        // card's square outline, which is what shows once the needles have merged in the mips)
+        let q = Vec2::new((tip.x / nf - 0.5) / 0.47, (tip.y / nf - 0.45) / 0.53);
+        if q.length() > 0.80 + 0.20 * r {
+            continue;
+        }
         let c = Vec3::new(0.030, 0.075, 0.028).lerp(Vec3::new(0.055, 0.11, 0.035), r);
         cv.seg(base, tip, nf * 0.0028, nf * 0.0013, c * 0.8, c * 1.25 + Vec3::new(0.01, 0.01, 0.0), 0.55, 0.0);
     }
@@ -1282,14 +1288,16 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
     let mut twigs: Vec<(Vec2, Vec2, Vec2)> = vec![];
     let tip = Vec2::new(rng.range(-0.02, 0.02), 0.95);
     twigs.push((Vec2::ZERO, tip * 0.5 + Vec2::new(rng.range(-0.01, 0.01), 0.0), tip));
-    let rows = 20;
+    // (the side twigs shorten towards the tip and differ in length and angle: the spray ends in a point and its
+    // sides are notched, so that from afar a card is a ragged tapering shoot and not a tongue-shaped plate)
+    let rows = 17;
     for k in 0..rows {
-        let t = 0.02 + 0.74 * (k as f32 + rng.range(0.0, 0.7)) / rows as f32;
+        let t = 0.02 + 0.78 * (k as f32 + rng.range(0.0, 0.7)) / rows as f32;
         let p = tip * t;
         let sgn = if k % 2 == 0 { 1.0f32 } else { -1.0 };
-        let a0 = rng.range(0.35, 0.65);
-        let a1 = a0 * rng.range(0.25, 0.55); // the twig turns to hang along the leader
-        let len = (rng.range(0.30, 0.52) * (1.0 - 0.45 * t)).min(0.93 - p.y);
+        let a0 = rng.range(0.42, 0.85);
+        let a1 = a0 * rng.range(0.35, 0.70); // the twig turns to hang along the leader
+        let len = (rng.range(0.20, 0.52) * (1.0 - 0.72 * t)).min(0.93 - p.y);
         let knee = p + Vec2::new(sgn * a0.sin(), a0.cos()) * len * 0.45;
         let mut e = knee + Vec2::new(sgn * a1.sin(), a1.cos()) * len * 0.55;
         e.x = e.x.clamp(-0.205, 0.205);

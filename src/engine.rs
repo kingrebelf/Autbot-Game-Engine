@@ -1166,7 +1166,7 @@ impl Engine {
             self.tile_aux = vec![(DVec3::NAN, [0.0; 8]); tile_xf.len()];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
-        if self.cosmos.bodies[fb].data.climate.is_some() {
+        {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             for (slot, geo) in self.forest.tiles() {
                 if let Some(x) = self.tile_aux.get_mut(slot as usize)
@@ -1187,7 +1187,7 @@ impl Engine {
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
         // felled trees and agent-placed ones are as dry as the country they stand in: each loose slot by
         // where its frame sits, the entities' slot by the site (with the slope of the dryness across it)
-        if self.cosmos.bodies[fb].data.climate.is_some() {
+        {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             let mut put = |slot: usize, origin: DVec3, frame: Option<DMat3>, aux: &mut Vec<(DVec3, [f32; 8])>| {
                 let key = (origin * 0.5).round();
@@ -3452,6 +3452,15 @@ Scatter rule = {min_height, max_height, max_slope_deg, min_forest, max_forest, s
 Everything is deterministic: same seed and recipe, same world. Workflow: procgen_presets -> edit JSON -> set_terrain or define_body
 -> screenshot from orbit (alt) and on the ground; query_terrain / scatter dry_run to pick sites.";
 
+// What each rock does to a grey rock texture's colour (the same numbers as in terrain.wgsl; a test checks it).
+const ROCK_GRANITE: Vec3 = Vec3::new(1.20, 1.12, 1.12);
+const ROCK_LIME: Vec3 = Vec3::new(1.42, 1.37, 1.22);
+const ROCK_SAND_BUFF: Vec3 = Vec3::new(1.42, 1.02, 0.62);
+const ROCK_SAND_RED: Vec3 = Vec3::new(1.22, 0.56, 0.34);
+const ROCK_BASALT: Vec3 = Vec3::new(0.20, 0.21, 0.24);
+/// how much of the rock's lightness or darkness a loose stone keeps (its hue it keeps in full)
+const STONE_TONE: f32 = 0.6;
+
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
@@ -3462,13 +3471,22 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
         let (p, up) = (WPos::from_d(dir * body.radius), dir.as_vec3());
         body.biome_at(p, up, body.height(p, up, stamps), 0.0)
     };
-    let Some(c) = at(0.0, 0.0) else { return [0.0; 8] };
+    // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
+    // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
+    let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
+    let w = body.rock_kind(p0);
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x);
+    let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
+    let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
+    let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
+    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, 0.0, t.x, t.y, t.z, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
+    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
 }
 
@@ -3478,6 +3496,17 @@ mod rock_tests {
 
     /// Prints steep ground of each rock type near the spawn site, in site coordinates (for screenshots):
     /// `cargo test --release find_rock_sites -- --ignored --nocapture`
+    /// Loose stones take the tint the terrain gives its bedrock: the numbers must stay the same.
+    #[test]
+    fn stone_tints_match_the_terrain_shader() {
+        let wgsl = include_str!("../shaders/terrain.wgsl");
+        for (n, c) in [("ROCK_GRANITE", ROCK_GRANITE), ("ROCK_LIME", ROCK_LIME), ("ROCK_SAND_BUFF", ROCK_SAND_BUFF), ("ROCK_SAND_RED", ROCK_SAND_RED), ("ROCK_BASALT", ROCK_BASALT)] {
+            let s = format!("const {n}: vec3f = vec3f({:.2}, {:.2}, {:.2});", c.x, c.y, c.z);
+            assert!(wgsl.contains(&s), "terrain.wgsl no longer has {s}");
+        }
+        assert!(wgsl.contains("smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x)"));
+    }
+
     #[test]
     #[ignore]
     fn find_rock_sites() {
