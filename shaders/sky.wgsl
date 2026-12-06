@@ -129,7 +129,20 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
 
 // ---------------------------------------------------------------- sky dome
 
-struct VOut { @builtin(position) clip: vec4f, @location(0) ndc: vec2f };
+struct VOut {
+    @builtin(position) clip: vec4f,
+    @location(0) ndc: vec2f,
+    // the four nearest bird flocks, worked out once per frame here instead of once per sky pixel (see bird_flock)
+    @location(1) @interpolate(flat) fa0: vec4f,
+    @location(2) @interpolate(flat) fb0: vec4f,
+    @location(3) @interpolate(flat) fa1: vec4f,
+    @location(4) @interpolate(flat) fb1: vec4f,
+    @location(5) @interpolate(flat) fa2: vec4f,
+    @location(6) @interpolate(flat) fb2: vec4f,
+    @location(7) @interpolate(flat) fa3: vec4f,
+    @location(8) @interpolate(flat) fb3: vec4f,
+};
+struct Flock { a: vec4f, b: vec4f }; // a: lead bird from the eye (m), phase; b: kind (0 none, 1 skein, 2 raptor), turn sense, two random numbers
 
 @vertex
 fn vs(@builtin(vertex_index) vid: u32) -> VOut {
@@ -138,6 +151,12 @@ fn vs(@builtin(vertex_index) vid: u32) -> VOut {
     var o: VOut;
     o.clip = vec4f(p, 0.0, 1.0);
     o.ndc = p;
+    let f0 = bird_flock(0, 0);
+    let f1 = bird_flock(1, 0);
+    let f2 = bird_flock(0, 1);
+    let f3 = bird_flock(1, 1);
+    o.fa0 = f0.a; o.fb0 = f0.b; o.fa1 = f1.a; o.fb1 = f1.b;
+    o.fa2 = f2.a; o.fb2 = f2.b; o.fa3 = f3.a; o.fb3 = f3.b;
     return o;
 }
 
@@ -186,49 +205,61 @@ fn bird_shape(dir: vec3f, pb: vec3f, hd: vec3f, span: f32, flap: f32) -> f32 {
     return cov * clamp(1.6 / aa, 0.0, 1.0) * 0.92;
 }
 
-fn birds(dir: vec3f) -> f32 {
+fn bird_flock(k: i32, j: i32) -> Flock {
+    var f: Flock;
+    f.a = vec4f(0.0);
+    f.b = vec4f(0.0);
     let amount = G.space.y * (1.0 - G.space.w) * (1.0 - G.style.y) * (1.0 - 0.8 * G.style.w);
-    if (amount < 0.05 || G.misc.w > 0.0 || dir.y < -0.25 || G.space.x > 3000.0) { return 0.0; }
+    if (amount < 0.05 || G.misc.w > 0.0 || G.space.x > 3000.0) { return f; }
     let t = G.cam_pos.w;
     let cs = 450.0;
     let cam = G.cam_pos.xyz;
     let base = floor(cam.xz / cs);
+    // only the four cells nearest the camera: a flock further off is too small to see, and fades out before it could pop
+    let nb = sign(cam.xz / cs - base - 0.5);
+    let cell = base + nb * vec2f(f32(k), f32(j));
+    if (bird_hash(cell, 1.0) > 0.7 * amount) { return f; }
+    let h1 = bird_hash(cell, 2.0);
+    let h2 = bird_hash(cell, 3.0);
+    let h3 = bird_hash(cell, 4.0);
+    let raptor = h3 > 0.72;
+    let rad = select(110.0, 45.0, raptor);
+    let om = select(0.075, 0.16, raptor) * select(1.0, -1.0, h2 > 0.5);
+    let ph = h1 * 6.283 + t * om;
+    let ctr = vec3f((cell.x + 0.25 + 0.5 * h1) * cs, G.light3.x + select(25.0 + 85.0 * h2, 80.0 + 120.0 * h2, raptor), (cell.y + 0.25 + 0.5 * h3) * cs) - cam;
+    let pc = ctr + vec3f(cos(ph), 0.0, sin(ph)) * rad;
+    if (length(pc) > 235.0) { return f; }
+    f.a = vec4f(pc, ph);
+    f.b = vec4f(select(1.0, 2.0, raptor) * smoothstep(0.05, 0.3, amount), sign(om), h1, h3);
+    return f;
+}
+
+fn bird_cover(dir: vec3f, a: vec4f, b: vec4f) -> f32 {
+    if (b.x <= 0.0 || dir.y < -0.25) { return 0.0; }
+    let pc = a.xyz;
+    let ph = a.w;
+    let t = G.cam_pos.w;
+    // nothing of this flock near this pixel
+    let dc = length(pc);
+    if (dot(dir, pc) < dc * cos(min(22.0 / dc, 1.2))) { return 0.0; }
+    let far = (1.0 - smoothstep(185.0, 230.0, dc)) * min(b.x, 1.0);
+    let hd = vec3f(-sin(ph), 0.0, cos(ph)) * b.y;
+    let right = vec3f(hd.z, 0.0, -hd.x);
     var cov = 0.0;
-    for (var j = -1; j <= 1; j++) {
-        for (var k = -1; k <= 1; k++) {
-            let cell = base + vec2f(f32(k), f32(j));
-            let h0 = bird_hash(cell, 1.0);
-            if (h0 > 0.7 * amount) { continue; }
-            let h1 = bird_hash(cell, 2.0);
-            let h2 = bird_hash(cell, 3.0);
-            let h3 = bird_hash(cell, 4.0);
-            let raptor = h3 > 0.72;
-            let rad = select(110.0, 45.0, raptor);
-            let om = select(0.075, 0.16, raptor) * select(1.0, -1.0, h2 > 0.5);
-            let ph = h1 * 6.283 + t * om;
-            let ctr = vec3f((cell.x + 0.25 + 0.5 * h1) * cs, G.light3.x + select(25.0 + 85.0 * h2, 80.0 + 120.0 * h2, raptor), (cell.y + 0.25 + 0.5 * h3) * cs) - cam;
-            let pc = ctr + vec3f(cos(ph), 0.0, sin(ph)) * rad;
-            // nothing of this flock near this pixel
-            let dc = length(pc);
-            if (dot(dir, pc) < dc * cos(min(22.0 / dc, 1.2))) { continue; }
-            let hd = vec3f(-sin(ph), 0.0, cos(ph)) * sign(om);
-            let right = vec3f(hd.z, 0.0, -hd.x);
-            if (raptor) {
-                cov = max(cov, bird_shape(dir, pc, hd, 2.0, 0.10 * sin(t * 0.7 + h1 * 9.0)));
-            } else {
-                let n = 4 + i32(h3 * 7.0);
-                for (var b = 0; b < n; b++) {
-                    let fb = f32(b);
-                    let row = floor((fb + 1.0) * 0.5);
-                    let sd = select(-1.0, 1.0, (b & 1) == 0);
-                    let wob = vec3f(sin(t * 0.9 + fb * 2.1), sin(t * 1.3 + fb * 1.7) * 0.6, cos(t * 0.7 + fb * 3.3)) * 0.5;
-                    let pb = pc - hd * row * 2.6 + right * sd * row * 2.0 + wob;
-                    cov = max(cov, bird_shape(dir, pb, hd, 1.5, 0.85 * sin(t * 7.0 + fb * 1.9 + h1 * 20.0)));
-                }
-            }
+    if (b.x > 1.0) {
+        cov = bird_shape(dir, pc, hd, 2.0, 0.10 * sin(t * 0.7 + b.z * 9.0));
+    } else {
+        let n = 4 + i32(b.w * 7.0);
+        for (var q = 0; q < n; q++) {
+            let fb = f32(q);
+            let row = floor((fb + 1.0) * 0.5);
+            let sd = select(-1.0, 1.0, (q & 1) == 0);
+            let wob = vec3f(sin(t * 0.9 + fb * 2.1), sin(t * 1.3 + fb * 1.7) * 0.6, cos(t * 0.7 + fb * 3.3)) * 0.5;
+            let pb = pc - hd * row * 2.6 + right * sd * row * 2.0 + wob;
+            cov = max(cov, bird_shape(dir, pb, hd, 1.5, 0.85 * sin(t * 7.0 + fb * 1.9 + b.z * 20.0)));
         }
     }
-    return cov * smoothstep(0.05, 0.3, amount);
+    return cov * far;
 }
 
 @fragment
@@ -287,7 +318,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
     let cl = cloud_march(dir, 1.0e9, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
     col = col * cl.a + cl.rgb;
-    col *= 1.0 - birds(dir);
+    col *= 1.0 - max(max(bird_cover(dir, i.fa0, i.fb0), bird_cover(dir, i.fa1, i.fb1)), max(bird_cover(dir, i.fa2, i.fb2), bird_cover(dir, i.fa3, i.fb3)));
     // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
     // as a thin jagged line from the cloud to the ground.
     let fl = G.inertial0.w;
