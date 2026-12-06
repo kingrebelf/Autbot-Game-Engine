@@ -208,6 +208,23 @@ fn fbm3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
 }
 
+// fbm3 with its gradient per metre: (value, d/dx, d/dy, d/dz). Twin of fbm3g in procgen.rs.
+fn fbm3g(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> vec4f {
+    var a = vec4f(0.0);
+    var b = 0.5;
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        var ko = k;
+        var no = 0u;
+        if (n >= o) { no = n - o; } else { ko = k << (o - n); }
+        let sc = f32(ko) / f32(1u << no);
+        a += b * w * noise_octave(p, k, n, o, s) * vec4f(1.0, sc, sc, sc);
+        b *= 0.5;
+    }
+    return a * (2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves)))));
+}
+
 fn ridged3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 0.5;
@@ -293,6 +310,66 @@ fn body_sea(b: u32) -> f32 { return PL.bodies[b].rot0.w; }
 fn body_seed(b: u32) -> u32 { return bitcast<u32>(PL.bodies[b].rot1.w); }
 fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
 
+// ----------------------------------------------------------------- rivers
+// Twin of the river code in procgen.rs (see there): keep the numbers the same.
+
+// The water level at the terrain point evaluated last (terrain_layers, terrain_height3 and all that call
+// them): the sea level, or the level of the river that runs there. Compare heights with this, not with body_sea.
+var<private> g_wl: f32 = 0.0;
+// Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
+var<private> g_rflow: vec3f = vec3f(0.0);
+// Set by a shader that wants g_rflow (the water): the others skip the work for it.
+var<private> g_flow_on: bool = false;
+
+const RIVER_GMIN: f32 = 1.2e-4;
+const RIVER_BANK: f32 = 1.2;
+
+// How far from its line a river layer changes the ground at a place (m), or 0 where it changes nothing.
+// Twin of river_reach in procgen.rs.
+fn river_reach(l: Layer, sea: f32, land: f32, h: f32, mf: f32) -> f32 {
+    let ks = l.x.x;
+    let x = max(land + l.w.w - sea, 0.0);
+    let w = sea + x * x / (x + 4.0 * ks);
+    if (mf <= 0.0 || l.v.x <= 0.0 || h <= sea - ks || w - h >= 12.0 * ks) {
+        return 0.0;
+    }
+    return l.v.y * 4.25 + 3.0 + l.v.z * clamp(0.4 + max(h - w, 0.0) / (60.0 * ks), 1.0, 4.0);
+}
+
+// -1..1 along the river found last: where it narrows and where it pools.
+var<private> g_rvar: f32 = 0.0;
+
+// The river's line with its bends: m1, m2, m3 = the three bend noises (512, 256 and 128 m) at the place.
+// Returns (metres to the line, the gradient across it). Twin of river_bend in procgen.rs.
+fn river_bend(nz: vec4f, m1: vec4f, m2: vec4f, m3: vec4f, up: vec3f) -> vec4f {
+    let gt = nz.yzw - up * dot(nz.yzw, up);
+    let gm0 = max(length(gt), RIVER_GMIN);
+    let nv = nz.x + gm0 * (300.0 * m1.x + 160.0 * m2.x + 45.0 * m3.x);
+    let gb = m1.yzw * (300.0 / 512.0) + m2.yzw * (160.0 / 256.0) + m3.yzw * (45.0 / 128.0);
+    let gv = gt + gm0 * (gb - up * dot(gb, up));
+    g_rvar = m3.x;
+    return vec4f(abs(nv) / max(min(length(gv), 3.0 * gm0), RIVER_GMIN), gv * sign(nv));
+}
+
+// The cut of a river layer d metres from its line: (share of the pull, the level pulled to, the water
+// level, how far the river is above the sea). Twin of river_cut in procgen.rs.
+fn river_cut(l: Layer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32) -> vec4f {
+    let ks = l.x.x;
+    let x = max(land + l.w.w - sea, 0.0);
+    let rise = x * x / (x + 4.0 * ks);
+    let w = sea + rise;
+    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, rise);
+    let wc = l.v.y * sz * (1.0 + 0.7 * rvar);
+    let depth = min(l.w.x * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar), 0.23 * wc * ks);
+    let bank = min(RIVER_BANK, 0.11 * wc) * ks;
+    let fp = wc * 2.5 + 3.0;
+    let hw = l.v.z * clamp(0.4 + max(h - w, 0.0) / (60.0 * ks), 1.0, 4.0);
+    let t = clamp((1.0 - smoothstep(fp, fp + hw, d)) * clamp(mf, 0.0, 1.0) * l.v.x * smoothstep(sea - ks, sea + 2.5 * ks, h) * (1.0 - smoothstep(0.0, 12.0 * ks, w - h)), 0.0, 1.0);
+    let wcl = max(wc, 0.6 * g_lmin);
+    let tgt = w + bank - (bank + depth) * (1.0 - smoothstep(0.15 * wcl, wcl, d));
+    return vec4f(t, tgt, sea + rise * t, rise);
+}
+
 // What the layer loop hands to the shape field. Twin of Sums in src/shape.rs (see there).
 struct LayerSums {
     h: f32, hr: f32,                       // the height; the height without the blend layers (river cuts)
@@ -303,6 +380,23 @@ struct LayerSums {
     pbw: f32, pbt: f32, pc: f32,           // and of the river cuts and carved valleys
 };
 
+// The slope of the broad land at p (metres per metre, body space): the layers before layer `upto` that
+// make it (wide, added, without a mask). Rivers run down it. Only asked for where a river's water is.
+fn broad_slope(first: u32, upto: u32, p: WPos) -> vec3f {
+    var gl = vec3f(0.0);
+    for (var j = 0u; j < upto; j++) {
+        let l = PL.layers[first + j];
+        if ((l.u.x & 0xff0000ffu) != 0u || ((l.u.x >> 16u) & 0xffu) != 0u || ((l.u.x >> 24u) & 0xfu) != 0u) { continue; }
+        let remap = (l.u.x >> 8u) & 0xffu;
+        let vg = fbm3g(p, i32(l.u.y), l.u.z, min(l.u.w, g_octcap), bitcast<u32>(l.x.z));
+        var dv = l.v.x;
+        if (remap == 1u) { let u = clamp((vg.x - l.v.y) / (l.v.z - l.v.y), 0.0, 1.0); dv *= 6.0 * u * (1.0 - u) / (l.v.z - l.v.y); }
+        else if (remap == 2u) { dv *= 0.5; }
+        gl += dv * vg.yzw;
+    }
+    return gl;
+}
+
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
 // up = normalize(p). Twin of BodyData::height_layers.
 fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
@@ -312,6 +406,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
     var reg: array<f32, 12>;
+    g_wl = sea;
+    g_rflow = vec3f(0.0);
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -326,6 +422,44 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         let n = l.u.z;
         let oct = min(l.u.w, g_octcap);
         let sd = bitcast<u32>(l.x.z);
+        if (op == 3u) {
+            // a river: a blend whose share and target come from the distance to the river's line
+            reg[i] = 0.0;
+            if (g_octcap < 3u) { continue; }
+            // (most places are settled early: nothing to change here, or the line too far off even with
+            // the bends still to come, which move it by at most 300, 160 and 45 m)
+            let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
+            let rv = river_reach(l, sea, land, h, mf);
+            if (rv <= 0.0) { continue; }
+            let nz = fbm3g(p, k, n, oct, sd);
+            let gm0 = max(length(nz.yzw - up * dot(nz.yzw, up)), RIVER_GMIN);
+            if (abs(nz.x) > gm0 * (3.0 * rv + 505.0)) { continue; }
+            let m1 = vnoise3(p, 1, 9u, sd ^ 0x51edu);
+            var nv = nz.x + gm0 * 300.0 * m1.x;
+            if (abs(nv) > gm0 * (3.0 * rv + 205.0)) { continue; }
+            let m2 = vnoise3(p, 1, 8u, sd ^ 0x7a3fu);
+            nv += gm0 * 160.0 * m2.x;
+            if (abs(nv) > gm0 * (3.0 * rv + 45.0)) { continue; }
+            let rl = river_bend(nz, m1, m2, vnoise3(p, 1, 7u, sd ^ 0x2c95u), up);
+            let rc = river_cut(l, sea, land, h, rl.x, g_rvar, mf);
+            let t = rc.x;
+            reg[i] = t;
+            if (t <= 0.0) { continue; }
+            g_wl = rc.z;
+            if (g_flow_on) {
+                let along = normalize(cross(up, rl.yzw));
+                g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * t);
+            }
+            h = mix(h, rc.y, t);
+            let keep = 1.0 - t;
+            s.mtn *= keep;
+            s.rug *= keep;
+            s.carve *= keep;
+            s.tc = s.tc * keep + t * rc.y;
+            s.pbw += l.x.w;
+            s.pbt += l.x.w * rc.y;
+            continue;
+        }
         var v = 0.0;
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
@@ -380,7 +514,13 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
 // The height from the layers alone, without the shape field (the climate's rain shadow reads this;
 // the field reads the climate). Twin of BodyData::height_layers(..).h.
 fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
-    return terrain_layers(b, p, up).h;
+    // (the climate asks this about other places: the river found at the vertex itself is kept)
+    let wl = g_wl;
+    let fl = g_rflow;
+    let h = terrain_layers(b, p, up).h;
+    g_wl = wl;
+    g_rflow = fl;
+    return h;
 }
 
 // ----------------------------------------------------------------- terrain shape field
@@ -545,11 +685,18 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     return o;
 }
 
+// The field's relief scales the land about the zero level, and the river's water level (g_wl) with it.
+fn shape_wl(b: u32, q: ShapeQ) {
+    let zl = zero_level(b);
+    g_wl = zl + q.rel * (g_wl - zl);
+}
+
 // Height above the datum radius at p, shape field included, before terrain edits. Twin of BodyData::height_base.
 fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
     let s = terrain_layers(b, p, up);
     if (!shape_on(b)) { return s.h; }
     let q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
+    shape_wl(b, q);
     return shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q));
 }
 
@@ -600,7 +747,7 @@ fn node_slot(node: Node) -> u32 { return (node.info >> 16u) & 0x7fffu; }
 fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
     let s = terrain_layers(b, p, up);
     var h = s.h;
-    if (shape_on(b)) { h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q)); }
+    if (shape_on(b)) { shape_wl(b, q); h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q)); }
     return stamp_height(b, p, h);
 }
 
@@ -611,6 +758,7 @@ fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
     var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
     if (shape_on(b)) {
         o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
+        shape_wl(b, o.q);
         o.h = shape_extra(b, p, o.q, s.hr - s.h, shape_apply(b, s, o.q));
     }
     o.h = stamp_height(b, p, o.h);
@@ -790,7 +938,8 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
         d = smoothstep(bi.x + sh, bi.y + sh, n) * smoothstep(0.0, 0.12, bf);
     }
     d *= 1.0 - smoothstep(bi.z, bi.w, climate_height(b, h, up));
-    d *= smoothstep(body_sea(b) + 1.5, body_sea(b) + 5.0, h);
+    // (g_wl: the water level at the terrain point this height came from, see "rivers")
+    d *= smoothstep(g_wl + 1.5, g_wl + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
     // natural clearings and glades inside the forest
     let cl = fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u);

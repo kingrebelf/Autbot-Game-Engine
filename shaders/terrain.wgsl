@@ -36,6 +36,7 @@ fn node_height(b: u32, slot: u32, s: LayerSums, g: vec2f, k: f32, p: WPos) -> f3
     var h = s.h;
     if (shape_on(b)) {
         let q = shape_q_node(b, slot, g, k);
+        shape_wl(b, q);
         h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q));
     }
     return stamp_height(b, p, h);
@@ -58,6 +59,7 @@ struct VOut {
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
     @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
     @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
+    @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -68,7 +70,7 @@ const LOWPOLY_CODE: bool = false;
 // biome, slope, height and tree cover. No texture, no detail: the facets and their colours are the look.
 fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, conif: f32, canopy: f32) -> vec3f {
     let flags = body_flags(b);
-    let wl = body_sea(b);
+    let wl = g_wl;
     let wet_world = (flags & 1u) != 0u;
     var bs = bs_in;
     var snow = smoothstep(0.35, 0.65, bs.d.z);
@@ -204,6 +206,30 @@ fn fbm3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32, ri
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
 }
 
+fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }
+
+// fbm3g (planet.wgsl) at three points.
+fn fbm3g_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32) -> Oct3 {
+    var a = Oct3(vec4f(0.0), vec4f(0.0), vec4f(0.0));
+    var b = 0.5;
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        var ko = k;
+        var no = 0u;
+        if (n >= o) { no = n - o; } else { ko = k << (o - n); }
+        let sc = f32(ko) / f32(1u << no);
+        let m = b * w * vec4f(1.0, sc, sc, sc);
+        let t = noise_octave3(p0, p1, p2, k, n, o, s);
+        a.p += t.p * m;
+        a.q += t.q * m;
+        a.r += t.r * m;
+        b *= 0.5;
+    }
+    let nm = 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
+    return Oct3(a.p * nm, a.q * nm, a.r * nm);
+}
+
 fn erosion3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> vec3f {
     var a = vec3f(0.0);
     var b = 1.0;
@@ -248,6 +274,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
     var reg: array<vec3f, 12>;
+    g_wl = sea;
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -264,6 +291,53 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         let n = l.u.z;
         let oct = l.u.w;
         let s = bitcast<u32>(l.x.z);
+        if (op == 3u) {
+            // a river (see terrain_layers in planet.wgsl); the water level kept in g_wl is that of p0
+            reg[i] = vec3f(0.0);
+            let land = s_hr - s_mtn_r - s_rug_r - s_carve_r;
+            let rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
+            var near = rv > vec3f(0.0);
+            if (!any(near)) { continue; }
+            let nz = fbm3g_3(p0, p1, p2, k, n, oct, s);
+            let gm0 = max(vec3f(length(nz.p.yzw - up * dot(nz.p.yzw, up)), length(nz.q.yzw - up * dot(nz.q.yzw, up)), length(nz.r.yzw - up * dot(nz.r.yzw, up))), vec3f(RIVER_GMIN));
+            var nv = vec3f(nz.p.x, nz.q.x, nz.r.x);
+            near = and3(near, abs(nv) <= gm0 * (3.0 * rv + 505.0));
+            if (!any(near)) { continue; }
+            // (octave 0 of a noise is the noise itself: the three points share their lattice corners)
+            let m1 = noise_octave3(p0, p1, p2, 1, 9u, 0u, s ^ 0x51edu);
+            nv += gm0 * 300.0 * vec3f(m1.p.x, m1.q.x, m1.r.x);
+            near = and3(near, abs(nv) <= gm0 * (3.0 * rv + 205.0));
+            if (!any(near)) { continue; }
+            let m2 = noise_octave3(p0, p1, p2, 1, 8u, 0u, s ^ 0x7a3fu);
+            nv += gm0 * 160.0 * vec3f(m2.p.x, m2.q.x, m2.r.x);
+            near = and3(near, abs(nv) <= gm0 * (3.0 * rv + 45.0));
+            if (!any(near)) { continue; }
+            let m3 = noise_octave3(p0, p1, p2, 1, 7u, 0u, s ^ 0x2c95u);
+            let r1 = river_bend(nz.q, m1.q, m2.q, m3.q, up);
+            let r2 = river_bend(nz.r, m1.r, m2.r, m3.r, up);
+            let r0 = river_bend(nz.p, m1.p, m2.p, m3.p, up);
+            var t = vec3f(0.0);
+            var tgt = vec3f(0.0);
+            if (near.x) {
+                let c = river_cut(l, sea, land.x, h.x, r0.x, m3.p.x, mf.x);
+                t.x = c.x;
+                tgt.x = c.y;
+                if (c.x > 0.0) { g_wl = c.z; }
+            }
+            if (near.y) { let c = river_cut(l, sea, land.y, h.y, r1.x, m3.q.x, mf.y); t.y = c.x; tgt.y = c.y; }
+            if (near.z) { let c = river_cut(l, sea, land.z, h.z, r2.x, m3.r.x, mf.z); t.z = c.x; tgt.z = c.y; }
+            reg[i] = t;
+            h = mix(h, tgt, t);
+            let keep = 1.0 - t;
+            s_mtn *= keep;
+            s_rug *= keep;
+            s_carve *= keep;
+            s_tc = s_tc * keep + t * tgt;
+            let cutting = t > vec3f(0.0);
+            s_pbw += select(vec3f(0.0), vec3f(l.x.w), cutting);
+            s_pbt += select(vec3f(0.0), l.x.w * tgt, cutting);
+            continue;
+        }
         var v = vec3f(0.0);
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
@@ -314,6 +388,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
         // use the vertex's own.
         let q = shape_q_node(b, slot, g, k);
+        shape_wl(b, q);
         let cut = s_hr - h;
         h = vec3f(
             shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
@@ -427,6 +502,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         }
     }
     var o: VOut;
+    o.wl = g_wl;
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
     let dist = length(rel);
@@ -784,7 +860,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
     let flags = body_flags(b);
-    let wl = body_sea(b);
+    let wl = i.wl;
     let wet_world = (flags & 1u) != 0u;
     var m: GroundMat;
     // The biome of this spot (bodies with biomes): tints and covers that turn the temperate
@@ -1519,9 +1595,27 @@ fn terrain_material(i: VOut) -> GroundMat {
     }
     let wet_all = max(wet, mud_rim);
     m.albedo *= 1.0 - 0.35 * wet_all;
+    // Wet sand: the band the water has just left, along every shore. Soaked ground is darker (the water
+    // in it swallows the light that dry grains scatter back) and smooth enough to shine; it dries out
+    // within a metre of height above the water, in an edge that wanders with the grain of the ground.
+    var wet_band = 0.0;
+    if (wet_world) {
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * 0.30 + (patch_n - 0.5) * 0.16);
+        wet_band = wb * sqrt(wb);
+        // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
+        let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
+        m.albedo *= 1.0 - (0.14 + 0.28 * bare_g) * wet_band;
+    }
     // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
     if (bio) { m.albedo *= 1.0 - 0.8 * bs.d.w * forest; }
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
+    if (wet_band > 0.0) {
+        let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
+        m.roughness = mix(m.roughness, 0.10, wet_band * (0.35 + 0.6 * bare_g));
+        // the film of water on it mirrors the sky at a low angle
+        let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
+        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), wet_band * wet_band * bare_g * (0.05 + 0.45 * fres));
+    }
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);

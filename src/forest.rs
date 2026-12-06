@@ -634,10 +634,12 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     continue;
                 }
             }
-            let h = body.height(p, up, stamps);
+            // (wlv: the level of the water here, the sea or a river that runs above it)
+            let (h, river) = body.height_river(p, up, stamps);
+            let wlv = river.wl;
             // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline)
-            let wading = key.layer == 0 && body.climate.is_some() && h > body.sea_level - 0.7;
-            if h < body.sea_level + 0.5 && !wading {
+            let wading = key.layer == 0 && body.climate.is_some() && h > wlv - 0.7;
+            if h < wlv + 0.5 && !wading {
                 continue;
             }
             let nrm = body.normal_dir(dir, stamps, 1.0);
@@ -661,7 +663,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             // (a slope of sand is a dune face, not talus: no stones gather on it)
             let no_sand = 1.0 - bsamp.as_ref().map(|b| procgen::smoothstep(0.6, 0.9, b.sand)).unwrap_or(0.0);
             let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
-            let dens = body.forest_density_bs(p, up, h, slope, bsamp.as_ref());
+            let dens = body.forest_density_wl(p, up, h, slope, bsamp.as_ref(), wlv);
             // how closed the woods of the biomes here are, and how often a lone tree or shrub stands outside them
             let (stand_k, open) = match (&clim, &zw) {
                 (Some((c, _)), Some((z, w))) => c.stand(*z, w),
@@ -670,7 +672,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             // (flora dials of the body, or of the biome here if it has its own)
             let fl = body.flora.as_ref().map(|f| f.at(zw.as_ref()));
             let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
-            if h < body.sea_level + 0.5 && az_mangrove < 0.5 {
+            if h < wlv + 0.5 && az_mangrove < 0.5 {
                 continue;
             }
             if procgen::cleared(p, stamps) {
@@ -680,7 +682,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             let rot = r3;
             // --- biome fields (see also terrain.wgsl, which uses the same moisture noise)
             let f2 = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, body.seed ^ sd) * 0.5 + 0.5;
-            let near_water = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 14.0, h) } else { 0.0 };
+            let near_water = if body.has_water { 1.0 - procgen::smoothstep(wlv + 1.0, wlv + 14.0, h) } else { 0.0 };
             let moist = (procgen::fbm3(p, 13, 12, 3, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
             // the shader's own two-octave fields, for rules that must follow what terrain.wgsl paints
             let moist2 = (procgen::fbm3(p, 13, 12, 2, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
@@ -702,7 +704,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let broad = 1.0 - conif;
                 let barren = !body.biome.vegetation || ch > body.biome.treeline[1] + 150.0;
                 let rim = if barren { 0.0 } else { rim0 * (0.35 + 0.65 * forest) * cover };
-                let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
+                let riparian = if body.has_water { 1.0 - procgen::smoothstep(wlv + 1.5, wlv + 7.0, h) } else { 0.0 };
                 let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
                 let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
                 // nothing loose stays beyond about 40 degrees; leaves and needles creep off from 26
@@ -710,7 +712,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let rests = 1.0 - procgen::smoothstep(0.20, 0.26, slope);
                 let lit_slope = 1.0 - procgen::smoothstep(0.10, 0.20, slope);
                 // grass thins out where grass.wgsl thins it: steep ground, the shore, the tree line
-                let grass_ok = if barren { 0.0 } else { (1.0 - procgen::smoothstep(0.13, 0.23, slope)) * procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 2.5, h) * (1.0 - procgen::smoothstep(body.biome.treeline[0] + 50.0, body.biome.treeline[1], ch)) };
+                let grass_ok = if barren { 0.0 } else { (1.0 - procgen::smoothstep(0.13, 0.23, slope)) * procgen::smoothstep(wlv + 1.0, wlv + 2.5, h) * (1.0 - procgen::smoothstep(body.biome.treeline[0] + 50.0, body.biome.treeline[1], ch)) };
                 let open = 1.0 - forest;
                 let grass_patch = procgen::smoothstep(0.4, 0.65, f2(17, 9, 2, 0xe3));
                 let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
@@ -882,7 +884,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
                 let forest = procgen::smoothstep(0.1, 0.5, dens);
                 let broad = 1.0 - conif;
-                let riparian = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.5, body.sea_level + 7.0, h) } else { 0.0 };
+                let riparian = if body.has_water { 1.0 - procgen::smoothstep(wlv + 1.5, wlv + 7.0, h) } else { 0.0 };
                 let clump = |k: i32, n: u32, sd: u32, lo: f32, hi: f32| procgen::smoothstep(lo, hi, f2(k, n, 2, sd));
                 // Loose stone comes to rest on talus (roughly 20 to 37 degrees) and at its foot; nothing
                 // loose stays on steeper faces, so cliffs and canyon walls are bare rock.
@@ -1090,8 +1092,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     let up = dir.as_vec3();
     let p = WPos::from_d(dir * radius);
     let (r2, r3) = (rnd(0x52), rnd(0x53));
-    let h = body.height(p, up, stamps);
-    if h < body.sea_level + 0.5 {
+    let (h, river) = body.height_river(p, up, stamps);
+    let wlv = river.wl;
+    if h < wlv + 0.5 {
         return None;
     }
     let nrm = body.normal_dir(dir, stamps, 1.0);
@@ -1102,14 +1105,14 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     }
     let nl = (inv * nrm.as_dvec3()).as_vec3();
     let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
-    let dens = body.forest_density(p, up, h, slope);
+    let dens = body.forest_density_wl(p, up, h, slope, body.biome_at(p, up, h, slope).as_ref(), wlv);
     if procgen::cleared(p, stamps) {
         return None;
     }
     let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
     let rot = r3;
     let f2 = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, body.seed ^ sd) * 0.5 + 0.5;
-    let near_water = if body.has_water { 1.0 - procgen::smoothstep(body.sea_level + 1.0, body.sea_level + 14.0, h) } else { 0.0 };
+    let near_water = if body.has_water { 1.0 - procgen::smoothstep(wlv + 1.0, wlv + 14.0, h) } else { 0.0 };
     let moist = (procgen::fbm3(p, 13, 12, 3, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
     let conif = body.conifer_factor(p, up, h);
     let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));

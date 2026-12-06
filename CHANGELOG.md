@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rivers and wet sand (audit W5)
+- Terra has rivers: meandering channels a few to about 35 m wide with a bed, low banks, a flood plain and a valley, carrying water above sea level that follows the land down to the coast. They are part of the terrain recipe (new layer op `river`, see docs/PROCGEN.md), the same on the CPU and the GPU and fixed by the seed. They end where the mountains begin.
+- River water is drawn with ripples that run downstream. `is_water`, swimming, `terrain_info`, `find_sites`, trees, grass and litter treat river water like any other water.
+- Shores of the sea, lakes and rivers have a band of wet sand: darker and slightly shiny just above the waterline, drying out within about a metre of height.
+- The old `rivers` layer of the `earthlike` preset (dry trenches pulled to 5 m below sea level) is replaced, so Terra's ground differs near river lines; the rest of the land is as before.
+- Not yet: waterfalls, tributaries, river water drawn further than about 6 km away (the bed shows instead), and river water for physics bodies, ray casts and the nav map (these still know only the sea level).
+
 ### Far terrain (audit W8)
 - Land seen from 400 m to 5 km up no longer reads as one green: open ground has world-anchored drifts of dry straw, rank dark and thin soil ground from 50 m to kilometres wide, taken from the noise that already places forest, so it costs almost nothing.
 - Far mountains have an alpine zone of scree and rock above the tree line, a snow cap that reaches lower in gullies and on shaded sides, and gullies and ribs that run down the fall line (shading and material, not geometry).

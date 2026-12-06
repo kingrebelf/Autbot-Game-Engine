@@ -335,7 +335,10 @@ impl Scripts {
         r.register_fn("is_water", move |x: f64, z: f64| -> bool {
             let c = c.borrow();
             match &c.world {
-                Some((body, site, stamps)) => body.has_water && body.height_dir(site.dir(x, z), stamps) < body.sea_level,
+                Some((body, site, stamps)) => {
+                    let (h, wl) = body.height_water_dir(site.dir(x, z), stamps);
+                    body.has_water && h < wl
+                }
                 None => false,
             }
         });

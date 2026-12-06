@@ -35,6 +35,7 @@ struct VOut {
     @location(1) up: vec3f,
     @location(2) depth: f32,
     @location(3) @interpolate(flat) body: u32,
+    @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
 };
 
 @vertex
@@ -58,16 +59,34 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     let g0 = vec2f(f32(vid % 33u), f32(vid / 33u));
     let edge = step(vec2f(31.5), g0) - step(g0, vec2f(0.5));
     if (edge.x != 0.0 || edge.y != 0.0) { g += edge * 0.04; gp = node_grid(node, g); }
-    let rel = node.center_rel + rot * (gp.off + gp.dir * sea);
+    // The bed first: it also finds the water level here (g_wl: the sea, or a river running above it)
+    // and which way a river runs (g_rflow).
+    // (Only nodes a river crosses ask for that, bit 15 of info: elsewhere the level is the sea's and
+    // the depth pre-pass, which needs no bed, stays as cheap as it was.)
+    var bed = 0.0;
+    var wl = sea;
+    var flow = vec3f(0.0);
+    if ((node.info & 0x8000u) != 0u) {
+        g_flow_on = true;
+        if (shape_on(b)) {
+            bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+        } else {
+            bed = terrain_height(b, gp.wp, gp.dir);
+        }
+        wl = g_wl;
+        flow = g_rflow;
+    } else if (shape_on(b)) {
+        bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+    } else {
+        bed = terrain_height(b, gp.wp, gp.dir);
+    }
+    let rel = node.center_rel + rot * (gp.off + gp.dir * wl);
     var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.up = rot * gp.dir;
-    if (shape_on(b)) {
-        o.depth = sea - terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
-    } else {
-        o.depth = sea - terrain_height(b, gp.wp, gp.dir);
-    }
+    o.depth = wl - bed;
+    o.flow = flow;
     o.body = b;
     return o;
 }
@@ -82,6 +101,23 @@ fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     // wind raises the chop: a calm day is nearly a mirror, a gale is rough (1 = the default breeze)
     let dr = rot * (d * clamp(0.45 + 0.55 * G.fog.w, 0.45, 2.2));
     return normalize(up - (dr - up * dot(dr, up)));
+}
+
+// Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
+// river's direction (body space, length 0..1 = how fast). The pattern is drawn twice, half a period
+// apart, and the two are cross-faded, so that it never stretches however long the water runs.
+fn flow_ripples(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32, flow: vec3f) -> vec3f {
+    let fade = 1.0 - smoothstep(150.0, 1200.0, dist);
+    if (fade <= 0.0) { return vec3f(0.0); }
+    let period = 3.0;
+    var d = vec3f(0.0);
+    for (var j = 0; j < 2; j++) {
+        let ph = fract(G.cam_pos.w / period + 0.5 * f32(j));
+        let q = wpos_add(wp, flow * (-(ph - 0.5) * period * 1.7) + vec3f(3.7, 1.9, 2.3) * f32(j));
+        d += (1.0 - abs(2.0 * ph - 1.0)) * (vnoise3(q, 3, 3u, 64u).yzw * 0.050 + vnoise3(q, 3, 1u, 65u).yzw * 0.028);
+    }
+    let dr = rot * (d * (fade * (0.4 + 0.6 * length(flow))));
+    return dr - up * dot(dr, up);
 }
 
 // What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
@@ -126,7 +162,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let v = i.rel / max(dist, 1e-3);
     // low-poly art style: flat water, no ripples
     var n = up;
-    if (!(G.style.x > 1.5 && G.style.x < 2.5)) { n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist); }
+    if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
+        n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
+        if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
+    }
     if (G.misc.w > 0.0) {
         // The surface from below: inside Snell's window the world above shows through, outside
         // it the surface is a mirror of the water itself.

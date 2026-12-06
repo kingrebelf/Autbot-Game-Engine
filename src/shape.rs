@@ -852,12 +852,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0xa719659094978174),
+        ("earthlike", 0x31da3b6201699241), // (changed when the rivers became carved channels: op river)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x00115e1e33dfbe7d), // (changed when the hot desert got its dunes: field_extra)
+        ("biomes", 0xe9741b2a8db8317c), // (changed when the hot desert got its dunes: field_extra; and with the carved rivers)
     ];
 
     #[test]
@@ -1040,7 +1040,7 @@ mod tests {
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }
         // the layer loop keeps the same sums on both sides, and terrain.wgsl's three-point copy too
-        let (rs, sh, t3) = (body(layers, "pub fn height_layers(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
+        let (rs, sh, t3) = (body(layers, "pub fn height_layers_river(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
         for line in ["s.tc=s.tc*keep+t*tgt", "s.pbw+=reach", "s.pbt+=reach*tgt", "s.hr+=d", "s.mtn_r+=d", "s.rug_r+=d", "s.carve_r+=d", "s.mtn*=keep", "s.rug*=keep", "s.carve*=keep"] {
             assert!(rs.contains(line), "height_layers lost the line {line}");
             assert!(sh.contains(line), "terrain_layers (planet.wgsl) lost the line {line}");

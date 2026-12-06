@@ -72,7 +72,34 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | --- | --- |
 | `add` | `height += amplitude * (value + bias) * mask` |
 | `mask` | adds no height. The value is kept so later layers can name it in `mask`. Use it to say *where* something happens. |
-| `blend` | pulls the height towards `sea_level + target` by the layer's value (0 = not at all, 1 = fully). With the `valley` remap this cuts river beds. |
+| `blend` | pulls the height towards `sea_level + target` by the layer's value (0 = not at all, 1 = fully). With the `valley` remap this cuts dry valleys and canyons. |
+| `river` | cuts rivers with water in them along the lines where the layer's noise is zero. See "Rivers" below. |
+
+### Rivers
+
+A `river` layer draws rivers along the zero lines of its noise (use `fbm` with 2 octaves: every octave costs frame
+time on all of the land, and the layer adds the small bends itself; the wavelength sets how far apart the rivers
+are, 7 km gives one every few kilometres) and bends them with meanders of 100 to 500 m. The river's water level
+follows the broad land (the layers 12 km and wider) down to the sea, so it runs downhill over long distances and
+arrives at sea level at the coast. The layer cuts a bed below that level, leaves a low bank and a flood plain beside
+it and opens a valley through higher ground. The same code runs on the CPU and in the shaders, so `is_water`,
+swimming, `find_sites`, trees and grass all know the river. Its fields mean:
+
+| Field | Meaning for `river` |
+| --- | --- |
+| `lo` | half the width of the water at the coast, in metres (Terra: 11). Rivers narrow to about a third of it far inland. |
+| `hi` | half the width of the valley beside the flood plain, in metres (Terra: 110). Deeper ground gets a wider valley. |
+| `target` | the river's level against the broad land, in metres (Terra: -32, so 32 m below it; where the broad land is lower than that above the sea, the river is at sea level). |
+| `bias` | the depth of the water in the middle, in metres (Terra: 2.6). Narrow reaches are shallower. |
+| `mask`, `mask_bias`, `mask_scale` | where rivers are allowed. Terra uses the mountain mask turned round, so rivers end where the mountains begin. |
+
+Things to know: a river is one layer with one water level per place, so there are no waterfalls and no tributary
+network that grows downstream; the water level rises and falls gently with the broad land, so a river can have a
+low stretch between two higher ones; where the real ground is far below the river's level (a hollow, a lake basin)
+the river stops and the hollow keeps its own shape; a river beside a lake or the sea can spill into it over a short
+steep stretch. From more than about 6 km away a river's water is not drawn (the far terrain grid is too coarse
+for a channel), only its bed. `valley_depth` 0 removes rivers, and `relief` scales their depth with the land. Physics bodies, the
+agent's ray casts and the nav map still take the sea level as the only water surface.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
@@ -305,7 +332,7 @@ the script function `biome(x, z)` return the biome's name.
 
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
-| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (blend) | sea at 40 m | yes | Terra |
+| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river) | sea at 40 m | yes | Terra |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
 | `ice` | plates, ridges, cracks, detail | none | no | |
@@ -313,7 +340,7 @@ the script function `biome(x, z)` return the biome's name.
 
 Terra's `earthlike` recipe, as an example of real numbers: `continents` is fbm with a 208 km wavelength and
 520 m amplitude; `mountains` is erosion noise at 2.6 km with 1,250 m amplitude and power 1.7, multiplied by the
-two masks; `rivers` is a `valley` blend at 7 km that pulls the ground to 5 m below sea level. The base is 95 m.
+two masks; `rivers` is a `river` layer at 7 km with water 22 m wide at the coast. The base is 95 m.
 
 `procgen_presets` returns every preset in full, scaled for a body radius (large layers are sized relative to
 the body). It is the best starting point for your own recipe:
