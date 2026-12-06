@@ -574,7 +574,7 @@ impl BodyData {
     pub fn height_base(&self, p: WPos, up: Vec3) -> f32 {
         let s = self.height_layers(p, up, u32::MAX);
         match &self.shape {
-            Some(sh) if sh.field => sh.field_apply(self.zero_level(), &s, &sh.field_q(self, p, up, s.land())),
+            Some(sh) if sh.field => sh.field_apply(self.zero_level(), &s, &sh.field_q(sh.field_cf(self, p, up, s.land()))),
             _ => s.h,
         }
     }

@@ -92,7 +92,8 @@ OPTIONS
   --no-help                do not show the controls screen at startup
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
-          (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...)
+          (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
+           --path walk with --cam holds that height, yaw and pitch while walking east)
 
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
@@ -531,8 +532,15 @@ fn run_bench(o: Opts) -> Result<(), String> {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
         let z = start.z as f32 + (t * 0.2).sin() * if walk { 12.0 } else { 200.0 };
-        let yaw = if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 };
-        e.place_camera(x, z, height, yaw.to_degrees(), (if walk { 0.0 } else { -0.12f32 }).to_degrees());
+        let mut yaw = (if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 }).to_degrees();
+        let mut pitch = (if walk { 0.0 } else { -0.12f32 }).to_degrees();
+        let mut height = height;
+        // (ground agent) a walk started with --cam keeps that eye height, yaw and pitch: for strips
+        // of frames in motion that look at one thing, such as the ground ahead
+        if let (true, Some(c)) = (walk, o.cam) {
+            (height, yaw, pitch) = (c[2], c[3], c[4]);
+        }
+        e.place_camera(x, z, height, yaw, pitch);
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);

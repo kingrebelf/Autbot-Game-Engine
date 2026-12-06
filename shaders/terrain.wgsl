@@ -7,6 +7,36 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> nodes: array<Node>;
+@group(2) @binding(1) var<storage, read> shape_bake: array<vec4f>;  // see "shape multipliers, baked" in planet.wgsl
+
+// The node's baked shape_cf (see "shape multipliers, baked" in planet.wgsl) between four grid points `st` apart, starting at i.
+fn shape_bil(base: u32, i: vec2u, st: u32, f: vec2f) -> vec4f {
+    let a = base + i.y * SHAPE_ROW + i.x;
+    let dy = st * SHAPE_ROW;
+    return mix(mix(shape_bake[a], shape_bake[a + st], f.x), mix(shape_bake[a + dy], shape_bake[a + dy + st], f.x), f.y);
+}
+
+// The multipliers at grid position g (0..32) of a node. k is the vertex's CDLOD morph: at 1 the grid
+// points are read as the next coarser node has them (every second one), so that the two meet without a
+// step along their shared edge, and a node that splits starts where its parent was.
+fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
+    let base = slot * SHAPE_TEXELS;
+    let t = clamp(g * 0.5, vec2f(0.0), vec2f(16.0));
+    let i = min(vec2u(t), vec2u(15u));
+    var cf = shape_bil(base, i, 1u, t - vec2f(i));
+    if (k > 0.0) {
+        let j = min(vec2u(t * 0.5), vec2u(7u)) * 2u;
+        cf = mix(cf, shape_bil(base, j, 2u, (t - vec2f(j)) * 0.5), k);
+    }
+    return shape_q(b, cf.xyz);
+}
+
+// The height of a node's vertex from the recipe's sums there.
+fn node_height(b: u32, slot: u32, s: LayerSums, g: vec2f, k: f32, p: WPos) -> f32 {
+    var h = s.h;
+    if (shape_on(b)) { h = shape_apply(b, s, shape_q_node(b, slot, g, k)); }
+    return stamp_height(b, p, h);
+}
 
 const GRID: u32 = 32u;
 
@@ -142,22 +172,9 @@ fn erosion3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32
     return a;
 }
 
-fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
-    var h = h_in;
-    let n = u32(G.world.w);
-    for (var i = 0u; i < n; i++) {
-        let st = stamps[i];
-        if (st.ci.w != i32(b)) { continue; }
-        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
-        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
-        if (t <= 0.0) { continue; }
-        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
-    }
-    return h;
-}
-
-// (terrain_height at p0, at p1, at p2), all with the same `up`.
-fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
+// (terrain_height at p0, at p1, at p2), all with the same `up`; slot, g, k: where the node's baked shape
+// multipliers are and where p0 is on its grid (see shape_q_node).
+fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g: vec2f, k: f32) -> vec3f {
     // shape field sums (see terrain_layers in planet.wgsl), one component per point
     var s_mtn = vec3f(0.0);
     var s_rug = vec3f(0.0);
@@ -240,9 +257,9 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f) -> vec3f {
         }
     }
     if (shape_on(b)) {
-        // The multipliers of a place change over kilometres: the two neighbours one cell away use
-        // the vertex's own (which also keeps the climate lookup to one per vertex).
-        let q = shape_q(b, p0, up, s_hr.x - s_mtn_r.x - s_rug_r.x - s_carve_r.x);
+        // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
+        // use the vertex's own.
+        let q = shape_q_node(b, slot, g, k);
         h = vec3f(
             shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
             shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
@@ -271,23 +288,30 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var h = 0.0;
     var k = 0.0;
     var n = gp.dir;
+    let slot = node_slot(node);
     if (is_shadow) {
-        h = terrain_height(b, gp.wp, gp.dir);
+        var s = terrain_layers(b, gp.wp, gp.dir);
+        h = node_height(b, slot, s, g, 0.0, gp.wp);
         // CDLOD morph towards the next coarser grid with distance.
         let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
         k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
         let gm = g - fract(g * 0.5) * 2.0 * k;
-        // (even vertices do not move: nothing to evaluate again)
+        // (even vertices do not move: the recipe is not evaluated again, only the shape multipliers
+        // are read again, which morph too)
         if (k > 0.0 && any(gm != g)) {
             g = gm;
             gp = node_grid(node, g);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
-            h = terrain_height(b, gp.wp, gp.dir);
+            s = terrain_layers(b, gp.wp, gp.dir);
+            h = node_height(b, slot, s, g, k, gp.wp);
+        } else if (k > 0.0 && shape_on(b)) {
+            h = node_height(b, slot, s, g, k, gp.wp);
         }
         if (is_edge) {
             gp = node_grid(node, g + edge * 0.04);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
-            h = terrain_height(b, gp.wp, gp.dir);
+            s = terrain_layers(b, gp.wp, gp.dir);
+            h = node_height(b, slot, s, g + edge * 0.04, k, gp.wp);
         }
         n = gp.dir;
     } else {
@@ -304,10 +328,10 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         let upr = rot * gp.dir;
         let hd = x0 - upr * dot(x0, upr);
         if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir);
+            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, 0.0);
             h = h3.x;
         } else {
-            h = terrain_height(b, gp.wp, gp.dir);
+            h = node_height(b, slot, terrain_layers(b, gp.wp, gp.dir), g, 0.0, gp.wp);
             k = -1.0;
         }
         let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
@@ -323,7 +347,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
                 t2 = cross(gp.dir, t1);
             }
             eps = max(node.cell * (1.0 + k), 0.5);
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir);
+            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
             h = h3.x;
         }
         let hx1 = h3.y;
@@ -459,10 +483,10 @@ fn ground_trace(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, per: f32, vt: vec2f
     let inv = 1.0 / steps;
     // (the heights are read at a level whose texels are as wide as one step: a joint narrower than
     // a step is otherwise caught by some rays and stepped over by their neighbours, and shows as a
-    // row of dots. Up close the screen footprint is far below a texel, so it cannot set the level;
-    // three texels at least, which also turns a hairline joint into a ledge with a clean edge.)
+    // row of dots. Up close the screen footprint is far below a texel, so it cannot set the level.
+    // What the height maps hold must itself be wide enough for their texels: see rock() in groundtex.rs.)
     let gl = max(max(length(gx), length(gy)), 1e-7);
-    let hs = max(max(2.0, length(span) * inv / gl), 0.003 / gl);
+    let hs = max(2.0, length(span) * inv / gl);
     let hx = gx * hs;
     let hy = gy * hs;
     var t0 = 0.0;

@@ -539,9 +539,12 @@ pub(crate) fn rock(n: usize) -> Layer {
         let (e0, e1) = (edge(bi), edge(bi + 1));
         let bed = bi.rem_euclid(BEDS);
         let hb = hashf(bed, 5, 631);
-        // some beds are massive: the bedding plane above them is healed
-        let open: f32 = if hashf(bed, 7, 632) > 0.4 { 1.0 } else { 0.0 };
-        let d_bed = (vv - e0).min((e1 - vv) + (1.0 - open) * 9.0) / BEDS as f32;
+        // some beds are massive: the bedding plane above them is healed (seen from both sides: the bed
+        // above a healed plane used to draw its half of the seam anyway, a groove with one wall)
+        let is_open = |b: i32| -> f32 { if hashf(b.rem_euclid(BEDS), 7, 632) > 0.4 { 1.0 } else { 0.0 } };
+        let (open, open_lo) = (is_open(bed), is_open(bed - 1));
+        let (d_lo, d_hi) = ((vv - e0) / BEDS as f32, (e1 - vv) / BEDS as f32);
+        let d_bed = (d_lo + (1.0 - open_lo) * 9.0).min(d_hi + (1.0 - open) * 9.0);
         // joints: each bed breaks into blocks of its own width
         let blocks = 1 + (hashf(bed, 9, 633) * 2.6) as i32;
         // joints lean and wander instead of running plumb
@@ -565,12 +568,22 @@ pub(crate) fn rock(n: usize) -> Layer {
         // tile read as a stamped motif across a whole cliff. The shader draws them in world space.
         let _ = (joint, frac);
         let crack = seam;
+        // The height map can only carry what its texels resolve (15 mm each on the ground). A groove
+        // two texels wide, or a step from one bed to the next within one texel, comes back from the
+        // bilinear filter as full depth at every texel column and half depth between them wherever it
+        // runs at an angle to the grid, and the relief trace (terrain.wgsl) showed that as a row of
+        // pits one texel apart along every bedding plane. So in the height the seam is at least five
+        // texels wide at half its depth, and a bed reaches its own level over five texels; the colour
+        // keeps the narrow dark line.
+        let groove = 1.0 - smoothstep01(d_bed / (0.0052 * wide.max(1.0)));
+        let ramp = |d: f32| 0.5 - 0.5 * smoothstep01(d / 0.0026);
+        let hb_h = hb + (hashf((bed - 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_lo) + (hashf((bed + 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_hi);
         // rounded arrises: blocks fall away towards their edges
         let round = (-d_bed / 0.012).exp();
         let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
         // blocks stand proud or have dropped out; each face is slightly out of true
         let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
-        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
+        let h = (0.55 + (hb_h - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - groove * 0.36).clamp(0.0, 1.0);
         // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
         let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
         c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);
@@ -841,7 +854,7 @@ mod tests {
     }
 
     /// Visual check without a GPU: `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored`
-    /// writes each layer's albedo and a sun-lit preview (albedo x N.L x AO, light from the upper left).
+    /// writes each layer's sun-lit preview (albedo x N.L x AO, light from the upper left) and its height map.
     #[test]
     #[ignore]
     fn dump_ground() {
@@ -869,6 +882,9 @@ mod tests {
                 }
             }
             let _ = lit.save(format!("{dir}/ground_{i}_lit.png"));
+            // the height map the relief is traced in (alpha of the first texture), as stored: 8 bits
+            let hgt = image::GrayImage::from_fn(n as u32, n as u32, |x, y| image::Luma([(ly.a[(n - 1 - y as usize) * n + x as usize][3].clamp(0.0, 1.0) * 255.0).round() as u8]));
+            let _ = hgt.save(format!("{dir}/ground_{i}_height.png"));
         }
     }
 }

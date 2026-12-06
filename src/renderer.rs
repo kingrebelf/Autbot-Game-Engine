@@ -234,6 +234,14 @@ pub struct Renderer {
     tile_xf_buf: wgpu::Buffer,
     bg_terrain: wgpu::BindGroup,
     bg_terrain_shadow: wgpu::BindGroup,
+    // (ground agent) terrain shape multipliers baked per node, see shape::BakeSlots and shape_bake.wgsl;
+    // the table itself is only made when a shaped body is first drawn
+    bgl_nodes: wgpu::BindGroupLayout,
+    bgl_shape_bake: wgpu::BindGroupLayout,
+    p_shape_bake: wgpu::ComputePipeline,
+    bake_nodes_buf: wgpu::Buffer,
+    bg_shape_bake: Option<wgpu::BindGroup>,
+    shape_slots: crate::shape::BakeSlots,
     // grass
     tuft_buf: wgpu::Buffer,
     bg_grass_r: wgpu::BindGroup,
@@ -701,9 +709,14 @@ impl Renderer {
         let bgl_storage_r = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("storage r"), entries: &[storage_entry(0, true, vf)] });
         let bgl_storage_w = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("storage w"), entries: &[storage_entry(0, false, cs)] });
         let one = |b: &wgpu::Buffer, l: &wgpu::BindGroupLayout| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
-        let bg_terrain = one(&nodes_buf, &bgl_storage_r);
-        let bg_terrain_shadow = one(&shadow_nodes_buf, &bgl_storage_r);
-        let bg_water = one(&water_nodes_buf, &bgl_storage_r);
+        // (ground agent) terrain and water nodes come with the table of baked shape multipliers (a stand-in until a shaped body is drawn)
+        let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX)] });
+        let bgl_shape_bake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shape bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, false, cs)] });
+        let bake_nodes_buf = buf(&device, "bake nodes", ((crate::shape::BAKE_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let shape_stand_in = buf(&device, "shape bake (none)", 64, wgpu::BufferUsages::STORAGE);
+        let bg_terrain = Self::nodes_bg(&device, &bgl_nodes, &nodes_buf, &shape_stand_in);
+        let bg_terrain_shadow = Self::nodes_bg(&device, &bgl_nodes, &shadow_nodes_buf, &shape_stand_in);
+        let bg_water = Self::nodes_bg(&device, &bgl_nodes, &water_nodes_buf, &shape_stand_in);
 
         // --- grass
         let tuft_cap = 600 * 600;
@@ -779,11 +792,18 @@ impl Renderer {
         let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
         let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
+        let m_shape_bake = {
+            let planet = include_str!("../shaders/planet.wgsl").replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
+            let full = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl"));
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
+        };
+        let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
         let p_grass_prep = [compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep"), compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass_s, "prep")];
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
+        let l_nodes = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes)]);
         let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
-        let l_terrain = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&bgl_groundtex)]);
+        let l_terrain = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes), Some(&bgl_groundtex)]);
         let l_simple = layout(&[Some(&bgl_globals), Some(&bgl_pass)]);
         let msaa_state = |a2c: bool| wgpu::MultisampleState { count: msaa, mask: !0, alpha_to_coverage_enabled: a2c && msaa > 1 };
         let depth_main = |write: bool, cmp: wgpu::CompareFunction| {
@@ -828,7 +848,7 @@ impl Renderer {
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
         let p_terrain = [render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)), render("terrain", &l_terrain, &m_terrain_s, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false))];
-        let p_terrain_shadow = [render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_storage, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
+        let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -841,8 +861,8 @@ impl Renderer {
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
-        let p_water_pre = [render("water depth", &l_storage, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false)), render("water depth", &l_storage, &m_water_s, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false))];
-        let p_water = [render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false)), render("water", &l_storage, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false))];
+        let p_water_pre = [render("water depth", &l_nodes, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false)), render("water depth", &l_nodes, &m_water_s, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false))];
+        let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false)), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false))];
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
@@ -928,6 +948,12 @@ impl Renderer {
             tile_xf_buf,
             bg_terrain,
             bg_terrain_shadow,
+            bgl_nodes,
+            bgl_shape_bake,
+            p_shape_bake,
+            bake_nodes_buf,
+            bg_shape_bake: None,
+            shape_slots: crate::shape::BakeSlots::new(crate::shape::BAKE_SLOTS),
             tuft_buf,
             bg_grass_r,
             bg_grass_w,
@@ -1063,6 +1089,31 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(feedback.2) },
             ],
         })
+    }
+
+    fn nodes_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nodes bg"), layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nodes.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: shape.as_entire_binding() }] })
+    }
+
+    /// (ground agent) Give every node of a shaped body its place in the table of baked shape multipliers
+    /// (bits 16..30 of `info`) and collect the nodes that have to be baked this frame.
+    fn slot_nodes(slots: &mut crate::shape::BakeSlots, planets: &[u8], nodes: &[Node], bake: &mut Vec<Node>) -> Vec<Node> {
+        let mut out = nodes.to_vec();
+        for n in &mut out {
+            let b = ((n.info >> 4) & 15) as usize;
+            // Body::shape0.x (see planet.wgsl): the shape field of this body is on
+            let on = planets.get(b * 272 + 240..b * 272 + 244).is_some_and(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]) != 0.0);
+            if !on {
+                continue;
+            }
+            let key = [n.info & 0xffff, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
+            let (slot, new) = slots.slot(key).unwrap_or((crate::shape::BAKE_NO_SLOT, false));
+            n.info = (n.info & 0x8000_ffff) | slot << 16;
+            if new {
+                bake.push(*n);
+            }
+        }
+        out
     }
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
@@ -1322,12 +1373,58 @@ impl Renderer {
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
         self.hiz.write_params(q, Vec3::from_slice(&f.globals.cam_pos[..3]), f.cull.occlusion);
         let n_nodes = f.nodes.len().min(MAX_NODES);
-        if n_nodes > 0 {
-            q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(&f.nodes[..n_nodes]));
-        }
         let n_wnodes = f.water_nodes.len().min(MAX_NODES);
+        let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
+        // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
+        let mut bake: Vec<Node> = vec![];
+        let mut slotted: Option<[Vec<Node>; 3]> = None;
+        if f.shaped && f.planets.len() as u64 == PLANETS_SIZE {
+            if self.bg_shape_bake.is_none() {
+                let table = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("shape bake"), size: (crate::shape::BAKE_SLOTS * crate::shape::BAKE_ROW * crate::shape::BAKE_ROW * 16) as u64, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+                self.bg_terrain = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.nodes_buf, &table);
+                self.bg_terrain_shadow = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.shadow_nodes_buf, &table);
+                self.bg_water = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.water_nodes_buf, &table);
+                self.bg_shape_bake = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shape bake bg"), layout: &self.bgl_shape_bake, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.bake_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: table.as_entire_binding() }] }));
+            }
+            // everything the multipliers depend on: the bodies without the parts that follow the camera
+            // (centre, rotation, camera position), the layers, the biome and shape tables
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            for b in 0..8 {
+                let body = &f.planets[b * 272..(b + 1) * 272];
+                for o in [12, 28, 44, 60, 76, 92] {
+                    std::hash::Hash::hash(&body[o..o + 4], &mut hs);
+                }
+                std::hash::Hash::hash(&body[96..], &mut hs);
+            }
+            let after_bodies = 8 * 272;
+            let layers_end = after_bodies + 96 * 64;
+            std::hash::Hash::hash(&f.planets[after_bodies..layers_end], &mut hs);
+            std::hash::Hash::hash(&f.planets[layers_end + 64 + 16..], &mut hs);
+            self.shape_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
+            let s = &mut self.shape_slots;
+            slotted = Some([
+                Self::slot_nodes(s, f.planets, &f.nodes[..n_nodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &f.water_nodes[..n_wnodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &f.shadow_nodes[..n_snodes], &mut bake),
+            ]);
+            if !bake.is_empty() {
+                // the list ends with a node without a place (see shape_bake.wgsl)
+                let mut end = bake[0];
+                end.info = crate::shape::BAKE_NO_SLOT << 16;
+                bake.push(end);
+                q.write_buffer(&self.bake_nodes_buf, 0, bytemuck::cast_slice(&bake));
+                bake.pop();
+            }
+        }
+        let (nodes_up, wnodes_up, snodes_up): (&[Node], &[Node], &[Node]) = match &slotted {
+            Some(s) => (&s[0], &s[1], &s[2]),
+            None => (&f.nodes[..n_nodes], &f.water_nodes[..n_wnodes], &f.shadow_nodes[..n_snodes]),
+        };
+        if n_nodes > 0 {
+            q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(nodes_up));
+        }
         if n_wnodes > 0 {
-            q.write_buffer(&self.water_nodes_buf, 0, bytemuck::cast_slice(&f.water_nodes[..n_wnodes]));
+            q.write_buffer(&self.water_nodes_buf, 0, bytemuck::cast_slice(wnodes_up));
         }
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
@@ -1336,9 +1433,8 @@ impl Renderer {
         if n_xf > 0 {
             q.write_buffer(&self.tile_xf_buf, 0, bytemuck::cast_slice(&f.tile_xf[..n_xf]));
         }
-        let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
         if n_snodes > 0 {
-            q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(&f.shadow_nodes[..n_snodes]));
+            q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));
         }
         let n_ents = f.entities.len().min(MAX_ENTS);
         if n_ents > 0 {
@@ -1385,6 +1481,13 @@ impl Renderer {
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
                 cpass.dispatch_workgroups(n_tufts.div_ceil(64).min(65535), n_tufts.div_ceil(64 * 65535).max(1), 1);
+            }
+            // (ground agent) the shape multipliers of the terrain nodes that are new this frame (counted with "grass prep")
+            if let (false, Some(bg)) = (bake.is_empty(), &self.bg_shape_bake) {
+                cpass.set_pipeline(&self.p_shape_bake);
+                cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                cpass.set_bind_group(1, bg, &[]);
+                cpass.dispatch_workgroups((bake.len() * crate::shape::BAKE_ROW * crate::shape::BAKE_ROW).div_ceil(64) as u32, 1, 1);
             }
         }
         // shadow cascades
