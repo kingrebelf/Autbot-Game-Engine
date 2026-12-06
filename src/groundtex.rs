@@ -784,6 +784,20 @@ mod tests {
         let _ = img.save(format!("{dir}/leaf_cards.png"));
     }
 
+    /// Where the heights of each layer lie (alpha of the first texture), for the relief table:
+    /// `cargo test --release ground_height_stats -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ground_height_stats() {
+        let n = 512;
+        for (i, ly) in build_ground(n).iter().enumerate() {
+            let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
+            h.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let q = |f: f32| h[((h.len() - 1) as f32 * f) as usize];
+            println!("layer {i}: min {:.3} p2 {:.3} p10 {:.3} p50 {:.3} p90 {:.3} p98 {:.3} max {:.3}", h[0], q(0.02), q(0.1), q(0.5), q(0.9), q(0.98), h[h.len() - 1]);
+        }
+    }
+
     /// Visual check without a GPU: `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored`
     /// writes each layer's albedo and a sun-lit preview (albedo x N.L x AO, light from the upper left).
     #[test]

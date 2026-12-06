@@ -386,7 +386,12 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
 // ----------------------------------------------------------------- terrain shape field
 // Twin of src/shape.rs (Shape::flat_mul, field_q, field_apply): keep the numbers the same, a test compares them.
 
-fn shape_on(b: u32) -> bool { return PL.bodies[b].shape0.x != 0.0; }
+// The shape field is compiled in only where a shaped body is in the system: the renderer builds the
+// pipelines that read terrain heights twice, and the second set has this constant set to true
+// (Renderer::module_shaped). With the field merely present behind a uniform test, every terrain,
+// shadow, water and grass vertex of an unshaped planet paid for it (2 ms a frame at High 1440p).
+const SHAPE_CODE: bool = false;
+fn shape_on(b: u32) -> bool { return SHAPE_CODE && PL.bodies[b].shape0.x != 0.0; }
 fn shape_has_lut(b: u32) -> bool { return PL.bodies[b].shape1.z != 0.0; }
 
 // The multipliers of one place (FieldQ in shape.rs); rug and mtn already hold the flatness.
