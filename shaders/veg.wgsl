@@ -242,7 +242,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
         let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
         let own = rand_u(sid * 23u + 9u);
-        if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
+        // (sagebrush keeps its silver leaves through any drought)
+        if ((mat == MAT_LEAF && (inst.packed & 0x3fu) != 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
             let d = dryk * (0.45 + 0.55 * own);
             let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
@@ -280,7 +281,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (is_shadow) { o.opos = trot * (world - inst.pos); }
     o.onormal = v.normal.xyz;
     // Far trees dissolve into the terrain canopy layer.
-    o.basis = trot * o.basis;
+    // (not the stones' hue: turned with the tile's frame it came out as any colour, neon green in the tundra)
+    if (mat != MAT_TRIPLANAR) { o.basis = trot * o.basis; }
+    // sagebrush (archetype 62, ARCH_SAGEBRUSH in treegen.rs): its leaves are felted with silver hairs.
+    // (a leaf does not use the basis: a length above 1 marks it for veg_material)
+    if (mat == MAT_LEAF && (inst.packed & 0x3fu) == 62u) { o.basis = vec3f(0.0, 2.0, 0.0); }
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
     // a thinned-out tree that comes back as the camera approaches fades in
     o.fade = min(o.fade, veg_thin_fade(d, arch.bound.y * base_scale, arch.thin.xy, sid));
@@ -595,6 +600,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
         let plate = smoothstep(14.0, 45.0, dist);
         m.albedo = a.rgb * i.color;
+        if (i.basis.y > 1.5) {
+            // sagebrush: silvery grey-green, hardly any of the leaf green left
+            let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+            m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);
+        }
         // the inside of a crown is dark: leaves there see little sky and less sun
         m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.

@@ -673,6 +673,65 @@ mod tests {
         }
     }
 
+    /// Summits around the far-terrain review spot (w8_shots.sh): where the mountains are and how high.
+    #[test]
+    #[ignore]
+    fn find_far_summits() {
+        use crate::universe::{Cosmos, Universe};
+        let mut cosmos = Cosmos::build(Universe::default_system(1337, 320_000.0), 1337, 40.0).unwrap();
+        let home = cosmos.home;
+        let sp = match cosmos.bodies[home].def.spawn {
+            Some(sp) => sp,
+            None => cosmos.pick_spawn(home),
+        };
+        cosmos.bodies[home].def.spawn = Some(sp);
+        let site = cosmos.site(home, sp[0], sp[1]);
+        let body = cosmos.bodies[home].data.clone();
+        let (cx, cz) = (34726.0, -13853.0);
+        let mut tops: Vec<(f32, f64, f64)> = Vec::new();
+        for zi in -80..=80 {
+            for xi in -80..=80 {
+                let (x, z) = (cx + xi as f64 * 250.0, cz + zi as f64 * 250.0);
+                let h = body.height_dir(site.dir(x, z), &[]);
+                tops.push((h, x, z));
+            }
+        }
+        tops.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        let mut shown: Vec<(f32, f64, f64)> = Vec::new();
+        for t in tops {
+            if shown.iter().all(|s| (s.1 - t.1).hypot(s.2 - t.2) > 2500.0) {
+                println!("summit {:.0} m at {:.0},{:.0}  ({:.1} km from the spot, yaw {:.0})", t.0, t.1, t.2, (t.1 - cx).hypot(t.2 - cz) / 1000.0, (t.1 - cx).atan2(-(t.2 - cz)).to_degrees());
+                shown.push(t);
+                if shown.len() >= 12 { break; }
+            }
+        }
+        println!("ground at the spot: {:.0} m, sea level {:.0}", body.height_dir(site.dir(cx, cz), &[]), body.sea_level);
+        // open, level ground 3 to 6 km short of the highest summit, for an eye-level view of it
+        if let Some(top) = shown.first() {
+            let mut n = 0;
+            'scan: for zi in (-30..=30).rev() {
+                for xi in -30..=30 {
+                    let (x, z) = (top.1 + xi as f64 * 200.0, top.2 + zi as f64 * 200.0);
+                    let d = (x - top.1).hypot(z - top.2);
+                    if !(3000.0..6000.0).contains(&d) {
+                        continue;
+                    }
+                    let dir = site.dir(x, z);
+                    let up = dir.as_vec3();
+                    let h = body.height_dir(dir, &[]);
+                    let nrm = body.normal_dir(dir, &[], 2.0);
+                    let slope = 1.0 - nrm.dot(up);
+                    let dens = body.forest_density(crate::procgen::WPos::from_d(dir * body.radius), up, h, slope);
+                    if h > body.sea_level + 15.0 && dens < 0.02 && slope < 0.01 {
+                        println!("meadow at {x:.0},{z:.0} ({h:.0} m), {:.1} km from the summit, yaw to it {:.0}", d / 1000.0, (top.1 - x).atan2(-(top.2 - z)).to_degrees());
+                        n += 1;
+                        if n >= 12 { break 'scan; }
+                    }
+                }
+            }
+        }
+    }
+
     /// Lists camera sites for ground screenshots (flat / 20-30 degree slope, forest / meadow)
     /// on the default home planet: `cargo test --release find_shot_sites -- --ignored --nocapture`
     #[test]

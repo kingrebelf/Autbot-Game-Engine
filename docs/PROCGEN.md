@@ -192,9 +192,9 @@ The biome decides what grows on the terrain and how it is coloured.
 | `vegetation` | `false` for a bare body: no trees, no ground cover, no grass |
 | `forest_wavelength` | size of forest and meadow patches in metres |
 | `forest_lo`, `forest_hi` | thresholds on the forest noise (0..1): below `lo` is open ground, above `hi` dense forest |
-| `treeline` | `[start, end]` heights where the forest thins out and stops |
+| `treeline` | `[start, end]` heights where the forest thins out and stops (default 520 to 700 m). Above it the ground turns to thin turf, scree and rock |
 | `conifer_wavelength`, `conifer_line` | size of the broadleaf and conifer regions, and the `[start, end]` heights over which conifers take over |
-| `snow_line` | `[start, end]` heights where snow appears |
+| `snow_line` | `[start, end]` heights where snow appears (default 980 to 1130 m; it reaches lower in gullies and on the shaded side) |
 | `polar` | metres added to the height near the poles when the lines above are evaluated, so high latitudes are colder |
 | `tint_a`, `tint_b` | two rock and soil colours `[r, g, b]` that the ground shader mixes |
 

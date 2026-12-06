@@ -40,4 +40,4 @@ then W5 and W8 with the terrain work, then W4, W6 and W7.
 | W3 Planet from orbit | partly done: clouds and weather systems from above, day and night side, terminator. Open: biome colours and snow far away on biome-mix planets, city lights, cloud shadows from orbit |
 | W5 Water | partly done: shore foam. Open: whitecaps and swell with wind, wet sand, rivers, waterfalls |
 | W4 Weather | partly done: `cloud_cover` and `rain` settings and `weather` presets (clear, fair, cloudy, overcast, drizzle, rain, storm, fog) with grey light, falling rain and wet ground. Open: snow, lightning, puddles, splashes, rain sound, weather that changes by itself and by climate |
-| W8 Far terrain | next |
+| W8 Far terrain | partly done: drifts of dry, rank and thin ground from 50 m to kilometres, tone drift and relief of the far canopy, an alpine zone of scree and rock above a lower tree line, a snow line that reaches down gullies, gullies and ribs on far slopes. Open: single crowns in the far canopy (the canopy layer starts beyond the tree distance, where a crown is under a pixel), gullies are shading and material only, the silhouette of far mountains is still the smooth mesh |
