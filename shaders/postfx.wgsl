@@ -485,7 +485,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     c = pow(c, vec3f(1.0 / 2.2));
     c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
     let l = luma(c);
-    c = mix(vec3f(l), c, G.post.y);
+    // in the dark the eye loses colour and what is left leans blue
+    let dk = G.style.y;
+    c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * dk));
+    c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), dk);
     let line_r = i32(max(round(dims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines

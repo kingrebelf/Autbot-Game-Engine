@@ -871,6 +871,11 @@ impl Engine {
             _ => (Vec3::new(0.3, 0.9, 0.3).normalize(), 0.9),
         };
         let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
+        // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
+        // horizon. Night stays dark instead of being exposed up to look like day.
+        let dark = noise::smoothstep(0.03, 0.26, -sin_el) * (1.0 - in_space);
+        // moonlight comes up as the twilight goes, and is far weaker than the afterglow
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
         let sd = s.shadow_distance;
         let splits = [0.1, sd * 0.035, sd * 0.11, sd * 0.32, sd];
         // camera position relative to the anchor point (y = height above the datum)
@@ -1144,6 +1149,8 @@ impl Engine {
             self.renderer.upload_tiles(&[up], &[]);
         }
         let s = &self.settings;
+        // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
+        // horizon. Night stays dark instead of being exposed up to look like day.
         let exposure = s.exposure * (1.0 + 5.0 * night) * self.exposure_adapt;
         let tree_max = self.forest.layer_radius(0);
         let planet_c = -(a * eye);
@@ -1171,8 +1178,9 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
-            style: [crate::settings::style_id(&s.style) as f32, 0.0, 0.0, 0.0],
-            post: [s.exposure, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            style: [crate::settings::style_id(&s.style) as f32, dark, 0.0, 0.0],
+            sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
+            post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
