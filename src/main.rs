@@ -44,6 +44,7 @@ mod savegame;
 mod input;
 mod audio;
 mod audio_dsp;
+mod package;
 
 use engine::Engine;
 use player::Mode;
@@ -82,6 +83,8 @@ COMMANDS
   tools [--markdown]   list every agent tool (JSON, or a Markdown reference)
   shot --out a.png     render one screenshot and exit
   bench                timed fly-through, prints frame times
+  package --game <dir> --out <dir> [--exe <engine> --target windows|linux|macos]
+                       make a game folder (with game.json) into a folder for players
   help | version
 
 OPTIONS
@@ -98,6 +101,8 @@ OPTIONS
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   --no-audio               no sound (headless engines compute sound without playing it)
+  --game <dir>             run the game in this folder (its game.json); a packaged game
+                           runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
@@ -132,6 +137,11 @@ pub struct Opts {
     pub no_api: bool,
     pub no_help: bool,
     pub no_audio: bool,
+    /// A game folder (with game.json) to run or package.
+    pub game: Option<String>,
+    /// package: the engine executable and system to package for.
+    pub exe: Option<String>,
+    pub target: Option<String>,
     pub cam: Option<[f32; 5]>,
     pub time: Option<f32>,
     pub hud: bool,
@@ -147,8 +157,8 @@ pub struct Opts {
     pub speed: Option<f32>,
 }
 
-pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -182,6 +192,9 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         no_api: false,
         no_help: false,
         no_audio: false,
+        game: None,
+        exe: None,
+        target: None,
         cam: None,
         time: None,
         hud: false,
@@ -237,6 +250,15 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--no-api" => o.no_api = true,
             "--no-help" => o.no_help = true,
             "--no-audio" => o.no_audio = true,
+            "--game" => o.game = Some(value(args, &mut i, a)?),
+            "--exe" => {
+                o.exe = Some(value(args, &mut i, a)?);
+                forward = false;
+            }
+            "--target" => {
+                o.target = Some(value(args, &mut i, a)?);
+                forward = false;
+            }
             "--hud" => o.hud = true,
             "--markdown" => o.markdown = true,
             "--frames" => {
@@ -416,6 +438,7 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
     let (archs, forest) = engine::build_world(&b.settings);
     let r = Renderer::new(gpu, format, w, h, b.settings.msaa, b.settings.shadow_resolution, &archs, forest.total_slots);
     let mut e = Engine::new(r, b.settings.clone(), archs, forest);
+    package::apply(&mut e);
     if let (Some(scene), Some(path)) = (&b.scene, &o.scene) {
         // the settings were already resolved (scene + player choices + command line)
         let mut scene = scene.clone();
@@ -933,7 +956,7 @@ impl App {
         if mon_size.0 > 0 && (size.0 > mon_size.0 || size.1 > mon_size.1) {
             size = (size.0.min(mon_size.0), size.1.min(mon_size.1));
         }
-        let mut attrs = Window::default_attributes().with_title("Autbot Engine").with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200)).with_window_icon(splash::window_icon());
+        let mut attrs = Window::default_attributes().with_title(package::window_title()).with_inner_size(winit::dpi::PhysicalSize::new(size.0, size.1)).with_min_inner_size(winit::dpi::PhysicalSize::new(320, 200)).with_window_icon(splash::window_icon());
         if fullscreen {
             attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
@@ -1215,7 +1238,7 @@ impl App {
         }
         st.window.pre_present_notify();
         st.engine.renderer.queue.present(frame);
-        st.window.set_title(&format!("Autbot Engine - {:.0} fps{}", st.engine.fps, if st.engine.agent.paused { " (paused)" } else { "" }));
+        st.window.set_title(&format!("{} - {:.0} fps{}", package::window_title(), st.engine.fps, if st.engine.agent.paused { " (paused)" } else { "" }));
     }
 }
 
@@ -1384,8 +1407,21 @@ fn install_panic_hook() {
     }));
 }
 
-fn run(o: Opts) -> Result<(), String> {
+fn run(mut o: Opts) -> Result<(), String> {
+    if matches!(o.command.as_str(), "play" | "headless")
+        && let Some(note) = package::resolve(o.game.clone().as_deref(), &mut o)? {
+            log::info!("game: {note}");
+        }
     match o.command.as_str() {
+        "package" => {
+            let game = o.game.clone().ok_or("package needs --game <folder with game.json>")?;
+            if o.out == "shot.png" {
+                return Err("package needs --out <folder>".into());
+            }
+            let r = package::package(std::path::Path::new(&game), std::path::Path::new(&o.out), o.exe.as_deref().map(std::path::Path::new), o.target.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
+            Ok(())
+        }
         "help" => {
             println!("{CLI_HELP}");
             Ok(())

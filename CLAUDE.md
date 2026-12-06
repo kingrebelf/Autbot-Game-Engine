@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 97 tools. They are available three ways, with the same names and
+You control a running game engine through 100 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -74,6 +74,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
   gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
   See [docs/AUDIO.md](docs/AUDIO.md).
+- **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
+  `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
+  game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12

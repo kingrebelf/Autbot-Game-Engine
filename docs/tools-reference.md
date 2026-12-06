@@ -1371,3 +1371,40 @@ No parameters.
 
 Returns: `{stopped}`
 
+## games
+
+### `create_game`
+
+Make a game folder from the world as it is now: game.json (name, start scene, destruction profile, game actions) and scenes/start.json. Edit game.json to set the window title, preset, admin and whether the agent API stays on.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | yes | Folder for the game (created). |
+| `name` | string | yes | The game's name. |
+| `overwrite` | boolean | no | Replace an existing game.json and start scene. |
+
+Returns: `{game, manifest, start_scene, actions}`
+
+### `check_game`
+
+Check a game folder's game.json: required fields, that the start scene exists and parses, preset, destruction profile and action bindings.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | yes | The game folder. |
+
+Returns: `{ok, manifest, problems}`
+
+### `package_game`
+
+Package a game folder for players: copies the game (without saves, screenshots or personal settings), this engine's executable named after the game, launchers, a README and the Autbot licence into an empty folder. The packaged game starts straight into its start scene with the Autbot splash. Also: autbot package --game <dir> --out <dir>.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `game` | string | yes | The game folder (with game.json). |
+| `out` | string | yes | Output folder: new, empty, or an earlier package of this game. |
+| `exe` | string | no | Engine executable to ship instead of this one (to package for another system). |
+| `target` | string | no | windows, linux or macos (default: this system). One of: windows, linux, macos. |
+
+Returns: `{game, version, target, out, executable, launchers, files, bytes}`
+
