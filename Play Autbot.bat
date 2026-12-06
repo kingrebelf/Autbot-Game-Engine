@@ -29,7 +29,9 @@ rem After that the choices you make in the Esc menu are kept in autbot_settings.
 set "FIRST="
 if not exist "autbot_settings.json" set "FIRST=--preset auto --fullscreen"
 set "SCENE="
+rem The start world: every biome in equal patches, with a town of each style near the spawn.
 if exist "scenes\vertical_slice.json" set "SCENE=--scene scenes\vertical_slice.json"
+if exist "scenes\showcase.json" set "SCENE=--scene scenes\showcase.json"
 
 echo Starting Autbot Engine (%EXE%)
 echo   F1 or H = controls    Esc = menu    ` or T = console

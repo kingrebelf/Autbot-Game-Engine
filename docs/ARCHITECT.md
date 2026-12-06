@@ -137,7 +137,7 @@ not errors. Stairs, access and structure are always errors.
 as bodies with roofs shaped by their roof type, landmarks by form (stadium bowls, domes and minarets, church towers
 and spires, stepped pyramids and pagodas, skyscrapers with setbacks, stone circles, windmills), walls and towers,
 wells, lights, runways, fields. Interiors are drawn as floors, walls with door and window openings, stairs tread by
-tread, railings, furniture and lights. The engine draws at most 4096 entities; landmarks are drawn first and
+tread, railings, furniture and lights. The engine draws the nearest 16384 entities and builds at most that many; landmarks are drawn first and
 anything left out is listed under `built.skipped`.
 
 Building a settlement also makes room for it, as builders do: the forest is cleared over the built-up area and over

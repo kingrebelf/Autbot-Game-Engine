@@ -67,6 +67,24 @@ Console paths cannot contain spaces.
 }
 ```
 
+## `build`
+
+A list of tool calls run after everything else has loaded, so a scene can say *what* to build instead of carrying
+every entity:
+
+```json
+"build": [
+  {"method": "plan_settlement", "params": {"era": "medieval", "region": "western_europe", "settlement": "village",
+   "x": 0, "z": -1000, "find_site": false, "seed": 7, "build": true, "nav": true}}
+]
+```
+
+Allowed methods: `plan_settlement`, `plan_building`, `plan_road`, `nav_add`, `spawn_npc`, `edit_terrain`. Other keys
+in an entry (such as `_what`) are ignored. `load_scene` runs the list before it answers; the game window starts in a
+scene first and runs the list one call per frame, so the world is on screen while its towns go up. A failing call
+is reported as a warning (`build[i] method: ...`) and the rest still run. Saving the world writes the built
+entities, so a saved copy no longer needs the list.
+
 ## Loading rules
 
 - **Every top-level key is optional.** A key that is present replaces that part of the world; a key that is
@@ -212,7 +230,8 @@ Checklist for hand-written scenes:
 
 | File | Content |
 | --- | --- |
-| `scenes/vertical_slice.json` | A cabin, a watchtower, a bobbing lantern and a planted oak in a flattened forest clearing. A legacy scene with a full `settings` block. `Play Autbot.bat` starts in it. |
+| `scenes/showcase.json` | The start world (`Play Autbot.bat`, `play.sh`): Terra with every Earth biome in equal 2.5 km patches (`climate.showcase_km`), seed 244, spawn at latitude 0, longitude 0 in the temperate forest, and a `build` list that raises seven towns of different eras and regions within 5 km of the spawn when it loads. |
+| `scenes/vertical_slice.json` | A cabin, a watchtower, a bobbing lantern and a planted oak in a flattened forest clearing. A legacy scene with a full `settings` block. The launchers used to start in it. |
 | `scenes/species_lineup.json` | One of each of the 24 vegetation archetypes in a row. |
 | `examples/village_meadow.json` | Six cottages, a well and flickering lanterns on a flattened meadow; 40 entities, built by `examples/build_village.ps1`. |
 | `examples/gltf_import.json` | Three instances of a generated glTF cottage and a planted oak. Written by hand. |

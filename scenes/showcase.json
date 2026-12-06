@@ -1,0 +1,310 @@
+{
+ "_about": "Showcase world: every Earth biome in equal 2.5 km patches (climate.showcase_km) that repeat over Terra, and one town of each style built near the spawn when the scene loads. Delete the build list for an empty planet.",
+ "engine": "autbot",
+ "version": "0.1.0",
+ "settings": {
+  "seed": 244,
+  "time_of_day": 10.0,
+  "cloud_cover": 0.25
+ },
+ "universe": {
+  "active": [
+   0,
+   0
+  ],
+  "galaxies": [
+   {
+    "name": "Home Galaxy",
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "systems": [
+     {
+      "bodies": [
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "star",
+        "mass": 2.68e+28,
+        "name": "Helion",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 0.0,
+         "period": 0.0,
+         "semi_major_axis": 0.0
+        },
+        "parent": "",
+        "preset": "",
+        "radius": 70000000.0,
+        "rotation_period": 0.0,
+        "seed": 1,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 365.02693877551013,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 1.0,
+        "axial_tilt": 20.8,
+        "biome": null,
+        "biomes": "all",
+        "climate": {
+         "contrast": 1.0,
+         "showcase_km": 2.5,
+         "temperature": 1.0,
+         "wetness": 1.0
+        },
+        "kind": "planet",
+        "mass": 1.5051603236439917e+22,
+        "name": "Terra",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 40.0,
+         "period": 0.0,
+         "semi_major_axis": 15000000000.0
+        },
+        "parent": "Helion",
+        "preset": "earthlike",
+        "radius": 320000.0,
+        "rotation_period": 85543.66179447024,
+        "seed": 244,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 302.6658008469576,
+        "surface_gravity": 9.81,
+        "terrain": null,
+        "tilt_azimuth": 41.80189711033999
+       },
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "moon",
+        "mass": 8.738387773449206e+19,
+        "name": "Selene",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 18.0,
+         "mean_anomaly": 205.0,
+         "period": 0.0,
+         "semi_major_axis": 4800000.0
+        },
+        "parent": "Terra",
+        "preset": "moon",
+        "radius": 60000.0,
+        "rotation_period": 0.0,
+        "seed": 23335,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 1.62,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 0.25,
+        "axial_tilt": 25.0,
+        "biome": null,
+        "kind": "planet",
+        "mass": 2.0437039256817503e+21,
+        "name": "Rust",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 2.0,
+         "mean_anomaly": 130.0,
+         "period": 0.0,
+         "semi_major_axis": 26000000000.0
+        },
+        "parent": "Helion",
+        "preset": "desert",
+        "radius": 192000.0,
+        "rotation_period": 90000.0,
+        "seed": 56167,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 3.7,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       }
+      ],
+      "name": "Helion System",
+      "position": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ]
+   }
+  ],
+  "home": "Terra",
+  "name": "Autbot Universe"
+ },
+ "build": [
+  {
+   "method": "edit_terrain",
+   "params": {
+    "kind": "clear",
+    "x": 0,
+    "z": -60,
+    "radius": 110,
+    "falloff": 25
+   },
+   "_what": "a glade at the spawn, looking north to the medieval village"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "medieval_village",
+    "x": 0,
+    "z": -420,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "medieval",
+    "region": "western_europe",
+    "settlement": "village",
+    "wealth": "middle",
+    "population": 450,
+    "describe": "walled"
+   },
+   "_what": "Medieval walled village (Western Europe)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "industrial_town",
+    "x": 0,
+    "z": 1200,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "industrial",
+    "region": "western_europe",
+    "settlement": "town",
+    "wealth": "working",
+    "population": 3000
+   },
+   "_what": "Industrial-era mill town (Western Europe)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "roman_town",
+    "x": -2400,
+    "z": -1200,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "ancient",
+    "region": "mediterranean",
+    "settlement": "town",
+    "wealth": "middle",
+    "population": 2500,
+    "describe": "grid"
+   },
+   "_what": "Ancient Roman town (Mediterranean)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "desert_town",
+    "x": -2500,
+    "z": -3600,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "medieval",
+    "region": "middle_east",
+    "settlement": "town",
+    "wealth": "working",
+    "population": 2500,
+    "describe": "walled"
+   },
+   "_what": "Medieval market town (Middle East)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "american_suburb",
+    "x": -2400,
+    "z": 1300,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "suburb",
+    "wealth": "affluent",
+    "population": 2500
+   },
+   "_what": "Modern suburb (North America)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "japanese_village",
+    "x": 2400,
+    "z": -1200,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "early_modern",
+    "region": "east_asia",
+    "settlement": "town",
+    "wealth": "working",
+    "population": 1200
+   },
+   "_what": "Edo-period town (East Asia)"
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "future_city",
+    "x": 2400,
+    "z": 1300,
+    "find_site": false,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "near_future",
+    "region": "north_america",
+    "settlement": "city",
+    "wealth": "affluent",
+    "population": 12000,
+    "max_buildings": 500
+   },
+   "_what": "Near-future city centre"
+  }
+ ]
+}

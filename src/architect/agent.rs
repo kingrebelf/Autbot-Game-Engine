@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-const ENTITY_LIMIT: usize = 4096;
+const ENTITY_LIMIT: usize = crate::renderer::MAX_ENTS;
 
 struct EngineGround<'a>(&'a Engine);
 
@@ -257,6 +257,8 @@ fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
 
 /// Terrain edits kept free for the player and other tools.
 const STAMP_RESERVE: usize = 32;
+/// Most terrain edits one settlement spends on clearing its fields.
+const FIELD_STAMPS: usize = 10;
 
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
 /// groups of fields, and trees taken out along roads and on outlying sites.
@@ -316,8 +318,12 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
         }
     }
     groups.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    // the biggest field groups get clearings, but no more than FIELD_STAMPS, so the next town still has
+    // edits for its own built-up area; the rest lose their trees one by one
+    let mut field_room = room.min(FIELD_STAMPS);
     for (c, r) in groups {
-        if room > 0 {
+        if field_room > 0 {
+            field_room -= 1;
             stamps.push(StampDef { x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
             clear.push((c, r + 3.0));
             room -= 1;

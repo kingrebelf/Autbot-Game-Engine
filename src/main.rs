@@ -438,11 +438,13 @@ fn boot(o: &Opts, adapter: &wgpu::AdapterInfo, strict: bool) -> Result<Boot, Str
     Ok(Boot { settings, scene, cfg, notes })
 }
 
-fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, b: &Boot, o: &Opts) -> Result<Engine, String> {
+fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, b: &Boot, o: &Opts, defer_builds: bool) -> Result<Engine, String> {
     let t0 = Instant::now();
     let (archs, forest) = engine::build_world(&b.settings);
     let r = Renderer::new(gpu, format, w, h, b.settings.msaa, b.settings.shadow_resolution, &archs, forest.total_slots);
     let mut e = Engine::new(r, b.settings.clone(), archs, forest);
+    // (the game window shows the world first and builds a start scene's towns over the first frames)
+    e.defer_builds = defer_builds;
     package::apply(&mut e);
     if let (Some(scene), Some(path)) = (&b.scene, &o.scene) {
         // the settings were already resolved (scene + player choices + command line)
@@ -455,6 +457,8 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
+    // (later scenes, loaded by agents, build at once as before; the start scene's towns are already queued)
+    e.defer_builds = false;
     for n in &b.notes {
         e.console.print(format!("note: {n}"));
     }
@@ -470,7 +474,7 @@ fn offscreen_engine(o: &Opts) -> Result<Engine, String> {
     let gpu = init_gpu(None, new_instance())?;
     let b = boot(o, &gpu.adapter.get_info(), true)?;
     let (w, h) = o.size.unwrap_or((1600, 900));
-    make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, w, h, &b, o)
+    make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, w, h, &b, o, false)
 }
 
 fn check_device() -> Result<(), String> {
@@ -1003,13 +1007,13 @@ impl App {
             }
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
-        let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o) {
+        let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o, true) {
             Ok(e) => e,
             Err(scene_err) => {
                 // a scene that parses but cannot be loaded: play the default world and say why
                 let mut b2 = boot(&Opts { scene: None, ..o.clone() }, &gpu.adapter.get_info(), false)?;
                 b2.notes.push(format!("{scene_err}. Showing the default world instead."));
-                make_engine(&gpu, format, config.width, config.height, &b2, o)?
+                make_engine(&gpu, format, config.width, config.height, &b2, o, true)?
             }
         };
         let mut port = None;
