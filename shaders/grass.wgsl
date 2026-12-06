@@ -171,7 +171,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     let w = width * (1.0 - t * 0.8);
     // bend: own curvature plus gusty wind
     let time = G.cam_pos.w;
-    let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2 + 0.4) * G.fog.w;
+    let gust = wind_gust(p, time);
+    let wind = ((sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2) * (0.35 + 0.65 * gust) + 0.1 + 1.0 * gust) * G.fog.w;
     let bend = dir * lean * t * t + vec2f(1.0, 0.35) * wind * 0.22 * t * t;
     let off = perp * s * w + bend * height;
     let rise = height * (t - 0.32 * lean * t * t);
@@ -180,7 +181,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.45);
-    o.color = grass_tinted(grass_albedo(p, bseed, t), tb.tint);
+    // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
+    o.color = grass_tinted(grass_albedo(p, bseed, t), tb.tint) * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     o.t = t;
     o.side = s;
     return o;
@@ -223,7 +225,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6);
     let time = G.cam_pos.w;
-    let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + 0.4) * G.fog.w;
+    let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     let q = d + perp * s * 0.085 + top * t;
     // the root follows the slope of the ground under the tuft
@@ -232,7 +234,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint);
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint) * (1.0 + 0.12 * wind_gust(p, time) * t * min(G.fog.w, 1.5));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;

@@ -86,6 +86,18 @@ fn rot2(p: vec2f) -> vec2f {
     return vec2f(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y);
 }
 
+// Gusts: patches of stronger wind 50 to 150 m across that travel downwind at about 9 m/s, wider across the
+// wind than along it, with smaller puffs riding on them. 0 in a lull, about 1 in a gust. Grass and crowns
+// both read it, so a gust is seen crossing a meadow and then reaching the trees behind it.
+fn wind_gust(p: vec2f, t: f32) -> f32 {
+    let wd = vec2f(0.9439, 0.3304);
+    let q = p - wd * (t * 9.0);
+    let a = vec2f(dot(q, wd), dot(q, vec2f(-wd.y, wd.x)));
+    let n1 = vnoise_d(a * vec2f(0.021, 0.009), 71u).x;
+    let n2 = vnoise_d(a * vec2f(0.075, 0.034) + vec2f(t * 0.4, 0.0), 72u).x;
+    return smoothstep(-0.25, 0.65, n1 + 0.3 * n2);
+}
+
 fn fbm(p_in: vec2f, octaves: u32, s: u32) -> f32 {
     var p = p_in;
     var a = 0.0;
