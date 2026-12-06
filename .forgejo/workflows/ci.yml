@@ -1,0 +1,55 @@
+name: CI
+
+# Runs on Ben's own Forgejo server (the Max AI server), not on GitHub.
+# Forgejo reads .forgejo/workflows/ and ignores .github/workflows/ when this
+# folder exists. The runner label "autbot-linux" is a Docker image built on the
+# server with Rust, clippy, Node (for actions/checkout) and the Linux libraries.
+# Windows and macOS builds are not run here (the server is Linux only).
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Leave most of the server's CPU threads to the AI services.
+  CARGO_BUILD_JOBS: "16"
+
+jobs:
+  build-test:
+    name: Build, test and lint (Linux)
+    runs-on: autbot-linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-cargo-
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # GPU tests are skipped (AUTBOT_GPU_TESTS unset), as on GitHub.
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Clippy
+        run: cargo clippy --release --all-targets --locked -- -A clippy::approx_constant
+
+      - name: Check shell scripts
+        run: |
+          for f in play.sh setup.sh bench.sh shot.sh shots.sh ground_shots.sh "Play Autbot.command"; do
+            bash -n "$f"
+            test -x "$f" || { echo "$f is not executable (git update-index --chmod=+x)"; exit 1; }
+          done
+
+      - name: Smoke test (CLI)
+        run: |
+          target/release/autbot version
+          target/release/autbot tools > /dev/null
