@@ -1121,6 +1121,7 @@ impl Engine {
             ..bytemuck::Zeroable::zeroed()
         };
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
+        let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         if with_hud {
             crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
