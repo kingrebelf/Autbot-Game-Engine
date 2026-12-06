@@ -3497,7 +3497,11 @@ mod rock_tests {
                 if d.has_water && h < wl + 2.0 { continue; }
                 let n = d.normal_dir(dir, &[], 2.0);
                 let deg = n.dot(dir.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees();
-                if deg > 33.0 && d.rock_kind(WPos::from_d(dir * d.radius)).iter().any(|w| *w > 0.97) {
+                let top = d.rock_kind(WPos::from_d(dir * d.radius)).iter().fold(0.0f32, |a, w| a.max(*w));
+                if deg > 33.0 && top > 0.45 && top < 0.60 {
+                    best.entry("border").or_default().push((deg, x, z, h, format!("between rocks, top weight {top:.2}")));
+                }
+                if deg > 33.0 && top > 0.97 {
                     // a camera 90 m out from the face, looking back at it
                     let (e, s) = (n.dot(sites[b].east.as_vec3()) as f64, n.dot(sites[b].south.as_vec3()) as f64);
                     let l = (e * e + s * s).sqrt().max(1e-6);

@@ -85,7 +85,7 @@ const ROCK_GRANITE: vec3f = vec3f(1.20, 1.12, 1.12);
 const ROCK_LIME: vec3f = vec3f(1.42, 1.37, 1.22);
 const ROCK_SAND_BUFF: vec3f = vec3f(1.42, 1.02, 0.62);
 const ROCK_SAND_RED: vec3f = vec3f(1.22, 0.56, 0.34);
-const ROCK_BASALT: vec3f = vec3f(0.20, 0.21, 0.24);
+const ROCK_BASALT: vec3f = vec3f(0.17, 0.18, 0.21);
 fn rock_tint(w: vec4f, red: f32) -> vec3f {
     return ROCK_GRANITE * w.x + ROCK_LIME * w.y + mix(ROCK_SAND_BUFF, ROCK_SAND_RED, red) * w.z + ROCK_BASALT * w.w;
 }
@@ -913,6 +913,35 @@ fn cells3(p: WPos, k: i32, n: u32, s: u32) -> vec2f {
     return vec2f(f2 - f1, id);
 }
 
+// cells3 with what lies across the nearest border: (0 on the border, this cell's id, the neighbour's
+// id, the direction to the neighbour in body space). For relief between neighbouring blocks of rock.
+struct CellN { d: f32, id: f32, id2: f32, dir: vec3f };
+fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
+    let l = lattice(p, k, n, vec3i(0));
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
+    var f1 = 9.0;
+    var f2 = 9.0;
+    var id = 0.0;
+    var id2 = 0.0;
+    var v1 = vec3f(0.0);
+    var v2 = vec3f(0.0);
+    for (var dz = 0; dz < 2; dz++) {
+        for (var dy = 0; dy < 2; dy++) {
+            for (var dx = 0; dx < 2; dx++) {
+                let off = base + vec3i(dx, dy, dz);
+                let h = hash3(l.c + off, s);
+                let jit = vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15;
+                let v = vec3f(off) + jit - l.f;
+                let d = length(v);
+                let hid = f32(h >> 24u) / 255.0;
+                if (d < f1) { f2 = f1; id2 = id; v2 = v1; f1 = d; id = hid; v1 = v; } else if (d < f2) { f2 = d; id2 = hid; v2 = v; }
+            }
+        }
+    }
+    let dv = v2 - v1;
+    return CellN(f2 - f1, id, id2, dv / max(length(dv), 1e-4));
+}
+
 fn terrain_material(i: VOut) -> GroundMat {
     let dist = length(i.rel);
     let b = i.body;
@@ -1377,7 +1406,8 @@ fn terrain_material(i: VOut) -> GroundMat {
             // ledges wander and break off along the face
             {
                 let wob = vnoise3(wp, 3, 3u, 46u);
-                yb += wob.x * 0.30;
+                // (sandstone is laid flat: its beds wander a third as much, or they read as wind ripples)
+                yb += wob.x * 0.30 * (1.0 - 0.65 * rk_k.z);
                 broken = wob.x;
                 // and their edges are chipped block by block
                 if (dist < 60.0) { yb += vnoise3(wp, 9, 3u, 47u).x * (0.07 * (1.0 - smoothstep(35.0, 60.0, dist))); }
@@ -1613,21 +1643,27 @@ fn terrain_material(i: VOut) -> GroundMat {
         // rain-washed faces are paler, sheltered and seeping ones darker and greener
         // broad weathering: darker damp bands and paler rain-washed ribs, 10 to 60 m across
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
-        rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.30 * smoothstep(0.55, 0.9, moist)) * mix(0.58, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
+        rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
-        if (dist > 150.0) { rk.a = vec4f(mix(rk.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_ROCK, 9.0).rgb * mix(0.62, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(150.0, 700.0, dist) * 0.8), rk.a.a); }
+        if (dist > 150.0) { rk.a = vec4f(mix(rk.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_ROCK, 9.0).rgb * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(150.0, 700.0, dist) * 0.8), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
         if (blk_w > 0.0) {
             let blk = cellular3(wpos_add(wp, (up * rot) * (h * 2.0)), 1, 3u, 44u); // flattened cells: ledges, not cobbles
-            rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.72, 1.10, blk.y) * (1.0 - 0.40 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
+            // (each ledge a shade of its own with a thin dark undercut; the cells used to be dark all
+            // through with pale rims, which from above turned a bluff into a black net)
+            rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.88, 1.08, blk.y) * (1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.10, blk.x))), blk_w), rk.a.a);
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
         // (not in the dry: desert rock is bare from any distance)
         let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
-        rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);
+        // (in the colour of the ground around the rock: a fixed dark green turned whole river bluffs black from above)
+        rk.a = vec4f(mix(rk.a.rgb, g.a.rgb * 0.85, ledge * 0.7), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
-        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
+        // (painted shadow only where the face itself takes the sun: on a face already in shade it
+        // darkened the rock a second time)
+        st_lit = mix(1.0, st_lit, smoothstep(-0.05, 0.20, dot(geo_n, G.sun_dir.xyz)));
+        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), g.a.rgb * (0.65 + 0.3 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         // The rock's own colour and grain.
         {
@@ -1646,13 +1682,35 @@ fn terrain_material(i: VOut) -> GroundMat {
                 }
                 kg *= mix(vec3f(0.94, 0.98, 1.0), vec3f(1.08, 0.97, 0.94), var1);
                 // no beds: a few curved joints metres apart cut it into rounded slabs, each a shade of its own
-                let jf = 1.0 - smoothstep(0.15, 0.7, fpx);
-                if (jf > 0.0) {
+                // (the net is a thing of the near view: from across a valley granite is massive, and a
+                // net drawn there read as dried mud)
+                let nf = 1.0 - smoothstep(40.0, 150.0, dist);
+                let jf = (1.0 - smoothstep(0.15, 0.7, fpx)) * mix(0.2, 1.0, nf);
+                let rf = 1.0 - smoothstep(0.8, 3.0, fpx);
+                if (rf > 0.0) {
                     let jw = vnoise3(wp, 1, 3u, 66u);
-                    let c = cells3(wpos_add(wp, jw.yzw * 1.5), 1, 3u, 67u);
+                    let c = cells3n(wpos_add(wp, jw.yzw * 1.5), 1, 3u, 67u);
                     // (a joint runs for a while and dies out: half the net is closed)
                     let open = smoothstep(-0.30, 0.10, vnoise3(wp, 1, 4u, 68u).x + 0.3 * jw.x);
-                    kg *= mix(1.0, (0.95 + 0.10 * c.y) * (1.0 - 0.28 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.x))), jf);
+                    kg *= mix(1.0, (0.95 + 0.10 * c.id) * (1.0 - 0.28 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.d))), jf);
+                    // Rounded slabs: towards an open joint the rock falls away in a curve, so each slab is a
+                    // low dome that takes the light on one flank and loses it on the other (this is shading
+                    // of the face's own normal, so it shows from as far as a slab covers a few pixels).
+                    let fall = 1.0 - smoothstep(0.0, 0.34, c.d);
+                    let gw = open * rf * rk_k.x * rock_w * mix(0.22, 1.0, nf);
+                    joint_g += c.dir * (fall * fall * 0.75 * gw);
+                    kg *= 1.0 - 0.16 * fall * fall * fall * gw;
+                    // Exfoliation: the dome sheds shells a hand to an arm thick; each ends in a small step
+                    // that runs round the slab, some of them only.
+                    let sh = c.d * 3.2 + 0.45 * jw.x + 0.2 * var2;
+                    let shk = floor(sh);
+                    let she = sh - shk;
+                    let shell = step(0.45, hashf(i32(shk), i32(c.id * 255.0), 69u)) * step(0.5, sh) * (1.0 - smoothstep(0.3, 1.2, fpx)) * nf * rk_k.x * rock_w;
+                    if (shell > 0.0) {
+                        let edge = 1.0 - smoothstep(0.0, max(0.05, fpx * 1.2), she);
+                        joint_g += c.dir * (edge * 0.6 * shell);
+                        kg *= 1.0 - 0.20 * edge * (1.0 - smoothstep(0.0, 0.02, she)) * shell;
+                    }
                 }
             }
             if (rk_k.y > 0.0) {
@@ -1672,11 +1730,29 @@ fn terrain_material(i: VOut) -> GroundMat {
                 // basalt: columns, polygons of about 0.7 m that stand through the whole flow
                 let cf = (1.0 - smoothstep(0.06, 0.30, fpx)) * smoothstep(0.08, 0.22, slope);
                 if (cf > 0.0) {
-                    let c = cells3(wpos_add(wp, (up * rot) * (-h)), 3, 1u, 65u);
-                    kb *= mix(1.0, (0.72 + 0.56 * c.y) * (1.0 - 0.65 * (1.0 - smoothstep(0.0, max(0.05, fpx * 2.5), c.x))), cf);
+                    let c = cells3n(wpos_add(wp, (up * rot) * (-h)), 3, 1u, 65u);
+                    var tone = (0.78 + 0.44 * c.id) * (1.0 - 0.65 * (1.0 - smoothstep(0.0, max(0.05, fpx * 2.5), c.d)));
+                    // On a steep face the columns stand: each is a prism with its own facets, some stand
+                    // a hand prouder than their neighbours and shade them, and their edges catch the light.
+                    // (Level tops stay a pavement of polygons.)
+                    let stand = smoothstep(0.20, 0.42, slope) * cf * rk_k.w * rock_w;
+                    if (stand > 0.0) {
+                        let upb = up * rot;
+                        let dh = c.id2 - c.id;
+                        let rim = 1.0 - smoothstep(0.0, 0.08 + 0.30 * abs(dh), c.d);
+                        let sun_side = dot(G.sun_dir.xyz * rot, c.dir);
+                        tone *= 1.0 - stand * 0.55 * rim * step(0.0, dh) * smoothstep(-0.1, 0.3, sun_side);
+                        var hd = c.dir - upb * dot(c.dir, upb);
+                        joint_g += hd * (rim * stand * select(-0.5, 0.9, dh < 0.0));
+                        let fa = c.id * 37.7;
+                        var fv = vec3f(cos(fa), 0.0, sin(fa));
+                        fv -= upb * dot(fv, upb);
+                        joint_g += fv * (0.32 * stand);
+                    }
+                    kb *= mix(1.0, tone, cf);
                 }
                 // weathered brown rinds here and there
-                kb *= mix(vec3f(1.0), vec3f(1.5, 1.15, 0.85), smoothstep(0.55, 0.85, var1));
+                kb *= mix(vec3f(1.0), vec3f(1.25, 1.08, 0.90), smoothstep(0.65, 0.90, var1));
             }
             rk.a = vec4f(rk.a.rgb * (kg * rk_k.x + kl * rk_k.y + ks * rk_k.z + kb * rk_k.w), rk.a.a);
             rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
@@ -1737,6 +1813,12 @@ fn terrain_material(i: VOut) -> GroundMat {
     m.ao = mix(1.0, g.b.w, near_w) * (1.0 - 0.35 * under);
     // deep between the leaves little light arrives; their own shadows fall on the ones below
     m.albedo *= 1.0 - 0.22 * under;
+    // A river from far off: beyond the reach of its water mesh the bed is drawn as the water it holds
+    if (wet_world && dist > 3000.0 && wl > body_sea(b) + 0.5) {
+        let rw = (1.0 - smoothstep(wl - 0.2, wl + 0.6, h)) * smoothstep(3000.0, 5500.0, dist);
+        m.albedo = mix(m.albedo, vec3f(0.030, 0.080, 0.110), rw);
+        m.roughness = mix(m.roughness, 0.14, rw);
+    }
     // wet darkening near water
     let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
     // Standing water (marsh, bog, tidal mud, thaw ponds): pools lie where the mud is barest, with a

@@ -7,6 +7,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.
+- Rock relief by type: granite is cut into rounded slabs a few metres across that fall away to their joints and shed
+  shells in small steps (near view only: from across a valley it is massive, without a net); basalt on steep faces is
+  standing columns, each with its own facet, some a hand prouder than their neighbours and shading them, darker than
+  before and matte; level basalt stays a pavement of polygons. Sandstone beds lie flatter (they read as wind ripples).
+- River bluffs and other rock seen from above are no longer near black: the far ledge pattern was dark all through
+  with pale rims (now a shade per ledge and a thin undercut), ledge turf and soil take the colour of the ground around
+  instead of a fixed dark green, painted bed shadows are left off faces that are already in shade, and damp and
+  weathered rock is darkened less.
+- Rivers seen from more than about 4 km are tinted as water (dark blue-green, smooth) in the terrain itself, so they
+  read from altitude as rivers and not as pale beds.
 
 ### Fixes
 - Water tiles over deep water were dropped at the edge of the view, leaving small triangles of lake bed at the bottom of the screen. The tile bounds now reach the water surface.
