@@ -97,6 +97,12 @@ pub struct Settings {
     pub fov: f32,
     pub vsync: bool,
     pub hud: bool,
+    // sound
+    pub volume: f32,
+    pub volume_ambience: f32,
+    pub volume_effects: f32,
+    pub volume_music: f32,
+    pub volume_ui: f32,
 }
 
 impl Default for Settings {
@@ -158,6 +164,11 @@ impl Default for Settings {
             fov: 70.0,
             vsync: false,
             hud: true,
+            volume: 0.8,
+            volume_ambience: 1.0,
+            volume_effects: 1.0,
+            volume_music: 0.7,
+            volume_ui: 0.6,
         }
     }
 }
@@ -325,6 +336,11 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
     info("hud", 0.0, 1.0, "", Scope::Display, "Show the stats HUD."),
+    info("volume", 0.0, 1.0, "", Scope::Display, "Master volume. 0 is silent."),
+    info("volume_ambience", 0.0, 1.0, "", Scope::Display, "Volume of the world's ambience: wind, leaves, water, birds and insects."),
+    info("volume_effects", 0.0, 1.0, "", Scope::Display, "Volume of sound effects: footsteps, chopping, falling trees, splashes."),
+    info("volume_music", 0.0, 1.0, "", Scope::Display, "Volume of music played by games."),
+    info("volume_ui", 0.0, 1.0, "", Scope::Display, "Volume of interface sounds (saving, menus)."),
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];

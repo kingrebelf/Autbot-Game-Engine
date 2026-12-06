@@ -54,6 +54,7 @@ or start with `--no-help`.
 | Field of view | degrees |
 | VSync | on / off; takes effect after a restart |
 | Stats HUD | on / off (same as `F3`) |
+| Volume | master volume in steps of 10% |
 | Show controls at startup | on / off |
 | Controls and commands... | the controls screen |
 | Quit | close the engine |

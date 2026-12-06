@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 93 tools. They are available three ways, with the same names and
+You control a running game engine through 97 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -70,6 +70,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `set_bindings`). `define_action {name: "interact", bindings: ["key:e", "pad:west"]}` adds a game action; scripts read it
   with `action_down("interact")`, agents get `action` events and hold it with `set_input {actions: ["interact"]}`.
   See [docs/INPUT.md](docs/INPUT.md).
+- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees), all
+  procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
+  gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
+  See [docs/AUDIO.md](docs/AUDIO.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
@@ -159,6 +163,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
     time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name)
+    play_sound(name) play_sound_at(name,x,y,z)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
 
 Example: a lantern that bobs and spins.

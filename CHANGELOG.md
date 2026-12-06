@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sound
+
+- **The world makes its own sound**, all procedural: gusting wind that grows with height, leaves rustling in the
+  trees, water lapping on shores, birdsong by day (a dawn chorus), insects on warm nights, footsteps that follow the
+  ground (grass, dirt, rock, sand, snow, water), landing thuds, the axe biting, trees creaking and crashing down,
+  splashes, and muffled hearing under water. Sounds elsewhere are panned and fade with distance.
+- Volume settings `volume`, `volume_ambience`, `volume_effects`, `volume_music`, `volume_ui`; console `volume`, `mute`,
+  `sound`, `audio`; `--no-audio`.
+- Tools `play_sound` (procedural sounds or `.wav` files), `audio_state` (meters per bus, what is playing),
+  `record_audio` (the mix to a `.wav`), `stop_sounds`; script `play_sound`, `play_sound_at`. Guide: [docs/AUDIO.md](docs/AUDIO.md).
+- Building on Linux needs ALSA's development files (`libasound2-dev`).
+
 ### Controls: actions, rebinding and gamepads
 
 - **Every control is a named action** bound to keys, mouse buttons and gamepad controls. Rebind in the console
