@@ -416,13 +416,29 @@ fn flat_mul(f: f32, flat: f32) -> f32 {
     return 1.0 + 0.8 * (1.0 - flat) * (1.0 - smoothstep(0.42, 0.58, f));
 }
 
-// The multipliers at p; h = the height of the broad land there (shape_land), which is what places the biomes for the shape.
-fn shape_q(b: u32, p: WPos, up: vec3f, h: f32) -> ShapeQ {
+// What the multipliers at p are read from: (temperature, moisture, the "level country" noise 0..1); the
+// temperature is -1 on a body without per-biome rules. h = the height of the broad land there (shape_land),
+// which is what places the biomes for the shape. Twin of Shape::field_cf.
+fn shape_cf(b: u32, p: WPos, up: vec3f, h: f32) -> vec3f {
+    let s0 = PL.bodies[b].shape0;
+    var cf = vec3f(-1.0, 0.0, 0.5);
+    if (shape_has_lut(b)) {
+        cf = vec3f(climate_point(b, p, up, h).xy, 0.5);
+    }
+    if (shape_has_lut(b) || s0.y != 1.0 || s0.z > 1.0) {
+        let kn = bitcast<u32>(PL.bodies[b].shape1.y);
+        cf.z = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 3u, body_seed(b) ^ 0xf1a7u) * 0.5 + 0.5;
+    }
+    return cf;
+}
+
+// The multipliers of a place from its shape_cf.
+fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
     let s0 = PL.bodies[b].shape0;
     var a = vec4f(1.0);
     var c = vec4f(s0.yzw, 0.0);
-    if (shape_has_lut(b)) {
-        let cp = climate_point(b, p, up, h);
+    if (cf.x >= 0.0) {
+        let cp = cf.xy;
         let g = f32(BIOME_GRID);
         let x = clamp(cp.x * g - 0.5, 0.0, g - 1.0);
         let y = clamp(cp.y * g - 0.5, 0.0, g - 1.0);
@@ -435,11 +451,7 @@ fn shape_q(b: u32, p: WPos, up: vec3f, h: f32) -> ShapeQ {
         a = mix(mix(shape_cell_a(i), shape_cell_a(i + 1), fx), mix(shape_cell_a(i + BIOME_GRID), shape_cell_a(i + BIOME_GRID + 1), fx), fy);
         c = mix(mix(shape_cell_b(i), shape_cell_b(i + 1), fx), mix(shape_cell_b(i + BIOME_GRID), shape_cell_b(i + BIOME_GRID + 1), fx), fy);
     }
-    var f = 0.5;
-    if (c.x != 1.0 || c.y > 1.0) {
-        let kn = bitcast<u32>(PL.bodies[b].shape1.y);
-        f = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 3u, body_seed(b) ^ 0xf1a7u) * 0.5 + 0.5;
-    }
+    let f = cf.z;
     let fm = flat_mul(f, c.x);
     return ShapeQ(a.x, a.y * fm, a.z * fm, a.w, c.y, c.z, f);
 }
@@ -489,7 +501,7 @@ fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
 fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
     let s = terrain_layers(b, p, up);
     if (!shape_on(b)) { return s.h; }
-    return shape_apply(b, s, shape_q(b, p, up, shape_land(s)));
+    return shape_apply(b, s, shape_q(b, shape_cf(b, p, up, shape_land(s))));
 }
 
 fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
@@ -504,6 +516,56 @@ fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
         if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
     }
     return h;
+}
+
+// The terrain edits on top of a height.
+fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
+    var h = h_in;
+    let n = u32(G.world.w);
+    for (var i = 0u; i < n; i++) {
+        let st = stamps[i];
+        if (st.ci.w != i32(b)) { continue; }
+        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
+        if (t <= 0.0) { continue; }
+        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
+    }
+    return h;
+}
+
+// ----------------------------------------------------------------- shape multipliers, baked
+// Finding a place's multipliers means finding its climate (six noise sums and the broad land upwind),
+// which cost more than the terrain itself when every vertex of every pass did it. So they are worked
+// what they are read from (shape_cf: temperature, moisture and one noise, all of which change smoothly) is
+// worked out once per terrain node on a grid of 17 x 17 points (every second vertex; shape_bake.wgsl,
+// kept until the node goes); the vertices read between those points and look the multipliers up
+// (shape_q_node in terrain.wgsl and water.wgsl). The node's place in that table rides in bits 16..30 of
+// Node.info.
+const SHAPE_ROW: u32 = 17u;
+const SHAPE_TEXELS: u32 = 289u;
+const SHAPE_NO_SLOT: u32 = 0x7fffu;
+fn node_slot(node: Node) -> u32 { return (node.info >> 16u) & 0x7fffu; }
+
+// terrain_height with the multipliers handed in (those of a place a step away will do: they change over
+// hundreds of metres).
+fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
+    let s = terrain_layers(b, p, up);
+    var h = s.h;
+    if (shape_on(b)) { h = shape_apply(b, s, q); }
+    return stamp_height(b, p, h);
+}
+
+// terrain_height, and the multipliers it found on the way.
+struct HeightQ { h: f32, q: ShapeQ };
+fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
+    let s = terrain_layers(b, p, up);
+    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5));
+    if (shape_on(b)) {
+        o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
+        o.h = shape_apply(b, s, o.q);
+    }
+    o.h = stamp_height(b, p, o.h);
+    return o;
 }
 
 // 1 where vegetation may grow, 0 inside flatten/clear edits.

@@ -379,16 +379,32 @@ impl Shape {
         1.0 + 0.8 * (1.0 - flat) * (1.0 - smoothstep(0.42, 0.58, f))
     }
 
-    /// The multipliers at `p`; `h` is the height of the broad land there (`Sums::land`): that, not the
-    /// finished height, places the biomes for the shape. Twin of `shape_q` in planet.wgsl.
-    pub fn field_q(&self, body: &BodyData, p: WPos, up: Vec3, h: f32) -> FieldQ {
-        let mut a = [1.0f32; 4];
-        let mut c = [self.flat, self.cliff, self.tcap, 0.0];
+    /// What the multipliers of the place `p` are read from: (temperature, moisture, the "level country"
+    /// noise 0..1); the temperature is -1 on a body without per-biome rules. `h` is the height of the broad
+    /// land there (`Sums::land`): that, not the finished height, places the biomes for the shape.
+    /// These three change smoothly from place to place, which is why the renderer keeps them per terrain
+    /// node (see `BakeSlots`) and not the multipliers. Twin of `shape_cf` in planet.wgsl.
+    pub fn field_cf(&self, body: &BodyData, p: WPos, up: Vec3, h: f32) -> [f32; 3] {
+        let mut cf = [-1.0, 0.0, 0.5];
         if let (Some(_), Some(cl)) = (&self.lut, &body.climate) {
             let cp = cl.point(body, p, up, h);
+            cf[0] = cp.temp;
+            cf[1] = cp.moist;
+        }
+        if self.lut.is_some() || self.flat != 1.0 || self.cliff > 1.0 {
+            cf[2] = fbm3(p, self.flat_kn.0, self.flat_kn.1, 3, body.seed ^ 0xf1a7) * 0.5 + 0.5;
+        }
+        cf
+    }
+
+    /// The multipliers of a place from its `field_cf`. Twin of `shape_q` in planet.wgsl.
+    pub fn field_q(&self, cf: [f32; 3]) -> FieldQ {
+        let mut a = [1.0f32; 4];
+        let mut c = [self.flat, self.cliff, self.tcap, 0.0];
+        if cf[0] >= 0.0 {
             let g = GRID as f32;
-            let x = (cp.temp * g - 0.5).clamp(0.0, g - 1.0);
-            let y = (cp.moist * g - 0.5).clamp(0.0, g - 1.0);
+            let x = (cf[0] * g - 0.5).clamp(0.0, g - 1.0);
+            let y = (cf[1] * g - 0.5).clamp(0.0, g - 1.0);
             let x0 = (x.floor() as usize).min(GRID - 2);
             let y0 = (y.floor() as usize).min(GRID - 2);
             // (the same ecotone as the biome table: the ground changes where the plants and colours do, and never in a step)
@@ -405,10 +421,7 @@ impl Shape {
             a = lerp4(&|j| self.cell_a(j));
             c = lerp4(&|j| self.cell_b(j));
         }
-        let mut f = 0.5;
-        if c[0] != 1.0 || c[1] > 1.0 {
-            f = fbm3(p, self.flat_kn.0, self.flat_kn.1, 3, body.seed ^ 0xf1a7) * 0.5 + 0.5;
-        }
+        let f = cf[2];
         let fm = Self::flat_mul(f, c[0]);
         FieldQ { rel: a[0], rug: a[1] * fm, mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f }
     }
@@ -487,7 +500,7 @@ impl BodyData {
             for d in &dirs {
                 let (p, up) = (WPos::from_d(*d * body.radius), d.as_vec3());
                 let s = body.height_layers(p, up, u32::MAX);
-                let q = sh.field_q(body, p, up, s.land());
+                let q = sh.field_q(sh.field_cf(body, p, up, s.land()));
                 if q.tcap < TCAP_OFF {
                     n += 1;
                     over += (slope_tan(body, *d) > q.tcap) as usize;
@@ -551,11 +564,139 @@ pub fn shape_help() -> serde_json::Value {
     })
 }
 
+// ----------------------------------------------------------------- multipliers baked per terrain node
+// The renderer does not look the multipliers up at every vertex (the climate behind them costs more than
+// the terrain): each terrain node gets them once, on a grid of BAKE_ROW x BAKE_ROW points, and its
+// vertices read between those. See "shape multipliers, baked" in planet.wgsl. The CPU (collision,
+// placement, queries) keeps the exact field; the test `baked_multipliers_stay_close` measures the gap.
+
+/// Grid points along one side of a node's baked multipliers (every second vertex of the 33).
+pub const BAKE_ROW: usize = 17;
+/// Nodes whose multipliers are kept at a time.
+pub const BAKE_SLOTS: usize = 4096;
+/// Marks a node without a place in the table (bits 16..30 of `Node::info`).
+pub const BAKE_NO_SLOT: u32 = 0x7fff;
+
+/// Which place in the table each terrain node has. A node keeps its place while it is drawn; places not
+/// used in the current frame are handed on, the longest unused first to be met.
+pub struct BakeSlots {
+    map: std::collections::HashMap<[u32; 4], u32>,
+    key: Vec<Option<[u32; 4]>>,
+    used: Vec<u64>,
+    frame: u64,
+    hand: usize,
+    state: u64,
+}
+
+impl BakeSlots {
+    pub fn new(slots: usize) -> Self {
+        BakeSlots { map: Default::default(), key: vec![None; slots], used: vec![0; slots], frame: 0, hand: 0, state: 0 }
+    }
+
+    /// Start a frame. `state` identifies everything the multipliers depend on (the bodies' recipes and
+    /// shape tables): when it changes, every node is baked again.
+    pub fn begin_frame(&mut self, state: u64) {
+        self.frame += 1;
+        if state != self.state {
+            self.state = state;
+            self.map.clear();
+            self.key.iter_mut().for_each(|k| *k = None);
+        }
+    }
+
+    /// The place of a node (`key`: body, face, level and position) and whether it is new and has to be
+    /// baked. None when every place is taken by a node of this frame.
+    pub fn slot(&mut self, key: [u32; 4]) -> Option<(u32, bool)> {
+        if let Some(&s) = self.map.get(&key) {
+            self.used[s as usize] = self.frame;
+            return Some((s, false));
+        }
+        let n = self.key.len();
+        for _ in 0..n {
+            let s = self.hand;
+            self.hand = (self.hand + 1) % n;
+            if self.key[s].is_none() || self.used[s] != self.frame {
+                if let Some(old) = self.key[s].take() {
+                    self.map.remove(&old);
+                }
+                self.key[s] = Some(key);
+                self.used[s] = self.frame;
+                self.map.insert(key, s as u32);
+                return Some((s as u32, true));
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::procgen;
     use serde_json::json;
+
+    #[test]
+    fn bake_slots_keep_and_hand_on() {
+        let mut t = BakeSlots::new(3);
+        t.begin_frame(1);
+        let k = |i: u32| [i, 0, 0, 0];
+        assert_eq!(t.slot(k(1)), Some((0, true)));
+        assert_eq!(t.slot(k(2)), Some((1, true)));
+        assert_eq!(t.slot(k(1)), Some((0, false)), "a node met twice in a frame keeps its place");
+        assert_eq!(t.slot(k(3)), Some((2, true)));
+        assert_eq!(t.slot(k(4)), None, "all three places are in use this frame");
+        t.begin_frame(1);
+        assert_eq!(t.slot(k(2)), Some((1, false)), "a node keeps its place from frame to frame");
+        assert_eq!(t.slot(k(4)), Some((0, true)), "a place not used this frame is handed on");
+        assert_eq!(t.slot(k(1)), Some((2, true)), "the node that lost its place is baked again");
+        assert_eq!(t.slot(k(3)), None);
+        t.begin_frame(2);
+        assert_eq!(t.slot(k(2)).map(|s| s.1), Some(true), "a changed planet bakes everything again");
+    }
+
+    /// The ground the renderer draws from baked multipliers against the exact field the CPU uses.
+    /// Near the camera (nodes up to 64 m across, points 4 m apart at most) they must agree to a few
+    /// centimetres even where a biome border crosses mountains; the limits further out are what was
+    /// measured, with some room, so that a change that makes them worse is noticed.
+    #[test]
+    fn baked_multipliers_stay_close() {
+        let body = earth(Some(json!({"ruggedness": 1.5, "mountain_height": 1.2, "biomes": {"prairie": {"flatness": 4.0, "mountain_height": 0.1, "ruggedness": 0.35, "valley_depth": 0.3}}})), true);
+        let sh = body.shape.as_ref().unwrap();
+        let zl = body.zero_level();
+        let exact = |p: WPos, up: Vec3| {
+            let s = body.height_layers(p, up, u32::MAX);
+            let cf = sh.field_cf(&body, p, up, s.land());
+            (s, cf)
+        };
+        let lerp = |a: &[f32; 3], b: &[f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+        // (node size in metres, allowed worst difference in metres)
+        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 1.0), (4096.0, 80.0)] {
+            let step = size / (BAKE_ROW - 1) as f32;
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0f64, 0u32);
+            for dir in land_sample(&body, 2000, 77) {
+                let up = dir.as_vec3();
+                let p0 = WPos::from_d(dir * body.radius);
+                let t1 = up.cross(Vec3::Y).normalize_or_zero();
+                if t1 == Vec3::ZERO {
+                    continue;
+                }
+                let t2 = up.cross(t1);
+                // one cell of the node's grid, and the points a vertex can be at inside it
+                let c = [exact(p0, up).1, exact(p0.add(t1 * step), up).1, exact(p0.add(t2 * step), up).1, exact(p0.add((t1 + t2) * step), up).1];
+                for (fx, fy) in [(0.5f32, 0.5f32), (0.5, 0.0), (0.25, 0.75)] {
+                    let p = p0.add((t1 * fx + t2 * fy) * step);
+                    let (s, cf) = exact(p, up);
+                    let ci = lerp(&lerp(&c[0], &c[1], fx), &lerp(&c[2], &c[3], fx), fy);
+                    let d = (sh.field_apply(zl, &s, &sh.field_q(ci)) - sh.field_apply(zl, &s, &sh.field_q(cf))).abs();
+                    worst = worst.max(d);
+                    sum += d as f64;
+                    n += 1;
+                }
+            }
+            println!("baked multipliers, node {size} m: worst {worst:.4} m, mean {:.5} m over {n} points", sum / n as f64);
+            assert!(worst <= limit, "node {size} m: baked multipliers move the ground by {worst} m (limit {limit})");
+        }
+    }
 
     fn rules(v: serde_json::Value) -> ShapeRules {
         ShapeRules::try_from(v).unwrap()
@@ -711,7 +852,7 @@ mod tests {
         for d in dirs(3000, 21) {
             let (p, up) = (WPos::from_d(d * over.radius), d.as_vec3());
             let s = over.height_layers(p, up, u32::MAX);
-            let q = sh.field_q(&over, p, up, s.land());
+            let q = sh.field_q(sh.field_cf(&over, p, up, s.land()));
             let (a, b) = (plain.height_dir(d, &[]), over.height_dir(d, &[]));
             if q.rug == 1.0 && q.mtn == 1.0 && q.val == 1.0 && q.rel == 1.0 {
                 // away from the borders of the two biomes: not one bit of difference
@@ -730,7 +871,7 @@ mod tests {
         let rug_at = |lat: f64| {
             let d = meridian(lat);
             let (p, up) = (WPos::from_d(d * over.radius), d.as_vec3());
-            sh.field_q(&over, p, up, over.height_layers(p, up, u32::MAX).land()).rug
+            sh.field_q(sh.field_cf(&over, p, up, over.height_layers(p, up, u32::MAX).land())).rug
         };
         let mut crossings = 0;
         let mut lat = 20.0;
@@ -943,7 +1084,7 @@ mod tests {
         let rug = |d: DVec3| {
             let (p, up) = (WPos::from_d(d * b.radius), d.as_vec3());
             let s = b.height_layers(p, up, u32::MAX);
-            (sh.field_q(&b, p, up, s.land()).rug, s)
+            (sh.field_q(sh.field_cf(&b, p, up, s.land())).rug, s)
         };
         let mut best = (f32::MIN, DVec3::X, 0.0f64);
         for d in dirs(60_000, 0xb0d) {

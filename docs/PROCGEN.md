@@ -147,11 +147,20 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
 - **Cost.** `relief`, `ruggedness`, `mountain_height`, `valley_depth` and `valley_width` are free. `flatness`,
-  `cliffiness`, `max_slope` and per-biome knobs add work to every terrain, shadow, water and grass vertex: on the
-  cruise bench (High, 2560x1440, V100S) `gentle` cost about 2.5 ms a frame in the shadow passes, and a per-biome
-  rule about 40 ms (it looks up the climate at every vertex). The shaders with this code are a second set of
-  pipelines (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such
-  a body pays nothing.
+  `cliffiness`, `max_slope` and per-biome knobs need to know the climate and one noise at each place, which costs
+  more than the terrain itself, so the renderer does not look them up per vertex: each terrain node gets them
+  once, on 17 x 17 grid points (every second vertex), from a compute pass that runs when the node first appears
+  (`shaders/shape_bake.wgsl`, `shape::BakeSlots`), and its terrain, shadow and water vertices read between those
+  points and look the multipliers up from there. Grass looks its spot up once per tuft. On the cruise bench
+  (High, 2560x1440, V100S) a planet with every biome and a per-biome rule takes 53.0 ms of GPU time a frame
+  against 49.6 ms for the same planet without a shape (it was 90.6 ms when every vertex did the lookup).
+  The CPU (collision, placement, `query_terrain`) keeps the exact field. Between grid points the drawn ground
+  can differ from it; measured on 3,200 land points: by at most 1.2 cm on nodes up to 64 m across (everything within about 190 m of the
+  camera), by 2 mm on average and 0.4 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
+  rare points of 4 km nodes (12 km and more away, where a grid cell is 128 m). The test
+  `baked_multipliers_stay_close` measures this. The shaders with the shape code are a second set of pipelines
+  (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such a body
+  pays nothing.
 - Away from the body the camera is on, the GPU draws per-biome overrides with the body's own values (the
   per-biome table is kept for one body). Collision and queries are right everywhere.
 
