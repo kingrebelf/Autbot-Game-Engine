@@ -360,6 +360,8 @@ fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
 // The water level at the terrain point evaluated last (terrain_layers, terrain_height3 and all that call
 // them): the sea level, or the level of the river that runs there. Compare heights with this, not with body_sea.
 var<private> g_wl: f32 = 0.0;
+// how much the place is canyon country (cliffiness from 2 to 3), set with the shape field (shape_wl)
+var<private> g_mesa: f32 = 0.0;
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -726,6 +728,16 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
         o += min(q.cliff - 2.0, 1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+        // canyons (see field_extra in shape.rs)
+        let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, a0);
+        if (deep > 0.0 && q.tcap >= 15.9) {
+            let c1 = abs(fbm3(p, 1, 13u, 3u, seed ^ 0xca70u));
+            let c2 = abs(fbm3(p, 1, 11u, 2u, seed ^ 0xca71u));
+            let d = max(max(1.0 - c1 * (1.0 / 0.07), 0.8 * (1.0 - c2 * (1.0 / 0.10)) * (1.0 - smoothstep(0.06, 0.24, c1))), 0.0);
+            o -= deep * (60.0 * smoothstep(0.12, 0.26, d) + 50.0 * smoothstep(0.55, 0.68, d));
+        }
+        let u = o * (1.0 / 16.0);
+        o += min(q.cliff - 2.0, 1.0) * 0.7 * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - o);
     }
     if (q.dune > 0.0) {
         let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, abs(f32(p.i.y)));
@@ -761,6 +773,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
 fn shape_wl(b: u32, q: ShapeQ) {
     let zl = zero_level(b);
     g_wl = zl + q.rel * (g_wl - zl);
+    g_mesa = clamp(q.cliff - 2.0, 0.0, 1.0);
 }
 
 // Height above the datum radius at p, shape field included, before terrain edits. Twin of BodyData::height_base.

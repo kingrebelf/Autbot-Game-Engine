@@ -331,15 +331,19 @@ impl Shape {
 
     /// The per-biome table, once the body's climate has put a biome in every climate cell.
     fn with_cells(mut self, cell_biome: &[u8; GRID * GRID]) -> Shape {
-        // (a biome with dunes needs the table too, shape block or not)
-        if self.per.iter().all(|p| p.is_none()) && cell_biome.iter().all(|b| BIOMES[*b as usize].dunes <= 0.0) {
+        // (a biome with dunes or canyon country needs the table too, shape block or not)
+        if self.per.iter().all(|p| p.is_none()) && cell_biome.iter().all(|b| BIOMES[*b as usize].dunes <= 0.0 && BIOMES[*b as usize].mesas <= 0.0) {
             return self;
         }
         let ratio = |x: f32, f: f32| if f > 0.0 { x / f } else { 1.0 };
         let lut = cell_biome
             .iter()
             .map(|b| {
-                let v = self.per[*b as usize].unwrap_or(self.base);
+                let mut v = self.per[*b as usize].unwrap_or(self.base);
+                // canyon country is the biome's own cliffiness, unless the shape block gives one
+                if v[K_CLIFF] == 1.0 {
+                    v[K_CLIFF] = 1.0 + 2.0 * BIOMES[*b as usize].mesas;
+                }
                 [quant(ratio(v[K_RELIEF], self.fold[0])), quant(ratio(v[K_RUG], self.fold[1])), quant(ratio(v[K_MTN], self.fold[2])), quant(ratio(v[K_VAL], self.fold[3])), quant(v[K_FLAT]), quant(v[K_CLIFF]), quant(tcap_of(&v)), quant(BIOMES[*b as usize].dunes)]
             })
             .collect();
@@ -487,6 +491,20 @@ impl Shape {
             let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
             let n = fbm3(p, 1, 11, 3, seed ^ 0xb077);
             o += (q.cliff - 2.0).min(1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+            // canyons: trunk canyons run along the zero lines of an 8 km noise, side canyons along those of a 2 km
+            // noise where a trunk is near, so they branch off it. Two cliffs with a bench between (a rim wall of
+            // 60 m, an inner gorge of 50 m), only where the tableland stands high enough to be cut, and not with a slope cap.
+            let deep = (q.cliff - 2.0).min(1.0) * smoothstep(60.0, 150.0, a0);
+            if deep > 0.0 && q.tcap >= 15.9 {
+                let c1 = fbm3(p, 1, 13, 3, seed ^ 0xca70).abs();
+                let c2 = fbm3(p, 1, 11, 2, seed ^ 0xca71).abs();
+                let d = (1.0 - c1 * (1.0 / 0.07)).max(0.8 * (1.0 - c2 * (1.0 / 0.10)) * (1.0 - smoothstep(0.06, 0.24, c1))).max(0.0);
+                o -= deep * (60.0 * smoothstep(0.12, 0.26, d) + 50.0 * smoothstep(0.55, 0.68, d));
+            }
+            // beds: every wall of canyon country is stepped, a cliff for each hard bed and a ledge on the soft one
+            // under it, 16 m apart and level (on gentle ground they are low benches)
+            let u = o * (1.0 / 16.0);
+            o += (q.cliff - 2.0).min(1.0) * 0.7 * ((u.floor() + smoothstep(0.30, 0.70, u - u.floor())) * 16.0 - o);
         }
         if q.dune > 0.0 {
             // transverse dunes about 256 m apart, crests across the wind (which blows along the meridian): a long
@@ -539,8 +557,8 @@ impl BodyData {
     /// Second step of a `shape` block, after `with_biomes`: the per-biome table (it needs to know
     /// which biome holds which climate cell) and the strength of the slope cap, measured on this planet.
     pub fn finish_shape(mut self) -> BodyData {
-        // (a planet whose biomes have dunes needs the field for them even without a shape block)
-        if self.shape.is_none() && self.climate.as_ref().is_some_and(|c| c.cell_biome.iter().any(|b| BIOMES[*b as usize].dunes > 0.0)) {
+        // (a planet whose biomes have dunes or canyon country needs the field for them even without a shape block)
+        if self.shape.is_none() && self.climate.as_ref().is_some_and(|c| c.cell_biome.iter().any(|b| BIOMES[*b as usize].dunes > 0.0 || BIOMES[*b as usize].mesas > 0.0)) {
             self.shape = Shape::build(&ShapeRules::default(), self.radius).ok().map(std::sync::Arc::new);
         }
         let Some(sh) = self.shape.clone() else { return self };
@@ -553,6 +571,10 @@ impl BodyData {
         sh.field = sh.needs_field();
         if sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[7] > 0)) {
             self.max_height += 30.0;
+        }
+        // (buttes on the tablelands of a canyon biome)
+        if sh.cliff <= 2.0 && sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[5] > quant(2.0))) {
+            self.max_height += 160.0;
         }
         if !sh.capped() {
             self.shape = Some(std::sync::Arc::new(sh));
@@ -857,7 +879,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xd8154e00c17ac6f0), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
+        ("biomes", 0x24bb52976a45eb14), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]

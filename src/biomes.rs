@@ -76,6 +76,9 @@ pub struct BiomeDef {
     pub scrub_tint: [f32; 3],
     /// dune fields: 1 = the ground is raised into dunes 5 to 30 m high (a height contribution, see `Shape::field_extra`)
     pub dunes: f32,
+    /// canyon country: 1 = the land is cut into tablelands, mesas, buttes and stepped canyons, as `cliffiness` 3 does
+    /// for a whole planet (0.5 = benches only); a `cliffiness` given in a shape block wins (see `Shape::with_cells`)
+    pub mesas: f32,
     // ---- vegetation
     /// tree cover (0 none, 0.5 woods and clearings as in the temperate default, 1 closed forest)
     pub forest: f32,
@@ -114,6 +117,7 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
         scrub: 0.0,
         scrub_tint: [0.05, 0.06, 0.03],
         dunes: 0.0,
+        mesas: 0.0,
         forest: 0.0,
         conifer: 0.0,
         stand: 1.0,
@@ -176,10 +180,13 @@ pub static BIOMES: &[BiomeDef] = &[
         stand: 0.0, open: 0.002, dunes: 1.0, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
     BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.05, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
         vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0), ("sagebrush", 0.5), ("bunchgrass", 0.6)],
-        stand: 0.0, open: 0.03, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
+        stand: 0.0, open: 0.03, mesas: 0.75, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
     BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.40, 1.02, 0.56], grass_cover: 0.30, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.35, rock_tint: [1.25, 0.98, 0.78], arid: 0.85, scrub: 0.3, scrub_tint: [0.080, 0.082, 0.060], forest: 0.03,
         vegetation: &[("joshua_tree", 0.2), ("yucca", 0.7), ("prickly_pear", 0.5), ("acacia", 0.05), ("barrel_cactus", 0.2), ("pebbles", 3.0), ("twigs", 1.5), ("sagebrush", 2.0), ("bunchgrass", 2.0)],
-        stand: 0.0, open: 0.07, ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
+        stand: 0.0, open: 0.07, mesas: 0.5, ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
+    BiomeDef { temp: (0.60, 0.07), moist: (0.17, 0.05), grass_tint: [1.40, 1.04, 0.58], grass_cover: 0.12, grass_height: 0.45, bare: [0.43, 0.23, 0.13], sand: 0.0, stones: 0.6, bare_rock: 0.45, rock_tint: [1.55, 0.84, 0.54], arid: 0.95, scrub: 0.18, scrub_tint: [0.076, 0.080, 0.058], forest: 0.02, conifer: 1.0,
+        vegetation: &[("scots_pine", 0.15), ("yucca", 0.4), ("prickly_pear", 0.3), ("pebbles", 3.0), ("sagebrush", 2.0), ("bunchgrass", 1.2)],
+        stand: 0.0, open: 0.04, mesas: 1.0, ..b("canyonlands", &["canyon_country", "mesa_country", "red_rock", "plateau_desert"], "red sandstone tablelands: mesas, buttes and stepped canyons, sagebrush and a few pines") },
     // ------------------------------------------------------------ azonal (see AZONAL for the order)
     BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_cover: 0.9, grass_height: 1.3, bare: [0.19, 0.16, 0.11], wet: 0.4, pools: 0.10, forest: 0.4,
         vegetation: &[("willow", 1.0), ("birch", 0.3), ("maple", 0.2), ("tallgrass", 2.0), ("fern", 0.6), ("bush", 0.8), ("herb", 1.0), ("flower", 0.8), ("flower2", 0.8), ("pebbles", 1.5), ("twigs", 0.8), ("leaflitter", 0.8), ("sapling", 0.6)],
@@ -1142,7 +1149,7 @@ mod tests {
     #[test]
     fn the_library_is_complete_and_consistent() {
         let wanted = ["temperate_broadleaf_forest", "temperate_mixed_forest", "temperate_rainforest", "taiga", "montane_conifer_forest", "tundra", "alpine", "ice_sheet", "prairie", "steppe", "heath",
-            "mediterranean_scrub", "savanna", "tropical_rainforest", "tropical_dry_forest", "hot_desert", "rocky_desert", "semi_arid_shrubland", "salt_flat", "marsh", "bog", "mangrove", "sandy_beach",
+            "mediterranean_scrub", "savanna", "tropical_rainforest", "tropical_dry_forest", "hot_desert", "rocky_desert", "semi_arid_shrubland", "canyonlands", "salt_flat", "marsh", "bog", "mangrove", "sandy_beach",
             "rocky_coast", "river_floodplain", "lava_field"];
         for n in wanted {
             assert!(find(n).is_some(), "biome '{n}' is missing");
@@ -1355,6 +1362,8 @@ mod tests {
         write("planet_mix", 42, &mixed, None);
         let all = BiomeSel::Name("all".into());
         write("planet_all", 7, &all, None);
+        // (a whole planet of canyon country, for looking at its landforms)
+        write("planet_canyonlands", 7, &BiomeSel::Name("canyonlands".into()), None);
         // exactly the body the engine builds from these scenes (home seed and sea level included)
         let mut u = Universe::default_system(7, 320_000.0);
         u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap().biomes = Some(all.clone());

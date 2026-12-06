@@ -59,6 +59,7 @@ struct VOut {
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
     @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
     @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
+    @location(12) mesa: f32,                     // canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
 };
 
@@ -641,6 +642,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     }
     var o: VOut;
     o.wl = g_wl;
+    o.mesa = g_mesa;
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
     let dist = length(rel);
@@ -1187,7 +1189,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (rock_w > 0.0 || peb_w > 0.0) {
         let dp = wpos_add(wp, (up * rot) * (-h));
         rk_k = rock_kind(b, dp);
-        if (rk_k.z > 0.0) { rk_red = smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x); }
+        // (canyon country is cut in bedded red sandstone, whatever the region's rock)
+        rk_k = mix(rk_k, vec4f(0.0, 0.0, 1.0, 0.0), i.mesa);
+        if (rk_k.z > 0.0) { rk_red = max(smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x), 0.6 * i.mesa); }
         rk_tint = rock_tint(rk_k, rk_red);
     }
     // Sand at the waterline.
