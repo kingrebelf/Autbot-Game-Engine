@@ -779,6 +779,7 @@ fn build() -> Vec<Tool> {
         Tool::new("set_settings", "settings and performance", "Change settings, for example {\"tree_distance\": 5000, \"time_of_day\": 19} or {\"preset\": \"ultra\"}. Values are range-checked; nothing changes if any value is bad.")
             .param(string("preset", "Quality preset to apply first.").choices(PRESET_NAMES))
             .param(string("physics", "Physics preset to apply first: realistic (gravity as the masses give it, air drag, real-time days) or arcade (firm jumps, no air drag, 20-minute days).").choices(crate::settings::PHYSICS_PRESETS))
+            .param(string("weather", "Weather preset to apply first; sets cloud_cover, rain, fog_density and wind together.").choices(crate::settings::WEATHER_PRESETS))
             .open()
             .returns("{key: value} (all settings)"),
         Tool::new("profile", "settings and performance", "Render a number of frames off-screen from the current camera and report frame times, render stats and a per-stage breakdown: GPU passes and CPU steps, including the simulation (player, scripts, NPCs, destruction, audio). Compare two runs to see what got slower.")

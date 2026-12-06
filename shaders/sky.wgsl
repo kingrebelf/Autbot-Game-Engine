@@ -119,7 +119,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     let sb = normalize(mix(st, normalize(vec3f(st.x, 0.75, st.z)), G.space.w));
     var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), sb);
     // overcast: the light that reaches the ground has come through cloud and is grey
-    let oc = smoothstep(0.55, 0.95, G.style.z) * (1.0 - G.space.w);
+    let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor

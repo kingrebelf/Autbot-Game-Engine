@@ -1209,7 +1209,7 @@ impl Engine {
             cam_pos: [cam_anchor.x, cam_anchor.y, cam_anchor.z, self.time as f32],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int],
             sun_color: [sun_col.x, sun_col.y, sun_col.z, amb],
-            fog: [s.fog_density, s.fog_falloff, exposure, s.wind],
+            fog: [s.fog_density * (1.0 + 4.0 * s.rain), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), gpu_stamps.len() as f32],
@@ -1219,7 +1219,7 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
-            style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, 0.0],
+            style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, s.rain * atmosphere],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
@@ -1809,6 +1809,15 @@ impl Engine {
                     return Err("usage: physics realistic|arcade   (sets gravity_scale, player_gravity_scale, air_drag, time_scale, day_length_minutes)".into());
                 }
                 Ok(format!("physics {name}: player gravity x{}, air drag {}, day length {}", self.settings.player_gravity_scale, if self.settings.air_drag { "on" } else { "off" }, if self.settings.day_length_minutes > 0.0 { format!("{} min", self.settings.day_length_minutes) } else { "real".into() }))
+            }
+            "weather" => {
+                let name = args.first().copied().unwrap_or("");
+                let old = self.settings.clone();
+                if !self.settings.apply_weather_preset(name) {
+                    return Err(format!("usage: weather {}   (sets cloud_cover, rain, fog_density, wind)", crate::settings::WEATHER_PRESETS.join("|")));
+                }
+                self.apply_settings_change(&old);
+                Ok(format!("weather {name}: cloud cover {}, rain {}", self.settings.cloud_cover, self.settings.rain))
             }
             "set" => {
                 let key = args.first().ok_or("usage: set <key> <value>")?;
@@ -2763,8 +2772,12 @@ impl Engine {
                     && !next.apply_physics_preset(preset) {
                         return Err(format!("unknown physics preset '{preset}' (realistic, arcade)"));
                     }
+                if let Some(preset) = p.get("weather").and_then(|v| v.as_str())
+                    && !next.apply_weather_preset(preset) {
+                        return Err(format!("unknown weather '{preset}' ({})", crate::settings::WEATHER_PRESETS.join(", ")));
+                    }
                 for (k, v) in p.as_object().ok_or("object expected")? {
-                    if k != "preset" && k != "physics" {
+                    if k != "preset" && k != "physics" && k != "weather" {
                         next.set_checked(k, v.clone())?;
                     }
                 }
@@ -3212,6 +3225,7 @@ bodies                         list the bodies of the star system
 up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
 physics realistic|arcade       gravity, drag and day length presets
+weather clear|fair|cloudy|overcast|drizzle|rain|storm|fog   sky, rain, fog and wind together
 style photoreal|toon|lowpoly|pixel|sketch|painterly   how the world is drawn
 view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straight down, side-scroller
 preset low|medium|high|ultra|extreme   quality presets
