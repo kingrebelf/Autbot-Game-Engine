@@ -16,6 +16,7 @@ mod player;
 mod postfx;
 mod biomes;
 mod procgen;
+mod shape;
 mod renderer;
 mod scene;
 mod script;
@@ -36,6 +37,7 @@ mod universe;
 mod nav;
 mod maps;
 mod navmap_api;
+mod destruction;
 
 use engine::Engine;
 use player::Mode;
@@ -58,8 +60,9 @@ Autbot Engine - an open-world engine you can play, and that AI agents can build 
 
 PLAY
   autbot                         open a window and play (same as: autbot play)
-  autbot --scene scenes\\vertical_slice.json --preset high --fullscreen
-  Double-click \"Play Autbot.bat\" to do this without a terminal.
+  autbot --scene scenes/vertical_slice.json --preset high --fullscreen
+  Without a terminal: double-click \"Play Autbot.bat\" (Windows) or
+  \"Play Autbot.command\" (macOS), or run ./play.sh (Linux and macOS).
 
   In the game: WASD + mouse to move and look, F1 or H for all controls,
   Esc for the menu (quality, resolution, time of day, quit), ` or T for the console.
@@ -89,17 +92,19 @@ OPTIONS
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png>
+  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
+          (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
+           --path walk with --cam holds that height, yaw and pitch while walking east)
 
 FILES
   autbot_settings.json     your quality, display and window choices; written when you
                            change them in the menu or console
-  screenshots\\             F2 and the screenshot tool save here
+  screenshots/             F2 and the screenshot tool save here
   autbot_crash.log         written if the engine stops unexpectedly
 
 AGENTS
   HTTP:  POST http://127.0.0.1:7777/rpc  {\"method\": \"describe\", \"params\": {}}
-  MCP:   claude mcp add autbot -- <path>\\autbot.exe mcp
+  MCP:   claude mcp add autbot -- <path to autbot or autbot.exe> mcp
   See AGENTS.md, and `autbot tools` for the full tool list.";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +129,8 @@ pub struct Opts {
     pub hud: bool,
     pub markdown: bool,
     pub frames: u32,
+    /// bench: also save this many of the last frames, as rendered in motion
+    pub dump: u32,
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
@@ -133,7 +140,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -171,6 +178,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         hud: false,
         markdown: false,
         frames: 600,
+        dump: 0,
         sets: vec![],
         passthrough: vec![],
         path: "cruise".into(),
@@ -224,6 +232,11 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--frames" => {
                 let v = value(args, &mut i, a)?;
                 o.frames = v.parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or(format!("--frames expects a whole number of 1 or more (got '{v}')"))?;
+                forward = false;
+            }
+            "--dump" => {
+                let v = value(args, &mut i, a)?;
+                o.dump = v.parse::<u32>().ok().filter(|n| (1..=600).contains(n)).ok_or(format!("--dump expects a number of frames from 1 to 600 (got '{v}')"))?;
                 forward = false;
             }
             "--time" => {
@@ -327,13 +340,20 @@ fn auto_preset(info: &wgpu::AdapterInfo) -> &'static str {
 static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
 
 fn gpu_help(err: &str) -> String {
+    // What the graphics stack needs differs per operating system.
+    let (needs, force) = if cfg!(target_os = "macos") {
+        ("The engine draws with Metal: macOS 11 or newer on a Mac from 2016 on (Apple Silicon is best).", "")
+    } else if cfg!(windows) {
+        ("Update your graphics driver (NVIDIA, AMD or Intel). The engine needs DirectX 12 or Vulkan.", "\n- To force a backend, set the environment variable WGPU_BACKEND to dx12 or vulkan and start again.")
+    } else {
+        ("Install or update your Vulkan driver: NVIDIA's own driver, or Mesa (mesa-vulkan-drivers) for AMD and Intel.", "\n- Check that `vulkaninfo --summary` lists your graphics card.")
+    };
     format!(
         "Could not start the graphics device: {err}\n\n\
          What to try:\n\
-         - Update your graphics driver (NVIDIA, AMD or Intel). The engine needs DirectX 12 or Vulkan.\n\
+         - {needs}\n\
          - On a laptop, make sure the game runs on the dedicated GPU, not the power-saving one.\n\
-         - Remote-desktop sessions and virtual machines often have no usable GPU.\n\
-         - To force a backend, set the environment variable WGPU_BACKEND to dx12 or vulkan and start again."
+         - Remote-desktop sessions and virtual machines often have no usable GPU.{force}"
     )
 }
 
@@ -520,13 +540,24 @@ fn run_bench(o: Opts) -> Result<(), String> {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
         let z = start.z as f32 + (t * 0.2).sin() * if walk { 12.0 } else { 200.0 };
-        let yaw = if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 };
-        e.place_camera(x, z, height, yaw.to_degrees(), (if walk { 0.0 } else { -0.12f32 }).to_degrees());
+        let mut yaw = (if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 }).to_degrees();
+        let mut pitch = (if walk { 0.0 } else { -0.12f32 }).to_degrees();
+        let mut height = height;
+        // (ground agent) a walk started with --cam keeps that eye height, yaw and pitch: for strips
+        // of frames in motion that look at one thing, such as the ground ahead
+        if let (true, Some(c)) = (walk, o.cam) {
+            (height, yaw, pitch) = (c[2], c[3], c[4]);
+        }
+        e.place_camera(x, z, height, yaw, pitch);
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
+        if o.dump > 0 && i + o.dump >= o.frames {
+            let name = format!("{}_{:03}.png", o.out.trim_end_matches(".png"), i + o.dump - o.frames);
+            e.renderer.read_texture(&tex).save(&name).map_err(|e| e.to_string())?;
+        }
         let p = e.forest.pending_count();
         pending_max = pending_max.max(p);
         pending_sum += p;
@@ -1100,6 +1131,9 @@ impl ApplicationHandler for App {
                     }
                 } else if !st.captured {
                     st.set_capture(true);
+                } else if !st.engine.console.open {
+                    // the axe: chop the tree in front, or cut a fallen one into logs
+                    st.player_command("swing");
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

@@ -159,6 +159,22 @@ taps, the cross-fade between tree levels of detail and the leaf alpha edges.
   the vertex shader. The fragment shader chooses ground materials from height, slope, forest density and
   moisture and blends 8 generated ground textures. Beyond `tree_distance` it paints the forest canopy, so the
   planet looks forested from any distance.
+  **Relief.** Up close the ground has real depth, by the same rule as bark: each ground layer has a height map
+  (the alpha of its first texture), a normal map made from it, and a depth in metres (`GROUND_RELIEF` in
+  `src/groundtex.rs`, the same table in the shader): bedrock joints 5 cm, scree 3.5 cm, moss 2 cm, soil 1.5 cm,
+  leaf litter 1.2 cm, needles 0.8 cm, sand 0.6 cm, turf 0.4 cm. Within about 8 m the view ray is traced into the
+  layer that covers the spot (on rock once for each projection it is laid from), a short second trace towards
+  the sun gives the layer's own shadow (`Surface.sun_occ`), and cavities are darkened by their depth; it fades
+  out by 15 m. Sun cracks in dry mud are a formula, not a texture, and get their 1.5 cm the same way. The top of
+  the relief is the mesh surface, so plants, stones and litter still stand on the ground. Boulders and outcrop
+  blocks are vegetation meshes (`shaders/veg.wgsl`) and are not covered by this.
+  A height map can only hold what its texels resolve, and the far rock tile has 15 mm texels: a groove
+  narrower than about five of them, or a step inside one, comes back from the bilinear filter as a row of pits
+  one texel apart wherever it runs at an angle to the grid, and the trace shows every one. The bedding seams of
+  the rock layer are therefore five texels wide in the height (the dark line in the colour stays narrow), beds
+  reach their level over five texels, and a healed bedding plane has no seam from either side (`rock()` in
+  `src/groundtex.rs`). `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored` writes each
+  layer's height map for a look without a GPU.
 - **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
   dips below it. Depth sets colour and opacity; the surface reflects the sky lookup and the sun. It does not
   reflect terrain or trees and does not flow.

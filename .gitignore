@@ -10,3 +10,6 @@ autbot_crash.log
 !docs/images/
 !docs/images/*.png
 !docs/images/*.jpg
+
+# Built engine copied next to play.sh on Linux and macOS.
+/autbot

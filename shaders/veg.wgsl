@@ -62,7 +62,7 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
     @location(3) uv: vec2f,
-    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer
+    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer, 16 relief already in the mesh
     @location(5) ao: f32,
     @location(6) fade: f32,
     @location(7) @interpolate(flat) seed: u32,
@@ -232,7 +232,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
-    o.mat = mat | (layer << 8u);
+    o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     o.seed = sid;
     o.opos = lp;
@@ -309,8 +309,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 // how much of the sun the relief around it hides. Nothing here is noise: the result is a function of
 // the view ray only, so it holds still under TAA and moves correctly with the camera.
 fn relief_depth(layer: i32) -> f32 {
-    var d = array<f32, 15>(0.025, 0.003, 0.002, 0.015, 0.028, 0.011, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.012, 0.0, 0.0);
-    return d[clamp(layer, 0, 14)];
+    var d = array<f32, 18>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.04, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018, 0.009);
+    return d[clamp(layer, 0, 17)];
 }
 
 struct Relief {
@@ -318,6 +318,17 @@ struct Relief {
     h: f32,      // height there, 1 = top of the relief
     sun: f32,    // 1 = the sun reaches the point, 0 = a ridge stands in the way
 };
+
+// How far a texture coordinate moves when the shaded point moves by `lat` (metres, render frame) along
+// the surface; duv1/duv2 are that coordinate's screen derivatives. Lets several projections of one
+// surface (triplanar rock) follow a single relief trace.
+fn relief_uv(duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, lat: vec3f) -> vec2f {
+    let r1 = cross(dp2, n);
+    let r2 = cross(n, dp1);
+    let det = dot(dp1, r1);
+    if (abs(det) < 1e-14) { return vec2f(0.0); }
+    return vec2f(dot(r1 * duv1.x + r2 * duv2.x, lat), dot(r1 * duv1.y + r2 * duv2.y, lat)) / det;
+}
 
 // n: surface normal, view: towards the eye, depth: metres (already faded by distance).
 fn relief_trace(layer: i32, uv: vec2f, duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, view: vec3f, depth: f32) -> Relief {
@@ -413,7 +424,7 @@ fn is_needle(layer: i32) -> bool {
 
 fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, do1: vec3f, do2: vec3f) -> VegMaterial {
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     let dist = length(i.rel);
     let view = -i.rel / max(dist, 1e-3);
     var m: VegMaterial;
@@ -434,11 +445,22 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // Relief: within a few metres the bark is traced as a height field (see relief_trace). It fades out
         // by 15 m and on young, thin wood, so far trees and twigs pay nothing.
         var uvb = i.uv;
+        // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
+        // Each repeat of the texture is turned round the stem by its own amount (and cross-faded over
+        // the join, below), so no two stretches of trunk (and no two trees) show the same marks.
+        let row = floor(i.uv.y);
+        var o0 = 0.0;
+        if (layer == 1 || layer == 2) {
+            o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
+            uvb.x += o0;
+        }
         var relief_h = 1.0;
-        let relief_m = relief_depth(layer) * (1.0 - smoothstep(8.0, 15.0, dist)) * (1.0 - max(i.color.b * 2.0 - 1.0, 0.0));
-        let relief_on = clamp(relief_m / 0.004, 0.0, 1.0);
-        if (relief_m > 0.004) {
-            let rl = relief_trace(layer, i.uv, duv1, duv2, dp1, dp2, m.normal, view, relief_m);
+        // where the mesh itself already carries the broad relief (the fine near-trunk mesh), only the rest is traced
+        let residual = select(1.0, 0.4, (i.mat & 0x10000u) != 0u);
+        let relief_m = relief_depth(layer) * residual * (1.0 - smoothstep(8.0, 15.0, dist)) * (1.0 - max(i.color.b * 2.0 - 1.0, 0.0));
+        let relief_on = clamp(relief_m / 0.002, 0.0, 1.0);
+        if (relief_m > 0.001) {
+            let rl = relief_trace(layer, uvb, duv1, duv2, dp1, dp2, m.normal, view, relief_m);
             uvb = rl.uv;
             relief_h = rl.h;
             m.sun = mix(1.0, rl.sun, relief_on);
@@ -446,18 +468,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var a = textureSampleGrad(surf_a, veg_samp, uvb, layer, duv1, duv2);
         var b = textureSampleGrad(surf_b, veg_samp, uvb, layer, duv1, duv2);
         if (layer == 1 || layer == 2) {
-            // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
-            // Each repeat of the texture is turned round the stem by its own amount, cross-faded over
-            // the join, so no two stretches of trunk (and no two trees) show the same marks.
-            let row = floor(uvb.y);
-            let f = uvb.y - row;
-            let o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
-            let uv0 = vec2f(uvb.x + o0, uvb.y);
-            a = textureSampleGrad(surf_a, veg_samp, uv0, layer, duv1, duv2);
-            b = textureSampleGrad(surf_b, veg_samp, uv0, layer, duv1, duv2);
+            let f = i.uv.y - row;
             if (f < 0.14) {
                 let o1 = rand_u(u32(i32(row) + 4095) * 7u + i.seed * 13u);
-                let uv1 = vec2f(uvb.x + o1, uvb.y);
+                let uv1 = vec2f(uvb.x + o1 - o0, uvb.y);
                 let w = smoothstep(0.0, 0.14, f);
                 a = mix(textureSampleGrad(surf_a, veg_samp, uv1, layer, duv1, duv2), a, w);
                 b = mix(textureSampleGrad(surf_b, veg_samp, uv1, layer, duv1, duv2), b, w);
@@ -656,6 +670,24 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
         }
+        // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
+        // projection that faces the surface most squarely, and the point found under the surface is
+        // then looked up in all three projections, so they stay registered with each other.
+        var rock_h = 1.0;
+        let rock_m = relief_depth(layer) * (1.0 - smoothstep(8.0, 15.0, dist));
+        if (rock_m > 0.001) {
+            let wa = abs(on);
+            var ru = pz; var rg1 = gz1; var rg2 = gz2;
+            if (wa.x >= wa.y && wa.x >= wa.z) { ru = px; rg1 = gx1; rg2 = gx2; } else if (wa.y >= wa.z) { ru = py; rg1 = gy1; rg2 = gy2; }
+            let rl = relief_trace(layer, ru, rg1, rg2, dp1, dp2, m.normal, view, rock_m);
+            let ndv_r = dot(m.normal, view);
+            let lat = -(view - m.normal * ndv_r) * (rock_m * (1.0 - rl.h) / max(ndv_r, 0.28));
+            px += relief_uv(gx1, gx2, dp1, dp2, m.normal, lat);
+            py += relief_uv(gy1, gy2, dp1, dp2, m.normal, lat);
+            pz += relief_uv(gz1, gz2, dp1, dp2, m.normal, lat);
+            rock_h = rl.h;
+            m.sun = rl.sun;
+        }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
         let a0 = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
@@ -728,7 +760,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.roughness = mix(m.roughness, 0.95, moss);
         }
         if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
-        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
+        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
@@ -809,7 +841,7 @@ fn veg_alpha(i: VOut) -> f32 {
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
         let needle = is_needle(layer);
@@ -880,7 +912,7 @@ fn fs_shadow(i: VOut) {
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - 0.4;

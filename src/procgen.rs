@@ -380,13 +380,14 @@ impl Biome {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct GpuLayer {
-    /// noise | remap << 8 | op << 16 | (mask index + 1) << 24, k, n, octaves
+    /// noise | remap << 8 | op << 16 | (mask index + 1) << 24 | shape class << 28, k, n, octaves
+    /// (shape class: 0 broad land, 1 mountains, 2 rugged, 3 carved valleys; see shape.rs)
     pub u: [u32; 4],
-    /// amplitude, lo, hi, power
+    /// amplitude (blend layers: strength of the pull, 1 unless a shape block changes it), lo, hi, power
     pub v: [f32; 4],
     /// bias, mask_bias, mask_scale, target
     pub w: [f32; 4],
-    /// blend_lo, blend_hi, seed (bits), unused
+    /// blend_lo, blend_hi, seed (bits), slope potential per metre of amplitude (for the slope cap)
     pub x: [f32; 4],
 }
 
@@ -409,6 +410,10 @@ pub struct BodyData {
     pub climate: Option<std::sync::Arc<crate::biomes::Climate>>,
     /// dials for the size and density of plants and stones (None: everything as the biomes say)
     pub flora: Option<std::sync::Arc<crate::biomes::Flora>>,
+    /// terrain shape knobs (None: the recipe as it is). The whole-body knobs are already in `layers`.
+    pub shape: Option<std::sync::Arc<crate::shape::Shape>>,
+    /// share of the land under 30 degrees, measured when first asked for
+    pub walk30: std::sync::OnceLock<f32>,
 }
 
 impl BodyData {
@@ -451,13 +456,28 @@ impl BodyData {
         Some(c.sample(c.point(self, p, up, h), alt, slope))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn compile(name: &str, radius: f64, seed: u32, recipe: &TerrainRecipe, biome: &Biome) -> Result<BodyData, String> {
+        Self::compile_shaped(name, radius, seed, recipe, biome, None)
+    }
+
+    /// `compile` with a `shape` block (see shape.rs): the whole-body knobs are folded into the
+    /// layers here. Call `finish_shape` after `with_biomes` for the per-biome part and the slope cap.
+    pub fn compile_shaped(name: &str, radius: f64, seed: u32, recipe: &TerrainRecipe, biome: &Biome, shape: Option<&crate::shape::ShapeRules>) -> Result<BodyData, String> {
+        let shape = match shape {
+            Some(r) => Some(crate::shape::Shape::build(r, radius)?),
+            None => None,
+        };
+        // relief, ruggedness, mountain_height, valley_depth, valley_width (all 1 without a shape block)
+        let [k_rel, k_rug, k_mtn, k_val, k_wid] = shape.as_ref().map(|s| s.fold).unwrap_or([1.0; 5]);
         if recipe.layers.len() > MAX_LAYERS {
             return Err(format!("terrain recipe has {} layers, the maximum is {MAX_LAYERS}", recipe.layers.len()));
         }
         let mut layers = vec![];
-        let (mut lo, mut hi) = (recipe.base, recipe.base);
         let sea = recipe.sea_level.unwrap_or(-1.0e6);
+        // relief scales every height about the zero level (the sea, or the base of a dry body)
+        let base = if k_rel != 1.0 && recipe.sea_level.is_some() { sea + k_rel * (recipe.base - sea) } else { recipe.base };
+        let (mut lo, mut hi) = (base, base);
         for (i, l) in recipe.layers.iter().enumerate() {
             let mask = if l.mask.is_empty() {
                 0
@@ -469,11 +489,34 @@ impl BodyData {
             };
             let (k, n) = wavelength_to_kn(l.wavelength);
             let octaves = l.octaves.clamp(1, 12);
+            // Shape class of the layer: what a `shape` block's knobs take hold of (see shape.rs).
+            // Layers 12 km and wider are the broad land; of the rest, valley-shaped cuts are class 3,
+            // layers of 150 m and more are mountains and the others are the rugged small stuff.
+            let carve = l.remap == Remap::Valley && (l.op == Op::Blend || l.amplitude < 0.0);
+            let class: u32 = match l.op {
+                Op::Mask => 0,
+                Op::Blend => 3,
+                Op::Add if carve => 3,
+                Op::Add if l.wavelength >= 12_000.0 => 0,
+                Op::Add if l.amplitude.abs() >= 150.0 => 1,
+                Op::Add => 2,
+            };
+            let gain = k_rel * [1.0, k_mtn, k_rug, k_val][class as usize];
+            // a blend layer has no amplitude: its slot carries the strength of the pull (valley_depth)
+            let amplitude = if l.op == Op::Blend { k_val } else { l.amplitude * gain };
+            let wid = if carve { k_wid } else { 1.0 };
+            let (rlo, rhi) = (l.lo * wid, l.hi * wid);
+            // how steep the layer gets per metre of amplitude, roughly: 1 / wavelength, more for sharpened noise
+            // (a valley cut is as steep as it is deep over the width of its wall; the weights 1.7 and 2 were
+            // measured on the earthlike recipe, so that mountains, hills and river walls reach a slope cap together)
+            let steep = l.power.max(1.0) * if l.noise == NoiseKind::Ridged || l.noise == NoiseKind::Craters { 2.0 } else { 1.0 } * k as f32 / (1u64 << n) as f32
+                * if carve { 2.0 / (rhi - rlo).abs().max(1.0e-3) } else if class == 2 { 1.7 } else { 1.0 };
+            let l = &Layer { amplitude, lo: rlo, hi: rhi, target: l.target * k_rel, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
             layers.push(GpuLayer {
-                u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24, k as u32, n, octaves],
+                u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24 | class << 28, k as u32, n, octaves],
                 v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
                 w: [l.bias, l.mask_bias, l.mask_scale, l.target],
-                x: [l.blend_lo, l.blend_hi, f32::from_bits(seed ^ l.seed.wrapping_mul(0x9e37_79b9).wrapping_add(i as u32 * 0x101)), 0.0],
+                x: [l.blend_lo, l.blend_hi, f32::from_bits(seed ^ l.seed.wrapping_mul(0x9e37_79b9).wrapping_add(i as u32 * 0x101)), steep],
             });
             // height bounds
             let (vlo, vhi): (f32, f32) = match l.remap {
@@ -500,11 +543,17 @@ impl BodyData {
                 Op::Mask => {}
             }
         }
+        // per-biome overrides can make the land higher than the folded values, terraces shift it a little
+        if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
+            let (zl, g) = (if recipe.sea_level.is_some() { sea } else { base }, s.max_gain());
+            lo = zl + (lo - zl).min(0.0) * g - 40.0;
+            hi = zl + (hi - zl).max(0.0) * g + 40.0;
+        }
         Ok(BodyData {
             name: name.to_string(),
             radius,
             seed,
-            base: recipe.base,
+            base,
             sea_level: sea,
             has_water: recipe.sea_level.is_some(),
             layers,
@@ -515,30 +564,41 @@ impl BodyData {
             max_height: hi + 5.0,
             climate: None,
             flora: None,
+            shape: shape.map(std::sync::Arc::new),
+            walk30: std::sync::OnceLock::new(),
         })
     }
 
     /// Height (metres above the datum radius) at `p`, a point on the datum
     /// sphere, with `up` = normalised p. Twin of `terrain_height_base` in planet.wgsl.
     pub fn height_base(&self, p: WPos, up: Vec3) -> f32 {
-        self.height_octaves(p, up, u32::MAX)
+        let s = self.height_layers(p, up, u32::MAX);
+        match &self.shape {
+            Some(sh) if sh.field => sh.field_apply(self.zero_level(), &s, &sh.field_q(sh.field_cf(self, p, up, s.land()))),
+            _ => s.h,
+        }
     }
 
     /// The broad shape of the land: every layer with its two largest octaves only. Cheap, and
     /// enough to tell a mountain range from a plain (the climate uses it for the rain shadow).
-    /// Twin of terrain_height_base with g_octcap = 2 in planet.wgsl.
+    /// Twin of terrain_height_base with g_octcap = 2 in planet.wgsl. (Without the shape field:
+    /// the field asks the climate, and the climate asks this.)
     pub fn height_macro(&self, p: WPos, up: Vec3) -> f32 {
-        self.height_octaves(p, up, 2)
+        self.height_layers(p, up, 2).h
     }
 
-    fn height_octaves(&self, p: WPos, up: Vec3, cap: u32) -> f32 {
+    /// The recipe's layers at `p`: the height, and for a `shape` field the parts of it that came
+    /// from the mountain, rugged and valley layers. Twin of terrain_layers in planet.wgsl.
+    pub fn height_layers(&self, p: WPos, up: Vec3, cap: u32) -> crate::shape::Sums {
         let mut h = self.base;
+        let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
             let op = (l.u[0] >> 16) & 0xff;
-            let mask = l.u[0] >> 24;
+            let mask = (l.u[0] >> 24) & 0xf;
+            let class = l.u[0] >> 28;
             let mut mf = 1.0;
             if mask > 0 {
                 mf = l.w[1] + l.w[2] * reg[mask as usize - 1];
@@ -566,19 +626,46 @@ impl BodyData {
                 1 => reg[i] = v * mf,
                 2 => {
                     reg[i] = v;
-                    let mut t = v * mf;
+                    let mut t = v * mf * l.v[0];
                     if l.x[1] > l.x[0] {
                         t *= smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h);
                     }
-                    h = mix(h, self.sea_level + l.w[3], t.clamp(0.0, 1.0));
+                    let t = t.clamp(0.0, 1.0);
+                    let reach = t / v.max(0.000001) * l.x[3];
+                    let tgt = self.sea_level + l.w[3];
+                    h = mix(h, self.sea_level + l.w[3], t);
+                    // the cut takes the same share off everything that was there before it
+                    let keep = 1.0 - t;
+                    s.mtn *= keep;
+                    s.rug *= keep;
+                    s.carve *= keep;
+                    s.tc = s.tc * keep + t * tgt;
+                    s.pbw += reach;
+                    s.pbt += reach * tgt;
                 }
                 _ => {
                     reg[i] = v;
-                    h += l.v[0] * (v + l.w[0]) * mf;
+                    let d = l.v[0] * (v + l.w[0]) * mf;
+                    h += d;
+                    s.hr += d;
+                    if class == 1 {
+                        s.mtn += d;
+                        s.mtn_r += d;
+                        s.pm += (l.v[0] * mf).abs() * l.x[3];
+                    } else if class == 2 {
+                        s.rug += d;
+                        s.rug_r += d;
+                        s.pr += (l.v[0] * mf).abs() * l.x[3];
+                    } else if class == 3 {
+                        s.carve += d;
+                        s.carve_r += d;
+                        s.pc += (l.v[0] * mf).abs() * l.x[3];
+                    }
                 }
             }
         }
-        h
+        s.h = h;
+        s
     }
 
     pub fn height(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> f32 {

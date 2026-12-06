@@ -4,6 +4,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Windows, Linux and macOS
+
+- **Runs on all three.** New launchers for Linux and macOS: `./play.sh`, `Play Autbot.command` (double-click on a
+  Mac), `./setup.sh` (checks Rust, the linker and the graphics driver; `--build` builds) and `./bench.sh`.
+  Error messages now give advice for the system you are on (DirectX 12/Vulkan, Vulkan or Metal).
+- **CI on three systems.** Every push is built, tested and linted on Windows, Linux and macOS.
+- **Release packages.** Pushing a `v*` tag builds a Windows zip, a Linux tarball and a universal macOS tarball
+  (Apple Silicon and Intel) and attaches them to a GitHub release.
+
+### Destruction, phase 1: trees you can chop
+
+- **Destruction profiles per game.** `static`, `light` (the default), `survival`, `sandbox`, `warfare`, `arcade`,
+  each a preset of fields any game can override (`effort`, `size_exponent`, `causes`, `debris_seconds`, `logs`,
+  `stump_days`, `regrow_days`...). Tools `set_destruction`, `describe_destruction`; console `destroy`.
+- **Chop with the left mouse button.** Each swing puts 120 J into the cut; the tree falls away from you. Effort
+  follows the toughness of wood and each species' hardness (oak 1.6 x pine), scaled by the profile.
+- **Felling physics.** A felled tree falls as a hinged rod under the body's gravity, lands on the ground or water,
+  bounces once and lies whole, drawn by the same photoreal tree renderer in a loose slot with its own transform.
+  Then it is cut into logs; it leaves a stump scaled to its trunk.
+- **Cut trees are remembered.** Per-tree records are applied to every generated tile, so stumps and logs stay after
+  you leave and come back, and are saved in scenes under `destruction`. Stumps rot and trees grow back by the clock.
+- Tools `damage`, `fell_tree`, `clear_area`, `query_damage`, `restore`, `swing`; script functions `damage_tree`,
+  `fell_tree`, `clear_trees`, `destruction_profile`; events `tree_damaged`, `tree_felled`, `tree_landed`,
+  `tree_limbed`, `tree_regrown`, `area_cleared`, `destruction_changed`. Guide: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
+- Fixed: `census` crashed on bodies with biomes (the count array had 32 entries for 61 archetypes).
+
 ### Maps, pathfinding and NPCs
 
 - **Maps of everything.** `make_map` draws area maps (a town to a 2,000 km region), world maps (lit globe or flat),

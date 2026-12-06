@@ -21,6 +21,7 @@ Every control, the menu, and every console command.
 | `Shift` | run on foot; 6x speed when flying |
 | `Space` | jump on foot; swim up in water; up when flying |
 | `Ctrl` or `C` | dive and swim down in water; down when flying |
+| Left mouse button | swing the axe: chop the tree you face (it falls away from you), or cut a fallen tree into logs |
 | Mouse wheel | flying speed |
 | `F` | fly on / off |
 | `N` | noclip on / off (fly through everything) |
@@ -177,6 +178,9 @@ See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
 | `cls` (also `clearlog`) | Clear the console output. |
 | `help` | List the commands. |
 | `quit` (also `exit`) | Close the engine. |
+| `destroy [static\|light\|survival\|sandbox\|warfare\|arcade]` | What can break in this game ([DESTRUCTION.md](DESTRUCTION.md)). |
+| `swing` (also `chop`) | Swing the axe at the tree in front of you. |
+| `fell` | Fell the tree in front of you at once. |
 
 ## Things worth knowing
 

@@ -17,6 +17,26 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub const TILE_CAP: usize = 1024;
+/// Slots for loose vegetation (felled trees while they fall and lie whole): one instance
+/// each, with a transform of its own so a trunk can turn to any angle (see destruction.rs).
+pub const LOOSE_SLOTS: u32 = 32;
+
+/// A change to one generated instance, found by its tile and its quantised position
+/// (see `qpos`). Kept by destruction.rs and applied whenever the tile is generated.
+#[derive(Clone, Debug, Default)]
+pub struct InstEdit {
+    /// the archetype that stood there (a regenerated tile with something else there is left alone)
+    pub arch: u32,
+    /// what stands there now (a stump); None = nothing
+    pub replace: Option<Instance>,
+    /// what was added near it (logs)
+    pub adds: Vec<Instance>,
+}
+
+/// Quantised position of an instance in its tile (5 cm steps): the key of an `InstEdit`.
+pub fn qpos(p: [f32; 3]) -> [i32; 2] {
+    [(p[0] * 20.0).round() as i32, (p[2] * 20.0).round() as i32]
+}
 
 pub use crate::treegen::{ARCH_BOULDER, ARCH_ROCK};
 use crate::treegen::*;
@@ -155,6 +175,12 @@ pub struct Forest {
     /// Agent-placed vegetation (tree:* entities), drawn from a reserved slot.
     pub extra: Vec<Instance>,
     pub extra_slot: u32,
+    /// first of the `LOOSE_SLOTS` loose slots
+    pub loose_base: u32,
+    /// Changes to generated instances on this body (felled trees), by tile.
+    pub edits: HashMap<TileKey, HashMap<[i32; 2], InstEdit>>,
+    /// Tile uploads made outside streaming (a tile patched in place), sent with the next `update`.
+    pub queued: Vec<Upload>,
     radius: f64,
     last_scan: Option<DVec3>,
     /// Running total of resident instances (kept in step with `data`).
@@ -186,6 +212,9 @@ impl Forest {
             stats_generated: 0,
             extra: vec![],
             extra_slot: 0,
+            loose_base: 0,
+            edits: HashMap::new(),
+            queued: vec![],
             radius: body_radius,
             last_scan: None,
             instance_total: 0,
@@ -226,7 +255,8 @@ impl Forest {
             base += count;
         }
         self.extra_slot = base;
-        self.total_slots = base + 1;
+        self.loose_base = base + 1;
+        self.total_slots = base + 1 + LOOSE_SLOTS;
         self.pending.clear();
         self.data.clear();
         self.instance_total = 0;
@@ -277,7 +307,7 @@ impl Forest {
 
     /// Request/evict tiles around `cam` (body frame) and collect finished tiles for upload.
     pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Vec<Stamp>>, max_uploads: usize) -> Vec<Upload> {
-        let mut uploads = vec![];
+        let mut uploads = std::mem::take(&mut self.queued);
         if !body.biome.vegetation || (body.radius - self.radius).abs() > 0.5 {
             if (body.radius - self.radius).abs() > 0.5 {
                 log::warn!("forest is configured for another planet radius");
@@ -307,7 +337,9 @@ impl Forest {
             }
             let Some(slot) = layer.free.pop() else { continue };
             layer.resident.insert(res.key, (slot, geo));
-            let arc = Arc::new(res.instances);
+            let mut instances = res.instances;
+            apply_edits(self.edits.get(&res.key), &mut instances);
+            let arc = Arc::new(instances);
             self.instance_total += arc.len();
             self.data.insert(res.key, arc.clone());
             uploads.push(Upload { slot, instances: arc });
@@ -363,6 +395,86 @@ impl Forest {
         uploads
     }
 
+    /// (depth, lattice cells per tile edge, tile width in metres) of a layer.
+    pub fn layer_grid(&self, layer: usize) -> (u32, u32, f64) {
+        let l = &self.layers[layer];
+        (l.depth, l.cells, l.tile_arc)
+    }
+
+    /// The tile of `layer` that holds the body-frame point `p`.
+    pub fn tile_at(&self, layer: usize, p: DVec3) -> TileKey {
+        let (face, u, v) = crate::terrain::dir_to_face_uv(p.normalize_or_zero());
+        let n = 1u64 << self.layers[layer].depth;
+        let cell = |t: f64| (((t + 1.0) * 0.5 * n as f64).floor() as i64).clamp(0, n as i64 - 1) as u32;
+        TileKey { layer: layer as u8, face: face as u8, x: cell(u), y: cell(v) }
+    }
+
+    /// Geometry of a tile (resident or not).
+    pub fn geo_of(&self, key: TileKey) -> TileGeo {
+        tile_geo(key.face as usize, self.layers[key.layer as usize].depth, key.x, key.y, self.radius)
+    }
+
+    /// The instances of a tile as they stand now (edits applied): the resident copy, or
+    /// generated on the spot for a tile that is not loaded.
+    pub fn tile_now(&self, key: TileKey, body: &BodyData, stamps: &[Stamp]) -> Arc<Vec<Instance>> {
+        if let Some(d) = self.data.get(&key) {
+            return d.clone();
+        }
+        let l = &self.layers[key.layer as usize];
+        let mut v = generate_tile(key, l.depth, l.cells, body, stamps);
+        apply_edits(self.edits.get(&key), &mut v);
+        Arc::new(v)
+    }
+
+    /// Record an edit and, if the tile is resident, apply it in place (uploaded with the next `update`).
+    pub fn put_edit(&mut self, key: TileKey, q: [i32; 2], edit: InstEdit) {
+        if let Some((slot, _)) = self.layers[key.layer as usize].resident.get(&key).copied()
+            && let Some(cur) = self.data.get(&key).cloned() {
+                let mut v: Vec<Instance> = cur.as_ref().clone();
+                // take out what stands there now: the original, or what an earlier edit put there
+                let old = self.edits.get(&key).and_then(|m| m.get(&q)).cloned();
+                if let Some(o) = &old {
+                    v.retain(|i| !o.adds.iter().any(|a| a.pos == i.pos && a.packed == i.packed));
+                }
+                let mut gone = false;
+                v.retain(|i| {
+                    let hit = !gone && qpos(i.pos) == q && (i.arch() == edit.arch || old.as_ref().and_then(|o| o.replace).is_some_and(|r| r.pos == i.pos && r.packed == i.packed));
+                    gone |= hit;
+                    !hit
+                });
+                if let Some(r) = edit.replace {
+                    v.push(r);
+                }
+                v.extend(edit.adds.iter().copied());
+                v.truncate(TILE_CAP);
+                self.instance_total = self.instance_total + v.len() - cur.len();
+                let arc = Arc::new(v);
+                self.data.insert(key, arc.clone());
+                self.queued.retain(|u| u.slot != slot);
+                self.queued.push(Upload { slot, instances: arc });
+            }
+        self.edits.entry(key).or_default().insert(q, edit);
+    }
+
+    /// Forget every edit and regenerate the resident tiles that had any.
+    pub fn set_edits(&mut self, edits: HashMap<TileKey, HashMap<[i32; 2], InstEdit>>, body: &BodyData, stamps: &[Stamp]) {
+        let mut touched: HashSet<TileKey> = self.edits.keys().copied().collect();
+        touched.extend(edits.keys().copied());
+        self.edits = edits;
+        for key in touched {
+            let Some((slot, _)) = self.layers.get(key.layer as usize).and_then(|l| l.resident.get(&key)).copied() else { continue };
+            let l = &self.layers[key.layer as usize];
+            let mut v = generate_tile(key, l.depth, l.cells, body, stamps);
+            apply_edits(self.edits.get(&key), &mut v);
+            let old = self.data.get(&key).map(|d| d.len()).unwrap_or(0);
+            self.instance_total = self.instance_total + v.len() - old;
+            let arc = Arc::new(v);
+            self.data.insert(key, arc.clone());
+            self.queued.retain(|u| u.slot != slot);
+            self.queued.push(Upload { slot, instances: arc });
+        }
+    }
+
     /// Push the circle (pos, radius) out of tree trunks and rocks. `pos` is in the body frame.
     pub fn collide(&self, pos: DVec3, radius: f32, height: f32) -> DVec3 {
         let mut p = pos;
@@ -403,8 +515,8 @@ impl Forest {
     }
 
     /// Count instances of each archetype within `radius` of `p` (body frame; for agents).
-    pub fn census(&self, p: DVec3, radius: f32) -> [u32; 32] {
-        let mut out = [0u32; 32];
+    pub fn census(&self, p: DVec3, radius: f32) -> Vec<u32> {
+        let mut out = vec![0u32; ARCH_COUNT];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -416,13 +528,33 @@ impl Forest {
                 for inst in tile.iter() {
                     let ip = Vec3::from(inst.pos);
                     if Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius {
-                        out[(inst.arch() as usize).min(31)] += 1;
+                        out[(inst.arch() as usize).min(ARCH_COUNT - 1)] += 1;
                     }
                 }
             }
         }
         out
     }
+}
+
+/// Apply a tile's edits to freshly generated instances.
+pub fn apply_edits(edits: Option<&HashMap<[i32; 2], InstEdit>>, v: &mut Vec<Instance>) {
+    let Some(m) = edits else { return };
+    if m.is_empty() {
+        return;
+    }
+    let mut out = Vec::with_capacity(v.len() + 4);
+    for i in v.iter() {
+        match m.get(&qpos(i.pos)) {
+            Some(e) if e.arch == i.arch() => out.extend(e.replace),
+            _ => out.push(*i),
+        }
+    }
+    for e in m.values() {
+        out.extend(e.adds.iter().copied());
+    }
+    out.truncate(TILE_CAP);
+    *v = out;
 }
 
 /// Collect the tiles of one layer within its radius of `cam` that are not resident yet.

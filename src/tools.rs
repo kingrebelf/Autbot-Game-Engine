@@ -747,7 +747,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed. With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -775,7 +775,7 @@ fn build() -> Vec<Tool> {
         Tool::new("list_bodies", "universe and procgen", "Every star, planet and moon of the active star system, with radius, gravity, orbit and where it is now.").returns("[{name, kind, parent, radius, surface_gravity, ...}]"),
         Tool::new("get_body", "universe and procgen", "Full definition of one body, including the terrain recipe and biome in effect.")
             .param(string("body", "Body name (default: the one the player is on)."))
-            .returns("{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, atmosphere, seed, spawn, physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}"),
+            .returns("{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, biomes, climate, flora, shape, atmosphere, seed, spawn, climate_in_effect, flora_in_effect, shape_in_effect: {relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, preset, biomes}, walkability (share of the land under 30 degrees, 0..1), physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}"),
         Tool::new("gravity_at", "universe and procgen", "Gravity at a point: the total from every body's mass, each body's share, the tide, air density, escape velocity and circular orbit speed there. Without a position: where the player is.")
             .param(string("body", "Body the point is given on (default: the one the player is on)."))
             .param(num("lat", "Latitude in degrees (with lon).").range(-90.0, 90.0))
@@ -811,10 +811,11 @@ fn build() -> Vec<Tool> {
             .param(int("seed", "Terrain seed.").min(0.0))
             .param(arr("spawn", "[lat, lon] of the body's site frame origin, in degrees."))
             .param(any("flora", "Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges."))
+            .param(any("shape", "Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges."))
             .open()
             .returns("the body, as get_body"),
         Tool::new("remove_body", "universe and procgen", "Remove a planet or moon (not the home planet, and not one that others orbit).").param(string("name", "Body name.").req()).returns("{bodies}"),
-        Tool::new("set_terrain", "universe and procgen", "Change how a body's terrain is generated: pick a preset, or pass a layered noise recipe and/or biome rules.")
+        Tool::new("set_terrain", "universe and procgen", "Change how a body's terrain is generated: pick a preset, pass a layered noise recipe and/or biome rules, a biome mix, or shape knobs (how drastic or level the land is).")
             .param(string("body", "Body to change (default: the one the player is on)."))
             .param(string("preset", "Preset name (see procgen_presets). Clears a custom recipe."))
             .param(any("terrain", "Terrain recipe {base, sea_level, layers: [{noise, wavelength, octaves, amplitude, ...}]}; null removes it."))
@@ -823,9 +824,10 @@ fn build() -> Vec<Tool> {
             .param(any("biomes", "Biomes from the library (list_biomes), placed by climate: \"all\", one name, a list of names, or weights such as {\"forest\": 3, \"tundra\": 1, \"hot_desert\": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call."))
             .param(any("climate", "The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules."))
             .param(any("flora", "Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges."))
+            .param(any("shape", "Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges."))
             .returns("the body, as get_body"),
         Tool::new("list_biomes", "universe and procgen", "The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.")
-            .returns("{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, usage}"),
+            .returns("{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, shape: {usage, knobs, presets}, usage}"),
         Tool::new("procgen_presets", "universe and procgen", "Terrain presets with their full recipes and biomes (good starting points for set_terrain), and the noise kinds, remaps and layer ops that recipes can use.")
             .param(num("radius", "Body radius the presets are scaled for (default: the current body).").range(1000.0, 1.0e8))
             .returns("{presets: {name: {terrain, biome}}, noise_kinds, remaps, ops, max_layers}"),
@@ -867,6 +869,7 @@ fn build() -> Vec<Tool> {
             .run(a::scene_diff),
     ];
     v.extend(crate::navmap_api::tools());
+    v.extend(crate::destruction::tools());
     v
 }
 

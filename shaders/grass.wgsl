@@ -54,12 +54,14 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let dist = length(flat.xz);
     let keep = 1.0 - smoothstep(radius * 0.35, radius, dist);
     if (dist > radius || f32((h0 >> 7u) & 0xffu) / 255.0 > keep + 0.15) { tufts_w[ii] = out; return; }
-    let h = terrain_height(0u, wp, sp.dir);
+    // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
+    let hq = terrain_height_hq(0u, wp, sp.dir);
+    let h = hq.h;
     let t1 = tangent_x(sp.dir);
     let t2 = cross(sp.dir, t1);
     let nb = normalize(sp.dir * 1.2
-        + t1 * (terrain_height(0u, wpos_add(wp, -t1 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t1 * 0.6), sp.dir))
-        + t2 * (terrain_height(0u, wpos_add(wp, -t2 * 0.6), sp.dir) - terrain_height(0u, wpos_add(wp, t2 * 0.6), sp.dir)));
+        + t1 * (terrain_height_q(0u, wpos_add(wp, -t1 * 0.6), sp.dir, hq.q) - terrain_height_q(0u, wpos_add(wp, t1 * 0.6), sp.dir, hq.q))
+        + t2 * (terrain_height_q(0u, wpos_add(wp, -t2 * 0.6), sp.dir, hq.q) - terrain_height_q(0u, wpos_add(wp, t2 * 0.6), sp.dir, hq.q)));
     let slope = 1.0 - dot(nb, sp.dir);
     // the biome of this spot: how much grass there is, its colour and its height
     let bs = biome_here(0u, wp, sp.dir, h, slope);

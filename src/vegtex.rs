@@ -29,7 +29,10 @@ pub const SURF_LITTER: u32 = 11; // (ground agent) the terrain's leaf litter, fo
 pub const SURF_PALM: u32 = 12; // ringed palm stem (also the fibrous trunk of a tree fern)
 pub const SURF_CACTUS: u32 = 13; // waxy green skin, two ribs per repeat with their areoles and spines
 pub const SURF_BAMBOO: u32 = 14; // green culm, one node per repeat
-pub const SURF_COUNT: u32 = 15;
+pub const SURF_BAOBAB: u32 = 15; // smooth folded pink-grey skin
+pub const SURF_KAPOK: u32 = 16; // smooth grey-green skin with thorn bosses
+pub const SURF_FIG: u32 = 17; // smooth grey, wrinkled, lenticel rows
+pub const SURF_COUNT: u32 = 18;
 
 /// The relief rule: how deep each surface really is, in metres, from the highest point of its height
 /// map (alpha of the first texture, 1 = top) down to the lowest (0). Up close the shader traces the
@@ -37,17 +40,24 @@ pub const SURF_COUNT: u32 = 15;
 /// vertices in by it; 0 means the surface is drawn flat with its normal map only.
 /// `relief_depth()` in shaders/veg.wgsl holds the same numbers (checked by a test).
 pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
-    0.025, // oak: ridges and furrows
-    0.003, // birch: lenticels and peeling curls only
-    0.002, // beech: nearly smooth
-    0.015, // maple
+    0.030, // oak: ridges and furrows
+    0.008, // birch: smooth, but the peeling curls, lenticel lips and cracked scars are real
+    0.006, // beech: smooth skin with wrinkles, fissures and branch scars
+    0.018, // maple
     0.028, // pine: thick plates, deep furrows
-    0.011, // spruce: round scales
+    0.015, // spruce: lifted round scales
     0.006, // dead wood: weathering checks
-    0.0, 0.0, 0.0, 0.0, 0.0, // rings, rock, moss, bedrock, litter: flat (ground agent's to set)
-    0.012, // palm: ring scars
+    0.0,   // cut wood (rings)
+    0.040, // rock: boulders (the terrain's rock is 5 cm, groundtex::GROUND_RELIEF)
+    0.0,   // moss
+    0.0,   // bedrock (outcrops): not yet traced, see the rock branch in veg.wgsl
+    0.0,   // litter
+    0.016, // palm: stepped internodes with raised leaf-scar lips
     0.0,   // cactus: the ribs are geometry
     0.0,   // bamboo
+    0.014, // baobab: folds and pits
+    0.018, // kapok: thorn bosses
+    0.009, // fig: wrinkles and lenticels
 ];
 
 /// Normal-map strength that matches a relief depth on a surface that repeats every `tile` metres.
@@ -401,8 +411,8 @@ struct Furrow {
     seed: u32,
 }
 
-const OAK_BARK: Furrow = Furrow { fx: 19, fy: 3, furrow: 0.20, blocks: 0.4, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.072, 0.056, 0.044), seed: 100 };
-const MAPLE_BARK: Furrow = Furrow { fx: 16, fy: 3, furrow: 0.20, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.068, 0.058, 0.048), seed: 300 };
+const OAK_BARK: Furrow = Furrow { fx: 13, fy: 3, furrow: 0.30, blocks: 0.4, ridge: Vec3::new(0.115, 0.095, 0.078), top: Vec3::new(0.185, 0.172, 0.150), deep: Vec3::new(0.072, 0.056, 0.044), seed: 100 };
+const MAPLE_BARK: Furrow = Furrow { fx: 12, fy: 3, furrow: 0.27, blocks: 0.45, ridge: Vec3::new(0.135, 0.125, 0.11), top: Vec3::new(0.20, 0.195, 0.18), deep: Vec3::new(0.068, 0.058, 0.048), seed: 300 };
 
 fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     let s = p.seed;
@@ -414,7 +424,7 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     // furrows open and pinch shut along their length, so the plates do not form an even net
     let wide = p.furrow * (0.22 + 1.25 * smoothstep(-0.35, 0.45, pfbm(u, v, 6, 4, 3, s + 27)));
     // V-shaped furrow, shoulder, then a nearly flat plate
-    let plate = smoothstep(0.0, wide, edge);
+    let plate = smoothstep(wide * 0.30, wide, edge);
     let top = 1.0 - (1.0 - plate) * (1.0 - plate);
     // cross cracks cut the plates into blocks; they never reach the furrow floor
     let (g1, g2, gid, _) = pworley_v(u + wu * 1.6, v + wv * 0.6, p.fx * 2, p.fy * 5, s + 33);
@@ -427,10 +437,10 @@ fn furrowed_texel(u: f32, v: f32, p: &Furrow) -> (Vec3, f32, f32) {
     let lam = top * 2.6 + flake * 0.55 + id * 3.0;
     let lip = smoothstep(0.0, 0.25, lam.fract()) * (1.0 - smoothstep(0.25, 1.0, lam.fract()));
     let h = (top * (0.60 + 0.22 * id + 0.10 * big) + lip * 0.09 * smoothstep(0.15, 0.6, top) - crack * 0.20 * top + (fib * 0.075 + flake * 0.06 + fine * 0.025) * (0.3 + 0.7 * top)).clamp(0.0, 1.0);
-    let mut c = mix3(p.deep, p.ridge * (0.82 + 0.36 * id), smoothstep(0.06, 0.62, h));
+    let mut c = mix3(p.deep * 1.05, p.ridge * (0.82 + 0.36 * id), smoothstep(0.0, 0.34, h));
     // weathered, paler plate tops; the shoulders keep the warmer inner bark
     c = mix3(c, p.top * (0.85 + 0.3 * gid), smoothstep(0.55, 0.85, h) * (0.55 + 0.45 * flake));
-    c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.30);
+    c = mix3(c, Vec3::new(0.115, 0.062, 0.036), (1.0 - smoothstep(0.0, 0.22, (h - 0.3).abs())) * 0.12);
     c *= (0.84 + 0.30 * fib + 0.16 * flake + 0.10 * fine) * (1.0 - crack * 0.35) * (0.90 + 0.22 * lip);
     // crustose lichen and a green algae film in patches, on the plate tops only
     let lichen = smoothstep(0.18, 0.5, pfbm(u, v, 4, 4, 4, s + 31)) * smoothstep(0.6, 0.85, h) * smoothstep(-0.1, 0.4, flake);
@@ -557,15 +567,25 @@ fn spruce_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let warp = pfbm(u, v, 9, 9, 3, 71) * 0.035;
     let warp2 = pfbm(u, v, 9, 9, 3, 75) * 0.035;
     let (f1, f2, id, off) = pworley_v(u + warp, v + warp2, 15, 11, 72);
-    let scale = smoothstep(0.0, 0.22, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.05);
     let fine = pfbm(u, v, 110, 110, 2, 73);
-    // round scales that lift at their lower rim like shingles
+    // Thin round scales lying like shingles: each one is a shallow dish whose lower rim has lifted clear
+    // of the stem, while its upper edge is tucked under the scale above. The gap between two scales is
+    // therefore a real step, deep under a lifted rim and shallow where a scale tucks in.
+    let rim = smoothstep(0.0, 0.13, f2 - f1 + pfbm(u, v, 40, 40, 2, 76) * 0.04);
     let lift = (0.5 + off.y * 0.9).clamp(0.0, 1.0);
-    let h = (scale * (0.38 + 0.42 * lift + 0.15 * id) + fine * 0.05).clamp(0.0, 1.0);
-    let mut c = mix3(Vec3::new(0.105, 0.080, 0.070), Vec3::new(0.160, 0.135, 0.125), id) * (0.88 + 0.24 * fine);
-    c = mix3(c, Vec3::new(0.17, 0.095, 0.060), smoothstep(0.55, 0.95, lift) * 0.28 * (1.0 - id)); // freshly exposed, reddish
-    c = mix3(Vec3::new(0.070, 0.054, 0.046), c, scale);
-    let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * scale * smoothstep(0.3, 0.6, id);
+    let level = (id * 3.0).floor().min(2.0) / 2.0;
+    // a younger generation of small flakes on each scale, some of them already shed
+    let (g1, g2, gid, _) = pworley_v(u + warp * 2.0 + id * 0.31, v + warp2 * 2.0, 41, 31, 77);
+    let rim2 = smoothstep(0.0, 0.14, g2 - g1);
+    let shed = smoothstep(0.62, 0.70, gid) * rim2;
+    let dish = (f1 * 2.2).min(1.0); // 0 at the middle of a scale, 1 at its edge
+    let top = 0.34 + 0.20 * level + 0.34 * lift * dish * dish + 0.05 * rim2 - 0.09 * shed + fine * 0.04;
+    let h = (top * (0.25 + 0.75 * rim)).clamp(0.0, 1.0);
+    let mut c = mix3(Vec3::new(0.118, 0.092, 0.080), Vec3::new(0.165, 0.140, 0.128), id) * (0.88 + 0.24 * fine);
+    // where a flake has gone the fresher layer shows, reddish
+    c = mix3(c, Vec3::new(0.185, 0.105, 0.064), shed * 0.55 + (1.0 - level) * 0.12);
+    c *= 1.0 - (1.0 - rim) * 0.18;
+    let lichen = smoothstep(0.30, 0.6, pfbm(u, v, 5, 5, 3, 74)) * rim * smoothstep(0.3, 0.6, id);
     c = mix3(c, Vec3::new(0.17, 0.19, 0.16), lichen * 0.28);
     (c, h, 0.9)
 }
@@ -588,17 +608,77 @@ pub fn bark_texel(layer: u32, u: f32, v: f32) -> (Vec3, f32, f32) {
 /// split by fine vertical cracks.
 fn palm_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let wob = pfbm(u, v, 3, 7, 2, 201) * 0.22 + pfbm(u, v, 11, 7, 2, 205) * 0.06;
-    let rv = v * 7.0 + wob;
-    let fr = rv.rem_euclid(1.0);
-    let scar = 1.0 - smoothstep(0.0, 0.10, fr.min(1.0 - fr));
-    let grain = pfbm(u, v, 70, 4, 3, 202);
-    let crack = (1.0 - smoothstep(0.0, 0.10, pfbm(u, v, 13, 2, 3, 203).abs())) * smoothstep(-0.2, 0.3, pfbm(u, v, 4, 5, 2, 204));
+    let fr = (v * 7.0 + wob).rem_euclid(1.0); // 0 at the foot of an internode, 1 under the next leaf scar
+    // Each internode leans out a little as it rises and ends in the scar of the frond that grew there:
+    // a raised, corky lip. Above the lip the stem steps back in to the foot of the next internode.
+    let lip = smoothstep(0.80, 0.90, fr) * (1.0 - smoothstep(0.97, 1.0, fr));
+    let step = smoothstep(0.0, 0.05, fr);
+    let fibre = pfbm(u, v, 90, 5, 3, 202) * 0.6 + pfbm(u, v, 240, 9, 2, 207) * 0.4;
+    // short vertical checks where the skin has split as the stem thickened
+    let crack = (1.0 - smoothstep(0.0, 0.07, pfbm(u, v, 17, 3, 3, 203).abs())) * smoothstep(-0.1, 0.35, pfbm(u, v, 5, 6, 2, 204));
     let blot = pfbm(u, v, 4, 4, 3, 206) * 0.5 + 0.5;
-    let mut c = mix3(Vec3::new(0.150, 0.128, 0.105), Vec3::new(0.265, 0.245, 0.215), (0.35 + 0.5 * fr + 0.3 * grain).clamp(0.0, 1.0));
-    c = mix3(c, Vec3::new(0.21, 0.16, 0.11), smoothstep(0.45, 0.8, blot) * 0.4);
-    c = mix3(c, Vec3::new(0.060, 0.048, 0.038), (scar * 0.75 + crack * 0.6).min(1.0));
-    let h = (0.42 + 0.26 * fr + grain * 0.07 - scar * 0.30 - crack * 0.22).clamp(0.0, 1.0);
+    let h = ((0.30 + 0.22 * fr) * (0.35 + 0.65 * step) + 0.34 * lip + fibre * 0.06 - crack * 0.20 * (1.0 - lip)).clamp(0.0, 1.0);
+    let mut c = mix3(Vec3::new(0.200, 0.180, 0.155), Vec3::new(0.275, 0.255, 0.225), (0.4 + 0.4 * fr + 0.3 * fibre).clamp(0.0, 1.0));
+    c = mix3(c, Vec3::new(0.21, 0.16, 0.11), smoothstep(0.45, 0.8, blot) * 0.35);
+    // the scar itself is corky and browner, not black: its lip throws the shadow
+    c = mix3(c, Vec3::new(0.150, 0.110, 0.078), lip * 0.6);
+    c *= (0.90 + 0.18 * fibre) * (1.0 - crack * 0.25);
     (c, h, 0.86)
+}
+
+/// Baobab: smooth, slightly glossy pink-grey skin drawn into broad vertical folds, with shallow pits
+/// and healed scars; no furrows and no scales.
+fn baobab_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let fold = pfbm(u + pfbm(u, v, 3, 3, 2, 301) * 0.05, v, 7, 2, 3, 302);
+    let fold2 = pfbm(u, v, 17, 3, 2, 303);
+    let dimple = pfbm(u, v, 14, 12, 3, 304);
+    let fine = pfbm(u, v, 120, 90, 2, 305);
+    let (p1, _, pid) = pworley(u, v, 9, 8, 306);
+    let pit = (1.0 - smoothstep(0.05, 0.22, p1)) * smoothstep(0.55, 0.7, pid);
+    let rimp = ((1.0 - smoothstep(0.22, 0.34, p1)) * smoothstep(0.55, 0.7, pid) - pit).max(0.0);
+    // faint horizontal growth creases
+    let crease = 1.0 - smoothstep(0.0, 0.10, pfbm(u, v, 3, 40, 2, 307).abs());
+    let h = (0.62 + fold * 0.26 + fold2 * 0.08 + dimple * 0.05 + fine * 0.02 - pit * 0.30 + rimp * 0.08 - crease * 0.05).clamp(0.0, 1.0);
+    let mott = pfbm(u, v, 4, 4, 4, 308) * 0.5 + 0.5;
+    let mut c = mix3(Vec3::new(0.230, 0.200, 0.185), Vec3::new(0.300, 0.265, 0.250), mott);
+    c = mix3(c, Vec3::new(0.26, 0.21, 0.17), smoothstep(0.5, 0.85, pfbm(u, v, 6, 5, 3, 309) * 0.5 + 0.5) * 0.35);
+    c *= (0.93 + 0.10 * fine + 0.06 * fold) * (1.0 - pit * 0.35) * (1.0 - crease * 0.08);
+    (c, h, 0.62 + 0.2 * pit)
+}
+
+/// Young kapok: smooth grey-green skin studded with stout conical thorns, each on a corky boss.
+fn kapok_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let (f1, _, id, _) = pworley_v(u + pfbm(u, v, 5, 5, 2, 321) * 0.03, v, 9, 8, 322);
+    let has = smoothstep(0.42, 0.50, id);
+    let size = 0.20 + 0.16 * id;
+    let cone = (1.0 - f1 / size).max(0.0) * has;
+    let boss = smoothstep(0.0, 0.5, cone);
+    let fine = pfbm(u, v, 130, 60, 2, 323);
+    let streak = pfbm(u, v, 60, 4, 3, 324);
+    let swell = pfbm(u, v, 3, 3, 3, 325);
+    let crease = 1.0 - smoothstep(0.0, 0.08, pfbm(u, v, 3, 30, 2, 326).abs());
+    let h = (0.22 + swell * 0.07 + fine * 0.02 + streak * 0.02 - crease * 0.04 + 0.16 * boss + 0.56 * cone.powf(1.6)).clamp(0.0, 1.0);
+    let mott = pfbm(u, v, 4, 4, 4, 327) * 0.5 + 0.5;
+    let mut c = mix3(Vec3::new(0.185, 0.190, 0.160), Vec3::new(0.255, 0.250, 0.225), mott) * (0.92 + 0.10 * fine + 0.08 * streak);
+    c = mix3(c, Vec3::new(0.150, 0.120, 0.095), boss * 0.7);
+    c = mix3(c, Vec3::new(0.085, 0.065, 0.050), smoothstep(0.6, 0.95, cone));
+    (c, h, 0.66 + 0.2 * boss)
+}
+
+/// Fig: smooth pale grey skin with fine vertical wrinkles and rows of raised lenticels.
+fn fig_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
+    let wr = pfbm(u + pfbm(u, v, 3, 3, 2, 341) * 0.02, v, 46, 3, 3, 342);
+    let wrinkle = 1.0 - smoothstep(0.0, 0.22, wr.abs());
+    let fold = pfbm(u, v, 9, 2, 3, 343);
+    let (l1, _, lid) = pworley(u, v, 10, 44, 344);
+    let lent = (1.0 - smoothstep(0.10, 0.32, l1)) * smoothstep(0.35, 0.5, lid);
+    let fine = pfbm(u, v, 120, 120, 2, 345);
+    let h = (0.60 + fold * 0.22 - wrinkle * 0.30 + lent * 0.22 + fine * 0.03).clamp(0.0, 1.0);
+    let mott = pfbm(u, v, 4, 4, 4, 346) * 0.5 + 0.5;
+    let mut c = mix3(Vec3::new(0.210, 0.205, 0.190), Vec3::new(0.300, 0.290, 0.270), mott);
+    c = mix3(c, Vec3::new(0.24, 0.20, 0.16), lent * 0.5);
+    c *= (0.92 + 0.10 * fine) * (1.0 - wrinkle * 0.12);
+    (c, h, 0.70)
 }
 
 /// Cactus skin for ribbed stems and for pads. Two ribs to a repeat (crests at u = 0.25 and 0.75), the
@@ -745,13 +825,37 @@ pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
     })
 }
 
+/// Rebuild a rock layer's height map (and with it the normal map and cavity shade) so the relief rule
+/// has something to trace: broken faces lying at different levels, open joints between them, broad
+/// swells, weathering pits and grit. Colour and roughness are kept; the old fine height stays as detail.
+fn rock_relief(l: &Layer, bump: f32, s: u32) -> Layer {
+    let n = l.n;
+    let h: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (u, v) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
+            let (wu, wv) = (pfbm(u, v, 4, 4, 3, s + 1) * 0.06, pfbm(u, v, 4, 4, 3, s + 2) * 0.06);
+            let (f1, f2, id, _) = pworley_v(u + wu * 2.0, v + wv * 2.0, 5, 5, s + 3);
+            let joint = smoothstep(0.0, 0.07, f2 - f1 + pfbm(u, v, 30, 30, 2, s + 7) * 0.03);
+            let facet = 0.26 + 0.60 * id;
+            let lump = pfbm(u, v, 3, 3, 4, s + 4) * 0.16;
+            let pit = smoothstep(0.25, 0.6, pfbm(u, v, 24, 24, 3, s + 5)) * 0.10;
+            let grit = pfbm(u, v, 90, 90, 2, s + 6) * 0.035;
+            ((facet + lump - pit + grit) * (0.62 + 0.38 * joint) * (0.65 + 0.35 * l.a[i][3])).clamp(0.0, 1.0)
+        })
+        .collect();
+    let col: Vec<Vec3> = l.a.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+    let rough: Vec<f32> = l.b.iter().map(|p| p[2]).collect();
+    finish_surface(n, bump, &col, &h, &rough, None)
+}
+
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
-        bark(SURF_OAK, 9.0),
+        bark(SURF_OAK, bump_for(SURF_RELIEF_M[SURF_OAK as usize], 0.75)),
         bark(SURF_BIRCH, 4.6),
         bark(SURF_BEECH, 6.0),
-        bark(SURF_MAPLE, 6.0),
+        bark(SURF_MAPLE, bump_for(SURF_RELIEF_M[SURF_MAPLE as usize], 0.7)),
         bark(SURF_PINE, bump_for(SURF_RELIEF_M[SURF_PINE as usize], 0.8)),
         bark(SURF_SPRUCE, bump_for(SURF_RELIEF_M[SURF_SPRUCE as usize], 0.55)),
         Box::new(move || bark_dead(n)),
@@ -760,11 +864,16 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || moss_surface(n, 20, 900)),
         Box::new(move || crate::groundtex::rock(n)), // (ground agent) SURF_BEDROCK
         Box::new(move || crate::groundtex::leaf_litter(n)), // (ground agent) SURF_LITTER
-        Box::new(move || surface(n, 7.0, palm_texel)),
+        Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_PALM as usize], 0.5), palm_texel)),
         Box::new(move || surface(n, 6.0, cactus_texel)),
         Box::new(move || surface(n, 3.0, bamboo_texel)),
+        Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_BAOBAB as usize], 1.2), baobab_texel)),
+        Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_KAPOK as usize], 1.1), kapok_texel)),
+        Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_FIG as usize], 1.0), fig_texel)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
+    // The boulder rock was drawn as a speckled face with hairline cracks: almost no height to trace.
+    layers[SURF_ROCK as usize] = rock_relief(&layers[SURF_ROCK as usize], bump_for(SURF_RELIEF_M[SURF_ROCK as usize], 2.4), 811);
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
     for p in layers[SURF_DEAD as usize].a.iter_mut() {
         p[0] *= 0.42;
@@ -1859,7 +1968,7 @@ mod relief_tests {
     #[test]
     fn shader_relief_table_matches() {
         let src = include_str!("../shaders/veg.wgsl");
-        let a = src.find("var d = array<f32, 15>(").expect("relief table in veg.wgsl") + 23;
+        let a = src.find("var d = array<f32, 18>(").expect("relief table in veg.wgsl") + 23;
         let b = a + src[a..].find(")").unwrap();
         let vals: Vec<f32> = src[a..b].split(",").map(|x| x.trim().parse().unwrap()).collect();
         assert_eq!(vals.as_slice(), &super::SURF_RELIEF_M[..]);

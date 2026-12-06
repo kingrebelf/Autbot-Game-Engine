@@ -180,6 +180,7 @@ fn find_entity(e: &Engine, id: u32) -> Option<Entity> {
 
 /// The room a "go to this building" trip ends in: where the front door opens.
 fn front_room(b: &Building) -> Option<(i32, usize, P2)> {
+    // Only the first entrance counts (same behaviour as before, written so clippy accepts it).
     let (lvl, di, _) = b.entrances().into_iter().next()?;
     let f = b.floor(lvl)?;
     let d = &f.doors[di];
