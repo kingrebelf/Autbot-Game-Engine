@@ -244,15 +244,16 @@ Also accepted as `spawn`.
 | `script` | string | no | Rhai source. May define fn init() and fn update(dt). ID is the entity id. |
 | `tags` | array | no | List of strings, for tagged(tag) and filters. |
 | `data` | any | no | Any JSON you want to keep on the entity (health, quest state...). |
-| `collider` | boolean | no | Whether the player collides with it (default true). |
+| `collider` | boolean | no | Whether the player and dynamic entities collide with it (default true). |
 | `body` | string | no | Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame. |
-| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
+| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, tumbles, rolls, stacks and hits other entities, tree trunks and the player, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
 | `material` | string | no | What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees. |
 | `density` | number | no | Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale. Range 0 to 1000000. |
 | `mass` | number | no | Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape). Range 0 to 1000000000000000. |
 | `velocity` | [number, number, number] | no | [x,y,z] in m/s (dynamic entities). |
 | `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
 | `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
+| `upright` | boolean | no | A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false. |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -277,15 +278,16 @@ Change fields of one entity. Only the fields you pass change.
 | `script` | string | no | Rhai source. May define fn init() and fn update(dt). ID is the entity id. |
 | `tags` | array | no | List of strings, for tagged(tag) and filters. |
 | `data` | any | no | Any JSON you want to keep on the entity (health, quest state...). |
-| `collider` | boolean | no | Whether the player collides with it (default true). |
+| `collider` | boolean | no | Whether the player and dynamic entities collide with it (default true). |
 | `body` | string | no | Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame. |
-| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
+| `dynamic` | boolean | no | Simulate it as a rigid body: it falls under the body's gravity, tumbles, rolls, stacks and hits other entities, tree trunks and the player, is slowed by air and water, and floats or sinks by its density. Default false (static, free). |
 | `material` | string | no | What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees. |
 | `density` | number | no | Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale. Range 0 to 1000000. |
 | `mass` | number | no | Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape). Range 0 to 1000000000000000. |
 | `velocity` | [number, number, number] | no | [x,y,z] in m/s (dynamic entities). |
 | `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
 | `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
+| `upright` | boolean | no | A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false. |
 
 Returns: `{id}`
 
@@ -547,7 +549,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed. With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

@@ -48,8 +48,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   resting on the ground has `position[1] = scale[1] / 2`. Add `body`, or `lat`/`lon`/`height`, to place it elsewhere.
 - **Matter:** every entity has a mass (material density times volume; `material` is a name from
   `list_materials`, or pass `density` or `mass`). `get_entity` returns `physics` with mass and weight. With
-  `dynamic: true` it falls, bounces, slides, is slowed by air and floats or sinks in water; `velocity` sets its
-  speed and `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
+  `dynamic: true` it is a rigid body (rapier): it falls, tumbles, rolls, stacks, knocks other things over, hits
+  tree trunks and static entities, is pushed by the player, is slowed by air and floats or sinks in water
+  (`upright: true` stops it tipping over; hard hits raise `entity_hit`); `velocity` sets its speed and
+  `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
   copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
   `delete_entities` work on filters.
@@ -207,8 +209,6 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 - **Time runs.** Two screenshots taken minutes apart differ slightly in light. For repeatable pictures set
   `time_scale: 0` first (`autbot shot` does this itself). `step` and `play_test` advance the clock too.
 - **Low orbits decay.** Below 60 km on a body with air, drag slows you down. `orbit` without a number is safe.
-- **Dynamic entities do not collide with each other** or with trees, and do not tumble. They collide with the
-  terrain and float in water.
 
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.

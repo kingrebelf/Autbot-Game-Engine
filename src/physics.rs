@@ -202,6 +202,10 @@ pub fn mass_props(e: &Entity) -> MassProps {
 }
 
 /// What a rigid body needs to know about where it is.
+///
+/// `World` and `Rigid::step` are the reference model of a point body (no rotation, no contacts between
+/// bodies) that the tests check the physics against; the engine simulates entities with rigid.rs.
+#[allow(dead_code)]
 pub struct World<'a> {
     /// ground height above the datum at local (x, z)
     pub ground: &'a dyn Fn(f64, f64) -> f64,
@@ -219,6 +223,7 @@ pub struct World<'a> {
     pub drag: bool,
 }
 
+#[allow(dead_code)]
 impl World<'_> {
     /// Acceleration of gravity at height `y` above the datum.
     pub fn g(&self, y: f64) -> f64 {
@@ -226,6 +231,7 @@ impl World<'_> {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct Rigid {
     /// centre, local frame
@@ -248,6 +254,7 @@ pub struct Contact {
     pub submerged: f64,
 }
 
+#[allow(dead_code)]
 impl Rigid {
     pub fn from_entity(e: &Entity) -> Rigid {
         let p = mass_props(e);

@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Physics objects
+
+- Dynamic entities are now real rigid bodies (rapier): they **tumble, roll, stack and knock each other over**,
+  hit static entities with colliders, tree trunks and the ground with their real shape and rotation, and the
+  **player pushes them**. Gravity, buoyancy and drag are still the engine's own. New entity field `upright`
+  stops one tipping over; hard hits raise `entity_hit` and make a thud. See [docs/PHYSICS.md](docs/PHYSICS.md).
+
 ### Game UI
 
 - Games can show their own **text, panels, bars and toasts**, placed by anchor and scaled with the window, drawn
