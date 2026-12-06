@@ -123,7 +123,7 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
 }
 
 /// Names in `vegetation` that are ground cover and litter rather than trees and tall plants.
-pub const COVER_KINDS: [&str; 14] = ["fern", "bush", "sapling", "tallgrass", "flower", "flower2", "herb", "mushroom", "leaflitter", "twigs", "cones", "mosspad", "pebbles", "turf"];
+pub const COVER_KINDS: [&str; 16] = ["fern", "bush", "sapling", "tallgrass", "flower", "flower2", "herb", "mushroom", "leaflitter", "twigs", "cones", "mosspad", "pebbles", "turf", "sagebrush", "bunchgrass"];
 
 /// The library. Zonal biomes first (placed by climate), then the azonal ones in `AZONAL` order.
 pub static BIOMES: &[BiomeDef] = &[
@@ -153,7 +153,7 @@ pub static BIOMES: &[BiomeDef] = &[
         vegetation: &[("oak", 0.3), ("willow", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
         stand: 0.5, open: 0.002, ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
     BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.50, 1.20, 0.74], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
-        vegetation: &[("pebbles", 2.0)],
+        vegetation: &[("pebbles", 2.0), ("bunchgrass", 2.0), ("sagebrush", 0.3)],
         stand: 0.0, open: 0.0, ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
     BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [1.05, 0.80, 0.60], grass_cover: 0.92, grass_height: 0.45, bare: [0.07, 0.055, 0.05], stones: 0.25, wet: 0.3, pools: 0.04, scrub: 0.62, scrub_tint: [0.062, 0.040, 0.048], forest: 0.03, conifer: 0.6,
         vegetation: &[("heather", 2.0), ("birch", 0.02), ("scots_pine", 0.01), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
@@ -175,10 +175,10 @@ pub static BIOMES: &[BiomeDef] = &[
         vegetation: &[("date_palm", 0.04), ("acacia", 0.10), ("barrel_cactus", 0.4), ("prickly_pear", 0.3), ("yucca", 0.2), ("pebbles", 0.6)],
         stand: 0.0, open: 0.002, dunes: 1.0, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
     BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.05, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
-        vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0)],
+        vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0), ("sagebrush", 0.5), ("bunchgrass", 0.6)],
         stand: 0.0, open: 0.03, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
     BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.40, 1.02, 0.56], grass_cover: 0.30, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.35, rock_tint: [1.25, 0.98, 0.78], arid: 0.85, scrub: 0.3, scrub_tint: [0.080, 0.082, 0.060], forest: 0.03,
-        vegetation: &[("joshua_tree", 0.2), ("yucca", 0.7), ("prickly_pear", 0.5), ("acacia", 0.05), ("barrel_cactus", 0.2), ("pebbles", 3.0), ("twigs", 1.5)],
+        vegetation: &[("joshua_tree", 0.2), ("yucca", 0.7), ("prickly_pear", 0.5), ("acacia", 0.05), ("barrel_cactus", 0.2), ("pebbles", 3.0), ("twigs", 1.5), ("sagebrush", 2.0), ("bunchgrass", 2.0)],
         stand: 0.0, open: 0.07, ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
     // ------------------------------------------------------------ azonal (see AZONAL for the order)
     BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_cover: 0.9, grass_height: 1.3, bare: [0.19, 0.16, 0.11], wet: 0.4, pools: 0.10, forest: 0.4,

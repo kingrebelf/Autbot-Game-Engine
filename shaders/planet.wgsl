@@ -453,7 +453,7 @@ fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
     }
     let f = cf.z;
     let fm = flat_mul(f, c.x);
-    return ShapeQ(a.x, a.y * fm * (1.0 - 0.5 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w);
+    return ShapeQ(a.x, a.y * fm * (1.0 - 0.85 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w);
 }
 
 // The broad land without mountains, hills and river cuts.
@@ -521,19 +521,25 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let keep_l = g_lmin;
         g_lmin = f32(0);
         let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11u, 2u, seed ^ 0xd00eu));
-        let warp = fbm3(p, 3, 12u, 2u, seed ^ 0xd11eu);
-        let crest = vnoise3(p, 3, 10u, seed ^ 0xd22eu).x * 0.5 + 0.5;
+        let w1 = vnoise3(p, 3, 12u, seed ^ 0xd11eu);
+        let cr = vnoise3(p, 3, 11u, seed ^ 0xd22eu);
+        let n3 = vnoise3(p, 3, 10u, seed ^ 0xd33eu);
         g_lmin = keep_l;
-        let u = lattice(p, 5, 10u, vec3i(0)).f.y + 0.5 * warp;
-        var t = u - floor(u);
-        if (p.i.y < 0) { t = 1.0 - t; }
-        let hh = q.dune * open * (8.0 + 22.0 * amp) * (0.55 + 0.45 * crest);
-        let sf = clamp(hh * 0.0108, 0.03, 0.4);
+        let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
+        var south = 1.0;
+        if (p.i.y < 0) { south = -1.0; }
+        let u = south * (lattice(p, 4, 10u, vec3i(0)).f.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x;
+        let t = u - floor(u);
+        let g = clamp(abs(south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z), 0.7, 2.5);
+        let hh = q.dune * open * (10.0 + 26.0 * amp) * crest / g;
+        var sf = clamp(hh * g * 0.0068, 0.03, 0.4);
+        // (far grids cannot hold a slip face narrower than two of their cells: it widens with the distance)
+        sf = max(sf, min(keep_l / f32(128), f32(1) / f32(2)));
         var x = (1.0 - t) / sf;
         if (t < 1.0 - sf) { x = t / (1.0 - sf); }
-        var prof = max(x * x * (2.0 - x) - 0.5 * (1.0 - amp), 0.0);
+        var prof = max(x * x * (2.0 - x) - 0.35 * (1.0 - amp), 0.0);
         // far terrain, whose grid is too coarse for a slip face, carries the dunes' mean height instead
-        if (keep_l > f32(0)) { prof = mix(amp / f32(3), prof, clamp(f32(60) / keep_l - f32(1), f32(0), f32(1))); }
+        if (keep_l > f32(0)) { prof = mix(amp / f32(3), prof, clamp(f32(110) / keep_l - f32(1), f32(0), f32(1))); }
         o += hh * prof;
     }
     return o;

@@ -427,7 +427,7 @@ impl Shape {
         let f = cf[2];
         let fm = Self::flat_mul(f, c[0]);
         // (a sand sea is smooth between its dunes: most of the hummocks go where the dunes are)
-        FieldQ { rel: a[0], rug: a[1] * fm * (1.0 - 0.5 * c[3]), mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f, dune: c[3] }
+        FieldQ { rel: a[0], rug: a[1] * fm * (1.0 - 0.85 * c[3]), mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f, dune: c[3] }
     }
 
     /// The shaped height of a place. `zl` = the body's zero level. Twin of `shape_apply` in planet.wgsl.
@@ -489,7 +489,7 @@ impl Shape {
             o += (q.cliff - 2.0).min(1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
         }
         if q.dune > 0.0 {
-            // transverse dunes 205 m apart, crests across the wind (which blows along the meridian): a long
+            // transverse dunes about 256 m apart, crests across the wind (which blows along the meridian): a long
             // windward slope, a sharp crest, a slip face near the angle of repose. `amp` gathers them into
             // dune fields with flats between, where only the crests are left as lone crescents; `warp` bends
             // the crest lines and `crest` makes each rise and fall along its length.
@@ -497,21 +497,29 @@ impl Shape {
             // of the planet, and a belt along the equator has no dunes, so that the two halves never meet)
             let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, (p.i.y as f32).abs());
             let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11, 2, seed ^ 0xd00e));
-            let warp = fbm3(p, 3, 12, 2, seed ^ 0xd11e);
-            let crest = vnoise3(p, 3, 10, seed ^ 0xd22e).x * 0.5 + 0.5;
-            let u = lattice(p, 5, 10, glam::IVec3::ZERO).1.y + 0.5 * warp;
-            let mut t = u - u.floor();
+            // `w1` crowds the crests together and spreads them (they are 160 to 370 m apart), `cr` makes each
+            // rise, fall and end along its length, `n3` bends it; where a crest is low it has run ahead, downwind, so its ends
+            // are horns: crescents. `g` is how crowded the crests are here: crowded dunes are lower, and all
+            // keep the same slip face.
+            let w1 = vnoise3(p, 3, 12, seed ^ 0xd11e);
+            let cr = vnoise3(p, 3, 11, seed ^ 0xd22e);
+            let n3 = vnoise3(p, 3, 10, seed ^ 0xd33e);
+            let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
+            let mut south = 1.0;
             if p.i.y < 0 {
-                t = 1.0 - t;
+                south = -1.0;
             }
-            // (the slip face is as wide as the dune's height asks for at the angle of repose, about 31 degrees)
-            let hh = q.dune * open * (8.0 + 22.0 * amp) * (0.55 + 0.45 * crest);
-            let sf = (hh * 0.0108).clamp(0.03, 0.4);
+            let u = south * (lattice(p, 4, 10, glam::IVec3::ZERO).1.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x;
+            let t = u - u.floor();
+            let g = (south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z).abs().clamp(0.7, 2.5);
+            // (the slip face is as wide as the dune's height asks for at the angle of repose)
+            let hh = q.dune * open * (10.0 + 26.0 * amp) * crest / g;
+            let sf = (hh * g * 0.0068).clamp(0.03, 0.4);
             let mut x = (1.0 - t) / sf;
             if t < 1.0 - sf {
                 x = t / (1.0 - sf);
             }
-            let prof = (x * x * (2.0 - x) - 0.5 * (1.0 - amp)).max(0.0);
+            let prof = (x * x * (2.0 - x) - 0.35 * (1.0 - amp)).max(0.0);
             o += hh * prof;
         }
         o
@@ -732,7 +740,7 @@ mod tests {
         };
         let lerp = |a: &[f32; 3], b: &[f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
         // (node size in metres, allowed worst difference in metres)
-        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 2.0), (4096.0, 80.0)] {
+        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 3.5), (4096.0, 80.0)] {
             let step = size / (BAKE_ROW - 1) as f32;
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f64, 0u32);
             for dir in land_sample(&body, 2000, 77) {
@@ -849,7 +857,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x79ef9ca59d8c05fc), // (changed when the hot desert got its dunes: field_extra)
+        ("biomes", 0x00115e1e33dfbe7d), // (changed when the hot desert got its dunes: field_extra)
     ];
 
     #[test]

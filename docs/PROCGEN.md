@@ -150,13 +150,18 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   `query_terrain` and `walkability` include them.
 - **Dunes.** A biome with `dunes` above 0 in `src/biomes.rs` (the hot desert: 1) gets dune fields from the same
   step, weighted by how much of that biome's climate a place has, so they fade out across the biome border with
-  no step. Crests run east to west about 205 m apart and wander; each dune is 5 to 30 m high with a long gentle
-  windward side and a slip face at about 31 degrees that faces the pole (away from the midday sun). Fields
-  thin out to bare flats in places, stay off the shore and out of river cuts, and there are none within 5 km of
-  the equator, where the facing would flip. Beyond about 4 km the renderer draws their mean height (a 128 m grid
-  cannot hold a 200 m dune); collision always has the real thing. A biome-mix planet with a dune biome gets a
-  neutral shape block by itself so that this step runs: it then pays the per-node shape lookup described under
-  Cost. Planets without such a biome, and every single-biome planet, are untouched.
+  no step. Crests run across the wind (which blows from the equator to the pole), 160 to 370 m apart, 5 to 35 m
+  high; a long gentle windward side, a sharp crest and a slip face at the angle of repose that faces the pole.
+  Three noises shape them: one crowds and spreads the crests (crowded dunes are lower, so the slip face keeps
+  its angle), one makes each crest rise, fall and end, and where it is low it has run ahead downwind, so its
+  ends are horns (crescents); one bends the crest line. Fields thin out to bare flats with lone crescents, stay
+  off the shore and out of river cuts, and there are none within 5 km of the equator, where the facing would
+  flip. The renderer draws them out to about 7 km and fades them into their mean height by 14 km; far grids
+  widen the slip face to two of their cells. Collision always has the real thing. In a sand biome the terrain
+  shader keeps slopes sand (no scree, forest soil or rock below about 40 degrees), drops the hummock shading of
+  open ground and shades slip faces a little deeper; no stones are scattered on sand slopes. A biome-mix planet
+  with a dune biome gets a neutral shape block by itself so that this step runs: it then pays the per-node shape
+  lookup described under Cost. Planets without such a biome, and every single-biome planet, are untouched.
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
@@ -170,7 +175,7 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   against 49.6 ms for the same planet without a shape (it was 90.6 ms when every vertex did the lookup).
   The CPU (collision, placement, `query_terrain`) keeps the exact field. Between grid points the drawn ground
   can differ from it; measured on 3,200 land points: by at most 1.2 cm on nodes up to 64 m across (everything within about 190 m of the
-  camera), by 2 mm on average and 1.6 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
+  camera), by 5 mm on average and 2.7 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
   rare points of 4 km nodes (12 km and more away, where a grid cell is 128 m). The test
   `baked_multipliers_stay_close` measures this. The shaders with the shape code are a second set of pipelines
   (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such a body
@@ -266,7 +271,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `tree_scale` | 0.2 to 6 | size of trees and tall plants. Collision, shadows, impostors, LOD distances and culling follow it. An instance can be at most 4 times its model, so a tree that is already large stops growing there. |
 | `tree_density` | 0 to 4 | how many trees stand per area (a closed forest cannot get much denser than it is) |
 | `size_variance` | 0 to 3 | spread between small and veteran trees; 0 = all one size |
-| `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather and dwarf shrubs |
+| `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather, dwarf shrubs, sagebrush and bunch grass (`sagebrush`, `bunchgrass` in a biome list or `species`) |
 | `grass_height` | 0.2 to 3 | height of the grass blades |
 | `rock_scale`, `rock_density` | 0.2 to 6, 0 to 5 | loose stones (and the size of boulders) |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |

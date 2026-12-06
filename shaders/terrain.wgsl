@@ -871,14 +871,14 @@ fn terrain_material(i: VOut) -> GroundMat {
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9, 0.0, 1.0);
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
     let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
     if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
     // Sand at the waterline.
     let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
@@ -969,6 +969,8 @@ fn terrain_material(i: VOut) -> GroundMat {
             var tone = 1.0;
             // sand: grain and wind ripples fixed in the world
             let sandy = bare_w * smoothstep(0.4, 0.6, bs.b.w);
+            // a slip face is fresh, loose sand at the angle of repose: a shade deeper than the wind-packed flats
+            tone *= 1.0 - 0.2 * sandy * smoothstep(0.07, 0.13, slope);
             let grain_w = (1.0 - smoothstep(0.05, 0.16, fpx)) * sandy;
             if (grain_w > 0.0) {
                 let gn = vnoise3(wp, 5, 0u, 61u);
@@ -1025,7 +1027,7 @@ fn terrain_material(i: VOut) -> GroundMat {
                 tone *= 1.0 + 0.05 * (rs + 0.35 * rs * rs) * rip_w;
                 lump_g += vec3f(1.0, 7.0, 2.0) * (cos(ph) * 0.011 * rip_w);
             }
-            br.a = vec4f(bs.b.rgb * clamp(br.a.rgb / max(avg, vec3f(0.01)), vec3f(0.5), vec3f(1.6)) * tone * (0.86 + 0.28 * var1), br.a.a);
+            br.a = vec4f(bs.b.rgb * clamp(br.a.rgb / max(avg, vec3f(0.01)), vec3f(0.5), vec3f(1.6)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
             g = hblend(g, br, bare_w);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
@@ -1478,7 +1480,8 @@ fn terrain_material(i: VOut) -> GroundMat {
         n = normalize(n - (dg - up * dot(dg, up)) * (lump_fade * (1.0 + 1.6 * moss_m)));
     }
     // hummocks and swells of open ground (crowns hide them under forest, rock has its beds)
-    let meso_w = meso_fade * (1.0 - rock_w) * (1.0 - 0.75 * forest) * (1.0 - snow_amt * 0.5);
+    // (a sand sea is smooth between its dunes: wind levels what frost and roots heave up elsewhere)
+    let meso_w = meso_fade * (1.0 - rock_w) * (1.0 - 0.75 * forest) * (1.0 - snow_amt * 0.5) * (1.0 - 0.85 * bs.b.w);
     if (meso_w > 0.0) {
         let dg = rot * meso_g;
         n = normalize(n - (dg - up * dot(dg, up)) * meso_w);
