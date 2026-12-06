@@ -39,5 +39,5 @@ then W5 and W8 with the terrain work, then W4, W6 and W7.
 | W1 Night, W2 Twilight | done (first pass: dark nights, stars from the ground, afterglow; Milky Way band and lit cloud undersides still open) |
 | W3 Planet from orbit | partly done: clouds and weather systems from above, day and night side, terminator. Open: biome colours and snow far away on biome-mix planets, city lights, cloud shadows from orbit |
 | W5 Water | partly done: shore foam. Open: whitecaps and swell with wind, wet sand, rivers, waterfalls |
-| W4 Weather | partly done: `cloud_cover` setting from clear to overcast with grey light. Open: rain, snow, storms, wet ground, weather that changes by itself |
+| W4 Weather | partly done: `cloud_cover` and `rain` settings and `weather` presets (clear, fair, cloudy, overcast, drizzle, rain, storm, fog) with grey light, falling rain and wet ground. Open: snow, lightning, puddles, splashes, rain sound, weather that changes by itself and by climate |
 | W8 Far terrain | next |
