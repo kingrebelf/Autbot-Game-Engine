@@ -1349,7 +1349,9 @@ impl Engine {
             style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, s.rain * atmosphere],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
-            light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
+            // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
+            // rain: that is when shafts of light show between the trees
+            light: [s.ao, s.bounce, s.mist * (1.0 - night) * (1.0 + 3.0 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
