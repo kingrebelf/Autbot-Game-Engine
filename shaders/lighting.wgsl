@@ -277,7 +277,9 @@ const CLOUD_FAR: f32 = 70000.0;
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
     let rise = h * 0.06 + h * h * 0.34;
-    let lo = 0.60 + rise;
+    // the cloud cover setting moves the threshold: 0.35 is the fair-weather sky this was shaped for
+    let cv = G.style.z - 0.35;
+    let lo = 0.60 + rise - cv * select(0.62, 0.9, cv < 0.0);
     let amp = 0.16 + 0.22 * h;
     // The two largest octaves first: most of the sky is clear, and there they already rule cloud out.
     let pb = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
@@ -351,7 +353,7 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
         let sys = fbm3(pq, 4, 19u, 4u, 110u);
         let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u, 4u, 114u);
         tex += wide * tx;
-        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx);
+        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
         // broken cumulus fields between the systems read as a faint speckle
         let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot));
         dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
