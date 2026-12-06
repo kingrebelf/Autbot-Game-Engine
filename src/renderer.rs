@@ -134,6 +134,8 @@ pub struct FrameData<'a> {
     pub shaped: bool,
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
+    /// per vegetation tile slot: climate the plants read (see TileAux in veg.wgsl); empty = unchanged
+    pub tile_aux: &'a [[f32; 8]],
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
@@ -237,6 +239,7 @@ pub struct Renderer {
     water_nodes_buf: wgpu::Buffer,
     bg_water: wgpu::BindGroup,
     tile_xf_buf: wgpu::Buffer,
+    tile_aux_buf: wgpu::Buffer,
     bg_terrain: wgpu::BindGroup,
     bg_terrain_shadow: wgpu::BindGroup,
     // (ground agent) terrain shape multipliers baked per node, see shape::BakeSlots and shape_bake.wgsl;
@@ -674,6 +677,7 @@ impl Renderer {
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
         let counts_buf = buf(&device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | copy_dst);
         let tile_xf_buf = buf(&device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | copy_dst);
+        let tile_aux_buf = buf(&device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | copy_dst);
         log::info!("instance pool: {} tile slots, {} MB", total_slots, inst_bytes / 1_000_000);
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -700,9 +704,9 @@ impl Renderer {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg"),
-            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf)],
+            entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf), storage_entry(4, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf, &tile_aux_buf);
         let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf, &tile_xf_buf);
 
         // --- terrain
@@ -980,6 +984,7 @@ impl Renderer {
             water_nodes_buf,
             bg_water,
             tile_xf_buf,
+            tile_aux_buf,
             bg_terrain,
             bg_terrain_shadow,
             bgl_nodes,
@@ -1066,6 +1071,7 @@ impl Renderer {
         cull: &wgpu::Buffer,
         tile_list: &wgpu::Buffer,
         tile_xf: &wgpu::Buffer,
+        tile_aux: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -1075,7 +1081,7 @@ impl Renderer {
             layout: bgl_cull,
             entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list), e(8, tile_xf)],
         });
-        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf)] });
+        let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf), e(4, tile_aux)] });
         (bg_cull, bg_veg)
     }
 
@@ -1207,11 +1213,12 @@ impl Renderer {
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.tile_xf_buf = buf(&self.device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        self.tile_aux_buf = buf(&self.device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
         self.tile_bounds_buf = tb;
         self.tile_list_buf = tl;
         self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf, &self.tile_xf_buf);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf, &self.tile_aux_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -1468,6 +1475,10 @@ impl Renderer {
         let n_xf = f.tile_xf.len().min(self.total_slots as usize);
         if n_xf > 0 {
             q.write_buffer(&self.tile_xf_buf, 0, bytemuck::cast_slice(&f.tile_xf[..n_xf]));
+        }
+        let n_aux = f.tile_aux.len().min(self.total_slots as usize);
+        if n_aux > 0 {
+            q.write_buffer(&self.tile_aux_buf, 0, bytemuck::cast_slice(&f.tile_aux[..n_aux]));
         }
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));

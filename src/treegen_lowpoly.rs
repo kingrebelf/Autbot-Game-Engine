@@ -407,7 +407,7 @@ fn lump_count(sp: &Species) -> usize {
         "birch" | "birch2" | "maple" => 5,
         "pine" | "pine2" | "scots_pine" | "acacia" | "mangrove" => 4,
         "bamboo" => 7,
-        "bush" => 3,
+        "bush" => 2,
         "sapling" => 2,
         _ => 2,
     }
@@ -548,6 +548,10 @@ fn tree(sp: &Species, sk: &Skel, lod: u32, top: f32) -> Mesh {
                 let body = rb.pts.len().saturating_sub(4).max(2);
                 let n = if sp.form == Form::Barrel { 3 } else if i == 0 { [4, 4, 3, 2][lod as usize] } else { [5, 5, 3, 2][lod as usize] };
                 let mut pts = stations(&rb.pts[..body], n);
+                if sp.form == Form::Cactus {
+                    // a saguaro reads by its fat columns
+                    for p in pts.iter_mut() { p.1 *= 1.45; }
+                }
                 let (e, er) = pts[pts.len() - 1];
                 let d = (e - pts[pts.len() - 2].0).normalize_or_zero();
                 pts.push((e + d * er * 0.55, er * 0.55));
@@ -624,8 +628,13 @@ fn tree(sp: &Species, sk: &Skel, lod: u32, top: f32) -> Mesh {
                 let mut k = k;
                 if shrub {
                     // the understorey stays airy and a shade darker than the canopy: one walks through it
-                    rad *= 0.72;
+                    rad *= if sp.form == Form::Bush { 0.50 } else { 0.60 };
                     k *= 0.82;
+                }
+                if sp.name == "baobab" {
+                    // a bottle trunk with a small flat crown on top of it, nothing hanging down its sides
+                    c.y = c.y.max(top * 0.80);
+                    rad.y = rad.y.min(top * 0.13);
                 }
                 if sp.name == "willow" && lod < 3 {
                     // a weeping crown hangs: the side lumps are drawn out downwards
@@ -712,7 +721,7 @@ fn ground(sp: &Species, lod: u32, lo: Vec3, hi: Vec3) -> Mesh {
                 }
             }
         }
-        (Form::Rock, _) | (_, "drystone") | (_, "dryboulder") => {
+        (Form::Rock, _) | (_, "drystone") | (_, "dryboulder") | (_, "frostblock") => {
             let col = if sp.form == Form::Rock { ROCK } else { DRY_ROCK };
             let big = h > 1.0;
             // a faceted hull of the same size as the photoreal stone, a third of it in the ground

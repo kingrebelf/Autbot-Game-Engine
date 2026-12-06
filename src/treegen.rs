@@ -318,7 +318,13 @@ pub const ARCH_FIG: u32 = 57;
 pub const ARCH_BANANA: u32 = 58;
 pub const ARCH_DRYSTONE: u32 = 59; // (ground agent) stones of dry biomes: no moss, sun-bleached
 pub const ARCH_DRYBOULDER: u32 = 60;
-pub const ARCH_COUNT: usize = 61;
+#[allow(dead_code)]
+pub const ARCH_FROSTBLOCK: u32 = 61;
+#[allow(dead_code)]
+pub const ARCH_SAGEBRUSH: u32 = 62;
+#[allow(dead_code)]
+pub const ARCH_BUNCHGRASS: u32 = 63;
+pub const ARCH_COUNT: usize = 64; // (the instance format has six bits for it: the list is full)
 /// Length along local +X of the lying deadwood meshes at scale 1 (x0, x1), used to rest them on the ground.
 pub const LOG_SPAN: (f32, f32) = (-3.25, 3.25);
 pub const FALLEN_SPAN: (f32, f32) = (0.0, 11.0);
@@ -453,8 +459,8 @@ pub fn species_catalog() -> Vec<Species> {
             ..b("mangrove", Mangrove)
         },
         Species { height: 11.0, trunk_radius: 0.045, bark: SURF_BAMBOO, bark_tile: 0.32, leaf: LEAF_BAMBOO, card: 0.58, limbs: 18, droop: 0.9, seed: 4815, ..b("bamboo", Bamboo) },
-        Species { height: 0.55, trunk_radius: 0.008, bark: SURF_BIRCH, bark_tile: 0.2, leaf: LEAF_BIRCH, card: 0.20, limbs: 8, branch_n: 4, cards: 5, spread: 1.6, seed: 4916, ..b("dwarf_birch", Bush) },
-        Species { height: 0.22, trunk_radius: 0.006, bark: SURF_MAPLE, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.13, limbs: 9, branch_n: 4, cards: 5, spread: 3.2, seed: 5017, ..b("dwarf_willow", Bush) },
+        Species { height: 0.85, trunk_radius: 0.010, bark: SURF_BIRCH, bark_tile: 0.2, leaf: LEAF_BIRCH, card: 0.24, limbs: 8, branch_n: 4, cards: 5, spread: 1.6, seed: 4916, ..b("dwarf_birch", Bush) },
+        Species { height: 0.34, trunk_radius: 0.007, bark: SURF_MAPLE, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.13, limbs: 9, branch_n: 4, cards: 5, spread: 3.2, seed: 5017, ..b("dwarf_willow", Bush) },
         Species { height: 0.42, trunk_radius: 0.005, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_HEATHER, card: 0.26, limbs: 9, branch_n: 4, cards: 3, spread: 1.4, seed: 5118, ..b("heather", Bush) },
         Species { height: 19.0, trunk_radius: 0.30, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.1, limbs: 13, flare: 0.45, seed: 5219, ..b("snag2", Snag) },
         Species {
@@ -482,6 +488,11 @@ pub fn species_catalog() -> Vec<Species> {
         },
         Species { height: 0.55, seed: 1616, ..b("drystone", Litter) },
         Species { height: 2.3, seed: 1717, ..b("dryboulder", Litter) },
+        // tundra and high ground: angular blocks split off by frost, not rounded boulders
+        Species { height: 0.8, seed: 1818, moss: 0.0, ..b("frostblock", Litter) },
+        // dry shrubland: a grey-green, twiggy sagebrush and the bunch grass between
+        Species { height: 0.95, trunk_radius: 0.012, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.20, limbs: 10, branch_n: 4, cards: 4, spread: 1.5, tint: [0.84, 0.92, 0.88], seed: 5926, moss: 0.0, ..b("sagebrush", Bush) },
+        Species { height: 0.50, leaf: LEAF_GRASS, limbs: 7, card: 0.55, tint: [1.35, 1.12, 0.62], seed: 6027, ..b("bunchgrass", Card) },
     ]
 }
 

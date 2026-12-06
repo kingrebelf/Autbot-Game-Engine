@@ -1,0 +1,662 @@
+{
+ "entities": [
+  {
+   "id": 1,
+   "name": "fir",
+   "mesh": "tree:fir",
+   "position": [
+    -190.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 2,
+   "name": "larch",
+   "mesh": "tree:larch",
+   "position": [
+    -168.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 3,
+   "name": "scots_pine",
+   "mesh": "tree:scots_pine",
+   "position": [
+    -146.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 4,
+   "name": "coconut_palm",
+   "mesh": "tree:coconut_palm",
+   "position": [
+    -124.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 5,
+   "name": "date_palm",
+   "mesh": "tree:date_palm",
+   "position": [
+    -102.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 6,
+   "name": "fan_palm",
+   "mesh": "tree:fan_palm",
+   "position": [
+    -80.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 7,
+   "name": "tree_fern",
+   "mesh": "tree:tree_fern",
+   "position": [
+    -58.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 8,
+   "name": "banana",
+   "mesh": "tree:banana",
+   "position": [
+    -36.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 9,
+   "name": "saguaro",
+   "mesh": "tree:saguaro",
+   "position": [
+    -14.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 10,
+   "name": "acacia",
+   "mesh": "tree:acacia",
+   "position": [
+    8.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 11,
+   "name": "baobab",
+   "mesh": "tree:baobab",
+   "position": [
+    30.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 12,
+   "name": "kapok",
+   "mesh": "tree:kapok",
+   "position": [
+    52.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 13,
+   "name": "mangrove",
+   "mesh": "tree:mangrove",
+   "position": [
+    74.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 14,
+   "name": "bamboo",
+   "mesh": "tree:bamboo",
+   "position": [
+    96.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 15,
+   "name": "willow",
+   "mesh": "tree:willow",
+   "position": [
+    118.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 16,
+   "name": "joshua_tree",
+   "mesh": "tree:joshua_tree",
+   "position": [
+    140.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 17,
+   "name": "mahogany",
+   "mesh": "tree:mahogany",
+   "position": [
+    162.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 18,
+   "name": "fig",
+   "mesh": "tree:fig",
+   "position": [
+    184.0,
+    0.0,
+    -60.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 19,
+   "name": "prickly_pear",
+   "mesh": "tree:prickly_pear",
+   "position": [
+    -90.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 20,
+   "name": "barrel_cactus",
+   "mesh": "tree:barrel_cactus",
+   "position": [
+    -83.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 21,
+   "name": "yucca",
+   "mesh": "tree:yucca",
+   "position": [
+    -76.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 22,
+   "name": "dwarf_birch",
+   "mesh": "tree:dwarf_birch",
+   "position": [
+    -69.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 23,
+   "name": "dwarf_willow",
+   "mesh": "tree:dwarf_willow",
+   "position": [
+    -62.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 24,
+   "name": "heather",
+   "mesh": "tree:heather",
+   "position": [
+    -55.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 25,
+   "name": "snag2",
+   "mesh": "tree:snag2",
+   "position": [
+    -48.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 26,
+   "name": "outcrop",
+   "mesh": "tree:outcrop",
+   "position": [
+    -32.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 27,
+   "name": "drystone",
+   "mesh": "tree:drystone",
+   "position": [
+    -25.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 28,
+   "name": "dryboulder",
+   "mesh": "tree:dryboulder",
+   "position": [
+    -18.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 29,
+   "name": "pebbles",
+   "mesh": "tree:pebbles",
+   "position": [
+    -11.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 30,
+   "name": "log",
+   "mesh": "tree:log",
+   "position": [
+    -4.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 31,
+   "name": "stump",
+   "mesh": "tree:stump",
+   "position": [
+    12.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 32,
+   "name": "fallen",
+   "mesh": "tree:fallen",
+   "position": [
+    19.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 33,
+   "name": "windthrow",
+   "mesh": "tree:windthrow",
+   "position": [
+    35.0,
+    0.0,
+    -20.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 34,
+   "name": "sagebrush_n",
+   "mesh": "tree:sagebrush",
+   "position": [
+    -12.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 35,
+   "name": "bunchgrass_n",
+   "mesh": "tree:bunchgrass",
+   "position": [
+    -9.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 36,
+   "name": "frostblock_n",
+   "mesh": "tree:frostblock",
+   "position": [
+    -6.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 37,
+   "name": "dwarf_birch_n",
+   "mesh": "tree:dwarf_birch",
+   "position": [
+    -3.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 38,
+   "name": "dwarf_willow_n",
+   "mesh": "tree:dwarf_willow",
+   "position": [
+    0.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 39,
+   "name": "heather_n",
+   "mesh": "tree:heather",
+   "position": [
+    3.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 40,
+   "name": "drystone_n",
+   "mesh": "tree:drystone",
+   "position": [
+    6.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  },
+  {
+   "id": 41,
+   "name": "rock_n",
+   "mesh": "tree:rock",
+   "position": [
+    9.0,
+    0.0,
+    6.0
+   ],
+   "snap_to_ground": true,
+   "collider": false
+  }
+ ],
+ "scripts": [],
+ "settings": {
+  "seed": 1337
+ },
+ "terrain_edits": [
+  {
+   "x": 0.0,
+   "z": -40.0,
+   "radius": 260.0,
+   "height": 0.0,
+   "kind": 2.0,
+   "falloff": 30.0,
+   "_pad0": 0.0,
+   "_pad1": 0.0
+  }
+ ],
+ "universe": {
+  "active": [
+   0,
+   0
+  ],
+  "galaxies": [
+   {
+    "name": "Home Galaxy",
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "systems": [
+     {
+      "bodies": [
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "star",
+        "mass": 2.68e+28,
+        "name": "Helion",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 0.0,
+         "period": 0.0,
+         "semi_major_axis": 0.0
+        },
+        "parent": "",
+        "preset": "",
+        "radius": 70000000.0,
+        "rotation_period": 0.0,
+        "seed": 1,
+        "spawn": null,
+        "spin_phase": 0.0,
+        "surface_gravity": 0.0,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 1.0,
+        "axial_tilt": 20.8,
+        "biome": null,
+        "kind": "planet",
+        "mass": 0.0,
+        "name": "Terra",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 40.0,
+         "period": 0.0,
+         "semi_major_axis": 15000000000.0
+        },
+        "parent": "Helion",
+        "preset": "earthlike",
+        "radius": 320000.0,
+        "rotation_period": 85543.66179447024,
+        "seed": 1337,
+        "shape": {
+         "preset": "flat"
+        },
+        "spawn": [
+         2.635498252714502,
+         -37.957423507510406
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 9.81,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "moon",
+        "mass": 0.0,
+        "name": "Selene",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 18.0,
+         "mean_anomaly": 205.0,
+         "period": 0.0,
+         "semi_major_axis": 4800000.0
+        },
+        "parent": "Terra",
+        "preset": "moon",
+        "radius": 60000.0,
+        "rotation_period": 0.0,
+        "seed": 23335,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 1.62,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 0.25,
+        "axial_tilt": 25.0,
+        "biome": null,
+        "kind": "planet",
+        "mass": 0.0,
+        "name": "Rust",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 2.0,
+         "mean_anomaly": 130.0,
+         "period": 0.0,
+         "semi_major_axis": 26000000000.0
+        },
+        "parent": "Helion",
+        "preset": "desert",
+        "radius": 192000.0,
+        "rotation_period": 90000.0,
+        "seed": 56167,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 3.7,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       }
+      ],
+      "name": "Helion System",
+      "position": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ]
+   }
+  ],
+  "home": "Terra",
+  "name": "Autbot Universe"
+ }
+}
