@@ -336,6 +336,35 @@ pub const FLAG_NEAR: u32 = 1 << 29;
 /// The card a leaf-by-leaf spray stands in for: drawn only when the tree is too far for the leaves.
 pub const FLAG_FAR: u32 = 1 << 30;
 
+/// What the seasons do to a species, for the shader (`Arch::season` in veg.wgsl):
+/// `[kind, hue, spread, hold]`. `kind`: 0 evergreen (nothing changes), 1 deciduous (leaves turn, fall and come
+/// again in spring), 0.5 a herb that withers to straw where it stands. `hue` is the autumn colour, 0 yellow,
+/// 0.4 orange, 0.7 red, 1 russet brown, 2 straw, and `spread` how far single trees stray from it. `hold`: the share of
+/// dead brown leaves a deciduous tree keeps through winter (oak, beech), or the share of a herb's plants that
+/// die back to nothing in winter.
+pub fn season_traits(sp: &Species) -> [f32; 4] {
+    let base = sp.name.trim_end_matches(|c: char| c.is_ascii_digit());
+    match base {
+        "oak" => [1.0, 0.88, 0.12, 0.08],
+        "birch" => [1.0, 0.04, 0.06, 0.0],
+        "beech" => [1.0, 0.42, 0.18, 0.12],
+        "maple" => [1.0, 0.56, 0.30, 0.0],
+        "larch" => [1.0, 0.12, 0.06, 0.0],
+        "willow" => [1.0, 0.05, 0.06, 0.0],
+        "bush" => [1.0, 0.45, 0.40, 0.0],
+        "sapling" => [1.0, 0.42, 0.20, 0.25],
+        "dwarf_birch" => [1.0, 0.30, 0.30, 0.0],
+        "dwarf_willow" => [1.0, 0.06, 0.08, 0.0],
+        "fern" => [0.5, 1.0, 0.0, 0.5],
+        "tallgrass" => [0.5, 2.0, 0.0, 0.0],
+        "flower" => [0.5, 1.0, 0.0, 1.0],
+        "herb" => [0.5, 1.0, 0.0, 0.7],
+        // conifers, palms, cacti, rainforest and savanna trees, heather, sagebrush, bunch grass (straw already),
+        // deadwood, stones and litter
+        _ => [0.0; 4],
+    }
+}
+
 pub fn species_catalog() -> Vec<Species> {
     use Form::*;
     let b = Species::base;
@@ -2925,6 +2954,30 @@ pub struct Archetype {
     /// Ground cover only: draw distance as a fraction of the ground-cover radius.
     pub draw_dist: f32,
     pub casts_shadow: bool,
+}
+
+#[cfg(test)]
+mod season_tests {
+    use super::*;
+
+    #[test]
+    fn only_temperate_broadleaves_and_herbs_follow_the_seasons() {
+        let cat = species_catalog();
+        let kind = |n: &str| season_traits(cat.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("no species {n}")))[0];
+        for n in ["oak", "oak2", "birch", "birch2", "beech", "maple", "larch", "willow", "bush", "sapling", "dwarf_birch"] {
+            assert_eq!(kind(n), 1.0, "{n} is deciduous");
+        }
+        for n in ["pine", "pine2", "spruce", "spruce2", "fir", "scots_pine", "coconut_palm", "saguaro", "acacia", "kapok", "mahogany", "fig", "banana", "bamboo", "sagebrush", "heather", "snag", "rock", "log", "leaflitter"] {
+            assert_eq!(kind(n), 0.0, "{n} keeps its look all year");
+        }
+        for n in ["fern", "tallgrass", "flower", "flower2", "herb"] {
+            assert_eq!(kind(n), 0.5, "{n} withers");
+        }
+        for s in &cat {
+            let t = season_traits(s);
+            assert!(t.iter().all(|v| (0.0..=2.0).contains(v)) && t[0] <= 1.0 && t[2] <= 0.5 && t[3] <= 1.0, "{}: {t:?}", s.name);
+        }
+    }
 }
 
 pub fn build_archetypes() -> Vec<Archetype> {

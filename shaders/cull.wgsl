@@ -12,6 +12,7 @@ struct Arch {
     lod_d: vec4f,      // distance thresholds at the reference pixel size: lod0->1, lod1->2, lod2->3, max distance
     bound: vec4f,      // x center y, y radius, z num lods, w shadow: 1 all cascades, 0.5 near cascades, 0 none
     thin: vec4f,       // x thin below this many pixels (0 = never), y minimum keep fraction, z 1 / reference pixel angle, w LOD jitter
+    season: vec4f,     // what the seasons do to the plant (veg.wgsl)
 };
 struct SlotInfo { offset: u32, capacity: u32 };
 

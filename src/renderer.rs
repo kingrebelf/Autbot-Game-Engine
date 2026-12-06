@@ -66,6 +66,9 @@ pub struct Globals {
     pub style: [f32; 4],
     /// xyz = direction to the star even when it is below the horizon, w = its intensity for the sky.
     pub sun_true: [f32; 4],
+    /// x = season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y = spring freshness, z = grass gone to straw,
+    /// w = grass height against summer (`settings::season_uniform`).
+    pub season: [f32; 4],
 }
 
 #[repr(C)]
@@ -82,6 +85,8 @@ struct ArchGpu {
     lod_d: [f32; 4],
     bound: [f32; 4],
     thin: [f32; 4],
+    /// what the seasons do to this plant (`treegen::season_traits`)
+    season: [f32; 4],
 }
 
 #[repr(C)]
@@ -648,7 +653,7 @@ impl Renderer {
             lod_cutout.push(a.lods.iter().map(|m| m.vertices.iter().any(|v| matches!(v.flags & 0xff, 1 | 2 | 3))).collect::<Vec<bool>>());
             let tree = a.class == crate::treegen::Class::Tree;
             let shadow = if !a.casts_shadow { 0.0 } else if tree { 1.0 } else { 0.5 };
-            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow], thin: [0.0; 4] });
+            arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow], thin: [0.0; 4], season: crate::treegen::season_traits(&a.species) });
         }
         // the low-poly art style's meshes share the buffers; only the draw arguments differ
         let mut lp_ranges = vec![];

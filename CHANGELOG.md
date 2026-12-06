@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Seasons (audit W9)
+- New world setting `season` (0 spring, 1 summer, 2 autumn, 3 winter, fractions blend, the value wraps) and console command `season spring|summer|autumn|winter|auto|<number>`. The default 1 is the look the world had.
+- Broadleaf trees and shrubs follow it: pale new leaves and thinner crowns in spring; in autumn every tree turns on its own calendar and in its own colour (birch, willow and larch yellow, maple orange to red, beech copper, oak russet), the outside of a crown first; then the leaves come down spray by spray and winter crowns are bare twigs and branches, with oak, beech and saplings holding some dead brown leaves. Shadows thin with the crowns. Conifers, palms, cacti, savanna and rainforest trees stay as they are.
+- Far trees (impostors) take the same colours and lose their leaves at the same time as the trees near the camera.
+- Grass, ferns, tall grass and flowers: fresh green in spring, drier in autumn, mostly straw and shorter in winter; flowers and some herbs die back for the winter.
+- `season_auto` (console `season auto`) lets the season follow the home planet round its orbit, one cycle a year, midsummer on day 0. It does not touch `snow` or `snow_cover`.
+- Not yet seasonal: the ground under the grass and meadows beyond the grass distance, the far canopy layer beyond the tree distance (both live in the terrain shader), and the season is one for the whole planet (no hemispheres, no climate: a birch in the tropics would still turn).
+
 ### Far terrain (audit W8)
 - Land seen from 400 m to 5 km up no longer reads as one green: open ground has world-anchored drifts of dry straw, rank dark and thin soil ground from 50 m to kilometres wide, taken from the noise that already places forest, so it costs almost nothing.
 - Far mountains have an alpine zone of scree and rock above the tree line, a snow cap that reaches lower in gullies and on shaded sides, and gullies and ribs that run down the fall line (shading and material, not geometry).

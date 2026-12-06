@@ -40,6 +40,10 @@ pub struct Settings {
     pub rain: f32,
     /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
     pub weather_auto: bool,
+    /// Season of the plants: 0 spring, 1 summer, 2 autumn, 3 winter; fractions blend and the value wraps (4 = spring).
+    pub season: f32,
+    /// The season follows the home planet round its orbit (see `season_at`): one cycle a year.
+    pub season_auto: bool,
     /// How hard it snows: 0 none, 1 heavy snowfall.
     pub snow: f32,
     /// How much snow lies on the ground and on plants: 0 none, 1 everything open to the sky is white.
@@ -142,6 +146,8 @@ impl Default for Settings {
             cloud_cover: 0.35,
             rain: 0.0,
             weather_auto: false,
+            season: 1.0,
+            season_auto: false,
             snow: 0.0,
             snow_cover: 0.0,
             lightning: 1.0,
@@ -278,6 +284,32 @@ impl Settings {
         self.wind = wind;
     }
 
+    /// With `season_auto`, read the season for this moment of the simulation clock (`utime`, seconds) into
+    /// the settings. `year` is the home planet's year in seconds. Snow is not touched.
+    pub fn apply_season_clock(&mut self, utime: f64, year: f64) {
+        if self.season_auto {
+            self.season = season_at(utime, year);
+        }
+    }
+
+    /// The `season` console command and its names: a season, `auto`, or a number (which wraps).
+    pub fn apply_season(&mut self, name: &str) -> bool {
+        if name == "auto" {
+            self.season_auto = true;
+            return true;
+        }
+        let v = match SEASONS.iter().position(|s| *s == name) {
+            Some(i) => i as f32,
+            None => match name.parse::<f32>() {
+                Ok(x) if x.is_finite() => x.rem_euclid(4.0),
+                _ => return false,
+            },
+        };
+        self.season_auto = false;
+        self.season = v;
+        true
+    }
+
     /// Set a field by name from a JSON value (used by console + API).
     pub fn set_field(&mut self, key: &str, value: serde_json::Value) -> Result<(), String> {
         if key == "weather" {
@@ -368,6 +400,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
+    info("season", 0.0, 4.0, "", Scope::World, "Season of the plants: 0 spring, 1 summer (default), 2 autumn, 3 winter. Fractions blend (2.6 = late autumn, leaves falling) and values outside wrap round (4 = spring). Broadleaf trees and shrubs leaf out, turn colour tree by tree and stand bare in winter; conifers, palms and desert plants stay green; grass goes from fresh green to straw. Snow is separate (snow, snow_cover)."),
+    info("season_auto", 0.0, 1.0, "", Scope::World, "The season follows the home planet round its orbit: one cycle of spring, summer, autumn, winter a year, midsummer on day 0 of the clock. It then sets season every frame; snow and snow_cover are left alone."),
     info("snow", 0.0, 1.0, "", Scope::World, "How hard it snows: 0 none, 1 heavy snowfall. Flakes drift with the wind and the air thickens. The weather presets snow and blizzard set it with cloud, fog, wind and snow_cover."),
     info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
     info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
@@ -422,6 +456,35 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
 pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "snow", "blizzard", "changing"];
+
+/// Names of the whole seasons, in the order of the `season` setting.
+pub const SEASONS: &[&str] = &["spring", "summer", "autumn", "winter"];
+
+/// The season at `utime` seconds of the simulation clock on a planet whose year lasts `year` seconds:
+/// 0 spring, 1 summer, 2 autumn, 3 winter, running once round in a year. The clock starts at midsummer
+/// (the look the world has without seasons). A body that does not orbit a star has summer for ever.
+pub fn season_at(utime: f64, year: f64) -> f32 {
+    if year <= 0.0 || !utime.is_finite() {
+        return 1.0;
+    }
+    let s = ((1.0 + 4.0 * (utime / year).rem_euclid(1.0)).rem_euclid(4.0)) as f32;
+    if s >= 4.0 { 0.0 } else { s }
+}
+
+/// What the season does to grass and to every plant, for the shaders (`Globals::season`): the season
+/// itself (0..4), how fresh the spring green is (0..1), how much of the grass has gone to straw (0..1)
+/// and the height of the grass against summer.
+pub fn season_uniform(season: f32) -> [f32; 4] {
+    let s = if season.is_finite() { season.rem_euclid(4.0) } else { 1.0 };
+    let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    // spring green comes in over late winter and is gone by midsummer
+    let fresh = if s < 1.0 { 1.0 - ss(0.15, 1.0, s) } else { ss(3.55, 4.0, s) };
+    // straw: grass dries through autumn, is mostly dead in winter and is overgrown by new blades in spring
+    let dry = if s < 1.0 { 0.18 * (1.0 - ss(0.0, 0.7, s)) } else if s <= 3.0 { 0.42 * ss(1.15, 2.1, s) + 0.50 * ss(2.1, 3.0, s) } else { 0.92 - 0.74 * ss(3.4, 4.0, s) };
+    // height: full in summer, beaten down by winter, growing again through spring
+    let height = if s < 1.0 { 0.72 + 0.28 * ss(0.0, 1.0, s) } else if s <= 3.0 { 1.0 - 0.12 * ss(1.3, 2.2, s) - 0.30 * ss(2.2, 3.0, s) } else { 0.58 + 0.14 * ss(3.4, 4.0, s) };
+    [s, fresh, dry, height]
+}
 
 /// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,
 /// fog density and wind. One slow curve, the "state of the sky", wanders between settled and stormy
@@ -523,6 +586,10 @@ impl Settings {
             && let Some(x) = value.as_f64().filter(|x| x.is_finite()) {
                 value = serde_json::json!(x.rem_euclid(24.0));
             }
+        if key == "season"
+            && let Some(x) = value.as_f64().filter(|x| x.is_finite()) {
+                value = serde_json::json!(x.rem_euclid(4.0));
+            }
         check_range(key, &value)?;
         self.set_field(key, value)
     }
@@ -539,6 +606,8 @@ impl Settings {
                 def[i.key].as_f64().unwrap_or(i.min)
             } else if i.key == "time_of_day" {
                 v.rem_euclid(24.0)
+            } else if i.key == "season" {
+                v.rem_euclid(4.0)
             } else if !i.choices.is_empty() {
                 // nearest allowed value
                 i.choices.iter().copied().fold(i.choices[0], |a, c| if (c - v).abs() < (a - v).abs() { c } else { a })
@@ -889,5 +958,49 @@ mod weather_tests {
         assert!(s.apply_weather_preset("changing") && s.weather_auto);
         s.apply_weather_clock(3.3, 7);
         assert!(s.apply_weather_preset("clear") && !s.weather_auto && s.cloud_cover < 0.1);
+    }
+
+    #[test]
+    fn seasons_wrap_follow_the_orbit_and_leave_summer_alone() {
+        let mut s = Settings::default();
+        assert_eq!(s.season, 1.0);
+        assert!(!s.season_auto);
+        // summer is exactly the look without seasons: nothing fresh, nothing dry, full height
+        assert_eq!(season_uniform(1.0), [1.0, 0.0, 0.0, 1.0]);
+        // every value stays in range and nothing jumps as the year goes round (4 = 0)
+        let mut prev = season_uniform(0.0);
+        for i in 1..=4000 {
+            let u = season_uniform(i as f32 * 0.001);
+            assert!((0.0..4.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1]) && (0.0..=1.0).contains(&u[2]) && (0.5..=1.0).contains(&u[3]), "{u:?}");
+            for k in 1..4 {
+                assert!((u[k] - prev[k]).abs() < 0.01, "season {} jumps: {prev:?} -> {u:?}", i as f32 * 0.001);
+            }
+            prev = u;
+        }
+        assert!(season_uniform(3.0)[2] > 0.8 && season_uniform(3.0)[3] < 0.7, "winter grass is straw and short");
+        assert!(season_uniform(0.0)[1] > 0.99 && season_uniform(2.0)[1] == 0.0);
+        // the orbit: midsummer on day 0, autumn a quarter of a year on, back to summer after a year
+        let year = 365.0 * 86_400.0;
+        assert_eq!(season_at(0.0, year), 1.0);
+        assert!((season_at(0.25 * year, year) - 2.0).abs() < 1e-4);
+        assert!((season_at(0.75 * year, year) - 0.0).abs() < 1e-4);
+        assert!((season_at(-0.25 * year, year) - 0.0).abs() < 1e-4);
+        assert!((season_at(7.5 * year, year) - 3.0).abs() < 1e-3);
+        assert_eq!(season_at(123.0, 0.0), 1.0, "no orbit, no seasons");
+        // off: the clock leaves the season alone; on: it sets it, and never touches the snow
+        s.apply_season_clock(0.5 * year, year);
+        assert_eq!(s.season, 1.0);
+        s.snow_cover = 0.4;
+        assert!(s.apply_season("auto") && s.season_auto);
+        s.apply_season_clock(0.5 * year, year);
+        assert!((s.season - 3.0).abs() < 1e-4 && s.snow_cover == 0.4 && s.snow == 0.0);
+        // naming a season or a number turns auto off; numbers wrap
+        assert!(s.apply_season("autumn") && !s.season_auto && s.season == 2.0);
+        assert!(s.apply_season("5.5") && (s.season - 1.5).abs() < 1e-6);
+        assert!(!s.apply_season("monsoon"));
+        s.set_checked("season", serde_json::json!(6.0)).unwrap();
+        assert_eq!(s.season, 2.0);
+        s.set_checked("season_auto", serde_json::json!(true)).unwrap();
+        assert!(s.season_auto);
     }
 }
