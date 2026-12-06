@@ -86,7 +86,8 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     let gt = bs.a.rgb;
     let dryk = max(smoothstep(0.05, 0.45, bs.e.w), clamp((gt.r / max(gt.g, 0.05) - 1.0) * 2.2, 0.0, 1.0));
     let straw = vec3f(0.250, 0.195, 0.080) * gt / max(gt.g, 0.05);
-    let grass = mix(vec3f(0.085, 0.165, 0.040) * gt, straw, dryk);
+    var grass = mix(vec3f(0.085, 0.165, 0.040) * gt, straw, dryk);
+    if (G.season.y + G.season.z > 0.0) { grass = season_grass(grass, 0.5); }
     var col = mix(bs.b.rgb, grass, smoothstep(0.10, 0.75, bs.a.w) * mix(1.0, 0.8, dryk));
     col = mix(col, bs.f.rgb * 1.6, bs.f.w * 0.6);
     var floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
@@ -105,8 +106,41 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     let rock = vec3f(0.235, 0.228, 0.212) * bs.c.rgb;
     col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
     col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
-    col = mix(col, mix(vec3f(0.070, 0.160, 0.036), vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
+    var broadleaf = vec3f(0.070, 0.160, 0.036);
+    if (G.season.x != 1.0) { broadleaf = season_wood(broadleaf, 0.5, 0.0); }
+    col = mix(col, mix(broadleaf, vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
     return col;
+}
+
+// Seasons on the far woods (the canopy layer and the wooded ground beyond the tree models): what
+// veg.wgsl does to each broadleaf crown, for a crown seen as a dot. `c` = its summer colour, `r` = the
+// crown's own 0..1, `stand` = the stand's -0.5..0.5 (a stand shares part of its calendar). Conifers are
+// not passed through here. Not called in summer (G.season.x == 1).
+fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
+    let sw = G.season.x;
+    let off = (r - 0.5) * 0.5 + stand * 0.14;
+    let tl = select(sw, sw + 4.0, sw < 1.0) + off * 0.6;
+    var o = c;
+    var shed = 0.0;
+    if (sw < 1.0 || tl > 3.5) {
+        // late winter to early summer: bare, then the thin yellow-green of new leaves
+        shed = 1.0 - smoothstep(3.45, 4.15, tl);
+        o = mix(c, c * vec3f(1.50, 1.46, 0.72), (1.0 - smoothstep(4.2, 4.95, tl)) * 0.9);
+    } else {
+        // summer to winter: dull yellow, the crown's own autumn colour, brown, bare
+        let u = (sw + off - 1.5) / 0.6;
+        let p = clamp(select(u, 1.0 + (u - 1.0) * 0.667, u > 1.0), 0.0, 2.2);
+        let l = clamp(dot(c, vec3f(0.25, 0.60, 0.15)) / 0.066, 0.45, 1.6);
+        let h = 0.08 + 0.55 * fract(r * 5.31 + 0.2);
+        var peak = mix(vec3f(0.235, 0.165, 0.024), vec3f(0.220, 0.104, 0.024), smoothstep(0.0, 0.4, h));
+        peak = mix(peak, vec3f(0.160, 0.046, 0.022), smoothstep(0.4, 0.72, h));
+        var a = mix(vec3f(0.150, 0.140, 0.030), peak, smoothstep(0.40, 1.0, p));
+        a = mix(a, vec3f(0.082, 0.052, 0.028), smoothstep(1.25, 2.0, p));
+        o = mix(c, a * l, smoothstep(0.0, 0.62, p));
+        shed = smoothstep(1.95, 2.85, sw + max(off, -0.25) * 0.6);
+    }
+    // a bare wood from far off: grey-brown twigs and the floor between them
+    return mix(o, vec3f(0.074, 0.064, 0.052) * (0.8 + 0.4 * r), shed);
 }
 
 fn canopy_fade(dist: f32) -> f32 {
@@ -1099,6 +1133,17 @@ fn terrain_material(i: VOut) -> GroundMat {
     // (straw-coloured biomes: the thatch underfoot is cured too)
     // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
     if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
+    // seasons: the thatch and the far sward go the way of the blades (common.wgsl), patch by patch
+    if (G.season.y + G.season.z > 0.0) {
+        let sr = clamp(0.5 + (var2 - 0.5) * 1.1 + (patch_n - 0.5) * 0.5, 0.0, 1.0);
+        // (season_grass shades each blade by fract(r * 7.31): on a smooth field that would draw
+        // contour rings, so blend two values of r that land on the same shade)
+        let sq = sr * 7.31 - 0.5;
+        let r0 = (floor(sq) + 0.5) / 7.31;
+        let r1 = r0 + 1.0 / 7.31;
+        g.a = vec4f(mix(season_grass(g.a.rgb, r0), season_grass(g.a.rgb, r1), fract(sq)), g.a.a);
+        canopy_c = mix(season_grass(canopy_c, r0), season_grass(canopy_c, r1), fract(sq));
+    }
     // (a far hillside too steep for the blades is still grass to the eye: the same sward, not the turf tile's green)
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
@@ -1575,7 +1620,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     // From far away the eye sees understorey and crowns rather than litter.
     // (at the forest's edge and in thin stands the floor is grass and herbs, not bare bright litter)
     let edge_w = smoothstep(0.02, 0.30, i.density) * (1.0 - rock_w);
-    m.albedo = mix(m.albedo, mix(canopy_c * 0.75, vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2), forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
+    var wood_far = vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2);
+    if (G.season.x != 1.0) { wood_far = mix(season_wood(wood_far, var2, var1 - 0.5), wood_far, i.conif); }
+    m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
     m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
@@ -1710,7 +1757,9 @@ fn terrain_material(i: VOut) -> GroundMat {
         let clump_w = 1.0 - smoothstep(6.0, 16.0, footprint * 5.5);
         var clump = vec4f(0.0);
         if (clump_w > 0.0) { clump = vnoise3(wp, 1, 3u, 33u); }
-        var leaf = mix(leaf_b, leaf_c, i.conif) * mix(0.80, mix(0.36, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
+        var leaf_s = leaf_b;
+        if (G.season.x != 1.0) { leaf_s = season_wood(leaf_b, crown.y, stand); }
+        var leaf = mix(leaf_s, leaf_c, i.conif) * mix(0.80, mix(0.36, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
         // Stands (60 m): the roof of a forest is not level. Old stands stand above young ones, and
         // where a few trees have fallen there is a hole with the dark floor at the bottom of it.
         // (the 50 m and 20 m fields the ground uses, worked out already)

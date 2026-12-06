@@ -243,7 +243,11 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let lace = smoothstep(-0.20, 0.30, fine);
         let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
         let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
-        var foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace));
+        // (a river has no swell running up its banks, and its depth is only known per vertex of a
+        // coarse water mesh, so these lines came out as long straight white streaks along a bank:
+        // running water has no shore foam)
+        let still = 1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow));
+        var foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace)) * still;
         foam *= 1.0 - smoothstep(500.0, 1500.0, dist);
         if (foam > 0.0) {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
