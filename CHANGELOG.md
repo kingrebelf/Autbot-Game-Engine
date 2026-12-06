@@ -4,6 +4,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Mountain types
+- Mountains are no longer all smooth domes. A planet now has rugged regions and gentle ones (one field from the seed,
+  regions some 30 km across). On the earthlike planet about three quarters of the mountain country is rugged and so
+  alpine: long ridged ranges with sharp crests, spurs and horns, bare rock faces of the local rock type and valleys
+  between (new noise kind `alpine`: a ridged multifractal on a warped domain, which stands in place of most of the old
+  domes). The rest keeps the old rounded mountains as one type among others.
+- Crags: outcrops, tors and bands of cliff 10 to 45 m high break through the hills of the most rugged regions
+  (new noise kind `crag`), away from river valleys and the sea.
+- Alpine ranges leave the coasts alone (they start 20 m above the sea and never lower land under it), and their
+  valleys go down to the land the mountains stand on, not below.
+- The land outside the alpine ranges and the crags is unchanged, bit for bit, and so are the climate and the
+  biomes; the spawn meadow and the site's origin (the vertical slice scene) are as they were, with alpine ranges
+  on the spawn's horizon and crags about 7 km away. The golden height hashes of `earthlike` were regenerated on purpose.
+- Cost: the terrain pass is about 1.5 ms slower at 2560x1440 on the benchmark server (cruise 17.8 to 19.4 ms, walk
+  16.3 to 17.7 ms), half of it for the longer shader and half for alpine ranges in view.
+- `max_slope` and `cliffiness` below 1 hold the new landforms down like the old ones.
+
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.

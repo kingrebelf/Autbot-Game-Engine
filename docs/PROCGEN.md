@@ -51,7 +51,7 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | `""` | a label; needed if another layer uses this one as a mask |
-| `noise` | `fbm` | `fbm` (smooth rolling noise), `erosion` (noise that is flattened on slopes, giving ridges and valleys), `ridged` (sharp crests) or `craters` (bowls with rims) |
+| `noise` | `fbm` | `fbm` (smooth rolling noise), `erosion` (noise that is flattened on slopes, giving ridges and valleys), `ridged` (sharp crests), `craters` (bowls with rims), `alpine` (0..1: ridged ranges with sharp crests, spurs and smooth valleys between; see Mountain types) or `crag` (0..1: rock outcrops and cliff bands; see Mountain types) |
 | `wavelength` | 1000 | size of the largest features in metres. Snapped to the nearest size the generator supports, so `get_body` may show a slightly different number than you set. |
 | `octaves` | 4 | levels of detail, 1 to 12; each one adds features half the size of the previous |
 | `seed` | 0 | changes the pattern of this layer only |
@@ -63,8 +63,8 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | `mask` | `""` | name of an **earlier** layer; this layer is multiplied by `mask_bias + mask_scale * that layer's value` |
 | `mask_bias`, `mask_scale` | 0, 1 | see `mask` |
 | `op` | `add` | what the layer does with its value, see below |
-| `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level |
-| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level |
+| `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level. For an `alpine` layer: the share (0 to 1) of the mountain layers before it that the range replaces |
+| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level. For a `crag` or `alpine` layer: it comes in between these two heights above the sea (none on the sea bed) |
 
 ### Layer operations
 
@@ -103,6 +103,27 @@ agent's ray casts and the nav map still take the sea level as the only water sur
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
+
+### Mountain types
+
+The `earthlike` preset has three kinds of mountain, chosen by region from the seed. One field per body
+(`rugged_region`, regions some 30 km across) says how rugged a region is: rugged regions have alpine ranges for
+mountains, the most rugged have crags on their hills as well, and the gentle ones keep rounded mountains and smooth hills.
+
+- **Alpine ranges** (`alpine` layer, noise `alpine`): long ridged ranges with sharp crests, spurs, horns and smooth
+  valleys between, standing in place of most of the older domes (`target` 0.7). About three quarters of the mountain
+  country, and only well inside the mountains (its mask is 0 where the rivers end). Its valleys go down to the land
+  the mountains stand on and no lower, and it leaves the coasts alone: it comes in between `blend_lo` and `blend_hi`
+  metres above the sea and never lowers land under the sea.
+- **Old rounded mountains** (`mountains` layer): what is left in the gentle regions.
+- **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high in the most rugged
+  regions, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
+
+An `alpine` or `crag` layer is skipped where its mask is not above 0, and its mask counts as 1 at most. Both are left
+out of the broad shape of the land that the climate reads, so adding them does not move a planet's biomes. Steep
+faces of all three are bare rock of the local rock type. A slope cap (`max_slope`, or `cliffiness` below 1) lowers
+alpine ranges like other mountains and holds crags down to walls the cap allows (a wall is about 4 m wide, so a
+cap of 30 degrees leaves steps of about 2 m). The cap that counts for crags is the body's own, not a per-biome one.
 
 ## Terrain shape
 
@@ -332,7 +353,7 @@ the script function `biome(x, z)` return the biome's name.
 
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
-| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river) | sea at 40 m | yes | Terra |
+| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
 | `ice` | plates, ridges, cracks, detail | none | no | |

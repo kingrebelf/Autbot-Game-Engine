@@ -269,6 +269,56 @@ fn fbm3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32, ri
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
 }
 
+// rugged_region (planet.wgsl) on the shared-corner path: the same numbers.
+fn rugged_region3(p: WPos, s: u32) -> f32 {
+    let l0 = lattice(p, 1, 15u, vec3i(0));
+    return noise_at(noise_corners(l0.c, s ^ 0x2da1fcu), l0.f).x;
+}
+
+// alpine3 (planet.wgsl) at three points: the lattice corners are shared where the points share a cell.
+fn alpine3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32) -> vec3f {
+    let wl = exp2(f32(n)) / f32(k);
+    // (octave 0 of a noise is the noise itself)
+    let wv = noise_octave3(p0, p1, p2, k, n + 1u, 0u, s ^ 0xa1e5u);
+    let q0 = wpos_add(p0, wv.p.yzw * (wl * 0.30));
+    let q1 = wpos_add(p1, wv.q.yzw * (wl * 0.30));
+    let q2 = wpos_add(p2, wv.r.yzw * (wl * 0.30));
+    var a = vec3f(0.0);
+    var b = 0.5;
+    var wgt = vec3f(1.0);
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let t = noise_octave3(q0, q1, q2, k, n, o, s);
+        var r = 1.0 - min(abs(vec3f(t.p.x, t.q.x, t.r.x)), vec3f(1.0));
+        r = r * r * wgt;
+        wgt = clamp(r * 2.0, vec3f(0.0), vec3f(1.0));
+        a += b * w * r;
+        b *= 0.5;
+    }
+    return a * (1.0 / (1.0 - pow(0.5, f32(octaves))));
+}
+
+// crag3 (planet.wgsl) at three points.
+fn crag3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, s: u32) -> vec3f {
+    let w0 = octave_weight(k, n, 2u);
+    if (w0 <= 0.0) { return vec3f(0.0); }
+    let mv = noise_octave3(p0, p1, p2, 1, 10u, 0u, s ^ 0xc4abu);
+    let m = smoothstep(vec3f(-0.15), vec3f(0.35), vec3f(mv.p.x, mv.q.x, mv.r.x));
+    if (!any(m > vec3f(0.0))) { return vec3f(0.0); }
+    let a0 = noise_octave3(p0, p1, p2, k, n, 0u, s);
+    let a1 = noise_octave3(p0, p1, p2, k, n, 1u, s);
+    let a2 = noise_octave3(p0, p1, p2, k, n, 2u, s);
+    let b = vec3f(a0.p.x, a0.q.x, a0.r.x) + 0.45 * vec3f(a1.p.x, a1.q.x, a1.r.x) + 0.22 * vec3f(a2.p.x, a2.q.x, a2.r.x);
+    let th = 0.50 - 0.22 * m;
+    let t1 = smoothstep(th, th + 0.07, b);
+    if (!any(t1 > vec3f(0.0))) { return vec3f(0.0); }
+    let t2 = smoothstep(th + 0.24, th + 0.30, b);
+    let a3 = noise_octave3(p0, p1, p2, k, n, 3u, s);
+    let top = 0.10 * vec3f(a3.p.x, a3.q.x, a3.r.x) * octave_weight(k, n, 3u);
+    return w0 * m * (t1 * (0.55 + top) + 0.40 * t2);
+}
+
 fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }
 
 // fbm3g (planet.wgsl) at three points.
@@ -337,6 +387,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
     var reg: array<vec3f, 12>;
+    var rugged = -9.0;
     g_wl = sea;
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
@@ -348,7 +399,22 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         var mf = vec3f(1.0);
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
         // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
-        let live = mf != vec3f(0.0);
+        var live = mf != vec3f(0.0);
+        if (noise >= 4u) {
+            // (alpine ranges and crags: only where the mask is above 0; crags on dry land only, see terrain_layers)
+            if (l.x.y > l.x.x) { mf *= smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h); }
+            mf = clamp(mf, vec3f(0.0), vec3f(1.0));
+            // (the region is the same at the three points to one part in a million: asked once)
+            if (any(mf > vec3f(0.0))) {
+                if (rugged < -8.0) { rugged = rugged_region3(p0, body_seed(b)); }
+                if (noise == 5u) {
+                    mf *= crag_region(rugged);
+                    let sc = PL.bodies[b].shape0;
+                    if (sc.x != 0.0 && sc.w < 15.9) { mf = min(mf, vec3f(sc.w * 4.0 / max(abs(l.v.x), 0.001))); }
+                } else { mf *= alpine_region(rugged); }
+            }
+            live = mf > vec3f(0.0);
+        }
         if (!any(live)) { continue; }
         let k = i32(l.u.y);
         let n = l.u.z;
@@ -406,6 +472,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); }
+        else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
         if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, vec3f(0.0)); }
@@ -430,8 +498,13 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             s_pbt += reach * tgt;
         } else {
             reg[i] = select(vec3f(0.0), v, live);
-            let d = select(vec3f(0.0), l.v.x * (v + l.w.x) * mf, live);
-            h = select(h, h + l.v.x * (v + l.w.x) * mf, live);
+            var dd = l.v.x * (v + l.w.x) * mf;
+            if (noise == 4u) {
+                dd = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s_mtn, vec3f(0.0))) - l.w.w * max(s_mtn, vec3f(0.0))) * mf;
+                if (l.x.y > l.x.x) { dd = max(dd, sea + 0.6 * l.x.x - h); }
+            }
+            let d = select(vec3f(0.0), dd, live);
+            h = select(h, h + dd, live);
             s_hr += d;
             if (lclass == 1u) {
                 s_mtn += d;

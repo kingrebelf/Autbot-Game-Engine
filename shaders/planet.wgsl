@@ -253,6 +253,50 @@ fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> f32 {
     return a;
 }
 
+// Alpine ranges, 0..1: a ridged multifractal on a warped domain. Twin of alpine3 in procgen.rs.
+fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
+    let wl = exp2(f32(n)) / f32(k);
+    let wv = vnoise3(p, k, n + 1u, s ^ 0xa1e5u);
+    let q = wpos_add(p, wv.yzw * (wl * 0.30));
+    var a = 0.0;
+    var b = 0.5;
+    var wgt = 1.0;
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let x = noise_octave(q, k, n, o, s).x;
+        var r = 1.0 - min(abs(x), 1.0);
+        r = r * r * wgt;
+        wgt = clamp(r * 2.0, 0.0, 1.0);
+        a += b * w * r;
+        b *= 0.5;
+    }
+    return a * (1.0 / (1.0 - pow(0.5, f32(octaves))));
+}
+
+// How rugged a region is, and from it where the mountains are alpine ranges and where the land has crags.
+// Twins of rugged_region, alpine_region and crag_region in procgen.rs.
+fn rugged_region(p: WPos, s: u32) -> f32 {
+    return vnoise3(p, 1, 15u, s ^ 0x2da1fcu).x;
+}
+fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
+fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
+
+// Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
+fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
+    let w0 = octave_weight(k, n, 2u);
+    if (w0 <= 0.0) { return 0.0; }
+    let m = smoothstep(-0.15, 0.35, vnoise3(p, 1, 10u, s ^ 0xc4abu).x);
+    if (m <= 0.0) { return 0.0; }
+    let b = noise_octave(p, k, n, 0u, s).x + 0.45 * noise_octave(p, k, n, 1u, s).x + 0.22 * noise_octave(p, k, n, 2u, s).x;
+    let th = 0.50 - 0.22 * m;
+    let t1 = smoothstep(th, th + 0.07, b);
+    if (t1 <= 0.0) { return 0.0; }
+    let t2 = smoothstep(th + 0.24, th + 0.30, b);
+    let top = 0.10 * noise_octave(p, k, n, 3u, s).x * octave_weight(k, n, 3u);
+    return w0 * m * (t1 * (0.55 + top) + 0.40 * t2);
+}
+
 fn craters3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 1.0;
@@ -409,6 +453,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
     var reg: array<f32, 12>;
+    var rugged = -9.0;
     g_wl = sea;
     g_rflow = vec3f(0.0);
     for (var i = 0u; i < count; i++) {
@@ -420,7 +465,22 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         let lclass = l.u.x >> 28u;
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
-        if (mf == 0.0) { continue; }
+        if (mf == 0.0 || (noise >= 4u && mf <= 0.0)) { continue; }
+        if (noise >= 4u && l.x.y > l.x.x) {
+            mf *= smoothstep(sea + l.x.x, sea + l.x.y, h);
+        }
+        if (noise >= 4u) {
+            if (mf <= 0.0 || g_octcap < 3u) { continue; }
+            mf = min(mf, 1.0);
+            if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
+            if (noise == 5u) {
+                mf *= crag_region(rugged);
+                // a slope cap holds the crags down (see height_layers_reg)
+                let sc = PL.bodies[b].shape0;
+                if (sc.x != 0.0 && sc.w < 15.9) { mf = min(mf, sc.w * 4.0 / max(abs(l.v.x), 0.001)); }
+            } else { mf *= alpine_region(rugged); }
+            if (mf <= 0.0) { continue; }
+        }
         let k = i32(l.u.y);
         let n = l.u.z;
         let oct = min(l.u.w, g_octcap);
@@ -467,6 +527,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); }
+        else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, 0.0); }
@@ -492,7 +554,14 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             s.pbt += reach * tgt;
         } else {
             reg[i] = v;
-            let d = l.v.x * (v + l.w.x) * mf;
+            var d = l.v.x * (v + l.w.x) * mf;
+            // (an alpine range stands in place of a share of the mountains before it)
+            // (its valleys go down to the land the mountains stand on, not below it)
+            if (noise == 4u) {
+                d = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s.mtn, 0.0)) - l.w.w * max(s.mtn, 0.0)) * mf;
+                // (and never under the sea: land stays land)
+                if (l.x.y > l.x.x) { d = max(d, sea + 0.6 * l.x.x - h); }
+            }
             h += d;
             s.hr += d;
             if (lclass == 1u) {

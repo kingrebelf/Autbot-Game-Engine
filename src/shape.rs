@@ -852,12 +852,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x31da3b6201699241), // (changed when the rivers became carved channels: op river)
+        ("earthlike", 0xd16c45a740118f41), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xe9741b2a8db8317c), // (changed when the hot desert got its dunes: field_extra; and with the carved rivers)
+        ("biomes", 0xd8154e00c17ac6f0), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]
@@ -1040,7 +1040,7 @@ mod tests {
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }
         // the layer loop keeps the same sums on both sides, and terrain.wgsl's three-point copy too
-        let (rs, sh, t3) = (body(layers, "pub fn height_layers_river(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
+        let (rs, sh, t3) = (body(layers, "pub fn height_layers_reg(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
         for line in ["s.tc=s.tc*keep+t*tgt", "s.pbw+=reach", "s.pbt+=reach*tgt", "s.hr+=d", "s.mtn_r+=d", "s.rug_r+=d", "s.carve_r+=d", "s.mtn*=keep", "s.rug*=keep", "s.carve*=keep"] {
             assert!(rs.contains(line), "height_layers lost the line {line}");
             assert!(sh.contains(line), "terrain_layers (planet.wgsl) lost the line {line}");
@@ -1203,5 +1203,31 @@ mod tests {
         println!("border site: lat {lat:.3} lon {lon:.3}, look towards yaw {} (score {:.0})", best.2, best.0);
         write("border", 7, &system(7, Some(shape), Some("all"), Some([lat, lon])));
         write("border_plain", 7, &system(7, None, Some("all"), Some([lat, lon])));
+    }
+}
+
+#[cfg(test)]
+mod steep_probe {
+    use super::*;
+    use crate::procgen;
+    /// `cargo test --release steepest_capped_points -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn steepest_capped_points() {
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let r = ShapeRules::try_from(serde_json::json!({"max_slope": 20})).unwrap();
+        let b = BodyData::compile_shaped("t", 320_000.0, 1337, &t, &bi, Some(&r)).unwrap().finish_shape();
+        let sh = b.shape.as_ref().unwrap();
+        println!("kappa {}", sh.kappa);
+        let mut v: Vec<(f32, DVec3)> = land_sample(&b, 6000, 99).iter().map(|d| (slope_tan(&b, *d).atan().to_degrees(), *d)).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (deg, d) in v.iter().take(8) {
+            let (p, up) = (WPos::from_d(*d * b.radius), d.as_vec3());
+            let mut reg = [0.0f32; procgen::MAX_LAYERS];
+            let (s, _) = b.height_layers_reg(p, up, u32::MAX, Some(&mut reg));
+            let q = sh.field_q(sh.field_cf(&b, p, up, s.land()));
+            let sc = (q.tcap / (sh.kappa * q.rel * (q.mtn * s.pm + q.rug * s.pr)).max(0.000001)).min(1.0);
+            println!("{deg:.1} deg: h {:.0} mtn {:.0} rug {:.1} pm {:.3} pr {:.3} sc {sc:.4} alpine {:.2} crag {:.2} river {:.2}", b.height_dir(*d, &[]), s.mtn_r, s.rug_r, s.pm, s.pr, reg[9], reg[10], reg[8]);
+        }
     }
 }

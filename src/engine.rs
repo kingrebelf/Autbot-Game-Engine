@@ -3200,7 +3200,7 @@ impl Engine {
                         m.insert(name.to_string(), json!({"terrain": t, "biome": b}));
                     }
                 }
-                Ok(json!({"radius": r, "presets": m, "noise_kinds": ["fbm", "erosion", "ridged", "craters"], "remaps": ["none", "smoothstep", "unit", "valley"], "ops": ["add", "mask", "blend", "river"], "max_layers": procgen::MAX_LAYERS}))
+                Ok(json!({"radius": r, "presets": m, "noise_kinds": ["fbm", "erosion", "ridged", "craters", "alpine", "crag"], "remaps": ["none", "smoothstep", "unit", "valley"], "ops": ["add", "mask", "blend", "river"], "max_layers": procgen::MAX_LAYERS}))
             }
             "sample_noise" => {
                 let kind = p["noise"].as_str().unwrap_or("fbm");
@@ -3475,6 +3475,59 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
 #[cfg(test)]
 mod rock_tests {
     use super::*;
+
+    /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
+    /// `cargo test --release find_mountain_sites -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn find_mountain_sites() {
+        let s = Settings::default();
+        let (cosmos, sites) = build_cosmos(Universe::default_system(s.seed, s.planet_radius as f64), &s).unwrap();
+        let b = cosmos.home;
+        let d = &cosmos.bodies[b].data;
+        let li = |name: &str| ["continents", "continental", "highlands", "mountain_mask", "mountains", "hills", "mid", "detail", "rivers", "alpine", "crags"].iter().position(|n| *n == name).unwrap();
+        let regs = |x: f64, z: f64| {
+            let dir = sites[b].dir(x, z);
+            let mut r = [0.0f32; procgen::MAX_LAYERS];
+            d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
+            (r, d.height_dir(dir, &[]))
+        };
+        let (r0, h0) = regs(34726.0, -13853.0);
+        println!("layers {}; spawn: h {h0:.0} mountain_mask {:.2} alpine_mask {:.2} crags {:.2}", d.layers.len(), r0[li("mountain_mask")], r0[li("alpine")], r0[li("crags")]);
+        // (the site's origin: the vertical slice scene and the benchmarks are there)
+        let mut live = [0; 3];
+        for iz in -10..10 { for ix in -10..10 { let (r, _) = regs(ix as f64 * 300.0, iz as f64 * 300.0); if r[li("mountain_mask")] > 0.45 { live[0] += 1; } if r[li("alpine")] > 0.0 { live[1] += 1; } if r[li("crags")] > 0.0 { live[2] += 1; } } }
+        let (r1, h1) = regs(28.0, -24.0);
+        println!("origin: h {h1:.0} mountain_mask {:.2} alpine {:.2} crags {:.2}; within 3 km, of 400: mountain {} alpine {} crag {}", r1[li("mountain_mask")], r1[li("alpine")], r1[li("crags")], live[0], live[1], live[2]);
+        let mut near_crag = 0;
+        for iz in -8..8 { for ix in -8..8 { if regs(34726.0 + ix as f64 * 100.0, -13853.0 + iz as f64 * 100.0).0[li("crags")] > 0.0 { near_crag += 1; } } }
+        println!("crag points within 800 m of the spawn: {near_crag} of 256");
+        let mut best: std::collections::BTreeMap<&str, Vec<(f32, f64, f64, f32)>> = Default::default();
+        let mut share: std::collections::BTreeMap<&str, u32> = Default::default();
+        for iz in -200..200 {
+            for ix in -200..200 {
+                let (x, z) = (ix as f64 * 400.0, iz as f64 * 400.0);
+                let (r, h) = regs(x, z);
+                if h < d.sea_level { continue; }
+                *share.entry("land").or_default() += 1;
+                let (mm, am, cr) = (r[li("mountain_mask")], r[li("alpine")], r[li("crags")]);
+                if am > 0.0 { *share.entry("alpine").or_default() += 1; }
+                if mm > 0.5 && am <= 0.0 { *share.entry("rounded").or_default() += 1; }
+                if cr > 0.0 { *share.entry("crag").or_default() += 1; }
+                if am > 0.5 { best.entry("alpine").or_default().push((h, x, z, am)); }
+                if mm > 0.8 && am <= 0.0 { best.entry("rounded").or_default().push((h, x, z, mm)); }
+                if cr > 0.5 && procgen::crag_region(procgen::rugged_region(WPos::from_d(sites[b].dir(x, z) * d.radius), d.seed)) > 0.9 && r[li("rivers")] <= 0.0 && h > d.sea_level + 20.0 && r[li("mountain_mask")] < 0.3 { best.entry("crag").or_default().push((h, x, z, cr)); }
+            }
+        }
+        println!("points of the 160 km square: {share:?}");
+        for (k, v) in best.iter_mut() {
+            v.sort_by(|a, b| ((a.1 - 34726.0).powi(2) + (a.2 + 13853.0).powi(2)).partial_cmp(&((b.1 - 34726.0).powi(2) + (b.2 + 13853.0).powi(2))).unwrap());
+            println!("{k}: {} points; nearest to the spawn, and the highest:", v.len());
+            for p in v.iter().take(6) { println!("   x {:.0} z {:.0} h {:.0} ({:.2})", p.1, p.2, p.0, p.3); }
+            v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            for p in v.iter().take(4) { println!("   high: x {:.0} z {:.0} h {:.0} ({:.2})", p.1, p.2, p.0, p.3); }
+        }
+    }
 
     /// Prints steep ground of each rock type near the spawn site, in site coordinates (for screenshots):
     /// `cargo test --release find_rock_sites -- --ignored --nocapture`
