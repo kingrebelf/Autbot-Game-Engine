@@ -116,6 +116,8 @@ pub struct Style {
     pub scanlines: f32,
     /// round minimaps
     pub round: bool,
+    /// colour buildings by what they are (medical, civic, shops, industry, worship, transit)
+    pub kind_colors: bool,
 }
 
 impl Default for Style {
@@ -133,7 +135,8 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("blueprint", "White lines on blue: floor plans and technical maps."),
     ("hologram", "Sci-fi holographic display: cyan lines on black, glow and scan lines. Good for space maps."),
     ("pixel", "Retro pixel-art map: big pixels, few colours."),
-    ("minimal", "Flat and quiet, for minimaps: land, water, roads, you."),
+    ("minimal", "Flat and quiet: pale land, water, roads, you."),
+    ("minimap", "The in-game minimap: mid-tone terrain by height, dark forests, blue water, clear roads, buildings coloured by use."),
     ("sketch", "Pencil sketch on white paper, ink only."),
 ];
 
@@ -195,6 +198,7 @@ impl Style {
             pixelate: 0,
             scanlines: 0.0,
             round: false,
+            kind_colors: false,
         }
     }
 
@@ -431,7 +435,34 @@ impl Style {
                 pixelate: 4,
                 ..m
             },
-            "minimal" | "minimap" => Style {
+            "minimap" | "game" => Style {
+                name: "minimap".into(),
+                land_mode: "ramp".into(),
+                land: vec![c("#a7b486"), c("#97a874"), c("#a9a77c"), c("#b5a98d"), c("#cdc7bb")],
+                water_shallow: c("#5fa6da"),
+                water_deep: c("#3577b3"),
+                coast: c("#2a5a86"),
+                coast_width: 1.0,
+                forest: c("#3d6b3a"),
+                forest_opacity: 0.85,
+                hillshade: 0.7,
+                road: c("#f6efda"),
+                road_casing: c("#3e372c"),
+                path: c("#efe3c3"),
+                building: c("#e2dace"),
+                building_edge: c("#2f2a24"),
+                ink: c("#ffffff"),
+                halo: Some(c("#151a20")),
+                border_color: c("#151a20"),
+                player: c("#ffcf33"),
+                npc: c("#ff7a3d"),
+                route: c("#ffcf33"),
+                compass: "none".into(),
+                scale_bar: false,
+                kind_colors: true,
+                ..m
+            },
+            "minimal" => Style {
                 name: "minimal".into(),
                 land: vec![c("#e8ebe3")],
                 land_mode: "flat".into(),
@@ -550,5 +581,40 @@ mod tests {
         assert!(Style::resolve(&serde_json::json!("vaporwave")).unwrap_err().contains("Styles: modern"));
         let s = Style::resolve(&serde_json::json!({"ink": [255, 0, 0]})).unwrap();
         assert_eq!(s.ink.0, [1.0, 0.0, 0.0]);
+    }
+}
+
+/// What a building is used for, from its `kind`: the group used for colours and minimap labels.
+pub fn building_group(kind: &str) -> &'static str {
+    let k = kind.to_ascii_lowercase().replace(['-', ' '], "_");
+    let has = |w: &[&str]| w.iter().any(|x| k.contains(x));
+    if has(&["hospital", "clinic", "pharmacy", "doctor", "medical", "dentist", "infirmary", "surgery"]) {
+        "medical"
+    } else if has(&["police", "fire", "town_hall", "city_hall", "hall", "court", "post", "library", "school", "college", "university", "government", "civic", "embassy", "prison", "barracks", "museum"]) {
+        "civic"
+    } else if has(&["temple", "church", "chapel", "mosque", "shrine", "cathedral", "synagogue", "monastery", "abbey"]) {
+        "worship"
+    } else if has(&["station", "depot", "airport", "port", "terminal", "garage", "parking", "dock", "harbour", "harbor"]) {
+        "transit"
+    } else if has(&["shop", "store", "market", "tavern", "inn", "pub", "bar", "restaurant", "cafe", "bank", "hotel", "office", "mall", "bakery", "butcher", "commercial", "retail", "supermarket"]) {
+        "commercial"
+    } else if has(&["workshop", "factory", "warehouse", "mill", "smithy", "forge", "farm", "barn", "industrial", "plant", "mine", "quarry", "stable"]) {
+        "industrial"
+    } else {
+        "residential"
+    }
+}
+
+/// The colour a `kind_colors` map gives a building group (None = the style's building colour).
+pub fn building_group_color(group: &str) -> Option<Rgb> {
+    let h = |s: &str| parse_color(s).ok();
+    match group {
+        "medical" => h("#ef6b6b"),
+        "civic" => h("#79a6e0"),
+        "worship" => h("#b59be0"),
+        "transit" => h("#6fd0c4"),
+        "commercial" => h("#f2b65a"),
+        "industrial" => h("#a88f80"),
+        _ => None,
     }
 }

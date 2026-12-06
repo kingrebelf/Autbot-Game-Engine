@@ -92,7 +92,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
   a world map (`projection: globe|flat`), the solar `system`, the `galaxy` or a building's floor plan (`interior`).
-  Ten styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch;
+  Eleven styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch, minimap;
   reskin with `style: {preset: "scroll", route: "#2050a0", paper_texture: "art/paper.png"}`. `routes: [{to}]`
   plans and draws routes; `markers` pins things. `set_minimap` sets the in-game minimap (the player toggles it with M).
 - **Pathfinding:** `find_path {to, from?, profile?}` plans across terrain, along roads, through doors and up stairs.

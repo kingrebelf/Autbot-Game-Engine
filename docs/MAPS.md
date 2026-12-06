@@ -67,8 +67,9 @@ player. World maps show the places navigation knows about.
 | `blueprint` | white lines on blue, for floor plans and technical maps |
 | `hologram` | sci-fi display: cyan on black, glow and scan lines; good for space maps |
 | `pixel` | retro pixel art with few colours |
-| `minimal` | flat and quiet; the minimap's default |
+| `minimal` | flat and quiet, pale |
 | `sketch` | pencil on white paper |
+| `minimap` | the in-game minimap's default: mid-tone land by height, dark forests, blue water, clear roads, buildings coloured by use |
 
 ### Reskinning
 
@@ -85,18 +86,29 @@ Main fields: `land_mode` (`natural`, `ramp`, `flat`) and `land` (colours from lo
 `door`, `ink`, `halo`, `label_scale`, `title_scale`, `grid`, `compass` (`none`, `arrow`, `rose`), `scale_bar`,
 `border` (`none`, `line`, `double`, `ornate`), `route`, `route_width`, `route_dash`, `marker`, `player`, `npc`,
 `space`, `stars`, `orbit`, `glow`, `paper`, `paper_color`, `paper_texture`, `vignette`, `wobble`, `sepia`,
-`quantize`, `pixelate`, `scanlines`, `round`. Unknown fields are refused with the list of valid ones.
+`quantize`, `pixelate`, `scanlines`, `round`, `kind_colors` (colour buildings by use). Unknown fields are refused with the list of valid ones.
 
 ## The minimap
 
-The minimap sits in a corner of the screen while playing (with the HUD; `M` toggles it). It follows the player,
-shows roads, buildings, NPCs and which way you face, and can be north-up or heading-up.
+The minimap sits in the bottom-right corner while playing (with the HUD; `M` toggles it). It follows the player,
+shows the ground by height with hillshade, forests, water, roads and buildings, NPCs, and an arrow for which way you
+face. It can be north-up or heading-up, round or square.
 
-    set_minimap {style: "scroll", radius_m: 500, rotate: true, corner: "top-left", round: false}
+It names what is around you, most important first, and leaves out any label that would overlap another:
+districts and other areas (places whose kind is `district`, `zone`, `neighbourhood`, `quarter`, `suburb`, `town`,
+`park` and so on, in capitals), then hospitals, police, fire stations, schools and town halls, then shops, inns,
+temples and stations, then other places, workshops and farms, and houses once you zoom in below 180 m. A building is
+called by its `name`, or else by its `kind` ("Hospital", "Train Station"). Buildings are coloured by use, and the
+same colour marks their label: medical red, civic blue, worship violet, transit teal, commerce amber, industry brown.
+Settlement generators get all of this by passing `name` and `kind` to `nav_add`, and districts as places.
+
+    set_minimap {style: "scroll", radius_m: 500, rotate: true, corner: "top-left", round: false, labels: false}
 
 Console: `minimap`, `minimap in`, `minimap out`, `minimap zoom 800`, `minimap rotate`, `minimap round`,
-`minimap style dark`. The minimap is drawn with HUD quads (no extra GPU pass); it is redrawn when the player has
-moved a little or turned, at most a few times a second.
+`minimap style dark`. The map image is drawn on a worker thread when the player has moved a little or turned (about
+0.1 s for 160 x 160 on a 4-core machine), uploaded as one small texture, and drawn smoothed with an anti-aliased
+round frame by the HUD shader. To preview it without a game window:
+`AUTBOT_MAP_PREVIEW=out cargo test --release preview_minimap -- --ignored`.
 
 ## Performance
 
