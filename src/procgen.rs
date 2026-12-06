@@ -179,6 +179,12 @@ pub struct River {
     pub d: f32,
     /// how far above the sea that river runs, 0 where the land carries none
     pub rise: f32,
+    /// for `BodyData::river_clear`: the ground as the river layer met it (the highest, if several layers)
+    /// and the level its river would run at here (the lowest); MIN and MAX on a body without rivers
+    pub hpre: f32,
+    pub w: f32,
+    /// and the largest mask factor of a river layer here
+    pub mf: f32,
 }
 
 /// The river's line with its bends: nz = (value, gradient per metre) of the layer's noise, m1, m2, m3 = the
@@ -729,7 +735,7 @@ impl BodyData {
 
     /// `height_layers`, and what the recipe's river layer (if it has one) found here.
     pub fn height_layers_river(&self, p: WPos, up: Vec3, cap: u32) -> (crate::shape::Sums, River) {
-        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0 };
+        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, mf: f32::MIN };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
@@ -743,6 +749,13 @@ impl BodyData {
             if mask > 0 {
                 mf = l.w[1] + l.w[2] * reg[mask as usize - 1];
             }
+            if op == 3 {
+                // (for `river_clear`)
+                let x = (s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - self.sea_level).max(0.0);
+                river.hpre = river.hpre.max(h);
+                river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
+                river.mf = river.mf.max(mf);
+            }
             if mf == 0.0 {
                 continue;
             }
@@ -754,7 +767,7 @@ impl BodyData {
                 let Some((d, var)) = (if cap >= 3 { river_line(p, up, k, n, oct, seed, river_reach(l, self.sea_level, land, h, mf)) } else { None }) else { continue };
                 let (t, tgt, wl, rise) = river_cut(l, self.sea_level, land, h, d, var, mf, 0.0);
                 if d < river.d {
-                    river = River { wl, d, rise: if mf > 0.0 { rise } else { 0.0 } };
+                    river = River { wl, d, rise: if mf > 0.0 { rise } else { 0.0 }, ..river };
                 }
                 reg[i] = t;
                 if t <= 0.0 {
@@ -837,6 +850,36 @@ impl BodyData {
 
     /// The height, and the river and water level there. Compare a height with `River::wl`, not with
     /// `sea_level`, to tell what is under water: rivers run above the sea.
+    /// No river layer changes anything on a terrain node: its shaders may skip those layers (bit 14 of the
+    /// node's info), which is most of what rivers cost where there are none. `dirs` = the node's nine
+    /// points (corners, edge middles, centre), `rivers` = what `height_river` found at them, `arc` = the
+    /// node's width in metres. Errs on the side of "not clear": the river's line must be further from
+    /// every point than its reach there (`river_reach` at the node's highest ground, three times over as
+    /// in `river_line`, and the bends), the node's own width and half as much again.
+    pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
+        // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
+        // for what lies between the points
+        if top + 5.0 + 0.3 * arc < self.sea_level - self.layers.iter().fold(0.0f32, |a, l| a.max(l.x[0])) || rivers.iter().fold(f32::MIN, |a, r| a.max(r.mf)) < -0.5 - arc / 512.0 {
+            return true;
+        }
+        let hpre = top + 25.0 + 0.12 * arc;
+        let w = rivers.iter().fold(f32::MAX, |a, r| a.min(r.w)) - 2.0;
+        for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
+            let rv = l.v[1] * 4.25 + 3.0 + l.v[2] * (0.4 + (hpre - w).max(0.0) / (60.0 * l.x[0])).clamp(1.0, 4.0);
+            let need = (3.0 * rv + 505.0 + arc) * (1.0 + arc / 2048.0);
+            for dir in dirs {
+                let up = dir.as_vec3();
+                let nz = fbm3g(WPos::from_d(*dir * self.radius), l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+                let g = Vec3::new(nz.y, nz.z, nz.w);
+                if nz.x.abs() <= (g - up * g.dot(up)).length().max(RIVER_GMIN) * need {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
         let (s, mut river) = self.height_layers_river(p, up, u32::MAX);
         let h = match &self.shape {
@@ -1310,6 +1353,45 @@ mod tests {
         assert!(steps * 100 < sides, "the water surface steps in too many places ({steps} of {sides})");
         // away from rivers the water level is the sea's
         assert_eq!(body.height_layers_river(WPos::from_d(DVec3::Y * body.radius), Vec3::Y, 2).1.wl, sea);
+    }
+
+    /// A terrain node flagged "no river here" (`river_clear`) really has none: nowhere on it does a
+    /// river layer find its line in reach. And the flag is worth having: a fair share of nodes get it.
+    #[test]
+    fn river_clear_nodes_have_no_river() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let (mut nodes, mut clear, mut k) = (0, 0, 0i32);
+        let mut truly = 0;
+        while nodes < 3000 {
+            k += 1;
+            let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
+            if body.height_dir(d, &[]) < body.sea_level - 30.0 {
+                continue;
+            }
+            nodes += 1;
+            let arc = 32.0 * (1u32 << (k % 6)) as f32;
+            let (t1, t2) = tangent_basis(d.as_vec3());
+            let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
+            let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
+            let found: Vec<River> = dirs.iter().map(|e| body.height_river(WPos::from_d(*e * body.radius), e.as_vec3(), &[]).1).collect();
+            if !body.river_clear(&dirs, &found, arc) {
+                truly += (0..80).all(|j| {
+                    let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
+                    body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1.d == f32::MAX
+                }) as i32;
+                continue;
+            }
+            clear += 1;
+            for j in 0..80 {
+                // (a little past the edges too: border vertices reach into the neighbour)
+                let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
+                let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                assert!(r.d == f32::MAX, "a river {} m away on a node of {arc} m that was flagged clear", r.d);
+            }
+        }
+        println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
+        assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
     }
 
     #[test]

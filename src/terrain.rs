@@ -29,7 +29,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | body << 4 | level << 8 | a river above the sea crosses it << 15 | has_water << 31
+    /// face | body << 4 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -101,7 +101,7 @@ pub struct BodyView<'a> {
 }
 
 pub struct Terrain {
-    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, bool)>,
+    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, u32)>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
 }
@@ -126,7 +126,7 @@ impl Terrain {
         self.bounds.clear();
     }
 
-    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, bool) {
+    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
         let key = (c.v.id, face as u8, level as u8, ix, iy);
         if let Some(b) = self.bounds.get(&key) {
             return *b;
@@ -137,15 +137,19 @@ impl Terrain {
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
         // line than the points are apart (and the land there carries water)
         let mut river = false;
-        for dir in corners {
+        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, mf: 0.0 }; 9];
+        for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
+            found[i] = r;
             lo = lo.min(h);
             hi = hi.max(h);
             river |= arc < RIVER_WATER_ARC && r.rise > 0.0 && r.d < arc as f32 * 0.4 + 40.0;
         }
         let margin = 25.0 + arc as f32 * 0.12;
         // + canopy layer on top
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), river);
+        // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it)
+        let clear = !river && arc < RIVER_WATER_ARC && d.river_clear(corners, &found, arc as f32);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -234,7 +238,8 @@ impl Terrain {
             k += 1;
         }
         let arc = c.leaf_arc * (1u64 << level) as f64;
-        let (lo, hi, river) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
+        let (lo, hi, rbits) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
+        let river = rbits & 0x8000 != 0;
         let (lo, hi) = (lo as f64, hi as f64);
         let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
         // behind the horizon?
@@ -298,7 +303,7 @@ impl Terrain {
                 morph_start: (rg * 0.8) as f32,
                 morph_end: (rg * 0.98) as f32,
                 pos_i: p0.i.to_array(),
-                info: face as u32 | c.v.index << 4 | level << 8 | (river as u32) << 15 | (water as u32) << 31,
+                info: face as u32 | c.v.index << 4 | level << 8 | rbits | (water as u32) << 31,
                 pos_f: p0.f.to_array(),
                 cell: (arc / GRID as f64) as f32,
             });
