@@ -34,7 +34,10 @@ fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
 // The height of a node's vertex from the recipe's sums there.
 fn node_height(b: u32, slot: u32, s: LayerSums, g: vec2f, k: f32, p: WPos) -> f32 {
     var h = s.h;
-    if (shape_on(b)) { h = shape_apply(b, s, shape_q_node(b, slot, g, k)); }
+    if (shape_on(b)) {
+        let q = shape_q_node(b, slot, g, k);
+        h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q));
+    }
     return stamp_height(b, p, h);
 }
 
@@ -262,10 +265,14 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
         // use the vertex's own.
         let q = shape_q_node(b, slot, g, k);
+        let cut = s_hr - h;
         h = vec3f(
             shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
             shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
             shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
+        if (q.cliff > 2.0 || q.dune > 0.0) {
+            h = vec3f(shape_extra(b, p0, q, cut.x, h.x), shape_extra(b, p1, q, cut.y, h.y), shape_extra(b, p2, q, cut.z, h.z));
+        }
     }
     return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
 }
@@ -465,7 +472,7 @@ fn ground_relief(layer: i32) -> vec3f {
         vec3f(0.004, 0.08, 0.86),   // turf: the soil between the blades is nearly flat
         vec3f(0.035, 0.10, 0.91),   // scree and gravel: stones standing proud
         vec3f(0.050, 0.07, 0.69),   // bedrock: blocks with open joints
-        vec3f(0.006, 0.33, 0.49));  // sand
+        vec3f(0.006, 0.32, 0.40));  // sand
     return d[clamp(layer, 0, 7)];
 }
 const MUD_CRACK_M: f32 = 0.015;   // depth of the sun cracks in dry mud (they are drawn by rule, not from a texture)
@@ -808,7 +815,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
     let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
-    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
+    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
@@ -950,10 +958,14 @@ fn terrain_material(i: VOut) -> GroundMat {
             }
             let rip_w = (1.0 - smoothstep(0.015, 0.05, fpx)) * sandy * (1.0 - salt) * (1.0 - smoothstep(0.05, 0.2, slope));
             if (rip_w > 0.0) {
+                // wind ripples 15 cm apart, crests across the wind like the dunes' (see shape_extra) and nearly
+                // straight: they bend over metres, not within one step (phase is exact: the lattice wraps on whole waves)
                 let rp = vec3f(wp.i & vec3i(63)) + wp.f;
-                let ph = dot(rp, vec3f(5.0, 1.0, 7.0)) * (46.0 * 6.2831853 / 64.0) + vnoise3(wp, 1, 0u, 62u).x * 5.0;
-                tone *= 1.0 + 0.06 * sin(ph) * rip_w;
-                lump_g += vec3f(5.0, 1.0, 7.0) * (cos(ph) * 0.012 * rip_w);
+                let ph = dot(rp, vec3f(1.0, 7.0, 2.0)) * (58.0 * 6.2831853 / 64.0) + vnoise3(wp, 1, 2u, 62u).x * 7.0;
+                // sharp crests, wide troughs
+                let rs = sin(ph);
+                tone *= 1.0 + 0.05 * (rs + 0.35 * rs * rs) * rip_w;
+                lump_g += vec3f(1.0, 7.0, 2.0) * (cos(ph) * 0.011 * rip_w);
             }
             br.a = vec4f(bs.b.rgb * clamp(br.a.rgb / max(avg, vec3f(0.01)), vec3f(0.5), vec3f(1.6)) * tone * (0.86 + 0.28 * var1), br.a.a);
             g = hblend(g, br, bare_w);
@@ -1247,32 +1259,46 @@ fn terrain_material(i: VOut) -> GroundMat {
             let upb = up * rot;
             let course = i32(floor(h * (1.0 / 0.9) + 0.35 * var1));
             let jw = max(0.004, fpx * 0.9);
-            let jfade = min(1.0, 0.014 / jw);
+            // (beyond half a metre a pixel a joint is a thirtieth of a pixel wide: faded out and not worked out)
+            let jfade = min(1.0, 0.014 / jw) * smoothstep(0.03, 0.06, 0.014 / jw);
             let open_w = 1.0 - smoothstep(0.012, 0.045, fpx);
             var jc = 0.0;
             var jsoft = 0.0;
-            for (var k = 0; k < 3; k++) {
+            var jn = 0.0;
+            var jk = 3;
+            if (jfade > 0.0) { jn = vnoise3(wp, 5, 2u, 87u).x; jk = 0; }   // 0.8 m: a fracture wanders by a few centimetres
+            for (var k = jk; k < 3; k++) {
                 var sd = vec3f(0.80, 0.05, 0.60);
                 var sp = 1.1;
                 var crs = course;
                 if (k == 1) { sd = vec3f(-0.55, 0.10, 0.83); sp = 0.7; }
                 if (k == 2) { sd = vec3f(0.26, 0.0, -0.97); sp = 2.6; crs = 0; }
                 sd = normalize(sd - upb * dot(sd, upb));
-                // small waviness, so a plane is never a ruled line
-                let s = (dot(jl, sd) + 0.05 * var2) / sp + hashf(crs, 7 + k, 81u) * 0.7;
+                // Along its strike a joint runs a few metres, then ends: the next stretch starts offset or
+                // not at all (on level rock, where there are no courses to stop it, it was a ruler across
+                // the whole view). Each strip between two joints breaks at its own places.
+                let along = dot(jl, cross(upb, sd));
+                let seg = along / (sp * select(2.6, 3.4, k == 2)) + hashf(i32(floor(dot(jl, sd) / sp)), 11 + k, 84u);
+                let sgi = i32(floor(seg));
+                crs += sgi * 37;
+                // waviness, so a plane is never a ruled line: each stretch bows a little
+                let s = (dot(jl, sd) + 0.05 * var2 + 0.05 * jn * select(1.0, -1.0, k == 1) + 0.07 * sp * sin((seg - f32(sgi)) * 3.14159 + 6.28 * hashf(sgi, crs + k, 85u)) * hashf(sgi, crs - k, 86u)) / sp + hashf(crs, 7 + k, 81u) * 0.7;
                 let c = floor(s);
                 let ci = i32(c);
-                if (hashf(ci, crs * 3 + k, 83u) < select(0.42, 0.25, k == 2)) { continue; }
+                if (hashf(ci, crs * 3 + k, 83u) < select(0.55, 0.40, k == 2)) { continue; }
                 let off = s - c - (0.2 + 0.6 * hashf(ci, crs * 5 + k, 82u));
                 let d = abs(off) * sp;
-                jc = max(jc, (1.0 - smoothstep(jw * 0.5, jw, d)) * jfade * select(0.8, 1.0, k == 2));
+                // a stretch thins out towards its two ends
+                let st = seg - f32(sgi);
+                let taper = smoothstep(0.0, 0.15, st) * smoothstep(0.0, 0.15, 1.0 - st);
+                jc = max(jc, (1.0 - smoothstep(jw * 0.5, jw, d)) * jfade * taper * select(0.8, 1.0, k == 2));
                 if (open_w > 0.0) {
-                    let o = (1.0 - smoothstep(0.0, select(0.018, 0.035, k == 2), d)) * open_w;
+                    let o = (1.0 - smoothstep(0.0, select(0.018, 0.035, k == 2), d)) * open_w * taper;
                     jsoft = max(jsoft, o);
                     joint_g += sd * (sign(off) * o * 0.7);
                 }
             }
-            rk.a = vec4f(rk.a.rgb * (1.0 - 0.62 * jc) * (1.0 + 0.10 * jsoft * (1.0 - jc)), rk.a.a - 0.3 * jc);
+            rk.a = vec4f(rk.a.rgb * (1.0 - 0.52 * jc) * (1.0 + 0.10 * jsoft * (1.0 - jc)), rk.a.a - 0.3 * jc);
             rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * jc));
             joint_g *= rock_w;
         }
