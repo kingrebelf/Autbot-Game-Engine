@@ -151,6 +151,14 @@ fn bird_hash(c: vec2f, k: f32) -> f32 {
 }
 
 // One bird at `pb` (metres from the eye) flying along `hd`, wings `span` metres across at flap angle `flap`.
+// A jagged line: straight runs between random points, the way a lightning channel kinks.
+fn jag(x: f32, seed: f32) -> f32 {
+    let i = floor(x);
+    let a = fract(sin(i * 127.1 + seed) * 43758.5453);
+    let b = fract(sin((i + 1.0) * 127.1 + seed) * 43758.5453);
+    return mix(a, b, x - i) - 0.5;
+}
+
 fn bird_shape(dir: vec3f, pb: vec3f, hd: vec3f, span: f32, flap: f32) -> f32 {
     let d = length(pb);
     let bd = pb / d;
@@ -280,6 +288,29 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cl = cloud_march(dir, 1.0e9, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
     col = col * cl.a + cl.rgb;
     col *= 1.0 - birds(dir);
+    // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
+    // as a thin jagged line from the cloud to the ground.
+    let fl = G.inertial0.w;
+    if (fl > 0.0) {
+        let az = G.inertial1.w;
+        let sdir = vec2f(sin(az), -cos(az));
+        let hd = normalize(dir.xz + vec2f(1e-5, 0.0));
+        let ca = dot(hd, sdir);
+        let near = smoothstep(-0.2, 1.0, ca);
+        let glow = (0.25 + 1.6 * near * near * near) * (0.35 + 0.65 * smoothstep(0.5, 0.0, abs(dir.y - 0.12)));
+        col += vec3f(0.72, 0.84, 1.0) * fl * glow * 3.0 * (1.0 - 0.5 * cl.a);
+        if (ca > 0.9 && dir.y > -0.02 && dir.y < 0.5) {
+            // sideways offset from the strike line, in radians, and the channel's wander with height
+            let dx = hd.x * sdir.y - hd.y * sdir.x;
+            let h = dir.y;
+            let sd = az * 37.0;
+            let path = 0.060 * jag(h * 16.0, sd) + 0.026 * jag(h * 47.0, sd + 3.1) + 0.010 * jag(h * 140.0, sd + 7.7);
+            let wdt = 0.0009 + G.screen.w;
+            let core = 1.0 - smoothstep(wdt * 0.5, wdt * 1.6, abs(dx - path));
+            let halo = exp(-abs(dx - path) * 260.0) * 0.25;
+            col += vec3f(0.85, 0.9, 1.0) * fl * (core * 60.0 + halo * 6.0) * smoothstep(0.5, 0.36, dir.y);
+        }
+    }
     if (G.misc.w > 0.0) { col = water_fog(col, dir * 1.0e5); }
     return vec4f(col, 1.0);
 }

@@ -40,6 +40,8 @@ pub struct Settings {
     pub rain: f32,
     /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
     pub weather_auto: bool,
+    /// How much lightning a storm carries: 0 none, 1 natural, 2 holds one flash on (for photographs).
+    pub lightning: f32,
     pub exposure: f32,
     pub saturation: f32,
     pub wind: f32,
@@ -136,6 +138,7 @@ impl Default for Settings {
             cloud_cover: 0.35,
             rain: 0.0,
             weather_auto: false,
+            lightning: 1.0,
             exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
@@ -352,6 +355,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
+    info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
@@ -845,6 +849,23 @@ mod weather_tests {
         assert!(f(wet) > 0.04 && f(wet) < 0.35, "share of wet hours {}", f(wet));
         assert!(f(clear) > 0.3, "share of fair hours {}", f(clear));
         assert!(f(storm) > 0.002, "storms never come: {}", f(storm));
+    }
+
+    #[test]
+    fn lightning_only_in_storms_and_in_short_flashes() {
+        use crate::engine::Engine;
+        let (mut lit, n) = (0, 60_000);
+        for i in 0..n {
+            let t = i as f64 * 0.01;
+            assert_eq!(Engine::lightning(t, 0.5, 1.0).0, 0.0, "no lightning in ordinary rain");
+            assert_eq!(Engine::lightning(t, 1.0, 0.0).0, 0.0, "lightning 0 turns it off");
+            let (f, az) = Engine::lightning(t, 1.0, 1.0);
+            assert!((0.0..=1.0).contains(&f) && (0.0..=std::f32::consts::TAU).contains(&az));
+            lit += (f > 0.2) as i32;
+        }
+        let share = lit as f32 / n as f32;
+        assert!(share > 0.003 && share < 0.08, "share of the time the sky is lit: {share}");
+        assert_eq!(Engine::lightning(3.0, 0.0, 2.0).0, 1.0, "2 holds the flash");
     }
 
     #[test]

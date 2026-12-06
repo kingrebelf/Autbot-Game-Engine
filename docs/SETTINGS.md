@@ -77,6 +77,7 @@ These describe the world. They are saved in scenes.
 | `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
 | `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
 | `weather_auto` | off | | Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It sets `cloud_cover`, `rain`, `fog_density` and `wind` every frame. `weather changing` turns it on, any other weather preset turns it off. The same clock time always gives the same weather. |
+| `lightning` | 1 | 0 to 2 | How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it. |
 | `rain` | 0 | 0 to 1 | How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. `set_settings {"weather": "rain"}` (console `weather rain`) sets cloud cover, rain, fog and wind together: clear, fair, cloudy, overcast, drizzle, rain, storm, fog, or changing (see `weather_auto`). |
 | `cloud_cover` | 0.35 | 0 to 1 | How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light. |
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |

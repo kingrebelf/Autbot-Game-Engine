@@ -323,6 +323,39 @@ impl Engine {
         self.settings.apply_weather_clock(days, 0x7ea7);
     }
 
+    /// Lightning for this moment: how bright the flash is (0..1) and the compass direction of the strike.
+    /// Heavy rain brings a strike every several seconds; each is a sharp flash with one or two restrikes
+    /// within a third of a second, the way real lightning flickers.
+    pub fn lightning(time: f64, rain: f32, amount: f32) -> (f32, f32) {
+        let storm = noise::smoothstep(0.7, 1.0, rain) * amount.min(1.0);
+        if amount >= 1.999 {
+            return (1.0, 2.2);
+        }
+        if storm <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let (mut flash, mut az) = (0.0f32, 0.0f32);
+        let slot = time.floor() as i64;
+        for k in [slot - 1, slot] {
+            let i = (k & 0x7fff_ffff) as i32;
+            if noise::hashf(i, 11, 0x1f1a) > 0.16 * storm {
+                continue;
+            }
+            let dt = (time - (k as f64 + noise::hashf(i, 12, 0x1f1a) as f64)) as f32;
+            if !(0.0..0.7).contains(&dt) {
+                continue;
+            }
+            let pulse = |t0: f32, k: f32, a: f32| if dt >= t0 { a * (-(dt - t0) * k).exp() } else { 0.0 };
+            let restrike = noise::hashf(i, 13, 0x1f1a);
+            let f = pulse(0.0, 16.0, 1.0) + pulse(0.11, 22.0, 0.75) + if restrike > 0.4 { pulse(0.27, 26.0, 0.55) } else { 0.0 };
+            if f > flash {
+                flash = f.min(1.0);
+                az = noise::hashf(i, 14, 0x1f1a) * std::f32::consts::TAU;
+            }
+        }
+        (flash, az)
+    }
+
     /// Gravity felt at a point in the frame of body `b`: the pull of every body's mass
     /// (m/s^2, body frame), times the `gravity_scale` setting.
     pub fn gravity_vec(&self, b: usize, p: DVec3) -> DVec3 {
@@ -1262,9 +1295,10 @@ impl Engine {
         let tree_max = self.forest.layer_radius(0);
         let planet_c = -(a * eye);
         let inertial = rots[fb] * a.transpose(); // render -> star system
+        let (flash, flash_az) = Self::lightning(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
         let row = |k: usize| {
             let r = inertial.row(k);
-            [r.x as f32, r.y as f32, r.z as f32, 0.0]
+            [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, 0.0][k]]
         };
         let ground_h = cam_anchor.y - (alt as f32 - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]));
         let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
