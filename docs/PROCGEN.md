@@ -96,7 +96,7 @@ before, bit for bit.
 | `valley_depth` | 0 to 3 | how deep rivers, canyons and cracks cut. 0 = none (and no rivers); above 1 the floors get wider and the walls steeper. |
 | `valley_width` | 0.3 to 4 | width of river valleys and canyons. Wide floors are easy to walk out of. Whole body only. |
 | `flatness` | 0 to 4 | share of the land that is near level. 2 levels about a third of it in patches some kilometres across, 4 nearly all of it; mountains outside the patches stay as they are. Below 1 the calm half of the land gets rougher. |
-| `cliffiness` | 0 to 4 | 0 gives walkable slopes everywhere (a slope cap of 40 degrees, rising to none at 1). Above 1 the land breaks into benches 70 m apart with steep risers between them: terraces at 2, mesas at 3 and more. |
+| `cliffiness` | 0 to 4 | 0 gives walkable slopes everywhere (a slope cap of 40 degrees, rising to none at 1). Above 1 the land breaks into benches 70 m apart with steep risers between them: terraces at 2. Above 2 the risers narrow into cliffs, the treads level out, plains break into separate tablelands (the flatness noise lifts or drops whole blocks by a bench or more) and floors stay low: mesas at 3 and more. |
 | `max_slope` | 0, or 5 to 80 degrees | a gameplay cap, 0 = off. Where the land could be steeper, mountains and hills are lowered and river cuts made shallower until it fits. |
 | `biomes` | | the same knobs (not `valley_width`) for one climate biome by name; a knob given there replaces the body's value in that biome |
 
@@ -109,7 +109,7 @@ measured, with the highest ground above the sea for scale:
 | `gentle` (`rolling`) | rolling country: low rounded mountains, shallow wide valleys, no cliffs | 98% | 600 m |
 | `flat` (`plains`) | plains with low hills, hardly any mountains or valleys | 100% | 130 m |
 | `dramatic` (`epic`) | taller peaks, rougher ground, deeper canyons | 70% | 2,230 m |
-| `plateau` (`mesa`) | tablelands: level tops and benches with cliffs between them | 90% | 970 m |
+| `plateau` (`mesa`) | tablelands: level tops and benches with cliffs between them | 91% | 917 m |
 | `playable` (`gameplay`) | slopes capped at 32 degrees, valley floors more than twice as wide: nothing traps a player | 99.7% | 370 m |
 
 A preset can be combined with knobs of your own: `{"preset": "gentle", "relief": 1.5}`. Naming a preset starts
