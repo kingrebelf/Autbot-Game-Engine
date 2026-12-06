@@ -1,0 +1,40 @@
+# World-look audit: what the planet still lacks against "indistinguishable from reality"
+
+Date: 2026-12-06. This is the companion to [AUDIT.md](AUDIT.md), which covers engine features (audio, input,
+physics, UI and so on). This one covers only how the world looks and behaves, from 5 feet to orbit, judged from
+fresh renders of the default planet on the V100 (High, 1920x1080) at night, dusk, dawn, noon from 400 m, the
+shore, and 200 km up.
+
+## What holds up
+
+- Daylight meadow and forest from 2 m to about 500 m: trees, bark and ground relief, grass, cloud shapes.
+- Sunrise light (golden light and mist at 06:10).
+- Biome variety: 26 Earth biomes placed by climate, dry biomes now dry, flora and terrain dials.
+- Art styles, including real low-poly shapes.
+
+## Gaps, most visible first
+
+| # | Gap | What the render shows | Recommendation | Priority |
+|---|---|---|---|---|
+| W1 | **Night** | 23:30 looks like a blue-tinted afternoon: bright white clouds, green grass, no stars, no moon glow from the ground. Auto-exposure lifts night to day. | Cap how far exposure may lift a dark scene, so night is dark; desaturate toward blue-grey as light falls (the eye loses colour in the dark); stars, Milky Way band and planets visible from the ground and dimmed by moonlight and haze; clouds lit by the moon only. | P0 |
+| W2 | **Twilight** | 20 minutes after sunset the sky is plain dark blue with white clouds. No afterglow, no pink cloud undersides, no Earth-shadow band. | Twilight sky from the sun below the horizon (multiple scattering term or a fitted twilight model); clouds lit from below by the set sun; smooth hand-over to night. | P0 |
+| W3 | **The planet from orbit** | From 200 km it is one flat green ball with lakes. No oceans or continents, no cloud layer seen from above, no visible deserts or snow apart from a thin pole, stars are square dots. | Default planet with real oceans and continents; biome ground colour and snow carried to the far terrain; the cloud layer drawn from above with its shadow; round, varied stars; night side with a terminator. | P0 |
+| W4 | **Weather** | Fair-weather cumulus only, always. | Weather states per climate (clear, overcast, rain, storm, snow, fog) that drive cloud cover, light, wet ground, puddles, rain and snow particles and wind. Listed as item 6 in AUDIT.md; the sky side belongs here. | P1 |
+| W5 | **Water** | Open water is a smooth tinted sheet. No shore foam or breaking waves, no wet sand, no rivers or waterfalls, no swell with wind. | Wind-driven wave spectrum with whitecaps; shoreline foam and wet band; rivers carved downhill into the terrain with flow; waterfalls where they cross cliffs. | P1 |
+| W6 | **Wind and motion** | Stills look fine; in motion the world is mostly still. | Wind gusts crossing grass and crowns as visible waves, falling leaves, drifting pollen and dust, cloud shadows moving over the land. | P1 |
+| W7 | **Life** | No animals at all (`fauna_scale` is reserved but unused). | Birds first (flocks, soaring raptors, waterfowl), then insects near the camera, fish under water, then grazing herds by biome. Procedural shapes and animation. | P1 |
+| W8 | **Far terrain** | From 400 m the grass plain is a blurred green, forest canopy is one tone, and mountains are smooth green cones. | Far-field detail: macro colour variation, tree-shadowed canopy texture, rock and scree on steep far slopes, snow line by temperature, erosion gullies on mountains. | P1 |
+| W9 | **Seasons** | Always the same summer. | Seasons from the planet's axial tilt and orbit: leaf colour and leaf fall, snow cover, dry and wet seasons in the tropics. Item 19 in AUDIT.md. | P2 |
+| W10 | **Light effects** | No sun shafts through trees or cloud gaps, no rainbow, no lightning, no aurora. | Volumetric shafts in mist and under canopy; the rest follow weather. | P2 |
+| W11 | **Geology variety** | One rock type everywhere; no caves, arches, sea stacks, glaciers, volcanoes, river deltas or dune seas beyond the hot desert. | Rock type by region (granite, limestone, sandstone, basalt) changing colour, jointing and landforms; add landform generators one at a time. | P2 |
+| W12 | **Small known flaws** | Minimap renders near white in bench captures; some side views hide the player; kapok thorns, date-palm leaf bases and spruce outline are crude; sand ripple moiré. | Fix as they are touched. | P3 |
+
+## Plan
+
+Work goes top down. W1 and W2 are one piece of work in the sky and exposure code and start now. W3 follows,
+then W5 and W8 with the terrain work, then W4, W6 and W7.
+
+| Item | Status |
+|---|---|
+| W1 Night, W2 Twilight | in progress |
+| W3 Planet from orbit | next |
