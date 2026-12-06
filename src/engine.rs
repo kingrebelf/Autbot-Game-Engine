@@ -883,6 +883,7 @@ impl Engine {
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
+        let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
         let mut gpu_stamps: Vec<GpuStamp> = vec![];
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
@@ -936,6 +937,7 @@ impl Engine {
                 // (ground agent) the per-biome shape table only fits once: the body the camera is on has it
                 shape: d.shape.as_ref().map(|s| s.gpu(gi == 0)).unwrap_or([0.0; 8]),
             }));
+            shaped |= d.shape.as_ref().is_some_and(|s| s.field);
             if let (0, Some(l)) = (gi, d.shape.as_ref().and_then(|s| s.lut_gpu())) {
                 shape_lut.copy_from_slice(&l);
             }
@@ -1135,6 +1137,7 @@ impl Engine {
             shadow_nodes,
             water_nodes,
             planets,
+            shaped,
             tile_xf,
             entities: ents,
             glyphs,
@@ -2983,6 +2986,7 @@ pub struct FrameOwned {
     pub shadow_nodes: Vec<Node>,
     pub water_nodes: Vec<Node>,
     pub planets: Vec<u8>,
+    pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
     pub entities: Vec<EntityDraw>,
     pub glyphs: Vec<Glyph>,
@@ -3007,6 +3011,7 @@ impl FrameOwned {
             shadow_nodes: &self.shadow_nodes,
             water_nodes: &self.water_nodes,
             planets: &self.planets,
+            shaped: self.shaped,
             tile_xf: &self.tile_xf,
             entities: &self.entities,
             glyphs: &self.glyphs,

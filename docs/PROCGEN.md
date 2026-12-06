@@ -146,6 +146,12 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
+- **Cost.** `relief`, `ruggedness`, `mountain_height`, `valley_depth` and `valley_width` are free. `flatness`,
+  `cliffiness`, `max_slope` and per-biome knobs add work to every terrain, shadow, water and grass vertex: on the
+  cruise bench (High, 2560x1440, V100S) `gentle` cost about 2.5 ms a frame in the shadow passes, and a per-biome
+  rule about 40 ms (it looks up the climate at every vertex). The shaders with this code are a second set of
+  pipelines (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such
+  a body pays nothing.
 - Away from the body the camera is on, the GPU draws per-biome overrides with the body's own values (the
   per-biome table is kept for one body). Collision and queries are right everywhere.
 

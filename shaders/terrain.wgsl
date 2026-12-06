@@ -403,6 +403,7 @@ struct GroundMat {
     roughness: f32,
     ao: f32,
     canopy: f32,   // 1 where this pixel is distant tree canopy rather than ground
+    sun: f32,      // sunlight left after the ground's own relief has shadowed it (see ground_trace)
 };
 
 // a: albedo + height, b: normal.xy + roughness + AO, w: the detail normal as a
@@ -410,6 +411,102 @@ struct GroundMat {
 struct GroundTex { a: vec4f, b: vec4f, w: vec3f };
 
 const ROCK_RELIEF: f32 = 0.60;  // metres between the proudest block and the deepest joint on a cliff
+
+// ------------------------------------------------------------------ relief
+// The relief rule for the ground, the same as for bark (relief_trace in veg.wgsl). A material that
+// has real depth up close provides a height map (alpha of its first texture), a normal map made from
+// that height map, and its depth in metres. Within about 8 m the view ray is carried on into the
+// height field (ground_trace): what the eye sees is where it lands, how deep that point lies (the
+// floor of a joint sees less sky) and whether the relief around it hides the sun (Surface.sun_occ).
+// It fades out by 15 m. Nothing here is noise: the result depends on the view ray alone, so it holds
+// still under TAA and moves as real depth does. The top of the relief is the mesh surface: the ray
+// only ever sinks, so stones, plants and litter that stand on the mesh still stand on the ground.
+//
+// Per layer: (depth in metres, the lowest height in its texture, the highest). Twin of GROUND_RELIEF
+// in src/groundtex.rs (a test compares them).
+fn ground_relief(layer: i32) -> vec3f {
+    var d = array<vec3f, 8>(
+        vec3f(0.012, 0.11, 0.45),   // leaf litter: leaves and twigs lying on one another
+        vec3f(0.008, 0.06, 0.79),   // needle carpet
+        vec3f(0.015, 0.13, 0.36),   // bare soil, dry mud: crumbs and clods
+        vec3f(0.020, 0.18, 0.44),   // moss cushions
+        vec3f(0.004, 0.08, 0.86),   // turf: the soil between the blades is nearly flat
+        vec3f(0.035, 0.10, 0.91),   // scree and gravel: stones standing proud
+        vec3f(0.050, 0.07, 0.69),   // bedrock: blocks with open joints
+        vec3f(0.006, 0.33, 0.49));  // sand
+    return d[clamp(layer, 0, 7)];
+}
+const MUD_CRACK_M: f32 = 0.015;   // depth of the sun cracks in dry mud (they are drawn by rule, not from a texture)
+
+struct GRelief {
+    off: vec2f,   // how far the texture coordinates move to where the ray meets the height field
+    h: f32,       // height there, 1 = top of the relief
+    sun: f32,     // 1 = the sun reaches the point, 0 = a stone or the lip of a joint stands in the way
+};
+
+// uv, gx, gy: the layer's texture coordinates and their screen gradients; per: repeats per metre.
+// vt: the view direction (towards the eye) along the surface, in the texture's (u, v); vn: its part
+// along the normal. st, sn: the same for the sun. depth: metres, already faded by distance.
+fn ground_trace(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, per: f32, vt: vec2f, vn: f32, st: vec2f, sn: f32, depth: f32) -> GRelief {
+    var o = GRelief(vec2f(0.0), 1.0, 1.0);
+    let r = ground_relief(layer);
+    let k = 1.0 / (r.z - r.y);
+    // texture distance the ray covers on its way to the floor; limited at grazing angles, where the
+    // relief settles towards the outline instead of smearing
+    let span = -vt * (depth * per / max(vn, 0.28));
+    // steps by angle and by how many millimetres are left after the distance fade
+    let steps = max(ceil(mix(7.0, 18.0, 1.0 - clamp(vn, 0.0, 1.0)) * clamp(depth / 0.012, 0.35, 1.0)), 4.0);
+    let inv = 1.0 / steps;
+    // (the heights are read at a level whose texels are as wide as one step: a joint narrower than
+    // a step is otherwise caught by some rays and stepped over by their neighbours, and shows as a
+    // row of dots. Up close the screen footprint is far below a texel, so it cannot set the level;
+    // three texels at least, which also turns a hairline joint into a ledge with a clean edge.)
+    let gl = max(max(length(gx), length(gy)), 1e-7);
+    let hs = max(max(2.0, length(span) * inv / gl), 0.003 / gl);
+    let hx = gx * hs;
+    let hy = gy * hs;
+    var t0 = 0.0;
+    var gap0 = 1.0 - clamp((textureSampleGrad(ground_a, ground_samp, uv, layer, hx, hy).a - r.y) * k, 0.0, 1.0);
+    var hit = 1.0;
+    for (var q = 1.0; q <= steps; q += 1.0) {
+        let t = q * inv;
+        let gap = (1.0 - t) - clamp((textureSampleGrad(ground_a, ground_samp, uv + span * t, layer, hx, hy).a - r.y) * k, 0.0, 1.0);
+        if (gap <= 0.0) {
+            // the wall of a joint is steep: close in on it by halving (a straight fit between the two
+            // steps put it at a different place for every ray, and a joint became a row of dots)
+            var ta = t0;
+            var ga = gap0;
+            var tb = t;
+            var gb = gap;
+            for (var j = 0; j < 4; j++) {
+                let tm = 0.5 * (ta + tb);
+                let gm = (1.0 - tm) - clamp((textureSampleGrad(ground_a, ground_samp, uv + span * tm, layer, hx, hy).a - r.y) * k, 0.0, 1.0);
+                if (gm <= 0.0) { tb = tm; gb = gm; } else { ta = tm; ga = gm; }
+            }
+            hit = mix(ta, tb, ga / max(ga - gb, 1e-4));
+            break;
+        }
+        t0 = t;
+        gap0 = gap;
+    }
+    o.off = span * hit;
+    o.h = 1.0 - hit;
+    // towards the sun from the point found: does the relief rise above the ray?
+    if (sn > 0.02 && hit > 0.02) {
+        let sspan = st * (depth * per * hit / max(sn, 0.30));
+        var over = 0.0;
+        let ss = max(2.5, length(sspan) / 6.0 / gl);
+        // (a coarser level of the height map: the few taps must not step over a thin lip and miss it,
+        // which showed as a dotted shadow along every joint)
+        for (var q = 1.0; q <= 6.0; q += 1.0) {
+            let t = (q - 0.5) / 6.0;
+            let h = clamp((textureSampleGrad(ground_a, ground_samp, uv + o.off + sspan * t, layer, gx * ss, gy * ss).a - r.y) * k, 0.0, 1.0);
+            over = max(over, (h - (o.h + hit * t)) * (1.3 - t));
+        }
+        o.sun = 1.0 - smoothstep(0.0, 0.10, over);
+    }
+    return o;
+}
 const FAR_SOFT: f32 = 16.0;   // organic layers: the far tile only carries colour drift, not 9x enlarged leaves
 
 // One ground layer at two scales: a detailed tile near the camera and a
@@ -477,16 +574,20 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
 // position and its screen derivatives in far-tile units. The texture's v axis
 // runs up the face, which is what the bedding of the rock layer expects.
 fn ground_steep(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32, soft: f32) -> GroundTex {
+    return ground_steep_o(layer, top, p, dx, dy, n, near_w, steep, soft, vec2f(0.0), vec2f(0.0));
+}
+// ox, oz: relief offsets of the two side projections (see ground_trace), in the units of p.
+fn ground_steep_o(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32, soft: f32, ox: vec2f, oz: vec2f) -> GroundTex {
     if (steep <= 0.0) { return top; }
     let wx = n.x * n.x / (n.x * n.x + n.z * n.z + 1e-5);
     var side: GroundTex;
     if (wx > 0.02) {
-        side = ground_layer(layer, p.zy, dx.zy, dy.zy, near_w, soft);
+        side = ground_layer(layer, p.zy + ox, dx.zy, dy.zy, near_w, soft);
         let q = side.b.xy * 2.0 - 1.0;
         side.w = vec3f(0.0, q.y, q.x);
     }
     if (wx < 0.98) {
-        var c = ground_layer(layer, p.xy, dx.xy, dy.xy, near_w, soft);
+        var c = ground_layer(layer, p.xy + oz, dx.xy, dy.xy, near_w, soft);
         let q = c.b.xy * 2.0 - 1.0;
         c.w = vec3f(q.x, q.y, 0.0);
         if (wx > 0.02) { side = GroundTex(mix(c.a, side.a, wx), mix(c.b, side.b, wx), mix(c.w, side.w, wx)); } else { side = c; }
@@ -669,61 +770,59 @@ fn terrain_material(i: VOut) -> GroundMat {
     // shaded side of slopes (same convention as the moss on trunks in veg.wgsl)
     let shady = smoothstep(0.02, 0.25, geo_n.z) * smoothstep(0.01, 0.08, slope);
 
-    var under = 0.0;      // how deep in the litter the view ray ended (0 top, 1 bottom)
-    var micro_sh = 0.0;   // shadow thrown by the litter itself
+    // The weights of the layers that are laid further down, needed here already: the relief is
+    // traced through whichever of them covers this spot.
+    // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
+    // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
+    // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
+    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
+    // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
+    let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
+    if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
+    // Sand at the waterline.
+    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
+
+    var under = 0.0;      // how deep in the relief the view ray ended (0 top, 1 bottom)
+    var relief_sun = 1.0; // sunlight left by the relief's own shadow
+    // the view and sun directions along the surface, and how far the relief still reaches (see ground_trace)
+    let rv = -i.rel / max(dist, 1e-3);
+    let rvn = dot(rv, geo_n);
+    let rvt = rv - geo_n * rvn;
+    let rsn = dot(G.sun_dir.xyz, geo_n);
+    let rst = G.sun_dir.xyz - geo_n * rsn;
+    let relief_near = (1.0 - smoothstep(8.0, 15.0, dist)) * smoothstep(0.02, 0.12, rvn);
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = vnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
         uvf += wv;
         p3 += vec3f(wv.x, 0.0, wv.y);
-        // Parallax: close to the camera the litter, turf and stones have depth. One step along
-        // the view ray using the height of the layer that covers most of this spot.
-        let par_w = (1.0 - smoothstep(5.0, 12.0, dist)) * (1.0 - steep);
-        if (par_w > 0.0) {
-            let vdir = -i.rel / max(dist, 1e-3);
-            let pl = select(G_TURF, select(G_LITTER, G_NEEDLES, conif > 0.5), forest > 0.5);
-            let gx = dxf * TILE_FAR_MUL;
-            let gy = dyf * TILE_FAR_MUL;
-            let vn = max(dot(vdir, geo_n), 0.35);
-            let hp = textureSampleGrad(ground_a, ground_samp, uvf * TILE_FAR_MUL, pl, gx, gy).a;
-            var shift = vdir.xz / vn * ((hp - 0.4) * 0.04 * par_w / tile_far);
-            // Underfoot (within about 4 m) the floor is searched properly: leaves, twigs and mast
-            // lie on top of one another to a depth of 5 cm, hide what is behind them and throw
-            // shadows on what is beneath.
-            let deep = (1.0 - smoothstep(2.6, 4.5, dist)) * (1.0 - steep);
-            if (deep > 0.0) {
-                let depth = 0.05 * deep / tile_far;
-                let dir = -vdir.xz / vn * depth;   // full travel from the top of the layer to its bottom
-                var t0 = 0.0;
-                var d0 = 1.0 - hp;                 // how far the ray is above the surface (in layer depths)
-                var t1 = 1.0;
-                var d1 = -1.0;
-                if (d0 > 0.0) {
-                    for (var k = 1; k <= 4; k++) {
-                        let t = f32(k) * 0.25;
-                        let hq = textureSampleGrad(ground_a, ground_samp, (uvf + dir * t) * TILE_FAR_MUL, pl, gx, gy).a;
-                        let d = (1.0 - t) - hq;
-                        if (d <= 0.0) { t1 = t; d1 = d; break; }
-                        t0 = t;
-                        d0 = d;
-                    }
-                    let th = t0 + (t1 - t0) * d0 / max(d0 - d1, 1e-4);
-                    shift = mix(shift, dir * th + vdir.xz / vn * (0.6 * depth), deep);
-                    under = th * deep;
-                }
-                // shadow of whatever stands above this spot towards the sun (two taps up the ray)
-                let sl = G.sun_dir.xyz;
-                if (sl.y > 0.06) {
-                    let q0 = uvf + shift;
-                    let h0 = textureSampleGrad(ground_a, ground_samp, q0 * TILE_FAR_MUL, pl, gx, gy).a;
-                    let run = sl.xz / max(sl.y, 0.25) * (depth * (1.0 - h0));
-                    let ha = textureSampleGrad(ground_a, ground_samp, (q0 + run * 0.4) * TILE_FAR_MUL, pl, gx, gy).a;
-                    let hb = textureSampleGrad(ground_a, ground_samp, (q0 + run) * TILE_FAR_MUL, pl, gx, gy).a;
-                    micro_sh = deep * clamp(max(ha - (h0 + 0.4 * (1.0 - h0)), hb - 0.75) * 5.0 + max(ha - h0 - 0.12, 0.0) * 3.0, 0.0, 1.0);
-                }
+        // Relief of what lies on level ground (rock traces its own, below): the layer that covers this
+        // spot, and less of it the less sure that is, so the depth closes at the border between two
+        // materials instead of jumping there.
+        if (relief_near > 0.0 && steep < 1.0) {
+            var pl = select(G_TURF, select(G_LITTER, G_NEEDLES, conif > 0.5), forest > 0.5);
+            var sure = smoothstep(0.0, 0.5, abs(forest - 0.5) * 2.0);
+            // (in the order the layers are laid: each covers the ones before it)
+            var bare_e = 0.0;
+            if (bio) { let tb = bs.a.w * 1.4 - 0.2; bare_e = smoothstep(tb - 0.2, tb + 0.2, patch_n * 0.55 + var2 * 0.45); }
+            if (bare_e > 0.5) { pl = select(G_SOIL, G_SAND, bs.b.w > 0.5); sure = smoothstep(0.5, 0.85, bare_e); } else { sure *= 1.0 - smoothstep(0.15, 0.5, bare_e); }
+            if (soil_w > 0.5) { pl = G_SOIL; sure = smoothstep(0.5, 0.85, soil_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, soil_w); }
+            if (peb_w > 0.5) { pl = G_PEBBLES; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
+            sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
+            if (sand_w > 0.5) { pl = G_SAND; sure = smoothstep(0.5, 0.85, sand_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, sand_w); }
+            let depth = ground_relief(pl).x * relief_near * (1.0 - steep) * sure;
+            if (depth > 0.001) {
+                let on = clamp(depth / 0.002, 0.0, 1.0);
+                let rl = ground_trace(pl, uvf * TILE_FAR_MUL, dxf * TILE_FAR_MUL, dyf * TILE_FAR_MUL, 1.0 / TILE_NEAR, rvt.xz, rvn, rst.xz, rsn, depth);
+                let shift = rl.off / TILE_FAR_MUL;
+                uvf += shift;
+                p3 += vec3f(shift.x, 0.0, shift.y);
+                under = (1.0 - rl.h) * on;
+                relief_sun = mix(1.0, rl.sun, on);
             }
-            uvf += shift;
-            p3 += vec3f(shift.x, 0.0, shift.y);
         }
     }
 
@@ -792,7 +891,28 @@ fn terrain_material(i: VOut) -> GroundMat {
             if (mud_w > 0.0) {
                 let cs = cells3(wp, 3, 0u, 65u);
                 let gap = 1.0 - smoothstep(0.02, 0.07, cs.x);
-                tone *= 1.0 - mud_w * (0.45 * gap - 0.10 * (cs.y - 0.5));
+                // The cracks are open to MUD_CRACK_M: the same rule as ground_trace, on a height field
+                // that is a formula. Where the view ray, carried down to the floor of the crack, is
+                // still inside it the floor shows (dark, and lit only if the sun's ray gets down there
+                // too); where it is not, the eye is on the far wall.
+                var floor_w = gap;
+                var wall_w = 0.0;
+                let cd = MUD_CRACK_M * relief_near;
+                if (cd > 0.001 && gap > 0.0) {
+                    let cf = cells3(wpos_from_rel(b, i.rel - rvt * (cd / max(rvn, 0.28))), 3, 0u, 65u);
+                    let gf = 1.0 - smoothstep(0.02, 0.07, cf.x);
+                    let on = clamp(cd / 0.004, 0.0, 1.0);
+                    floor_w = gap * mix(1.0, gf, on);
+                    wall_w = gap * (1.0 - gf) * on;
+                    if (rsn > 0.02) {
+                        let cl = cells3(wpos_from_rel(b, i.rel - rvt * (cd / max(rvn, 0.28)) + rst * (cd / max(rsn, 0.22))), 3, 0u, 65u);
+                        relief_sun = min(relief_sun, 1.0 - mud_w * floor_w * on * smoothstep(0.02, 0.07, cl.x));
+                    }
+                    under = max(under, floor_w * on * mud_w);
+                }
+                // (the wall that faces the eye is lit when the sun stands behind the eye)
+                let wall_lit = smoothstep(-0.2, 0.5, dot(rvt, rst) / max(length(rvt) * length(rst), 1e-4));
+                tone *= 1.0 - mud_w * (0.45 * floor_w + wall_w * mix(0.40, -0.06, wall_lit) - 0.10 * (cs.y - 0.5));
                 crack = gap * mud_w;
             }
             let rip_w = (1.0 - smoothstep(0.015, 0.05, fpx)) * sandy * (1.0 - salt) * (1.0 - smoothstep(0.05, 0.2, slope));
@@ -827,9 +947,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         fl.a = vec4f(mix(vec3f(fl_l) * vec3f(1.20, 1.0, 0.66), fl.a.rgb, 0.40) * 1.12, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
-    // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
-    // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07) * 0.9, 0.0, 1.0);
+    // Bare soil (soil_w, above).
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
@@ -844,8 +962,6 @@ fn terrain_material(i: VOut) -> GroundMat {
     // (moss needs living, damp ground: none on sand, salt, lava or snow)
     let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest) * select(1.0, smoothstep(0.35, 0.8, bs.a.w) * (1.0 - bs.b.w) * (1.0 - bs.d.z) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)), bio);
     // ... and on the ledges and tops of damp rock
-    // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
-    let rock_w = max(smoothstep(0.23, 0.34, slope + (var1 - 0.5) * 0.10), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     let rock_moss = select(0.0, smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope)) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)) * (1.0 - bs.d.z), rock_w > 0.0);
     var ms: GroundTex;
     if (moss_w > 0.0 || rock_moss > 0.0) {
@@ -871,11 +987,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         }
     }
     // Scree and stream gravel.
-    // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
-    // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
-    let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
-    if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
+    // (peb_w, above)
     if (peb_w > 0.0) { var pb = ground_steep(G_PEBBLES, ground_layer(G_PEBBLES, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a);
@@ -1018,6 +1130,43 @@ fn terrain_material(i: VOut) -> GroundMat {
         // Parallax occlusion along the view ray in the plane of the dominant side projection.
         // (the view-ray search through the rock's own relief is off: it made cracks slide with the camera)
         let pom_w = 0.0 * st_nopom;
+        // The rule (ground_trace) instead: the open joints of the rock texture are 5 cm deep. One trace
+        // for each projection the rock is laid from here, in that projection's own plane.
+        var rk_ot = vec2f(0.0);
+        var rk_ox = vec2f(0.0);
+        var rk_oz = vec2f(0.0);
+        var rk_h = 1.0;
+        var rk_on = 0.0;
+        {
+            let depth = ground_relief(G_ROCK).x * relief_near * smoothstep(0.5, 0.85, rock_w);
+            if (depth > 0.001) {
+                rk_on = clamp(depth / 0.002, 0.0, 1.0);
+                let wx = geo_n.x * geo_n.x / (geo_n.x * geo_n.x + geo_n.z * geo_n.z + 1e-5);
+                let w_t = 1.0 - st_side;
+                let w_x = st_side * wx;
+                let w_z = st_side * (1.0 - wx);
+                var hs = 0.0;
+                var ss = 0.0;
+                var ws = 0.0;
+                let ro = vec2f(0.37, 0.61);   // (the far tile's shift, see ground_layer)
+                if (w_t > 0.12) {
+                    let rl = ground_trace(G_ROCK, p3.xz + ro, d3x.xz, d3y.xz, 1.0 / tile_far, rvt.xz, rvn, rst.xz, rsn, depth);
+                    rk_ot = rl.off; hs += rl.h * w_t; ss += rl.sun * w_t; ws += w_t;
+                }
+                if (w_x > 0.12) {
+                    let rl = ground_trace(G_ROCK, p3.zy + ro, d3x.zy, d3y.zy, 1.0 / tile_far, rvt.zy, rvn, rst.zy, rsn, depth);
+                    rk_ox = rl.off; hs += rl.h * w_x; ss += rl.sun * w_x; ws += w_x;
+                }
+                if (w_z > 0.12) {
+                    let rl = ground_trace(G_ROCK, p3.xy + ro, d3x.xy, d3y.xy, 1.0 / tile_far, rvt.xy, rvn, rst.xy, rsn, depth);
+                    rk_oz = rl.off; hs += rl.h * w_z; ss += rl.sun * w_z; ws += w_z;
+                }
+                if (ws > 0.0) {
+                    rk_h = hs / ws;
+                    relief_sun = min(relief_sun, mix(1.0, ss / ws, rk_on));
+                }
+            }
+        }
         if (pom_w > 0.0) {
             let v = -i.rel / max(dist, 1e-3);
             let use_x = geo_n.x * geo_n.x > geo_n.z * geo_n.z;
@@ -1045,8 +1194,14 @@ fn terrain_material(i: VOut) -> GroundMat {
         // on the flatter parts of a rock slab a side projection stretches into streaks:
         // there the rock is laid from above instead
         let rside = st_side;
-        if (rside < 1.0) { rk0 = ground_layer(G_ROCK, pr.xz, d3x.xz, d3y.xz, near_w, 1.0); }
-        var rk = ground_steep(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, rside, 1.0);
+        if (rside < 1.0) { rk0 = ground_layer(G_ROCK, pr.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
+        var rk = ground_steep_o(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, rside, 1.0, rk_ox, rk_oz);
+        // the floor of a joint sees a slit of sky
+        {
+            let cav = 1.0 - 0.55 * rk_on * pow(1.0 - rk_h, 1.5);
+            rk.a = vec4f(rk.a.rgb * cav, rk.a.a);
+            rk.b = vec4f(rk.b.xyz, rk.b.w * cav);
+        }
         // recesses between blocks see less sky
         rk.a = vec4f(rk.a.rgb * (1.0 - 0.45 * sunk * pom_w), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * sunk * pom_w));
@@ -1116,8 +1271,7 @@ fn terrain_material(i: VOut) -> GroundMat {
             g = GroundTex(mix(g.a, ms.a, mw), mix(g.b, ms.b, mw), mix(g.w, ms.w, mw));
         }
     }
-    // Sand at the waterline.
-    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
+    // Sand at the waterline (sand_w, above).
     if (sand_w > 0.0) {
         // (the far tile only tints: a sand tile drawn nine times too large smeared into streaks
         // pointing at the camera; grain and ripples come from noise fixed in the world instead)
@@ -1160,7 +1314,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
     m.ao = mix(1.0, g.b.w, near_w) * (1.0 - 0.35 * under);
     // deep between the leaves little light arrives; their own shadows fall on the ones below
-    m.albedo *= (1.0 - 0.22 * under) * (1.0 - 0.50 * micro_sh);
+    m.albedo *= 1.0 - 0.22 * under;
     // wet darkening near water
     let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
     // Standing water (marsh, bog, tidal mud, thaw ponds): pools lie where the mud is barest, with a
@@ -1243,6 +1397,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // a pool is level and smooth whatever lies under it
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     m.normal = n;
+    // snow and standing water fill the relief
+    m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
 
     // Distant canopy: individual crowns from cellular noise.
     m.canopy = 0.0;
@@ -1291,6 +1447,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.rough = mat.roughness;
     s.ao = ao;
     s.up = normalize(i.up);
+    s.sun_occ = mix(mat.sun, 1.0, is_canopy);
     // Under trees the ground sees the sky only through gaps in the canopy.
     let under = i.density * (1.0 - is_canopy);
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));

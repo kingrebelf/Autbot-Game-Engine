@@ -130,6 +130,8 @@ pub struct FrameData<'a> {
     pub water_nodes: &'a [Node],
     /// the `Planets` uniform block (see shaders/planet.wgsl)
     pub planets: &'a [u8],
+    /// (ground agent) a body in `planets` has a terrain shape field: draw with the pipelines that have it compiled in
+    pub shaped: bool,
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
@@ -254,9 +256,10 @@ pub struct Renderer {
     p_cull: wgpu::ComputePipeline,
     p_finalize: wgpu::ComputePipeline,
     p_skybake: wgpu::ComputePipeline,
-    p_grass_prep: wgpu::ComputePipeline,
-    p_terrain: wgpu::RenderPipeline,
-    p_terrain_shadow: wgpu::RenderPipeline,
+    // (ground agent) the five pipelines that read terrain heights exist twice: [without, with] the shape field
+    p_grass_prep: [wgpu::ComputePipeline; 2],
+    p_terrain: [wgpu::RenderPipeline; 2],
+    p_terrain_shadow: [wgpu::RenderPipeline; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
     p_veg_pre: wgpu::RenderPipeline,
@@ -265,8 +268,8 @@ pub struct Renderer {
     p_grass: wgpu::RenderPipeline,
     p_grass_card: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
-    p_water_pre: wgpu::RenderPipeline,
-    p_water: wgpu::RenderPipeline,
+    p_water_pre: [wgpu::RenderPipeline; 2],
+    p_water: [wgpu::RenderPipeline; 2],
     p_ent: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
@@ -302,6 +305,19 @@ fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wg
 {}
 {}
 {}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
+    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+}
+
+/// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).
+/// Used for frames in which a body has a `shape` block that needs it; see `FrameData::shaped`.
+fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderModule {
+    const OFF: &str = "const SHAPE_CODE: bool = false;";
+    let planet = include_str!("../shaders/planet.wgsl");
+    assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
+    let full = format!("{}
+{}
+{}
+{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src);
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -746,6 +762,9 @@ impl Renderer {
         let m_veg = module(&device, "veg", include_str!("../shaders/veg.wgsl"), true);
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
+        let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
+        let m_grass_s = module_shaped(&device, "grass shaped", include_str!("../shaders/grass.wgsl"));
+        let m_water_s = module_shaped(&device, "water shaped", include_str!("../shaders/water.wgsl"));
         let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
         let m_text = module(&device, "text", include_str!("../shaders/text.wgsl"), false);
 
@@ -760,7 +779,7 @@ impl Renderer {
         let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
         let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
-        let p_grass_prep = compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep");
+        let p_grass_prep = [compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep"), compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass_s, "prep")];
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
         let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
@@ -808,8 +827,8 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
-        let p_terrain_shadow = render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1);
+        let p_terrain = [render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)), render("terrain", &l_terrain, &m_terrain_s, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false))];
+        let p_terrain_shadow = [render("terrain shadow", &l_storage, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_storage, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -822,8 +841,8 @@ impl Renderer {
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
-        let p_water_pre = render("water depth", &l_storage, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false));
-        let p_water = render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
+        let p_water_pre = [render("water depth", &l_storage, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false)), render("water depth", &l_storage, &m_water_s, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false))];
+        let p_water = [render("water", &l_storage, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false)), render("water", &l_storage, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false))];
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
@@ -1362,7 +1381,7 @@ impl Renderer {
 
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 {
-                cpass.set_pipeline(&self.p_grass_prep);
+                cpass.set_pipeline(&self.p_grass_prep[f.shaped as usize]);
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
                 cpass.dispatch_workgroups(n_tufts.div_ceil(64).min(65535), n_tufts.div_ceil(64 * 65535).max(1), 1);
@@ -1391,7 +1410,7 @@ impl Renderer {
             let first_cnode = (f.shadow_node_first[c] as usize).min(n_snodes);
             let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes - first_cnode);
             if n_cnodes > 0 {
-                pass.set_pipeline(&self.p_terrain_shadow);
+                pass.set_pipeline(&self.p_terrain_shadow[f.shaped as usize]);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
@@ -1525,7 +1544,7 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
-                pass.set_pipeline(&self.p_terrain);
+                pass.set_pipeline(&self.p_terrain[f.shaped as usize]);
                 pass.set_bind_group(2, &self.bg_terrain, &[]);
                 pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1550,9 +1569,9 @@ impl Renderer {
             if n_wnodes > 0 {
                 pass.set_bind_group(2, &self.bg_water, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.set_pipeline(&self.p_water_pre);
+                pass.set_pipeline(&self.p_water_pre[f.shaped as usize]);
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
-                pass.set_pipeline(&self.p_water);
+                pass.set_pipeline(&self.p_water[f.shaped as usize]);
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
             }
             draws += 5;
