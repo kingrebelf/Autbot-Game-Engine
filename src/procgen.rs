@@ -980,6 +980,24 @@ impl BodyData {
         (smoothstep(b.conifer_line[0], b.conifer_line[1], self.climate_height(h, up)) + n * 0.6).clamp(0.0, 1.0)
     }
 
+    /// The bedrock of a region: weights of (granite, limestone, sandstone, basalt), summing to 1.
+    /// `p` is the point on the datum sphere. Twin of rock_kind in terrain.wgsl.
+    pub fn rock_kind(&self, p: WPos) -> [f32; 4] {
+        let s = self.seed;
+        let u = vnoise3(p, 1, 15, s ^ 0x51).x + 0.35 * vnoise3(p, 1, 13, s ^ 0x52).x;
+        let v = vnoise3(p, 1, 15, s ^ 0x53).x + 0.35 * vnoise3(p, 1, 13, s ^ 0x54).x;
+        let ss = |x: f32| { let t = ((x + 0.05) / 0.10).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        let (gx, gy) = (ss(u), ss(v));
+        [(1.0 - gx) * (1.0 - gy), gx * (1.0 - gy), (1.0 - gx) * gy, gx * gy]
+    }
+
+    pub fn rock_name(&self, p: WPos) -> &'static str {
+        let w = self.rock_kind(p);
+        let mut k = 0;
+        for i in 1..4 { if w[i] > w[k] { k = i; } }
+        ["granite", "limestone", "sandstone", "basalt"][k]
+    }
+
     pub fn biome_name(&self, p: WPos, up: Vec3, h: f32, slope: f32) -> &'static str {
         let ch = self.climate_height(h, up);
         if self.has_water && h < self.sea_level {
@@ -1267,6 +1285,26 @@ mod tests {
     use super::*;
 
     /// The river code of planet.wgsl uses the same numbers, in the same order, as the code here.
+    #[test]
+    fn rock_kinds_cover_the_planet() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let mut share = [0.0f32; 4];
+        let n = 20_000;
+        for k in 0..n {
+            let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
+            let w = body.rock_kind(WPos::from_d(d * body.radius));
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4 && w.iter().all(|x| *x >= 0.0));
+            for i in 0..4 { share[i] += w[i] / n as f32; }
+        }
+        assert!(share.iter().all(|s| *s > 0.12), "every rock should cover a fair part of the land: {share:?}");
+        // the shader twin uses the same fields
+        let wgsl = include_str!("../shaders/terrain.wgsl");
+        for s in ["vnoise3(p, 1, 15u, s ^ 0x51u).x + 0.35 * vnoise3(p, 1, 13u, s ^ 0x52u).x", "vnoise3(p, 1, 15u, s ^ 0x53u).x + 0.35 * vnoise3(p, 1, 13u, s ^ 0x54u).x", "smoothstep(-0.05, 0.05, u)"] {
+            assert!(wgsl.contains(s), "terrain.wgsl rock_kind no longer matches BodyData::rock_kind: {s}");
+        }
+    }
+
     #[test]
     fn river_shader_twin_matches() {
         let (cpu, wgsl, terrain) = (include_str!("procgen.rs"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/terrain.wgsl"));

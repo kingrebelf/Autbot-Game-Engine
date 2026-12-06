@@ -2518,7 +2518,7 @@ impl Engine {
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "underwater": underwater, "body": d.name})
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name})
     }
 
     /// Replace or add a body definition and rebuild the universe, keeping the player in place when possible.
@@ -3470,4 +3470,47 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
+}
+
+#[cfg(test)]
+mod rock_tests {
+    use super::*;
+
+    /// Prints steep ground of each rock type near the spawn site, in site coordinates (for screenshots):
+    /// `cargo test --release find_rock_sites -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn find_rock_sites() {
+        let s = Settings::default();
+        let (cosmos, sites) = build_cosmos(Universe::default_system(s.seed, s.planet_radius as f64), &s).unwrap();
+        let b = cosmos.home;
+        let d = &cosmos.bodies[b].data;
+        let mut best: std::collections::HashMap<&str, Vec<(f32, f64, f64, f32, String)>> = Default::default();
+        let mut share: std::collections::HashMap<&str, u32> = Default::default();
+        for iz in -160..160 {
+            for ix in -160..160 {
+                let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
+                let dir = sites[b].dir(x, z);
+                let (h, wl) = d.height_water_dir(dir, &[]);
+                let rock = d.rock_name(WPos::from_d(dir * d.radius));
+                *share.entry(rock).or_default() += 1;
+                if d.has_water && h < wl + 2.0 { continue; }
+                let n = d.normal_dir(dir, &[], 2.0);
+                let deg = n.dot(dir.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees();
+                if deg > 33.0 && d.rock_kind(WPos::from_d(dir * d.radius)).iter().any(|w| *w > 0.97) {
+                    // a camera 90 m out from the face, looking back at it
+                    let (e, s) = (n.dot(sites[b].east.as_vec3()) as f64, n.dot(sites[b].south.as_vec3()) as f64);
+                    let l = (e * e + s * s).sqrt().max(1e-6);
+                    let cam = format!("--cam {:.0},{:.0},30,{:.0},0", x + e / l * 150.0, z + s / l * 150.0, (-e).atan2(s).to_degrees());
+                    best.entry(rock).or_default().push((deg, x, z, h, cam));
+                }
+            }
+        }
+        println!("share of the 160 km square: {share:?}");
+        for (k, v) in best.iter_mut() {
+            v.sort_by(|a, b| (a.1 * a.1 + a.2 * a.2).partial_cmp(&(b.1 * b.1 + b.2 * b.2)).unwrap());
+            println!("{k}: {} steep points; nearest:", v.len());
+            for p in v.iter().filter(|p| p.0 > 42.0).take(8) { println!("   x {:.0} z {:.0} h {:.0} slope {:.0}   {}", p.1, p.2, p.3, p.0, p.4); }
+        }
+    }
 }

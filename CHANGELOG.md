@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rock types (audit W11)
+- The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
+- `query_terrain` and `terrain_info` report the local `rock`.
+
 ### Seasons (audit W9)
 - New world setting `season` (0 spring, 1 summer, 2 autumn, 3 winter, fractions blend, the value wraps) and console command `season spring|summer|autumn|winter|auto|<number>`. The default 1 is the look the world had.
 - The ground follows the season too: grass on the terrain and far meadows turns straw, the far forest turns with the near trees and stands bare in winter, conifers stay green.
