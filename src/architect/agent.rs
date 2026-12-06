@@ -32,6 +32,10 @@ struct Stored {
     plan: SettlementPlan,
     params: Value,
     entities: Vec<u32>,
+    /// terrain edits (vegetation clearings) made when it was built
+    stamps: Vec<crate::engine::StampDef>,
+    /// trees removed along roads and on outlying sites
+    trees: Vec<crate::destruction::ChangeKey>,
 }
 
 static PLANS: Mutex<BTreeMap<String, Stored>> = Mutex::new(BTreeMap::new());
@@ -135,21 +139,25 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     // replace any earlier plan with this name
     let old = PLANS.lock().unwrap().remove(&name);
     if let Some(o) = old {
-        remove_ids(e, &o.entities);
+        unbuild(e, &o);
     }
     let mut ids = vec![];
+    let (mut stamps, mut trees) = (vec![], vec![]);
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let budget = p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT);
+        if p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true) {
+            (stamps, trees) = clear_ground(e, &plan);
+        }
         let (built, skipped) = build_settlement(e, &plan, &name, budget);
         ids = built;
-        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "note": "Entities are ordinary entities tagged 'architect' and 'settlement:<name>'; edit them like any other, or clear_settlement to remove them."});
+        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "clearings": stamps.len(), "trees_removed": trees.len(), "note": "Entities are ordinary entities tagged 'architect' and 'settlement:<name>'; edit them like any other, or clear_settlement to remove them (and put the forest back)."});
     }
     if p.get("nav").and_then(|v| v.as_bool()).unwrap_or(false) {
         let nav = nav_settlement(&plan);
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
-    PLANS.lock().unwrap().insert(name, Stored { plan, params: p.clone(), entities: ids });
+    PLANS.lock().unwrap().insert(name, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
     Ok(out)
 }
 
@@ -229,8 +237,125 @@ pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement");
     let st = PLANS.lock().unwrap().remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
+    let (n, c, t) = unbuild(e, &st);
+    Ok(json!({"name": name, "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
+}
+
+/// Take a built plan out of the world: its entities, clearings and felled trees.
+fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     let n = remove_ids(e, &st.entities);
-    Ok(json!({"name": name, "removed_entities": n}))
+    let before = e.stamps.len();
+    let same = |a: &crate::engine::StampDef, b: &crate::engine::StampDef| a.x == b.x && a.z == b.z && a.radius == b.radius && a.kind == b.kind && a.body == b.body;
+    e.stamps.retain(|s| !st.stamps.iter().any(|m| same(s, m)));
+    let c = before - e.stamps.len();
+    if c > 0 {
+        e.compile_stamps();
+    }
+    let t = crate::destruction::forget_changes(e, &st.trees);
+    (n, c, t)
+}
+
+/// Terrain edits kept free for the player and other tools.
+const STAMP_RESERVE: usize = 32;
+
+/// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
+/// groups of fields, and trees taken out along roads and on outlying sites.
+fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>) {
+    use crate::engine::StampDef;
+    let body = body_name(e);
+    let mut room = crate::engine::Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len() + STAMP_RESERVE);
+    let mut stamps: Vec<StampDef> = vec![];
+    let mut circles: Vec<(f32, f32, f32)> = vec![];
+    let centre = Vec2::from(plan.centre);
+    let half_diag = |s: [f32; 2]| 0.5 * (s[0] * s[0] + s[1] * s[1]).sqrt();
+    // the built-up area: everything within the town radius, plus the buildings just outside it
+    let mut town_r = 0.0f32;
+    for b in &plan.buildings {
+        let d = Vec2::from(b.centre).distance(centre) + half_diag(b.size);
+        if d <= plan.radius_m * 1.25 {
+            town_r = town_r.max(d);
+        }
+    }
+    for q in &plan.squares {
+        town_r = town_r.max(Vec2::from(q.centre).distance(centre) + half_diag(q.size));
+    }
+    for w in &plan.walls {
+        for q in &w.points {
+            town_r = town_r.max(Vec2::from(*q).distance(centre) + w.thickness_m);
+        }
+    }
+    let mut clear: Vec<(Vec2, f32)> = vec![];
+    if town_r > 0.0 && room > 0 {
+        let r = town_r + 8.0;
+        stamps.push(StampDef { x: centre.x, z: centre.y, radius: r, height: 0.0, kind: 2.0, falloff: 12.0, body: body.clone() });
+        clear.push((centre, r));
+        room -= 1;
+    }
+    let inside = |clear: &[(Vec2, f32)], p: Vec2, r: f32| clear.iter().any(|(c, cr)| c.distance(p) + r <= *cr);
+    // fields, gathered into groups no wider than 260 m
+    let mut groups: Vec<(Vec2, f32)> = vec![];
+    for f in &plan.fields {
+        let (c, r) = (Vec2::from(f.centre), half_diag(f.size));
+        if inside(&clear, c, r) {
+            continue;
+        }
+        if let Some(g) = groups.iter_mut().find(|(gc, gr)| {
+            let d = gc.distance(c);
+            (d + r).max(*gr) <= 130.0 || d + r <= *gr
+        }) {
+            // smallest circle holding both
+            let d = g.0.distance(c);
+            if d + r > g.1 {
+                let nr = (g.1 + d + r) * 0.5;
+                let dir = if d > 1e-3 { (c - g.0) / d } else { Vec2::X };
+                g.0 += dir * (nr - g.1);
+                g.1 = nr;
+            }
+        } else {
+            groups.push((c, r));
+        }
+    }
+    groups.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    for (c, r) in groups {
+        if room > 0 {
+            stamps.push(StampDef { x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
+            clear.push((c, r + 3.0));
+            room -= 1;
+        } else {
+            circles.push((c.x, c.y, r + 2.0));
+        }
+    }
+    // outlying buildings and features
+    for b in &plan.buildings {
+        let (c, r) = (Vec2::from(b.centre), half_diag(b.size) + 4.0);
+        if !inside(&clear, c, r) {
+            circles.push((c.x, c.y, r));
+        }
+    }
+    // roads: a corridor a few metres wider than the carriageway
+    for road in &plan.roads {
+        let r = road.width_m * 0.5 + 3.0;
+        let step = (r * 0.8).max(2.0);
+        let xz = road.xz();
+        let (mut next, mut acc) = (0.0f32, 0.0f32);
+        for w in xz.windows(2) {
+            let len = w[0].distance(w[1]);
+            while next <= acc + len {
+                let p = w[0].lerp(w[1], ((next - acc) / len.max(1e-4)).clamp(0.0, 1.0));
+                if !inside(&clear, p, r) {
+                    circles.push((p.x, p.y, r));
+                }
+                next += step;
+            }
+            acc += len;
+        }
+    }
+    if !stamps.is_empty() {
+        e.stamps.extend(stamps.iter().cloned());
+        e.compile_stamps();
+    }
+    let trees = crate::destruction::remove_trees_near(e, &circles, "construction");
+    (stamps, trees)
 }
 
 pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {

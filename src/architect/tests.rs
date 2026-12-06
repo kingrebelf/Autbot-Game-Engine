@@ -232,3 +232,35 @@ fn probe_buildings() {
         eprintln!("{:>7.2}s {b}: {}", t.elapsed().as_secs_f32(), match &r { Ok(p) => format!("ok {}x{} {} floors", p.width, p.depth, p.floors), Err(e) => e.chars().take(250).collect() });
     }
 }
+
+/// Prints how many households each sample place houses (ARCH_DEBUG=1 for plot counters).
+#[test]
+#[ignore]
+fn probe_housing() {
+    let valley = Valley { seed: 5, relief: 40.0 };
+    let flat = Flat { h: 60.0, water: 40.0 };
+    let cases = [
+        ("medieval", "western_europe", "affluent", "town", 2500),
+        ("medieval", "western_europe", "working", "town", 0),
+        ("medieval", "east_asia", "poor", "village", 0),
+        ("ancient", "mediterranean", "middle", "town", 0),
+        ("industrial", "western_europe", "working", "town", 0),
+        ("modern", "north_america", "middle", "town", 8000),
+        ("modern", "north_america", "middle", "suburb", 0),
+        ("modern", "south_asia", "poor", "informal_settlement", 0),
+        ("modern", "middle_east", "middle", "city", 0),
+        ("near_future", "east_asia", "affluent", "city", 0),
+    ];
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for (e, r, w, s, pop) in cases {
+        if !only.is_empty() && !format!("{e}/{r}/{w}/{s}").contains(&only) {
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let rs = lib().resolve(&profile(e, r, w, s)).unwrap();
+        for (gname, g) in [("valley", &valley as &dyn Ground), ("flat", &flat as &dyn Ground)] {
+            let plan = generate(g, &rs, &Options { population: if pop > 0 { Some(pop) } else { None }, seed: 7, find_site: true, ..Default::default() });
+            println!("{e}/{r}/{w}/{s} [{gname}] pop {} radius {:.0}: housed {}/{} households in {} buildings, {} plots, {:.1}s", plan.population, plan.radius_m, plan.housed_households, plan.households, plan.buildings.len(), plan.plots.len(), t0.elapsed().as_secs_f32());
+        }
+    }
+}

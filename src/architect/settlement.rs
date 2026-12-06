@@ -193,6 +193,8 @@ struct Gen<'a> {
     plan: SettlementPlan,
     wall_poly: Vec<Vec2>,
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
+    /// roads already lined with plots, and the radius they were lined to
+    plotted: BTreeMap<usize, f32>,
 }
 
 pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
@@ -209,10 +211,13 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         for (t, w) in &rs.wealth_mix {
             if let Some(m) = rs.housing.get(t) {
                 let tot: f32 = m.values().sum();
+                // a rich home spreads over several plots
+                let take = rs.tiers.get(t).map(|tr| tr.plot_scale.round().max(1.0)).unwrap_or(1.0);
                 for (b, bw) in m {
                     let units = rs.buildings.get(b).map(|bt| households_per(bt)).unwrap_or(1) as f32;
+                    let joined = rs.buildings.get(b).map(|bt| plots_for(rs, bt) as f32).unwrap_or(1.0);
                     s += w * bw / tot.max(1e-6) * units;
-                    n += w * bw / tot.max(1e-6);
+                    n += w * bw / tot.max(1e-6) * take.max(joined);
                 }
             }
         }
@@ -230,7 +235,7 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     }
     let needs_airfield = rs.landmarks.iter().any(|l| rs.buildings.get(&l.building).map(|b| b.form_params.contains_key("runway_m")).unwrap_or(false) && pop >= l.min_population);
     let extra = if needs_airfield { 4200.0 } else { 0.0 };
-    let half = (radius * 1.9 + 200.0).max(radius + extra);
+    let half = (radius * 1.9 + 200.0).max(radius * 1.5 + extra);
     let cell = (half / 600.0).clamp(1.5, 20.0);
     let cache = HeightCache::new(ground, centre, half, cell);
     let plan = SettlementPlan {
@@ -253,13 +258,37 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         notes,
         stats: json!({}),
     };
-    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None, plotted: BTreeMap::new() };
     gn.water_field(centre, half);
     gn.square(centre, radius);
     gn.road_network(centre, radius);
     gn.walls(centre, radius);
     gn.big_buildings(centre, radius, pop);
     gn.plots(centre, radius, households, mean_hh);
+    // needs first: when the streets do not give every household a plot, lay out more lanes
+    // (back lanes, closes, side streets) and then let the place spread a little, as towns do
+    let need_plots = ((households as f32 / mean_hh) * 1.25) as usize + 4;
+    let grown = radius;
+    if gn.rs.roads.pattern != "cluster" && gn.rs.roads.pattern != "none" {
+        let infill = if gn.rs.roads.lane_class.is_empty() { gn.rs.roads.street_class.clone() } else { gn.rs.roads.lane_class.clone() };
+        // big places are planned as a core; their infill is bounded so planning stays quick
+        let rounds = if grown > 800.0 { 0 } else { 6 };
+        for round in 0..rounds {
+            if gn.plan.plots.len() >= need_plots {
+                break;
+            }
+            if round >= 2 && radius < grown * 1.5 {
+                radius = (radius * 1.12).min(grown * 1.5);
+            }
+            gn.branches(centre, radius, &infill, 2.0);
+            gn.prune_plots();
+            gn.plots(centre, radius, households, mean_hh);
+        }
+        if radius > grown {
+            gn.plan.radius_m = r2(radius);
+            gn.plan.notes.push(format!("The place spread from {grown:.0} m to {radius:.0} m to house everyone."));
+        }
+    }
     gn.housing(households);
     if !opt.essentials_only {
         gn.services(centre, radius, pop);
@@ -283,6 +312,14 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     gn.plan.housed_households = gn.plan.buildings.iter().map(|b| b.households).sum();
     gn.stats();
     gn.plan
+}
+
+/// How many ordinary plots a building of this type needs side by side (blocks of flats take
+/// several house plots, as they do when a developer buys a row of lots).
+pub fn plots_for(rs: &RuleSet, bt: &BuildingType) -> usize {
+    let l = &rs.layout;
+    let plot = (l.frontage_m[0] + l.frontage_m[1]) * 0.5 * (l.depth_m[0] + l.depth_m[1]) * 0.5 * l.max_coverage.max(0.1);
+    ((bt.area_m2[0] * 0.75) / plot.max(1.0)).ceil().clamp(1.0, 8.0) as usize
 }
 
 pub fn households_per(bt: &BuildingType) -> u32 {
@@ -766,6 +803,10 @@ impl Gen<'_> {
 
     /// Is a footprint free of roads, squares, walls, water and other buildings?
     fn free(&self, o: &Obb, gap: f32, ignore_road: Option<usize>) -> bool {
+        self.blocker(o, gap, ignore_road).is_none()
+    }
+
+    fn blocker(&self, o: &Obb, gap: f32, ignore_road: Option<usize>) -> Option<&'static str> {
         for r in &self.plan.roads {
             if Some(r.id) == ignore_road {
                 continue;
@@ -778,23 +819,23 @@ impl Gen<'_> {
             }
             for w in pts.windows(2) {
                 if o.hits_segment(w[0], w[1], hw) {
-                    return false;
+                    return Some("road");
                 }
             }
         }
         for s in &self.plan.squares {
             if o.overlaps(&s.obb) {
-                return false;
+                return Some("square");
             }
         }
         for b in &self.plan.buildings {
             if o.grow(gap * 0.5).overlaps(&b.obb.grow(gap * 0.5)) {
-                return false;
+                return Some("building");
             }
         }
         for f in &self.plan.fields {
             if o.overlaps(&f.obb) {
-                return false;
+                return Some("field");
             }
         }
         if self.wall_poly.len() > 2 {
@@ -802,18 +843,18 @@ impl Gen<'_> {
             let hw = w.wall_thickness_m * 0.5 + 2.0;
             for s in self.wall_poly.windows(2) {
                 if o.hits_segment(s[0], s[1], hw) {
-                    return false;
+                    return Some("wall");
                 }
             }
             // clear zone outside
             if !self.inside_wall(o.c) && w.clear_zone_m > 0.0 {
                 let d = self.wall_poly.windows(2).map(|s| geom::dist_point_seg(o.c, s[0], s[1]).0).fold(f32::MAX, f32::min);
                 if d < w.clear_zone_m + o.half.length() {
-                    return false;
+                    return Some("wall_zone");
                 }
             }
         }
-        true
+        None
     }
 
     fn nearest_road(&self, p: Vec2) -> Option<(usize, f32, Vec2, f32)> {
@@ -841,7 +882,9 @@ impl Gen<'_> {
         if hi - lo > allowed_relief(self.rs, o.half.x * 2.0, o.half.y * 2.0) && !landmark_terrace_ok(self.rs, bt, hi - lo) {
             return None;
         }
-        let floor_y = if stilts { hi.max(wl + free) } else { hi } + 0.15;
+        // a plinth of 0.3 m (damp courses sit at least 0.15 m up), which also covers the
+        // planning height cache being a little off the true ground
+        let floor_y = if stilts { hi.max(wl + free) } else { hi } + 0.3;
         let height = floors as f32 * bt.floor_height_m.max(2.0) + roof_height(bt, o.half.x * 2.0);
         let door = o.to_world(Vec2::new(0.0, -o.half.y));
         let mut color = bt.color;
@@ -1219,11 +1262,16 @@ impl Gen<'_> {
             (if r.class == art { 0 } else if r.class == self.rs.roads.street_class { 1 } else { 2 }, (geom::dist_point_poly(centre, &r.xz()).0) as i64)
         });
         let mut seq = 0usize;
+        let mut why = [0u32; 6];
         for i in order {
             if self.plan.plots.len() >= need {
                 break;
             }
             let r = self.plan.roads[i].clone();
+            if self.plotted.get(&r.id).is_some_and(|&done| done >= radius) {
+                continue;
+            }
+            self.plotted.insert(r.id, radius);
             let cls = self.rs.roads.classes.get(&r.class).cloned().unwrap_or_default();
             if !cls.frontage || r.role == "drive" || r.role == "airport_access" {
                 continue;
@@ -1242,21 +1290,41 @@ impl Gen<'_> {
                     let front = p + nrm * (r.width_m * 0.5 + 0.5);
                     let c = front + nrm * d * 0.5;
                     if c.distance(centre) > radius * 1.08 {
+                        why[0] += 1;
                         continue;
                     }
-                    let o = obb_from(c, f, d, geom::seg_angle(nrm));
-                    if !self.free(&o.grow(-0.05), 0.0, Some(r.id)) {
-                        continue;
+                    // a plot cut short by a back lane or a neighbour is still a plot, down to
+                    // the depth a house and its yard need (as burgage plots were)
+                    let min_d = l.setback_front_m[1] + l.setback_rear_m + 6.0;
+                    let mut fit = None;
+                    for k in [1.0f32, 0.75, 0.55, 0.4, 0.3] {
+                        let dk = d * k;
+                        if k < 1.0 && dk < min_d {
+                            break;
+                        }
+                        let o = obb_from(front + nrm * dk * 0.5, f, dk, geom::seg_angle(nrm));
+                        if self.free(&o.grow(-0.05), 0.0, Some(r.id)) && !self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
+                            fit = Some(o);
+                            break;
+                        }
                     }
+                    let Some(o) = fit else {
+                        why[1] += 1;
+                        continue;
+                    };
+                    let c = o.c;
                     // not crossing its own road elsewhere (bends)
                     if pts.windows(2).any(|w| o.grow(-0.3).hits_segment(w[0], w[1], r.width_m * 0.5)) {
+                        why[2] += 1;
                         continue;
                     }
                     if self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
+                        why[3] += 1;
                         continue;
                     }
                     let h = self.g.height(front.x, front.y);
                     if h < self.g.water_level() + 0.3 {
+                        why[4] += 1;
                         continue;
                     }
                     let id = self.plan.plots.len();
@@ -1266,6 +1334,10 @@ impl Gen<'_> {
                 seq += 1000;
             }
         }
+        if std::env::var_os("ARCH_DEBUG").is_some() {
+            eprintln!("plots: need {need}, made {}, rejected far/blocked/own-road/overlap/wet {:?}", self.plan.plots.len(), &why[..5]);
+        }
+
         // what each plot offers
         let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
         let hs: Vec<f32> = self.plan.plots.iter().map(|p| self.g.height(p.obb.c.x, p.obb.c.y)).collect();
@@ -1286,6 +1358,40 @@ impl Gen<'_> {
         for (k, p) in self.plan.plots.iter_mut().enumerate() {
             p.score.insert("water".into(), (-wd[k] / 150.0).exp());
         }
+    }
+
+    /// New lanes cut through plots laid out before them: shorten those plots behind the lane,
+    /// as back lanes cut burgage plots, or give them up.
+    fn prune_plots(&mut self) {
+        let l = self.rs.layout.clone();
+        let min_d = l.setback_front_m[1] + l.setback_rear_m + 6.0;
+        let mut keep = vec![];
+        for mut p in std::mem::take(&mut self.plan.plots) {
+            if self.free(&p.obb.grow(-0.05), 0.0, Some(p.road)) {
+                keep.push(p);
+                continue;
+            }
+            let depth = p.obb.half.y * 2.0;
+            for k in [0.75f32, 0.55, 0.4, 0.3] {
+                let dk = depth * k;
+                if dk < min_d {
+                    break;
+                }
+                let c = p.obb.to_world(Vec2::new(0.0, -p.obb.half.y + dk * 0.5));
+                let o = Obb { c, half: Vec2::new(p.obb.half.x, dk * 0.5), angle: p.obb.angle };
+                if self.free(&o.grow(-0.05), 0.0, Some(p.road)) {
+                    p.obb = o;
+                    p.centre = [r2(c.x), r2(c.y)];
+                    p.size = [p.size[0], r2(dk)];
+                    keep.push(p);
+                    break;
+                }
+            }
+        }
+        for (i, p) in keep.iter_mut().enumerate() {
+            p.id = i;
+        }
+        self.plan.plots = keep;
     }
 
     /// Compounds round shared yards (cluster pattern), joined by paths.
@@ -1386,9 +1492,11 @@ impl Gen<'_> {
                 if self.plan.plots[pid].used {
                     continue;
                 }
-                // rich households take neighbouring plots too
+                // rich households take neighbouring plots too, and so do blocks of flats
                 let mut o = self.plan.plots[pid].obb;
-                let take = tr.plot_scale.round().max(1.0) as usize;
+                let Some(first) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
+                let joined = self.rs.buildings.get(&first).map(|bt| plots_for(self.rs, bt)).unwrap_or(1);
+                let take = (tr.plot_scale.round().max(1.0) as usize).max(joined);
                 let mut taken = vec![pid];
                 if take > 1 {
                     let (road, side, seq) = (self.plan.plots[pid].road, self.plan.plots[pid].side, self.plan.plots[pid].seq);
@@ -1405,9 +1513,7 @@ impl Gen<'_> {
                         }
                     }
                 }
-                let Some(key) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
-                let Some(bt) = self.rs.buildings.get(&key).cloned() else { continue };
-                if let Some(site) = self.house_on(&key, &bt, o, t, pid, &tr, &l) {
+                if let Some(site) = self.try_house(&items, Some(first), o, t, pid, &tr, &l) {
                     hh_left -= site.households as i64;
                     left -= site.households as i64;
                     for q in &taken {
@@ -1429,10 +1535,8 @@ impl Gen<'_> {
                     if left <= 0 {
                         break;
                     }
-                    let Some(key) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
-                    let bt = self.rs.buildings[&key].clone();
                     let o = self.plan.plots[pid].obb;
-                    if let Some(site) = self.house_on(&key, &bt, o, &t, pid, &tr, &l) {
+                    if let Some(site) = self.try_house(&items, None, o, &t, pid, &tr, &l) {
                         left -= site.households as i64;
                         self.plan.plots[pid].used = true;
                         self.plan.plots[pid].tier = t.clone();
@@ -1441,55 +1545,126 @@ impl Gen<'_> {
                 }
             }
         }
+        // still short: households share houses (lodgers, tenements, subdivided homes), at most
+        // doubling up, poorest homes first, as crowded towns always have
+        if left > 0 {
+            let mut homes: Vec<usize> = (0..self.plan.buildings.len()).filter(|&i| self.plan.buildings[i].households > 0).collect();
+            let rank = |t: &str| super::TIERS.iter().position(|x| *x == t).unwrap_or(0);
+            homes.sort_by_key(|&i| rank(&self.plan.buildings[i].tier));
+            let mut shared = 0i64;
+            'fill: for _ in 0..2 {
+                for &i in &homes {
+                    if left <= 0 {
+                        break 'fill;
+                    }
+                    let base = self.rs.buildings.get(&self.plan.buildings[i].building).map(households_per).unwrap_or(1).max(1);
+                    let b = &mut self.plan.buildings[i];
+                    let cap = base * 2;
+                    if b.households < cap {
+                        b.households += 1;
+                        b.occupants += self.rs.population.household_size.round() as u32;
+                        left -= 1;
+                        shared += 1;
+                    }
+                }
+            }
+            if shared > 0 {
+                self.plan.notes.push(format!("{shared} households share a house with another (lodgers and subdivided homes)."));
+            }
+        }
+        if std::env::var_os("ARCH_DEBUG").is_some() {
+            let used = self.plan.plots.iter().filter(|p| p.used).count();
+            eprintln!("housing: {} plots, {used} used, {left} households left, want {:?}", self.plan.plots.len(), want);
+        }
         if left > 0 {
             self.plan.notes.push(format!("{left} households could not be housed on the buildable land in this radius."));
         }
         self.plan.plots.retain(|p| p.used);
     }
 
-    fn house_on(&mut self, key: &str, bt: &BuildingType, plot: Obb, tier: &str, pid: usize, tr: &super::rules::TierRules, l: &super::rules::LayoutRules) -> Option<Site> {
+    /// A home of the tier's mix on a plot: the type the dice pick first, then the others from
+    /// smallest up, and last with a smaller back yard and fuller plot (as crowded towns build).
+    #[allow(clippy::too_many_arguments)]
+    fn try_house(&mut self, items: &[(String, f32)], first: Option<String>, o: Obb, tier: &str, pid: usize, tr: &super::rules::TierRules, l: &super::rules::LayoutRules) -> Option<Site> {
+        let first = match first {
+            Some(f) => f,
+            None => self.rng.weighted(items).map(|s| s.to_string())?,
+        };
+        let mut keys: Vec<String> = items.iter().map(|(k, _)| k.clone()).filter(|k| *k != first && self.rs.buildings.contains_key(k)).collect();
+        keys.sort_by(|a, b| self.rs.buildings[a].area_m2[0].partial_cmp(&self.rs.buildings[b].area_m2[0]).unwrap());
+        keys.insert(0, first);
+        for relaxed in [false, true] {
+            for key in &keys {
+                let Some(bt) = self.rs.buildings.get(key).cloned() else { continue };
+                if let Some(site) = self.house_on(key, &bt, o, tier, pid, tr, l, relaxed) {
+                    return Some(site);
+                }
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn house_on(&mut self, key: &str, bt: &BuildingType, plot: Obb, tier: &str, pid: usize, tr: &super::rules::TierRules, l: &super::rules::LayoutRules, relaxed: bool) -> Option<Site> {
         let front = self.rng.range(l.setback_front_m);
         let side = if l.party_walls { 0.0 } else { l.setback_side_m };
         let aw = plot.half.x * 2.0 - 2.0 * side;
-        let ad = plot.half.y * 2.0 - front - l.setback_rear_m;
+        let (mut w, mut d) = self.footprint(bt, tr.house_scale);
+        // a short plot keeps a smaller yard
+        let rear = if relaxed { l.setback_rear_m.min((plot.half.y * 2.0 - front - d).max(l.setback_rear_m.min(3.0))) } else { l.setback_rear_m };
+        let ad = plot.half.y * 2.0 - front - rear;
         if aw < 3.0 || ad < 3.0 {
+            if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, "small_plot"); }
             return None;
         }
-        let (mut w, mut d) = self.footprint(bt, tr.house_scale);
         if l.party_walls && bt.category == "residential" && bt.plan != "single" {
             w = aw;
         }
         w = w.min(aw);
         d = d.min(ad);
-        let cap = l.max_coverage * plot.area();
+        let cap = if relaxed { l.max_coverage.max(0.7) } else { l.max_coverage } * plot.area();
         if w * d > cap {
             let f = (cap / (w * d)).sqrt();
             w *= f;
             d *= f;
         }
         if w * d < bt.area_m2[0] * 0.55 || w < 3.0 || d < 3.0 {
+            if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, "too_small"); }
             return None;
         }
         let local = Vec2::new(0.0, -plot.half.y + front + d * 0.5);
         let o = obb_from(plot.to_world(local), w, d, plot.angle);
         let gap = if l.party_walls { 0.0 } else { self.rs.layout.min_building_gap_m };
-        if !self.free_except_party(&o, gap, l.party_walls) {
+        // its own street is checked on its own: the front may sit on the plot line, which
+        // follows the street only approximately where it bends
+        let road = self.plan.plots[pid].road;
+        let own = self.plan.roads.iter().find(|r| r.id == road).map(|r| (r.xz(), r.width_m * 0.5));
+        if let Some((pts, hw)) = &own {
+            if pts.windows(2).any(|w| o.grow(-0.3).hits_segment(w[0], w[1], *hw)) {
+                return None;
+            }
+        }
+        if !self.free_except_party(&o, gap, l.party_walls, Some(road)) {
+            if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, self.blocker(&o, gap, Some(road)).unwrap_or("party")); }
             return None;
         }
         let floors = (self.rng.int(bt.floors[0] as i64, bt.floors[1].max(bt.floors[0]) as i64) + tr.extra_floors as i64).clamp(1, (bt.floors[1] + 1) as i64) as u32;
         let hh = households_per(bt).max(1) * if bt.occupancy == "none" { floors.max(1) / bt.floors[0].max(1) } else { 1 }.max(1);
-        let mut site = self.make_site(key, bt, o, tier, Some(pid), false, floors, hh)?;
+        let Some(mut site) = self.make_site(key, bt, o, tier, Some(pid), false, floors, hh) else {
+            if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, "site"); }
+            return None;
+        };
         site.party_wall = l.party_walls && side == 0.0;
         Some(site)
     }
 
-    fn free_except_party(&self, o: &Obb, gap: f32, party: bool) -> bool {
+    fn free_except_party(&self, o: &Obb, gap: f32, party: bool, ignore_road: Option<usize>) -> bool {
         if party {
             // terraces may touch side by side but not overlap
             let shrunk = Obb { c: o.c, half: o.half - Vec2::new(0.05, 0.05), angle: o.angle };
-            self.free(&shrunk, 0.0, None)
+            self.free(&shrunk, 0.0, ignore_road)
         } else {
-            self.free(o, gap, None)
+            self.free(o, gap, ignore_road)
         }
     }
 
