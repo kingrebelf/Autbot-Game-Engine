@@ -36,6 +36,8 @@ pub struct Settings {
     pub fog_falloff: f32,
     /// How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus, 1 overcast.
     pub cloud_cover: f32,
+    /// How hard it rains: 0 dry, 1 a downpour. Rain falls, the ground is wet and the air thick.
+    pub rain: f32,
     pub exposure: f32,
     pub saturation: f32,
     pub wind: f32,
@@ -130,6 +132,7 @@ impl Default for Settings {
             fog_density: 0.00005,
             fog_falloff: 0.0018,
             cloud_cover: 0.35,
+            rain: 0.0,
             exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
@@ -218,8 +221,32 @@ impl Settings {
         true
     }
 
+    /// Weather presets (see `WEATHER_PRESETS`). They set cloud cover, rain, fog and wind together.
+    pub fn apply_weather_preset(&mut self, name: &str) -> bool {
+        let (cover, rain, fog, wind) = match name {
+            "clear" => (0.05, 0.0, 0.00003, 0.7),
+            "fair" => (0.35, 0.0, 0.00005, 1.0),
+            "cloudy" => (0.65, 0.0, 0.00006, 1.2),
+            "overcast" => (1.0, 0.0, 0.00010, 1.2),
+            "drizzle" => (1.0, 0.25, 0.00020, 1.0),
+            "rain" => (1.0, 0.6, 0.00030, 1.6),
+            "storm" => (1.0, 1.0, 0.00045, 3.5),
+            "fog" => (1.0, 0.0, 0.0100, 0.4),
+            _ => return false,
+        };
+        self.cloud_cover = cover;
+        self.rain = rain;
+        self.fog_density = fog;
+        self.wind = wind;
+        true
+    }
+
     /// Set a field by name from a JSON value (used by console + API).
     pub fn set_field(&mut self, key: &str, value: serde_json::Value) -> Result<(), String> {
+        if key == "weather" {
+            let name = value.as_str().unwrap_or("");
+            return if self.apply_weather_preset(name) { Ok(()) } else { Err(format!("unknown weather '{name}' ({})", WEATHER_PRESETS.join(", "))) };
+        }
         let mut obj = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
         let map = obj.as_object_mut().unwrap();
         if !map.contains_key(key) {
@@ -303,6 +330,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
+    info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
     info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength for vegetation sway."),
@@ -352,6 +380,7 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
+pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog"];
 /// Camera rigs for the `view` setting.
 pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
 
@@ -407,6 +436,9 @@ fn check_range(key: &str, v: &serde_json::Value) -> Result<(), String> {
 impl Settings {
     /// Like `set_field`, with range checks and friendlier errors. `time_of_day` wraps.
     pub fn set_checked(&mut self, key: &str, mut value: serde_json::Value) -> Result<(), String> {
+        if key == "weather" {
+            return self.set_field(key, value);
+        }
         let obj = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
         let Some(cur) = obj.get(key) else {
             let keys: Vec<String> = obj.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();

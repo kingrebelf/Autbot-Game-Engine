@@ -489,6 +489,25 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let dk = G.style.y;
     c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * dk));
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), dk);
+    // rain: three layers of thin streaks falling at a slant, nearer ones longer, faster and brighter
+    let rn = G.style.w * (1.0 - G.space.w);
+    if (rn > 0.0 && G.misc.w <= 0.0) {
+        var acc = 0.0;
+        for (var layer = 0; layer < 3; layer++) {
+            let lf = f32(layer);
+            let sc = 34.0 * (1.0 + lf * 0.8);
+            let qx = (i.uv.x * dims.x / dims.y + i.uv.y * 0.10) * sc;
+            let col_id = floor(qx);
+            let h = fract(sin(col_id * 127.1 + lf * 31.7) * 43758.5453);
+            let y = i.uv.y * sc * 0.09 - G.cam_pos.w * (2.6 + 1.2 * h) / (1.0 + 0.35 * lf) + h * 17.0;
+            let h2 = fract(sin((col_id + floor(y) * 57.0) * 91.7 + lf * 13.0) * 43758.5453);
+            let fx = fract(qx) - 0.5 - (h2 - 0.5) * 0.7;
+            let fy = fract(y);
+            let on = step(1.0 - 0.15 - 0.55 * rn, h2);
+            acc += exp(-fx * fx * 1400.0) * smoothstep(0.0, 0.2, fy) * (1.0 - smoothstep(0.55, 0.95, fy)) * on / (1.0 + 0.7 * lf);
+        }
+        c += vec3f(0.60, 0.64, 0.70) * acc * 0.22 * (0.2 + 0.8 * (1.0 - dk));
+    }
     let line_r = i32(max(round(dims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines

@@ -76,6 +76,7 @@ These describe the world. They are saved in scenes.
 | `air_drag` | on | | Air slows moving things: terminal velocity when falling, and orbits inside an atmosphere decay. |
 | `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
 | `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
+| `rain` | 0 | 0 to 1 | How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. `set_settings {"weather": "rain"}` (console `weather rain`) sets cloud cover, rain, fog and wind together: clear, fair, cloudy, overcast, drizzle, rain, storm, fog. |
 | `cloud_cover` | 0.35 | 0 to 1 | How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light. |
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
 | `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |

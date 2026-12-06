@@ -213,6 +213,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
     let ndl_raw = dot(n, L);
     let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+    // rain: ground and leaves open to the sky are wet, which darkens them and makes them shine
+    let wet = G.style.w * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * max(dot(n, s.up), 0.0));
+    albedo *= mix(1.0, 0.62, wet);
+    let rough = mix(s.rough, min(s.rough, 0.38), wet * 0.6);
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
 
@@ -223,9 +227,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let ndl_s = max(ndl_raw, 0.0);
     if (ndl_s > 0.0) {
         let h = normalize(v + L);
-        let a = max(s.rough * s.rough, 0.02);
+        let a = max(rough * rough, 0.02);
         // rough surfaces never reach a mirror-like grazing reflection: cap the Fresnel rise by smoothness
-        let fr = s.f0 + (max(1.0 - s.rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let fr = s.f0 + (max(1.0 - rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
         let spec = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_s, a) * fr;
         col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
     }
@@ -259,7 +263,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
-    col += env * env_brdf(s.f0, s.rough, nov) * occ * sky_vis * (1.0 - s.rough * 0.6) * sd;
+    col += env * env_brdf(s.f0, rough, nov) * occ * sky_vis * (1.0 - rough * 0.6) * sd;
     return col;
 }
 
