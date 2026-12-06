@@ -123,6 +123,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
+| save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
 | understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
 | measure and tune performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
@@ -142,7 +143,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 77 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 82 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
