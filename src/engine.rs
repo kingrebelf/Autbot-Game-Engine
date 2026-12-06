@@ -316,6 +316,8 @@ impl Engine {
         self.tod_exact = tod.rem_euclid(24.0);
         self.tod_synced = (self.tod_exact as f32).min(23.999_998);
         self.settings.time_of_day = self.tod_synced;
+        let days = self.day + self.tod() / 24.0;
+        self.settings.apply_weather_clock(days, 0x7ea7);
     }
 
     /// Gravity felt at a point in the frame of body `b`: the pull of every body's mass
@@ -1849,7 +1851,7 @@ impl Engine {
                 let name = args.first().copied().unwrap_or("");
                 let old = self.settings.clone();
                 if !self.settings.apply_weather_preset(name) {
-                    return Err(format!("usage: weather {}   (sets cloud_cover, rain, fog_density, wind)", crate::settings::WEATHER_PRESETS.join("|")));
+                    return Err(format!("usage: weather {}   (sets cloud_cover, rain, fog_density, wind; 'changing' lets the clock drive them)", crate::settings::WEATHER_PRESETS.join("|")));
                 }
                 self.apply_settings_change(&old);
                 Ok(format!("weather {name}: cloud cover {}, rain {}", self.settings.cloud_cover, self.settings.rain))

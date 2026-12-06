@@ -38,6 +38,8 @@ pub struct Settings {
     pub cloud_cover: f32,
     /// How hard it rains: 0 dry, 1 a downpour. Rain falls, the ground is wet and the air thick.
     pub rain: f32,
+    /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
+    pub weather_auto: bool,
     pub exposure: f32,
     pub saturation: f32,
     pub wind: f32,
@@ -133,6 +135,7 @@ impl Default for Settings {
             fog_falloff: 0.0018,
             cloud_cover: 0.35,
             rain: 0.0,
+            weather_auto: false,
             exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
@@ -232,13 +235,31 @@ impl Settings {
             "rain" => (1.0, 0.6, 0.00030, 1.6),
             "storm" => (1.0, 1.0, 0.00045, 3.5),
             "fog" => (1.0, 0.0, 0.0100, 0.4),
+            // weather that changes by itself: the engine sets the four values from the clock every frame
+            "changing" => {
+                self.weather_auto = true;
+                return true;
+            }
             _ => return false,
         };
+        self.weather_auto = false;
         self.cloud_cover = cover;
         self.rain = rain;
         self.fog_density = fog;
         self.wind = wind;
         true
+    }
+
+    /// With `weather_auto`, read the weather for this moment of the simulation clock into the settings.
+    pub fn apply_weather_clock(&mut self, days: f64, seed: u32) {
+        if !self.weather_auto {
+            return;
+        }
+        let (cover, rain, fog, wind) = weather_at(days, seed);
+        self.cloud_cover = cover;
+        self.rain = rain;
+        self.fog_density = fog;
+        self.wind = wind;
     }
 
     /// Set a field by name from a JSON value (used by console + API).
@@ -330,6 +351,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
+    info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
@@ -380,7 +402,27 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
-pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog"];
+pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "changing"];
+
+/// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,
+/// fog density and wind. One slow curve, the "state of the sky", wanders between settled and stormy
+/// over many hours: fair spells are the most common, cloud builds before rain and wind rises with it,
+/// and now and then a calm, clear night ends in morning fog. The same clock gives the same weather.
+pub fn weather_at(days: f64, seed: u32) -> (f32, f32, f32, f32) {
+    use crate::noise;
+    let d = days.rem_euclid(4096.0) as f32;
+    let n = |f: f32, o: u32, s: u32| noise::fbm(glam::Vec2::new(d * f, 0.37 + s as f32), o, seed ^ s);
+    let w = (0.46 + 0.30 * n(1.3, 2, 0x51)).clamp(0.0, 1.0);
+    let cover = 0.06 + 0.94 * noise::smoothstep(0.28, 0.70, w);
+    let rain = noise::smoothstep(0.70, 0.92, w);
+    let wind = (0.55 + 2.7 * noise::smoothstep(0.50, 0.97, w) + 0.18 * n(5.0, 2, 0x52)).clamp(0.2, 4.0);
+    // fog: in settled, still air around dawn
+    let hour = d.fract() * 24.0;
+    let dawn = noise::smoothstep(3.0, 5.5, hour) * (1.0 - noise::smoothstep(7.0, 10.0, hour));
+    let foggy = dawn * (1.0 - noise::smoothstep(0.25, 0.40, w)) * noise::smoothstep(0.1, 0.4, n(0.9, 1, 0x53));
+    let fog = 0.00004 + 0.00035 * rain + 0.006 * foggy;
+    (cover.max(foggy), rain, fog, wind)
+}
 /// Camera rigs for the `view` setting.
 pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
 
@@ -778,5 +820,38 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert_eq!(UserConfig::load("does/not/exist.json").0, UserConfig::default());
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod weather_tests {
+    use super::*;
+
+    #[test]
+    fn changing_weather_stays_in_range_and_is_mostly_dry() {
+        let (mut wet, mut clear, mut storm, n) = (0, 0, 0, 24 * 400);
+        let mut prev = weather_at(0.0, 7).0;
+        for i in 0..n {
+            let (cover, rain, fog, wind) = weather_at(i as f64 / 24.0, 7);
+            assert!((0.0..=1.0).contains(&cover) && (0.0..=1.0).contains(&rain), "{cover} {rain}");
+            assert!((0.0..=0.01).contains(&fog) && (0.0..=10.0).contains(&wind), "{fog} {wind}");
+            assert!((cover - prev).abs() < 0.65, "cover jumps within an hour: {prev} -> {cover}");
+            prev = cover;
+            wet += (rain > 0.05) as i32;
+            clear += (cover < 0.45) as i32;
+            storm += (rain > 0.8) as i32;
+        }
+        let f = |c: i32| c as f32 / n as f32;
+        assert!(f(wet) > 0.04 && f(wet) < 0.35, "share of wet hours {}", f(wet));
+        assert!(f(clear) > 0.3, "share of fair hours {}", f(clear));
+        assert!(f(storm) > 0.002, "storms never come: {}", f(storm));
+    }
+
+    #[test]
+    fn weather_presets_switch_changing_weather() {
+        let mut s = Settings::default();
+        assert!(s.apply_weather_preset("changing") && s.weather_auto);
+        s.apply_weather_clock(3.3, 7);
+        assert!(s.apply_weather_preset("clear") && !s.weather_auto && s.cloud_cover < 0.1);
     }
 }
