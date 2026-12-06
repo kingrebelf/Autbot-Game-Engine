@@ -208,6 +208,11 @@ pub struct Renderer {
     counts_buf: wgpu::Buffer,
     args_buf: wgpu::Buffer,
     args_template: Vec<u32>,
+    /// The same draw slots pointing at the meshes of the low-poly art style (`Archetype::lowpoly`);
+    /// `args_live` is whichever of the two this frame draws from.
+    args_template_lp: Vec<u32>,
+    lod_cutout_lp: Vec<Vec<bool>>,
+    lowpoly: bool,
     cull_buf: wgpu::Buffer,
     total_slots: u32,
     bg_cull: wgpu::BindGroup,
@@ -266,7 +271,8 @@ pub struct Renderer {
     p_skybake: wgpu::ComputePipeline,
     // (ground agent) the five pipelines that read terrain heights exist twice: [without, with] the shape field
     p_grass_prep: [wgpu::ComputePipeline; 2],
-    p_terrain: [wgpu::RenderPipeline; 2],
+    /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
+    p_terrain: [wgpu::RenderPipeline; 4],
     p_terrain_shadow: [wgpu::RenderPipeline; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
@@ -589,6 +595,18 @@ impl Renderer {
             let shadow = if !a.casts_shadow { 0.0 } else if tree { 1.0 } else { 0.5 };
             arch_cpu.push(ArchGpu { lod_d: [0.0; 4], bound: [a.bound_center_y, a.bound_radius, a.lods.len() as f32, shadow], thin: [0.0; 4] });
         }
+        // the low-poly art style's meshes share the buffers; only the draw arguments differ
+        let mut lp_ranges = vec![];
+        for a in archs {
+            let mut ranges = vec![];
+            for m in &a.lowpoly {
+                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32 });
+                all.vertices.extend_from_slice(&m.vertices);
+                all.indices.extend_from_slice(&m.indices);
+            }
+            lp_ranges.push(ranges);
+        }
+        let lod_cutout_lp: Vec<Vec<bool>> = lod_cutout.iter().map(|c| vec![false; c.len()]).collect();
         let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
         let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
@@ -600,6 +618,7 @@ impl Renderer {
         // slot capacities
         let mut slots = vec![[0u32; 2]; NUM_SLOTS];
         let mut args_template = vec![0u32; NUM_SLOTS * 5];
+        let mut args_template_lp = vec![0u32; NUM_SLOTS * 5];
         let mut offset = 0u32;
         for v in 0..NUM_VIEWS {
             for a in 0..MAX_ARCH {
@@ -635,6 +654,12 @@ impl Renderer {
                         args_template[slot * 5 + 2] = r.first_index;
                         args_template[slot * 5 + 3] = r.base_vertex as u32;
                         args_template[slot * 5 + 4] = offset;
+                        if let Some(r) = lp_ranges[a].get(l) {
+                            args_template_lp[slot * 5] = r.index_count;
+                            args_template_lp[slot * 5 + 2] = r.first_index;
+                            args_template_lp[slot * 5 + 3] = r.base_vertex as u32;
+                            args_template_lp[slot * 5 + 4] = offset;
+                        }
                     }
                     offset += cap;
                 }
@@ -776,6 +801,12 @@ impl Renderer {
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
         let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
+        // the low-poly art style's flat ground: the same shader with its `LOWPOLY_CODE` switched on
+        const LP_OFF: &str = "const LOWPOLY_CODE: bool = false;";
+        assert!(include_str!("../shaders/terrain.wgsl").contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
+        let terrain_lp = include_str!("../shaders/terrain.wgsl").replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
+        let m_terrain_lp = module(&device, "terrain low-poly", &terrain_lp, true);
+        let m_terrain_lp_s = module_shaped(&device, "terrain low-poly shaped", &terrain_lp);
         let m_grass_s = module_shaped(&device, "grass shaped", include_str!("../shaders/grass.wgsl"));
         let m_water_s = module_shaped(&device, "water shaped", include_str!("../shaders/water.wgsl"));
         let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
@@ -847,7 +878,7 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = [render("terrain", &l_terrain, &m_terrain, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)), render("terrain", &l_terrain, &m_terrain_s, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false))];
+        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)));
         let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
@@ -924,6 +955,9 @@ impl Renderer {
             counts_buf,
             args_buf,
             args_template,
+            args_template_lp,
+            lod_cutout_lp,
+            lowpoly: false,
             cull_buf,
             total_slots,
             bg_cull,
@@ -1351,7 +1385,9 @@ impl Renderer {
             a.thin = if k <= 0.0 { [f.cull.thin_pixels, f.cull.thin_min_keep, lodp[0], lodp[1]] } else { [0.0, 0.0, lodp[0], lodp[1]] };
         }
         q.write_buffer(&self.arch_buf, 0, bytemuck::cast_slice(&self.arch_cpu));
-        q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(&self.args_template));
+        // art style 2 (low-poly) draws every vegetation slot from its purpose-built mesh
+        self.lowpoly = f.globals.style[0] > 1.5 && f.globals.style[0] < 2.5;
+        q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(if self.lowpoly { &self.args_template_lp } else { &self.args_template }));
         let total_threads = self.total_slots * TILE_CAP as u32;
         // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
         let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
@@ -1450,6 +1486,8 @@ impl Renderer {
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
         let mut draws = 0u32;
+        let args_live = if self.lowpoly { &self.args_template_lp } else { &self.args_template };
+        let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
@@ -1529,7 +1567,7 @@ impl Renderer {
                 for a in 0..self.lod_ranges.len() {
                     for l in 0..self.lod_ranges[a].len() {
                         let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
-                        if self.args_template[slot * 5] == 0 || self.lod_cutout[a][l] != cutout {
+                        if args_live[slot * 5] == 0 || cutout_live[a][l] != cutout {
                             continue;
                         }
                         pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1572,7 +1610,7 @@ impl Renderer {
             for a in 0..self.lod_ranges.len() {
                 for l in 0..self.lod_ranges[a].len() {
                     let slot = (4 * MAX_ARCH + a) * 4 + l;
-                    if self.args_template[slot * 5] == 0 {
+                    if args_live[slot * 5] == 0 {
                         continue;
                     }
                     pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1626,7 +1664,7 @@ impl Renderer {
                 for a in 0..self.lod_ranges.len() {
                     for l in 0..self.lod_ranges[a].len() {
                         let slot = a * 4 + l;
-                        if self.args_template[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                        if args_live[slot * 5] == 0 || (l < pre) != (stage < 2) {
                             continue;
                         }
                         pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
@@ -1647,7 +1685,7 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
-                pass.set_pipeline(&self.p_terrain[f.shaped as usize]);
+                pass.set_pipeline(&self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1]);
                 pass.set_bind_group(2, &self.bg_terrain, &[]);
                 pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);

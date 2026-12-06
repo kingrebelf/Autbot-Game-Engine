@@ -53,7 +53,48 @@ struct VOut {
     @location(6) @interpolate(flat) body: u32,
     @location(7) conif: f32,
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
+    @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
 };
+
+// The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
+// switches this constant on for them), so that the photoreal shader does not carry a line of it.
+const LOWPOLY_CODE: bool = false;
+
+// Low-poly art style: the one flat colour of a ground facet, from what the vertex knows of its
+// biome, slope, height and tree cover. No texture, no detail: the facets and their colours are the look.
+fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, conif: f32, canopy: f32) -> vec3f {
+    let flags = body_flags(b);
+    let wl = body_sea(b);
+    let wet_world = (flags & 1u) != 0u;
+    var bs = bs_in;
+    var snow = smoothstep(0.35, 0.65, bs.d.z);
+    if (!biome_mode(b)) {
+        // one biome everywhere: temperate grass over brown soil, snow above the body's snow line
+        bs = BiomeSample(vec4f(1.0), vec4f(0.19, 0.14, 0.09, 0.0), vec4f(1.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
+        let sl = PL.bodies[b].biome1.zw;
+        snow = smoothstep(sl.x, sl.y, h);
+    }
+    let grass = vec3f(0.085, 0.165, 0.040) * bs.a.rgb;
+    var col = mix(bs.b.rgb, grass, smoothstep(0.25, 0.60, bs.a.w));
+    col = mix(col, bs.f.rgb, bs.f.w * 0.6);
+    let floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
+    col = mix(col, floor_c, smoothstep(0.24, 0.62, dens));
+    if ((flags & 2u) == 0u) {
+        // a barren body: its own two surface colours, the second on slopes
+        col = mix(PL.bodies[b].tint_a.rgb, PL.bodies[b].tint_b.rgb, smoothstep(0.08, 0.30, slope));
+        return col * (0.95 + 0.10 * fract(h * 3.17 + slope * 91.0));
+    }
+    if (wet_world) {
+        col = mix(col, vec3f(0.40, 0.34, 0.22), 1.0 - smoothstep(wl + 0.3, wl + 2.2, h));
+        col = mix(col, vec3f(0.17, 0.17, 0.12), 1.0 - smoothstep(wl - 3.0, wl - 0.5, h));
+    }
+    let rock = vec3f(0.235, 0.228, 0.212) * bs.c.rgb;
+    col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
+    col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
+    col = mix(col, mix(vec3f(0.070, 0.160, 0.036), vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
+    // every facet a slightly different tone (from its own height: stable from frame to frame)
+    return col * (0.95 + 0.10 * fract(h * 3.17 + slope * 91.0));
+}
 
 fn canopy_fade(dist: f32) -> f32 {
     return smoothstep(G.lod.w * 0.8, G.lod.w * 0.97, dist);
@@ -381,11 +422,14 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var cp = vec4f(0.0);
     var bf = -1.0;
     var bc = -1.0;
+    var lbs: BiomeSample;   // (low-poly art style only)
+    let lp_on = LOWPOLY_CODE && !is_shadow;
     if ((cf > 0.0 || !is_shadow) && biome_mode(b)) {
         cp = climate_at(b, gp.wp, gp.dir, h);
         let bsv = biome_sample(b, cp, max(h - zero_level(b), 0.0), slope);
         bf = bsv.d.x;
         bc = bsv.d.y;
+        if (lp_on) { lbs = bsv; }
     }
     if (cf > 0.0 || !is_shadow) {
         dens = forest_density_f(b, gp.wp, gp.dir, h, slope, bf);
@@ -407,6 +451,10 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.body = b;
     o.conif = conif;
     o.clim = cp;
+    o.lp = vec4f(0.0);
+    if (lp_on) {
+        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy), 1.0 + dens * (1.0 - cf));
+    }
     return o;
 }
 
@@ -1466,7 +1514,13 @@ fn terrain_material(i: VOut) -> GroundMat {
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
-    let mat = terrain_material(i);
+    var mat: GroundMat;
+    if (LOWPOLY_CODE) {
+        // low-poly art style: the facet's flat colour (see lowpoly_ground), nothing else
+        mat = GroundMat(i.lp.rgb, normalize(i.normal), 0.9, 1.0, 0.0, 1.0);
+    } else {
+        mat = terrain_material(i);
+    }
     let albedo = mat.albedo;
     let n = mat.normal;
     let ao = mat.ao;
@@ -1481,7 +1535,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.up = normalize(i.up);
     s.sun_occ = mix(mat.sun, 1.0, is_canopy);
     // Under trees the ground sees the sky only through gaps in the canopy.
-    let under = i.density * (1.0 - is_canopy);
+    var under = i.density * (1.0 - is_canopy);
+    if (LOWPOLY_CODE) { under = i.lp.w - 1.0; }
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
     if (is_canopy > 0.0) {
         s.wrap = 0.4 * is_canopy;
