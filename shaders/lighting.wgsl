@@ -166,6 +166,51 @@ fn canopy_light(sky_vis: f32) -> vec3f {
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
 
+// ---------------------------------------------------------------- local lights
+// Lamps, torches, fires and other point and spot lights (engine: lights.rs). Unshadowed.
+struct LocalLight {
+    pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
+    color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
+    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+};
+struct LocalLights { n: vec4u, l: array<LocalLight, 64> };
+@group(0) @binding(11) var<uniform> LL: LocalLights;
+
+fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
+    var col = vec3f(0.0);
+    let cnt = min(LL.n.x, 64u);
+    for (var i = 0u; i < cnt; i++) {
+        let li = LL.l[i];
+        let d = li.pos_range.xyz - rel;
+        let dist2 = dot(d, d);
+        let range = li.pos_range.w;
+        if (dist2 > range * range) { continue; }
+        let dist = sqrt(dist2);
+        let L = d / max(dist, 1e-4);
+        // inverse square, eased to zero at the range so lights have an edge you cannot see
+        let x = dist / range;
+        let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
+        var att = window * window / (dist2 + 0.25);
+        if (li.color.w > -1.5) {
+            let c = dot(-L, li.dir_inner.xyz);
+            att *= smoothstep(li.color.w, li.dir_inner.w, c);
+        }
+        if (att <= 0.0) { continue; }
+        let ndl_raw = dot(n, L);
+        let ndl = clamp((ndl_raw + wrap) / (1.0 + wrap), 0.0, 1.0);
+        var c = albedo * ndl;
+        if (ndl_raw > 0.0) {
+            let h = normalize(v + L);
+            let a = max(rough * rough, 0.02);
+            let nov = max(dot(n, v), 1e-3);
+            let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+            c += vec3f(PI * min(d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr, 8.0) * ndl_raw);
+        }
+        col += c * li.color.rgb * att;
+    }
+    return col;
+}
+
 // Full shading for an opaque or foliage surface. `rel` is camera-relative
 // position, `frag` the fragment's pixel position. Fog is not applied.
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
@@ -261,6 +306,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
+
+    // lamps, torches and fires
+    col += local_lights(albedo, n, v, rel, rough, s.f0, s.wrap) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);

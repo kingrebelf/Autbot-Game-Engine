@@ -132,6 +132,21 @@ pub struct ParticleGpu {
     pub params: [f32; 4],
 }
 
+/// One local light for the GPU (see `LocalLight` in shaders/lighting.wgsl).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LightGpu {
+    /// camera-relative position, range
+    pub pos_range: [f32; 4],
+    /// rgb times brightness, w = cos of the spot's outer edge (-2 = point light)
+    pub color: [f32; 4],
+    /// spot direction, w = cos of the spot's inner edge
+    pub dir_inner: [f32; 4],
+}
+
+/// Most local lights shading a frame (the nearest are kept).
+pub const MAX_LIGHTS: usize = 64;
+
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
 
@@ -163,6 +178,8 @@ pub struct FrameData<'a> {
     pub entities: &'a [EntityDraw],
     /// sorted far to near
     pub particles: &'a [ParticleGpu],
+    /// nearest first
+    pub lights: &'a [LightGpu],
     pub glyphs: &'a [Glyph],
     /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR)
     pub minimap: Option<(u64, u32, &'a [u32])>,
@@ -290,6 +307,7 @@ pub struct Renderer {
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
     particle_buf: wgpu::Buffer,
+    lights_buf: wgpu::Buffer,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
     // text
@@ -550,6 +568,8 @@ impl Renderer {
                     count: None,
                 },
                 uniform_entry(9, false, ALL),
+                // local lights (lights.rs)
+                uniform_entry(11, false, ALL),
                 // last frame's finished colour (for reflections in water)
                 wgpu::BindGroupLayoutEntry {
                     binding: 10,
@@ -578,8 +598,9 @@ impl Renderer {
         };
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
+        let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf)
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf)
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1065,6 +1086,7 @@ impl Renderer {
             ent_buf,
             bg_ent,
             particle_buf,
+            lights_buf,
             bg_particles,
             p_particle,
             glyph_buf,
@@ -1175,6 +1197,7 @@ impl Renderer {
         feedback: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
         sky_map: &wgpu::TextureView,
         planets: &wgpu::Buffer,
+        lights: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals bg"),
@@ -1191,6 +1214,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky_map) },
                 wgpu::BindGroupEntry { binding: 9, resource: planets.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(feedback.2) },
+                wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
             ],
         })
     }
@@ -1222,7 +1246,7 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf);
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf);
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
@@ -1561,6 +1585,14 @@ impl Renderer {
         if n_ents > 0 {
             let data: Vec<EntGpu> = f.entities[..n_ents].iter().map(|e| e.gpu).collect();
             q.write_buffer(&self.ent_buf, 0, bytemuck::cast_slice(&data));
+        }
+        {
+            // local lights: a count, then the lights (always written, so last frame's never linger)
+            let n = f.lights.len().min(MAX_LIGHTS);
+            let mut data = vec![0u8; 16 + n * std::mem::size_of::<LightGpu>()];
+            data[..4].copy_from_slice(&(n as u32).to_le_bytes());
+            data[16..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
+            q.write_buffer(&self.lights_buf, 0, &data);
         }
         let n_parts = f.particles.len().min(MAX_PARTICLES);
         if n_parts > 0 {

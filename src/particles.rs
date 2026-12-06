@@ -55,6 +55,8 @@ pub struct Style {
     pub duration: f32,
     /// most particles this emitter keeps alive
     pub max: u32,
+    /// light it casts on its surroundings while it burns (brightness: 1 = noon sun at 1 m); 0 none
+    pub light: f32,
 }
 
 impl Default for Style {
@@ -105,6 +107,7 @@ pub fn preset(name: &str) -> Option<Style> {
         bounce: -1.0,
         duration: 0.0,
         max: 800,
+        light: 0.0,
     };
     Some(match name {
         "smoke" => Style { color: s("#4a4642b0", "#9a979400"), ..base },
@@ -123,6 +126,7 @@ pub fn preset(name: &str) -> Option<Style> {
             additive: 1.0,
             spin: 60.0,
             max: 400,
+            light: 2.5,
             ..base
         },
         "sparks" => Style {
@@ -191,6 +195,7 @@ pub fn preset(name: &str) -> Option<Style> {
             color: s("#ffc060", "#3a3632a0"),
             glow: 4.0,
             additive: 0.4,
+            light: 12.0,
             spin: 40.0,
             bounce: 0.1,
             duration: 0.1,
@@ -290,8 +295,8 @@ fn parts_of(name: &str) -> Vec<(&'static str, Style)> {
     match name {
         "campfire" => vec![
             ("fire", Style { size: [0.5, 0.12], rate: 50.0, ..preset("fire").unwrap() }),
-            ("sparks", Style { rate: 4.0, speed: [1.0, 3.0], spread: 25.0, ..preset("sparks").unwrap() }),
-            ("smoke", Style { rate: 6.0, size: [0.4, 2.5], ..preset("smoke").unwrap() }),
+            ("sparks", Style { rate: 4.0, speed: [1.0, 3.0], spread: 25.0, light: 0.0, ..preset("sparks").unwrap() }),
+            ("smoke", Style { rate: 6.0, size: [0.4, 2.5], light: 0.0, ..preset("smoke").unwrap() }),
         ],
         _ => vec![("", preset(name).unwrap())],
     }
@@ -350,6 +355,7 @@ pub struct Emitter {
     pub running: bool,
     acc: f32,
     seed: u64,
+    uid: u32,
     ground: Option<f32>,
     parts: Vec<P>,
     colors: [[f32; 4]; 2],
@@ -428,6 +434,10 @@ impl Emitter {
         self.parts.retain(|p| p.age < p.life);
     }
 
+    pub fn seed_id(&self) -> u32 {
+        self.uid
+    }
+
     pub fn alive(&self) -> usize {
         self.parts.len()
     }
@@ -477,7 +487,7 @@ impl Particles {
             let preset = if sub.is_empty() { name.to_string() } else { format!("{name}.{sub}") };
             self.emitters.insert(
                 self.next,
-                Emitter { preset, style: st, position, entity, age: 0.0, running: true, acc: 0.0, seed: 0x9E37_79B9_7F4A_7C15 ^ (self.next as u64 * 0x1234_5678_9abc), ground: None, parts: vec![], colors },
+                Emitter { preset, style: st, position, entity, age: 0.0, running: true, acc: 0.0, seed: 0x9E37_79B9_7F4A_7C15 ^ (self.next as u64 * 0x1234_5678_9abc), uid: self.next, ground: None, parts: vec![], colors },
             );
             ids.push(self.next);
         }
@@ -622,7 +632,7 @@ fn where_of(e: &Engine, p: &Value) -> Result<([f64; 3], Option<u32>), String> {
     }
 }
 
-const STYLE_DOC: &str = "Fields that change the preset: rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max.";
+const STYLE_DOC: &str = "Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max.";
 
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{any, boolean, int, obj, string, Tool};
