@@ -555,7 +555,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1531,4 +1531,60 @@ What an animated entity is playing: clip, time in it, length, whether it finishe
 | `id` | integer | yes | The entity. |
 
 Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
+
+## particles
+
+### `particle_presets`
+
+The built-in particle effects and every field of each (start from one and change what you need).
+
+No parameters.
+
+Returns: `{presets: [{name, about, style}]}`
+
+### `spawn_particles`
+
+Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood) at a place or on an entity, on the body the player is on. Bursts (dust, splash, explosion, blood) remove themselves when done; others run until stop_particles or their duration.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `preset` | string | yes | Effect name (particle_presets). |
+| `position` | any | no | [x, y, z] in the site frame, or [x, z] on the ground. Default: where the player stands. |
+| `entity` | integer | no | Follow this entity (its position plus nothing else); stops when it is deleted. |
+| `style` | object | no | Fields that change the preset: rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+
+Returns: `{ids: [id...]} (compound presets such as campfire make several emitters)`
+
+### `update_particles`
+
+Change a running emitter: its style fields, position, or whether it runs.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Emitter id. |
+| `style` | object | no | Fields that change the preset: rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+| `position` | any | no | [x, y, z] in the site frame. |
+| `running` | boolean | no | false stops making new particles (the ones alive fade out); true starts again. |
+
+Returns: `the emitter`
+
+### `stop_particles`
+
+Stop emitters: by id, or all. Particles already made fade out unless now is true.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Emitter id. |
+| `all` | boolean | no | Every emitter. |
+| `now` | boolean | no | Remove the particles at once too. |
+
+Returns: `{stopped}`
+
+### `list_particles`
+
+Every particle emitter: preset, place, whether it runs, how many particles are alive, its full style.
+
+No parameters.
+
+Returns: `{emitters: [...], particles}`
 

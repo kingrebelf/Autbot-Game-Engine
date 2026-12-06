@@ -48,6 +48,7 @@ mod package;
 mod game_ui;
 mod rigid;
 mod anim;
+mod particles;
 
 use engine::Engine;
 use player::Mode;

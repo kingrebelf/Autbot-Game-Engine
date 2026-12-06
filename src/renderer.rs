@@ -118,6 +118,23 @@ pub struct MeshRange {
     pub base_vertex: i32,
 }
 
+/// One particle for the GPU (see shaders/particle.wgsl).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ParticleGpu {
+    /// camera-relative centre
+    pub pos: [f32; 3],
+    /// diameter in metres
+    pub size: f32,
+    /// rgb albedo, a opacity
+    pub color: [f32; 4],
+    /// x glow, y rotation (radians), z additive 0..1, w unused
+    pub params: [f32; 4],
+}
+
+/// Most particles drawn in one frame.
+pub const MAX_PARTICLES: usize = 32768;
+
 pub struct EntityDraw {
     pub mesh: MeshRange,
     pub gpu: EntGpu,
@@ -144,6 +161,8 @@ pub struct FrameData<'a> {
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
     pub entities: &'a [EntityDraw],
+    /// sorted far to near
+    pub particles: &'a [ParticleGpu],
     pub glyphs: &'a [Glyph],
     /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR)
     pub minimap: Option<(u64, u32, &'a [u32])>,
@@ -270,6 +289,9 @@ pub struct Renderer {
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
+    particle_buf: wgpu::Buffer,
+    bg_particles: wgpu::BindGroup,
+    p_particle: wgpu::RenderPipeline,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -765,6 +787,8 @@ impl Renderer {
         // --- entities
         let ent_buf = buf(&device, "ents", (MAX_ENTS * std::mem::size_of::<EntGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bg_ent = one(&ent_buf, &bgl_storage_r);
+        let particle_buf = buf(&device, "particles", (MAX_PARTICLES * std::mem::size_of::<ParticleGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let bg_particles = one(&particle_buf, &bgl_storage_r);
         let mut ent_mesh_cpu = Mesh::default();
         let mut ent_meshes = HashMap::new();
         for (name, m) in crate::scene::primitive_meshes() {
@@ -844,6 +868,7 @@ impl Renderer {
         let m_grass_s = module_shaped(&device, "grass shaped", include_str!("../shaders/grass.wgsl"));
         let m_water_s = module_shaped(&device, "water shaped", include_str!("../shaders/water.wgsl"));
         let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
+        let m_particle = module(&device, "particle", include_str!("../shaders/particle.wgsl"), true);
         let m_text = module(&device, "text", include_str!("../shaders/text.wgsl"), false);
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
@@ -929,6 +954,10 @@ impl Renderer {
         let p_water_pre = [render("water depth", &l_nodes, &m_water, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false)), render("water depth", &l_nodes, &m_water_s, "vs", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false))];
         let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false)), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false))];
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
+        // particles: premultiplied alpha, tested against the depth buffer but not written to it
+        let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
+        let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
+        let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false));
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1);
@@ -1035,6 +1064,9 @@ impl Renderer {
             ent_meshes,
             ent_buf,
             bg_ent,
+            particle_buf,
+            bg_particles,
+            p_particle,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -1530,6 +1562,10 @@ impl Renderer {
             let data: Vec<EntGpu> = f.entities[..n_ents].iter().map(|e| e.gpu).collect();
             q.write_buffer(&self.ent_buf, 0, bytemuck::cast_slice(&data));
         }
+        let n_parts = f.particles.len().min(MAX_PARTICLES);
+        if n_parts > 0 {
+            q.write_buffer(&self.particle_buf, 0, bytemuck::cast_slice(&f.particles[f.particles.len() - n_parts..]));
+        }
         let n_glyphs = f.glyphs.len().min(MAX_GLYPHS);
         if n_glyphs > 0 {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
@@ -1780,6 +1816,13 @@ impl Renderer {
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
                 pass.set_pipeline(&self.p_water[f.shaped as usize]);
                 pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
+            }
+            self.perf.gpu_mark_rp(&mut pass, "particles");
+            if n_parts > 0 {
+                pass.set_pipeline(&self.p_particle);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..n_parts as u32);
+                draws += 1;
             }
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");

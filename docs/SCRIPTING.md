@@ -123,6 +123,14 @@ ground contact); see [PHYSICS.md](PHYSICS.md#dynamic-entities).
 | `set_dynamic(id, bool)` | | Turn the physics step on or off for the entity. |
 | `set_material(id, name)` | | Set the material (`wood`, `stone`, `iron`, ... see the `list_materials` tool). Unknown names are an error. |
 
+### Particles
+
+| Function | Description |
+| --- | --- |
+| `particles(preset, x, y, z)` | Start a particle effect at a place (presets in [PARTICLES.md](PARTICLES.md)). |
+| `particles_on(preset, id)` | A particle effect that follows an entity. |
+| `stop_particles(emitter_id)` | Stop an emitter; its particles fade out. |
+
 ### Animation
 
 | Function | Description |

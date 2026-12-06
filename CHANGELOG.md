@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Particles
+
+- **Particle effects**: smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves,
+  snow, waterfall mist and blood, each with every field adjustable, lit like the world, sorted and blended so smoke
+  covers and fire glows. Tools `spawn_particles`, `update_particles`, `stop_particles`, `list_particles`,
+  `particle_presets`; script functions `particles`, `particles_on`, `stop_particles`. Guide:
+  [docs/PARTICLES.md](docs/PARTICLES.md).
+
 ### Animation
 
 - glTF models play their **animation clips** (skeletons and moving parts), with a blend when the clip changes,

@@ -163,6 +163,8 @@ pub struct Engine {
     pub game_ui: crate::game_ui::GameUi,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// Smoke, fire, sparks, dust and other particle effects.
+    pub particles: crate::particles::Particles,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
     pub input_map: crate::input::InputMap,
     pub input_raw: crate::input::Raw,
@@ -259,6 +261,7 @@ impl Engine {
             saves: Default::default(),
             game_ui: Default::default(),
             anims: Default::default(),
+            particles: Default::default(),
             input_map: Default::default(),
             input_raw: Default::default(),
             audio: Default::default(),
@@ -413,6 +416,11 @@ impl Engine {
     /// Height of the ground at site-local (x, z) on the body the player is on.
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         self.ground_on(self.frame_body, x as f64, z as f64)
+    }
+
+    /// Strength of gravity where the player is, m/s^2 (with the gravity setting).
+    pub fn gravity_here(&self) -> f64 {
+        self.gravity_vec(self.frame_body, self.player.pos).length()
     }
 
     /// Player feet in the site frame of the body the player is on.
@@ -668,6 +676,10 @@ impl Engine {
         let t = crate::perf::Stopwatch::new();
         crate::anim::tick(self, dt);
         self.renderer.perf.cpu("sim animation", t.ms());
+        let t = crate::perf::Stopwatch::new();
+        crate::particles::script_requests(self);
+        crate::particles::tick(self, dt);
+        self.renderer.perf.cpu("sim particles", t.ms());
         self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
@@ -1207,6 +1219,23 @@ impl Engine {
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
         }
+        // particles live on the body the player is on
+        let particles = match frames.iter().find(|f| f.0 == fb) {
+            Some(&(_, b2r, center)) if !self.particles.emitters.is_empty() => {
+                let site = self.sites[fb];
+                let place = |p: [f64; 3]| {
+                    let wp = site.to_body(DVec3::from(p));
+                    let rel = b2r * wp + center;
+                    if rel.length() > 50_000.0 {
+                        return None;
+                    }
+                    let (ex, eu, ez) = site.axes_at(wp);
+                    Some((rel, b2r * DMat3::from_cols(ex, eu, ez)))
+                };
+                crate::particles::draw(&mut self.particles, &place)
+            }
+            _ => vec![],
+        };
         // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
         if self.settings.view != "first"
             && let Some(mesh) = self.mesh_for("cylinder")
@@ -1290,6 +1319,7 @@ impl Engine {
             tile_xf,
             tile_aux,
             entities: ents,
+            particles,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -3199,6 +3229,7 @@ pub struct FrameOwned {
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
     pub entities: Vec<EntityDraw>,
+    pub particles: Vec<renderer::ParticleGpu>,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>)>,
     pub post: [f32; 4],
@@ -3226,6 +3257,7 @@ impl FrameOwned {
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
+            particles: &self.particles,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px)| (*v, *n, px.as_slice())),
             post: self.post,
@@ -3298,7 +3330,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
