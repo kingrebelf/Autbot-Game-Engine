@@ -110,6 +110,8 @@ OPTIONS
                            runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
+          --at <lat,lon> (start the path there instead of at the spawn: a fixed view to compare
+           builds with; the reference for scenes/showcase.json is --at 0,0)
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
            --path walk with --cam holds that height, yaw and pitch while walking east)
 
@@ -148,6 +150,9 @@ pub struct Opts {
     pub exe: Option<String>,
     pub target: Option<String>,
     pub cam: Option<[f32; 5]>,
+    /// bench: start the path at this latitude and longitude (degrees) instead of the spawn,
+    /// so runs of scenes whose spawn moved still compare like for like
+    pub at: Option<[f64; 2]>,
     pub time: Option<f32>,
     pub hud: bool,
     pub markdown: bool,
@@ -163,7 +168,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -201,6 +206,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         exe: None,
         target: None,
         cam: None,
+        at: None,
         time: None,
         hud: false,
         markdown: false,
@@ -293,6 +299,14 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 }
                 o.cam = Some([v[0], v[1], v[2], v[3], v[4]]);
                 forward = false;
+            }
+            "--at" => {
+                let raw = value(args, &mut i, a)?;
+                let v: Vec<f64> = raw.split(',').filter_map(|s| s.trim().parse::<f64>().ok().filter(|x| x.is_finite())).collect();
+                if v.len() != 2 || raw.split(',').count() != 2 || v[0].abs() > 90.0 || v[1].abs() > 180.0 {
+                    return Err(format!("--at expects latitude,longitude in degrees, for example --at 0,0 (got '{raw}')"));
+                }
+                o.at = Some([v[0], v[1]]);
             }
             "--path" => o.path = value(args, &mut i, a)?,
             "--speed" => o.speed = value(args, &mut i, a)?.parse().ok(),
@@ -564,6 +578,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
     });
     let view = tex.create_view(&Default::default());
     e.player.mode = Mode::Fly;
+    if let Some([lat, lon]) = o.at {
+        e.place_latlon(lat, lon, Some(35.0));
+    }
     let start = e.player_local();
     e.settle(120.0);
     // paths: "cruise" = 25 m/s low over the canopy (the reference number);
@@ -1561,6 +1578,9 @@ mod tests {
         assert!(e("--preset epic").contains("low, medium, high, ultra, extreme or auto"));
         assert!(e("--set fov").contains("key=value"));
         assert!(e("--cam 1,2,3").contains("five numbers"));
+        assert!(e("--at 91,0").contains("latitude,longitude"));
+        assert!(e("--at 1").contains("latitude,longitude"));
+        assert_eq!(parse_opts(&args("bench --at -5.2,142")).unwrap().at, Some([-5.2, 142.0]));
         assert!(e("--cam 1,2,3,x,5").contains("five numbers"));
         assert!(e("--frames 0").contains("--frames"));
         assert!(e("--time noon").contains("--time"));

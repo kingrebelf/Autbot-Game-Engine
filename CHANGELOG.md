@@ -30,6 +30,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   mixed sizes that follow the land, every one within about 5.5 km of the spawn, and seven towns built round the spawn when the scene loads
   (a walled medieval village, an industrial mill town, a Roman town, a walled Middle Eastern town, an American
   suburb, an Edo-period town and a near-future city).
+- `autbot bench --at <lat,lon>` starts the timed flight at a fixed place instead of the spawn, so builds
+  compare like for like; the reference for the start world is `--at 0,0` (see PERFORMANCE.md).
 - New `climate.showcase_km` (and `planet new <seed> all showcase:2.5`): shrinks the climate to a few km so every
   biome gets a fair share nearby, with no grid or straight borders. See PROCGEN.md.
 - Scenes can carry a `build` list of tool calls (towns, buildings, roads) run when they load. See SCENES.md.
