@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Tropical seas
+- On planets with climates, warm seas are clear with turquoise shallows that shade to deep blue, so tropical coasts show from the air and from orbit. Cool seas and the forest-only planet are unchanged.
+
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.
