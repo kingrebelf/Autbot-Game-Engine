@@ -1058,7 +1058,7 @@ mod tests {
     #[test]
     fn signature_and_markdown_cover_every_tool() {
         assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id} -> string");
-        assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, physics?, ...}"));
+        assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, physics?, weather?, ...}"));
         let md = markdown();
         for t in registry() {
             assert!(md.contains(&format!("### `{}`", t.name)), "{} missing from markdown", t.name);
