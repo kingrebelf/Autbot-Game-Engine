@@ -890,7 +890,7 @@ impl Engine {
         let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
-        let dark = noise::smoothstep(0.03, 0.26, -sin_el) * (1.0 - in_space);
+        let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
         let sd = s.shadow_distance;

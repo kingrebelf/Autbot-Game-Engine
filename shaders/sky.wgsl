@@ -84,6 +84,17 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
     let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
     let pale = lum * vec3f(0.93, 0.99, 1.10);
     c = mix(c, pale, thick * 0.85 * smoothstep(0.03, 0.30, sun.y));
+    // Afterglow: for a while after sunset the horizon over the sun stays orange and pink, lit by
+    // light that has crossed the air many times. The single-scattering march loses it, so it is
+    // put back as a band low over the sun's side, in proportion to the sky's own brightness.
+    let after = smoothstep(0.02, -0.03, sun.y) * smoothstep(-0.34, -0.10, sun.y);
+    if (after > 0.0) {
+        let az = max(dot(normalize(dir.xz + vec2f(1e-5)), normalize(sun.xz + vec2f(1e-5))), 0.0);
+        let low = exp(-max(dir.y, 0.0) * 6.0);
+        let lum2 = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+        let warm = mix(vec3f(0.75, 0.30, 0.50), vec3f(1.0, 0.45, 0.12), exp(-max(dir.y, 0.0) * 14.0));
+        c += after * low * (0.15 + 0.85 * az * az) * lum2 * 6.0 * warm;
+    }
     return c;
 }
 
