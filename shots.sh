@@ -2,7 +2,7 @@
 # usage: shots.sh <tag> [which...]   Renders the comparison cameras into screenshots/after/<name>_<tag>.png
 cd "$(dirname "$0")"
 tag=$1; shift
-EXE=./target/release/autbot.exe
+EXE=./target/release/autbot; [ -x "$EXE" ] || EXE=./target/release/autbot.exe
 shot() { # name scene time cam [extra]
   $EXE shot --scene $2 --preset high --size 1920x1080 --port 7802 --time $3 --out screenshots/after/$1_$tag.png --cam $4 ${5:-} 2>&1 | grep -E "error|panic|WARN|Validation" | head -5
 }

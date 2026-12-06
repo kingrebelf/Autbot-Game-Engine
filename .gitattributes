@@ -6,6 +6,10 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# Linux and macOS scripts must keep LF or bash fails with "\r: command not found".
+*.sh       text eol=lf
+*.command  text eol=lf
+
 # Source and data
 *.rs   text eol=lf diff=rust
 *.wgsl text eol=lf
