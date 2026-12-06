@@ -378,10 +378,11 @@ impl Engine {
         if !d.has_water || eye.length_squared() < 1.0 {
             return None;
         }
-        if d.height_dir(eye.normalize(), &self.body_stamps[self.frame_body]) >= d.sea_level {
+        let (ground, wl) = d.height_water_dir(eye.normalize(), &self.body_stamps[self.frame_body]);
+        if ground >= wl {
             return None;
         }
-        Some(d.sea_level as f64 - (eye.length() - d.radius))
+        Some(wl as f64 - (eye.length() - d.radius))
     }
 
     /// True when the camera is under water (any mode).
@@ -453,6 +454,13 @@ impl Engine {
     /// Height of the ground at site-local (x, z) on the body the player is on.
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         self.ground_on(self.frame_body, x as f64, z as f64)
+    }
+
+    /// Level of the water at site-local (x, z) on the body the player is on: the sea, or the river
+    /// that runs there (far below everything on a body without water).
+    pub fn water_level_at(&self, x: f32, z: f32) -> f32 {
+        let d = self.body();
+        if d.has_water { d.water_level_dir(self.sites[self.frame_body].dir(x as f64, z as f64)) } else { -1.0e9 }
     }
 
     /// Strength of gravity where the player is, m/s^2 (with the gravity setting).
@@ -2501,7 +2509,8 @@ impl Engine {
         let d = &self.cosmos.bodies[b].data;
         let st = &self.body_stamps[b];
         let up = dir.as_vec3();
-        let h = d.height_dir(dir, st);
+        let (h, wl) = d.height_water_dir(dir, st);
+        let underwater = d.has_water && h < wl;
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
@@ -2509,7 +2518,7 @@ impl Engine {
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": d.biome_name(wp, up, h, slope), "underwater": d.has_water && h < d.sea_level, "body": d.name})
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "underwater": underwater, "body": d.name})
     }
 
     /// Replace or add a body definition and rebuild the universe, keeping the player in place when possible.
@@ -3191,7 +3200,7 @@ impl Engine {
                         m.insert(name.to_string(), json!({"terrain": t, "biome": b}));
                     }
                 }
-                Ok(json!({"radius": r, "presets": m, "noise_kinds": ["fbm", "erosion", "ridged", "craters"], "remaps": ["none", "smoothstep", "unit", "valley"], "ops": ["add", "mask", "blend"], "max_layers": procgen::MAX_LAYERS}))
+                Ok(json!({"radius": r, "presets": m, "noise_kinds": ["fbm", "erosion", "ridged", "craters"], "remaps": ["none", "smoothstep", "unit", "valley"], "ops": ["add", "mask", "blend", "river"], "max_layers": procgen::MAX_LAYERS}))
             }
             "sample_noise" => {
                 let kind = p["noise"].as_str().unwrap_or("fbm");
@@ -3426,10 +3435,12 @@ Terrain is a recipe: a base height plus up to 12 layers evaluated in order, iden
 recipe = {base, sea_level? (omit for a dry body), layers: [layer...]}
 layer = {name, noise: fbm|erosion|ridged|craters, wavelength (m), octaves, seed, amplitude (m), bias,
          remap: none|smoothstep|unit|valley, lo, hi, power, mask: <earlier layer name>, mask_bias, mask_scale,
-         op: add|mask|blend, target, blend_lo, blend_hi}
+         op: add|mask|blend|river, target, blend_lo, blend_hi}
   add:   height += amplitude * (value + bias) * mask
   mask:  contributes no height; later layers use it through `mask` (factor = mask_bias + mask_scale * value)
-  blend: height = mix(height, sea_level + target, value * mask), faded in between sea_level+blend_lo and +blend_hi (rivers, shelves)
+  blend: height = mix(height, sea_level + target, value * mask), faded in between sea_level+blend_lo and +blend_hi (valleys, shelves)
+  river: rivers with water along the zero lines of the noise; lo = half width of the water (m), hi = half width of the
+         valley, target = level against the broad land (m), bias = depth (m). See docs/PROCGEN.md
   remap smoothstep(lo,hi) and valley (1 - smoothstep(lo,hi,|v|)) shape the raw noise; power sharpens it.
 shape = \"gentle\" | {preset?, relief, ruggedness, mountain_height, valley_depth, valley_width, flatness, cliffiness, max_slope (degrees, 0 = off),
          biomes: {<climate biome>: {knobs}}}: how drastic or level the land is, without touching the recipe. Every knob is 1 by default.

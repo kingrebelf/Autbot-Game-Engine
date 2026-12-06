@@ -832,7 +832,8 @@ pub fn find_sites(e: &mut Engine, p: &Value) -> Result<Value, String> {
             continue;
         }
         let h = ground(e, x, z);
-        if h < wl + 0.5 {
+        // (above the sea, and out of any river that runs here)
+        if h < wl + 0.5 || h < e.water_level_at(x, z) + 0.5 {
             continue;
         }
         let s = slope_deg(e, x, z);

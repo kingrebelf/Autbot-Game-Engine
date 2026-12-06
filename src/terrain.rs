@@ -14,6 +14,9 @@ use std::collections::HashMap;
 
 pub const GRID: u32 = 32;
 pub const RANGE_MULT: f64 = 6.0;
+/// Nodes wider than this draw no river water: their grid is too coarse to hold a channel (a river is
+/// at most some 40 m wide), so from far off a river shows as its bed.
+const RIVER_WATER_ARC: f64 = 1100.0;
 /// Target size of the smallest node in metres (one grid cell is 1/32 of it).
 pub const LEAF_TARGET: f64 = 32.0;
 
@@ -26,7 +29,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | body << 4 | level << 8 | has_water << 31
+    /// face | body << 4 | level << 8 | a river above the sea crosses it << 15 | has_water << 31
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -98,7 +101,7 @@ pub struct BodyView<'a> {
 }
 
 pub struct Terrain {
-    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32)>,
+    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, bool)>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
 }
@@ -123,7 +126,7 @@ impl Terrain {
         self.bounds.clear();
     }
 
-    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32) {
+    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, bool) {
         let key = (c.v.id, face as u8, level as u8, ix, iy);
         if let Some(b) = self.bounds.get(&key) {
             return *b;
@@ -131,14 +134,18 @@ impl Terrain {
         let d = c.v.data;
         let mut lo = f32::MAX;
         let mut hi = f32::MIN;
+        // a river that runs above the sea crosses the node: one of the nine points is nearer to its
+        // line than the points are apart (and the land there carries water)
+        let mut river = false;
         for dir in corners {
-            let h = d.height(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
+            let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             lo = lo.min(h);
             hi = hi.max(h);
+            river |= arc < RIVER_WATER_ARC && r.rise > 0.0 && r.d < arc as f32 * 0.4 + 40.0;
         }
         let margin = 25.0 + arc as f32 * 0.12;
         // + canopy layer on top
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0));
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), river);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -227,7 +234,7 @@ impl Terrain {
             k += 1;
         }
         let arc = c.leaf_arc * (1u64 << level) as f64;
-        let (lo, hi) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
+        let (lo, hi, river) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
         let (lo, hi) = (lo as f64, hi as f64);
         let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
         // behind the horizon?
@@ -278,7 +285,7 @@ impl Terrain {
             let rg = range(level);
             let p0 = WPos::from_d(origin);
             let rel = c.v.b2r * origin + c.v.center_rel;
-            let water = d.has_water && lo < d.sea_level as f64;
+            let water = d.has_water && (lo < d.sea_level as f64 || river);
             if let Some(log) = &mut self.sphere_log {
                 let mid = c.v.b2r * (dir0 * (r + (zmin + zmax) * 0.5)) + c.v.center_rel;
                 let rad = (hx * hx + hy * hy + ((zmax - zmin) * 0.5).powi(2)).sqrt();
@@ -291,7 +298,7 @@ impl Terrain {
                 morph_start: (rg * 0.8) as f32,
                 morph_end: (rg * 0.98) as f32,
                 pos_i: p0.i.to_array(),
-                info: face as u32 | c.v.index << 4 | level << 8 | (water as u32) << 31,
+                info: face as u32 | c.v.index << 4 | level << 8 | (river as u32) << 15 | (water as u32) << 31,
                 pos_f: p0.f.to_array(),
                 cell: (arc / GRID as f64) as f32,
             });

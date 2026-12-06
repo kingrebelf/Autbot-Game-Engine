@@ -226,8 +226,10 @@ impl Player {
             return (0.0, -1.0e9);
         }
         let dir = self.pos.normalize();
-        let sea = body.sea_level as f64;
-        if body.height_dir(dir, env.stamps) as f64 >= sea {
+        // (the level of the water here: the sea, or a river that runs above it)
+        let (ground, wl) = body.height_water_dir(dir, env.stamps);
+        let sea = wl as f64;
+        if ground as f64 >= sea {
             return (0.0, -1.0e9);
         }
         let alt = self.pos.length() - body.radius;

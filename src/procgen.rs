@@ -145,6 +145,123 @@ pub fn fbm3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
     a * 2.0 * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))
 }
 
+/// `fbm3` with its gradient per metre: (value, d/dx, d/dy, d/dz). The value is the same as `fbm3`'s.
+pub fn fbm3g(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> Vec4 {
+    let mut a = Vec4::ZERO;
+    let mut b = 0.5;
+    for o in 0..octaves {
+        let (ko, no) = if n >= o { (k, n - o) } else { (k << (o - n), 0) };
+        let nz = noise_octave(p, k, n, o, seed);
+        let s = ko as f32 / (1u64 << no) as f32;
+        a += b * Vec4::new(nz.x, nz.y * s, nz.z * s, nz.w * s);
+        b *= 0.5;
+    }
+    a * (2.0 * (1.0 / (1.0 - 0.5f32.powi(octaves as i32))))
+}
+
+// ------------------------------------------------------------------ rivers
+// A `river` layer draws rivers along the zero lines of its noise. The water runs a set depth below the
+// broad land (the layers 12 km and wider), so it comes down with the land to the sea; the bed, banks,
+// flood plain and valley are cut to that level. Twin of the river code in planet.wgsl (river_line,
+// river_cut) and terrain.wgsl (terrain_height3): keep the numbers the same, the twin tests compare them.
+
+/// the smallest slope of the river noise that is believed, per metre (flatter than this the lines cross: a pool)
+pub const RIVER_GMIN: f32 = 1.2e-4;
+/// height of the flood plain above the water
+pub const RIVER_BANK: f32 = 1.2;
+
+/// What a river layer found at a place.
+#[derive(Clone, Copy, Debug)]
+pub struct River {
+    /// level of the water surface here, metres above the datum (the sea level away from rivers)
+    pub wl: f32,
+    /// metres to the middle of the nearest river (f32::MAX far from any)
+    pub d: f32,
+    /// how far above the sea that river runs, 0 where the land carries none
+    pub rise: f32,
+}
+
+/// The river's line with its bends: nz = (value, gradient per metre) of the layer's noise, m1, m2, m3 = the
+/// three bend noises (512, 256 and 128 m) at the place. Returns (metres to the line, -1..1: where the
+/// river narrows and where it pools). Twin of river_bend in planet.wgsl.
+pub fn river_bend(nz: Vec4, m1: Vec4, m2: Vec4, m3: Vec4, up: Vec3) -> (f32, f32) {
+    let g3 = |v: Vec4| Vec3::new(v.y, v.z, v.w);
+    let gt = g3(nz) - up * g3(nz).dot(up);
+    let gm0 = gt.length().max(RIVER_GMIN);
+    let nv = nz.x + gm0 * (300.0 * m1.x + 160.0 * m2.x + 45.0 * m3.x);
+    let gb = g3(m1) * (300.0 / 512.0) + g3(m2) * (160.0 / 256.0) + g3(m3) * (45.0 / 128.0);
+    let gv = gt + gm0 * (gb - up * gb.dot(up));
+    // (where the bends press the river's lines together more than threefold the distance is taken as if it
+    // were threefold: a bound, which is what lets `river_line` stop early)
+    (nv.abs() / gv.length().min(3.0 * gm0).max(RIVER_GMIN), m3.x)
+}
+
+/// How far from its line a river layer changes the ground at a place, in metres (the flood plain at its
+/// widest and the valley side), or 0 where it changes nothing: under the sea, in a hollow far below the
+/// river, where its mask is zero. Twin of river_reach in planet.wgsl.
+pub fn river_reach(l: &GpuLayer, sea: f32, land: f32, h: f32, mf: f32) -> f32 {
+    let ks = l.x[0];
+    let x = (land + l.w[3] - sea).max(0.0);
+    let w = sea + x * x / (x + 4.0 * ks);
+    if mf <= 0.0 || l.v[0] <= 0.0 || h <= sea - ks || w - h >= 12.0 * ks {
+        return 0.0;
+    }
+    l.v[1] * 4.25 + 3.0 + l.v[2] * (0.4 + (h - w).max(0.0) / (60.0 * ks)).clamp(1.0, 4.0)
+}
+
+/// `river_bend` at `p`, or None where the river's line is further off than `rv` metres (`river_reach`).
+/// The bends move the line by at most 300, 160 and 45 m, so most places are settled before all three
+/// bend noises are read.
+fn river_line(p: WPos, up: Vec3, k: i32, n: u32, oct: u32, seed: u32, rv: f32) -> Option<(f32, f32)> {
+    if rv <= 0.0 {
+        return None;
+    }
+    let nz = fbm3g(p, k, n, oct, seed);
+    let g = Vec3::new(nz.y, nz.z, nz.w);
+    let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
+    if nz.x.abs() > gm0 * (3.0 * rv + 505.0) {
+        return None;
+    }
+    let m1 = vnoise3_raw(p, 1, 9, seed ^ 0x51ed, IVec3::ZERO);
+    let mut nv = nz.x + gm0 * 300.0 * m1.x;
+    if nv.abs() > gm0 * (3.0 * rv + 205.0) {
+        return None;
+    }
+    let m2 = vnoise3_raw(p, 1, 8, seed ^ 0x7a3f, IVec3::ZERO);
+    nv += gm0 * 160.0 * m2.x;
+    if nv.abs() > gm0 * (3.0 * rv + 45.0) {
+        return None;
+    }
+    Some(river_bend(nz, m1, m2, vnoise3_raw(p, 1, 7, seed ^ 0x2c95, IVec3::ZERO), up))
+}
+
+/// The cut of a river layer at a place `d` metres from the line: (share of the pull 0..1, the level pulled to,
+/// the water level, how far the river is above the sea). `rvar` = the second value of `river_bend`,
+/// `land` = the broad land, `h` = the height so far, `mf` = the layer's mask factor, `lmin` = the detail
+/// limit (0 on the CPU). Twin of river_cut in planet.wgsl.
+#[allow(clippy::too_many_arguments)]
+pub fn river_cut(l: &GpuLayer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32, lmin: f32) -> (f32, f32, f32, f32) {
+    // (ks: the body's relief knob. Every height here scales with it, so that relief still scales the whole land.)
+    let ks = l.x[0];
+    let x = (land + l.w[3] - sea).max(0.0);
+    let rise = x * x / (x + 4.0 * ks);
+    let w = sea + rise;
+    // small in the hills, full size where it reaches the sea; narrows and pools along the way
+    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, rise);
+    let wc = l.v[1] * sz * (1.0 + 0.7 * rvar);
+    // (the banks stay walkable: a small stream is a shallow one)
+    let depth = (l.w[0] * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar)).min(0.23 * wc * ks);
+    let bank = RIVER_BANK.min(0.11 * wc) * ks;
+    let fp = wc * 2.5 + 3.0;
+    let hw = l.v[2] * (0.4 + (h - w).max(0.0) / (60.0 * ks)).clamp(1.0, 4.0);
+    // (not out into the sea, and not across a hollow that lies far below the river: it ends at the lip)
+    let t = ((1.0 - smoothstep(fp, fp + hw, d)) * mf.clamp(0.0, 1.0) * l.v[0] * smoothstep(sea - ks, sea + 2.5 * ks, h) * (1.0 - smoothstep(0.0, 12.0 * ks, w - h))).clamp(0.0, 1.0);
+    // (a grid too coarse to hold the channel gets a wider one, so that far rivers do not break up)
+    let wcl = wc.max(0.6 * lmin);
+    let tgt = w + bank - (bank + depth) * (1.0 - smoothstep(0.15 * wcl, wcl, d));
+    (t, tgt, sea + rise * t, rise)
+}
+
 /// Ridged fBm in roughly [-1,1] (sharp crests, e.g. dunes and ridgelines).
 pub fn ridged3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
     let mut a = 0.0;
@@ -257,6 +374,10 @@ pub enum Op {
     Mask,
     /// height = mix(height, sea_level + target, value * mask [* smoothstep(sea+blend_lo, sea+blend_hi, height)])
     Blend,
+    /// rivers along the zero lines of the noise, with water that comes down with the broad land to the sea:
+    /// `lo` = half the width of the water at the sea (metres), `hi` = half the width of the valley,
+    /// `target` = the river's level against the broad land (negative: below it), `bias` = depth of the water
+    River,
 }
 
 /// One layer of a terrain recipe. Layers run in order.
@@ -492,10 +613,10 @@ impl BodyData {
             // Shape class of the layer: what a `shape` block's knobs take hold of (see shape.rs).
             // Layers 12 km and wider are the broad land; of the rest, valley-shaped cuts are class 3,
             // layers of 150 m and more are mountains and the others are the rugged small stuff.
-            let carve = l.remap == Remap::Valley && (l.op == Op::Blend || l.amplitude < 0.0);
+            let carve = l.op == Op::River || l.remap == Remap::Valley && (l.op == Op::Blend || l.amplitude < 0.0);
             let class: u32 = match l.op {
                 Op::Mask => 0,
-                Op::Blend => 3,
+                Op::Blend | Op::River => 3,
                 Op::Add if carve => 3,
                 Op::Add if l.wavelength >= 12_000.0 => 0,
                 Op::Add if l.amplitude.abs() >= 150.0 => 1,
@@ -503,7 +624,11 @@ impl BodyData {
             };
             let gain = k_rel * [1.0, k_mtn, k_rug, k_val][class as usize];
             // a blend layer has no amplitude: its slot carries the strength of the pull (valley_depth)
-            let amplitude = if l.op == Op::Blend { k_val } else { l.amplitude * gain };
+            let amplitude = match l.op {
+                Op::Blend => k_val,
+                Op::River => k_val.min(1.0),
+                _ => l.amplitude * gain,
+            };
             let wid = if carve { k_wid } else { 1.0 };
             let (rlo, rhi) = (l.lo * wid, l.hi * wid);
             // how steep the layer gets per metre of amplitude, roughly: 1 / wavelength, more for sharpened noise
@@ -511,7 +636,11 @@ impl BodyData {
             // measured on the earthlike recipe, so that mountains, hills and river walls reach a slope cap together)
             let steep = l.power.max(1.0) * if l.noise == NoiseKind::Ridged || l.noise == NoiseKind::Craters { 2.0 } else { 1.0 } * k as f32 / (1u64 << n) as f32
                 * if carve { 2.0 / (rhi - rlo).abs().max(1.0e-3) } else if class == 2 { 1.7 } else { 1.0 };
+            // (a river's widths are metres already: its valley wall is as steep as it is deep over the valley's half width)
+            let steep = if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
             let l = &Layer { amplitude, lo: rlo, hi: rhi, target: l.target * k_rel, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
+            // (a river's depth scales with the relief; the relief itself rides in the slot of blend_lo, see river_cut)
+            let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), ..l.clone() } } else { l.clone() };
             layers.push(GpuLayer {
                 u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24 | class << 28, k as u32, n, octaves],
                 v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
@@ -540,6 +669,7 @@ impl BodyData {
                     lo = lo.min(sea + l.target);
                     hi = hi.max(sea + l.target);
                 }
+                Op::River => lo = lo.min(sea - l.bias.abs() - 1.0),
                 Op::Mask => {}
             }
         }
@@ -594,6 +724,12 @@ impl BodyData {
     /// The recipe's layers at `p`: the height, and for a `shape` field the parts of it that came
     /// from the mountain, rugged and valley layers. Twin of terrain_layers in planet.wgsl.
     pub fn height_layers(&self, p: WPos, up: Vec3, cap: u32) -> crate::shape::Sums {
+        self.height_layers_river(p, up, cap).0
+    }
+
+    /// `height_layers`, and what the recipe's river layer (if it has one) found here.
+    pub fn height_layers_river(&self, p: WPos, up: Vec3, cap: u32) -> (crate::shape::Sums, River) {
+        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0 };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
@@ -611,6 +747,29 @@ impl BodyData {
                 continue;
             }
             let (k, n, oct, seed) = (l.u[1] as i32, l.u[2], l.u[3].min(cap), l.x[2].to_bits());
+            if op == 3 {
+                // a river: a blend whose share and target come from the distance to the river's line
+                // (the broad shape of the land, cap 2, carries no rivers)
+                let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
+                let Some((d, var)) = (if cap >= 3 { river_line(p, up, k, n, oct, seed, river_reach(l, self.sea_level, land, h, mf)) } else { None }) else { continue };
+                let (t, tgt, wl, rise) = river_cut(l, self.sea_level, land, h, d, var, mf, 0.0);
+                if d < river.d {
+                    river = River { wl, d, rise: if mf > 0.0 { rise } else { 0.0 } };
+                }
+                reg[i] = t;
+                if t <= 0.0 {
+                    continue;
+                }
+                h = mix(h, tgt, t);
+                let keep = 1.0 - t;
+                s.mtn *= keep;
+                s.rug *= keep;
+                s.carve *= keep;
+                s.tc = s.tc * keep + t * tgt;
+                s.pbw += l.x[3];
+                s.pbt += l.x[3] * tgt;
+                continue;
+            }
             let mut v = match noise {
                 1 => erosion3(p, k, n, oct, seed, up),
                 2 => ridged3(p, k, n, oct, seed),
@@ -669,11 +828,38 @@ impl BodyData {
             }
         }
         s.h = h;
-        s
+        (s, river)
     }
 
     pub fn height(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> f32 {
         apply_stamps(p, self.height_base(p, up), stamps)
+    }
+
+    /// The height, and the river and water level there. Compare a height with `River::wl`, not with
+    /// `sea_level`, to tell what is under water: rivers run above the sea.
+    pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
+        let (s, mut river) = self.height_layers_river(p, up, u32::MAX);
+        let h = match &self.shape {
+            Some(sh) if sh.field => {
+                let q = sh.field_q(sh.field_cf(self, p, up, s.land()));
+                // (the field's relief scales the land about the zero level, and the river with it)
+                river.wl = self.zero_level() + q.rel * (river.wl - self.zero_level());
+                sh.field_extra(self.seed, self.zero_level(), p, &q, s.hr - s.h, sh.field_apply(self.zero_level(), &s, &q))
+            }
+            _ => s.h,
+        };
+        (apply_stamps(p, h, stamps), river)
+    }
+
+    /// `height_river` for a direction from the body centre: (height, water level).
+    pub fn height_water_dir(&self, dir: DVec3, stamps: &[Stamp]) -> (f32, f32) {
+        let (h, r) = self.height_river(WPos::from_d(dir * self.radius), dir.as_vec3(), stamps);
+        (h, r.wl)
+    }
+
+    /// The water level at a direction from the body centre (the sea, or the river that runs there).
+    pub fn water_level_dir(&self, dir: DVec3) -> f32 {
+        self.height_layers_river(WPos::from_d(dir * self.radius), dir.as_vec3(), u32::MAX).1.wl
     }
 
     /// Height above the datum for a direction from the body centre.
@@ -705,6 +891,11 @@ impl BodyData {
 
     /// The same with the biome blend of the place already known (None on bodies without biomes).
     pub fn forest_density_bs(&self, p: WPos, up: Vec3, h: f32, slope: f32, bs: Option<&crate::biomes::BiomeSample>) -> f32 {
+        self.forest_density_wl(p, up, h, slope, bs, self.sea_level)
+    }
+
+    /// The same where the water level of the place is known (`River::wl`: no trees in a river that runs above the sea).
+    pub fn forest_density_wl(&self, p: WPos, up: Vec3, h: f32, slope: f32, bs: Option<&crate::biomes::BiomeSample>, wl: f32) -> f32 {
         if !self.biome.vegetation {
             return 0.0;
         }
@@ -721,7 +912,7 @@ impl BodyData {
             None => smoothstep(b.forest_lo, b.forest_hi, n),
         };
         d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
-        d *= smoothstep(self.sea_level + 1.5, self.sea_level + 5.0, h);
+        d *= smoothstep(wl + 1.5, wl + 5.0, h);
         d *= 1.0 - smoothstep(0.45, 0.75, slope);
         d *= 1.0 - self.clearing(p) * glades;
         d
@@ -840,7 +1031,8 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
                     Layer { mask: "mountain_mask".into(), mask_bias: 1.0, mask_scale: 1.0, ..layer("hills", NoiseKind::Erosion, 420.0, 5, 0x44, 40.0) },
                     layer("mid", NoiseKind::Erosion, 1500.0, 4, 0x4a, 75.0),
                     layer("detail", NoiseKind::Fbm, 38.0, 3, 0x55, 1.2),
-                    Layer { remap: Remap::Valley, lo: 0.0, hi: 0.045, op: Op::Blend, target: -5.0, blend_lo: -10.0, blend_hi: 60.0, mask: "mountain_mask".into(), mask_bias: 1.0, mask_scale: -0.6, ..layer("rivers", NoiseKind::Fbm, 7000.0, 4, 0x66, 0.0) },
+                    // (the mask ends the rivers where the mountains begin: full below 0.25, none above 0.45)
+                    Layer { op: Op::River, lo: 11.0, hi: 110.0, target: -32.0, bias: 2.6, mask: "mountain_mask".into(), mask_bias: 2.25, mask_scale: -5.0, ..layer("rivers", NoiseKind::Fbm, 7000.0, 2, 0x66, 0.0) },
                 ],
             },
             Biome::default(),
@@ -1031,6 +1223,95 @@ pub fn scatter(body: &BodyData, stamps: &[Stamp], center: DVec3, radius: f64, co
 mod tests {
     use super::*;
 
+    /// The river code of planet.wgsl uses the same numbers, in the same order, as the code here.
+    #[test]
+    fn river_shader_twin_matches() {
+        let (cpu, wgsl, terrain) = (include_str!("procgen.rs"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/terrain.wgsl"));
+        let numbers = |s: &str, start: &str, end: &str| -> Vec<String> {
+            let a = s.find(start).unwrap_or_else(|| panic!("'{start}' not found"));
+            let e = a + s[a..].find(end).unwrap();
+            let mut out = vec![];
+            let mut cur = String::new();
+            for ch in s[a..e].chars() {
+                if ch.is_ascii_digit() || (ch == '.' && !cur.is_empty()) {
+                    cur.push(ch);
+                } else {
+                    if cur.contains('.') && cur.len() > 2 {
+                        out.push(cur.trim_end_matches('0').trim_end_matches('.').to_string());
+                    }
+                    cur.clear();
+                }
+            }
+            out
+        };
+        for f in ["fn river_bend(", "fn river_cut(", "fn river_reach("] {
+            let (a, b) = (numbers(cpu, &format!("pub {f}"), "\n}\n"), numbers(wgsl, f, "\n}\n"));
+            assert!(a.len() > 5 && a == b, "{f} differs between procgen.rs and planet.wgsl:\n{a:?}\n{b:?}");
+        }
+        // the three bend noises and the reach are the same in all three copies of the layer loop
+        let squash = |s: &str| s.replace([' ', '\n'], "");
+        for s in [cpu, wgsl, terrain] {
+            let s = squash(s);
+            for (rs, sh) in [("1,9,seed^0x51ed", "1,9u,0u,s^0x51edu"), ("1,8,seed^0x7a3f", "1,8u,0u,s^0x7a3fu"), ("1,7,seed^0x2c95", "1,7u,0u,s^0x2c95u")] {
+                assert!(s.contains(rs) || s.contains(sh) || s.contains(&sh.replace(",0u,s^", ",sd^")), "a bend noise is missing: {rs}");
+            }
+            for stage in ["(3.0*rv+505.0)", "(3.0*rv+205.0)", "(3.0*rv+45.0)", "gm0*300.0*", "gm0*160.0*"] {
+                assert!(s.contains(stage), "an early stop of the river line is missing: {stage}");
+            }
+        }
+    }
+
+    /// The default planet has rivers: water in a bed above the sea, banks that stand out of it, a flood
+    /// plain and no trees in the channel; the water level changes smoothly but for rare steps beside a lake.
+    #[test]
+    fn rivers_run_above_the_sea_between_their_banks() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let sea = body.sea_level;
+        let at = |d: DVec3| body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+        let (mut mid, mut wet, mut upland, mut banks, mut dry_banks) = (0, 0, 0, 0, 0);
+        let (mut sides, mut steps) = (0u32, 0u32);
+        let mut k = 0u32;
+        while mid < 400 && k < 3_000_000 {
+            k += 1;
+            let d = DVec3::new(hashf3(k as i32, 0, 0, 5) as f64 - 0.5, hashf3(k as i32, 1, 0, 5) as f64 - 0.5, hashf3(k as i32, 2, 0, 5) as f64 - 0.5).normalize();
+            let (h, r) = at(d);
+            if r.d > 1.5 || r.rise < 2.0 || h < sea {
+                continue;
+            }
+            mid += 1;
+            assert!(r.wl >= sea && r.wl <= sea + r.rise + 0.001, "water level {} outside sea {} .. river {}", r.wl, sea, sea + r.rise);
+            if h < r.wl {
+                wet += 1;
+                upland += (r.wl > sea + 5.0) as u32;
+                // no wood grows in the water
+                assert_eq!(body.forest_density_wl(WPos::from_d(d * body.radius), d.as_vec3(), h, 0.0, None, r.wl), 0.0);
+                // the banks: 60 m to either side the ground stands above the water there
+                let (t1, t2) = tangent_basis(d.as_vec3());
+                for o in [t1, -t1, t2, -t2] {
+                    let e = (d + (o * 60.0).as_dvec3() / body.radius).normalize();
+                    let (hb, rb) = at(e);
+                    if rb.d > 25.0 {
+                        banks += 1;
+                        dry_banks += (hb > rb.wl) as u32;
+                    }
+                    // the water surface has no steps: under 2 m of change over 60 m (but for the odd place
+                    // where a river runs beside a lake or the sea and spills into it over a short rapid)
+                    sides += 1;
+                    steps += ((rb.wl - r.wl).abs() >= 2.0 && hb <= rb.wl) as u32;
+                }
+            }
+        }
+        println!("{mid} points on river lines: {wet} wet, {upland} more than 5 m above the sea; {dry_banks} of {banks} bank points dry; {steps} of {sides} steps in the water");
+        assert!(mid == 400, "the planet should have rivers (found {mid} points)");
+        assert!(wet * 2 > mid, "most of a river's line carries water ({wet} of {mid})");
+        assert!(upland * 4 > wet, "rivers run above the sea, not only at its level ({upland} of {wet})");
+        assert!(dry_banks as f32 > 0.97 * banks as f32, "banks stand out of the water ({dry_banks} of {banks})");
+        assert!(steps * 100 < sides, "the water surface steps in too many places ({steps} of {sides})");
+        // away from rivers the water level is the sea's
+        assert_eq!(body.height_layers_river(WPos::from_d(DVec3::Y * body.radius), Vec3::Y, 2).1.wl, sea);
+    }
+
     #[test]
     fn noise_is_continuous_and_bounded() {
         let base = DVec3::new(123_456.7, -320_000.3, 77.7);
@@ -1077,5 +1358,87 @@ mod tests {
             assert_eq!(p.dir, q.dir);
             assert!(p.height >= body.sea_level);
         }
+    }
+}
+
+#[cfg(test)]
+mod river_probe {
+    use super::*;
+    /// A map of the land and its rivers around the spawn meadow, and places to look at a river from:
+    /// `cargo test --release river_probe -- --ignored --nocapture` (STEP=metres per character, CX, CZ = the middle)
+    #[test]
+    #[ignore]
+    fn river_probe_map() {
+        use crate::universe::{Cosmos, Universe};
+        let mut cosmos = Cosmos::build(Universe::default_system(1337, 320_000.0), 1337, 40.0).unwrap();
+        let home = cosmos.home;
+        let sp = match cosmos.bodies[home].def.spawn {
+            Some(sp) => sp,
+            None => cosmos.pick_spawn(home),
+        };
+        cosmos.bodies[home].def.spawn = Some(sp);
+        let site = cosmos.site(home, sp[0], sp[1]);
+        let body = cosmos.bodies[home].data.clone();
+        let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (cx, cz, step) = (env("CX", 34726.0), env("CZ", -13853.0), env("STEP", 250.0));
+        let at = |x: f64, z: f64| {
+            let dir = site.dir(x, z);
+            body.height_river(WPos::from_d(dir * body.radius), dir.as_vec3(), &[])
+        };
+        let mut wet = vec![];
+        for zi in -40..=40 {
+            let mut line = String::new();
+            for xi in -70..=70 {
+                let (x, z) = (cx + xi as f64 * step, cz + zi as f64 * step);
+                let (h, r) = at(x, z);
+                let c = if xi == 0 && zi == 0 {
+                    '@'
+                } else if h < r.wl && r.wl > 40.01 {
+                    wet.push((x, z, h, r));
+                    'R'
+                } else if r.d < step as f32 * 0.5 {
+                    if h < 40.0 { 'r' } else { ':' }
+                } else if h < 40.0 {
+                    '~'
+                } else if h < 45.0 {
+                    '.'
+                } else if h < 70.0 {
+                    '-'
+                } else if h < 130.0 {
+                    '+'
+                } else if h < 300.0 {
+                    '#'
+                } else {
+                    'M'
+                };
+                line.push(c);
+            }
+            println!("{line}");
+        }
+        println!("ground at the middle {:.1}", at(cx, cz).0);
+        for (x, z, h, r) in wet.iter().take(40) {
+            println!("river water at {x:.0},{z:.0}: bed {h:.1}, water {:.1}, {:.0} m from the line", r.wl, r.d);
+        }
+        // how much of the river lines carries water, and how often the river stands above the land beside it
+        let (mut on, mut water, mut bank_low) = (0, 0, 0);
+        let mut k = 0u32;
+        while on < 4000 && k < 4_000_000 {
+            k += 1;
+            let (x, z) = (cx + (hashf3(k as i32, 1, 0, 9) as f64 - 0.5) * 120_000.0, cz + (hashf3(k as i32, 2, 0, 9) as f64 - 0.5) * 120_000.0);
+            let (h, r) = at(x, z);
+            if r.d > 2.0 || h < 38.0 {
+                continue;
+            }
+            on += 1;
+            if h < r.wl {
+                water += 1;
+                // the land 150 m to either side
+                let low = [(150.0, 0.0), (-150.0, 0.0), (0.0, 150.0), (0.0, -150.0)].iter().filter(|o| at(x + o.0, z + o.1).0 < r.wl - 3.0 && at(x + o.0, z + o.1).1.d > 60.0).count();
+                if low > 0 {
+                    bank_low += 1;
+                }
+            }
+        }
+        println!("{on} points on river lines over land: {water} with water, {bank_low} of those with land 150 m away more than 3 m below the water");
     }
 }

@@ -70,7 +70,8 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
     var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * vegetation_mask(0u, wp);
     let tl = PL.bodies[0].biome0.zw;
-    amount *= smoothstep(body_sea(0u) + 1.0, body_sea(0u) + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
+    // (g_wl: the sea, or the river that runs here)
+    amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
     let bio = bs.a.w >= 0.0;
     if (bio) {
