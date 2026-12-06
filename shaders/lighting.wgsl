@@ -255,6 +255,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
+    // lightning: for a moment the whole cloud base is a cold white lamp
+    amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     col += albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;

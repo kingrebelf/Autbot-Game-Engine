@@ -29,8 +29,8 @@ struct Globals {
     // --- planet additions (see planet.wgsl) ---
     planet: vec4f,             // xyz centre of the body the camera is on, camera-relative; w = its datum radius
     space: vec4f,              // x camera altitude above the datum, y atmosphere (0 airless..1), z body count, w 0..1 "in space" factor
-    inertial0: vec4f,          // rows of the render -> star-system rotation (fixed stars)
-    inertial1: vec4f,
+    inertial0: vec4f,          // rows of the render -> star-system rotation (fixed stars); w = lightning flash 0..1
+    inertial1: vec4f,          // w = compass direction of the lightning strike (radians)
     inertial2: vec4f,
     style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly; y how dark the night is (0..1)
     sun_true: vec4f,           // xyz direction to the star even below the horizon, w its intensity for the sky
