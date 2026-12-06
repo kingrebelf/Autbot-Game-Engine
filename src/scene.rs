@@ -62,6 +62,9 @@ pub struct Entity {
     /// Play the clip once and hold its last pose (event animation_finished) instead of looping.
     #[serde(skip_serializing_if = "is_false")]
     pub animation_once: bool,
+    /// A lamp, torch or other light carried by the entity (see lights.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<crate::lights::EntityLight>,
 }
 
 fn is_one(x: &f32) -> bool {
@@ -106,6 +109,7 @@ impl Default for Entity {
             animation: String::new(),
             animation_speed: 1.0,
             animation_once: false,
+            light: None,
         }
     }
 }
@@ -413,7 +417,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, light: Some(Default::default()) };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

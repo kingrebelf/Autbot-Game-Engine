@@ -49,6 +49,7 @@ mod game_ui;
 mod rigid;
 mod anim;
 mod particles;
+mod lights;
 
 use engine::Engine;
 use player::Mode;

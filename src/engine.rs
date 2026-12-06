@@ -165,6 +165,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
+    /// How many local lights shaded the last frame.
+    pub lights_drawn: usize,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
     pub input_map: crate::input::InputMap,
     pub input_raw: crate::input::Raw,
@@ -262,6 +264,7 @@ impl Engine {
             game_ui: Default::default(),
             anims: Default::default(),
             particles: Default::default(),
+            lights_drawn: 0,
             input_map: Default::default(),
             input_raw: Default::default(),
             audio: Default::default(),
@@ -1207,12 +1210,19 @@ impl Engine {
 
         // entities
         let mut ents = vec![];
+        let mut lights = vec![];
         let list: Vec<Entity> = self.scripts.ctx.borrow().entities.clone();
         let mut extra = vec![];
         for e in &list {
             let bi = self.body_or_home(&e.body);
             let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
             let wp = self.entity_body_pos(e, bi);
+            if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                let (ex, eu, ez) = self.sites[bi].axes_at(wp);
+                let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+            }
             if let Some(sp) = e.mesh.strip_prefix("tree:") {
                 if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
                     if bi == fb {
@@ -1265,10 +1275,25 @@ impl Engine {
                     let (ex, eu, ez) = site.axes_at(wp);
                     Some((rel, b2r * DMat3::from_cols(ex, eu, ez)))
                 };
+                for em in self.particles.emitters.values() {
+                    if em.style.light > 0.0 && (em.running || em.alive() > 0)
+                        && let Some((rel, axes)) = place(em.position) {
+                            // a fire's glow fades as its last particles die
+                            let fade = if em.running { 1.0 } else { (em.alive() as f32 / em.style.max.max(1) as f32 * 4.0).min(1.0) };
+                            let c = crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]);
+                            let l = crate::lights::EntityLight { color: String::new(), brightness: em.style.light * fade, range: 6.0 + em.style.light.sqrt() * 8.0, flicker: 0.6, ..Default::default() };
+                            let mut g = crate::lights::gpu(&l, rel + axes * DVec3::Y * 0.6, axes, self.time, em.seed_id());
+                            let k = em.style.light * fade * 3.0 * crate::lights::flicker_now(self.time, em.seed_id(), 0.6);
+                            g.color = [c[0] * k, c[1] * k, c[2] * k, -2.0];
+                            lights.push(g);
+                        }
+                }
                 crate::particles::draw(&mut self.particles, &place)
             }
             _ => vec![],
         };
+        let lights = crate::lights::pick(lights);
+        self.lights_drawn = lights.len();
         // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
         if self.settings.view != "first"
             && let Some(mesh) = self.mesh_for("cylinder")
@@ -1354,6 +1379,7 @@ impl Engine {
             tile_aux,
             entities: ents,
             particles,
+            lights,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -3264,6 +3290,7 @@ pub struct FrameOwned {
     pub tile_aux: Vec<[f32; 8]>,
     pub entities: Vec<EntityDraw>,
     pub particles: Vec<renderer::ParticleGpu>,
+    pub lights: Vec<renderer::LightGpu>,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>)>,
     pub post: [f32; 4],
@@ -3292,6 +3319,7 @@ impl FrameOwned {
             tile_aux: &self.tile_aux,
             entities: &self.entities,
             particles: &self.particles,
+            lights: &self.lights,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px)| (*v, *n, px.as_slice())),
             post: self.post,
@@ -3364,7 +3392,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

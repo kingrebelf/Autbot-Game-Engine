@@ -1551,7 +1551,7 @@ Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, exp
 | `preset` | string | yes | Effect name (particle_presets). |
 | `position` | any | no | [x, y, z] in the site frame, or [x, z] on the ground. Default: where the player stands. |
 | `entity` | integer | no | Follow this entity (its position plus nothing else); stops when it is deleted. |
-| `style` | object | no | Fields that change the preset: rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
 
 Returns: `{ids: [id...]} (compound presets such as campfire make several emitters)`
 
@@ -1562,7 +1562,7 @@ Change a running emitter: its style fields, position, or whether it runs.
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Emitter id. |
-| `style` | object | no | Fields that change the preset: rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
 | `position` | any | no | [x, y, z] in the site frame. |
 | `running` | boolean | no | false stops making new particles (the ones alive fade out); true starts again. |
 
@@ -1587,4 +1587,55 @@ Every particle emitter: preset, place, whether it runs, how many particles are a
 No parameters.
 
 Returns: `{emitters: [...], particles}`
+
+## lights
+
+### `light_presets`
+
+The built-in local lights (lamp, torch, candle, street, spot, lantern, neon, campfire) and every field.
+
+No parameters.
+
+Returns: `{presets: [{name, about, light}]}`
+
+### `set_light`
+
+Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to 64 lights shade a frame (those nearest the view); they cast no shadows.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `preset` | string | no | lamp, torch, candle, street, spot, lantern, neon or campfire. |
+| `color` | string | no | #rrggbb. |
+| `brightness` | number | no | 1 lights a surface 1 m away as the noon sun does. A lamp is about 1, a torch 0.6, a street light 5. Range 0 to 10000. |
+| `range` | number | no | Metres; nothing beyond is lit. Range 0.1 to 1000. |
+| `spot` | number | no | Full cone angle in degrees for a spot light; 0 shines every way. Range 0 to 179. |
+| `direction` | any | no | [x, y, z] spot direction in the entity's own frame (default straight down). |
+| `offset` | any | no | [x, y, z] where the light sits in the entity's own frame, metres. |
+| `flicker` | number | no | 0 steady to 1 a guttering flame. Range 0 to 1. |
+| `on` | boolean | no | Switch it on or off. |
+| `remove` | boolean | no | Take the light away. |
+
+Returns: `{id, light}`
+
+### `spawn_light`
+
+A free-standing light: a small glowing bulb entity with a light (a preset and any fields), on the ground at [x, z] or at [x, y, z].
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | any | yes | [x, y, z] in the site frame, or [x, z] for 2.5 m above the ground. |
+| `preset` | string | no | lamp (default), torch, candle, street, spot, lantern, neon or campfire. |
+| `light` | any | no | Light fields over the preset: color, brightness, range, spot, direction, flicker. |
+| `name` | string | no | Entity name. |
+
+Returns: `{id}`
+
+### `list_lights`
+
+Every entity with a light, and how many lights shade the current frame.
+
+No parameters.
+
+Returns: `{lights: [{id, name, position, light}], drawn}`
 

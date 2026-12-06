@@ -971,6 +971,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
+    v.extend(crate::lights::tools());
     v
 }
 
