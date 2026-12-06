@@ -170,6 +170,13 @@ impl Library {
             // a region's homes for a tier replace the era's (Japanese villagers live in minka,
             // not in English cottages with a minka among them)
             let replace_homes = |v: &mut Value, src: &Value| {
+                // a settlement kind that names its wealth mix names all of it (a shanty town
+                // has no villas because the base mix had a few)
+                if i == 3 && src.get("wealth_mix").is_some_and(|w| w.is_object()) {
+                    if let Some(o) = v.as_object_mut() {
+                        o.remove("wealth_mix");
+                    }
+                }
                 if i == 1 {
                     if let (Some(h), Some(dst)) = (src.get("housing").and_then(|h| h.as_object()), v.get_mut("housing").and_then(|h| h.as_object_mut())) {
                         for tier in h.keys() {

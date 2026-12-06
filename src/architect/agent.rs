@@ -516,12 +516,17 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
             "pasture" | "meadow" => [0.45, 0.58, 0.3],
             _ => [0.62, 0.55, 0.32],
         };
-        pt.put("field", "plane", Vec3::new(c.x, 0.06, c.y), [f.angle_deg, 0.0, 0.0], Vec3::new(f.size[0], 1.0, f.size[1]), col, 0.0, false, json!({"kind": f.kind}));
-        if let Some(last) = pt.ids.last().copied() {
-            if let Some(ent) = pt.e.scripts.ctx.borrow_mut().entities.iter_mut().find(|x| x.id == last) {
-                ent.snap_to_ground = true;
-            }
-        }
+        // tilted to the best plane through the ground under it, so it neither floats nor sinks
+        let a = f.angle_deg.to_radians();
+        let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+        let (hw, hd) = (f.size[0] * 0.5, f.size[1] * 0.5);
+        let h = |p: Vec2| pt.e.ground(p.x, p.y);
+        let (hx0, hx1, hz0, hz1, h0) = (h(c - ax * hw), h(c + ax * hw), h(c - az * hd), h(c + az * hd), h(c));
+        let gx = (hx1 - hx0) / (2.0 * hw).max(0.1);
+        let gz = (hz1 - hz0) / (2.0 * hd).max(0.1);
+        let y = (hx0 + hx1 + hz0 + hz1 + 2.0 * h0) / 6.0 + 0.1;
+        let rot = [f.angle_deg, -gz.atan().to_degrees(), gx.atan().to_degrees()];
+        pt.put("field", "plane", Vec3::new(c.x, y, c.y), rot, Vec3::new(f.size[0], 1.0, f.size[1]), col, 0.0, false, json!({"kind": f.kind}));
     }
     (pt.ids, pt.skipped)
 }

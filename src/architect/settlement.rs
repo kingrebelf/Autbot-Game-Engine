@@ -224,10 +224,16 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         if n > 0.0 { (s / n).max(1.0) } else { 1.0 }
     };
     let need_buildings = households as f32 / mean_hh;
+    let all_households = households;
+    let mut households = households;
+    let mut core = false;
     if need_buildings > opt.max_buildings as f32 {
         let f = (opt.max_buildings as f32 / need_buildings).sqrt();
         radius *= f;
-        notes.push(format!("A place of {pop} people needs about {} buildings; this plan details the central {:.0} m and its main services. Raise max_buildings for more.", need_buildings as u32, radius));
+        // the core holds its share of the households; the rest live beyond the plan
+        households = ((households as f32 * f * f).round() as u32).max(1);
+        core = true;
+        notes.push(format!("A place of {pop} people needs about {} buildings; this plan details the central {:.0} m and its main services, home to {households} of its {all_households} households. Raise max_buildings for more.", need_buildings as u32, radius));
     }
     let mut centre = opt.centre;
     if opt.find_site {
@@ -272,18 +278,21 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     if gn.rs.roads.pattern != "cluster" && gn.rs.roads.pattern != "none" {
         let infill = if gn.rs.roads.lane_class.is_empty() { gn.rs.roads.street_class.clone() } else { gn.rs.roads.lane_class.clone() };
         // big places are planned as a core; their infill is bounded so planning stays quick
-        let rounds = if grown > 800.0 { 0 } else { 6 };
+        let rounds = if grown > 1500.0 { 0 } else if core && grown > 500.0 { 3 } else { 6 };
         for round in 0..rounds {
             if gn.plan.plots.len() >= need_plots {
                 break;
             }
-            if round >= 2 && radius < grown * 1.5 {
+            if round >= 2 && !core && radius < grown * 1.5 {
                 radius = (radius * 1.12).min(grown * 1.5);
             }
             let spacing = (gn.rs.layout.setback_front_m[1] + gn.rs.layout.setback_rear_m + 6.0).max(gn.rs.layout.depth_m[0] * 0.6).max(14.0);
             gn.branches_spaced(centre, radius, &infill, 2.0, spacing);
             gn.prune_plots();
             gn.plots(centre, radius, households, mean_hh);
+        }
+        if gn.plan.plots.len() < need_plots && gn.rs.layout.alley_m > 0.0 {
+            gn.alley_plots(centre, radius, need_plots);
         }
         if radius > grown {
             gn.plan.radius_m = r2(radius);
@@ -311,6 +320,15 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         gn.plan.notes.push(format!("Removed {} building(s) and {} road(s) that broke a rule while planning.", nb, bad_roads.len()));
     }
     gn.plan.housed_households = gn.plan.buildings.iter().map(|b| b.households).sum();
+    // the same note many times over reads as one note with a count
+    let mut seen: Vec<(String, usize)> = vec![];
+    for n in std::mem::take(&mut gn.plan.notes) {
+        match seen.iter_mut().find(|(m, _)| *m == n) {
+            Some(e) => e.1 += 1,
+            None => seen.push((n, 1)),
+        }
+    }
+    gn.plan.notes = seen.into_iter().map(|(n, c)| if c > 1 { format!("{n} (x{c})") } else { n }).collect();
     gn.stats();
     gn.plan
 }
@@ -1152,10 +1170,17 @@ impl Gen<'_> {
                 }
                 continue;
             }
-            if self.place_big(&key, &bt, &placement, centre, radius, landmark) {
+            // where the rule wants it, else anywhere it fits, else on the edge of town
+            let tries: Vec<&str> = [placement.as_str(), "any", "edge"].into_iter().fold(vec![], |mut v, p| {
+                if !v.contains(&p) {
+                    v.push(p);
+                }
+                v
+            });
+            if tries.iter().any(|p| self.place_big(&key, &bt, p, centre, radius, landmark)) {
                 *placed.entry(key).or_default() += 1;
             } else {
-                self.plan.notes.push(format!("No room for a {} ({}) on this terrain.", bt.label.to_lowercase(), placement));
+                self.plan.notes.push(format!("No room for a {} on this terrain.", bt.label.to_lowercase()));
             }
         }
     }
@@ -1392,6 +1417,47 @@ impl Gen<'_> {
         }
     }
 
+    /// Plots packed between the streets, each reached by an alley: pairs of small plots back
+    /// to back on a grid, each facing the nearest street, kept clear of roads, plots and buildings.
+    fn alley_plots(&mut self, centre: Vec2, radius: f32, need: usize) {
+        let l = self.rs.layout.clone();
+        let f = (l.frontage_m[0] + l.frontage_m[1]) * 0.5;
+        let d = (l.depth_m[0] + l.depth_m[1]) * 0.5;
+        let a = l.alley_m.max(1.0);
+        let (sx, sz) = (f + 0.2, 2.0 * d + a);
+        let nx = (radius / sx).ceil() as i32 + 1;
+        let nz = (radius / sz).ceil() as i32 + 1;
+        let mut seq = 500_000usize;
+        let wl = self.g.water_level();
+        for j in -nz..=nz {
+            for i in -nx..=nx {
+                if self.plan.plots.len() >= need {
+                    return;
+                }
+                let p0 = centre + Vec2::new(i as f32 * sx, j as f32 * sz);
+                if p0.distance(centre) > radius {
+                    continue;
+                }
+                let Some((rid, _, _, _)) = self.nearest_road(p0) else { continue };
+                for side in [-1.0f32, 1.0] {
+                    // fronts on the alleys above and below the pair
+                    let c = p0 + Vec2::new(0.0, side * d * 0.5);
+                    let face = Vec2::new(0.0, -side); // the plot frame faces away from its front
+                    let o = obb_from(c, f, d, geom::seg_angle(face));
+                    if !self.free(&o.grow(-0.05), 0.0, None) || self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
+                        continue;
+                    }
+                    if self.g.height(c.x, c.y) < wl + 0.3 {
+                        continue;
+                    }
+                    let id = self.plan.plots.len();
+                    seq += 1;
+                    self.plan.plots.push(Plot { id, road: rid, side: side as i32, seq, main_street: false, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(f), r2(d)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+                }
+            }
+        }
+    }
+
     /// New lanes cut through plots laid out before them: shorten those plots behind the lane,
     /// as back lanes cut burgage plots, or give them up.
     fn prune_plots(&mut self) {
@@ -1497,12 +1563,30 @@ impl Gen<'_> {
             let share = self.rs.wealth_mix.get(t).copied().unwrap_or(0.0);
             want.insert(t.clone(), (share * households as f32).round() as i64);
         }
+        // each tier's fair share of the plots: the rich choose first but cannot take the plots
+        // the rest of the town needs
+        let mut need_t: BTreeMap<String, f32> = BTreeMap::new();
+        for t in &tiers {
+            let Some(mix) = self.rs.housing.get(t) else { continue };
+            let tot: f32 = mix.values().sum::<f32>().max(1e-6);
+            let take = self.rs.tiers.get(t).map(|tr| tr.plot_scale.round().max(1.0)).unwrap_or(1.0);
+            let mut plots_per_hh = 0.0;
+            for (b, w) in mix {
+                if let Some(bt) = self.rs.buildings.get(b) {
+                    plots_per_hh += w / tot * take.max(plots_for(self.rs, bt) as f32) / households_per(bt).max(1) as f32;
+                }
+            }
+            need_t.insert(t.clone(), want[t] as f32 * plots_per_hh);
+        }
+        let need_sum: f32 = need_t.values().sum::<f32>().max(1e-6);
+        let scale = (total_plots as f32 / need_sum).min(1.0);
         for t in &tiers {
             let tr = self.rs.tiers.get(t).cloned().unwrap_or_default();
             let mut hh_left = want[t];
             if hh_left <= 0 {
                 continue;
             }
+            let mut plot_budget = (need_t.get(t).copied().unwrap_or(0.0) * scale).ceil() as i64 + 1;
             let Some(mix) = self.rs.housing.get(t).cloned() else { continue };
             let items: Vec<(String, f32)> = mix.into_iter().collect();
             // rank free plots by what this tier wants
@@ -1518,7 +1602,7 @@ impl Gen<'_> {
             }
             ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
             for (_, pid) in ranked {
-                if hh_left <= 0 || left <= 0 {
+                if hh_left <= 0 || left <= 0 || plot_budget <= 0 {
                     break;
                 }
                 if self.plan.plots[pid].used {
@@ -1548,6 +1632,7 @@ impl Gen<'_> {
                 if let Some(site) = self.try_house(&items, Some(first), o, t, pid, &tr, &l) {
                     hh_left -= site.households as i64;
                     left -= site.households as i64;
+                    plot_budget -= taken.len() as i64;
                     for q in &taken {
                         self.plan.plots[*q].used = true;
                         self.plan.plots[*q].tier = t.clone();
@@ -1580,7 +1665,7 @@ impl Gen<'_> {
         // still short: households share houses (lodgers, tenements, subdivided homes), at most
         // doubling up, poorest homes first, as crowded towns always have
         if left > 0 {
-            let mut homes: Vec<usize> = (0..self.plan.buildings.len()).filter(|&i| self.plan.buildings[i].households > 0).collect();
+            let mut homes: Vec<usize> = (0..self.plan.buildings.len()).filter(|&i| self.plan.buildings[i].households > 0 && matches!(self.plan.buildings[i].tier.as_str(), "poor" | "working" | "middle")).collect();
             let rank = |t: &str| super::TIERS.iter().position(|x| *x == t).unwrap_or(0);
             homes.sort_by_key(|&i| rank(&self.plan.buildings[i].tier));
             let mut shared = 0i64;

@@ -261,6 +261,15 @@ fn probe_housing() {
         for (gname, g) in [("valley", &valley as &dyn Ground), ("flat", &flat as &dyn Ground)] {
             let plan = generate(g, &rs, &Options { population: if pop > 0 { Some(pop) } else { None }, seed: 7, find_site: true, ..Default::default() });
             println!("{e}/{r}/{w}/{s} [{gname}] pop {} radius {:.0}: housed {}/{} households in {} buildings, {} plots, {:.1}s", plan.population, plan.radius_m, plan.housed_households, plan.households, plan.buildings.len(), plan.plots.len(), t0.elapsed().as_secs_f32());
+            if std::env::var_os("ARCH_DEBUG").is_some() {
+                let mut by: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+                for b in plan.buildings.iter().filter(|b| b.households > 0) {
+                    let e = by.entry(format!("{}/{}", b.building, b.tier)).or_default();
+                    e.0 += 1;
+                    e.1 += b.households;
+                }
+                println!("  homes (buildings, households): {by:?}\n  notes: {:?}", plan.notes);
+            }
         }
     }
 }

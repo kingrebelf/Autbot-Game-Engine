@@ -149,8 +149,12 @@ trees back. Pass `clear_vegetation: false` to build into the forest as it stands
 Every household gets a home. When the streets do not give enough plots, the planner lays out back lanes and side
 streets, cuts plots short behind them (as back lanes cut medieval burgage plots), lets the place spread up to half
 again its radius, joins neighbouring plots for blocks of flats, and as a last resort lodges households two to a
-house. The plan's `notes` say which of these it did. Places over 800 m across are planned as a core and skip the
-extra lanes, so planning stays quick.
+house (only modest homes take lodgers). The plan's `notes` say which of these it did.
+
+Each wealth tier gets its fair share of the plots: the rich choose first, but cannot take the plots the rest of the
+town needs. A place too big for `max_buildings` is planned as its core, and the core is given its share of the
+households. Settlements whose layout sets `alley_m` (informal settlements) also pack small plots back to back along
+alleys between the streets. Fields are tilted to the ground under them.
 
 ## Research behind the rules
 

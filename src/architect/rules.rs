@@ -247,11 +247,14 @@ pub struct LayoutRules {
     pub main_street_frontage_scale: f32,
     /// Share of main-street plots used by shops or workshops.
     pub main_street_commercial: f32,
+    /// Fill the land between streets with plots off narrow alleys, not only along street
+    /// frontage (informal settlements, crowded old quarters). Alley width in metres; 0 = off.
+    pub alley_m: f32,
 }
 
 impl Default for LayoutRules {
     fn default() -> Self {
-        LayoutRules { frontage_m: r(8.0, 14.0), depth_m: r(20.0, 40.0), setback_front_m: r(2.0, 5.0), setback_side_m: 1.5, setback_rear_m: 3.0, max_coverage: 0.5, min_building_gap_m: 3.0, party_walls: false, centre: "green".into(), centre_size_m: r(30.0, 50.0), orientation: "road".into(), cluster_size: [3, 7], cluster_radius_m: 14.0, main_street_frontage_scale: 1.0, main_street_commercial: 0.3 }
+        LayoutRules { frontage_m: r(8.0, 14.0), depth_m: r(20.0, 40.0), setback_front_m: r(2.0, 5.0), setback_side_m: 1.5, setback_rear_m: 3.0, max_coverage: 0.5, min_building_gap_m: 3.0, party_walls: false, centre: "green".into(), centre_size_m: r(30.0, 50.0), orientation: "road".into(), cluster_size: [3, 7], cluster_radius_m: 14.0, main_street_frontage_scale: 1.0, main_street_commercial: 0.3, alley_m: 0.0 }
     }
 }
 
