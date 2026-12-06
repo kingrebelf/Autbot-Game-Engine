@@ -1,99 +1,92 @@
-# Audit and hardening findings
+# Feature-gap audit: what an agent-native open-world engine still needs
 
-Scope: the whole codebase was read. Fixes were made in `main.rs`, `api.rs`, `mcp.rs`,
-`script.rs`, `scene.rs`, `settings.rs`, the HUD/console code in `engine.rs`, and the new
-`tools.rs`, `agent.rs` and `ui.rs`. Rendering, terrain, vegetation and player code belong to
-other workstreams, so problems there are listed under "Open" and were not changed.
+Date: 2026-12-06. Compared against what Unreal Engine 5, Unity 6 and Godot 4 ship, plus what an
+engine built to be driven by AI agents should have on top. The earlier hardening review (bugs and
+safety fixes in the agent API, settings and scenes) is now [HARDENING.md](HARDENING.md).
 
-How it was checked: 81 unit tests, 7 integration tests that drive the binary (2 need a GPU),
-and `tests/agent_smoke.py`, which calls all 46 tools with valid and invalid arguments over
-HTTP and over MCP stdio (about 190 calls per transport, 0 failures).
+## What Autbot already does well
 
-## Fixed
+These are at or beyond the level of the big engines for this kind of game, so they are not repeated below.
 
-### Agent API (HTTP JSON-RPC)
-| Problem | Fix |
+- **Agent control.** 77 tools over MCP, HTTP JSON-RPC and the shell from one registry, with schemas,
+  validation, "did you mean" hints, batching, deterministic `step`, `play_test` with checks, event polling,
+  scene snapshots and diffs, screenshots that wait for streaming. No mainstream engine has this built in.
+- **Procedural worlds.** Spherical planets in a star system with derived physics (Kepler orbits, gravity from
+  mass, spin-driven day and night), 26 Earth biomes, flora and shape dials, procedural trees and textures,
+  GPU-driven culling, Hi-Z occlusion, impostors and voxel proxies for long draw distance.
+- **Navigation and maps.** Pathfinding with 16 movement profiles across terrain, roads, doors and stairs;
+  NPC behaviours; 11 map styles from area to galaxy.
+- **Destruction phase 1** (trees), **scripting** (Rhai with limits), **swimming and underwater**,
+  **cross-platform builds and releases**, **branding**.
+
+## How to read the list
+
+Each gap has a priority:
+
+- **P0**: a game made with Autbot today cannot ship without it, or every game will build its own copy.
+- **P1**: expected by players or developers of an open-world game; the big engines all have it.
+- **P2**: important for scale, polish or a wider range of games.
+- **P3**: nice to have, or only for some kinds of game.
+
+"Agent angle" says what an agent needs from the feature beyond what a human developer needs.
+
+## P0: blocking for any shipped game
+
+| # | Gap | Today | What the big engines have | Recommendation | Agent angle |
+|---|---|---|---|---|---|
+| 1 | **Audio** | None at all. No sound device, no mixer, no sounds. A silent forest is the most obvious thing missing in play. | Unreal MetaSounds, Unity AudioSource/Mixer, Godot AudioServer: 3D positional sound, buses, reverb, streaming. | A small mixer on `cpal` with 3D panning and distance falloff, buses (master, ambience, effects, music, voice), and **procedural sound** first, in keeping with the engine: wind that follows wind speed and altitude, rain, water lapping, footsteps by ground type, birdsong by biome and time of day, tree creak and fall. Then `.wav`/`.ogg` playback for game sounds. Must run with no audio device (headless, CI). | `play_sound`, `set_audio`, `audio_state` tools; script `play_sound(...)`; a way to check sound without ears: `audio_state` reports what is playing, its level at the listener, and a loudness meter per bus. |
+| 2 | **Save games** | `save_scene`/`load_scene` dump the world to JSON, which is the right foundation, but there are no save slots, no quicksave, no autosave, no "continue" and no save metadata. Each game would have to build these. | Unity and Godot leave saves to the game, Unreal has SaveGame slots; every shipped open-world game has slots, autosave and quicksave. | Save slots in a per-user `saves/` folder on top of the scene format, with metadata (time played, body, position, date, engine version) and a thumbnail. F5 quicksave, F9 quickload, autosave every N minutes (setting), "Continue" and "Load" in the Esc menu. Version field so old saves can be migrated. | `save_game`, `load_game`, `list_saves`, `delete_save`; agents use slots to checkpoint before a risky change and roll back. |
+| 3 | **Input mapping and gamepads** | Keys are hard-coded in `main.rs` (WASD, Shift, Space, C/Ctrl, F, N, M, F1-F3, F11). No gamepad, no rebinding, no per-game actions. | Unreal Enhanced Input, Unity Input System, Godot InputMap: named actions, rebinding, gamepads, dead zones, contexts. | An action map (`move`, `look`, `jump`, `run`, `crouch`, `interact`, `primary`, plus game-defined actions) loaded from the settings file; keyboard, mouse and gamepad (`gilrs`) bindings; rebinding in the Esc menu and by tool; scripts read actions, not keys. | `get_bindings`, `set_bindings`, `define_action`; `set_input` gains named actions so play-tests drive game actions. |
+
+## P1: expected for an open-world game
+
+| # | Gap | Today | Recommendation | Agent angle |
+|---|---|---|---|---|
+| 4 | **Character animation** | No skeletal meshes, no animation. NPCs are primitives or static glTF; the player has no body. | glTF skins and animation clips, a GPU skinning path in the renderer, a blend tree (idle, walk, run, swim) driven by speed, and foot IK on terrain. Reuse the 65-bone Quaternius skeleton the other projects use. | `play_animation`, `list_animations`; NPCs pick clips from their pace automatically. |
+| 5 | **Rigid-body physics** | Dynamic entities fall, bounce, float and feel drag, but do not collide with each other or with trees, do not tumble, and have no joints. | Adopt `rapier3d` for contacts, rotation, joints and character controller sweeps; keep the engine's own gravity and buoyancy as forces fed to it. | `raycast` and `overlap` against bodies; `add_joint`; physics debug view in screenshots. |
+| 6 | **Weather** | Clouds drift, but there is no rain, snow, fog banks, storms, lightning or wet surfaces, and no weather state. | A weather system per biome and season (cloud cover, precipitation, wind, fog) that drives clouds, particles, wetness on the ground shader, audio and plant sway. | `set_weather`, `get_weather`, forecasts; events `weather_changed`. |
+| 7 | **Particles and effects** | None (no dust, splashes, sparks, smoke, fire, leaves). | A GPU particle system with emitters defined in JSON (rate, lifetime, velocity, size and colour over life, collision with terrain and water) and built-ins for splash, dust, smoke, fire, leaves, rain and snow. | `spawn_effect {kind, position}`; effects listed in `describe_engine`. |
+| 8 | **Game UI for games** | The engine has its own HUD, console, menu and minimap, but a game cannot show its own text, bars, prompts or menus. | Retained UI widgets (text, image, bar, button, list, panel) laid out by anchors, styled by theme, defined from scripts and JSON, with focus that works on gamepad. | `ui_show`, `ui_update`, `ui_remove`; screenshots include UI; events for clicks. |
+| 9 | **Local lights** | Only the sun, sky and emissive entities. No point or spot lights, so no lanterns, fires, windows at night or torches. | Clustered forward lights (thousands) with a few shadowed spot lights; emissive entities can own a light. | `light` parameter on `spawn_entity`; `set_light`. |
+| 10 | **Profiler** | `bench` and the HUD give frame times, and `perf::Stopwatch` times some steps, but there is no per-system breakdown, GPU timing or capture an agent can read. | Named CPU scopes and GPU timestamp queries collected each frame; a rolling history; an optional Tracy or Chrome-trace export. | `profile {frames}` returns per-system CPU and GPU milliseconds, so an agent can find what got slower after a change. |
+| 11 | **Packaging a game** | Releases ship the engine. A game made with it (its scenes, scripts, assets, settings, start scene) has no way to be packaged as its own product. | `autbot package --game <folder> --out <dir>`: copies the engine executable, the game's content and a launcher per platform, sets the start scene, window title and icon, and keeps the required Autbot splash. Uses the existing release workflow. | `package_game` tool; a `game.json` manifest agents can write. |
+
+## P2: scale, polish and range
+
+| # | Gap | Recommendation |
+|---|---|---|
+| 12 | **Asset pipeline and hot reload** | Watch scripts, scenes, glTF and textures on disk and reload them in place; an asset cache with content hashes; texture import (PNG/KTX2 with mipmaps and compression) for entity materials, which today are flat colours. |
+| 13 | **Materials for entities** | Entities have colour and emissive only. Add PBR materials (albedo, normal, roughness, metal textures) for glTF and primitives, using the same lighting as terrain. |
+| 14 | **Entity limit** | The renderer draws at most 4096 entities while the API allows 20,000 ([HARDENING.md](HARDENING.md)). Grow the buffer, instance identical meshes, and stream entities by tile like vegetation. |
+| 15 | **Gameplay framework** | Common systems every game rebuilds: trigger zones (enter/leave events), interactables, inventory and items, health and damage, quests and dialogue, a global key-value game state saved with save games. Ship them as optional modules with tools. |
+| 16 | **Networking** | No multiplayer. Start with a server-authoritative model over UDP (`quinn` or `renet`) with entity replication and client prediction for the player; the deterministic `step` already helps. Hosting can use the droplet. |
+| 17 | **Replays and determinism** | `play_test` is deterministic for a run, but there is no recorded input replay. Record inputs and tool calls with seeds so any session can be replayed exactly, which also gives agents bug reproductions. |
+| 18 | **Editor in the window** | Everything is done by tools or console. Add a light in-game editor: select with the mouse, move/rotate/scale gizmo, inspector for an entity's fields, undo. Agents keep using tools; people get a visual way in. |
+| 19 | **Seasons and ecology** | Plants do not change with seasons; trees regrow only after destruction. Seasonal colour, snow cover and growth fit the procedural forests. |
+| 20 | **Accessibility** | Subtitles for sounds, colour-blind safe UI and maps, UI scale, hold-to-toggle options, remappable controls (item 3). |
+
+## P3: later or game-specific
+
+| # | Gap | Notes |
+|---|---|---|
+| 21 | Localisation | String tables for UI and game text; matters once games ship to stores. |
+| 22 | Vehicles | Wheel and boat physics on top of item 5; navigation already has car, truck and boat profiles. |
+| 23 | Cinematics | `camera_path` exists; a timeline with camera, entity and audio tracks would follow. |
+| 24 | Mod support | Games could load extra scenes, scripts and assets from a `mods/` folder with the same tool registry. |
+| 25 | Consoles and mobile | wgpu reaches them in part; not worth it until a game needs it. |
+| 26 | Water simulation | Rivers that flow downhill, waves and shore foam beyond today's lakes and seas. |
+| 27 | Alien biomes | Deferred until reference images arrive (Ben, 2026-12-05). |
+
+## Plan
+
+Work starts at the top of P0 and goes down. Each item lands as its own pull request with tests, tools listed in
+`docs/tools-reference.md`, a guide in `docs/` and a changelog entry. Areas other workstreams own (settlements and
+buildings, biomes and low-poly looks, the minimap) are not touched here.
+
+| Item | Status |
 |---|---|
-| Any web page open in a browser could POST to the API (no Origin or Host check) and make the engine write files through `save_scene` or `screenshot`. | Requests with a foreign `Origin` or `Host` get 403. The server still binds to 127.0.0.1 only. |
-| No limit on request size; one thread per request with no cap. | 16 MiB body limit (413), at most 64 requests in flight (503). |
-| `save_scene` and `screenshot` wrote to any path with any extension, including UNC paths (`\\host\share`), which also leak credentials on Windows. | `agent::check_path`: no UNC, no NUL, scenes must be `.json`, images `.png`/`.jpg`. Mesh paths are checked the same way. |
-| Arguments were not validated. Wrong types were silently ignored, unknown keys dropped, huge values accepted. | Every tool declares its parameters in `tools.rs`; types, ranges, enums, required and unknown keys are checked, with "did you mean" hints. Numbers beyond +/-1e9 are refused (they became infinity as f32 and put NaN in the camera). |
-| Errors had no codes; a parse error and a failed tool looked the same. | JSON-RPC codes: -32700, -32600, -32601, -32602, -32000 (tool failed), -32001 (engine busy or stopping). JSON-RPC 2.0 envelope and batches are supported; the old `{ok, result}` envelope still works. |
-| `set_settings` applied half of a request before failing on a bad key. | Applied to a copy; nothing changes unless every key is valid. |
-| `delete_entity` reported success for an id that did not exist. | Returns an error. |
-| `spawn_entity` with a mesh that does not exist created an invisible entity. | The mesh is loaded first; the error says why it failed. |
-| `set_script` accepted a script that does not compile, which then failed every frame. | Compiled first; the compile error is returned. |
-| `query_terrain` accepted any number of points. | 10,000 per call. |
-| The API was not served while the window was minimised, so agent calls hung. | The engine keeps ticking and answering when minimised (no rendering). |
-| `set_input` did nothing in a window: keyboard state overwrote it every frame. | Keyboard only overrides while a key is held. |
-| Port in use: the window started with no API and no message; headless died with a raw OS error. | Play mode tries the next 20 ports and shows which one it got. Headless says an engine is already there and how to use it. |
-| `autbot call` used `{}` when its JSON argument did not parse. | It reports the JSON error. |
-
-### MCP server
-| Problem | Fix |
-|---|---|
-| Malformed lines were dropped without a reply. | Parse error (-32700) with `id: null`; invalid requests get -32600. |
-| Protocol version was hard-coded. | Negotiates 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. |
-| Bad tool arguments came back as protocol errors. | Tool failures are `isError: true` results; an unknown tool is -32602. |
-| The headless engine started by `mcp --headless` kept running after the client left. | It is stopped when stdin closes. The smoke test checks the port is free afterwards. |
-| `--scene`, `--preset` and other flags were not passed to the engine it starts. | Passed through. |
-| "Is an engine running" only tested that the port accepted a connection. | Real `GET /health` check that the answer comes from Autbot. |
-| The tool list was written by hand in three places and had drifted. | One registry generates `describe`, MCP `tools/list`, `GET /tools`, `autbot tools` and `docs/tools-reference.md`. A test fails if the reference file is stale. |
-
-### Settings, scenes, scripts
-| Problem | Fix |
-|---|---|
-| Settings had no ranges. `msaa 3` crashed the renderer and a huge `tree_distance` asked for a GPU buffer larger than the device allows. | Every setting has a range, unit and description (`SETTING_INFO`); values are checked in the console, the API, scene files and the settings file. |
-| A scene's settings overrode `--preset`, `--time` and `--set` on the command line. | Order is now: defaults, settings file, scene, the player's quality and display choices, `--preset`, `--set`, `--time`. |
-| A scene that failed half-way through loading left the world half replaced. | The whole file is validated before anything is applied. Unknown or bad settings become warnings in the result. |
-| Entity ids in a scene could collide or be zero; NaN positions were accepted. | Ids are renumbered when they clash; values are sanitised. |
-| More than 128 terrain edits: the GPU used the first 128 and the CPU used all of them, so collision and visuals disagreed. | Edits stop at 128 with a clear error. |
-| glTF: a short accessor or an index past the end panicked; node transforms were ignored so multi-part models collapsed to the origin. | Bounds are checked, node hierarchy is applied, file size and vertex count are capped, only triangle lists are accepted. |
-| Scripts: `spawn(...)` from the docs never worked because `spawn` is a reserved word in Rhai. | Works now (custom syntax), and `spawn_entity(...)` is an ordinary alias. |
-| Scripts could loop forever, spawn without limit or flood the console. | Operation, call-depth and size limits; 20,000 entities; log lines per frame capped. |
-| Compiled-script cache and error table grew for the life of the process; a fixed script kept its old error. | Pruned as entities and scripts go away; errors clear on recompile. |
-| Console history and log grew without bound. | Capped. |
-| `tp nan`, `set fov inf` and similar were accepted. | Refused. |
-
-### Window, GPU and launch
-| Problem | Fix |
-|---|---|
-| HUD in screenshots and `shot --hud` showed 0 nodes, 0 draws and a made-up 20 FPS. | A capture with the HUD renders a few timed warm-up frames first, so the numbers are measured. |
-| No GPU, no surface or window creation failure ended in a Rust panic. | Plain-language message with what to try. Panics are also written to `autbot_crash.log`. |
-| A zero-sized window (minimised) reconfigured the surface with 0x0. | Skipped until the window has a size again. |
-| Surface lost, outdated or timed out was not handled in all cases; a "suboptimal" frame was thrown away. | Reconfigure and carry on; device loss is reported and the app exits cleanly. |
-| A long frame after alt-tab or a breakpoint made the player fall through the world (huge dt). | dt is clamped; non-finite dt is ignored. |
-| The game used a full core in the background. | Sleeps between frames when unfocused or minimised. |
-| Unknown flags and bad values were ignored without a word. | Errors with suggestions, exit code 2. |
-| `bench` with fewer than 100 frames indexed out of range for p99. | Fixed. |
-
-## Open (outside this workstream)
-
-| Where | Problem |
-|---|---|
-| `src/renderer.rs:20`, `:993` | `MAX_ENTS` is 4096 and extra entities are silently not drawn. The API allows 20,000. Either grow the buffer or report the limit so `spawn_entity` can refuse. |
-| `src/renderer.rs:18-19`, `:987-998` | Terrain nodes (8192) and HUD glyphs (16384) are also truncated silently. |
-| `src/renderer.rs:1203-1205` | Screenshot readback ignores the `map_async` result and then `.expect("map readback")`. A lost device during a screenshot panics the engine. Should return an error. |
-| `src/renderer.rs:918` | `add_entity_mesh` rebuilds the whole entity vertex and index buffers for every new mesh. Loading many glTF files is quadratic and the old data is never freed when meshes go away. |
-| `src/renderer.rs:843` | `resize` trusts its caller for 0 and for sizes above the device limit. `main.rs` and the tools now guard this, but the renderer itself does not. |
-| `src/forest.rs:236` | `partial_cmp(..).unwrap()` panics if the camera position is NaN. Callers are now guarded, but `total_cmp` would make it safe. |
-| `src/forest.rs:266` | `collide` hard-codes tile sizes 128 and 64 instead of reading them from the layer config at `:120`. Changing one silently breaks tree collision. |
-| `src/engine.rs:320`, `:181` | Every frame clones the full entity list and the stamp list. Fine for hundreds of entities, measurable at thousands. |
-| `src/engine.rs:160` | `frame_times.remove(0)` on a Vec each frame. Use a `VecDeque`. |
-| `src/noise.rs:55-63` | `fbm` is documented as -1..1 but reaches about +/-1.3. Golden values in `src/tests_noise.rs` pin today's output, so a change here is caught. |
-| `src/noise.rs` `hash2` | Gives the same value for some mirrored coordinates, for example (-1,-1) and (1,1) with the same seed. May show as mirrored detail around the origin. |
-| `src/treegen.rs:271` | `6.28` instead of `TAU`. Clippy treats it as an error; CI allows this one lint because changing it changes every tree. |
-| `src/player.rs:24` | `crouch` is read from input and never used. |
-| `src/renderer.rs:140`, `:250`, `src/forest.rs:70` | Unused fields (dead-code warnings). |
-| `AGENTS.md`, `CLAUDE.md`, `README.md` | Still describe the old tool list and script API. Generate from `autbot tools --markdown` or link `docs/tools-reference.md`. |
-
-## Known limits of this work
-
-- Settings changed by an agent through the API are not written to `autbot_settings.json`;
-  only the player's own menu and console changes are. This is deliberate.
-- The Esc menu and controls screen were checked through screenshots and API-driven runs in a
-  real window. Mouse clicks on menu rows are covered by unit tests of the hit-testing only.
-- GPU tests do not run on hosted CI (no graphics card). Run `set AUTBOT_GPU_TESTS=1` then
-  `cargo test --release` on a machine with one.
-- `agent.rs` uses `Engine::ground`, `noise::terrain_*` and `player.pos` as a flat-world `Vec3`.
-  The helpers are grouped at the top of the file so the planet work has one place to adapt.
+| 2 Save games | in progress |
+| 3 Input mapping and gamepads | next |
+| 1 Audio | next |
+| 10 Profiler | planned |
+| 11 Packaging a game | planned |
