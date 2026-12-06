@@ -314,11 +314,47 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let haze = mix(smoothstep(-0.02, 0.25, dir.y), 1.0, sp);
             col += tint * mag * exp(-dot(d, d) / (r * r)) * star_vis * haze;
         }
+        // the Milky Way: a faint, uneven band of light around the whole sky, brighter and wider towards
+        // the galaxy's centre, split by dark dust lanes
+        let gp = vec3f(0.42, 0.55, 0.72);
+        let lat = dot(di, gp);
+        if (abs(lat) < 0.45) {
+            let ex = normalize(cross(gp, vec3f(0.0, 1.0, 0.0)));
+            let ey = cross(gp, ex);
+            let cl2 = dot(di, ex);
+            let sl2 = dot(di, ey);
+            let core = 0.5 + 0.5 * cl2;
+            let wid = 0.010 + 0.022 * core * core;
+            // noise in the band's own longitude and latitude (the seam lies opposite the centre, where it is faintest)
+            let q = vec2f(atan2(sl2, cl2), lat);
+            let n1 = fbm(q * 5.0 + vec2f(3.0, 7.0), 4u, 91u);
+            let n2 = fbm(q * 11.0 + vec2f(1.0, 4.0), 4u, 92u);
+            let dust = smoothstep(-0.30, 0.30, n2 * 0.8 + abs(lat - 0.035 * n1) * 9.0 - 0.10);
+            let band = exp(-lat * lat / wid) * (0.6 + 0.5 * n1) * (0.30 + 0.95 * core * core) * mix(0.30, 1.0, dust) * smoothstep(3.14, 2.5, abs(q.x));
+            let haze2 = mix(smoothstep(0.0, 0.35, dir.y), 1.0, sp);
+            col += vec3f(0.80, 0.84, 1.0) * max(band, 0.0) * 0.017 * star_vis * haze2;
+        }
     }
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
     let cl = cloud_march(dir, 1.0e9, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
     col = col * cl.a + cl.rgb;
     col *= 1.0 - max(max(bird_cover(dir, i.fa0, i.fb0), bird_cover(dir, i.fa1, i.fb1)), max(bird_cover(dir, i.fa2, i.fb2), bird_cover(dir, i.fa3, i.fb3)));
+    // Rainbow: light rain in the air with the sun out behind you. A 42 degree circle around the point
+    // opposite the sun, red outside, violet inside, with the sky a little brighter within the bow.
+    let shower = smoothstep(0.0, 0.12, G.style.w) * (1.0 - smoothstep(0.30, 0.55, G.style.w));
+    let bow_i = shower * smoothstep(0.02, 0.12, G.sun_true.y) * (1.0 - smoothstep(0.55, 0.68, G.sun_true.y)) * (1.0 - sp);
+    if (bow_i > 0.0 && dir.y > 0.0) {
+        let ang = degrees(acos(clamp(dot(dir, -G.sun_true.xyz), -1.0, 1.0)));
+        let u = (ang - 40.3) / 2.2; // 0 violet edge .. 1 red edge
+        if (u > -0.6 && u < 1.6) {
+            let hue = clamp(u, 0.0, 1.0);
+            let spec = clamp(vec3f(1.5 - abs(hue - 0.95) * 3.2, 1.4 - abs(hue - 0.52) * 3.4, 1.5 - abs(hue - 0.12) * 3.4), vec3f(0.0), vec3f(1.0));
+            let edge = smoothstep(-0.25, 0.1, u) * (1.0 - smoothstep(0.9, 1.25, u));
+            let lum = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+            col += spec * edge * bow_i * (0.22 * lum + 0.004) * smoothstep(0.0, 0.08, dir.y);
+        }
+        col *= 1.0 + 0.06 * bow_i * (1.0 - smoothstep(38.0, 40.5, ang));
+    }
     // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
     // as a thin jagged line from the cloud to the ground.
     let fl = G.inertial0.w;
