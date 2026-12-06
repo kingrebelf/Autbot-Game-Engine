@@ -561,7 +561,7 @@ impl BodyData {
     pub fn with_flora(mut self, rules: &crate::biomes::FloraRules) -> Result<BodyData, String> {
         let f = crate::biomes::Flora::build(rules)?;
         if let Some(c) = &self.climate {
-            if f.per.iter().flatten().any(|p| p.grass_height != f.base.grass_height) {
+            if f.per.iter().flatten().any(|p| p.grass_height != f.base.grass_height) || std::iter::once(&f.base).chain(f.per.iter().flatten()).any(|p| p.variation != 1.0) {
                 let mut c2 = (**c).clone();
                 c2.scale_grass(&f);
                 self.climate = Some(std::sync::Arc::new(c2));

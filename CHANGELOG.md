@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Biomes within biomes
+- Every biome now has regions that differ, some 400 m to 1.5 km across with soft irregular borders. A hot desert
+  has a dune sea of bare sand with no plants, cactus and shrub country with scattered trees, and stone pavement.
+  A forest has closed young forest, open woodland with grass between the trees, meadow country with groves, and
+  old growth of few big trees. Grasslands have tall grass, short grass with bare soil, and groves; tundra, heath,
+  bog, marsh and alpine ground have their own (shrubby, stony, wet with pools). The ground matches the plants.
+- New flora dial `variation` (0 to 2, default 1): `set_terrain {body, flora: {variation: 0}}` or
+  `planet flora variation:0` gives every biome one look again, exactly as before. It can be set per biome.
+- `list_biomes` lists each biome's `variants`. See "Variants inside a biome" in docs/PROCGEN.md.
+
 ### Tropical seas
 - On planets with climates, warm seas are clear with turquoise shallows that shade to deep blue, so tropical coasts show from the air and from orbit. Cool seas and the forest-only planet are unchanged.
 ### Boulders of the local rock, softer conifers

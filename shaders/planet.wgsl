@@ -68,6 +68,9 @@ struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index),
 
 @group(0) @binding(1) var<storage, read> stamps: array<StampGpu>;
 @group(0) @binding(9) var<uniform> PL: Planets;
+// Variants inside the biomes (biomes.rs `Pole`, `vary_rows`): per body and table cell 7 values, see biome_sample.
+struct BiomeVary { rows: array<vec4f, 4088> };
+@group(0) @binding(12) var<uniform> BV: BiomeVary;
 
 // ----------------------------------------------------------------- positions
 
@@ -895,6 +898,34 @@ fn lut_row(b: u32, cell: i32, k: i32) -> vec4f {
     return PL.lut[(i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * BIOME_VEC4 + k];
 }
 
+// ---- variants inside a biome (twin of Climate::variant, vary_add and the end of Climate::sample)
+const VARY_VEC4: i32 = 7;
+
+// How much of each variant of the biome rules a place: (lush, sparse, other).
+fn variant_weights(cp: vec4f) -> vec3f {
+    let s1 = sin(cp.w * 4.0 + 0.6) * cos(cp.z * 3.0 - 0.4);
+    let s2 = sin(cp.z * 3.6 + 2.0) * sin(cp.w * 3.2 + 1.1);
+    let other = smoothstep(0.30, 0.50, s2);
+    let lush = smoothstep(0.12, 0.32, s1) * (1.0 - other);
+    let sparse = smoothstep(0.22, 0.42, -s1) * (1.0 - other);
+    return vec3f(lush, sparse, other);
+}
+
+// What the variants add to the ground of one table cell: a (grass cover, grass height, forest, scrub),
+// b (sand, stones, bare rock, pools), w wetness.
+struct VaryAdd { a: vec4f, b: vec4f, w: f32 };
+fn vary_add(b: u32, cell: i32, vw: vec3f) -> VaryAdd {
+    let o = (i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * VARY_VEC4;
+    let side = select(0, 2, vw.y > 0.0);
+    let ws = select(vw.x, vw.y, vw.y > 0.0);
+    var r = VaryAdd(BV.rows[o + side] * ws, BV.rows[o + side + 1] * ws, dot(BV.rows[o + 6].xyz, vw));
+    if (vw.z > 0.0) {
+        r.a += BV.rows[o + 4] * vw.z;
+        r.b += BV.rows[o + 5] * vw.z;
+    }
+    return r;
+}
+
 // The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
 fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let g = f32(BIOME_GRID);
@@ -909,6 +940,17 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     for (var k = 0; k < BIOME_VEC4; k++) {
         v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
     }
+    // the variants of the biomes here: what they add is blended exactly as the rows are
+    let vw = variant_weights(cp);
+    let varied = vw.x + vw.y + vw.z > 0.0;
+    var add = VaryAdd(vec4f(0.0), vec4f(0.0), 0.0);
+    if (varied) {
+        let q0 = vary_add(b, c, vw);
+        let q1 = vary_add(b, c + 1, vw);
+        let q2 = vary_add(b, c + BIOME_GRID, vw);
+        let q3 = vary_add(b, c + BIOME_GRID + 1, vw);
+        add = VaryAdd(mix(mix(q0.a, q1.a, fx), mix(q2.a, q3.a, fx), fy), mix(mix(q0.b, q1.b, fx), mix(q2.b, q3.b, fx), fy), mix(mix(q0.w, q1.w, fx), mix(q2.w, q3.w, fx), fy));
+    }
     // inside one biome the forest still follows the temperature: more conifers towards the cold
     v[3].y = clamp(v[3].y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
     let w = azonal_weights(b, cp, alt, slope);
@@ -916,7 +958,22 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         let wk = w[k];
         if (wk > 0.0) {
             for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
+            if (varied) {
+                let q = vary_add(b, BIOME_GRID * BIOME_GRID + k, vw);
+                add = VaryAdd(mix(add.a, q.a, wk), mix(add.b, q.b, wk), mix(add.w, q.w, wk));
+            }
         }
+    }
+    if (varied) {
+        v[0].w = clamp(v[0].w + add.a.x, 0.0, 1.0);
+        v[2].w = clamp(v[2].w + add.a.y, 0.1, 2.0);
+        v[3].x = clamp(v[3].x + add.a.z, 0.0, 1.0);
+        v[5].w = clamp(v[5].w + add.a.w, 0.0, 1.0);
+        v[1].w = clamp(v[1].w + add.b.x, 0.0, 1.0);
+        v[4].x = clamp(v[4].x + add.b.y, 0.0, 1.0);
+        v[4].y = clamp(v[4].y + add.b.z, 0.0, 1.0);
+        v[4].z = clamp(v[4].z + add.b.w, 0.0, 1.0);
+        v[3].w = clamp(v[3].w + add.w, 0.0, 1.0);
     }
     return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
 }

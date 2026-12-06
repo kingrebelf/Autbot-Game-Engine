@@ -16,6 +16,8 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const MAX_STAMPS: usize = 128;
 /// size of the `Planets` uniform block: 8 bodies, 96 recipe layers, the grass node and cell
+/// Size of the `BiomeVary` uniform block of shaders/planet.wgsl: per body and biome table cell `VARY_VEC4` vec4s.
+pub const VARY_SIZE: u64 = (8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4 * 16) as u64;
 pub const PLANETS_SIZE: u64 = 8 * 272 + 96 * 64 + 64 + 16 + 8 * (crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4 * 16) as u64 + (crate::biomes::GRID * crate::biomes::GRID * 16) as u64; // (ground agent) + climate fields per body, the biome table, the terrain shape fields and one per-biome shape table
 const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
@@ -204,6 +206,8 @@ pub struct FrameData<'a> {
     pub water_nodes: &'a [Node],
     /// the `Planets` uniform block (see shaders/planet.wgsl)
     pub planets: &'a [u8],
+    /// the `BiomeVary` uniform block (variants inside the biomes of the same bodies)
+    pub biome_vary: &'a [u8],
     /// (ground agent) a body in `planets` has a terrain shape field: draw with the pipelines that have it compiled in
     pub shaped: bool,
     /// one transform per vegetation tile slot
@@ -246,6 +250,7 @@ pub struct Renderer {
     globals_buf: wgpu::Buffer,
     stamps_buf: wgpu::Buffer,
     planets_buf: wgpu::Buffer,
+    vary_buf: wgpu::Buffer,
     pass_buf: wgpu::Buffer,
     shadow_tex: wgpu::Texture,
     shadow_layers: Vec<wgpu::TextureView>,
@@ -518,6 +523,7 @@ impl Renderer {
         let globals_buf = buf(&device, "globals", std::mem::size_of::<Globals>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
         let stamps_buf = buf(&device, "stamps", (MAX_STAMPS * 48) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let planets_buf = buf(&device, "planets", PLANETS_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let vary_buf = buf(&device, "biome variants", VARY_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let pass_buf = buf(&device, "pass", PASS_STRIDE * 8, wgpu::BufferUsages::UNIFORM | copy_dst);
         let (shadow_tex, shadow_layers) = Self::make_shadow(&device, shadow_res);
         let sky_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -607,6 +613,8 @@ impl Renderer {
                     count: None,
                 },
                 uniform_entry(9, false, ALL),
+                // variants inside the biomes (biomes.rs `vary_rows`)
+                uniform_entry(12, false, ALL),
                 // local lights (lights.rs)
                 uniform_entry(11, false, ALL),
                 // last frame's finished colour (for reflections in water)
@@ -639,7 +647,7 @@ impl Renderer {
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
         let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf)
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf)
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1039,6 +1047,7 @@ impl Renderer {
             globals_buf,
             stamps_buf,
             planets_buf,
+            vary_buf,
             pass_buf,
             shadow_tex,
             shadow_layers,
@@ -1237,6 +1246,7 @@ impl Renderer {
         sky_map: &wgpu::TextureView,
         planets: &wgpu::Buffer,
         lights: &wgpu::Buffer,
+        vary: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals bg"),
@@ -1254,6 +1264,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 9, resource: planets.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(feedback.2) },
                 wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
             ],
         })
     }
@@ -1285,7 +1296,7 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf);
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf);
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
@@ -1608,6 +1619,9 @@ impl Renderer {
         }
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
+        }
+        if f.biome_vary.len() as u64 == VARY_SIZE {
+            q.write_buffer(&self.vary_buf, 0, f.biome_vary);
         }
         let n_xf = f.tile_xf.len().min(self.total_slots as usize);
         if n_xf > 0 {

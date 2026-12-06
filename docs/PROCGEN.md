@@ -303,6 +303,29 @@ lava fields...) keep their own terrain rules. With seed 244 all 26 biomes are wi
 point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125); another seed needs its own spawn
 (the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
 
+**Variants inside a biome.** One biome is not one look. Inside every biome the seed lays out regions some 400 m
+to 1.5 km across with soft, irregular borders, and each is one of the biome's variants:
+
+| Variant | Forests | Grasslands | Hot desert | Tundra, heath, bog, marsh, alpine |
+| --- | --- | --- | --- | --- |
+| `lush` | closed young forest, thicket, more undergrowth | tall grass and flowers | cactus and shrub country with scattered acacias and palms | shrub tundra, tall heather, wooded bog, willow carr, alpine meadow |
+| `sparse` | open woodland, grass between the trees | short grass with bare soil and stones | stone pavement (reg) with a few cacti | fellfield, grass moor, pool complex, open water, scree |
+| `other` | meadow country with groves | groves and shrubs | the dune sea: bare sand, no plants at all | wet sedge with pools, wet peat, sphagnum lawn, mudflat, bare slabs |
+| `old` (plants only) | old growth: few big trees, little under them | | | |
+
+About a fifth of the land goes to each of `lush`, `sparse` and `other`; a quarter stays the plain biome. The
+ground agrees with the plants: the variants change the same values the terrain and the grass read (grass cover
+and height, tree cover, scrub, sand, stones, bare rock, pools, wetness), so a dune sea is bare sand on the ground
+too. Colours, snow and the conifer share stay the biome's own. Each variant is a `Pole` in the biome's row in
+`src/biomes.rs` (`lush`, `sparse`, `other`, `old`): numbers added to the row's ground values, multipliers for the
+closeness of the woods, the undergrowth, the loose stones and the tree size, lone plants added, and species
+favoured or held back. A row that names none gets mild ones derived from its own values (`auto_pole`), so a new
+biome has variants from the start. `list_biomes` shows them per biome under `variants`. The flora dial
+`variation` scales all of it: `set_terrain {body, flora: {variation: 0}}` gives one look per biome again,
+`{biomes: {hot_desert: {variation: 0}}}` does so for one biome (console: `planet flora variation:0`).
+Where the regions lie follows two slow fields the climate already works out (`Climate::variant`, twin
+`variant_weights` in `planet.wgsl`); the table the shaders read is the `BiomeVary` uniform block.
+
 **Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
 like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
 defaults to 1, and a body without the block is generated exactly as before.
@@ -318,6 +341,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather, dwarf shrubs, sagebrush and bunch grass (`sagebrush`, `bunchgrass` in a biome list or `species`) |
 | `grass_height` | 0.2 to 3 | height of the grass blades |
 | `rock_scale`, `rock_density` | 0.2 to 6, 0 to 5 | loose stones (and the size of boulders) |
+| `variation` | 0 to 2 | how different the regions inside one biome are (see "Variants inside a biome" below): 0 = every biome looks the same all over, 1 = as the library says |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
 | `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
 | `fauna_scale` | 0.1 to 10 | reserved: the engine has no animals yet. Stored and returned, changes nothing. |

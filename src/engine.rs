@@ -1036,6 +1036,7 @@ impl Engine {
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
+        let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
@@ -1100,6 +1101,10 @@ impl Engine {
                 let n = crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4;
                 for (k, v) in c.lut.iter().enumerate() {
                     biome_lut[gi * n + k] = v.to_array();
+                }
+                let n = crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4;
+                for (k, v) in c.vary.iter().enumerate() {
+                    biome_vary[gi * n + k] = v.to_array();
                 }
             }
             for (k, l) in d.layers.iter().enumerate() {
@@ -1405,6 +1410,7 @@ impl Engine {
             shadow_nodes,
             water_nodes,
             planets,
+            biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
             tile_xf,
             tile_aux,
@@ -3379,6 +3385,7 @@ pub struct FrameOwned {
     pub shadow_nodes: Vec<Node>,
     pub water_nodes: Vec<Node>,
     pub planets: Vec<u8>,
+    pub biome_vary: Vec<u8>,
     pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
@@ -3408,6 +3415,7 @@ impl FrameOwned {
             shadow_nodes: &self.shadow_nodes,
             water_nodes: &self.water_nodes,
             planets: &self.planets,
+            biome_vary: &self.biome_vary,
             shaped: self.shaped,
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
