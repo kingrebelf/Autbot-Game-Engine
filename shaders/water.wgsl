@@ -176,6 +176,30 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-path * 0.42), 0.0, 1.0);
-    let a = max(alpha, fres);
+    var a = max(alpha, fres);
+    // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
+    // carry in over the shallows and leave behind as they run out.
+    if (i.depth < 1.3 && dist < 1500.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+        let wp = wpos_from_rel(i.body, i.rel);
+        let t = G.cam_pos.w;
+        let fine = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, t * 0.08)), 3, 1u, 71u).x;
+        let lump = vnoise3(wpos_add(wp, vec3f(t * 0.05, 0.0, -t * 0.04)), 5, 5u, 72u).x;
+        let ph = i.depth * 8.0 + t * 0.8 + lump * 3.0;
+        let band = pow(0.5 + 0.5 * sin(ph), 8.0) * (1.0 - smoothstep(0.08, 1.0, i.depth)) * smoothstep(-0.3, 0.4, lump);
+        // lace: foam is a net of bubbles with holes; along the waterline it comes and goes and
+        // swells and thins with each small wave, with a faint wash of it reaching further out
+        let gap = smoothstep(-0.35, 0.30, vnoise3(wp, 5, 3u, 73u).x);
+        let pulse = 0.5 + 0.5 * sin(t * 0.8 + lump * 3.0);
+        let lace = smoothstep(-0.20, 0.30, fine);
+        let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
+        let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
+        var foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace));
+        foam *= 1.0 - smoothstep(500.0, 1500.0, dist);
+        if (foam > 0.0) {
+            let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+            col = mix(col, foam_col, foam);
+            a = max(a, foam);
+        }
+    }
     return vec4f(apply_fog(col, i.rel), a);
 }
