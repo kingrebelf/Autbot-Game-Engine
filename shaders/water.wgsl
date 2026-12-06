@@ -35,6 +35,7 @@ struct VOut {
     @location(1) up: vec3f,
     @location(2) depth: f32,
     @location(3) @interpolate(flat) body: u32,
+    @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
 };
 
@@ -91,6 +92,10 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     o.up = rot * gp.dir;
     o.depth = wl - bed;
     o.flow = flow;
+    o.warm = 0.0;
+    if (biome_mode(b)) {
+        o.warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[b].az2.z - pow(abs(gp.dir.y), 1.4) * 1.02 * climate_gradient(b));
+    }
     o.body = b;
     return o;
 }
@@ -222,10 +227,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653); // 1 / 1.33^2
     let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
     // light scattered back out of the water body: greener and brighter in the shallows
-    let scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    var scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    // warm seas are clear: pale sand shows through metres of water and the shallows glow turquoise,
+    // shading to deep blue over tens of metres (the band of colour round a tropical coast from the air)
+    if (i.warm > 0.0) {
+        let shelf = exp(-max(i.depth, 0.0) * 0.045);
+        scatter = mix(scatter, mix(vec3f(0.006, 0.030, 0.060), vec3f(0.035, 0.170, 0.150), shelf), i.warm);
+    }
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-path * 0.42), 0.0, 1.0);
+    let alpha = clamp(1.0 - exp(-path * mix(0.42, 0.11, i.warm)), 0.0, 1.0);
     var a = max(alpha, fres);
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.
