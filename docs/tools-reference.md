@@ -592,7 +592,7 @@ Change settings, for example {"tree_distance": 5000, "time_of_day": 19} or {"pre
 | --- | --- | --- | --- |
 | `preset` | string | no | Quality preset to apply first. One of: low, medium, high, ultra, extreme. |
 | `physics` | string | no | Physics preset to apply first: realistic (gravity as the masses give it, air drag, real-time days) or arcade (firm jumps, no air drag, 20-minute days). One of: realistic, arcade. |
-| `weather` | string | no | Weather preset to apply first; sets cloud_cover, rain, fog_density and wind together. One of: clear, fair, cloudy, overcast, drizzle, rain, storm, fog, changing. |
+| `weather` | string | no | Weather preset to apply first; sets cloud_cover, rain, fog_density and wind together. One of: clear, fair, cloudy, overcast, drizzle, rain, storm, fog, snow, blizzard, changing. |
 
 Other parameters are accepted (see description).
 

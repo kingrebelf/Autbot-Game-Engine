@@ -261,7 +261,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // rain: ground and leaves open to the sky are wet, which darkens them and makes them shine
     let wet = G.style.w * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * max(dot(n, s.up), 0.0));
     albedo *= mix(1.0, 0.62, wet);
-    let rough = mix(s.rough, min(s.rough, 0.38), wet * 0.6);
+    // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
+    // steeper and sheltered spots bare first.
+    let lying = snow_lying();
+    let snowy = smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, dot(n, s.up)) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0);
+    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
+    let rough = mix(mix(s.rough, min(s.rough, 0.38), wet * 0.6), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
 
