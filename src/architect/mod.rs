@@ -166,9 +166,23 @@ impl Library {
         let mut shift: Option<Value> = None;
         let era = &self.eras[&p.era];
         let layers: Vec<&Value> = vec![era, &self.regions[&p.region], &self.wealth[&p.wealth], &self.settlements[&p.settlement]];
-        for l in layers {
-            merge(&mut v, &strip(l, &meta));
+        for (i, l) in layers.into_iter().enumerate() {
+            // a region's homes for a tier replace the era's (Japanese villagers live in minka,
+            // not in English cottages with a minka among them)
+            let replace_homes = |v: &mut Value, src: &Value| {
+                if i == 1 {
+                    if let (Some(h), Some(dst)) = (src.get("housing").and_then(|h| h.as_object()), v.get_mut("housing").and_then(|h| h.as_object_mut())) {
+                        for tier in h.keys() {
+                            dst.remove(tier);
+                        }
+                    }
+                }
+            };
+            let flat = strip(l, &meta);
+            replace_homes(&mut v, &flat);
+            merge(&mut v, &flat);
             if let Some(be) = l.get("by_era").and_then(|b| b.get(&p.era)) {
+                replace_homes(&mut v, be);
                 merge(&mut v, be);
             }
             if let Some(n) = l.get("notes").and_then(|n| n.as_array()) {

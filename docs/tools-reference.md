@@ -812,6 +812,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `essentials_only` | boolean | no | Leave out fields and street furniture. |
 | `name` | string | no | Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it. |
 | `build` | boolean | no | Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields). |
+| `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
 | `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
 | `max_entities` | integer | no | Most entities to spawn when building (the engine draws at most 4096). Range 1 to 4096. |
 | `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |

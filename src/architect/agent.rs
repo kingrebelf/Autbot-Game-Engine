@@ -400,6 +400,8 @@ impl Painter<'_> {
             return false;
         }
         self.left -= 1;
+        // rule colours are written as people pick them (sRGB); entity colours are linear
+        let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
         let mut tags = self.tags.clone();
         tags.push(what.into());
         let id = self.e.spawn_entity(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), ..Default::default() });

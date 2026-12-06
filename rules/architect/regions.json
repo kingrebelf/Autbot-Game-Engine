@@ -40,7 +40,7 @@
       "notes": ["Planned capitals on a cardinal grid with walls and gates (Chang'an, Kyoto); buildings face south.", "Courtyard houses (siheyuan) in the north of China; narrow deep shop-houses (machiya) in Japanese towns.", "Temples and pagodas instead of churches; modern cities dense with high-rise apartments; mountain roads tunnel through ridges."],
       "layout": {"orientation": "south"},
       "roads": {"grid_orientation": "north", "alignments": {"mountain": {"tunnels": true, "tunnel_cost": 18}}},
-      "substitute": {"parish_church": "buddhist_temple", "chapel": "buddhist_temple", "church_modern": "buddhist_temple", "baroque_church": "buddhist_temple", "cathedral": "pagoda", "monastery": "buddhist_temple", "manor_house": "siheyuan", "thermae": "hammam"},
+      "substitute": {"parish_church": "buddhist_temple", "chapel": "buddhist_temple", "church_modern": "buddhist_temple", "baroque_church": "buddhist_temple", "cathedral": "pagoda", "monastery": "buddhist_temple", "manor_house": "siheyuan", "thermae": "hammam", "windmill": "watermill"},
       "by_era": {
         "ancient": {"roads": {"pattern": "grid"}},
         "medieval": {"roads": {"pattern": "grid", "grid_spacing_m": [110, 140]}, "housing": {"poor": {"minka": 1}, "working": {"machiya": 1}, "middle": {"machiya": 0.6, "siheyuan": 0.6}, "affluent": {"siheyuan": 1}, "elite": {"siheyuan": 1}}, "landmarks": [{"building": "pagoda", "min_population": 1500, "chance": 0.7, "placement": "centre"}, {"building": "castle_keep", "min_population": 3000, "chance": 0.5, "placement": "high_ground"}]},

@@ -280,7 +280,8 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
             if round >= 2 && radius < grown * 1.5 {
                 radius = (radius * 1.12).min(grown * 1.5);
             }
-            gn.branches(centre, radius, &infill, 2.0);
+            let spacing = (gn.rs.layout.setback_front_m[1] + gn.rs.layout.setback_rear_m + 6.0).max(gn.rs.layout.depth_m[0] * 0.6).max(14.0);
+            gn.branches_spaced(centre, radius, &infill, 2.0, spacing);
             gn.prune_plots();
             gn.plots(centre, radius, households, mean_hh);
         }
@@ -694,6 +695,13 @@ impl Gen<'_> {
 
     /// Side streets branching off existing roads, curving to join others.
     fn branches(&mut self, centre: Vec2, radius: f32, class: &str, density: f32) {
+        self.branches_spaced(centre, radius, class, density, 0.0);
+    }
+
+    /// Side streets off the existing ones. With `spacing` > 0 (infill lanes) a new lane takes
+    /// its own line instead of joining the old ones, and is dropped when much of it runs closer
+    /// than `spacing` to another road (it would only cut plots, not add any).
+    fn branches_spaced(&mut self, centre: Vec2, radius: f32, class: &str, density: f32, spacing: f32) {
         let parents: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().map(|r| (r.xz(), r.width_m)).collect();
         let mut made = 0;
         let cap = ((radius / 40.0).powf(1.4) * density) as usize + 2;
@@ -715,11 +723,35 @@ impl Gen<'_> {
                     continue;
                 }
                 let start = p + nrm * (w * 0.5 + 1.0);
-                if self.route_road(class, start, end, "branch", true).is_some() {
+                if let Some(id) = self.route_road(class, start, end, "branch", spacing <= 0.0) {
+                    if spacing > 0.0 && self.crowded(id, spacing) {
+                        self.plan.roads.retain(|r| r.id != id);
+                        continue;
+                    }
                     made += 1;
                 }
             }
         }
+    }
+
+    /// Whether more than a quarter of road `id` (away from its ends) runs within `spacing` m
+    /// of another road.
+    fn crowded(&self, id: usize, spacing: f32) -> bool {
+        let Some(r) = self.plan.roads.iter().find(|r| r.id == id) else { return false };
+        let pts = r.xz();
+        let len = geom::poly_len(&pts);
+        let others: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().filter(|o| o.id != id).map(|o| (o.xz(), o.width_m * 0.5)).collect();
+        let (mut near, mut n) = (0, 0);
+        let mut s = spacing.min(len * 0.25);
+        while s < len - spacing.min(len * 0.25) {
+            let (p, _) = geom::poly_at(&pts, s);
+            n += 1;
+            if others.iter().any(|(o, hw)| geom::dist_point_poly(p, o).0 < spacing + hw + r.width_m * 0.5) {
+                near += 1;
+            }
+            s += 4.0;
+        }
+        n == 0 || near * 4 > n
     }
 
     fn walls(&mut self, centre: Vec2, radius: f32) {
