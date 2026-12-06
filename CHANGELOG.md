@@ -6,6 +6,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Seasons (audit W9)
 - New world setting `season` (0 spring, 1 summer, 2 autumn, 3 winter, fractions blend, the value wraps) and console command `season spring|summer|autumn|winter|auto|<number>`. The default 1 is the look the world had.
+- The ground follows the season too: grass on the terrain and far meadows turns straw, the far forest turns with the near trees and stands bare in winter, conifers stay green.
+- Rivers no longer cost frame time where there are none: nodes no river can reach skip the river work, and running water has no straight foam streaks.
 - Broadleaf trees and shrubs follow it: pale new leaves and thinner crowns in spring; in autumn every tree turns on its own calendar and in its own colour (birch, willow and larch yellow, maple orange to red, beech copper, oak russet), the outside of a crown first; then the leaves come down spray by spray and winter crowns are bare twigs and branches, with oak, beech and saplings holding some dead brown leaves. Shadows thin with the crowns. Conifers, palms, cacti, savanna and rainforest trees stay as they are.
 - Far trees (impostors) take the same colours and lose their leaves at the same time as the trees near the camera.
 - Grass, ferns, tall grass and flowers: fresh green in spring, drier in autumn, mostly straw and shorter in winter; flowers and some herbs die back for the winter.
