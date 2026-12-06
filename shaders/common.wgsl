@@ -135,6 +135,12 @@ fn sky_radiance(d: vec3f) -> vec3f {
 // diffuse sky light needs most of that factor back or open shade comes out several times too dark.
 const SKY_FILL: f32 = 2.6;
 
+// Seen from space the sky look-up is a daytime sky (see sky.wgsl); this is how much of it a
+// surface with this up vector gets: all by day, none on the night side. 1 on the ground.
+fn sky_day(up: vec3f) -> f32 {
+    return mix(1.0, smoothstep(-0.12, 0.22, dot(up, G.sun_true.xyz)), G.space.w);
+}
+
 fn sky_ambient(n: vec3f) -> vec3f {
     // Cheap irradiance: blend of zenith and horizon sky, weighted by normal.
     let up = sky_radiance(vec3f(0.0, 1.0, 0.0));
