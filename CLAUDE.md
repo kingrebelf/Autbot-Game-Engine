@@ -67,7 +67,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
-- `set_terrain {body, preset | terrain | biome | seed | biomes}` changes how a body is generated.
+- `set_terrain {body, preset | terrain | biome | seed | biomes | climate | flora | shape}` changes how a body is generated.
 - **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
   (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 26 Earth biomes
   (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
@@ -80,6 +80,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   undergrowth_scale: 2, grass_height: 0.5, species: {tree_fern: 5, oak: 0}, biomes: {savanna: {tree_density: 0.3}}}}`.
   Every dial is 1 by default. Presets: `earth`, `jurassic`, `carboniferous`, `ice_age`, `miniature`, `overgrown`
   (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`.
+- **How drastic or level the land is:** `set_terrain {body, shape: "gentle"}` or `{shape: {relief: 0.7, ruggedness: 1,
+  mountain_height: 1, valley_depth: 1, valley_width: 1, flatness: 2, cliffiness: 0, max_slope: 35,
+  biomes: {taiga: {ruggedness: 2}}}}`. Every knob is 1 by default (`max_slope` is degrees, 0 = off). Presets: `default`,
+  `gentle`, `flat`, `dramatic`, `plateau`, `playable` (console: `planet shape gentle`, `planet shape relief:0.5
+  taiga.ruggedness:2`, `planet new 42 all shape:gentle`). `get_body` shows `shape_in_effect` and `walkability`
+  (share of the land under 30 degrees). The slope cap holds for at least 99% of the land and lowers mountains to do it.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 

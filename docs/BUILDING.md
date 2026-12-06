@@ -4,21 +4,34 @@
 
 - [Supported platforms](#supported-platforms)
 - [What you need (Windows)](#what-you-need-windows)
+- [What you need (Linux)](#what-you-need-linux)
+- [What you need (macOS)](#what-you-need-macos)
 - [Get the source](#get-the-source)
 - [Build](#build)
 - [Tests](#tests)
 - [Continuous integration](#continuous-integration)
 - [Project configuration](#project-configuration)
+- [Release packages](#release-packages)
 - [Logging](#logging)
-- [Linux and macOS notes (unverified)](#linux-and-macos-notes-unverified)
 
 ## Supported platforms
 
-| Platform | Status |
-| --- | --- |
-| Windows 10 / 11, x64, MSVC toolchain | Built and tested. This is the only verified platform. |
-| Windows with the GNU toolchain (`x86_64-pc-windows-gnu`) | Not tested for this version. |
-| Linux, macOS | **Untested.** The code has no Windows-specific parts and all dependencies are cross-platform (wgpu supports Vulkan and Metal), so it may build and run, but nobody has checked. The `.bat` and `.ps1` helper scripts are Windows-only. |
+| Platform | Graphics API | Status |
+| --- | --- | --- |
+| Windows 10 / 11, x64, MSVC toolchain | DirectX 12 or Vulkan | Built, tested and linted by CI on every push. Played and benchmarked on an RTX 4090. |
+| Linux x64 (X11 or Wayland) | Vulkan | Built, tested and linted by CI on every push (Ubuntu). Built, all tests including the GPU tests passed, rendered and benchmarked on Ubuntu 26.04 with an NVIDIA V100S (driver 580). Not yet played in a desktop window. |
+| macOS 11 or newer, Apple Silicon and Intel | Metal | Built, tested and linted by CI on every push (Apple Silicon runner). Release packages hold one universal binary. Not yet played on a real Mac. |
+| Windows with the GNU toolchain (`x86_64-pc-windows-gnu`) | | Compiles (used for cross-builds from Linux); not part of CI. |
+
+The engine code has no platform-specific parts apart from small differences in its error messages: winit opens the
+window and wgpu picks the graphics API. The launchers differ per system:
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Play | `Play Autbot.bat` | `./play.sh` | `Play Autbot.command` (double-click) or `./play.sh` |
+| Check what is installed | `setup.bat` | `./setup.sh` | `./setup.sh` |
+| Benchmark | `bench.bat` | `./bench.sh` | `./bench.sh` |
+| Engine program | `autbot.exe` | `autbot` | `autbot` |
 
 ## What you need (Windows)
 
@@ -41,6 +54,36 @@
 
 No other tools, SDKs or assets are required. Open a **new** terminal after installing so the tools are on the `PATH`.
 
+## What you need (Linux)
+
+1. **Rust**, stable, 1.88 or newer: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+2. **A C compiler and linker:** `sudo apt install build-essential pkg-config` (Debian, Ubuntu),
+   `sudo dnf install gcc pkgconf-pkg-config` (Fedora) or `sudo pacman -S base-devel` (Arch).
+   No X11 or Wayland development packages are needed: winit loads those libraries when the game starts.
+3. **A Vulkan driver** to run the result. NVIDIA's proprietary driver includes Vulkan; for AMD and Intel install
+   Mesa's (`sudo apt install mesa-vulkan-drivers`). `vulkaninfo --summary` (package `vulkan-tools`) should list
+   your graphics card. A desktop session (X11 or Wayland) is needed to play; `autbot headless` and `autbot shot`
+   run without one.
+
+With several graphics cards (a GPU server, for example) the engine uses the first high-performance one. To pick
+another, use the Vulkan device-select layer with the card's PCI address (`MESA_VK_DEVICE_SELECT=list ./autbot`
+lists them):
+
+    DRI_PRIME=pci-0000_0a_00_0 MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 ./autbot shot --out a.png
+
+Software Vulkan (lavapipe / llvmpipe) is not enough: the engine needs storage buffers larger than its 128 MB limit.
+
+## What you need (macOS)
+
+1. **Xcode command line tools** (the linker): `xcode-select --install`
+2. **Rust**, stable, 1.88 or newer: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+3. **macOS 11 or newer.** The engine draws with Metal. Apple Silicon (M1 or newer) is recommended; Intel Macs with
+   a Metal GPU work at lower quality presets.
+
+Notes for Mac players: hold `fn` for the `F1`-`F12` keys on a laptop keyboard (`H` and `T` also open the controls
+and the console). Downloaded release packages are not notarised, so run `xattr -dr com.apple.quarantine .` in the
+unpacked folder once, or right-click `Play Autbot.command` and choose Open.
+
 ## Get the source
 
     git clone https://github.com/kingrebelf/Autbot-Game-Engine.git
@@ -50,7 +93,8 @@ The repository is private at the time of writing, so you need access to it.
 
 ### Let the script check for you
 
-    setup.bat
+    setup.bat            (Windows)
+    ./setup.sh           (Linux, macOS)
 
 `setup.bat` runs `install.ps1`, which checks for Rust, the MSVC host, the C++ build tools and lists your graphics
 cards. For anything missing it prints the command to install it. It never installs or downloads anything itself.
@@ -60,16 +104,22 @@ cards. For anything missing it prints the command to install it. It never instal
 does the same check and then, after asking for confirmation, runs `cargo build --release` and copies the result
 to `autbot.exe` in the project folder. Add `-Yes` to skip the question.
 
+`./setup.sh` does the same on Linux and macOS: it checks Rust, the C linker (Xcode command line tools on a Mac)
+and the graphics driver. `./setup.sh --build` builds after asking and copies the result to `./autbot`; add
+`--yes` to skip the question.
+
 ## Build
 
 In the project folder:
 
     cargo build --release
 
-The executable is `target\release\autbot.exe`. `Play Autbot.bat` finds it there (or as `autbot.exe` in the
-project folder) and builds it itself if neither exists. Or run it directly:
+The executable is `target\release\autbot.exe` on Windows and `target/release/autbot` on Linux and macOS. The
+launchers (`Play Autbot.bat`, `play.sh`, `Play Autbot.command`) find it there (or next to themselves as `autbot.exe`
+or `autbot`) and build it themselves if neither exists. Or run it directly:
 
-    target\release\autbot.exe
+    target\release\autbot.exe      (Windows)
+    ./target/release/autbot        (Linux, macOS)
 
 In Git Bash, add cargo to the path first if it is not found: `export PATH="$HOME/.cargo/bin:$PATH"`.
 
@@ -108,8 +158,10 @@ scene loading, the tool registry, the request envelope) and the command-line tes
 Tests that need a graphics card (starting the engine, rendering, a round trip through the API) are skipped
 unless you ask for them:
 
-    set AUTBOT_GPU_TESTS=1
+    set AUTBOT_GPU_TESTS=1                (Windows cmd)
     cargo test --release
+
+    AUTBOT_GPU_TESTS=1 cargo test --release   (Linux, macOS)
 
 A smoke test calls every tool with valid and invalid arguments over both transports. It needs Python 3 and
 nothing else. For `http`, start an engine on a spare port first; `mcp` starts its own:
@@ -129,10 +181,11 @@ Lint with the same exception the CI uses:
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request, on a hosted Windows runner: release build,
-`cargo test --release` and clippy, all with `--locked`. Hosted runners have no graphics card, so the GPU tests
-only run in an optional second job on a self-hosted runner, enabled by setting the repository variable
-`AUTBOT_GPU_RUNNER` to `true`.
+`.github/workflows/ci.yml` runs on every push and pull request, on hosted Windows, Linux (Ubuntu) and macOS (Apple
+Silicon) runners: release build, `cargo test --release`, clippy, all with `--locked`, then a syntax and
+executable-bit check of the shell launchers and a quick run of `autbot version` and `autbot tools`. Hosted runners
+have no usable graphics card, so the GPU tests only run in an optional second job on a self-hosted runner (labels
+`self-hosted` and `gpu`, any system), enabled by setting the repository variable `AUTBOT_GPU_RUNNER` to `true`.
 
 ## Project configuration
 
@@ -162,6 +215,21 @@ only run in an optional second job on a self-hosted runner, enabled by setting t
 | `pollster` | Blocking on wgpu's async start-up calls |
 | `anyhow`, `log`, `env_logger` | Errors and logging |
 
+## Release packages
+
+`.github/workflows/release.yml` builds a ready-to-play package for each system:
+
+| Package | Contents |
+| --- | --- |
+| `AutbotEngine-windows-x64.zip` | `autbot.exe`, the `.bat` launchers and `install.ps1` |
+| `AutbotEngine-linux-x64.tar.gz` | `autbot`, `play.sh`, `setup.sh`, `bench.sh` |
+| `AutbotEngine-macos-universal.tar.gz` | one `autbot` for Apple Silicon and Intel (built for macOS 11+, ad-hoc signed), `Play Autbot.command`, the shell launchers |
+
+Each also holds `scenes/`, `docs/`, the README, licence and agent briefings. Shaders are compiled into the program.
+
+- **Make a release:** `git tag v0.2.0 && git push origin v0.2.0`. The packages are attached to a new GitHub release.
+- **Just the packages:** Actions > Release > Run workflow. They appear as downloads on the workflow run.
+
 ## Logging
 
 The engine logs to the terminal. The default level is `info` for the engine and `warn` for the graphics stack.
@@ -171,13 +239,3 @@ Set the `RUST_LOG` environment variable for more:
     target\release\autbot.exe
 
 To see graphics-layer detail, use `RUST_LOG=info,wgpu_core=info,wgpu_hal=info`.
-
-## Linux and macOS notes (unverified)
-
-If you try it:
-
-    cargo build --release
-    ./target/release/autbot shot --out test.png
-
-On Linux, winit and wgpu usually need the development packages for your windowing system (X11 or Wayland) and a
-Vulkan driver. Please report what you find; see [CONTRIBUTING.md](../CONTRIBUTING.md).

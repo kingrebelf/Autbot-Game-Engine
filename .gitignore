@@ -14,3 +14,6 @@ autbot_crash.log
 # Engine branding (splash screen, logo, icon) is part of the repository.
 !assets/branding/
 !assets/branding/*
+
+# Built engine copied next to play.sh on Linux and macOS.
+/autbot

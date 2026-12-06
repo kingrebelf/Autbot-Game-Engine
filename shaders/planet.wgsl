@@ -28,13 +28,15 @@ struct Body {
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
     az1: vec4f,      // rows 4..7
     az2: vec4f,      // row 8
+    shape0: vec4f,   // terrain shape field (shape.rs): x: 1 = on; y: flatness; z: cliffiness; w: slope cap (tangent)
+    shape1: vec4f,   // x: kappa of the slope cap (0 = no cap); y: flatness noise k | n << 16 (bits); z: 1 = shape_lut is this body's
 };
 
 struct Layer {
-    u: vec4u,        // noise | remap << 8 | op << 16 | (mask + 1) << 24, k, n, octaves
-    v: vec4f,        // amplitude, lo, hi, power
+    u: vec4u,        // noise | remap << 8 | op << 16 | (mask + 1) << 24 | shape class << 28, k, n, octaves
+    v: vec4f,        // amplitude (blend: strength), lo, hi, power
     w: vec4f,        // bias, mask_bias, mask_scale, target
-    x: vec4f,        // blend_lo, blend_hi, seed (bits), unused
+    x: vec4f,        // blend_lo, blend_hi, seed (bits), slope potential per metre of amplitude
 };
 
 // One quadtree node of a cube-sphere face.
@@ -57,6 +59,9 @@ struct Planets {
     grass_cell: vec4i,  // camera cell x, y on its face; w = face
     // biome table per body: 64 climate cells (temperature across, moisture down) and 9 azonal rows, 5 values each
     lut: array<vec4f, 3504>,
+    // per-biome terrain shape of the body the camera is on: one entry per climate cell, 16-bit fixed point (4096 = 1):
+    // x: relief | ruggedness << 16, y: mountains | valleys << 16, z: flatness | cliffiness << 16, w: slope cap
+    shape_lut: array<vec4u, 64>,
 };
 
 struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index), (fraction, radius), (height, kind, falloff, _)
@@ -288,10 +293,21 @@ fn body_sea(b: u32) -> f32 { return PL.bodies[b].rot0.w; }
 fn body_seed(b: u32) -> u32 { return bitcast<u32>(PL.bodies[b].rot1.w); }
 fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
 
-// Height above the datum radius at p (a point on the datum sphere of body b,
-// in body space) with up = normalize(p). Twin of BodyData::height_base.
-fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
+// What the layer loop hands to the shape field. Twin of Sums in src/shape.rs (see there).
+struct LayerSums {
+    h: f32, hr: f32,                       // the height; the height without the blend layers (river cuts)
+    mtn: f32, rug: f32, carve: f32,        // what the mountain, rugged and carved-valley layers added, as left in h ...
+    mtn_r: f32, rug_r: f32, carve_r: f32,  // ... and in full, as in hr
+    tc: f32,                               // the share of h that is the river cuts' target level
+    pm: f32, pr: f32,                      // slope potential of the mountain and rugged layers
+    pbw: f32, pbt: f32, pc: f32,           // and of the river cuts and carved valleys
+};
+
+// The recipe's layers at p (a point on the datum sphere of body b, in body space) with
+// up = normalize(p). Twin of BodyData::height_layers.
+fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var h = PL.bodies[b].cam_f.w;
+    var s = LayerSums(0.0, h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let sea = body_sea(b);
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
@@ -301,19 +317,20 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
         let noise = l.u.x & 0xffu;
         let remap = (l.u.x >> 8u) & 0xffu;
         let op = (l.u.x >> 16u) & 0xffu;
-        let mask = l.u.x >> 24u;
+        let mask = (l.u.x >> 24u) & 0xfu;
+        let lclass = l.u.x >> 28u;
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
         if (mf == 0.0) { continue; }
         let k = i32(l.u.y);
         let n = l.u.z;
         let oct = min(l.u.w, g_octcap);
-        let s = bitcast<u32>(l.x.z);
+        let sd = bitcast<u32>(l.x.z);
         var v = 0.0;
-        if (noise == 1u) { v = erosion3(p, k, n, oct, s, up); }
-        else if (noise == 2u) { v = ridged3(p, k, n, oct, s); }
-        else if (noise == 3u) { v = craters3(p, k, n, oct, s); }
-        else { v = fbm3(p, k, n, oct, s); }
+        if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
+        else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
+        else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
+        else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, 0.0); }
         else if (remap == 3u) { v = 1.0 - smoothstep(l.v.y, l.v.z, abs(v)); }
@@ -322,19 +339,173 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
             reg[i] = v * mf;
         } else if (op == 2u) {
             reg[i] = v;
-            var t = v * mf;
+            var t = v * mf * l.v.x;
             if (l.x.y > l.x.x) { t *= smoothstep(sea + l.x.x, sea + l.x.y, h); }
-            h = mix(h, sea + l.w.w, clamp(t, 0.0, 1.0));
+            t = clamp(t, 0.0, 1.0);
+            let reach = t / max(v, 0.000001) * l.x.w;
+            let tgt = sea + l.w.w;
+            h = mix(h, sea + l.w.w, t);
+            // the cut takes the same share off everything that was there before it
+            let keep = 1.0 - t;
+            s.mtn *= keep;
+            s.rug *= keep;
+            s.carve *= keep;
+            s.tc = s.tc * keep + t * tgt;
+            s.pbw += reach;
+            s.pbt += reach * tgt;
         } else {
             reg[i] = v;
-            h += l.v.x * (v + l.w.x) * mf;
+            let d = l.v.x * (v + l.w.x) * mf;
+            h += d;
+            s.hr += d;
+            if (lclass == 1u) {
+                s.mtn += d;
+                s.mtn_r += d;
+                s.pm += abs(l.v.x * mf) * l.x.w;
+            } else if (lclass == 2u) {
+                s.rug += d;
+                s.rug_r += d;
+                s.pr += abs(l.v.x * mf) * l.x.w;
+            } else if (lclass == 3u) {
+                s.carve += d;
+                s.carve_r += d;
+                s.pc += abs(l.v.x * mf) * l.x.w;
+            }
         }
+    }
+    s.h = h;
+    return s;
+}
+
+// The height from the layers alone, without the shape field (the climate's rain shadow reads this;
+// the field reads the climate). Twin of BodyData::height_layers(..).h.
+fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
+    return terrain_layers(b, p, up).h;
+}
+
+// ----------------------------------------------------------------- terrain shape field
+// Twin of src/shape.rs (Shape::flat_mul, field_q, field_apply): keep the numbers the same, a test compares them.
+
+// The shape field is compiled in only where a shaped body is in the system: the renderer builds the
+// pipelines that read terrain heights twice, and the second set has this constant set to true
+// (Renderer::module_shaped). With the field merely present behind a uniform test, every terrain,
+// shadow, water and grass vertex of an unshaped planet paid for it (2 ms a frame at High 1440p).
+const SHAPE_CODE: bool = false;
+fn shape_on(b: u32) -> bool { return SHAPE_CODE && PL.bodies[b].shape0.x != 0.0; }
+fn shape_has_lut(b: u32) -> bool { return PL.bodies[b].shape1.z != 0.0; }
+
+// The multipliers of one place (FieldQ in shape.rs); rug and mtn already hold the flatness.
+struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32 };
+
+fn shape_cell_a(c: i32) -> vec4f {
+    let u = PL.shape_lut[c];
+    return vec4f(f32(u.x & 0xffffu), f32(u.x >> 16u), f32(u.y & 0xffffu), f32(u.y >> 16u)) * (1.0 / 4096.0);
+}
+fn shape_cell_b(c: i32) -> vec4f {
+    let u = PL.shape_lut[c];
+    return vec4f(f32(u.z & 0xffffu), f32(u.z >> 16u), f32(u.w & 0xffffu), 0.0) * (1.0 / 4096.0);
+}
+
+// Share of the rugged and mountain layers left by the flatness knob; f = the "level country" noise (0..1).
+fn flat_mul(f: f32, flat: f32) -> f32 {
+    if (flat >= 1.0) {
+        let x = 1.0 - 2.0 * min((flat - 1.0) / 3.0, 1.0);
+        let th = 0.5 + 0.6 * x * abs(x);
+        return 1.0 - 0.88 * smoothstep(th - 0.08, th + 0.08, f);
+    }
+    return 1.0 + 0.8 * (1.0 - flat) * (1.0 - smoothstep(0.42, 0.58, f));
+}
+
+// What the multipliers at p are read from: (temperature, moisture, the "level country" noise 0..1); the
+// temperature is -1 on a body without per-biome rules. h = the height of the broad land there (shape_land),
+// which is what places the biomes for the shape. Twin of Shape::field_cf.
+fn shape_cf(b: u32, p: WPos, up: vec3f, h: f32) -> vec3f {
+    let s0 = PL.bodies[b].shape0;
+    var cf = vec3f(-1.0, 0.0, 0.5);
+    if (shape_has_lut(b)) {
+        cf = vec3f(climate_point(b, p, up, h).xy, 0.5);
+    }
+    if (shape_has_lut(b) || s0.y != 1.0 || s0.z > 1.0) {
+        let kn = bitcast<u32>(PL.bodies[b].shape1.y);
+        cf.z = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 3u, body_seed(b) ^ 0xf1a7u) * 0.5 + 0.5;
+    }
+    return cf;
+}
+
+// The multipliers of a place from its shape_cf.
+fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
+    let s0 = PL.bodies[b].shape0;
+    var a = vec4f(1.0);
+    var c = vec4f(s0.yzw, 0.0);
+    if (cf.x >= 0.0) {
+        let cp = cf.xy;
+        let g = f32(BIOME_GRID);
+        let x = clamp(cp.x * g - 0.5, 0.0, g - 1.0);
+        let y = clamp(cp.y * g - 0.5, 0.0, g - 1.0);
+        let x0 = min(i32(floor(x)), BIOME_GRID - 2);
+        let y0 = min(i32(floor(y)), BIOME_GRID - 2);
+        // (the same ecotone as the biome table: the ground changes where the plants and colours do, and never in a step)
+        let fx = smoothstep(0.25, 0.75, x - f32(x0));
+        let fy = smoothstep(0.25, 0.75, y - f32(y0));
+        let i = y0 * BIOME_GRID + x0;
+        a = mix(mix(shape_cell_a(i), shape_cell_a(i + 1), fx), mix(shape_cell_a(i + BIOME_GRID), shape_cell_a(i + BIOME_GRID + 1), fx), fy);
+        c = mix(mix(shape_cell_b(i), shape_cell_b(i + 1), fx), mix(shape_cell_b(i + BIOME_GRID), shape_cell_b(i + BIOME_GRID + 1), fx), fy);
+    }
+    let f = cf.z;
+    let fm = flat_mul(f, c.x);
+    return ShapeQ(a.x, a.y * fm, a.z * fm, a.w, c.y, c.z, f);
+}
+
+// The broad land without mountains, hills and river cuts.
+fn shape_land(s: LayerSums) -> f32 { return s.hr - s.mtn_r - s.rug_r - s.carve_r; }
+
+// The shaped height of a place.
+fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
+    let zl = zero_level(b);
+    let kappa = PL.bodies[b].shape1.x;
+    var mm = q.mtn;
+    var mr = q.rug;
+    var mv = 1.0;
+    let land = shape_land(s);
+    if (kappa > 0.0) {
+        // slope cap: lower the mountain and rugged layers where they could be steeper than allowed,
+        // then make the valley cuts shallower where their walls would still be
+        let sc = min(q.tcap / max(kappa * q.rel * (mm * s.pm + mr * s.pr), 0.000001), 1.0);
+        mm *= sc;
+        mr *= sc;
+        let h0 = land + mm * s.mtn_r + mr * s.rug_r + q.val * s.carve_r;
+        mv = min(q.tcap / max(kappa * q.rel * q.val * (abs(h0 * s.pbw - s.pbt) + s.pc), 0.000001), 1.0);
+    }
+    let mc = q.val * mv;
+    // u: the share of the river cuts that is taken back (a biome's valley_depth below 1, or the slope cap)
+    let u = 1.0 - min(q.val, 1.0) * mv;
+    var h = s.h + u * (land - (s.h - s.mtn - s.rug - s.carve - s.tc)) - u * s.tc;
+    h += mm * (s.mtn + u * (s.mtn_r - s.mtn)) - s.mtn;
+    h += mr * (s.rug + u * (s.rug_r - s.rug)) - s.rug;
+    h += mc * (s.carve + u * (s.carve_r - s.carve)) - s.carve;
+    h += (q.rel - 1.0) * (h - zl);
+    let a0 = h - zl;
+    if (q.cliff > 1.0 && a0 > 0.0) {
+        // terraces: level benches 70 m apart with a steep riser between; the levels drift with the flatness noise
+        let k = min((q.cliff - 1.0) * 0.5, 1.0) * smoothstep(4.0, 30.0, a0);
+        let wob = (q.f - 0.5) * 60.0;
+        let u = (a0 + wob) * (1.0 / 70.0);
+        let fl = floor(u);
+        let at = (fl + smoothstep(0.3, 0.7, u - fl)) * 70.0 - wob;
+        h += (at - a0) * k;
     }
     return h;
 }
 
+// Height above the datum radius at p, shape field included, before terrain edits. Twin of BodyData::height_base.
+fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
+    let s = terrain_layers(b, p, up);
+    if (!shape_on(b)) { return s.h; }
+    return shape_apply(b, s, shape_q(b, shape_cf(b, p, up, shape_land(s))));
+}
+
 fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
-    var h = terrain_height_base(b, p, up);
+    var h = terrain_height_shaped(b, p, up);
     let n = u32(G.world.w);
     for (var i = 0u; i < n; i++) {
         let st = stamps[i];
@@ -345,6 +516,56 @@ fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
         if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
     }
     return h;
+}
+
+// The terrain edits on top of a height.
+fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
+    var h = h_in;
+    let n = u32(G.world.w);
+    for (var i = 0u; i < n; i++) {
+        let st = stamps[i];
+        if (st.ci.w != i32(b)) { continue; }
+        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
+        if (t <= 0.0) { continue; }
+        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
+    }
+    return h;
+}
+
+// ----------------------------------------------------------------- shape multipliers, baked
+// Finding a place's multipliers means finding its climate (six noise sums and the broad land upwind),
+// which cost more than the terrain itself when every vertex of every pass did it. So they are worked
+// what they are read from (shape_cf: temperature, moisture and one noise, all of which change smoothly) is
+// worked out once per terrain node on a grid of 17 x 17 points (every second vertex; shape_bake.wgsl,
+// kept until the node goes); the vertices read between those points and look the multipliers up
+// (shape_q_node in terrain.wgsl and water.wgsl). The node's place in that table rides in bits 16..30 of
+// Node.info.
+const SHAPE_ROW: u32 = 17u;
+const SHAPE_TEXELS: u32 = 289u;
+const SHAPE_NO_SLOT: u32 = 0x7fffu;
+fn node_slot(node: Node) -> u32 { return (node.info >> 16u) & 0x7fffu; }
+
+// terrain_height with the multipliers handed in (those of a place a step away will do: they change over
+// hundreds of metres).
+fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
+    let s = terrain_layers(b, p, up);
+    var h = s.h;
+    if (shape_on(b)) { h = shape_apply(b, s, q); }
+    return stamp_height(b, p, h);
+}
+
+// terrain_height, and the multipliers it found on the way.
+struct HeightQ { h: f32, q: ShapeQ };
+fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
+    let s = terrain_layers(b, p, up);
+    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5));
+    if (shape_on(b)) {
+        o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
+        o.h = shape_apply(b, s, o.q);
+    }
+    o.h = stamp_height(b, p, o.h);
+    return o;
 }
 
 // 1 where vegetation may grow, 0 inside flatten/clear edits.

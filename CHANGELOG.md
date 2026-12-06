@@ -14,6 +14,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - **Licence:** now the Autbot Engine License, MIT plus a condition that games show the unchanged splash first
   and do not use the Autbot name or logo as their own.
 
+### Windows, Linux and macOS
+
+- **Runs on all three.** New launchers for Linux and macOS: `./play.sh`, `Play Autbot.command` (double-click on a
+  Mac), `./setup.sh` (checks Rust, the linker and the graphics driver; `--build` builds) and `./bench.sh`.
+  Error messages now give advice for the system you are on (DirectX 12/Vulkan, Vulkan or Metal).
+- **CI on three systems.** Every push is built, tested and linted on Windows, Linux and macOS.
+- **Release packages.** Pushing a `v*` tag builds a Windows zip, a Linux tarball and a universal macOS tarball
+  (Apple Silicon and Intel) and attaches them to a GitHub release.
+
 ### Destruction, phase 1: trees you can chop
 
 - **Destruction profiles per game.** `static`, `light` (the default), `survival`, `sandbox`, `warfare`, `arcade`,

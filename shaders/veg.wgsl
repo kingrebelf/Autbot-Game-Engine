@@ -309,7 +309,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 // how much of the sun the relief around it hides. Nothing here is noise: the result is a function of
 // the view ray only, so it holds still under TAA and moves correctly with the camera.
 fn relief_depth(layer: i32) -> f32 {
-    var d = array<f32, 18>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018, 0.009);
+    var d = array<f32, 18>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.04, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018, 0.009);
     return d[clamp(layer, 0, 17)];
 }
 
@@ -318,6 +318,17 @@ struct Relief {
     h: f32,      // height there, 1 = top of the relief
     sun: f32,    // 1 = the sun reaches the point, 0 = a ridge stands in the way
 };
+
+// How far a texture coordinate moves when the shaded point moves by `lat` (metres, render frame) along
+// the surface; duv1/duv2 are that coordinate's screen derivatives. Lets several projections of one
+// surface (triplanar rock) follow a single relief trace.
+fn relief_uv(duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, lat: vec3f) -> vec2f {
+    let r1 = cross(dp2, n);
+    let r2 = cross(n, dp1);
+    let det = dot(dp1, r1);
+    if (abs(det) < 1e-14) { return vec2f(0.0); }
+    return vec2f(dot(r1 * duv1.x + r2 * duv2.x, lat), dot(r1 * duv1.y + r2 * duv2.y, lat)) / det;
+}
 
 // n: surface normal, view: towards the eye, depth: metres (already faded by distance).
 fn relief_trace(layer: i32, uv: vec2f, duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, view: vec3f, depth: f32) -> Relief {
@@ -659,6 +670,24 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
         }
+        // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
+        // projection that faces the surface most squarely, and the point found under the surface is
+        // then looked up in all three projections, so they stay registered with each other.
+        var rock_h = 1.0;
+        let rock_m = relief_depth(layer) * (1.0 - smoothstep(8.0, 15.0, dist));
+        if (rock_m > 0.001) {
+            let wa = abs(on);
+            var ru = pz; var rg1 = gz1; var rg2 = gz2;
+            if (wa.x >= wa.y && wa.x >= wa.z) { ru = px; rg1 = gx1; rg2 = gx2; } else if (wa.y >= wa.z) { ru = py; rg1 = gy1; rg2 = gy2; }
+            let rl = relief_trace(layer, ru, rg1, rg2, dp1, dp2, m.normal, view, rock_m);
+            let ndv_r = dot(m.normal, view);
+            let lat = -(view - m.normal * ndv_r) * (rock_m * (1.0 - rl.h) / max(ndv_r, 0.28));
+            px += relief_uv(gx1, gx2, dp1, dp2, m.normal, lat);
+            py += relief_uv(gy1, gy2, dp1, dp2, m.normal, lat);
+            pz += relief_uv(gz1, gz2, dp1, dp2, m.normal, lat);
+            rock_h = rl.h;
+            m.sun = rl.sun;
+        }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
         let a0 = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
@@ -731,7 +760,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.roughness = mix(m.roughness, 0.95, moss);
         }
         if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
-        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
+        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt

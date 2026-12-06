@@ -21,6 +21,28 @@ pub const GROUND_PEBBLES: u32 = 5;
 pub const GROUND_ROCK: u32 = 6;
 pub const GROUND_SAND: u32 = 7;
 
+/// The relief rule for the ground (the same rule as `vegtex::SURF_RELIEF_M` for bark): how deep each
+/// layer really is, in metres, and where its heights lie in the alpha of its first texture (lowest,
+/// highest: the layers are stamped, not normalised, and other blends read those raw heights). Within
+/// about 8 m the terrain shader traces the view ray through this height field (parallax, the layer's own
+/// shadow towards the sun, darker cavities); it fades out by 15 m. The top of the relief is the mesh
+/// surface, so whatever stands on the mesh still stands on the ground.
+/// `ground_relief()` in shaders/terrain.wgsl holds the same numbers (checked by a test).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const GROUND_RELIEF: [[f32; 3]; 8] = [
+    [0.012, 0.11, 0.45], // leaf litter: leaves and twigs lying on one another
+    [0.008, 0.06, 0.79], // needle carpet
+    [0.015, 0.13, 0.36], // bare soil, dry mud: crumbs and clods
+    [0.020, 0.18, 0.44], // moss cushions
+    [0.004, 0.08, 0.86], // turf: the soil between the blades is nearly flat
+    [0.035, 0.10, 0.91], // scree and gravel: stones standing proud
+    [0.050, 0.07, 0.69], // bedrock: blocks with open joints
+    [0.006, 0.33, 0.49], // sand
+];
+/// Depth of the sun cracks in dry mud, which the shader draws by rule (`MUD_CRACK_M` in terrain.wgsl).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const MUD_CRACK_M: f32 = 0.015;
+
 fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
@@ -517,9 +539,12 @@ pub(crate) fn rock(n: usize) -> Layer {
         let (e0, e1) = (edge(bi), edge(bi + 1));
         let bed = bi.rem_euclid(BEDS);
         let hb = hashf(bed, 5, 631);
-        // some beds are massive: the bedding plane above them is healed
-        let open: f32 = if hashf(bed, 7, 632) > 0.4 { 1.0 } else { 0.0 };
-        let d_bed = (vv - e0).min((e1 - vv) + (1.0 - open) * 9.0) / BEDS as f32;
+        // some beds are massive: the bedding plane above them is healed (seen from both sides: the bed
+        // above a healed plane used to draw its half of the seam anyway, a groove with one wall)
+        let is_open = |b: i32| -> f32 { if hashf(b.rem_euclid(BEDS), 7, 632) > 0.4 { 1.0 } else { 0.0 } };
+        let (open, open_lo) = (is_open(bed), is_open(bed - 1));
+        let (d_lo, d_hi) = ((vv - e0) / BEDS as f32, (e1 - vv) / BEDS as f32);
+        let d_bed = (d_lo + (1.0 - open_lo) * 9.0).min(d_hi + (1.0 - open) * 9.0);
         // joints: each bed breaks into blocks of its own width
         let blocks = 1 + (hashf(bed, 9, 633) * 2.6) as i32;
         // joints lean and wander instead of running plumb
@@ -543,12 +568,22 @@ pub(crate) fn rock(n: usize) -> Layer {
         // tile read as a stamped motif across a whole cliff. The shader draws them in world space.
         let _ = (joint, frac);
         let crack = seam;
+        // The height map can only carry what its texels resolve (15 mm each on the ground). A groove
+        // two texels wide, or a step from one bed to the next within one texel, comes back from the
+        // bilinear filter as full depth at every texel column and half depth between them wherever it
+        // runs at an angle to the grid, and the relief trace (terrain.wgsl) showed that as a row of
+        // pits one texel apart along every bedding plane. So in the height the seam is at least five
+        // texels wide at half its depth, and a bed reaches its own level over five texels; the colour
+        // keeps the narrow dark line.
+        let groove = 1.0 - smoothstep01(d_bed / (0.0052 * wide.max(1.0)));
+        let ramp = |d: f32| 0.5 - 0.5 * smoothstep01(d / 0.0026);
+        let hb_h = hb + (hashf((bed - 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_lo) + (hashf((bed + 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_hi);
         // rounded arrises: blocks fall away towards their edges
         let round = (-d_bed / 0.012).exp();
         let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
         // blocks stand proud or have dropped out; each face is slightly out of true
         let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
-        let h = (0.55 + (hb - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - crack * 0.36).clamp(0.0, 1.0);
+        let h = (0.55 + (hb_h - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - groove * 0.36).clamp(0.0, 1.0);
         // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
         let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
         c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);
@@ -612,6 +647,26 @@ mod tests {
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&full)));
+        }
+    }
+
+    /// The shader keeps its own copy of the relief table: it must be the one above, and the height
+    /// ranges in it must be where the textures' heights really lie.
+    #[test]
+    fn shader_relief_table_matches() {
+        let src = include_str!("../shaders/terrain.wgsl");
+        let a = src.find("var d = array<vec3f, 8>(").expect("relief table in terrain.wgsl");
+        let body = &src[a..a + src[a..].find("return d[").unwrap()];
+        let nums: Vec<f32> = body.lines().skip(1).flat_map(|l| l.split("//").next().unwrap().split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|t| if t.contains('.') { t.parse().ok() } else { None }).collect::<Vec<f32>>()).collect();
+        let want: Vec<f32> = GROUND_RELIEF.iter().flatten().copied().collect();
+        assert_eq!(nums, want, "ground_relief() in terrain.wgsl differs from GROUND_RELIEF");
+        assert!(src.contains(&format!("const MUD_CRACK_M: f32 = {MUD_CRACK_M:?};")), "MUD_CRACK_M differs");
+        for (i, ly) in build_ground(1024).iter().enumerate() {
+            let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
+            h.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let q = |f: f32| h[((h.len() - 1) as f32 * f) as usize];
+            let [_, lo, hi] = GROUND_RELIEF[i];
+            assert!((q(0.02) - lo).abs() < 0.03 && (q(0.98) - hi).abs() < 0.03, "layer {i}: heights lie in {:.2}..{:.2}, the table says {lo}..{hi}", q(0.02), q(0.98));
         }
     }
 
@@ -784,8 +839,22 @@ mod tests {
         let _ = img.save(format!("{dir}/leaf_cards.png"));
     }
 
+    /// Where the heights of each layer lie (alpha of the first texture), for the relief table:
+    /// `cargo test --release ground_height_stats -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ground_height_stats() {
+        let n = 1024;
+        for (i, ly) in build_ground(n).iter().enumerate() {
+            let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
+            h.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let q = |f: f32| h[((h.len() - 1) as f32 * f) as usize];
+            println!("layer {i}: min {:.3} p2 {:.3} p10 {:.3} p50 {:.3} p90 {:.3} p98 {:.3} max {:.3}", h[0], q(0.02), q(0.1), q(0.5), q(0.9), q(0.98), h[h.len() - 1]);
+        }
+    }
+
     /// Visual check without a GPU: `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored`
-    /// writes each layer's albedo and a sun-lit preview (albedo x N.L x AO, light from the upper left).
+    /// writes each layer's sun-lit preview (albedo x N.L x AO, light from the upper left) and its height map.
     #[test]
     #[ignore]
     fn dump_ground() {
@@ -813,6 +882,9 @@ mod tests {
                 }
             }
             let _ = lit.save(format!("{dir}/ground_{i}_lit.png"));
+            // the height map the relief is traced in (alpha of the first texture), as stored: 8 bits
+            let hgt = image::GrayImage::from_fn(n as u32, n as u32, |x, y| image::Luma([(ly.a[(n - 1 - y as usize) * n + x as usize][3].clamp(0.0, 1.0) * 255.0).round() as u8]));
+            let _ = hgt.save(format!("{dir}/ground_{i}_height.png"));
         }
     }
 }
