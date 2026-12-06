@@ -68,7 +68,34 @@ const LOWPOLY_CODE: bool = false;
 
 // Low-poly art style: the one flat colour of a ground facet, from what the vertex knows of its
 // biome, slope, height and tree cover. No texture, no detail: the facets and their colours are the look.
-fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, conif: f32, canopy: f32) -> vec3f {
+// ------------------------------------------------------------------ rock types
+// The bedrock of a region, from the seed, over tens of kilometres: (granite, limestone, sandstone,
+// basalt), summing to 1, with a few kilometres of mixed ground between regions. `p` is the point
+// on the datum sphere (so a cliff is one rock from foot to top). Twin of BodyData::rock_kind.
+fn rock_kind(b: u32, p: WPos) -> vec4f {
+    let s = body_seed(b);
+    let u = vnoise3(p, 1, 15u, s ^ 0x51u).x + 0.35 * vnoise3(p, 1, 13u, s ^ 0x52u).x;
+    let v = vnoise3(p, 1, 15u, s ^ 0x53u).x + 0.35 * vnoise3(p, 1, 13u, s ^ 0x54u).x;
+    let gx = smoothstep(-0.05, 0.05, u);
+    let gy = smoothstep(-0.05, 0.05, v);
+    return vec4f((1.0 - gx) * (1.0 - gy), gx * (1.0 - gy), (1.0 - gx) * gy, gx * gy);
+}
+// What each rock does to the grey rock texture's colour. `red`: sandstone from buff (0) to red (1).
+const ROCK_GRANITE: vec3f = vec3f(1.20, 1.12, 1.12);
+const ROCK_LIME: vec3f = vec3f(1.42, 1.37, 1.22);
+const ROCK_SAND_BUFF: vec3f = vec3f(1.42, 1.02, 0.62);
+const ROCK_SAND_RED: vec3f = vec3f(1.22, 0.56, 0.34);
+const ROCK_BASALT: vec3f = vec3f(0.20, 0.21, 0.24);
+fn rock_tint(w: vec4f, red: f32) -> vec3f {
+    return ROCK_GRANITE * w.x + ROCK_LIME * w.y + mix(ROCK_SAND_BUFF, ROCK_SAND_RED, red) * w.z + ROCK_BASALT * w.w;
+}
+// one band of a banded rock: a value 0..1 per bed, blended over the bedding planes
+fn bed_tone(t: f32, seed: u32) -> f32 {
+    let k = i32(floor(t));
+    return mix(hashf(k, 5, seed), hashf(k + 1, 5, seed), smoothstep(0.35, 0.65, t - floor(t)));
+}
+
+fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, conif: f32, canopy: f32, rk: vec3f) -> vec3f {
     let flags = body_flags(b);
     let wl = g_wl;
     let wet_world = (flags & 1u) != 0u;
@@ -103,7 +130,7 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
         col = mix(col, vec3f(0.40, 0.34, 0.22), 1.0 - smoothstep(wl + 0.3, wl + 2.2, h));
         col = mix(col, vec3f(0.17, 0.17, 0.12), 1.0 - smoothstep(wl - 3.0, wl - 0.5, h));
     }
-    let rock = vec3f(0.235, 0.228, 0.212) * bs.c.rgb;
+    let rock = vec3f(0.235, 0.228, 0.212) * bs.c.rgb * rk;
     col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
     col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
     var broadleaf = vec3f(0.070, 0.160, 0.036);
@@ -128,10 +155,11 @@ fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
         o = mix(c, c * vec3f(1.50, 1.46, 0.72), (1.0 - smoothstep(4.2, 4.95, tl)) * 0.9);
     } else {
         // summer to winter: dull yellow, the crown's own autumn colour, brown, bare
-        let u = (sw + off - 1.5) / 0.6;
+        // (yellow species turn before russet ones, and each tree differs more: veg.wgsl's turning time)
+        let h = 0.08 + 0.55 * fract(r * 5.31 + 0.2);
+        let u = (sw + clamp(off * 1.3 + (0.45 - h) * 0.27, -0.45, 0.35) - 1.5) / 0.6;
         let p = clamp(select(u, 1.0 + (u - 1.0) * 0.667, u > 1.0), 0.0, 2.2);
         let l = clamp(dot(c, vec3f(0.25, 0.60, 0.15)) / 0.066, 0.45, 1.6);
-        let h = 0.08 + 0.55 * fract(r * 5.31 + 0.2);
         var peak = mix(vec3f(0.235, 0.165, 0.024), vec3f(0.220, 0.104, 0.024), smoothstep(0.0, 0.4, h));
         peak = mix(peak, vec3f(0.160, 0.046, 0.022), smoothstep(0.4, 0.72, h));
         var a = mix(vec3f(0.150, 0.140, 0.030), peak, smoothstep(0.40, 1.0, p));
@@ -140,7 +168,8 @@ fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
         shed = smoothstep(1.95, 2.85, sw + max(off, -0.25) * 0.6);
     }
     // a bare wood from far off: grey-brown twigs and the floor between them
-    return mix(o, vec3f(0.074, 0.064, 0.052) * (0.8 + 0.4 * r), shed);
+    // (a haze of twigs, (0.100, 0.086, 0.074) over a sixth of the view, with the litter showing through)
+    return mix(o, mix(vec3f(0.080, 0.066, 0.048), vec3f(0.100, 0.086, 0.074), 0.17) * (0.8 + 0.4 * r), shed);
 }
 
 fn canopy_fade(dist: f32) -> f32 {
@@ -585,7 +614,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         // every facet near the eye a slightly different tone (from its own height: stable from frame to
         // frame); none further out, where it would only make a mosaic of the big far cells
         let tone = 1.0 + (fract(h * 3.17 + slope * 91.0) - 0.5) * 0.07 * (1.0 - smoothstep(40.0, 140.0, dist));
-        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy) * tone, 1.0 + dens * (1.0 - cf));
+        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy, rock_tint(rock_kind(b, gp.wp), 0.4)) * tone, 1.0 + dens * (1.0 - cf));
     }
     return o;
 }
@@ -1049,6 +1078,16 @@ fn terrain_material(i: VOut) -> GroundMat {
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
     if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
+    // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
+    var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
+    var rk_red = 0.0;
+    var rk_tint = vec3f(1.0);
+    if (rock_w > 0.0 || peb_w > 0.0) {
+        let dp = wpos_add(wp, (up * rot) * (-h));
+        rk_k = rock_kind(b, dp);
+        if (rk_k.z > 0.0) { rk_red = smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x); }
+        rk_tint = rock_tint(rk_k, rk_red);
+    }
     // Sand at the waterline.
     let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
 
@@ -1291,6 +1330,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         // (biomes: a stone pavement to the horizon must not show its tile: beyond 6 to 24 m it keeps its tone, not its stones)
         if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, mix(textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb, bs.b.rgb * 0.78, bs.e.w * 0.7) * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
+        pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, 0.8), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
@@ -1301,6 +1341,11 @@ fn terrain_material(i: VOut) -> GroundMat {
     // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
     // and everything faded by them showed the triangles as blocks).
     let bed_px = dist * 1.6 * G.screen.w * sqrt(max(slope * (2.0 - slope), 0.0));
+    var bed_y = h;
+    // how strongly this rock is bedded and jointed, and how much of the texture's blocks it keeps
+    let rk_bed = dot(rk_k, vec4f(0.10, 1.0, 0.75, 0.15));
+    let rk_joint = dot(rk_k, vec4f(0.50, 1.0, 0.30, 0.70));
+    let rk_flat = dot(rk_k, vec4f(0.90, 0.0, 0.50, 0.50));
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
@@ -1366,7 +1411,7 @@ fn terrain_material(i: VOut) -> GroundMat {
                 let f = clamp((tc - f32(lo)) / f32(hi - lo), 0.0, 1.0);
                 // one bed in four is flush with the sheet; ledges also die out along the face
                 let stepped = step(0.25, hashf(lo, 17, 74u)) * smoothstep(-0.6, -0.2, broken + (hashf(lo, 23, 74u) - 0.5) * 0.7);
-                cut = near_bed * stepped;
+                cut = near_bed * stepped * rk_bed;
                 if (cut > 0.0) {
                     // The steps are fixed on the rock: which part of a bed is riser and which is tread
                     // depends only on the angle of the face, never on where it is seen from (an earlier
@@ -1407,8 +1452,9 @@ fn terrain_material(i: VOut) -> GroundMat {
             let t2 = yb * (1.0 / 14.0) + 0.30 * sin(yb * 0.09 + 0.4) + 5.1;
             var s2 = rock_strata(t2, bed_px * (1.0 / 14.0), 73u, sa, ca, sa, ca, sh, su);
             var s1 = rock_strata(t1, bed_px * (1.0 / 3.2), 72u, sa, ca, sa, ca, sh, su);
-            s2.y *= far_w;
-            s1.y *= far_w;
+            s2.y *= far_w * rk_bed;
+            s1.y *= far_w * rk_bed;
+            bed_y = yb;
             var sn = geo_n;
             sn = mix(sn, mix(riser_n, bedn, s2.x), s2.y * 0.9);
             sn = mix(sn, mix(riser_n, bedn, s1.x), s1.y * 0.9);
@@ -1493,6 +1539,13 @@ fn terrain_material(i: VOut) -> GroundMat {
         let rside = st_side;
         if (rside < 1.0) { rk0 = ground_layer(G_ROCK, pr.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
         var rk = ground_steep_o(G_ROCK, rk0, pr, d3x, d3y, geo_n, near_w, rside, 1.0, rk_ox, rk_oz);
+        // massive and fine-grained rocks show little of the texture's blocks and beds
+        if (rk_flat > 0.0) {
+            let mean = textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_ROCK, 9.0).rgb;
+            rk.a = vec4f(mix(rk.a.rgb, mean * (0.93 + 0.14 * var2), rk_flat * 0.85), rk.a.a);
+            rk.b = vec4f(rk.b.xy * (1.0 - 0.7 * rk_flat), rk.b.z, mix(rk.b.w, 1.0, 0.5 * rk_flat));
+            rk.w *= 1.0 - 0.7 * rk_flat;
+        }
         // the floor of a joint sees a slit of sky
         {
             let cav = 1.0 - 0.55 * rk_on * pow(1.0 - rk_h, 1.5);
@@ -1550,6 +1603,9 @@ fn terrain_material(i: VOut) -> GroundMat {
                     joint_g += sd * (sign(off) * o * 0.7);
                 }
             }
+            jc *= rk_joint;
+            jsoft *= rk_joint;
+            joint_g *= rk_joint;
             rk.a = vec4f(rk.a.rgb * (1.0 - 0.52 * jc) * (1.0 + 0.10 * jsoft * (1.0 - jc)), rk.a.a - 0.3 * jc);
             rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * jc));
             joint_g *= rock_w;
@@ -1573,6 +1629,58 @@ fn terrain_material(i: VOut) -> GroundMat {
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
         rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
+        // The rock's own colour and grain.
+        {
+            var kg = ROCK_GRANITE;
+            var kl = ROCK_LIME;
+            var ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, rk_red);
+            var kb = ROCK_BASALT;
+            let b1 = bed_tone(bed_y * (1.0 / 0.9) + 0.3, 62u) - 0.5;
+            let f1 = 1.0 - smoothstep(0.3, 1.2, bed_px);
+            if (rk_k.x > 0.0) {
+                // granite: crystals of a centimetre (pale feldspar, grey quartz, black mica), pinker in patches
+                let sf = 1.0 - smoothstep(0.004, 0.020, fpx);
+                if (sf > 0.0) {
+                    let sp = vnoise3(wp, 96, 0u, 63u).x;
+                    kg *= 1.0 + sf * (0.20 * sp - 0.38 * smoothstep(0.38, 0.62, sp));
+                }
+                kg *= mix(vec3f(0.94, 0.98, 1.0), vec3f(1.08, 0.97, 0.94), var1);
+                // no beds: a few curved joints metres apart cut it into rounded slabs, each a shade of its own
+                let jf = 1.0 - smoothstep(0.15, 0.7, fpx);
+                if (jf > 0.0) {
+                    let jw = vnoise3(wp, 1, 3u, 66u);
+                    let c = cells3(wpos_add(wp, jw.yzw * 1.5), 1, 3u, 67u);
+                    // (a joint runs for a while and dies out: half the net is closed)
+                    let open = smoothstep(-0.30, 0.10, vnoise3(wp, 1, 4u, 68u).x + 0.3 * jw.x);
+                    kg *= mix(1.0, (0.95 + 0.10 * c.y) * (1.0 - 0.28 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.x))), jf);
+                }
+            }
+            if (rk_k.y > 0.0) {
+                // limestone: bed after bed a shade paler or greyer
+                kl *= 1.0 + 0.22 * b1 * f1;
+            }
+            if (rk_k.z > 0.0) {
+                // sandstone: laminae of a few centimetres, beds of a metre, and bands of several metres
+                // that go from buff to red and show from across a valley
+                let lam = bed_tone(bed_y * (1.0 / 0.05), 61u) - 0.5;
+                let b2 = bed_tone(bed_y * (1.0 / 6.0) + 0.25 * sin(bed_y * 0.21), 64u) - 0.5;
+                let f0 = 1.0 - smoothstep(0.02, 0.08, bed_px);
+                let f2 = 1.0 - smoothstep(2.0, 8.0, bed_px);
+                ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, clamp(rk_red + b2 * 0.9 * f2 + b1 * 0.35 * f1, 0.0, 1.0)) * (1.0 + 0.30 * lam * f0 + 0.20 * b1 * f1);
+            }
+            if (rk_k.w > 0.0) {
+                // basalt: columns, polygons of about 0.7 m that stand through the whole flow
+                let cf = (1.0 - smoothstep(0.06, 0.30, fpx)) * smoothstep(0.08, 0.22, slope);
+                if (cf > 0.0) {
+                    let c = cells3(wpos_add(wp, (up * rot) * (-h)), 3, 1u, 65u);
+                    kb *= mix(1.0, (0.72 + 0.56 * c.y) * (1.0 - 0.65 * (1.0 - smoothstep(0.0, max(0.05, fpx * 2.5), c.x))), cf);
+                }
+                // weathered brown rinds here and there
+                kb *= mix(vec3f(1.0), vec3f(1.5, 1.15, 0.85), smoothstep(0.55, 0.85, var1));
+            }
+            rk.a = vec4f(rk.a.rgb * (kg * rk_k.x + kl * rk_k.y + ks * rk_k.z + kb * rk_k.w), rk.a.a);
+            rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
+        }
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
         g = hblend(g, rk, rock_w);
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
