@@ -340,7 +340,7 @@ pub static BIOMES: &[BiomeDef] = &[
         ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
     BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [1.05, 0.80, 0.60], grass_cover: 0.92, grass_height: 0.45, bare: [0.07, 0.055, 0.05], stones: 0.25, wet: 0.3, pools: 0.04, scrub: 0.62, scrub_tint: [0.062, 0.040, 0.048], forest: 0.03, conifer: 0.6,
         vegetation: &[("heather", 2.0), ("birch", 0.02), ("scots_pine", 0.01), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
-        stand: 0.05, open: 0.5, lush: Pole { scrub: 0.30, grass_height: 0.20, stones: -0.10, under: 1.4, open: 0.25, species: &[("birch", 8.0), ("scots_pine", 10.0), ("fern", 2.0)], ..NP },
+        stand: 0.05, open: 0.5, lush: Pole { scrub: 0.30, grass_height: 0.20, stones: -0.10, under: 1.4, species: &[("fern", 2.0)], ..NP },
         sparse: Pole { scrub: -0.48, grass_height: -0.10, stones: 0.25, bare_rock: 0.10, under: 0.4, open: -0.3, species: &[("heather", 0.25)], ..NP },
         other: Pole { scrub: -0.35, grass_cover: -0.30, pools: 0.14, wet: 0.45, under: 0.5, open: -0.4, species: &[("heather", 0.4), ("mosspad", 1.8)], ..NP }, old: NP,
         ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
