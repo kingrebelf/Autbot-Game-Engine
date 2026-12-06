@@ -404,7 +404,8 @@
     "party_walls": true,
     "max_coverage": 0.9,
     "min_building_gap_m": 1.0,
-    "centre": "none"
+    "centre": "none",
+    "alley_m": 1.5
    },
    "by_era": {
     "modern": {
