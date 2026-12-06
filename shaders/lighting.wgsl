@@ -305,7 +305,74 @@ fn cloud_far_root(b: f32, q: f32, d: f32) -> f32 {
 
 // rgb = light scattered towards the eye by cloud within `t_max` along `dir`, a = how much of what
 // lies behind still gets through. `jitter` 0..1 moves the samples (it changes per pixel and frame).
+// The cloud layer seen from high above, where marching it is neither possible nor needed: one
+// look-up where the ray meets the middle of the layer. Close in it shows the same cumulus as the
+// march; from orbit, where a pixel covers many clouds, it shows weather systems the size of
+// countries instead, swirled and broken up, with clear air between them.
+fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
+    let none = vec4f(0.0, 0.0, 0.0, 1.0);
+    if (G.space.y < 0.5) { return none; }
+    let alt = G.space.x;
+    let rc = G.planet.w + alt;
+    let c = dot(dir, local_up(vec3f(0.0)));
+    let b = rc * c;
+    let hm = 0.5 * (CLOUD_BASE + CLOUD_TOP);
+    let q = (hm - alt) * (2.0 * G.planet.w + hm + alt);
+    let disc = b * b + q;
+    if (c >= 0.0 || disc < 0.0) { return none; }
+    let t = -q / (sqrt(disc) - b);
+    if (t > t_max) { return none; }
+    let w = smoothstep(0.45 * CLOUD_FAR, 0.8 * CLOUD_FAR, t);
+    if (w <= 0.0) { return none; }
+    let rel = dir * t;
+    let upn = local_up(rel);
+    let cosv = max(-dot(dir, upn), 0.06);
+    let foot = t * 0.0012 / cosv;
+    let wide = smoothstep(120.0, 1200.0, foot);
+    let tm = G.cam_pos.w;
+    let p = wpos_from_rel(0u, rel);
+    let pw = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
+    var dens = 0.0;
+    var tex = 0.0;
+    let L = G.sun_dir.xyz;
+    if (wide < 1.0) {
+        // two heights, so edges are soft like the towers they stand for, and a tap towards the sun for relief
+        let lo_d = cloud_shape(p, 0.30, true, 0.0);
+        if (lo_d > 0.0) {
+            let hi_d = cloud_shape(p, 0.65, true, 0.0);
+            dens = (0.35 * lo_d + 0.75 * hi_d) * (1.0 - wide);
+            tex = (hi_d * 1.2 - 0.3 - 1.4 * cloud_shape(wpos_add(p, L * body_rot(0u) * 350.0), 0.65, false, 0.0)) * (1.0 - wide);
+        }
+    }
+    if (wide > 0.0) {
+        let warp = vec3f(fbm3(pw, 4, 18u, 2u, 111u), fbm3(pw, 4, 18u, 2u, 112u), fbm3(pw, 4, 18u, 2u, 113u)) * 32000.0;
+        let pq = wpos_add(pw, warp);
+        let sys = fbm3(pq, 4, 19u, 4u, 110u);
+        let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u, 4u, 114u);
+        tex += wide * tx;
+        let cover = smoothstep(0.10, 0.62, sys + 0.25 * tx);
+        // broken cumulus fields between the systems read as a faint speckle
+        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(1200.0, 4000.0, foot));
+        dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
+    }
+    let op = (1.0 - exp(-dens * 2.2)) * w;
+    if (op < 0.002) { return none; }
+    let cl = dot(upn, L);
+    let day = smoothstep(-0.10, 0.22, cl);
+    let warm = mix(vec3f(1.0, 0.55, 0.30), vec3f(1.0), smoothstep(0.0, 0.35, cl));
+    let sun = G.sun_color.rgb * G.sun_dir.w;
+    let col = sun * day * warm * (0.62 + 0.22 * tex + 0.25 * dens);
+    return vec4f(col * op, 1.0 - op);
+}
+
 fn cloud_march(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
+    let near = cloud_march_near(dir, t_max, jitter);
+    if (G.space.x < CLOUD_TOP + 6000.0) { return near; }
+    let deck = cloud_deck(dir, t_max);
+    return vec4f(near.rgb + near.a * deck.rgb, near.a * deck.a);
+}
+
+fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     let none = vec4f(0.0, 0.0, 0.0, 1.0);
     if (G.space.y < 0.5) { return none; }
     let up = local_up(vec3f(0.0));
