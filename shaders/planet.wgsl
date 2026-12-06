@@ -395,7 +395,7 @@ fn shape_on(b: u32) -> bool { return SHAPE_CODE && PL.bodies[b].shape0.x != 0.0;
 fn shape_has_lut(b: u32) -> bool { return PL.bodies[b].shape1.z != 0.0; }
 
 // The multipliers of one place (FieldQ in shape.rs); rug and mtn already hold the flatness.
-struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32 };
+struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };
 
 fn shape_cell_a(c: i32) -> vec4f {
     let u = PL.shape_lut[c];
@@ -403,7 +403,7 @@ fn shape_cell_a(c: i32) -> vec4f {
 }
 fn shape_cell_b(c: i32) -> vec4f {
     let u = PL.shape_lut[c];
-    return vec4f(f32(u.z & 0xffffu), f32(u.z >> 16u), f32(u.w & 0xffffu), 0.0) * (1.0 / 4096.0);
+    return vec4f(f32(u.z & 0xffffu), f32(u.z >> 16u), f32(u.w & 0xffffu), f32(u.w >> 16u)) * (1.0 / 4096.0);
 }
 
 // Share of the rugged and mountain layers left by the flatness knob; f = the "level country" noise (0..1).
@@ -453,7 +453,7 @@ fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
     }
     let f = cf.z;
     let fm = flat_mul(f, c.x);
-    return ShapeQ(a.x, a.y * fm, a.z * fm, a.w, c.y, c.z, f);
+    return ShapeQ(a.x, a.y * fm * (1.0 - 0.5 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w);
 }
 
 // The broad land without mountains, hills and river cuts.
@@ -503,11 +503,48 @@ fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
     return h;
 }
 
+// What the field adds that depends on the place itself: the buttes of mesa country (cliffiness above 2) and
+// the dunes of the biomes that have them. cut = how far the river cuts lowered the land here (hr - h of the
+// sums), h = the height from shape_apply. Twin of Shape::field_extra (see there).
+fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
+    var o = h;
+    let a0 = h - zero_level(b);
+    let seed = body_seed(b);
+    if (q.cliff > 2.0) {
+        let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+        let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
+        o += min(q.cliff - 2.0, 1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+    }
+    if (q.dune > 0.0) {
+        let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, abs(f32(p.i.y)));
+        // (the noises are read at full detail whatever the distance: the dunes are faded as a whole below)
+        let keep_l = g_lmin;
+        g_lmin = f32(0);
+        let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11u, 2u, seed ^ 0xd00eu));
+        let warp = fbm3(p, 3, 12u, 2u, seed ^ 0xd11eu);
+        let crest = vnoise3(p, 3, 10u, seed ^ 0xd22eu).x * 0.5 + 0.5;
+        g_lmin = keep_l;
+        let u = lattice(p, 5, 10u, vec3i(0)).f.y + 0.5 * warp;
+        var t = u - floor(u);
+        if (p.i.y < 0) { t = 1.0 - t; }
+        let hh = q.dune * open * (8.0 + 22.0 * amp) * (0.55 + 0.45 * crest);
+        let sf = clamp(hh * 0.0108, 0.03, 0.4);
+        var x = (1.0 - t) / sf;
+        if (t < 1.0 - sf) { x = t / (1.0 - sf); }
+        var prof = max(x * x * (2.0 - x) - 0.5 * (1.0 - amp), 0.0);
+        // far terrain, whose grid is too coarse for a slip face, carries the dunes' mean height instead
+        if (keep_l > f32(0)) { prof = mix(amp / f32(3), prof, clamp(f32(60) / keep_l - f32(1), f32(0), f32(1))); }
+        o += hh * prof;
+    }
+    return o;
+}
+
 // Height above the datum radius at p, shape field included, before terrain edits. Twin of BodyData::height_base.
 fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
     let s = terrain_layers(b, p, up);
     if (!shape_on(b)) { return s.h; }
-    return shape_apply(b, s, shape_q(b, shape_cf(b, p, up, shape_land(s))));
+    let q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
+    return shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q));
 }
 
 fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
@@ -557,7 +594,7 @@ fn node_slot(node: Node) -> u32 { return (node.info >> 16u) & 0x7fffu; }
 fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
     let s = terrain_layers(b, p, up);
     var h = s.h;
-    if (shape_on(b)) { h = shape_apply(b, s, q); }
+    if (shape_on(b)) { h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q)); }
     return stamp_height(b, p, h);
 }
 
@@ -565,10 +602,10 @@ fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
 struct HeightQ { h: f32, q: ShapeQ };
 fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
     let s = terrain_layers(b, p, up);
-    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5));
+    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
     if (shape_on(b)) {
         o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
-        o.h = shape_apply(b, s, o.q);
+        o.h = shape_extra(b, p, o.q, s.hr - s.h, shape_apply(b, s, o.q));
     }
     o.h = stamp_height(b, p, o.h);
     return o;

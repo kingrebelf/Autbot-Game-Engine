@@ -109,7 +109,7 @@ measured, with the highest ground above the sea for scale:
 | `gentle` (`rolling`) | rolling country: low rounded mountains, shallow wide valleys, no cliffs | 98% | 600 m |
 | `flat` (`plains`) | plains with low hills, hardly any mountains or valleys | 100% | 130 m |
 | `dramatic` (`epic`) | taller peaks, rougher ground, deeper canyons | 70% | 2,230 m |
-| `plateau` (`mesa`) | tablelands: level tops and benches with cliffs between them | 91% | 917 m |
+| `plateau` (`mesa`) | mesa country: level tops and benches with cliffs between them, and flat-topped mesas and buttes standing on the plains | 86% | under 1,080 m |
 | `playable` (`gameplay`) | slopes capped at 32 degrees, valley floors more than twice as wide: nothing traps a player | 99.7% | 370 m |
 
 A preset can be combined with knobs of your own: `{"preset": "gentle", "relief": 1.5}`. Naming a preset starts
@@ -143,6 +143,20 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   knobs blend across the same border zone as the biome's colours and plants (no step in the ground, on CPU or
   GPU), and they are strongest in the heart of a biome. Biomes placed by the terrain itself (`marsh`,
   `sandy_beach`, `alpine` ...) cannot have shape knobs. Needs a body with a biome mix.
+- **Mesas and buttes.** Above `cliffiness` 2 a second step (`Shape::field_extra`, `shape_extra` in
+  `shaders/planet.wgsl`) raises flat-topped blocks from the open land: a 2 km noise lifts about half of the
+  plains by a low 18 m step, and its higher parts by cliff-ringed tables 80 m and 140 m more. They keep off the
+  shore and out of river cuts. The CPU and the GPU run the same code (the twin test covers it), so collision,
+  `query_terrain` and `walkability` include them.
+- **Dunes.** A biome with `dunes` above 0 in `src/biomes.rs` (the hot desert: 1) gets dune fields from the same
+  step, weighted by how much of that biome's climate a place has, so they fade out across the biome border with
+  no step. Crests run east to west about 205 m apart and wander; each dune is 5 to 30 m high with a long gentle
+  windward side and a slip face at about 31 degrees that faces the pole (away from the midday sun). Fields
+  thin out to bare flats in places, stay off the shore and out of river cuts, and there are none within 5 km of
+  the equator, where the facing would flip. Beyond about 4 km the renderer draws their mean height (a 128 m grid
+  cannot hold a 200 m dune); collision always has the real thing. A biome-mix planet with a dune biome gets a
+  neutral shape block by itself so that this step runs: it then pays the per-node shape lookup described under
+  Cost. Planets without such a biome, and every single-biome planet, are untouched.
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
@@ -156,7 +170,7 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   against 49.6 ms for the same planet without a shape (it was 90.6 ms when every vertex did the lookup).
   The CPU (collision, placement, `query_terrain`) keeps the exact field. Between grid points the drawn ground
   can differ from it; measured on 3,200 land points: by at most 1.2 cm on nodes up to 64 m across (everything within about 190 m of the
-  camera), by 2 mm on average and 0.4 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
+  camera), by 2 mm on average and 1.6 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
   rare points of 4 km nodes (12 km and more away, where a grid cell is 128 m). The test
   `baked_multipliers_stay_close` measures this. The shaders with the shape code are a second set of pipelines
   (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such a body

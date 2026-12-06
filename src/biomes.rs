@@ -74,6 +74,8 @@ pub struct BiomeDef {
     /// low woody cover between the grass (heather, sage, maquis, dwarf shrubs): share of the ground and its colour
     pub scrub: f32,
     pub scrub_tint: [f32; 3],
+    /// dune fields: 1 = the ground is raised into dunes 5 to 30 m high (a height contribution, see `Shape::field_extra`)
+    pub dunes: f32,
     // ---- vegetation
     /// tree cover (0 none, 0.5 woods and clearings as in the temperate default, 1 closed forest)
     pub forest: f32,
@@ -111,6 +113,7 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
         arid: 0.0,
         scrub: 0.0,
         scrub_tint: [0.05, 0.06, 0.03],
+        dunes: 0.0,
         forest: 0.0,
         conifer: 0.0,
         stand: 1.0,
@@ -170,7 +173,7 @@ pub static BIOMES: &[BiomeDef] = &[
         ..b("tropical_rainforest", &["rainforest", "jungle", "tropical"], "closed evergreen jungle on red clay, dripping wet") },
     BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72], arid: 1.0,
         vegetation: &[("date_palm", 0.04), ("acacia", 0.10), ("barrel_cactus", 0.4), ("prickly_pear", 0.3), ("yucca", 0.2), ("pebbles", 0.6)],
-        stand: 0.0, open: 0.002, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
+        stand: 0.0, open: 0.002, dunes: 1.0, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
     BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.05, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
         vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0)],
         stand: 0.0, open: 0.03, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },

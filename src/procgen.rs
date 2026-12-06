@@ -80,7 +80,7 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 /// Lattice cell and in-cell fraction of `p` for a lattice of wavelength
 /// 2^n / k metres. `shift` moves the lattice (in 1/2^n cell units).
 #[inline]
-fn lattice(p: WPos, k: i32, n: u32, shift: IVec3) -> (IVec3, Vec3) {
+pub fn lattice(p: WPos, k: i32, n: u32, shift: IVec3) -> (IVec3, Vec3) {
     let fk = p.f * k as f32;
     let fi = fk.floor();
     let a = IVec3::new(p.i.x.wrapping_mul(k), p.i.y.wrapping_mul(k), p.i.z.wrapping_mul(k)).wrapping_add(fi.as_ivec3()).wrapping_add(shift);
@@ -547,7 +547,8 @@ impl BodyData {
         if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
             let (zl, g) = (if recipe.sea_level.is_some() { sea } else { base }, s.max_gain());
             lo = zl + (lo - zl).min(0.0) * g - 40.0;
-            hi = zl + (hi - zl).max(0.0) * g + 40.0;
+            // (above 2 the flatness noise lifts or drops whole blocks, and buttes stand on the plains: see field_apply, field_extra)
+            hi = zl + (hi - zl).max(0.0) * g + 40.0 + (s.cliff - 2.0).clamp(0.0, 1.0) * 310.0;
         }
         Ok(BodyData {
             name: name.to_string(),
@@ -574,7 +575,10 @@ impl BodyData {
     pub fn height_base(&self, p: WPos, up: Vec3) -> f32 {
         let s = self.height_layers(p, up, u32::MAX);
         match &self.shape {
-            Some(sh) if sh.field => sh.field_apply(self.zero_level(), &s, &sh.field_q(sh.field_cf(self, p, up, s.land()))),
+            Some(sh) if sh.field => {
+                let q = sh.field_q(sh.field_cf(self, p, up, s.land()));
+                sh.field_extra(self.seed, self.zero_level(), p, &q, s.hr - s.h, sh.field_apply(self.zero_level(), &s, &q))
+            }
             _ => s.h,
         }
     }
