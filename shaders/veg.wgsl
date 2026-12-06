@@ -206,7 +206,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let r1 = rand_u(sid * 3u + 1u);
     let r2 = rand_u(sid * 7u + 5u);
     var tint = vec3f(0.86 + 0.26 * r1);
-    if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
+    // (layer 3 of the plain-colour material is the foliage of the low-poly art style: treegen_lowpoly.rs)
+    if (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
         // every tree has its own green, stands drift together (soil, age, water), and now and then a
         // tree is already turning: a forest seen from a hill is never one colour
         let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
@@ -295,7 +296,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let rg = rand_u(sid * 11u + 5u);
         if (rg < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         // each fades out over the last stretch before it goes
-        o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg));
+        // (with gone = 0 this still thins the tenth of them with the lowest rg, close by as well: unnoticed on
+        // sprays of leaves, a ghost on the solid lumps of the low-poly art style, which therefore skips it there)
+        if (gone > 0.0 || !(G.style.x > 1.5 && G.style.x < 2.5)) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
     }
     return o;
 }
@@ -825,7 +828,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
-        if ((i.mat & 0xffu) == MAT_CAP) { s.sky_vis = 0.4; }
+        // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
+        if ((i.mat & 0xffu) == MAT_CAP && ((i.mat >> 8u) & 0xffu) < 2u) { s.sky_vis = 0.4; }
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.

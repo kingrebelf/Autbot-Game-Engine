@@ -123,7 +123,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let up = normalize(i.up);
     let dist = length(i.rel);
     let v = i.rel / max(dist, 1e-3);
-    let n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
+    // low-poly art style: flat water, no ripples
+    var n = up;
+    if (!(G.style.x > 1.5 && G.style.x < 2.5)) { n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist); }
     if (G.misc.w > 0.0) {
         // The surface from below: inside Snell's window the world above shows through, outside
         // it the surface is a mirror of the water itself.
