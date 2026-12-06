@@ -151,7 +151,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     // blades of one tuft share a root and splay outwards: reads as a clump
     let root = p + dir * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
+    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * G.season.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
     let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip
@@ -223,7 +223,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let perp = vec2f(-dir.y, dir.x);
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6);
+    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, G.season.w, 0.6);
     let time = G.cam_pos.w;
     let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
@@ -259,6 +259,8 @@ fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     base = mix(base, mix(vec3f(0.090, 0.115, 0.028), vec3f(0.034, 0.082, 0.040), rand_u(bseed + 12u)), 0.35) * (0.78 + 0.44 * rand_u(bseed + 11u));
     let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
     base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
+    // seasons: fresh in spring, drying through autumn, mostly straw in winter (nothing in summer)
+    if (G.season.y + G.season.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0)); }
     let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
     return mix(base * 0.78, tip, smoothstep(0.0, 0.85, t));
 }

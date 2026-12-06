@@ -34,6 +34,7 @@ struct Globals {
     inertial2: vec4f,          // w = snow: whole part / 100 = snow lying on the ground 0..1, fraction / 0.9 = snowfall 0..1
     style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly; y how dark the night is (0..1)
     sun_true: vec4f,           // xyz direction to the star even below the horizon, w its intensity for the sky
+    season: vec4f,             // x season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y spring freshness, z grass gone to straw, w grass height against summer
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -47,6 +48,21 @@ struct Globals {
 @group(0) @binding(10) var fb_color: texture_2d<f32>; // last frame: the finished picture before tone mapping
 
 const PI: f32 = 3.14159265;
+
+// Seasons on grass and turf (G.season: y spring freshness, z how much has gone to straw; see
+// settings::season_uniform). `c` is the summer colour, `r` the blade's or the spot's own 0..1.
+// Returns `c` untouched in summer.
+fn season_grass(c: vec3f, r: f32) -> vec3f {
+    let fresh = G.season.y;
+    let dryk = G.season.z;
+    if (fresh + dryk <= 0.0) { return c; }
+    // new growth is a lighter, yellower green
+    var o = mix(c, c * vec3f(1.16, 1.28, 0.80), fresh * 0.8);
+    // the living green dulls towards olive first, then blade after blade cures to straw, greyer in winter
+    o = mix(o, vec3f(dot(o, vec3f(0.3, 0.6, 0.1))) * vec3f(1.14, 1.0, 0.60), 0.55 * dryk);
+    let straw = mix(vec3f(0.215, 0.185, 0.095), vec3f(0.150, 0.124, 0.074), smoothstep(0.5, 0.95, dryk)) * (0.75 + 0.5 * fract(r * 7.31));
+    return mix(o, straw, smoothstep(r * 0.85, r * 0.85 + 0.25, dryk * 1.1));
+}
 
 fn seed() -> u32 { return bitcast<u32>(G.world.z); }
 

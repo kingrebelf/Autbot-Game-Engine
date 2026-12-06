@@ -324,6 +324,7 @@ impl Engine {
         self.settings.time_of_day = self.tod_synced;
         let days = self.day + self.tod() / 24.0;
         self.settings.apply_weather_clock(days, 0x7ea7);
+        self.settings.apply_season_clock(self.utime(), self.cosmos.year(self.cosmos.home));
     }
 
     /// Lightning for this moment: how bright the flash is (0..1) and the compass direction of the strike.
@@ -1347,6 +1348,7 @@ impl Engine {
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
             style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, s.rain * atmosphere],
+            season: crate::settings::season_uniform(s.season),
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1949,6 +1951,16 @@ impl Engine {
                 }
                 self.apply_settings_change(&old);
                 Ok(format!("weather {name}: cloud cover {}, rain {}", self.settings.cloud_cover, self.settings.rain))
+            }
+            "season" => {
+                let name = args.first().copied().unwrap_or("");
+                let old = self.settings.clone();
+                if !self.settings.apply_season(name) {
+                    return Err(format!("usage: season {}|auto|<number>   (0 spring, 1 summer, 2 autumn, 3 winter; fractions blend; 'auto' follows the planet's orbit)", crate::settings::SEASONS.join("|")));
+                }
+                self.settings.apply_season_clock(self.utime(), self.cosmos.year(self.cosmos.home));
+                self.apply_settings_change(&old);
+                Ok(format!("season {name}: {:.2}{}", self.settings.season, if self.settings.season_auto { " (following the orbit)" } else { "" }))
             }
             "set" => {
                 let key = args.first().ok_or("usage: set <key> <value>")?;
@@ -3361,6 +3373,7 @@ up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
 physics realistic|arcade       gravity, drag and day length presets
 weather clear|fair|cloudy|overcast|drizzle|rain|storm|fog   sky, rain, fog and wind together
+season spring|summer|autumn|winter|auto|<number>   leaves, leaf fall and grass by season (0 spring .. 3 winter; auto follows the orbit)
 style photoreal|toon|lowpoly|pixel|sketch|painterly   how the world is drawn
 view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straight down, side-scroller
 preset low|medium|high|ultra|extreme   quality presets
