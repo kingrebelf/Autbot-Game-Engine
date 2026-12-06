@@ -42,6 +42,8 @@ mod navmap_api;
 mod destruction;
 mod savegame;
 mod input;
+mod audio;
+mod audio_dsp;
 
 use engine::Engine;
 use player::Mode;
@@ -95,6 +97,7 @@ OPTIONS
   --time <hours>           time of day, 0-24
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
+  --no-audio               no sound (headless engines compute sound without playing it)
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
@@ -128,6 +131,7 @@ pub struct Opts {
     pub windowed: bool,
     pub no_api: bool,
     pub no_help: bool,
+    pub no_audio: bool,
     pub cam: Option<[f32; 5]>,
     pub time: Option<f32>,
     pub hud: bool,
@@ -144,7 +148,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -177,6 +181,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         windowed: false,
         no_api: false,
         no_help: false,
+        no_audio: false,
         cam: None,
         time: None,
         hud: false,
@@ -231,6 +236,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--windowed" => o.windowed = true,
             "--no-api" => o.no_api = true,
             "--no-help" => o.no_help = true,
+            "--no-audio" => o.no_audio = true,
             "--hud" => o.hud = true,
             "--markdown" => o.markdown = true,
             "--frames" => {
@@ -454,6 +460,10 @@ fn run_headless(o: Opts) -> Result<(), String> {
         return Err(port_busy(o.port));
     }
     let mut e = offscreen_engine(&o)?;
+    if !o.no_audio {
+        // no speakers here: the mix is computed so agents can meter and record it
+        e.audio.start(false);
+    }
     let rx = api::spawn_server(o.port).map_err(|_| port_busy(o.port))?;
     println!("Autbot Engine headless on {} - JSON-RPC at http://127.0.0.1:{}/rpc", e.renderer.adapter_name, o.port);
     let mut last = Instant::now();
@@ -992,6 +1002,9 @@ impl App {
         }
         splash.world_loaded();
         engine.ui.windowed = true;
+        if !o.no_audio {
+            engine.audio.start(true);
+        }
         // a game window saves itself now and then (headless and agent runs do not)
         engine.saves.autosave_minutes = 5.0;
         engine.ui.fullscreen = fullscreen;

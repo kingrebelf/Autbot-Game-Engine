@@ -49,12 +49,13 @@ pub enum Row {
     Fov,
     Vsync,
     Hud,
+    Volume,
     HelpAtStart,
     Controls,
     Quit,
 }
 
-pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::TimeOfDay, Row::Fov, Row::Vsync, Row::Hud, Row::HelpAtStart, Row::Controls, Row::Quit];
+pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::TimeOfDay, Row::Fov, Row::Vsync, Row::Hud, Row::Volume, Row::HelpAtStart, Row::Controls, Row::Quit];
 
 const RESOLUTIONS: &[(u32, u32)] = &[(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
@@ -108,6 +109,7 @@ fn row_text(e: &Engine, row: Row) -> (&'static str, String) {
         Row::Fov => ("Field of view", format!("{:.0}", s.fov)),
         Row::Vsync => ("VSync", on_off(s.vsync).to_string()),
         Row::Hud => ("Stats HUD", on_off(s.hud).to_string()),
+        Row::Volume => ("Volume", format!("{:.0}%", s.volume * 100.0)),
         Row::HelpAtStart => ("Show controls at startup", on_off(e.ui.show_help_on_start).to_string()),
         Row::Controls => ("Controls and commands...", String::new()),
         Row::Quit => ("Quit", String::new()),
@@ -172,6 +174,7 @@ pub fn activate(e: &mut Engine, dir: i32) {
         Row::Fov => e.settings.fov = (e.settings.fov + 5.0 * step as f32).clamp(40.0, 120.0),
         Row::Vsync => e.settings.vsync = !e.settings.vsync,
         Row::Hud => e.settings.hud = !e.settings.hud,
+        Row::Volume => e.settings.volume = ((e.settings.volume * 10.0).round() + step as f32).rem_euclid(11.0) / 10.0,
         Row::HelpAtStart => e.ui.show_help_on_start = !e.ui.show_help_on_start,
         Row::Controls => {
             e.ui.help_open = true;

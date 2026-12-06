@@ -41,6 +41,8 @@ pub struct ScriptCtx {
     pub destroy_profile: String,
     /// Input actions held this frame and how far (sticks), from the input map.
     pub actions: std::collections::BTreeMap<String, f32>,
+    /// Sounds scripts asked for: name and an optional site-frame position.
+    pub sound_requests: Vec<(String, Option<[f64; 3]>)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -114,6 +116,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("sun_elevation", 0, "sun_elevation() -> degrees above the horizon at the player (negative at night)"),
     ("player_in_water", 0, "player_in_water() -> bool"),
     ("player_underwater", 0, "player_underwater() -> bool: the camera is below the surface"),
+    ("play_sound", 1, "play_sound(name): a sound at the player (chop, thud, splash, creak, crash, tone, footstep, or a .wav path)"),
+    ("play_sound_at", 4, "play_sound_at(name, x, y, z): a sound at a place; it is panned and fades with distance"),
     ("action_down", 1, "action_down(name) -> bool: an input action (\"jump\", or one added with define_action) is held"),
     ("action_value", 1, "action_value(name) -> 0..1: how far an action is held (gamepad sticks give fractions)"),
     ("npc_goto", 3, "npc_goto(id, x, z): walk there along a planned path"),
@@ -515,6 +519,20 @@ impl Scripts {
         let c = ctx.clone();
         r.register_fn("player_underwater", move || -> bool { c.borrow().phys.player_underwater });
         let c = ctx.clone();
+        r.register_fn("play_sound", move |name: &str| {
+            let mut c = c.borrow_mut();
+            if c.sound_requests.len() < 64 {
+                c.sound_requests.push((name.to_string(), None));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("play_sound_at", move |name: &str, x: f64, y: f64, z: f64| {
+            let mut c = c.borrow_mut();
+            if c.sound_requests.len() < 64 {
+                c.sound_requests.push((name.to_string(), Some([x, y, z])));
+            }
+        });
+        let c = ctx.clone();
         r.register_fn("action_down", move |name: &str| -> bool { c.borrow().actions.get(name).is_some_and(|v| *v > 0.0) });
         let c = ctx.clone();
         r.register_fn("action_value", move |name: &str| -> f64 { c.borrow().actions.get(name).copied().unwrap_or(0.0) as f64 });
@@ -873,6 +891,8 @@ mod tests {
                 "get_data" | "has_tag" | "add_tag" => vec!["1", "\"k\""],
                 "emit" => vec!["\"e\"", "1"],
                 "log" | "cmd" | "find" | "tagged" | "action_down" | "action_value" => vec!["\"x\""],
+                "play_sound" => vec!["\"chop\""],
+                "play_sound_at" => vec!["\"chop\"", "0.0", "0.0", "0.0"],
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],

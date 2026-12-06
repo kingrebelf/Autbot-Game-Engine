@@ -205,6 +205,16 @@ pub struct AgentState {
 }
 
 impl AgentState {
+    /// Sequence number the next event will get.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Kind and data of every kept event from `since` on (for the engine's own listeners, such as audio).
+    pub fn events_from(&self, since: u64) -> Vec<(String, Value)> {
+        self.events.iter().filter(|ev| ev.seq >= since).map(|ev| (ev.kind.clone(), ev.data.clone())).collect()
+    }
+
     pub fn emit(&mut self, time: f64, kind: &str, data: Value) {
         self.events.push_back(Event { seq: self.next_seq, time, kind: kind.to_string(), data });
         self.next_seq += 1;
