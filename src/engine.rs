@@ -110,6 +110,10 @@ pub struct Engine {
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
+    /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
+    /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
+    tile_aux: Vec<(DVec3, [f32; 8])>,
+    tile_aux_key: (u64, usize, u32),
     /// the body whose frame the player is in
     pub frame_body: usize,
     /// render-frame anchor on the frame body: (up, east)
@@ -208,6 +212,8 @@ impl Engine {
             stamps: vec![],
             body_stamps: vec![Arc::new(vec![]); n],
             tree_normals: Default::default(),
+            tile_aux: vec![],
+            tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
             anchor: None,
             prev_eye: DVec3::ZERO,
@@ -1014,6 +1020,29 @@ impl Engine {
                 *x = TileXf::new(a * geo.frame, a * (geo.origin - eye));
             }
         }
+        // what each tile's plants read of the climate: worked out once per tile, sent when any changed
+        // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
+        let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
+        if aux_dirty {
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 8]); tile_xf.len()];
+        }
+        self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
+        if self.cosmos.bodies[fb].data.climate.is_some() {
+            let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
+            for (slot, geo) in self.forest.tiles() {
+                if let Some(x) = self.tile_aux.get_mut(slot as usize)
+                    && x.0 != geo.origin {
+                        *x = (geo.origin, tile_climate(body, stamps, geo));
+                        aux_dirty = true;
+                    }
+            }
+        }
+        let tile_aux: Vec<[f32; 8]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
+            self.tile_aux_key.2 = 0;
+            self.tile_aux.iter().map(|x| x.1).collect()
+        } else {
+            vec![]
+        };
         // agent-placed trees live in the site frame of the frame body
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
@@ -1140,6 +1169,7 @@ impl Engine {
             planets,
             shaped,
             tile_xf,
+            tile_aux,
             entities: ents,
             glyphs,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -1154,6 +1184,17 @@ impl Engine {
     }
 
     fn mesh_for(&mut self, name: &str) -> Option<renderer::MeshRange> {
+        // (tree entities on the body in view are drawn as vegetation instances; this is the mesh for the rest)
+        if name.starts_with("tree:") && self.settings.style == "lowpoly" {
+            let key = format!("{name}#lowpoly");
+            if let Some(m) = self.renderer.ent_meshes.get(&key) {
+                return Some(*m);
+            }
+            if let Some(a) = self.archetypes.iter().find(|a| Some(a.species.name) == name.strip_prefix("tree:")) {
+                let m = a.lowpoly[0].clone();
+                return Some(self.renderer.add_entity_mesh(&key, &m));
+            }
+        }
         if let Some(m) = self.renderer.ent_meshes.get(name) {
             return Some(*m);
         }
@@ -2989,6 +3030,7 @@ pub struct FrameOwned {
     pub planets: Vec<u8>,
     pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
+    pub tile_aux: Vec<[f32; 8]>,
     pub entities: Vec<EntityDraw>,
     pub glyphs: Vec<Glyph>,
     pub post: [f32; 4],
@@ -3014,6 +3056,7 @@ impl FrameOwned {
             planets: &self.planets,
             shaped: self.shaped,
             tile_xf: &self.tile_xf,
+            tile_aux: &self.tile_aux,
             entities: &self.entities,
             glyphs: &self.glyphs,
             post: self.post,
@@ -3112,3 +3155,23 @@ Scatter rule = {min_height, max_height, max_slope_deg, min_forest, max_forest, s
          noise_wavelength, noise_threshold (clumping), scale:[min,max], align: up|normal, random_yaw}
 Everything is deterministic: same seed and recipe, same world. Workflow: procgen_presets -> edit JSON -> set_terrain or define_body
 -> screenshot from orbit (alt) and on the ground; query_terrain / scatter dry_run to pick sites.";
+
+/// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
+/// and its slope across the tile, and the colour loose stones take from the country they lie in
+/// (as an offset from white, so an unset slot changes nothing).
+fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 8] {
+    const STEP: f64 = 60.0;
+    let at = |x: f64, z: f64| {
+        let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
+        let (p, up) = (WPos::from_d(dir * body.radius), dir.as_vec3());
+        body.biome_at(p, up, body.height(p, up, stamps), 0.0)
+    };
+    let Some(c) = at(0.0, 0.0) else { return [0.0; 8] };
+    let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
+    let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
+    let k = procgen::smoothstep(0.3, 0.7, c.arid);
+    let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
+    // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
+    let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
+    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
+}

@@ -460,6 +460,19 @@ pub fn boulder(sp: &Species, subdiv: usize, lod: u32) -> Mesh {
     mesh
 }
 
+/// Frost-shattered rock: two or three angular blocks with flat joint faces, lying where they split.
+pub fn frost_block(sp: &Species, lod: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let h = sp.height;
+    let seed = seed_of(sp);
+    block(&mut mesh, seed, Vec3::new(1.25, 0.62, 0.85) * h, Vec3::ZERO, 0.22, 0, lod, SURF_ROCK, true);
+    block(&mut mesh, seed + 1, Vec3::new(0.55, 0.42, 0.7) * h, Vec3::new(0.95, -0.05, 0.25) * h, 0.2, 0, lod, SURF_ROCK, true);
+    if lod == 0 {
+        block(&mut mesh, seed + 2, Vec3::new(0.4, 0.3, 0.35) * h, Vec3::new(-0.75, -0.05, -0.6) * h, 0.2, 0, lod, SURF_ROCK, true);
+    }
+    mesh
+}
+
 /// A stone no moss settles on, bleached a little by the sun (vertex colour: r tone up, g = 0).
 fn dry(mut m: Mesh) -> Mesh {
     for v in m.vertices.iter_mut() {
@@ -618,6 +631,7 @@ pub fn build(sp: &Species) -> (Vec<Mesh>, f32, bool) {
         // the stones of deserts and dry grassland: the same blocks, but nothing grows on them
         "drystone" => (vec![dry(boulder(sp, 2, 0)).lies(), dry(boulder(sp, 1, 1)).lies()], 0.7, true),
         "dryboulder" => (vec![dry(boulder(sp, 3, 0)).lies(), dry(boulder(sp, 2, 1)).lies()], 1.0, true),
+        "frostblock" => (vec![dry(frost_block(sp, 0)).lies(), dry(frost_block(sp, 1)).lies()], 0.8, true),
         _ => (vec![mound(sp, 0).lies(), mound(sp, 1).lies()], 1.0, true),
     }
 }

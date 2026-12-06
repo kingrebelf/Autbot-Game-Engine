@@ -82,7 +82,7 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     if ((flags & 2u) == 0u) {
         // a barren body: its own two surface colours, the second on slopes
         col = mix(PL.bodies[b].tint_a.rgb, PL.bodies[b].tint_b.rgb, smoothstep(0.08, 0.30, slope));
-        return col * (0.95 + 0.10 * fract(h * 3.17 + slope * 91.0));
+        return col;
     }
     if (wet_world) {
         col = mix(col, vec3f(0.40, 0.34, 0.22), 1.0 - smoothstep(wl + 0.3, wl + 2.2, h));
@@ -92,8 +92,7 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
     col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
     col = mix(col, mix(vec3f(0.070, 0.160, 0.036), vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
-    // every facet a slightly different tone (from its own height: stable from frame to frame)
-    return col * (0.95 + 0.10 * fract(h * 3.17 + slope * 91.0));
+    return col;
 }
 
 fn canopy_fade(dist: f32) -> f32 {
@@ -453,7 +452,10 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.clim = cp;
     o.lp = vec4f(0.0);
     if (lp_on) {
-        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy), 1.0 + dens * (1.0 - cf));
+        // every facet near the eye a slightly different tone (from its own height: stable from frame to
+        // frame); none further out, where it would only make a mosaic of the big far cells
+        let tone = 1.0 + (fract(h * 3.17 + slope * 91.0) - 0.5) * 0.07 * (1.0 - smoothstep(40.0, 140.0, dist));
+        o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy) * tone, 1.0 + dens * (1.0 - cf));
     }
     return o;
 }

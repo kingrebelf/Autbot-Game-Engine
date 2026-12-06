@@ -181,6 +181,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         if (dot(gn, s.n) < 0.0 && s.wrap > 0.0) { gn = -gn; }
         n = normalize(floor(gn * 5.0 + 0.5) + gn * 0.5);
         if (dot(n, gn) < 0.6) { n = gn; }
+        // far away the facets are too small (or, on the ground, too coarse) for the snap to read as
+        // anything but noise: the plain face normal there, eased towards the smooth one
+        n = normalize(mix(n, mix(gn, s.n, 0.5 * smoothstep(200.0, 700.0, dist)), smoothstep(60.0, 220.0, dist)));
         // thin things (blades, leaves) have no usable face normal: keep their own
         if (s.wrap > 0.0 || dot(gn, s.n) < 0.3) { n = s.n; }
         let lum = dot(albedo, vec3f(0.3, 0.5, 0.2));
