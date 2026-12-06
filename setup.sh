@@ -78,6 +78,15 @@ else
         note "Fedora:         sudo dnf install gcc pkgconf-pkg-config"
         note "Arch:           sudo pacman -S base-devel"
     fi
+    # gamepad support links against libudev
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libudev 2>/dev/null; then
+        ok "libudev (gamepads)"
+    else
+        miss "libudev development files (for gamepads) were not found."
+        note "Debian/Ubuntu:  sudo apt install libudev-dev pkg-config"
+        note "Fedora:         sudo dnf install systemd-devel pkgconf-pkg-config"
+        note "Arch:           sudo pacman -S systemd-libs pkgconf"
+    fi
 fi
 echo
 

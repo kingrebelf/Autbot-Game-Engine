@@ -275,6 +275,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("F3", "stats HUD on/off"),
     ("F5 / F9", "quicksave / quickload"),
     ("F11", "fullscreen on/off"),
+    ("Gamepad", "sticks, A jump, RT axe, Start menu"),
 ];
 
 pub const COMMANDS: &[(&str, &str)] = &[

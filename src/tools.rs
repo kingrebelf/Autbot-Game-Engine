@@ -721,6 +721,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("run", "Hold run."))
             .param(boolean("jump", "Hold jump. In water: swim up."))
             .param(boolean("crouch", "Hold crouch. In water: dive and swim down."))
+            .param(arr("actions", "Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement."))
             .returns("{ok}"),
         Tool::new("wait", "play-testing", "Let the simulation run for N seconds of real time, then reply.")
             .param(num("seconds", "How long to wait.").range(0.0, 300.0).req())
@@ -956,6 +957,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::navmap_api::tools());
     v.extend(crate::destruction::tools());
     v.extend(crate::savegame::tools());
+    v.extend(crate::input::tools());
     v
 }
 
