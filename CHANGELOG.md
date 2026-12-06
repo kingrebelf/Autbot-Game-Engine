@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Profiling
+
+- The simulation steps (player, scripts, NPCs, destruction, sound) are timed every frame and shown with the render
+  stages on the HUD; `profile` now returns the per-stage breakdown (`stages.gpu_ms`, `stages.cpu_ms`).
+
 ### Sound
 
 - **The world makes its own sound**, all procedural: gusting wind that grows with height, leaves rustling in the
