@@ -300,31 +300,34 @@ pub fn remove_trees_near(e: &mut Engine, circles: &[(f32, f32, f32)], cause: &st
     let now = e.utime();
     let site = e.site();
     let mut made = vec![];
-    for &(x, z, r) in circles {
-        let h = e.ground(x, z) as f64;
-        let c = site.to_body(DVec3::new(x as f64, h, z as f64));
-        for f in find_trees(e, c, r as f64, 50_000) {
-            let k = ckey(&body, f.key, f.q);
-            if e.destroy.changes.contains_key(&k) {
-                continue;
-            }
-            let ch = Change {
-                body: body.clone(),
-                tile: [f.key.layer as u32, f.key.face as u32, f.key.x, f.key.y],
-                q: f.q,
-                arch: f.inst.arch(),
-                species: f.species.clone(),
-                state: TreeState::Gone,
-                damage: 0.0,
-                hp: 0.0,
-                time: now,
-                cause: cause.into(),
-                stump: None,
-                logs: vec![],
-            };
-            e.destroy.changes.insert(k.clone(), ch);
-            made.push(k);
+    let centres: Vec<(DVec3, f64)> = circles
+        .iter()
+        .map(|&(x, z, r)| {
+            let h = e.ground(x, z) as f64;
+            (site.to_body(DVec3::new(x as f64, h, z as f64)), r as f64)
+        })
+        .collect();
+    for f in find_trees_in(e, &centres) {
+        let k = ckey(&body, f.key, f.q);
+        if e.destroy.changes.contains_key(&k) {
+            continue;
         }
+        let ch = Change {
+            body: body.clone(),
+            tile: [f.key.layer as u32, f.key.face as u32, f.key.x, f.key.y],
+            q: f.q,
+            arch: f.inst.arch(),
+            species: f.species.clone(),
+            state: TreeState::Gone,
+            damage: 0.0,
+            hp: 0.0,
+            time: now,
+            cause: cause.into(),
+            stump: None,
+            logs: vec![],
+        };
+        e.destroy.changes.insert(k.clone(), ch);
+        made.push(k);
     }
     if !made.is_empty() {
         rebuild_edits(e);
@@ -339,6 +342,60 @@ pub fn forget_changes(e: &mut Engine, keys: &[ChangeKey]) -> usize {
         rebuild_edits(e);
     }
     n
+}
+
+/// Every choppable tree inside any of the circles (body-space centre, radius in metres). Each forest
+/// tile is generated once however many circles touch it, so clearing a town's roads (hundreds of
+/// circles) costs about as much as one big circle.
+pub fn find_trees_in(e: &Engine, circles: &[(DVec3, f64)]) -> Vec<Found> {
+    let fb = e.frame_body;
+    let data = e.cosmos.bodies[fb].data.clone();
+    if !data.biome.vegetation || circles.is_empty() {
+        return vec![];
+    }
+    let stamps = e.body_stamps_of(fb);
+    let (_, _, arc) = e.forest.layer_grid(0);
+    let step = (arc * 0.5).max(1.0);
+    // tiles touched, each with the circles that touch it
+    let mut tiles: HashMap<TileKey, Vec<usize>> = HashMap::new();
+    for (ci, &(center, radius)) in circles.iter().enumerate() {
+        let (t1, t2) = tangent_basis(center.normalize_or_zero());
+        let n = ((radius + arc) / step).ceil() as i64;
+        for i in -n..=n {
+            for j in -n..=n {
+                let off = t1 * (i as f64 * step) + t2 * (j as f64 * step);
+                if off.length() > radius + arc {
+                    continue;
+                }
+                let list = tiles.entry(e.forest.tile_at(0, center + off)).or_default();
+                if list.last() != Some(&ci) {
+                    list.push(ci);
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for (key, near) in tiles {
+        let geo = e.forest.geo_of(key);
+        let tile = e.forest.tile_now(key, &data, &stamps);
+        for inst in tile.iter() {
+            let arch = inst.arch();
+            if !choppable(e, arch) {
+                continue;
+            }
+            let pos = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
+            let hit = near.iter().map(|ci| circles[*ci]).find_map(|(center, radius)| {
+                let up = center.normalize_or_zero();
+                let d = pos - center;
+                let dist = (d - up * d.dot(up)).length();
+                (dist <= radius).then_some(dist)
+            });
+            let Some(dist) = hit else { continue };
+            let sp = &e.archetypes[arch as usize].species;
+            out.push(Found { key, q: qpos(inst.pos), inst: *inst, pos, dist, species: sp.name.to_string(), trunk_r: sp.trunk_radius * inst.scale(), height: sp.height * inst.scale() });
+        }
+    }
+    out
 }
 
 pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<Found> {

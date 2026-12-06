@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Showcase start world: every biome and a town of each style near the spawn
+- The launchers now start in `scenes/showcase.json`: Terra (seed 244) with all 26 Earth biomes in equal 2.5 km
+  patches, every one within about 10 km of the spawn, and seven towns built round the spawn when the scene loads
+  (a walled medieval village, an industrial mill town, a Roman town, a walled Middle Eastern town, an American
+  suburb, an Edo-period town and a near-future city).
+- New `climate.showcase_km` (and `planet new <seed> all showcase:2.5`): lays the biomes out as an even patchwork
+  that repeats over the planet instead of by climate. See PROCGEN.md.
+- Scenes can carry a `build` list of tool calls (towns, buildings, roads) run when they load. See SCENES.md.
+- The renderer draws up to 16,384 entities (the nearest, when there are more), one instanced draw per mesh, so
+  several towns can stand at once. Settlements spend at most 10 terrain edits on their fields, so later towns still
+  get their own clearing, and clearing trees along a town's roads is several times faster.
+
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.

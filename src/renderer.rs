@@ -21,7 +21,9 @@ const MAX_NODES: usize = 8192;
 const MAX_GLYPHS: usize = 16384;
 /// side of the minimap texture: the most cells a minimap can have
 pub const MINIMAP_TEX: u32 = 192;
-const MAX_ENTS: usize = 4096;
+/// Entities drawn per frame (the nearest when there are more). Entities that share a mesh are drawn
+/// together in one instanced call, so a town of thousands of boxes costs a few dozen draws.
+pub const MAX_ENTS: usize = 16384;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
@@ -158,6 +160,37 @@ pub const MAX_PARTICLES: usize = 32768;
 pub struct EntityDraw {
     pub mesh: MeshRange,
     pub gpu: EntGpu,
+}
+
+/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i).
+fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw]) -> u32 {
+    let mut draws = 0;
+    let mut i = 0;
+    while i < ents.len() {
+        let m = ents[i].mesh;
+        let mut j = i + 1;
+        while j < ents.len() && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
+            j += 1;
+        }
+        pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
+        draws += 1;
+        i = j;
+    }
+    draws
+}
+
+/// The entities to draw this frame: the `MAX_ENTS` nearest the camera, grouped by mesh.
+pub fn order_entities(mut ents: Vec<EntityDraw>) -> Vec<EntityDraw> {
+    let dist = |e: &EntityDraw| {
+        let t = e.gpu.model[3];
+        t[0] * t[0] + t[1] * t[1] + t[2] * t[2]
+    };
+    if ents.len() > MAX_ENTS {
+        ents.select_nth_unstable_by(MAX_ENTS, |a, b| dist(a).total_cmp(&dist(b)));
+        ents.truncate(MAX_ENTS);
+    }
+    ents.sort_by_key(|e| (e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count));
+    ents
 }
 
 pub struct FrameData<'a> {
@@ -1721,10 +1754,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                for (i, e) in f.entities[..n_ents].iter().enumerate() {
-                    pass.draw_indexed(e.mesh.first_index..e.mesh.first_index + e.mesh.index_count, e.mesh.base_vertex, i as u32..i as u32 + 1);
-                }
-                draws += n_ents as u32;
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
             }
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
@@ -1819,10 +1849,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                for (i, e) in f.entities[..n_ents].iter().enumerate() {
-                    pass.draw_indexed(e.mesh.first_index..e.mesh.first_index + e.mesh.index_count, e.mesh.base_vertex, i as u32..i as u32 + 1);
-                }
-                draws += n_ents as u32;
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {

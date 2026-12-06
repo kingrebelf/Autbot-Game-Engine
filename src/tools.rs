@@ -844,7 +844,7 @@ fn build() -> Vec<Tool> {
             .param(any("biome", "Biome rules; null removes them."))
             .param(int("seed", "Terrain seed.").min(0.0))
             .param(any("biomes", "Biomes from the library (list_biomes), placed by climate: \"all\", one name, a list of names, or weights such as {\"forest\": 3, \"tundra\": 1, \"hot_desert\": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call."))
-            .param(any("climate", "The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules."))
+            .param(any("climate", "The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. showcase_km (0.5 to 50) sets the climate aside and gives every chosen biome an equal square patch that many km across, in a block that repeats over the planet (0 = off). null returns to Earth-like rules."))
             .param(any("flora", "Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges."))
             .param(any("shape", "Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges."))
             .returns("the body, as get_body"),
@@ -898,7 +898,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("build", "Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields)."))
             .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
             .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
-            .param(int("max_entities", "Most entities to spawn when building (the engine draws at most 4096).").range(1.0, 4096.0))
+            .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
             .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
             .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}")
             .run(ar::plan_settlement),
@@ -917,7 +917,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("roof", "Put a flat roof on when building."))
             .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
             .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
-            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 4096.0))
+            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 16384.0))
             .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
             .returns("{building, width, depth, floors, levels, stairs, validation, built?}")
             .run(ar::plan_building),
@@ -930,7 +930,7 @@ fn build() -> Vec<Tool> {
             .param(int("seed", "Variation seed (default 1).").min(0.0))
             .param(boolean("build", "Draw it in the world."))
             .param(string("name", "Tag suffix (default 'road')."))
-            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 4096.0))
+            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 16384.0))
             .param(string("detail", "summary (default) or full (every centreline point).").choices(&["summary", "full"]))
             .returns("{class, alignment, length_m, steepest_pct, structures, bends, built?}")
             .run(ar::plan_road),

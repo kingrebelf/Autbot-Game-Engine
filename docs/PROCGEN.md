@@ -279,12 +279,29 @@ level hollows where it rains nearly every day, alpine rock above 900 m, salt fla
 | `temperature` | 0 to 2, 1 = Earth-like. 0.8 is an ice-age world (ice from about 50 degrees), 1.3 a hothouse without ice. |
 | `contrast` | 0 to 2, 1 = Earth-like: how much colder the poles are than the equator. 0 = the same everywhere. |
 | `wetness` | 0 to 2, 1 = Earth-like: more or less rain everywhere. |
+| `showcase_km` | 0 (the default) or 0.5 to 50. Sets the climate aside and gives every chosen biome an equal square patch about this many km across, in a block of 7 by 4 patches (by longitude and latitude) that repeats over the whole planet, so every biome is a short flight from anywhere. See *Showcase layout* below. |
 
 In the console: `planet climate` shows the rules of the planet you are on and the latitudes of its bands,
 `planet climate tilt:35 temp:0.8 wet:1.2` changes them, and `planet new 42 all tilt:10 temp:1.2` makes a new
 planet with them. `get_body` returns the rules as `climate` and what follows from them as `climate_in_effect`
 (the latitude where the tropics end and where temperate, boreal, tundra and ice begin). `define_body` takes the
 same `climate` object (without `tilt`: use `axial_tilt`). Biomes do not move with the seasons.
+
+**Showcase layout: every biome in reach.** `climate.showcase_km` lays the biomes out as a patchwork instead of by
+climate, for looking at all of them, testing, or a game that wants an even mix:
+
+    autbot call set_terrain '{"body":"Terra","seed":244,"biomes":"all","climate":{"showcase_km":2.5}}'
+    planet new 244 all showcase:2.5                      (console)
+
+Every Earth biome gets one patch of a 7 x 4 block (the table `SHOWCASE` in `src/biomes.rs`); the two cells left over
+widen the temperate forest and the prairie, so those two have twice the ground of the others. The block mirrors at
+its edges and repeats round the planet, so the patches are continuous, every biome has the same share of the land
+everywhere (within a few percent; the test `showcase_gives_every_biome_an_equal_patch` checks it), and from
+latitude 0, longitude 0 every biome is within about 10 km. That point stands in the middle of the temperate forest.
+Neighbouring patches blend over a few hundred metres and their borders are frayed by noise. Only the shores (beach,
+rocky coast) also keep their place along the water; the other azonal biomes have their own patch. With a chosen
+subset, a patch whose biome was left out goes to the chosen ones in turn. The patch size is rounded so a whole
+number of blocks fits round the equator. `scenes/showcase.json` is the start world built on it.
 
 **Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
 like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
