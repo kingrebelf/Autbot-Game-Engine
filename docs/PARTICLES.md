@@ -65,7 +65,7 @@ For example a torch that lights when the player comes near:
 
 ## Limits
 
-- Particles do not light their surroundings (see local lights in [AUDIT.md](AUDIT.md)) and do not cast shadows.
+- Only effects with a `light` value light their surroundings (fire, campfire, explosion by default; see [LIGHTS.md](LIGHTS.md)). Particles cast no shadows.
 - The ground under each emitter is taken as flat for bouncing.
 - No textures or flipbooks yet: every particle is a soft disc.
 - Particles exist only on the body the player is on.

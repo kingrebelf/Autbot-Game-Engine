@@ -88,6 +88,9 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("set_scale", 4, "set_scale(id, x, y, z)"),
     ("set_color", 4, "set_color(id, r, g, b)"),
     ("set_emissive", 2, "set_emissive(id, strength)"),
+    ("light_on", 2, "light_on(id, bool): switch an entity's light on or off (on gives it a lamp if it has none)"),
+    ("set_light", 3, "set_light(id, brightness, range): 1 = noon sun at 1 m; range in metres"),
+    ("set_light_color", 4, "set_light_color(id, r, g, b): 0..1 each"),
     ("particles", 4, "particles(preset, x, y, z): start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood)"),
     ("particles_on", 2, "particles_on(preset, id): a particle effect that follows an entity"),
     ("stop_particles", 1, "stop_particles(emitter_id): stop an emitter (ids from the spawn_particles tool or list_particles)"),
@@ -464,6 +467,40 @@ impl Scripts {
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].emissive = v as f32;
+            }
+        });
+        // ---- lights
+        let c = ctx.clone();
+        r.register_fn("light_on", move |id: i64, on: bool| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                match c.entities[i].light.as_mut() {
+                    Some(l) => l.on = on,
+                    None if on => c.entities[i].light = Some(Default::default()),
+                    None => {}
+                }
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("set_light", move |id: i64, brightness: f64, range: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                let l = c.entities[i].light.get_or_insert_with(Default::default);
+                if brightness.is_finite() {
+                    l.brightness = brightness.clamp(0.0, 10_000.0) as f32;
+                }
+                if range.is_finite() {
+                    l.range = range.clamp(0.1, 1000.0) as f32;
+                }
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("set_light_color", move |id: i64, r: f64, g: f64, b: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                let to = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let l = c.entities[i].light.get_or_insert_with(Default::default);
+                l.color = format!("#{:02x}{:02x}{:02x}", to(r), to(g), to(b));
             }
         });
         // ---- particles
@@ -1004,6 +1041,9 @@ mod tests {
                 "set_emissive" => vec!["1", "1.0"],
                 "play_anim" | "play_anim_once" => vec!["1", "\"walk\""],
                 "particles" => vec!["\"smoke\"", "0.0", "0.0", "0.0"],
+                "light_on" => vec!["1", "true"],
+                "set_light" => vec!["1", "1.0", "10.0"],
+                "set_light_color" => vec!["1", "1.0", "0.5", "0.2"],
                 "particles_on" => vec!["\"fire\"", "1"],
                 "stop_particles" => vec!["1"],
                 "stop_anim" | "get_anim" => vec!["1"],

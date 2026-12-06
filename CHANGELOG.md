@@ -13,6 +13,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Sagebrush leaves are silvery grey-green.
 - `w8_shots.sh` retakes the far-terrain review cameras.
 
+### Local lights
+
+- **Point and spot lights** carried by entities (lamp, torch, candle, street, spot, lantern, neon, campfire presets,
+  every field adjustable, flicker) and **firelight** from fire, campfire and explosion effects. Up to 64 per frame
+  light every surface. Tools `spawn_light`, `set_light`, `list_lights`, `light_presets`; entity field `light`;
+  script functions `light_on`, `set_light`, `set_light_color`. Guide: [docs/LIGHTS.md](docs/LIGHTS.md).
+
 ### Particles
 
 - **Particle effects**: smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves,

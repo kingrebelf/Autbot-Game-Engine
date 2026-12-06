@@ -123,6 +123,16 @@ ground contact); see [PHYSICS.md](PHYSICS.md#dynamic-entities).
 | `set_dynamic(id, bool)` | | Turn the physics step on or off for the entity. |
 | `set_material(id, name)` | | Set the material (`wood`, `stone`, `iron`, ... see the `list_materials` tool). Unknown names are an error. |
 
+### Lights
+
+| Function | Description |
+| --- | --- |
+| `light_on(id, on)` | Switch an entity's light on or off (on gives it a lamp if it has none). |
+| `set_light(id, brightness, range)` | 1 = the noon sun at 1 m; range in metres. |
+| `set_light_color(id, r, g, b)` | 0..1 each. |
+
+See [LIGHTS.md](LIGHTS.md).
+
 ### Particles
 
 | Function | Description |

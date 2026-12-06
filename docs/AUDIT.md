@@ -93,4 +93,5 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 | 5 Rigid bodies | done (rapier): tumbling, stacking, entity-entity, trees, player pushes; joints and vehicles still to do |
 | 4 Animation | clips, blending, play once done ([ANIMATION.md](ANIMATION.md)); state machines, IK, root motion and morph targets still to do |
 | 7 Particles | done ([PARTICLES.md](PARTICLES.md)): 14 presets, lit, sorted; textures/flipbooks and GPU simulation still to do |
+| 9 Local lights | done ([LIGHTS.md](LIGHTS.md)): 64 point/spot lights per frame, firelight; shadows from local lights still to do |
 | 8 Game UI | text, panels, bars and toasts done ([GAME_UI.md](GAME_UI.md)); images, buttons, focus and click events still to do |
