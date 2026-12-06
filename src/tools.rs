@@ -539,6 +539,9 @@ pub fn entity_fields() -> Vec<Param> {
         num("restitution", "Bounce, 0 (none) to 1 (perfect). Default: from the material.").range(0.0, 1.0),
         num("friction", "Sliding friction coefficient. Default: from the material.").range(0.0, 10.0),
         boolean("upright", "A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false."),
+        string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
+        num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
+        boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
     ]
 }
 
@@ -765,7 +768,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -966,6 +969,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::audio::tools());
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
+    v.extend(crate::anim::tools());
     v
 }
 

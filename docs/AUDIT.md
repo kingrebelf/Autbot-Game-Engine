@@ -91,4 +91,5 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 | 10 Profiler | done: simulation steps timed, `profile` returns the breakdown |
 | 11 Packaging a game | done ([GAMES.md](GAMES.md)) |
 | 5 Rigid bodies | done (rapier): tumbling, stacking, entity-entity, trees, player pushes; joints and vehicles still to do |
+| 4 Animation | clips, blending, play once done ([ANIMATION.md](ANIMATION.md)); state machines, IK, root motion and morph targets still to do |
 | 8 Game UI | text, panels, bars and toasts done ([GAME_UI.md](GAME_UI.md)); images, buttons, focus and click events still to do |

@@ -86,6 +86,11 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("set_scale", 4, "set_scale(id, x, y, z)"),
     ("set_color", 4, "set_color(id, r, g, b)"),
     ("set_emissive", 2, "set_emissive(id, strength)"),
+    ("play_anim", 2, "play_anim(id, clip): loop a clip of the entity's glTF model (blends from the last one)"),
+    ("play_anim_once", 2, "play_anim_once(id, clip): play a clip once and hold its last pose"),
+    ("stop_anim", 1, "stop_anim(id): back to the rest pose"),
+    ("set_anim_speed", 2, "set_anim_speed(id, speed): 1 as authored, negative backwards"),
+    ("get_anim", 1, "get_anim(id) -> the clip playing, or \"\""),
     ("player_pos", 0, "player_pos() -> [x,y,z]"),
     ("distance_to_player", 1, "distance_to_player(id) -> metres, or -1 if the entity is gone"),
     ("terrain_height", 2, "terrain_height(x, z) -> metres"),
@@ -455,6 +460,42 @@ impl Scripts {
             if let Some(i) = c.find(id) {
                 c.entities[i].emissive = v as f32;
             }
+        });
+        // ---- animation
+        let c = ctx.clone();
+        r.register_fn("play_anim", move |id: i64, clip: &str| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].animation = clip.to_string();
+                c.entities[i].animation_once = false;
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("play_anim_once", move |id: i64, clip: &str| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].animation = clip.to_string();
+                c.entities[i].animation_once = true;
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("stop_anim", move |id: i64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].animation.clear();
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("set_anim_speed", move |id: i64, speed: f64| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.find(id) {
+                c.entities[i].animation_speed = if speed.is_finite() { speed.clamp(-100.0, 100.0) as f32 } else { 1.0 };
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("get_anim", move |id: i64| -> String {
+            let c = c.borrow();
+            c.find(id).map(|i| c.entities[i].animation.clone()).unwrap_or_default()
         });
         // ---- matter
         let c = ctx.clone();
@@ -934,6 +975,9 @@ mod tests {
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
+                "play_anim" | "play_anim_once" => vec!["1", "\"walk\""],
+                "stop_anim" | "get_anim" => vec!["1"],
+                "set_anim_speed" => vec!["1", "2.0"],
                 "set_dynamic" => vec!["1", "true"],
                 "set_material" => vec!["1", "\"wood\""],
                 "gravity_at" | "air_density" => vec!["0.0"],
