@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Autbot branding
+
+- **"Made with Autbot" splash screen.** Every game window opens with the animated Autbot splash: the planet rises,
+  the logo fades in and holds while the world loads, then fades out into the game. It is compiled into the
+  executable. Once the logo is shown, a key or click skips to the fade-out. See [BRANDING.md](BRANDING.md).
+- **Autbot icon** on the game window and on `autbot.exe` in Explorer.
+- Logo, splash and icon files in `assets/branding/`.
+- **Licence:** now the Autbot Engine License, MIT plus a condition that games show the unchanged splash first
+  and do not use the Autbot name or logo as their own.
+
 ### Windows, Linux and macOS
 
 - **Runs on all three.** New launchers for Linux and macOS: `./play.sh`, `Play Autbot.command` (double-click on a

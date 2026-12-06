@@ -2,7 +2,7 @@
 
 Thank you for looking. This page explains how to report problems and how to make changes that fit the project.
 
-**Licence.** The project is under the MIT licence (see [LICENSE](LICENSE)). By contributing you agree that your
+**Licence.** The project is under the Autbot Engine License, MIT with a splash screen condition (see [LICENSE](LICENSE)). By contributing you agree that your
 contribution is published under the same licence.
 
 ## Reporting a problem
