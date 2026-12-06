@@ -23,7 +23,7 @@ struct Body {
     biome0: vec4f,   // forest lo, forest hi, treeline lo, treeline hi
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
     tint_a: vec4f,   // surface colours of bodies without vegetation; w = grass height dial (flora, 1 by default)
-    tint_b: vec4f,   // w = showcase biome patch size in metres (0 = biomes by climate), biomes.rs showcase_tm
+    tint_b: vec4f,   // w = 1: showcase climate (biomes.rs showcase_tm), 0: biomes by the planet's climate
     clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
     az1: vec4f,      // rows 4..7
@@ -839,22 +839,23 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let hh = max(h, zl);
     let lee = smoothstep(120.0, 600.0, hu - hh) * min(abs(wind) * 2.0, 1.0);
     let lift = smoothstep(100.0, 500.0, hh - hu) * min(abs(wind) * 2.0, 1.0);
-    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u) + 0.04 * d3 + 0.035 * d1;
-    let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u) + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    let nt = fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u);
+    let nm = fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u);
+    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
+    let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * nm + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
     var tm = vec2f(temp, moist);
-    if (PL.bodies[b].tint_b.w > 0.0) { tm = showcase_tm(up, PL.bodies[b].tint_b.w, PL.bodies[b].center.w, d2, d3); }
+    if (PL.bodies[b].tint_b.w > 0.0) { tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y); }
     return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
 }
 
-// The showcase layout (tint_b.w = patch size in metres, 0 = biomes by climate): every biome an equal
-// patch in a 7 x 4 block of latitude and longitude that repeats over the planet. Twin of biomes::showcase_tm.
-fn showcase_fold(x: f32, n: f32) -> f32 { return abs(x - 2.0 * n * floor(x / (2.0 * n)) - n); }
-fn showcase_tm(up: vec3f, cell: f32, radius: f32, d2: f32, d3: f32) -> vec2f {
-    let lat = asin(clamp(up.y, -1.0, 1.0));
-    let lon = atan2(-up.z, up.x);
-    let s = lon * radius / cell + 3.5 + 0.25 * d2 + 0.15 * d3;
-    let r = lat * radius / cell + 2.0 + 0.25 * d3 - 0.15 * d2;
-    return vec2f(clamp(showcase_fold(s, 7.0), 0.5, 6.5) / 8.0, clamp(showcase_fold(r, 4.0), 0.5, 3.5) / 8.0);
+// The showcase climate (tint_b.w > 0): the planet-wide bands are set aside and temperature and moisture
+// come from two noises a few km across, spread evenly over 0..1, so every climate (and so every biome)
+// turns up within a short flight, in regions of every size with ragged borders. High ground is colder and
+// low ground by the water wetter, so the biomes follow the land. Twin of biomes::showcase_tm.
+fn showcase_tm(nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, alt: f32, lapse: f32) -> vec2f {
+    let t = 0.5 + 0.5 * tanh(3.2 * (nt + 0.30 * d1 + 0.15 * d3)) - alt * lapse;
+    let m = 0.5 + 0.5 * tanh(3.2 * (nm + 0.30 * d2 - 0.15 * d3)) + 0.10 * (1.0 - smoothstep(0.0, 40.0, alt));
+    return vec2f(t, m);
 }
 
 // The climate at a vertex. The fraying of the borders (3 km down to 400 m) fades where the terrain

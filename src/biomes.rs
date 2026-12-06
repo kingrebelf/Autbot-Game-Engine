@@ -30,44 +30,23 @@ pub const AZONAL: [&str; 9] = ["river_floodplain", "marsh", "bog", "sandy_beach"
 pub const LUT_CELLS: usize = GRID * GRID + AZONAL.len();
 pub const LUT_VEC4: usize = 6;
 
-/// The showcase layout (`ClimateRules::showcase_km`): 7 columns (west to east, cold to warm) by 4 rows
-/// (south to north, dry to wet), row by row from the dry row. Every Earth biome has one cell; the two
-/// cells left over widen the temperate forest and the prairie. Latitude 0, longitude 0 (the spawn) lies in
-/// the middle of the temperate forest, which spans the middle column's two middle rows, so every other
-/// biome is within about 3.5 patches east or west and 2 north or south. The cold biomes sit in the cold
-/// columns because the forest code still adds conifers where the temperature (here the column) is low.
-/// Neighbouring cells blend into each other.
-pub const SHOWCASE_COLS: usize = 7;
-pub const SHOWCASE_ROWS: usize = 4;
-pub const SHOWCASE: [&str; SHOWCASE_COLS * SHOWCASE_ROWS] = [
-    "ice_sheet", "tundra", "salt_flat", "steppe", "rocky_desert", "hot_desert", "semi_arid_shrubland",
-    "alpine", "taiga", "montane_conifer_forest", "temperate_broadleaf_forest", "mediterranean_scrub", "savanna", "lava_field",
-    "bog", "temperate_rainforest", "temperate_mixed_forest", "temperate_broadleaf_forest", "prairie", "tropical_dry_forest", "tropical_rainforest",
-    "sandy_beach", "rocky_coast", "heath", "marsh", "river_floodplain", "mangrove", "prairie",
-];
-
-/// Patch size in metres that tiles the showcase block a whole number of times round the equator of a
-/// body of `radius`, as near to `km` as that allows.
-pub fn showcase_cell(radius: f64, km: f32) -> f32 {
-    let circ = std::f64::consts::TAU * radius;
-    let period = 2.0 * SHOWCASE_COLS as f64;
-    let n = (circ / (period * km as f64 * 1000.0)).round().max(1.0);
-    (circ / (period * n)) as f32
+/// The showcase climate (`ClimateRules::showcase_km`): the planet-wide bands (latitude, rain belts, rain
+/// shadow) are set aside; temperature and moisture come from two noises about `showcase_km` x 6 and x 4.5
+/// across, spread evenly over 0..1 so every climate cell gets its share, frayed by the border noises.
+/// High ground is colder (`SHOWCASE_LAPSE`) and low ground by the water wetter, so the biomes follow the
+/// land: tundra and taiga on the hills, floodplain and marsh in the valleys. Twin of `showcase_tm` in planet.wgsl.
+pub fn showcase_tm(nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, alt: f32, lapse: f32) -> (f32, f32) {
+    let t = 0.5 + 0.5 * (3.2 * (nt + 0.30 * d1 + 0.15 * d3)).tanh() - alt * lapse;
+    let m = 0.5 + 0.5 * (3.2 * (nm + 0.30 * d2 - 0.15 * d3)).tanh() + 0.10 * (1.0 - smoothstep(0.0, 40.0, alt));
+    (t, m)
 }
 
-/// Climate coordinates of the showcase layout at `up` (unit direction from the body centre): the
-/// column and row as a temperature and moisture that land on the centre of the right table cell.
-/// Columns and rows mirror at the block edges, so the coordinates are continuous everywhere and the
-/// edge cells are as large in total as the inner ones. `d2`, `d3` fray the borders.
-/// Twin of `showcase_tm` in planet.wgsl.
-pub fn showcase_tm(up: Vec3, cell: f32, radius: f32, d2: f32, d3: f32) -> (f32, f32) {
-    let lat = up.y.clamp(-1.0, 1.0).asin();
-    let lon = (-up.z).atan2(up.x);
-    let s = lon * radius / cell + 3.5 + 0.25 * d2 + 0.15 * d3;
-    let r = lat * radius / cell + 2.0 + 0.25 * d3 - 0.15 * d2;
-    let fold = |x: f32, n: f32| (x - 2.0 * n * (x / (2.0 * n)).floor() - n).abs();
-    (fold(s, 7.0).clamp(0.5, 6.5) / 8.0, fold(r, 4.0).clamp(0.5, 3.5) / 8.0)
-}
+/// The spawn of `scenes/showcase.json` (Terra, seed 244, `showcase_km` 2.5): latitude and longitude of a
+/// place where every biome is within about 5.5 km (found with the ignored test `showcase_spawns`).
+pub const SHOWCASE_SPAWN: [f64; 2] = [-5.2210, -142.5125];
+
+/// Temperature lost per metre of height in the showcase climate (the full scale over 1.6 km).
+pub const SHOWCASE_LAPSE: f32 = 1.0 / 1600.0;
 
 /// One biome of the library.
 pub struct BiomeDef {
@@ -260,10 +239,10 @@ pub struct ClimateRules {
     pub contrast: f32,
     /// how much rain falls: 1 = Earth-like, 0.5 a dry world, 1.5 a drenched one (0 to 2)
     pub wetness: f32,
-    /// Showcase layout: 0 = biomes follow the climate (the default). Above 0, the climate is set aside and
-    /// every chosen biome gets an equal square patch about this many kilometres across, laid out by
-    /// latitude and longitude in a 7 x 4 block that repeats over the whole planet (see `SHOWCASE`), so
-    /// all of them are in reach wherever you stand (within about 10 km of latitude 0, longitude 0).
+    /// Showcase climate: 0 = biomes follow the planet's climate (the default). Above 0, the planet-wide
+    /// bands are set aside and the climate varies over regions of about this many kilometres (from a
+    /// fraction of it to several times it), every chosen biome getting a fair share of the land, so all of
+    /// them are a short flight from anywhere. See `showcase_tm`.
     pub showcase_km: f32,
 }
 
@@ -476,7 +455,7 @@ pub struct Climate {
     pub wet0: f32,
     /// 1 where the azonal biome of that row is on this planet
     pub azonal: [f32; AZONAL.len()],
-    /// showcase patch size in metres (0 = biomes by climate), see `ClimateRules::showcase_km`
+    /// 1 = the showcase climate (`ClimateRules::showcase_km`), 0 = the planet's own climate
     pub showcase: f32,
     /// zonal biome of each climate cell (index into `BIOMES`)
     pub cell_biome: [u8; GRID * GRID],
@@ -505,15 +484,26 @@ impl Climate {
             grad: rules.gradient(tilt),
             wet0: rules.wet_offset(),
             azonal: [0.0; AZONAL.len()],
-            showcase: if rules.showcase_km > 0.0 { showcase_cell(body.radius, rules.showcase_km) } else { 0.0 },
+            showcase: if rules.showcase_km > 0.0 { 1.0 } else { 0.0 },
             cell_biome: [0; GRID * GRID],
             lut: vec![Vec4::ZERO; LUT_CELLS * LUT_VEC4],
         };
+        if c.showcase > 0.0 {
+            let km = rules.showcase_km * 1000.0;
+            c.temp_kn = wavelength_to_kn(km * 6.0);
+            c.moist_kn = wavelength_to_kn(km * 4.5);
+            c.lapse = SHOWCASE_LAPSE;
+        }
         for (k, name) in AZONAL.iter().enumerate() {
             let i = find(name).expect("azonal biome in the table");
             c.azonal[k] = if weights[i] > 0.0 { 1.0 } else { 0.0 };
         }
-        let zonal: Vec<usize> = (0..nz).filter(|i| weights[*i] > 0.0).collect();
+        let mut zonal: Vec<usize> = (0..nz).filter(|i| weights[*i] > 0.0).collect();
+        // the showcase world has few mountains high enough for the alpine rule, so alpine rock and snow
+        // also takes its share of the cold climates (which the cold of the hills reaches first)
+        if c.showcase > 0.0 && !zonal.is_empty() && let Some(a) = find("alpine").filter(|a| weights[*a] > 0.0) {
+            zonal.push(a);
+        }
         // A planet of azonal biomes only (a lava world, a salt world) still needs something under them.
         let zonal: Vec<usize> = if zonal.is_empty() {
             let first = (nz..BIOMES.len()).find(|i| weights[*i] > 0.0).unwrap();
@@ -574,7 +564,8 @@ impl Climate {
         };
         // "all" keeps every biome in its natural climate; a chosen mix is balanced to its weights,
         // but a biome is never pushed far outside its own climate (the bias is limited)
-        let natural = matches!(sel, BiomeSel::Name(n) if n.eq_ignore_ascii_case("all"));
+        // (the showcase climate always balances: its point is to show every biome as much as the others)
+        let natural = c.showcase == 0.0 && matches!(sel, BiomeSel::Name(n) if n.eq_ignore_ascii_case("all"));
         for it in 0..if natural { 0 } else { 60 } {
             assign(&bias, &mut c.cell_biome);
             let rate = 0.6 / (1.0 + it as f32 * 0.08);
@@ -585,7 +576,7 @@ impl Climate {
         }
         assign(&bias, &mut c.cell_biome);
         if c.showcase > 0.0 {
-            c.showcase_cells(&weights);
+            c.share_cells(&zonal, &weights, &land);
         }
         for j in 0..GRID * GRID {
             let rows = rows_of(&BIOMES[c.cell_biome[j] as usize]);
@@ -599,39 +590,48 @@ impl Climate {
         Ok(c)
     }
 
-    /// The table for the showcase layout: each cell of `SHOWCASE` gets its biome (a biome that is not
-    /// chosen hands its cell to the chosen ones in turn); the cells outside the 7 x 4 block copy the
-    /// nearest one. Only the shores keep their place by the lie of the land.
-    fn showcase_cells(&mut self, weights: &[f32]) {
-        let mut chosen: Vec<usize> = vec![];
-        for i in SHOWCASE.iter().filter_map(|n| find(n)) {
-            if weights[i] > 0.0 && !chosen.contains(&i) {
-                chosen.push(i);
+    /// The showcase climate's table: every chosen biome gets about its share of the land (by weight),
+    /// in the cells nearest its own climate, so neighbouring regions are still climates that meet on
+    /// Earth. Cells are handed out nearest pair first while a biome is under its share; cells left over
+    /// go to the nearest biome that is furthest under it.
+    fn share_cells(&mut self, zonal: &[usize], weights: &[f32], land: &[f32; GRID * GRID]) {
+        let total: f32 = land.iter().sum::<f32>().max(1e-6);
+        let wsum: f32 = zonal.iter().map(|i| weights[*i]).sum::<f32>().max(1e-6);
+        let quota: Vec<f32> = zonal.iter().map(|i| weights[*i] / wsum * total).collect();
+        let dist = |j: usize, i: usize| {
+            let (t, m) = (((j % GRID) as f32 + 0.5) / GRID as f32, ((j / GRID) as f32 + 0.5) / GRID as f32);
+            let d = &BIOMES[i];
+            ((t - d.temp.0) / 0.25).powi(2) + ((m - d.moist.0) / 0.25).powi(2)
+        };
+        let mut pairs: Vec<(f32, usize, usize)> = vec![];
+        for j in 0..GRID * GRID {
+            for (k, i) in zonal.iter().enumerate() {
+                pairs.push((dist(j, *i), j, k));
             }
         }
-        let mut next = 0;
-        let mut block = [0u8; SHOWCASE_COLS * SHOWCASE_ROWS];
-        for (j, n) in SHOWCASE.iter().enumerate() {
-            let i = find(n).expect("showcase biome in the table");
-            block[j] = if weights[i] > 0.0 {
-                i as u8
-            } else {
-                next += 1;
-                chosen[(next - 1) % chosen.len()] as u8
-            };
-        }
-        for iy in 0..GRID {
-            for ix in 0..GRID {
-                let (bx, by) = (ix.min(SHOWCASE_COLS - 1), iy.min(SHOWCASE_ROWS - 1));
-                self.cell_biome[iy * GRID + ix] = block[by * SHOWCASE_COLS + bx];
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut got = vec![0.0f32; zonal.len()];
+        let mut owner: [Option<usize>; GRID * GRID] = [None; GRID * GRID];
+        // a biome first claims the one cell nearest its climate that has land, so none is left out
+        for (k, i) in zonal.iter().enumerate() {
+            if let Some(j) = (0..GRID * GRID).filter(|j| owner[*j].is_none() && land[*j] > 0.0).min_by(|a, b| dist(*a, *i).total_cmp(&dist(*b, *i))) {
+                owner[j] = Some(k);
+                got[k] += land[j];
             }
         }
-        for (k, name) in AZONAL.iter().enumerate() {
-            if !matches!(*name, "sandy_beach" | "rocky_coast") {
-                self.azonal[k] = 0.0;
-            } else {
-                self.azonal[k] = self.azonal[k].min(1.0);
+        for (_, j, k) in &pairs {
+            if owner[*j].is_none() && land[*j] > 0.0 && got[*k] + land[*j] * 0.5 <= quota[*k] {
+                owner[*j] = Some(*k);
+                got[*k] += land[*j];
             }
+        }
+        for j in 0..GRID * GRID {
+            if owner[j].is_none() {
+                let k = (0..zonal.len()).min_by(|a, b| (dist(j, zonal[*a]) + 4.0 * got[*a] / quota[*a].max(1e-6)).total_cmp(&(dist(j, zonal[*b]) + 4.0 * got[*b] / quota[*b].max(1e-6)))).unwrap();
+                owner[j] = Some(k);
+                got[k] += land[j];
+            }
+            self.cell_biome[j] = zonal[owner[j].unwrap()] as u8;
         }
     }
 
@@ -658,9 +658,11 @@ impl Climate {
         let hh = h.max(body.zero_level());
         let lee = smoothstep(120.0, 600.0, hu - hh) * (wind.abs() * 2.0).min(1.0);
         let lift = smoothstep(100.0, 500.0, hh - hu) * (wind.abs() * 2.0).min(1.0);
-        let temp = 1.0 + self.t0 - lat.powf(1.4) * 1.02 * self.grad - alt * self.lapse + 0.05 * fbm3(p, self.temp_kn.0, self.temp_kn.1, 3, seed ^ 0xc1) + 0.04 * d3 + 0.035 * d1;
-        let moist = 0.5 + self.wet0 + 0.36 * fbm3(p, self.moist_kn.0, self.moist_kn.1, 4, seed ^ 0xc2) + 0.26 * (lat * 8.6).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
-        let (temp, moist) = if self.showcase > 0.0 { showcase_tm(up, self.showcase, body.radius as f32, d2, d3) } else { (temp, moist) };
+        let nt = fbm3(p, self.temp_kn.0, self.temp_kn.1, 3, seed ^ 0xc1);
+        let nm = fbm3(p, self.moist_kn.0, self.moist_kn.1, 4, seed ^ 0xc2);
+        let temp = 1.0 + self.t0 - lat.powf(1.4) * 1.02 * self.grad - alt * self.lapse + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
+        let moist = 0.5 + self.wet0 + 0.36 * nm + 0.26 * (lat * 8.6).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+        let (temp, moist) = if self.showcase > 0.0 { showcase_tm(nt, nm, d1, d2, d3, alt, self.lapse) } else { (temp, moist) };
         ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5), local: d2 }
     }
 
@@ -675,7 +677,7 @@ impl Climate {
         let band = |t: f32| self.latitude_of(t).map(|l| serde_json::json!((l * 10.0).round() / 10.0)).unwrap_or(serde_json::Value::Null);
         let txt = |t: f32| self.latitude_of(t).map(|l| format!("{l:.0}")).unwrap_or_else(|| "-".into());
         serde_json::json!({
-            "tilt": self.tilt, "temperature": self.rules.temperature, "contrast": self.rules.contrast, "wetness": self.rules.wetness, "showcase_km": self.rules.showcase_km, "showcase_patch_m": self.showcase,
+            "tilt": self.tilt, "temperature": self.rules.temperature, "contrast": self.rules.contrast, "wetness": self.rules.wetness, "showcase_km": self.rules.showcase_km,
             "equator_to_pole_gradient": self.grad,
             "poles": "the ends of the spin axis (body +Y and -Y); latitude is measured from the equator between them",
             "bands_deg_latitude_at_sea_level": {"tropics_end": band(0.75), "temperate_begins": band(0.60), "boreal_begins": band(0.33), "tundra_begins": band(0.20), "ice_begins": band(0.08)},
@@ -1308,62 +1310,63 @@ mod tests {
         assert!(s.bare_rock > 0.99 && s.grass_cover < 0.05);
     }
 
-    /// The showcase layout gives every biome the same share of the ground, all within a short flight of
-    /// the spawn, and the shader computes the same layout.
+    /// What the showcase climate gives round a site: land share and nearest distance per biome name.
+    pub(crate) fn showcase_survey(body: &BodyData, lat: f64, lon: f64, half: f64, step: f64) -> (BTreeMap<&'static str, f32>, BTreeMap<&'static str, f64>) {
+        let c = body.climate.as_ref().unwrap();
+        let site = crate::universe::Site::new(0, body.radius, lat, lon);
+        let (mut share, mut near) = (BTreeMap::new(), BTreeMap::new());
+        let n = (half / step) as i64;
+        let mut land = 0.0;
+        for iz in -n..=n {
+            for ix in -n..=n {
+                let (x, z) = (ix as f64 * step, iz as f64 * step);
+                let dir = site.dir(x, z);
+                let h = body.height_dir(dir, &[]);
+                if body.has_water && h < body.sea_level {
+                    continue;
+                }
+                let name = body.biome_name(WPos::from_d(dir * body.radius), dir.as_vec3(), h, 0.0);
+                let cp = c.point(body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+                *share.entry(BIOMES[c.zonal_at(cp)].name).or_insert(0.0) += 1.0;
+                land += 1.0;
+                let d = x.hypot(z);
+                let e = near.entry(name).or_insert(f64::MAX);
+                *e = e.min(d);
+            }
+        }
+        for v in share.values_mut() {
+            *v /= land;
+        }
+        (share, near)
+    }
+
+    /// The showcase climate gives every zonal biome a fair share of the land, all of them within a short
+    /// flight of the spawn, and the shader computes the same climate.
     #[test]
-    fn showcase_gives_every_biome_an_equal_patch() {
+    fn showcase_gives_every_biome_a_fair_share() {
         let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
         let rules = ClimateRules { showcase_km: 2.5, ..Default::default() };
-        let body = BodyData::compile("t", 320_000.0, 3, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
-        let c = body.climate.as_ref().unwrap();
-        assert!((c.showcase - 2500.0).abs() < 50.0, "patch {} m", c.showcase);
-        // three by three whole blocks (each 14 x 8 patches), sampled on a grid round latitude 0, longitude 0
-        let site = crate::universe::Site::new(0, body.radius, 0.0, 0.0);
-        let (w, h) = (42.0 * c.showcase as f64, 24.0 * c.showcase as f64);
-        let mut m: BTreeMap<&'static str, f32> = BTreeMap::new();
-        let n = 600;
-        for iz in 0..n / 2 {
-            for ix in 0..n {
-                let (x, z) = (((ix as f64 + 0.5) / n as f64 - 0.5) * w, ((iz as f64 + 0.5) / (n / 2) as f64 - 0.5) * h);
-                let dir = site.dir(x, z);
-                let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), 100.0);
-                *m.entry(BIOMES[c.zonal_at(cp)].name).or_insert(0.0) += 1.0 / (n * n / 2) as f32;
-            }
+        let body = BodyData::compile("t", 320_000.0, 244, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
+        let (share, _) = showcase_survey(&body, 10.0, 30.0, 40_000.0, 400.0);
+        // (alpine takes a share of the cold climates as well as the high ground)
+        let mean = 1.0 / (zonal_count() + 1) as f32;
+        assert_eq!(share.len(), zonal_count() + 1, "every zonal biome and alpine has land: {share:?}");
+        for (name, v) in &share {
+            assert!(*v > mean * 0.12 && *v < mean * 2.5, "{name}: {v:.3} of the land (fair share {mean:.3}); {share:?}");
         }
-        assert_eq!(m.len(), BIOMES.len(), "every biome has a patch: {m:?}");
-        for (name, share) in &m {
-            let cells = SHOWCASE.iter().filter(|s| *s == name).count() as f32;
-            let want = cells / SHOWCASE.len() as f32;
-            assert!((share / want - 1.0).abs() < 0.15, "{name}: {share:.4} of the ground, expected {want:.4}");
-        }
-        // the spawn stands in the middle of the temperate forest, and every biome is within 11 km of it
-        let d0 = site.dir(0.0, 0.0);
-        assert_eq!(c.name(c.point(&body, WPos::from_d(d0 * body.radius), d0.as_vec3(), 100.0), 100.0, 0.0), "temperate_broadleaf_forest");
-        let mut near: std::collections::BTreeSet<&str> = Default::default();
-        for iz in -48..=48 {
-            for ix in -48..=48 {
-                let (x, z) = (ix as f64 * 250.0, iz as f64 * 250.0);
-                if x.hypot(z) <= 11_000.0 {
-                    let dir = site.dir(x, z);
-                    near.insert(BIOMES[c.zonal_at(c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), 100.0))].name);
-                }
-            }
-        }
-        assert_eq!(near.len(), BIOMES.len(), "within 11 km: {near:?}");
+        // the spawn of scenes/showcase.json: every biome, the azonal ones too, within 8 km
+        let (_, near) = showcase_survey(&body, SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1], 9_000.0, 150.0);
+        let missing: Vec<&str> = BIOMES.iter().map(|b| b.name).filter(|n| !near.get(n).is_some_and(|d| *d <= 8_000.0)).collect();
+        assert!(missing.is_empty(), "not within 8 km of the showcase spawn: {missing:?} ({near:?})");
         // the shader twin uses the same numbers
         let src = include_str!("../shaders/planet.wgsl");
         let cpu = include_str!("biomes.rs");
-        let nums = |s: &str| -> Vec<String> {
-            let mut v: Vec<String> = s.split(|ch: char| !(ch.is_ascii_digit() || ch == '.')).filter(|t| t.contains('.') && t.len() > 2).map(|t| t.to_string()).collect();
-            v.sort();
-            v
-        };
-        let cut = |s: &str, a: &str, b: &str| -> String {
+        let nums = |s: &str| -> Vec<String> { s.split(|ch: char| !(ch.is_ascii_digit() || ch == '.')).filter(|t| t.contains('.') && t.len() > 2).map(|t| t.to_string()).collect() };
+        let cut = |s: &str, a: &str| -> String {
             let i = s.find(a).unwrap_or_else(|| panic!("'{a}' not found"));
-            s[i..i + s[i..].find(b).unwrap()].to_string()
+            s[i..i + s[i..].find("\n}\n").unwrap()].to_string()
         };
-        let gpu = cut(src, "fn showcase_fold", "\n}\n"); // (the fold is one line, so this runs to the end of showcase_tm)
-        assert_eq!(nums(&cut(cpu, "pub fn showcase_tm", "\n}\n")), nums(&gpu), "showcase layout differs between biomes.rs and planet.wgsl");
+        assert_eq!(nums(&cut(cpu, "pub fn showcase_tm")), nums(&cut(src, "fn showcase_tm")), "showcase climate differs between biomes.rs and planet.wgsl");
     }
 
     #[test]
@@ -1611,37 +1614,84 @@ mod showcase_probe {
     use super::*;
     use crate::procgen::BodyData;
 
-    /// Seeds whose land round latitude 0, longitude 0 is widest: `cargo test --release showcase_seeds -- --ignored --nocapture`
+    /// Survey of the showcase climate round lat 0 lon 0 for a seed: `SEED=244 cargo test --release showcase_survey_print -- --ignored --nocapture`
     #[test]
     #[ignore]
-    fn showcase_seeds() {
+    fn showcase_survey_print() {
+        let seed: u32 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(244);
+        let km: f32 = std::env::var("KM").ok().and_then(|s| s.parse().ok()).unwrap_or(2.5);
         let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
-        let mut best = vec![];
-        for seed in 1..400u32 {
-            let body = BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap();
-            let site = crate::universe::Site::new(0, body.radius, 0.0, 0.0);
-            let (mut land, mut n, mut steep) = (0.0, 0.0, 0.0);
-            for iz in -10..=10 {
-                for ix in -18..=18 {
-                    let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
-                    let dir = site.dir(x, z);
-                    let h = body.height_dir(dir, &[]);
-                    n += 1.0;
-                    if h > body.sea_level + 2.0 {
-                        land += 1.0;
-                    }
-                    if x.abs() <= 2000.0 && z.abs() <= 2000.0 {
-                        let nrm = body.normal_dir(dir, &[], 4.0);
-                        steep += 1.0 - nrm.dot(dir.as_vec3());
+        let rules = ClimateRules { showcase_km: km, ..Default::default() };
+        let body = BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
+        let (share, _) = super::tests::showcase_survey(&body, 10.0, 30.0, 40_000.0, 400.0);
+        let lat: f64 = std::env::var("LAT").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let lon: f64 = std::env::var("LON").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let (_, near) = super::tests::showcase_survey(&body, lat, lon, 15_000.0, 150.0);
+        // nearest flat dry spot of each biome round the site, for placing towns (x east, z south, metres)
+        let c = body.climate.as_ref().unwrap();
+        let site = crate::universe::Site::new(0, body.radius, lat, lon);
+        let mut spots: BTreeMap<&str, (f64, f64, f64)> = BTreeMap::new();
+        for iz in -40..=40 {
+            for ix in -40..=40 {
+                let (x, z) = (ix as f64 * 150.0, iz as f64 * 150.0);
+                let dir = site.dir(x, z);
+                let h = body.height_dir(dir, &[]);
+                if h < body.sea_level + 4.0 || x.hypot(z) < 500.0 {
+                    continue;
+                }
+                // the same biome all round (300 m) and gentle ground
+                let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+                let name = BIOMES[c.zonal_at(cp)].name;
+                let ok = [(300.0, 0.0), (-300.0, 0.0), (0.0, 300.0), (0.0, -300.0)].iter().all(|(dx, dz)| {
+                    let d2 = site.dir(x + dx, z + dz);
+                    let h2 = body.height_dir(d2, &[]);
+                    h2 > body.sea_level + 2.0 && (h2 - h).abs() < 25.0 && BIOMES[c.zonal_at(c.point(&body, WPos::from_d(d2 * body.radius), d2.as_vec3(), h2))].name == name
+                });
+                if ok {
+                    let d = x.hypot(z);
+                    let e = spots.entry(name).or_insert((f64::MAX, 0.0, 0.0));
+                    if d < e.0 {
+                        *e = (d, x, z);
                     }
                 }
             }
-            let h0 = body.height_dir(site.dir(0.0, 0.0), &[]);
-            best.push((land / n - steep * 0.5, seed, land / n, steep, h0 - body.sea_level));
         }
-        best.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
-        for b in best.iter().take(12) {
-            println!("seed {:4}  land {:.3}  steep {:.3}  spawn {:.0} m above sea", b.1, b.2, b.3, b.4);
+        for (n, (d, x, z)) in &spots {
+            println!("spot {n:28} x {x:7.0} z {z:7.0}  ({d:.0} m)");
+        }
+        for b in BIOMES {
+            println!("{:28} share {:6.3}  nearest {:8.0} m", b.name, share.get(b.name).copied().unwrap_or(0.0), near.get(b.name).copied().unwrap_or(f64::NAN));
+        }
+    }
+
+    /// Sites where the most biomes are close: `SEED=244 cargo test --release showcase_spawns -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn showcase_spawns() {
+        let seed: u32 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(244);
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let rules = ClimateRules { showcase_km: 2.5, ..Default::default() };
+        let body = BodyData::compile("t", 320_000.0, seed, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
+        let mut best = vec![];
+        let mut rng = procgen::Rng::new(7);
+        for _ in 0..160 {
+            let (lat, lon) = (rng.next() * 30.0 - 15.0, rng.next() * 360.0 - 180.0);
+            let site = crate::universe::Site::new(0, body.radius, lat, lon);
+            let d0 = site.dir(0.0, 0.0);
+            let h0 = body.height_dir(d0, &[]);
+            if h0 < body.sea_level + 15.0 {
+                continue;
+            }
+            let (_, near) = super::tests::showcase_survey(&body, lat, lon, 9_000.0, 250.0);
+            let within: Vec<f64> = BIOMES.iter().map(|b| near.get(b.name).copied().unwrap_or(1e6)).collect();
+            let n8 = within.iter().filter(|d| **d <= 8_000.0).count();
+            let worst = within.iter().cloned().filter(|d| *d < 1e6).fold(0.0, f64::max);
+            let spawn = body.biome_name(WPos::from_d(d0 * body.radius), d0.as_vec3(), h0, 0.0);
+            best.push((n8, -(worst as i64), lat, lon, spawn, h0));
+        }
+        best.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        for b in best.iter().take(10) {
+            println!("{:2} biomes within 8 km, farthest {:6} m: lat {:.4} lon {:.4}  spawn {} at {:.0} m", b.0, -b.1, b.2, b.3, b.4, b.5);
         }
     }
 }

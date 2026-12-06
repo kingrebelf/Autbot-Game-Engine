@@ -102,8 +102,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
   (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 26 Earth biomes
   (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
-  `climate: {showcase_km: 2.5}` lays them out instead as equal patches that repeat over the planet (every biome
-  within about 10 km of latitude 0, longitude 0); the default start scene `scenes/showcase.json` uses it.
+  `climate: {showcase_km: 2.5}` shrinks the climate so every biome gets a fair share in flowing regions
+  a few km across (with seed 244, all within about 5.5 km of the scene's spawn); the default start scene `scenes/showcase.json` uses it.
   `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
   Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or

@@ -230,7 +230,7 @@ Checklist for hand-written scenes:
 
 | File | Content |
 | --- | --- |
-| `scenes/showcase.json` | The start world (`Play Autbot.bat`, `play.sh`): Terra with every Earth biome in equal 2.5 km patches (`climate.showcase_km`), seed 244, spawn at latitude 0, longitude 0 in the temperate forest, and a `build` list that raises seven towns of different eras and regions within 5 km of the spawn when it loads. |
+| `scenes/showcase.json` | The start world (`Play Autbot.bat`, `play.sh`): Terra with every Earth biome in flowing regions of mixed sizes (`climate.showcase_km` 2.5), seed 244, a spawn with all 26 biomes within about 5.5 km, and a `build` list that raises seven towns of different eras and regions within 5 km of the spawn when it loads. |
 | `scenes/vertical_slice.json` | A cabin, a watchtower, a bobbing lantern and a planted oak in a flattened forest clearing. A legacy scene with a full `settings` block. The launchers used to start in it. |
 | `scenes/species_lineup.json` | One of each of the 24 vegetation archetypes in a row. |
 | `examples/village_meadow.json` | Six cottages, a well and flickering lanterns on a flattened meadow; 40 entities, built by `examples/build_village.ps1`. |
