@@ -1,0 +1,5831 @@
+{
+ "_about": "Every building type the generators know. Which ones a place uses comes from the era, region, wealth and settlement layers (housing, civic, landmarks, substitute). plan: single (one room), row (rooms in a line, each opening into the next), hall (a main room as the spine), corridor (a hallway spine with rooms both sides), courtyard (rooms round an open court). Program counts: count + per_bedroom x bedrooms + occupants / per_occupants. Washrooms for public buildings are added from the occupancy's fixture ratios (IBC Table 2902.1), so programmes leave them out.",
+ "buildings": {
+  "roundhouse": {
+   "label": "Roundhouse",
+   "category": "residential",
+   "plan": "single",
+   "form": "round",
+   "footprint": "round",
+   "area_m2": [
+    28,
+    80
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.2,
+   "bedrooms": [
+    0,
+    0
+   ],
+   "roof": "cone",
+   "wall_material": "wattle",
+   "color": [
+    0.55,
+    0.47,
+    0.36
+   ],
+   "roof_color": [
+    0.62,
+    0.55,
+    0.32
+   ],
+   "program": [
+    {
+     "room": "roundhouse_floor",
+     "scale": 2.0
+    }
+   ]
+  },
+  "longhouse_neolithic": {
+   "label": "Neolithic longhouse",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    80,
+    200
+   ],
+   "aspect": [
+    0.2,
+    0.3
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.4,
+   "bedrooms": [
+    0,
+    0
+   ],
+   "roof": "gable",
+   "wall_material": "wattle",
+   "color": [
+    0.55,
+    0.47,
+    0.36
+   ],
+   "roof_color": [
+    0.62,
+    0.55,
+    0.32
+   ],
+   "program": [
+    {
+     "room": "hall_living",
+     "scale": 2.0
+    },
+    {
+     "room": "storage",
+     "scale": 2.0
+    },
+    {
+     "room": "byre"
+    }
+   ]
+  },
+  "granary_raised": {
+   "label": "Raised granary",
+   "category": "agricultural",
+   "plan": "single",
+   "area_m2": [
+    8,
+    16
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.0,
+   "bedrooms": [
+    0,
+    0
+   ],
+   "occupancy": "none",
+   "roof": "gable",
+   "wall_material": "timber",
+   "program": [
+    {
+     "room": "granary_floor",
+     "scale": 0.4
+    }
+   ]
+  },
+  "stone_circle": {
+   "label": "Stone circle",
+   "category": "religious",
+   "plan": "none",
+   "form": "stone_circle",
+   "footprint": "round",
+   "area_m2": [
+    700,
+    2500
+   ],
+   "floors": [
+    0,
+    0
+   ],
+   "occupancy": "none",
+   "color": [
+    0.55,
+    0.55,
+    0.52
+   ],
+   "form_params": {
+    "stones": 30,
+    "stone_height_m": 3.5
+   }
+  },
+  "barrow": {
+   "label": "Burial mound",
+   "category": "religious",
+   "plan": "none",
+   "form": "mound",
+   "footprint": "round",
+   "area_m2": [
+    300,
+    1200
+   ],
+   "floors": [
+    0,
+    0
+   ],
+   "occupancy": "none",
+   "color": [
+    0.35,
+    0.45,
+    0.25
+   ],
+   "form_params": {
+    "height_m": 6
+   }
+  },
+  "mudbrick_house": {
+   "label": "Mud-brick courtyard house",
+   "category": "residential",
+   "plan": "courtyard",
+   "area_m2": [
+    70,
+    160
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.8,
+   "bedrooms": [
+    1,
+    3
+   ],
+   "roof": "flat",
+   "wall_material": "mudbrick",
+   "color": [
+    0.78,
+    0.66,
+    0.48
+   ],
+   "program": [
+    {
+     "room": "courtyard"
+    },
+    {
+     "room": "hall_living"
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "domus": {
+   "label": "Domus (Roman town house)",
+   "category": "residential",
+   "plan": "courtyard",
+   "area_m2": [
+    250,
+    700
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.6,
+   "bedrooms": [
+    3,
+    6
+   ],
+   "roof": "hip",
+   "wall_material": "stone_render",
+   "color": [
+    0.86,
+    0.78,
+    0.65
+   ],
+   "roof_color": [
+    0.68,
+    0.33,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "atrium"
+    },
+    {
+     "room": "tablinum"
+    },
+    {
+     "room": "triclinium"
+    },
+    {
+     "room": "cubiculum",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "privy"
+    },
+    {
+     "room": "shop",
+     "optional": true
+    }
+   ]
+  },
+  "insula": {
+   "label": "Insula (apartment block)",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    300,
+    900
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    3,
+    5
+   ],
+   "floor_height_m": 3.2,
+   "bedrooms": [
+    6,
+    20
+   ],
+   "m2_per_occupant": 10,
+   "occupancy": "none",
+   "roof": "hip",
+   "wall_material": "brick",
+   "color": [
+    0.72,
+    0.5,
+    0.38
+   ],
+   "roof_color": [
+    0.68,
+    0.33,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "shop",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "flat_roman",
+     "count": 4,
+     "floor": "upper",
+     "per_occupants": 6
+    }
+   ]
+  },
+  "taberna": {
+   "label": "Shop with room behind",
+   "category": "commercial",
+   "plan": "row",
+   "area_m2": [
+    25,
+    50
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    1,
+    1
+   ],
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5,
+   "roof": "hip",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "shop"
+    },
+    {
+     "room": "chamber"
+    }
+   ]
+  },
+  "villa_rustica": {
+   "label": "Farm villa",
+   "category": "agricultural",
+   "plan": "courtyard",
+   "area_m2": [
+    400,
+    1200
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.4,
+   "bedrooms": [
+    4,
+    8
+   ],
+   "roof": "hip",
+   "wall_material": "stone_render",
+   "color": [
+    0.86,
+    0.78,
+    0.65
+   ],
+   "roof_color": [
+    0.68,
+    0.33,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 3
+    },
+    {
+     "room": "triclinium"
+    },
+    {
+     "room": "tablinum"
+    },
+    {
+     "room": "cubiculum",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "granary_floor"
+    },
+    {
+     "room": "stable"
+    },
+    {
+     "room": "baths",
+     "optional": true
+    }
+   ]
+  },
+  "temple_classical": {
+   "label": "Classical temple",
+   "category": "religious",
+   "plan": "single",
+   "form": "temple",
+   "area_m2": [
+    200,
+    900
+   ],
+   "aspect": [
+    0.45,
+    0.55
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 9.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 2,
+   "roof": "gable",
+   "wall_material": "marble",
+   "color": [
+    0.92,
+    0.9,
+    0.85
+   ],
+   "roof_color": [
+    0.68,
+    0.33,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "cella",
+     "scale": 4
+    }
+   ],
+   "form_params": {
+    "columns": 1
+   }
+  },
+  "basilica": {
+   "label": "Basilica (law court and exchange)",
+   "category": "civic",
+   "plan": "single",
+   "area_m2": [
+    600,
+    2000
+   ],
+   "aspect": [
+    0.35,
+    0.5
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 12.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 1.5,
+   "roof": "gable",
+   "wall_material": "stone_render",
+   "color": [
+    0.88,
+    0.84,
+    0.75
+   ],
+   "roof_color": [
+    0.68,
+    0.33,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "hall_open",
+     "scale": 4
+    }
+   ]
+  },
+  "thermae": {
+   "label": "Public baths",
+   "category": "leisure",
+   "plan": "corridor",
+   "area_m2": [
+    500,
+    2500
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 5,
+   "roof": "dome",
+   "wall_material": "brick",
+   "color": [
+    0.8,
+    0.62,
+    0.48
+   ],
+   "program": [
+    {
+     "room": "changing",
+     "count": 2
+    },
+    {
+     "room": "baths",
+     "count": 3,
+     "scale": 2
+    },
+    {
+     "room": "latrine_roman"
+    }
+   ]
+  },
+  "amphitheatre": {
+   "label": "Amphitheatre",
+   "category": "leisure",
+   "plan": "none",
+   "form": "bowl",
+   "footprint": "round",
+   "area_m2": [
+    8000,
+    24000
+   ],
+   "aspect": [
+    0.75,
+    0.85
+   ],
+   "floors": [
+    3,
+    4
+   ],
+   "floor_height_m": 10,
+   "occupancy": "stadium",
+   "roof": "none",
+   "wall_material": "stone",
+   "color": [
+    0.82,
+    0.76,
+    0.64
+   ],
+   "form_params": {
+    "arena_fraction": 0.4,
+    "arches": 80
+   }
+  },
+  "greek_theatre": {
+   "label": "Open-air theatre",
+   "category": "leisure",
+   "plan": "none",
+   "form": "half_bowl",
+   "footprint": "round",
+   "area_m2": [
+    3000,
+    9000
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 15,
+   "occupancy": "assembly",
+   "roof": "none",
+   "wall_material": "stone",
+   "color": [
+    0.85,
+    0.82,
+    0.74
+   ],
+   "form_params": {
+    "arc_deg": 200
+   }
+  },
+  "ziggurat": {
+   "label": "Ziggurat",
+   "category": "religious",
+   "plan": "none",
+   "form": "stepped",
+   "area_m2": [
+    2500,
+    6000
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    3,
+    7
+   ],
+   "floor_height_m": 8,
+   "occupancy": "none",
+   "wall_material": "mudbrick",
+   "color": [
+    0.76,
+    0.62,
+    0.44
+   ],
+   "form_params": {
+    "step_inset": 0.15
+   }
+  },
+  "pyramid": {
+   "label": "Pyramid",
+   "category": "religious",
+   "plan": "none",
+   "form": "pyramid",
+   "area_m2": [
+    10000,
+    50000
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 100,
+   "occupancy": "none",
+   "wall_material": "limestone",
+   "color": [
+    0.86,
+    0.8,
+    0.66
+   ],
+   "form_params": {
+    "slope_deg": 51.8
+   }
+  },
+  "lighthouse_ancient": {
+   "label": "Lighthouse",
+   "category": "transport",
+   "plan": "none",
+   "form": "tower",
+   "area_m2": [
+    300,
+    900
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 60,
+   "occupancy": "none",
+   "wall_material": "stone",
+   "color": [
+    0.85,
+    0.82,
+    0.75
+   ],
+   "form_params": {
+    "taper": 0.6
+   }
+  },
+  "aqueduct_tower": {
+   "label": "Aqueduct castellum and fountain",
+   "category": "civic",
+   "plan": "none",
+   "form": "fountain",
+   "area_m2": [
+    40,
+    120
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4,
+   "occupancy": "none",
+   "wall_material": "stone",
+   "color": [
+    0.82,
+    0.78,
+    0.7
+   ]
+  },
+  "cottage": {
+   "label": "Cottage",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    30,
+    60
+   ],
+   "aspect": [
+    0.45,
+    0.65
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.5,
+   "bedrooms": [
+    1,
+    1
+   ],
+   "roof": "thatch",
+   "wall_material": "wattle",
+   "color": [
+    0.86,
+    0.82,
+    0.72
+   ],
+   "roof_color": [
+    0.6,
+    0.52,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "hall_living"
+    },
+    {
+     "room": "chamber"
+    }
+   ]
+  },
+  "peasant_longhouse": {
+   "label": "Longhouse (people and animals under one roof)",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    60,
+    120
+   ],
+   "aspect": [
+    0.3,
+    0.45
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.6,
+   "bedrooms": [
+    1,
+    2
+   ],
+   "roof": "thatch",
+   "wall_material": "cob",
+   "color": [
+    0.82,
+    0.76,
+    0.62
+   ],
+   "roof_color": [
+    0.6,
+    0.52,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "hall_living"
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "byre"
+    }
+   ]
+  },
+  "burgage_house": {
+   "label": "Town house on a burgage plot",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [55, 110],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 2.7,
+   "bedrooms": [
+    1,
+    3
+   ],
+   "roof": "gable",
+   "wall_material": "timber_frame",
+   "color": [
+    0.9,
+    0.86,
+    0.76
+   ],
+   "roof_color": [
+    0.5,
+    0.3,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "workshop",
+     "floor": "ground"
+    },
+    {
+     "room": "hall_living",
+     "floor": "ground"
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "storage",
+     "floor": "upper",
+     "optional": true
+    }
+   ]
+  },
+  "merchant_house": {
+   "label": "Merchant's house",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    90,
+    200
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    3,
+    4
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    3,
+    5
+   ],
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.78,
+    0.74,
+    0.66
+   ],
+   "roof_color": [
+    0.45,
+    0.3,
+    0.25
+   ],
+   "program": [
+    {
+     "room": "shop",
+     "floor": "ground"
+    },
+    {
+     "room": "buttery",
+     "floor": "ground"
+    },
+    {
+     "room": "cookhouse",
+     "floor": "ground"
+    },
+    {
+     "room": "great_hall",
+     "floor": "upper",
+     "scale": 0.7
+    },
+    {
+     "room": "solar",
+     "floor": "upper"
+    },
+    {
+     "room": "chamber",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "privy",
+     "floor": "every"
+    }
+   ]
+  },
+  "manor_house": {
+   "label": "Manor house",
+   "category": "residential",
+   "plan": "hall",
+   "area_m2": [
+    250,
+    600
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 3.4,
+   "bedrooms": [
+    3,
+    6
+   ],
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.74,
+    0.7,
+    0.62
+   ],
+   "roof_color": [
+    0.4,
+    0.32,
+    0.28
+   ],
+   "program": [
+    {
+     "room": "great_hall",
+     "scale": 1.5
+    },
+    {
+     "room": "solar"
+    },
+    {
+     "room": "chamber",
+     "count": -1,
+     "per_bedroom": 1
+    },
+    {
+     "room": "buttery"
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "chapel_room",
+     "optional": true
+    },
+    {
+     "room": "privy"
+    }
+   ]
+  },
+  "parish_church": {
+   "label": "Parish church",
+   "category": "religious",
+   "plan": "single",
+   "form": "church",
+   "area_m2": [
+    180,
+    600
+   ],
+   "aspect": [
+    0.3,
+    0.45
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.4,
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.74,
+    0.72,
+    0.66
+   ],
+   "roof_color": [
+    0.38,
+    0.36,
+    0.36
+   ],
+   "program": [
+    {
+     "room": "nave",
+     "scale": 2
+    }
+   ],
+   "form_params": {
+    "tower_height_m": 22
+   }
+  },
+  "chapel": {
+   "label": "Chapel",
+   "category": "religious",
+   "plan": "single",
+   "form": "church",
+   "area_m2": [
+    60,
+    150
+   ],
+   "aspect": [
+    0.4,
+    0.55
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.4,
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.76,
+    0.74,
+    0.68
+   ],
+   "roof_color": [
+    0.38,
+    0.36,
+    0.36
+   ],
+   "program": [
+    {
+     "room": "nave"
+    }
+   ],
+   "form_params": {
+    "tower_height_m": 0
+   }
+  },
+  "cathedral": {
+   "label": "Cathedral",
+   "category": "religious",
+   "plan": "single",
+   "form": "cathedral",
+   "area_m2": [
+    3000,
+    9000
+   ],
+   "aspect": [
+    0.3,
+    0.4
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 30.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.4,
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.78,
+    0.75,
+    0.68
+   ],
+   "roof_color": [
+    0.32,
+    0.34,
+    0.36
+   ],
+   "program": [
+    {
+     "room": "nave",
+     "scale": 20
+    }
+   ],
+   "form_params": {
+    "tower_height_m": 90,
+    "towers": 2,
+    "transept": 1
+   }
+  },
+  "castle_keep": {
+   "label": "Castle",
+   "category": "defensive",
+   "plan": "corridor",
+   "form": "castle",
+   "area_m2": [
+    400,
+    1200
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    3,
+    4
+   ],
+   "floor_height_m": 4.0,
+   "bedrooms": [
+    4,
+    8
+   ],
+   "roof": "flat",
+   "wall_material": "stone",
+   "color": [
+    0.66,
+    0.64,
+    0.6
+   ],
+   "open_ground_m": 40,
+   "program": [
+    {
+     "room": "great_hall",
+     "scale": 2,
+     "floor": "upper"
+    },
+    {
+     "room": "solar",
+     "floor": "upper"
+    },
+    {
+     "room": "chamber",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "buttery",
+     "floor": "ground"
+    },
+    {
+     "room": "cookhouse",
+     "floor": "ground"
+    },
+    {
+     "room": "granary_floor",
+     "floor": "ground"
+    },
+    {
+     "room": "chapel_room",
+     "floor": "upper"
+    },
+    {
+     "room": "privy",
+     "floor": "every"
+    }
+   ],
+   "form_params": {
+    "curtain_wall": 1,
+    "towers": 4
+   }
+  },
+  "monastery": {
+   "label": "Monastery",
+   "category": "religious",
+   "plan": "courtyard",
+   "area_m2": [1600, 5000],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "dormitory",
+   "m2_per_occupant": 25,
+   "roof": "gable",
+   "wall_material": "stone",
+   "color": [
+    0.78,
+    0.75,
+    0.68
+   ],
+   "roof_color": [
+    0.38,
+    0.36,
+    0.36
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 6
+    },
+    {
+     "room": "nave",
+     "scale": 3
+    },
+    {
+     "room": "dining_hall"
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "cell",
+     "count": 8,
+     "per_occupants": 1
+    },
+    {
+     "room": "library_room"
+    },
+    {
+     "room": "latrine_roman"
+    }
+   ]
+  },
+  "guildhall": {
+   "label": "Guildhall",
+   "category": "civic",
+   "plan": "hall",
+   "area_m2": [
+    200,
+    500
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 3,
+   "roof": "gable",
+   "wall_material": "timber_frame",
+   "color": [
+    0.9,
+    0.86,
+    0.76
+   ],
+   "roof_color": [
+    0.5,
+    0.3,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "great_hall",
+     "scale": 1.5
+    },
+    {
+     "room": "office",
+     "count": 2
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "market_hall": {
+   "label": "Market hall",
+   "category": "commercial",
+   "plan": "single",
+   "form": "arcade",
+   "area_m2": [
+    150,
+    500
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "mercantile",
+   "m2_per_occupant": 3,
+   "roof": "gable",
+   "wall_material": "timber_frame",
+   "color": [
+    0.82,
+    0.78,
+    0.7
+   ],
+   "roof_color": [
+    0.5,
+    0.3,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "hall_open"
+    }
+   ]
+  },
+  "inn": {
+   "label": "Inn",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    150,
+    350
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 2.9,
+   "occupancy": "restaurant",
+   "m2_per_occupant": 4,
+   "roof": "gable",
+   "wall_material": "timber_frame",
+   "color": [
+    0.9,
+    0.86,
+    0.76
+   ],
+   "roof_color": [
+    0.5,
+    0.3,
+    0.22
+   ],
+   "program": [
+    {
+     "room": "taproom",
+     "floor": "ground"
+    },
+    {
+     "room": "cookhouse",
+     "floor": "ground"
+    },
+    {
+     "room": "buttery",
+     "floor": "ground"
+    },
+    {
+     "room": "stable",
+     "floor": "ground",
+     "optional": true
+    },
+    {
+     "room": "guest_room",
+     "count": 4,
+     "floor": "upper"
+    },
+    {
+     "room": "privy",
+     "floor": "every"
+    }
+   ]
+  },
+  "smithy": {
+   "label": "Smithy",
+   "category": "industrial",
+   "plan": "row",
+   "area_m2": [
+    40,
+    90
+   ],
+   "aspect": [
+    0.5,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.2,
+   "bedrooms": [
+    0,
+    0
+   ],
+   "occupancy": "factory",
+   "m2_per_occupant": 10,
+   "roof": "gable",
+   "wall_material": "stone",
+   "program": [
+    {
+     "room": "smithy_floor"
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "watermill": {
+   "label": "Watermill",
+   "category": "industrial",
+   "plan": "row",
+   "form": "mill",
+   "area_m2": [
+    80,
+    200
+   ],
+   "aspect": [
+    0.5,
+    0.7
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 20,
+   "roof": "gable",
+   "wall_material": "stone",
+   "program": [
+    {
+     "room": "workshop",
+     "floor": "ground"
+    },
+    {
+     "room": "granary_floor",
+     "floor": "upper"
+    }
+   ],
+   "form_params": {
+    "wheel_diameter_m": 5
+   }
+  },
+  "windmill": {
+   "label": "Windmill",
+   "category": "industrial",
+   "plan": "single",
+   "form": "windmill",
+   "footprint": "round",
+   "area_m2": [70, 130],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    3,
+    4
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 20,
+   "roof": "cone",
+   "wall_material": "stone",
+   "color": [
+    0.86,
+    0.84,
+    0.8
+   ],
+   "program": [
+    {
+     "room": "granary_floor",
+     "scale": 0.5
+    }
+   ],
+   "form_params": {
+    "sail_length_m": 11
+   }
+  },
+  "tithe_barn": {
+   "label": "Barn",
+   "category": "agricultural",
+   "plan": "single",
+   "area_m2": [
+    150,
+    600
+   ],
+   "aspect": [
+    0.3,
+    0.45
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 50,
+   "roof": "gable",
+   "wall_material": "timber",
+   "color": [
+    0.55,
+    0.42,
+    0.3
+   ],
+   "roof_color": [
+    0.6,
+    0.52,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "granary_floor",
+     "scale": 3
+    }
+   ]
+  },
+  "gatehouse": {
+   "label": "Town gate",
+   "category": "defensive",
+   "plan": "none",
+   "form": "gatehouse",
+   "area_m2": [
+    60,
+    150
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "none",
+   "wall_material": "stone",
+   "color": [
+    0.66,
+    0.64,
+    0.6
+   ]
+  },
+  "courtyard_house": {
+   "label": "Courtyard house",
+   "category": "residential",
+   "plan": "courtyard",
+   "area_m2": [
+    120,
+    320
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.2,
+   "bedrooms": [
+    2,
+    5
+   ],
+   "roof": "flat",
+   "wall_material": "plaster",
+   "color": [
+    0.9,
+    0.85,
+    0.74
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 1.5
+    },
+    {
+     "room": "hall_living"
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "squat_wc"
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "caravanserai": {
+   "label": "Caravanserai",
+   "category": "commercial",
+   "plan": "courtyard",
+   "area_m2": [
+    1500,
+    4000
+   ],
+   "aspect": [
+    0.9,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "dormitory",
+   "m2_per_occupant": 20,
+   "roof": "flat",
+   "wall_material": "stone",
+   "color": [
+    0.84,
+    0.76,
+    0.6
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 15
+    },
+    {
+     "room": "guest_room",
+     "count": 8
+    },
+    {
+     "room": "stable",
+     "count": 2
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "prayer_hall",
+     "scale": 0.3
+    },
+    {
+     "room": "squat_wc",
+     "count": 2
+    }
+   ]
+  },
+  "mosque": {
+   "label": "Mosque",
+   "category": "religious",
+   "plan": "courtyard",
+   "form": "mosque",
+   "area_m2": [
+    300,
+    1500
+   ],
+   "aspect": [
+    0.7,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 7.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.0,
+   "roof": "dome",
+   "wall_material": "stone",
+   "color": [
+    0.9,
+    0.86,
+    0.78
+   ],
+   "roof_color": [
+    0.8,
+    0.78,
+    0.72
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 3
+    },
+    {
+     "room": "prayer_hall",
+     "scale": 2
+    },
+    {
+     "room": "washroom",
+     "count": 1
+    }
+   ],
+   "form_params": {
+    "minarets": 1
+   }
+  },
+  "great_mosque": {
+   "label": "Great mosque",
+   "category": "religious",
+   "plan": "courtyard",
+   "form": "mosque",
+   "area_m2": [
+    4000,
+    15000
+   ],
+   "aspect": [
+    0.7,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 14.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.0,
+   "roof": "dome",
+   "wall_material": "stone",
+   "color": [
+    0.92,
+    0.88,
+    0.8
+   ],
+   "roof_color": [
+    0.3,
+    0.5,
+    0.6
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 30
+    },
+    {
+     "room": "prayer_hall",
+     "scale": 12
+    },
+    {
+     "room": "washroom",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "minarets": 4,
+    "dome_diameter_m": 30
+   }
+  },
+  "hammam": {
+   "label": "Hammam (bath house)",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "domes",
+   "area_m2": [
+    200,
+    700
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 5.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 5,
+   "roof": "dome",
+   "wall_material": "stone",
+   "color": [
+    0.86,
+    0.8,
+    0.7
+   ],
+   "program": [
+    {
+     "room": "changing",
+     "count": 2
+    },
+    {
+     "room": "baths",
+     "count": 2
+    }
+   ]
+  },
+  "souk_shop": {
+   "label": "Souk shop",
+   "category": "commercial",
+   "plan": "single",
+   "area_m2": [
+    12,
+    30
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5,
+   "roof": "flat",
+   "wall_material": "plaster",
+   "program": [
+    {
+     "room": "shop",
+     "scale": 0.8
+    }
+   ]
+  },
+  "siheyuan": {
+   "label": "Siheyuan (courtyard house)",
+   "category": "residential",
+   "plan": "courtyard",
+   "area_m2": [
+    200,
+    600
+   ],
+   "aspect": [
+    0.7,
+    0.9
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.2,
+   "bedrooms": [
+    3,
+    6
+   ],
+   "roof": "hip",
+   "wall_material": "grey_brick",
+   "color": [
+    0.55,
+    0.55,
+    0.55
+   ],
+   "roof_color": [
+    0.28,
+    0.28,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 2
+    },
+    {
+     "room": "hall_living",
+     "scale": 1.2
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "squat_wc"
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "machiya": {
+   "label": "Machiya (shop-house)",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    50,
+    120
+   ],
+   "aspect": [
+    0.25,
+    0.4
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 2.6,
+   "bedrooms": [
+    1,
+    3
+   ],
+   "roof": "gable",
+   "wall_material": "timber",
+   "color": [
+    0.36,
+    0.26,
+    0.2
+   ],
+   "roof_color": [
+    0.25,
+    0.25,
+    0.28
+   ],
+   "program": [
+    {
+     "room": "shop",
+     "floor": "ground"
+    },
+    {
+     "room": "cookhouse",
+     "floor": "ground"
+    },
+    {
+     "room": "courtyard",
+     "floor": "ground",
+     "scale": 0.4,
+     "optional": true
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1,
+     "floor": "upper"
+    }
+   ]
+  },
+  "minka": {
+   "label": "Minka (farmhouse)",
+   "category": "residential",
+   "plan": "hall",
+   "area_m2": [
+    90,
+    200
+   ],
+   "aspect": [
+    0.5,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    2,
+    4
+   ],
+   "roof": "thatch",
+   "wall_material": "timber",
+   "color": [
+    0.4,
+    0.3,
+    0.22
+   ],
+   "roof_color": [
+    0.55,
+    0.48,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "hall_living",
+     "scale": 1.5
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "storage"
+    },
+    {
+     "room": "stable",
+     "optional": true
+    }
+   ]
+  },
+  "buddhist_temple": {
+   "label": "Temple",
+   "category": "religious",
+   "plan": "single",
+   "form": "temple_east",
+   "area_m2": [
+    150,
+    800
+   ],
+   "aspect": [
+    0.6,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.5,
+   "roof": "hip",
+   "wall_material": "timber",
+   "color": [
+    0.6,
+    0.2,
+    0.15
+   ],
+   "roof_color": [
+    0.25,
+    0.25,
+    0.28
+   ],
+   "program": [
+    {
+     "room": "sanctuary",
+     "scale": 3
+    }
+   ]
+  },
+  "pagoda": {
+   "label": "Pagoda",
+   "category": "religious",
+   "plan": "none",
+   "form": "pagoda",
+   "area_m2": [
+    80,
+    300
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    5,
+    9
+   ],
+   "floor_height_m": 4.5,
+   "occupancy": "none",
+   "wall_material": "timber",
+   "color": [
+    0.6,
+    0.2,
+    0.15
+   ],
+   "roof_color": [
+    0.25,
+    0.25,
+    0.28
+   ],
+   "form_params": {
+    "taper": 0.7
+   }
+  },
+  "haveli": {
+   "label": "Haveli (courtyard mansion)",
+   "category": "residential",
+   "plan": "courtyard",
+   "area_m2": [
+    300,
+    900
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.6,
+   "bedrooms": [
+    4,
+    8
+   ],
+   "roof": "flat",
+   "wall_material": "sandstone",
+   "color": [
+    0.86,
+    0.68,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 3
+    },
+    {
+     "room": "great_hall"
+    },
+    {
+     "room": "chamber",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "cookhouse"
+    },
+    {
+     "room": "squat_wc",
+     "count": 2
+    },
+    {
+     "room": "storage",
+     "count": 2
+    }
+   ]
+  },
+  "hindu_temple": {
+   "label": "Temple (shikhara)",
+   "category": "religious",
+   "plan": "single",
+   "form": "shikhara",
+   "area_m2": [
+    100,
+    900
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.5,
+   "roof": "spire",
+   "wall_material": "sandstone",
+   "color": [
+    0.86,
+    0.68,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "sanctuary",
+     "scale": 2
+    }
+   ],
+   "form_params": {
+    "spire_height_m": 25
+   }
+  },
+  "stepwell": {
+   "label": "Stepwell",
+   "category": "civic",
+   "plan": "none",
+   "form": "stepwell",
+   "area_m2": [
+    300,
+    1500
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 15,
+   "occupancy": "none",
+   "wall_material": "sandstone",
+   "color": [
+    0.82,
+    0.66,
+    0.48
+   ],
+   "form_params": {
+    "depth_m": 15
+   }
+  },
+  "rondavel": {
+   "label": "Rondavel",
+   "category": "residential",
+   "plan": "single",
+   "form": "round",
+   "footprint": "round",
+   "area_m2": [
+    14,
+    30
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.4,
+   "bedrooms": [
+    0,
+    1
+   ],
+   "roof": "cone",
+   "wall_material": "mud",
+   "color": [
+    0.7,
+    0.52,
+    0.38
+   ],
+   "roof_color": [
+    0.62,
+    0.55,
+    0.32
+   ],
+   "program": [
+    {
+     "room": "roundhouse_floor"
+    }
+   ]
+  },
+  "sahel_mosque": {
+   "label": "Mud-brick great mosque",
+   "category": "religious",
+   "plan": "single",
+   "form": "sahel_mosque",
+   "area_m2": [
+    2000,
+    6000
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 12,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.0,
+   "roof": "flat",
+   "wall_material": "mudbrick",
+   "color": [
+    0.72,
+    0.56,
+    0.4
+   ],
+   "program": [
+    {
+     "room": "prayer_hall",
+     "scale": 10
+    }
+   ],
+   "form_params": {
+    "towers": 3,
+    "torons": 1
+   }
+  },
+  "stone_enclosure": {
+   "label": "Great stone enclosure",
+   "category": "defensive",
+   "plan": "none",
+   "form": "enclosure",
+   "footprint": "round",
+   "area_m2": [
+    5000,
+    15000
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 10,
+   "occupancy": "none",
+   "wall_material": "stone",
+   "color": [
+    0.6,
+    0.58,
+    0.54
+   ]
+  },
+  "townhouse_georgian": {
+   "label": "Terraced town house",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    60,
+    120
+   ],
+   "aspect": [
+    0.45,
+    0.65
+   ],
+   "floors": [
+    3,
+    4
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    3,
+    5
+   ],
+   "roof": "gable",
+   "wall_material": "brick",
+   "color": [
+    0.62,
+    0.36,
+    0.28
+   ],
+   "roof_color": [
+    0.3,
+    0.3,
+    0.33
+   ],
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground"
+    },
+    {
+     "room": "dining",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen",
+     "floor": "ground"
+    },
+    {
+     "room": "living",
+     "floor": "upper"
+    },
+    {
+     "room": "library_room",
+     "floor": "upper",
+     "optional": true
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "privy",
+     "floor": "ground"
+    }
+   ]
+  },
+  "palace": {
+   "label": "Palace",
+   "category": "civic",
+   "plan": "courtyard",
+   "form": "palace",
+   "area_m2": [
+    4000,
+    15000
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "bedrooms": [
+    10,
+    30
+   ],
+   "occupancy": "assembly",
+   "m2_per_occupant": 10,
+   "roof": "hip",
+   "wall_material": "stone",
+   "color": [
+    0.9,
+    0.85,
+    0.72
+   ],
+   "roof_color": [
+    0.32,
+    0.35,
+    0.38
+   ],
+   "open_ground_m": 60,
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 20
+    },
+    {
+     "room": "great_hall",
+     "count": 3,
+     "scale": 3
+    },
+    {
+     "room": "library_room",
+     "scale": 2
+    },
+    {
+     "room": "suite",
+     "count": 6
+    },
+    {
+     "room": "guest_room",
+     "count": 8
+    },
+    {
+     "room": "commercial_kitchen"
+    },
+    {
+     "room": "chapel_room"
+    }
+   ]
+  },
+  "baroque_church": {
+   "label": "Domed church",
+   "category": "religious",
+   "plan": "single",
+   "form": "domed_church",
+   "area_m2": [
+    600,
+    2500
+   ],
+   "aspect": [
+    0.45,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 16.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.4,
+   "roof": "dome",
+   "wall_material": "stone_render",
+   "color": [
+    0.92,
+    0.88,
+    0.8
+   ],
+   "roof_color": [
+    0.4,
+    0.55,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "nave",
+     "scale": 6
+    }
+   ],
+   "form_params": {
+    "dome_diameter_m": 18,
+    "towers": 2
+   }
+  },
+  "playhouse": {
+   "label": "Theatre",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "theatre",
+   "area_m2": [
+    600,
+    2000
+   ],
+   "aspect": [
+    0.6,
+    0.8
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 1.0,
+   "roof": "gable",
+   "wall_material": "stone_render",
+   "color": [
+    0.86,
+    0.8,
+    0.7
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "auditorium",
+     "scale": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "changing",
+     "count": 2
+    },
+    {
+     "room": "office"
+    }
+   ]
+  },
+  "terraced_house": {
+   "label": "Terraced (row) house",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    35,
+    60
+   ],
+   "aspect": [
+    0.45,
+    0.65
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 2.7,
+   "bedrooms": [
+    2,
+    3
+   ],
+   "roof": "gable",
+   "wall_material": "brick",
+   "color": [
+    0.6,
+    0.34,
+    0.26
+   ],
+   "roof_color": [
+    0.3,
+    0.3,
+    0.33
+   ],
+   "program": [
+    {
+     "room": "living",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen",
+     "floor": "ground"
+    },
+    {
+     "room": "bedroom",
+     "count": 0,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper",
+     "optional": true
+    }
+   ]
+  },
+  "tenement": {
+   "label": "Tenement block",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    250,
+    600
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    4,
+    6
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    8,
+    24
+   ],
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "brick",
+   "color": [
+    0.55,
+    0.32,
+    0.25
+   ],
+   "program": [
+    {
+     "room": "flat_small",
+     "count": 2,
+     "floor": "every"
+    },
+    {
+     "room": "flat_small",
+     "count": 0,
+     "per_occupants": 8,
+     "floor": "upper"
+    },
+    {
+     "room": "wc",
+     "floor": "every"
+    }
+   ]
+  },
+  "villa_victorian": {
+   "label": "Villa",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    130,
+    280
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 3.1,
+   "bedrooms": [
+    4,
+    6
+   ],
+   "roof": "hip",
+   "wall_material": "brick",
+   "color": [
+    0.72,
+    0.5,
+    0.38
+   ],
+   "roof_color": [
+    0.3,
+    0.3,
+    0.33
+   ],
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground"
+    },
+    {
+     "room": "living",
+     "floor": "ground"
+    },
+    {
+     "room": "dining",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen",
+     "floor": "ground"
+    },
+    {
+     "room": "study",
+     "floor": "ground"
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    },
+    {
+     "room": "wc",
+     "floor": "ground"
+    }
+   ]
+  },
+  "factory": {
+   "label": "Factory",
+   "category": "industrial",
+   "plan": "corridor",
+   "form": "sawtooth",
+   "area_m2": [
+    1200,
+    6000
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 5.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 20,
+   "roof": "sawtooth",
+   "wall_material": "brick",
+   "color": [
+    0.55,
+    0.32,
+    0.25
+   ],
+   "program": [
+    {
+     "room": "factory_floor",
+     "scale": 3,
+     "floor": "every"
+    },
+    {
+     "room": "office",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "storage",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "chimney_height_m": 40
+   }
+  },
+  "warehouse": {
+   "label": "Warehouse",
+   "category": "industrial",
+   "plan": "corridor",
+   "area_m2": [
+    800,
+    6000
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 50,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.62,
+    0.64,
+    0.66
+   ],
+   "program": [
+    {
+     "room": "warehouse_floor",
+     "scale": 3
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ]
+  },
+  "railway_station": {
+   "label": "Railway station",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "station",
+   "area_m2": [
+    600,
+    4000
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "gable",
+   "wall_material": "brick",
+   "color": [
+    0.68,
+    0.45,
+    0.34
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "waiting",
+     "floor": "ground"
+    },
+    {
+     "room": "shop",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "platform_length_m": 180,
+    "platforms": 2
+   }
+  },
+  "town_hall": {
+   "label": "Town hall",
+   "category": "civic",
+   "plan": "corridor",
+   "form": "clock_tower",
+   "area_m2": [
+    500,
+    2000
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "business",
+   "m2_per_occupant": 10,
+   "roof": "hip",
+   "wall_material": "stone",
+   "color": [
+    0.8,
+    0.76,
+    0.68
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "great_hall",
+     "scale": 1.5,
+     "floor": "upper"
+    },
+    {
+     "room": "office",
+     "count": 6,
+     "per_occupants": 4
+    },
+    {
+     "room": "meeting",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "tower_height_m": 35
+   }
+  },
+  "school": {
+   "label": "School",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    800,
+    4000
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 3.6,
+   "occupancy": "educational",
+   "m2_per_occupant": 4,
+   "roof": "flat",
+   "wall_material": "brick",
+   "color": [
+    0.72,
+    0.52,
+    0.4
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "classroom",
+     "count": 4,
+     "per_occupants": 28
+    },
+    {
+     "room": "office",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "dining_hall",
+     "floor": "ground"
+    },
+    {
+     "room": "library_room"
+    }
+   ]
+  },
+  "hospital": {
+   "label": "Hospital",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    2000,
+    12000
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    2,
+    8
+   ],
+   "floor_height_m": 4.2,
+   "occupancy": "business",
+   "m2_per_occupant": 12,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.9,
+    0.9,
+    0.88
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "waiting",
+     "floor": "ground"
+    },
+    {
+     "room": "exam_room",
+     "count": 6,
+     "floor": "ground"
+    },
+    {
+     "room": "ward",
+     "count": 6,
+     "floor": "upper"
+    },
+    {
+     "room": "ward",
+     "count": 0,
+     "per_occupants": 40,
+     "floor": "upper"
+    },
+    {
+     "room": "office",
+     "count": 2,
+     "floor": "every"
+    },
+    {
+     "room": "commercial_kitchen",
+     "floor": "ground"
+    }
+   ],
+   "form_params": {
+    "helipad": 1
+   }
+  },
+  "clinic": {
+   "label": "Clinic",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    150,
+    600
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 3.2,
+   "occupancy": "business",
+   "m2_per_occupant": 10,
+   "roof": "flat",
+   "wall_material": "render",
+   "color": [
+    0.92,
+    0.92,
+    0.9
+   ],
+   "program": [
+    {
+     "room": "waiting"
+    },
+    {
+     "room": "exam_room",
+     "count": 3
+    },
+    {
+     "room": "office"
+    }
+   ]
+  },
+  "police_station": {
+   "label": "Police station",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    300,
+    2000
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 3.4,
+   "occupancy": "business",
+   "m2_per_occupant": 10,
+   "roof": "flat",
+   "wall_material": "brick",
+   "color": [
+    0.6,
+    0.6,
+    0.62
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "open_office"
+    },
+    {
+     "room": "office",
+     "count": 3
+    },
+    {
+     "room": "meeting"
+    },
+    {
+     "room": "cell",
+     "count": 4,
+     "floor": "ground"
+    },
+    {
+     "room": "garage",
+     "count": 2,
+     "floor": "ground"
+    }
+   ]
+  },
+  "fire_station": {
+   "label": "Fire station",
+   "category": "civic",
+   "plan": "corridor",
+   "form": "fire_station",
+   "area_m2": [
+    400,
+    1500
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 4.6,
+   "occupancy": "business",
+   "m2_per_occupant": 15,
+   "roof": "flat",
+   "wall_material": "brick",
+   "color": [
+    0.66,
+    0.3,
+    0.25
+   ],
+   "program": [
+    {
+     "room": "apparatus_bay",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen_diner"
+    },
+    {
+     "room": "dormitory"
+    },
+    {
+     "room": "office"
+    },
+    {
+     "room": "changing"
+    }
+   ],
+   "form_params": {
+    "hose_tower_m": 15
+   }
+  },
+  "post_office": {
+   "label": "Post office",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    150,
+    800
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 3.6,
+   "occupancy": "business",
+   "m2_per_occupant": 10,
+   "roof": "hip",
+   "wall_material": "stone",
+   "color": [
+    0.8,
+    0.76,
+    0.68
+   ],
+   "program": [
+    {
+     "room": "shop",
+     "floor": "ground"
+    },
+    {
+     "room": "warehouse_floor",
+     "scale": 0.3,
+     "floor": "ground"
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ]
+  },
+  "library": {
+   "label": "Public library",
+   "category": "civic",
+   "plan": "corridor",
+   "area_m2": [
+    400,
+    3000
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "business",
+   "m2_per_occupant": 5,
+   "roof": "flat",
+   "wall_material": "stone",
+   "color": [
+    0.82,
+    0.78,
+    0.7
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "library_room",
+     "count": 3,
+     "scale": 2
+    },
+    {
+     "room": "study",
+     "count": 2
+    },
+    {
+     "room": "office"
+    }
+   ]
+  },
+  "pub": {
+   "label": "Pub",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    100,
+    300
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "bar",
+   "m2_per_occupant": 1.5,
+   "roof": "gable",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "taproom",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen",
+     "floor": "ground"
+    },
+    {
+     "room": "storage",
+     "floor": "ground"
+    },
+    {
+     "room": "living",
+     "floor": "upper"
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    }
+   ]
+  },
+  "shop_house": {
+   "label": "Shop with flat above",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    60,
+    140
+   ],
+   "aspect": [
+    0.45,
+    0.7
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    1,
+    3
+   ],
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5,
+   "roof": "gable",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "shop",
+     "floor": "ground"
+    },
+    {
+     "room": "storage",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen_diner",
+     "floor": "upper"
+    },
+    {
+     "room": "living",
+     "floor": "upper",
+     "optional": true
+    },
+    {
+     "room": "bedroom",
+     "count": 0,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    }
+   ]
+  },
+  "gasometer": {
+   "label": "Gas holder",
+   "category": "industrial",
+   "plan": "none",
+   "form": "cylinder_frame",
+   "footprint": "round",
+   "area_m2": [
+    1200,
+    3000
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 40,
+   "occupancy": "none",
+   "wall_material": "iron",
+   "color": [
+    0.4,
+    0.42,
+    0.38
+   ]
+  },
+  "clock_tower": {
+   "label": "Clock tower",
+   "category": "civic",
+   "plan": "none",
+   "form": "tower",
+   "area_m2": [
+    36,
+    100
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 40,
+   "occupancy": "none",
+   "wall_material": "stone",
+   "color": [
+    0.78,
+    0.74,
+    0.66
+   ]
+  },
+  "bungalow": {
+   "label": "Bungalow",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    70,
+    130
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.7,
+   "bedrooms": [
+    2,
+    3
+   ],
+   "roof": "hip",
+   "wall_material": "render",
+   "program": [
+    {
+     "room": "entry"
+    },
+    {
+     "room": "living"
+    },
+    {
+     "room": "kitchen_diner"
+    },
+    {
+     "room": "master_bedroom"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1
+    },
+    {
+     "room": "bathroom"
+    }
+   ]
+  },
+  "suburban_house": {
+   "label": "Detached house",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    80,
+    160
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 2.8,
+   "bedrooms": [
+    3,
+    4
+   ],
+   "roof": "gable",
+   "wall_material": "siding",
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground"
+    },
+    {
+     "room": "living",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen_diner",
+     "floor": "ground"
+    },
+    {
+     "room": "wc",
+     "floor": "ground"
+    },
+    {
+     "room": "garage",
+     "floor": "ground",
+     "optional": true
+    },
+    {
+     "room": "laundry",
+     "floor": "ground",
+     "optional": true
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    },
+    {
+     "room": "study",
+     "floor": "upper",
+     "optional": true
+    }
+   ]
+  },
+  "townhouse_modern": {
+   "label": "Townhouse",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    55,
+    100
+   ],
+   "aspect": [
+    0.45,
+    0.65
+   ],
+   "floors": [
+    3,
+    3
+   ],
+   "floor_height_m": 2.8,
+   "bedrooms": [
+    2,
+    3
+   ],
+   "roof": "flat",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground"
+    },
+    {
+     "room": "garage",
+     "floor": "ground",
+     "optional": true
+    },
+    {
+     "room": "kitchen_diner",
+     "floor": "upper"
+    },
+    {
+     "room": "living",
+     "floor": "upper"
+    },
+    {
+     "room": "wc",
+     "floor": "upper"
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    }
+   ]
+  },
+  "luxury_villa": {
+   "label": "Luxury villa",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "modern_villa",
+   "area_m2": [
+    250,
+    600
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 3.2,
+   "bedrooms": [
+    4,
+    6
+   ],
+   "roof": "flat",
+   "wall_material": "render",
+   "color": [
+    0.94,
+    0.94,
+    0.92
+   ],
+   "open_ground_m": 15,
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "living",
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "kitchen_diner",
+     "floor": "ground",
+     "scale": 1.5
+    },
+    {
+     "room": "dining",
+     "floor": "ground"
+    },
+    {
+     "room": "study",
+     "floor": "ground"
+    },
+    {
+     "room": "wc",
+     "floor": "ground"
+    },
+    {
+     "room": "garage",
+     "floor": "ground",
+     "count": 2
+    },
+    {
+     "room": "laundry",
+     "floor": "ground"
+    },
+    {
+     "room": "suite",
+     "floor": "upper"
+    },
+    {
+     "room": "master_bedroom",
+     "count": -2,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "count": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "library_room",
+     "floor": "upper",
+     "optional": true
+    }
+   ],
+   "form_params": {
+    "pool": 1,
+    "cantilever": 1
+   }
+  },
+  "mansion": {
+   "label": "Mansion",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "mansion",
+   "area_m2": [
+    500,
+    1500
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 3.4,
+   "bedrooms": [
+    6,
+    10
+   ],
+   "roof": "hip",
+   "wall_material": "stone",
+   "color": [
+    0.88,
+    0.84,
+    0.76
+   ],
+   "open_ground_m": 30,
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "living",
+     "count": 2,
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "dining",
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "kitchen",
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "library_room",
+     "floor": "ground"
+    },
+    {
+     "room": "study",
+     "floor": "ground"
+    },
+    {
+     "room": "wc",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "garage",
+     "count": 3,
+     "floor": "ground"
+    },
+    {
+     "room": "suite",
+     "count": 2,
+     "floor": "upper"
+    },
+    {
+     "room": "master_bedroom",
+     "count": -2,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "count": 1,
+     "floor": "upper"
+    }
+   ],
+   "form_params": {
+    "pool": 1,
+    "portico": 1
+   }
+  },
+  "apartment_block": {
+   "label": "Apartment block",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    400,
+    1500
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    4,
+    8
+   ],
+   "floor_height_m": 3.0,
+   "bedrooms": [
+    12,
+    60
+   ],
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.82,
+    0.8,
+    0.76
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "flat_modern",
+     "count": 4,
+     "floor": "every"
+    },
+    {
+     "room": "plant_room",
+     "floor": "ground"
+    }
+   ]
+  },
+  "highrise_residential": {
+   "label": "Residential tower",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "tower_block",
+   "area_m2": [
+    600,
+    1500
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    12,
+    40
+   ],
+   "floor_height_m": 3.1,
+   "bedrooms": [
+    40,
+    300
+   ],
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "glass_concrete",
+   "color": [
+    0.72,
+    0.76,
+    0.8
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "flat_modern",
+     "count": 6,
+     "floor": "upper"
+    },
+    {
+     "room": "plant_room",
+     "floor": "ground"
+    }
+   ]
+  },
+  "informal_shack": {
+   "label": "Self-built shack",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    12,
+    30
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 2.3,
+   "bedrooms": [
+    1,
+    1
+   ],
+   "roof": "shed",
+   "wall_material": "corrugated",
+   "color": [
+    0.55,
+    0.5,
+    0.45
+   ],
+   "roof_color": [
+    0.6,
+    0.55,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "hall_living",
+     "scale": 0.7
+    },
+    {
+     "room": "chamber",
+     "scale": 0.8
+    }
+   ]
+  },
+  "self_built_house": {
+   "label": "Self-built block house",
+   "category": "residential",
+   "plan": "row",
+   "area_m2": [
+    25,
+    60
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 2.5,
+   "bedrooms": [
+    1,
+    3
+   ],
+   "roof": "flat",
+   "wall_material": "concrete_block",
+   "color": [
+    0.7,
+    0.66,
+    0.6
+   ],
+   "program": [
+    {
+     "room": "kitchen_diner",
+     "floor": "ground"
+    },
+    {
+     "room": "bedroom",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "squat_wc",
+     "floor": "ground"
+    }
+   ]
+  },
+  "office_block": {
+   "label": "Office building",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    600,
+    2500
+   ],
+   "aspect": [
+    0.5,
+    0.9
+   ],
+   "floors": [
+    3,
+    10
+   ],
+   "floor_height_m": 3.8,
+   "occupancy": "business",
+   "m2_per_occupant": 9.3,
+   "roof": "flat",
+   "wall_material": "glass_concrete",
+   "color": [
+    0.6,
+    0.68,
+    0.75
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "open_office",
+     "floor": "upper",
+     "scale": 2
+    },
+    {
+     "room": "meeting",
+     "floor": "every"
+    },
+    {
+     "room": "office",
+     "count": 2,
+     "floor": "every"
+    }
+   ]
+  },
+  "skyscraper": {
+   "label": "Skyscraper",
+   "category": "commercial",
+   "plan": "corridor",
+   "form": "skyscraper",
+   "area_m2": [
+    1200,
+    3500
+   ],
+   "aspect": [
+    0.7,
+    1.0
+   ],
+   "floors": [
+    40,
+    120
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "business",
+   "m2_per_occupant": 9.3,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.45,
+    0.58,
+    0.7
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground",
+     "scale": 3
+    },
+    {
+     "room": "open_office",
+     "floor": "upper",
+     "scale": 3
+    },
+    {
+     "room": "meeting",
+     "floor": "every"
+    }
+   ],
+   "form_params": {
+    "twist_deg": 0,
+    "taper": 0.3,
+    "setbacks": 3,
+    "spire_m": 40,
+    "variants": 6
+   }
+  },
+  "supermarket": {
+   "label": "Supermarket",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    1500,
+    5000
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 5.0,
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5.6,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.85,
+    0.85,
+    0.82
+   ],
+   "open_ground_m": 40,
+   "program": [
+    {
+     "room": "sales_floor",
+     "scale": 4
+    },
+    {
+     "room": "warehouse_floor",
+     "scale": 0.5
+    },
+    {
+     "room": "office"
+    }
+   ],
+   "form_params": {
+    "parking_spaces": 150
+   }
+  },
+  "shopping_mall": {
+   "label": "Shopping mall",
+   "category": "commercial",
+   "plan": "corridor",
+   "form": "mall",
+   "area_m2": [
+    15000,
+    60000
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 5.5,
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5.6,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.86,
+    0.84,
+    0.8
+   ],
+   "open_ground_m": 120,
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 8,
+     "floor": "every"
+    },
+    {
+     "room": "sales_floor",
+     "count": 6,
+     "floor": "every"
+    },
+    {
+     "room": "shop",
+     "count": 10,
+     "floor": "every"
+    },
+    {
+     "room": "dining_hall",
+     "scale": 3
+    }
+   ],
+   "form_params": {
+    "parking_spaces": 3000,
+    "atrium": 1
+   }
+  },
+  "gas_station": {
+   "label": "Gas station",
+   "category": "commercial",
+   "plan": "corridor",
+   "form": "gas_station",
+   "area_m2": [
+    120,
+    350
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.6,
+   "occupancy": "mercantile",
+   "m2_per_occupant": 5.6,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.92,
+    0.92,
+    0.9
+   ],
+   "open_ground_m": 25,
+   "program": [
+    {
+     "room": "sales_floor",
+     "scale": 0.4,
+     "count": 1
+    },
+    {
+     "room": "storage"
+    },
+    {
+     "room": "office"
+    }
+   ],
+   "form_params": {
+    "pumps": 4,
+    "canopy_m": 20
+   }
+  },
+  "restaurant": {
+   "label": "Restaurant",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    150,
+    500
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.4,
+   "occupancy": "restaurant",
+   "m2_per_occupant": 1.4,
+   "roof": "flat",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "dining_hall"
+    },
+    {
+     "room": "commercial_kitchen"
+    },
+    {
+     "room": "storage"
+    },
+    {
+     "room": "office"
+    }
+   ]
+  },
+  "hotel": {
+   "label": "Hotel",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    800,
+    3000
+   ],
+   "aspect": [
+    0.3,
+    0.5
+   ],
+   "floors": [
+    4,
+    20
+   ],
+   "floor_height_m": 3.1,
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "render",
+   "color": [
+    0.86,
+    0.82,
+    0.74
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground",
+     "scale": 2
+    },
+    {
+     "room": "dining_hall",
+     "floor": "ground"
+    },
+    {
+     "room": "commercial_kitchen",
+     "floor": "ground"
+    },
+    {
+     "room": "hotel_room",
+     "count": 10,
+     "floor": "upper"
+    }
+   ]
+  },
+  "motel": {
+   "label": "Motel",
+   "category": "commercial",
+   "plan": "corridor",
+   "area_m2": [
+    400,
+    1200
+   ],
+   "aspect": [
+    0.25,
+    0.4
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 2.8,
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "render",
+   "open_ground_m": 20,
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "hotel_room",
+     "count": 8,
+     "floor": "every"
+    }
+   ]
+  },
+  "cinema": {
+   "label": "Cinema",
+   "category": "leisure",
+   "plan": "corridor",
+   "area_m2": [
+    800,
+    3000
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 1.0,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "auditorium",
+     "count": 3
+    },
+    {
+     "room": "office"
+    }
+   ]
+  },
+  "church_modern": {
+   "label": "Church",
+   "category": "religious",
+   "plan": "single",
+   "form": "church",
+   "area_m2": [
+    300,
+    1200
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "worship",
+   "m2_per_occupant": 1.4,
+   "roof": "gable",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "nave",
+     "scale": 3
+    }
+   ],
+   "form_params": {
+    "tower_height_m": 25
+   }
+  },
+  "university": {
+   "label": "University campus",
+   "category": "civic",
+   "plan": "courtyard",
+   "form": "campus",
+   "area_m2": [
+    8000,
+    30000
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "educational",
+   "m2_per_occupant": 4,
+   "roof": "hip",
+   "wall_material": "stone",
+   "color": [
+    0.8,
+    0.74,
+    0.62
+   ],
+   "open_ground_m": 60,
+   "program": [
+    {
+     "room": "courtyard",
+     "scale": 40
+    },
+    {
+     "room": "auditorium",
+     "count": 2
+    },
+    {
+     "room": "classroom",
+     "count": 10
+    },
+    {
+     "room": "library_room",
+     "count": 2,
+     "scale": 3
+    },
+    {
+     "room": "office",
+     "count": 6
+    },
+    {
+     "room": "dining_hall"
+    }
+   ]
+  },
+  "museum": {
+   "label": "Museum",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "museum",
+   "area_m2": [
+    2000,
+    12000
+   ],
+   "aspect": [
+    0.5,
+    0.9
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 3,
+   "roof": "flat",
+   "wall_material": "stone",
+   "color": [
+    0.9,
+    0.88,
+    0.84
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground",
+     "scale": 3
+    },
+    {
+     "room": "gallery",
+     "count": 6,
+     "floor": "every"
+    },
+    {
+     "room": "shop",
+     "floor": "ground"
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ]
+  },
+  "opera_house": {
+   "label": "Opera house",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "shells",
+   "area_m2": [
+    6000,
+    20000
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 12.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 1.0,
+   "roof": "shells",
+   "wall_material": "concrete",
+   "color": [
+    0.95,
+    0.94,
+    0.9
+   ],
+   "open_ground_m": 50,
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground",
+     "scale": 4
+    },
+    {
+     "room": "auditorium",
+     "count": 2,
+     "scale": 4
+    },
+    {
+     "room": "changing",
+     "count": 4
+    },
+    {
+     "room": "office",
+     "count": 4
+    }
+   ],
+   "form_params": {
+    "shells": 4,
+    "variants": 4
+   }
+  },
+  "concert_hall": {
+   "label": "Concert hall",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "sculpted",
+   "area_m2": [
+    4000,
+    12000
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 14.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 1.0,
+   "roof": "curved",
+   "wall_material": "metal",
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground",
+     "scale": 3
+    },
+    {
+     "room": "auditorium",
+     "scale": 4
+    },
+    {
+     "room": "changing",
+     "count": 2
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "variants": 4
+   }
+  },
+  "stadium": {
+   "label": "Stadium",
+   "category": "leisure",
+   "plan": "none",
+   "form": "stadium",
+   "footprint": "round",
+   "area_m2": [
+    25000,
+    60000
+   ],
+   "aspect": [
+    0.7,
+    0.85
+   ],
+   "floors": [
+    3,
+    5
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "stadium",
+   "roof": "ring",
+   "wall_material": "concrete",
+   "color": [
+    0.85,
+    0.85,
+    0.86
+   ],
+   "open_ground_m": 150,
+   "form_params": {
+    "pitch_m": 105,
+    "seats": 50000,
+    "parking_spaces": 6000
+   }
+  },
+  "arena": {
+   "label": "Indoor arena",
+   "category": "leisure",
+   "plan": "none",
+   "form": "arena",
+   "footprint": "round",
+   "area_m2": [
+    10000,
+    20000
+   ],
+   "aspect": [
+    0.75,
+    0.9
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 9.0,
+   "occupancy": "stadium",
+   "roof": "dome",
+   "wall_material": "metal",
+   "color": [
+    0.7,
+    0.72,
+    0.75
+   ],
+   "open_ground_m": 80
+  },
+  "racetrack": {
+   "label": "Racetrack",
+   "category": "leisure",
+   "plan": "none",
+   "form": "racetrack",
+   "area_m2": [
+    300000,
+    900000
+   ],
+   "aspect": [
+    0.4,
+    0.6
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 12.0,
+   "occupancy": "stadium",
+   "wall_material": "concrete",
+   "color": [
+    0.3,
+    0.3,
+    0.32
+   ],
+   "form_params": {
+    "track_width_m": 15,
+    "track_length_m": 4000,
+    "max_grade_pct": 6,
+    "grandstand_seats": 30000
+   }
+  },
+  "tv_tower": {
+   "label": "Broadcast tower",
+   "category": "civic",
+   "plan": "none",
+   "form": "needle",
+   "area_m2": [
+    300,
+    1200
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 350,
+   "occupancy": "none",
+   "wall_material": "concrete",
+   "color": [
+    0.85,
+    0.85,
+    0.86
+   ],
+   "form_params": {
+    "pod_height_fraction": 0.75
+   }
+  },
+  "airstrip": {
+   "label": "Airstrip",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "airfield",
+   "area_m2": [500, 1200],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.2,
+   "occupancy": "business",
+   "m2_per_occupant": 10,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.85,
+    0.85,
+    0.84
+   ],
+   "program": [
+    {
+     "room": "waiting"
+    },
+    {
+     "room": "office"
+    },
+    {
+     "room": "hangar"
+    }
+   ],
+   "form_params": {
+    "runway_m": 900,
+    "runway_width_m": 18,
+    "hangars": 2
+   }
+  },
+  "regional_airport": {
+   "label": "Regional airport",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "airport",
+   "area_m2": [
+    2000,
+    8000
+   ],
+   "aspect": [
+    0.3,
+    0.5
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "curved",
+   "wall_material": "glass",
+   "color": [
+    0.8,
+    0.84,
+    0.88
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 4
+    },
+    {
+     "room": "waiting",
+     "count": 3,
+     "scale": 2
+    },
+    {
+     "room": "shop",
+     "count": 3
+    },
+    {
+     "room": "office",
+     "count": 4
+    },
+    {
+     "room": "dining_hall"
+    }
+   ],
+   "form_params": {
+    "runway_m": 2000,
+    "runway_width_m": 45,
+    "gates": 6,
+    "tower_m": 30,
+    "parking_spaces": 800
+   }
+  },
+  "international_airport": {
+   "label": "International airport",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "airport",
+   "area_m2": [
+    40000,
+    200000
+   ],
+   "aspect": [
+    0.2,
+    0.4
+   ],
+   "floors": [
+    2,
+    4
+   ],
+   "floor_height_m": 8.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "curved",
+   "wall_material": "glass",
+   "color": [
+    0.82,
+    0.86,
+    0.9
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 20,
+     "floor": "every"
+    },
+    {
+     "room": "waiting",
+     "count": 10,
+     "scale": 4
+    },
+    {
+     "room": "shop",
+     "count": 20
+    },
+    {
+     "room": "dining_hall",
+     "count": 4
+    },
+    {
+     "room": "office",
+     "count": 10
+    }
+   ],
+   "form_params": {
+    "runway_m": 3500,
+    "runway_width_m": 60,
+    "runways": 2,
+    "gates": 40,
+    "tower_m": 80,
+    "parking_spaces": 10000
+   }
+  },
+  "metro_station": {
+   "label": "Metro station entrance",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "metro_entrance",
+   "area_m2": [
+    40,
+    200
+   ],
+   "aspect": [
+    0.5,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "canopy",
+   "wall_material": "glass",
+   "color": [
+    0.4,
+    0.45,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 0.4
+    }
+   ],
+   "form_params": {
+    "platform_depth_m": 15,
+    "platform_length_m": 140
+   }
+  },
+  "bus_station": {
+   "label": "Bus station",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "bus_station",
+   "area_m2": [
+    300,
+    1500
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 4.5,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "canopy",
+   "wall_material": "metal",
+   "color": [
+    0.75,
+    0.75,
+    0.78
+   ],
+   "open_ground_m": 40,
+   "program": [
+    {
+     "room": "concourse"
+    },
+    {
+     "room": "waiting"
+    },
+    {
+     "room": "shop"
+    },
+    {
+     "room": "office"
+    }
+   ],
+   "form_params": {
+    "bays": 8
+   }
+  },
+  "train_station_modern": {
+   "label": "Train station",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "station",
+   "area_m2": [
+    1500,
+    10000
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 7.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "curved",
+   "wall_material": "glass",
+   "color": [
+    0.78,
+    0.8,
+    0.82
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 4
+    },
+    {
+     "room": "waiting",
+     "count": 2
+    },
+    {
+     "room": "shop",
+     "count": 4
+    },
+    {
+     "room": "dining_hall"
+    },
+    {
+     "room": "office",
+     "count": 3
+    }
+   ],
+   "form_params": {
+    "platform_length_m": 300,
+    "platforms": 4
+   }
+  },
+  "parking_garage": {
+   "label": "Parking garage",
+   "category": "transport",
+   "plan": "single",
+   "form": "parking",
+   "area_m2": [
+    1500,
+    5000
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    3,
+    6
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 30,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "program": [
+    {
+     "room": "parking_deck",
+     "scale": 4
+    }
+   ]
+  },
+  "data_center": {
+   "label": "Data centre",
+   "category": "industrial",
+   "plan": "corridor",
+   "area_m2": [
+    3000,
+    15000
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 100,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.55,
+    0.57,
+    0.6
+   ],
+   "program": [
+    {
+     "room": "warehouse_floor",
+     "scale": 4
+    },
+    {
+     "room": "plant_room",
+     "count": 2
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ]
+  },
+  "power_station": {
+   "label": "Power station",
+   "category": "industrial",
+   "plan": "corridor",
+   "form": "power_station",
+   "area_m2": [
+    8000,
+    30000
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 20.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 200,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.6,
+    0.6,
+    0.6
+   ],
+   "open_ground_m": 100,
+   "program": [
+    {
+     "room": "factory_floor",
+     "scale": 6
+    },
+    {
+     "room": "office",
+     "count": 3
+    }
+   ],
+   "form_params": {
+    "cooling_towers": 2,
+    "chimney_height_m": 150
+   }
+  },
+  "lighthouse": {
+   "label": "Lighthouse",
+   "category": "transport",
+   "plan": "none",
+   "form": "lighthouse",
+   "footprint": "round",
+   "area_m2": [
+    30,
+    80
+   ],
+   "aspect": [
+    1,
+    1
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 30,
+   "occupancy": "none",
+   "wall_material": "render",
+   "color": [
+    0.95,
+    0.95,
+    0.93
+   ],
+   "form_params": {
+    "stripes": 1
+   }
+  },
+  "mass_timber_block": {
+   "label": "Mass-timber apartment block",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "terraced_green",
+   "area_m2": [
+    500,
+    1500
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    5,
+    14
+   ],
+   "floor_height_m": 3.1,
+   "bedrooms": [
+    20,
+    80
+   ],
+   "occupancy": "none",
+   "roof": "green",
+   "wall_material": "timber_glass",
+   "color": [
+    0.72,
+    0.58,
+    0.42
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "shop",
+     "count": 2,
+     "floor": "ground"
+    },
+    {
+     "room": "flat_modern",
+     "count": 5,
+     "floor": "upper"
+    },
+    {
+     "room": "greenhouse",
+     "floor": "upper",
+     "optional": true
+    }
+   ]
+  },
+  "eco_house": {
+   "label": "Passive house",
+   "category": "residential",
+   "plan": "corridor",
+   "area_m2": [
+    90,
+    180
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 2.8,
+   "bedrooms": [
+    2,
+    4
+   ],
+   "roof": "shed",
+   "wall_material": "timber_glass",
+   "color": [
+    0.78,
+    0.66,
+    0.5
+   ],
+   "program": [
+    {
+     "room": "entry",
+     "floor": "ground"
+    },
+    {
+     "room": "kitchen_diner",
+     "floor": "ground",
+     "scale": 1.3
+    },
+    {
+     "room": "living",
+     "floor": "ground"
+    },
+    {
+     "room": "accessible_wc",
+     "floor": "ground"
+    },
+    {
+     "room": "master_bedroom",
+     "floor": "upper"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1,
+     "floor": "upper"
+    },
+    {
+     "room": "bathroom",
+     "floor": "upper"
+    },
+    {
+     "room": "fab_lab",
+     "optional": true
+    }
+   ],
+   "form_params": {
+    "solar_roof": 1
+   }
+  },
+  "vertical_farm": {
+   "label": "Vertical farm",
+   "category": "agricultural",
+   "plan": "corridor",
+   "form": "green_tower",
+   "area_m2": [
+    800,
+    2500
+   ],
+   "aspect": [
+    0.7,
+    1.0
+   ],
+   "floors": [
+    10,
+    30
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 100,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.5,
+    0.7,
+    0.55
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "greenhouse",
+     "count": 3,
+     "scale": 3,
+     "floor": "upper"
+    }
+   ]
+  },
+  "transit_hub": {
+   "label": "Transit hub",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "station",
+   "area_m2": [
+    3000,
+    12000
+   ],
+   "aspect": [
+    0.3,
+    0.6
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 7.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "curved",
+   "wall_material": "timber_glass",
+   "color": [
+    0.8,
+    0.8,
+    0.78
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 5,
+     "floor": "every"
+    },
+    {
+     "room": "waiting",
+     "count": 2
+    },
+    {
+     "room": "shop",
+     "count": 6
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "form_params": {
+    "platforms": 4,
+    "drone_pads": 6
+   }
+  },
+  "habitat_module": {
+   "label": "Habitat module",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "capsule",
+   "area_m2": [
+    60,
+    160
+   ],
+   "aspect": [
+    0.3,
+    0.5
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 2.8,
+   "bedrooms": [
+    1,
+    4
+   ],
+   "roof": "vault",
+   "wall_material": "composite",
+   "color": [
+    0.88,
+    0.9,
+    0.92
+   ],
+   "program": [
+    {
+     "room": "pod_quarters",
+     "count": 0,
+     "per_bedroom": 1
+    },
+    {
+     "room": "kitchen_diner"
+    },
+    {
+     "room": "shower_room"
+    },
+    {
+     "room": "greenhouse"
+    },
+    {
+     "room": "fab_lab",
+     "optional": true
+    }
+   ],
+   "form_params": {
+    "airlock": 1
+   }
+  },
+  "dome_habitat": {
+   "label": "Pressurised dome",
+   "category": "civic",
+   "plan": "none",
+   "form": "geodesic_dome",
+   "footprint": "round",
+   "area_m2": [
+    5000,
+    40000
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 60,
+   "occupancy": "none",
+   "wall_material": "glass",
+   "color": [
+    0.8,
+    0.9,
+    0.95
+   ],
+   "form_params": {
+    "frequency": 6
+   }
+  },
+  "arcology": {
+   "label": "Arcology",
+   "category": "residential",
+   "plan": "corridor",
+   "form": "arcology",
+   "area_m2": [
+    40000,
+    150000
+   ],
+   "aspect": [
+    0.8,
+    1.0
+   ],
+   "floors": [
+    60,
+    200
+   ],
+   "floor_height_m": 4.5,
+   "occupancy": "business",
+   "m2_per_occupant": 30,
+   "roof": "green",
+   "wall_material": "composite",
+   "color": [
+    0.78,
+    0.82,
+    0.8
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 20,
+     "floor": "every"
+    },
+    {
+     "room": "flat_modern",
+     "count": 20,
+     "floor": "upper"
+    },
+    {
+     "room": "greenhouse",
+     "count": 4,
+     "floor": "every"
+    }
+   ],
+   "form_params": {
+    "taper": 0.5,
+    "variants": 4
+   }
+  },
+  "tether_anchor": {
+   "label": "Orbital tether anchor",
+   "category": "transport",
+   "plan": "none",
+   "form": "tether",
+   "footprint": "round",
+   "area_m2": [
+    20000,
+    60000
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 800,
+   "occupancy": "none",
+   "wall_material": "composite",
+   "color": [
+    0.85,
+    0.86,
+    0.9
+   ],
+   "form_params": {
+    "cable_height_m": 5000
+   }
+  },
+  "fusion_plant": {
+   "label": "Fusion plant",
+   "category": "industrial",
+   "plan": "corridor",
+   "form": "torus_hall",
+   "area_m2": [
+    10000,
+    30000
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 25,
+   "occupancy": "factory",
+   "m2_per_occupant": 200,
+   "roof": "dome",
+   "wall_material": "composite",
+   "color": [
+    0.8,
+    0.82,
+    0.86
+   ],
+   "open_ground_m": 80,
+   "program": [
+    {
+     "room": "factory_floor",
+     "scale": 5
+    },
+    {
+     "room": "office",
+     "count": 3
+    }
+   ]
+  },
+  "drone_port": {
+   "label": "Drone and air-taxi port",
+   "category": "transport",
+   "plan": "corridor",
+   "form": "vertiport",
+   "area_m2": [
+    600,
+    2500
+   ],
+   "aspect": [
+    0.7,
+    1.0
+   ],
+   "floors": [
+    2,
+    4
+   ],
+   "floor_height_m": 4.5,
+   "occupancy": "assembly",
+   "m2_per_occupant": 3,
+   "roof": "pads",
+   "wall_material": "glass",
+   "color": [
+    0.78,
+    0.82,
+    0.86
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "floor": "every"
+    },
+    {
+     "room": "waiting"
+    },
+    {
+     "room": "office"
+    }
+   ],
+   "form_params": {
+    "pads": 6
+   }
+  },
+  "latrine_block": {
+   "label": "Public latrine",
+   "category": "civic",
+   "plan": "single",
+   "area_m2": [
+    25,
+    60
+   ],
+   "aspect": [
+    0.5,
+    0.8
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "none",
+   "roof": "hip",
+   "wall_material": "brick",
+   "program": [
+    {
+     "room": "latrine_roman",
+     "scale": 2
+    }
+   ]
+  }
+ },
+ "rooms": {
+  "flat_roman": {
+   "label": "Cenaculum (rented flat)",
+   "min_area_m2": 14.0,
+   "target_area_m2": 22.0,
+   "min_width_m": 3.2,
+   "privacy": "private",
+   "lux": 40,
+   "unit": "flat_roman_unit"
+  },
+  "flat_small": {
+   "label": "Flat",
+   "min_area_m2": 22.0,
+   "target_area_m2": 32.0,
+   "min_width_m": 3.6,
+   "privacy": "private",
+   "lux": 150,
+   "unit": "flat_small_unit"
+  },
+  "flat_modern": {
+   "label": "Apartment",
+   "min_area_m2": 40.0,
+   "target_area_m2": 65.0,
+   "min_width_m": 5.2,
+   "privacy": "private",
+   "lux": 150,
+   "door": "entrance",
+   "unit": "flat_modern_unit"
+  },
+  "hotel_room": {
+   "label": "Hotel room",
+   "min_area_m2": 18.0,
+   "target_area_m2": 26.0,
+   "min_width_m": 3.6,
+   "privacy": "private",
+   "lux": 150,
+   "door": "entrance",
+   "unit": "hotel_room_unit"
+  },
+  "chapel_room": {
+   "label": "Chapel",
+   "min_area_m2": 12.0,
+   "target_area_m2": 20.0,
+   "min_width_m": 3.0,
+   "privacy": "public",
+   "lux": 80,
+   "furniture": [
+    {
+     "item": "altar",
+     "required": true
+    },
+    {
+     "item": "bench",
+     "count": 2
+    }
+   ]
+  },
+  "latrine_roman": {
+   "label": "Latrine",
+   "min_area_m2": 8.0,
+   "target_area_m2": 14.0,
+   "min_width_m": 2.4,
+   "privacy": "service",
+   "lux": 40,
+   "wet": true,
+   "daylight": false,
+   "door": "public",
+   "furniture": [
+    {
+     "item": "privy_seat",
+     "count": 4,
+     "per_m2": 3,
+     "max": 12,
+     "required": true
+    }
+   ]
+  },
+  "apparatus_bay": {
+   "label": "Engine bay",
+   "min_area_m2": 40.0,
+   "target_area_m2": 60.0,
+   "min_width_m": 5.0,
+   "privacy": "service",
+   "lux": 300,
+   "door": "garage",
+   "daylight": false,
+   "furniture": [
+    {
+     "item": "workbench"
+    },
+    {
+     "item": "pantry_shelf",
+     "count": 2
+    }
+   ]
+  },
+  "hangar": {
+   "label": "Hangar",
+   "min_area_m2": 80.0,
+   "target_area_m2": 200.0,
+   "min_width_m": 10.0,
+   "privacy": "service",
+   "lux": 300,
+   "door": "garage",
+   "daylight": false,
+   "furniture": [
+    {
+     "item": "workbench",
+     "count": 2
+    },
+    {
+     "item": "pallet_rack"
+    }
+   ]
+  },
+  "gallery": {
+   "label": "Gallery",
+   "min_area_m2": 40.0,
+   "target_area_m2": 120.0,
+   "min_width_m": 6.0,
+   "privacy": "public",
+   "lux": 200,
+   "door": "public",
+   "open": true,
+   "daylight": false,
+   "furniture": [
+    {
+     "item": "picture",
+     "count": 6,
+     "per_m2": 8,
+     "max": 30,
+     "required": true
+    },
+    {
+     "item": "statue",
+     "count": 1,
+     "per_m2": 60,
+     "max": 4
+    },
+    {
+     "item": "bench",
+     "count": 1,
+     "per_m2": 60
+    }
+   ]
+  },
+  "parking_deck": {
+   "label": "Parking deck",
+   "min_area_m2": 200.0,
+   "target_area_m2": 1500.0,
+   "min_width_m": 15.0,
+   "privacy": "service",
+   "lux": 75,
+   "door": "garage",
+   "daylight": false,
+   "open": true,
+   "furniture": []
+  }
+ },
+ "units": {
+  "flat_roman_unit": {
+   "label": "Roman flat",
+   "category": "residential",
+   "plan": "row",
+   "floors": [
+    1,
+    1
+   ],
+   "bedrooms": [
+    1,
+    1
+   ],
+   "program": [
+    {
+     "room": "hall_living",
+     "scale": 0.7
+    },
+    {
+     "room": "cubiculum"
+    }
+   ]
+  },
+  "flat_small_unit": {
+   "label": "Tenement flat",
+   "category": "residential",
+   "plan": "row",
+   "floors": [
+    1,
+    1
+   ],
+   "bedrooms": [
+    1,
+    2
+   ],
+   "program": [
+    {
+     "room": "kitchen_diner",
+     "scale": 0.8
+    },
+    {
+     "room": "bedroom",
+     "count": 0,
+     "per_bedroom": 1
+    }
+   ]
+  },
+  "flat_modern_unit": {
+   "label": "Apartment",
+   "category": "residential",
+   "plan": "hall",
+   "floors": [
+    1,
+    1
+   ],
+   "bedrooms": [
+    1,
+    2
+   ],
+   "program": [
+    {
+     "room": "kitchen_diner"
+    },
+    {
+     "room": "living",
+     "optional": true
+    },
+    {
+     "room": "master_bedroom"
+    },
+    {
+     "room": "bedroom",
+     "count": -1,
+     "per_bedroom": 1
+    },
+    {
+     "room": "bathroom"
+    }
+   ]
+  },
+  "hotel_room_unit": {
+   "label": "Hotel room",
+   "category": "residential",
+   "plan": "row",
+   "floors": [
+    1,
+    1
+   ],
+   "bedrooms": [
+    1,
+    1
+   ],
+   "program": [
+    {
+     "room": "shower_room"
+    },
+    {
+     "room": "guest_room"
+    }
+   ]
+  }
+ }
+}

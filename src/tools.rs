@@ -375,6 +375,18 @@ fn unknown(name: &str) -> RpcError {
 }
 
 /// Validate and run one call. Deferred tools are refused here (see `handle`).
+/// The knobs every architect tool shares.
+fn place_params() -> Vec<Param> {
+    vec![
+        string("describe", "The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win."),
+        string("era", "prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future."),
+        string("region", "western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america."),
+        string("wealth", "poor, working, middle, affluent, elite."),
+        string("settlement", "farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic."),
+        obj("rules", "Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {\"roads\": {\"pattern\": \"grid\"}}."),
+    ]
+}
+
 pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcError> {
     let tool = find(method).ok_or_else(|| unknown(method))?;
     tool.validate(params).map_err(RpcError::invalid_params)?;
@@ -542,6 +554,7 @@ pub fn filter_params() -> Vec<Param> {
 
 fn build() -> Vec<Tool> {
     use crate::agent as a;
+    use crate::architect::agent as ar;
     let mut v = vec![
         // ------------------------------------------------------------ start here
         Tool::new("describe_engine", "start here", "Start here. Engine overview: coordinate conventions, every tool by category, console commands, settings, species, scripting reference and current state.")
@@ -854,6 +867,78 @@ fn build() -> Vec<Tool> {
             .param(boolean("dry_run", "Only return the points."))
             .param(string("body", "Body to scatter on (default: the one the player is on)."))
             .returns("{placed, requested, spawned, points: [{x, z, height, yaw, scale, id?}]}"),
+        // ------------------------------------------------------------ architect
+        Tool::new("architect_options", "architect", "Start here to build places. Every choice the architect rules offer: eras (prehistoric to far future), regions, wealth levels, settlement kinds, road alignments, building types by category, rooms and furniture, with what each knob does.")
+            .returns("{eras, regions, wealth, settlements, road_patterns, road_alignments, buildings_by_category, rooms, furniture, knobs, how_to}")
+            .run(ar::architect_options),
+        Tool::new("describe_rules", "architect", "The resolved rule set for a place (era + region + wealth + settlement + your overrides): site rules, roads and their curves and grades, layout, walls, services, population, housing by wealth tier, civic buildings and landmarks with their population thresholds, interior codes (doors, stairs, corridors, light). Pass section to see one part in full (buildings, rooms, furniture, interior, roads...). Every field shown can be overridden with 'rules'.")
+            .params(place_params())
+            .param(string("section", "One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers."))
+            .returns("{interpreted, rules}")
+            .run(ar::describe_rules),
+        Tool::new("plan_settlement", "architect", "Plan a whole place by rule and optionally build it: site, roads over the land, squares, walls and gates, civic buildings and landmarks sized to the population, plots, homes by wealth tier, wells, lights, bus stops, hydrants, fields. Describe it in words and/or set the knobs. Every plan is validated; anything that breaks a rule is dropped before you see it. Kept by name for validate_plan, get_plan and clear_settlement.")
+            .params(place_params())
+            .param(num("x", "Centre X (default: the player)."))
+            .param(num("z", "Centre Z (default: the player)."))
+            .param(int("population", "People (default from the settlement kind, or a number in describe).").range(1.0, 5.0e7))
+            .param(int("seed", "Variation seed (default 1). Same seed and knobs give the same place.").min(0.0))
+            .param(boolean("find_site", "Move to the best nearby site for this kind of place (water, flat, high ground). Default true."))
+            .param(int("max_buildings", "Most buildings to plan (default 1200). Big cities are planned as their core.").range(1.0, 20000.0))
+            .param(boolean("essentials_only", "Leave out fields and street furniture."))
+            .param(string("name", "Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it."))
+            .param(boolean("build", "Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields)."))
+            .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
+            .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
+            .param(int("max_entities", "Most entities to spawn when building (the engine draws at most 4096).").range(1.0, 4096.0))
+            .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
+            .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}")
+            .run(ar::plan_settlement),
+        Tool::new("plan_building", "architect", "Plan one building's interior to the era's codes: rooms sized by use, corridors, doors sized by kind, stairs with landings, handrails and guards, windows by glazing ratio, washrooms by fixture ratio, lights by lux, furniture with clearances so every door and item can be reached. Optionally build it as walls, floors, stairs and furniture.")
+            .params(place_params())
+            .param(string("building", "Building type id (architect_options buildings_by_category).").req())
+            .param(num("width", "Footprint width in metres (default: sized from the programme).").range(2.0, 500.0))
+            .param(num("depth", "Footprint depth in metres.").range(2.0, 500.0))
+            .param(int("floors", "Storeys (default from the building type).").range(1.0, 200.0))
+            .param(string("tier", "Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob)."))
+            .param(int("seed", "Variation seed (default 1).").min(0.0))
+            .param(boolean("build", "Draw it in the world (no roof unless roof is true, so you can look in)."))
+            .param(num("x", "Centre X when building (default: in front of the player)."))
+            .param(num("z", "Centre Z when building."))
+            .param(num("yaw", "Heading in degrees; the front faces yaw + 180 (default 0: front faces north).").range(-360.0, 360.0))
+            .param(boolean("roof", "Put a flat roof on when building."))
+            .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
+            .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
+            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 4096.0))
+            .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
+            .returns("{building, width, depth, floors, levels, stairs, validation, built?}")
+            .run(ar::plan_building),
+        Tool::new("plan_road", "architect", "Route one road over the land by the era and region's rules: straight Roman roads, contour-hugging lanes, mountain switchbacks, highways that cut and bridge. Returns its length, grades, bends (with advisory speeds where tighter than the design radius), cuts, fills, bridges and tunnels.")
+            .params(place_params())
+            .param(arr("from", "[x, z] start (default: the player)."))
+            .param(arr("to", "[x, z] end.").req())
+            .param(string("class", "Road class (default: the arterial class): see describe_rules section roads."))
+            .param(string("alignment", "Override the class's alignment: roman, contour, track, footpath, town_street, mountain, highway, section_line, boulevard, suburban."))
+            .param(int("seed", "Variation seed (default 1).").min(0.0))
+            .param(boolean("build", "Draw it in the world."))
+            .param(string("name", "Tag suffix (default 'road')."))
+            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 4096.0))
+            .param(string("detail", "summary (default) or full (every centreline point).").choices(&["summary", "full"]))
+            .returns("{class, alignment, length_m, steepest_pct, structures, bends, built?}")
+            .run(ar::plan_road),
+        Tool::new("validate_plan", "architect", "Check a stored settlement plan against its rules again: buildings clear of roads, walls and each other, on buildable ground above floods, near a road; road grades, water crossings and bend signs; water within walking distance. With interiors: N, also plans and checks the floor plans of its first N buildings.")
+            .param(string("name", "Plan name (default 'settlement')."))
+            .param(int("interiors", "Also check the floor plans of this many buildings.").range(0.0, 2000.0))
+            .returns("{ok, errors, warnings, checked, interiors?}")
+            .run(ar::validate_plan),
+        Tool::new("get_plan", "architect", "A stored settlement plan in full (or one building of it). Without a name: the list of stored plans.")
+            .param(string("name", "Plan name."))
+            .param(int("building", "Only this building (its id in the plan).").min(0.0))
+            .returns("plan | {plans}")
+            .run(ar::get_plan),
+        Tool::new("clear_settlement", "architect", "Forget a stored plan and delete the entities it spawned.")
+            .param(string("name", "Plan name (default 'settlement')."))
+            .returns("{name, removed_entities}")
+            .run(ar::clear_settlement),
         // ------------------------------------------------------------ scenes
         Tool::new("save_scene", "scenes", "Save settings, terrain edits, entities, scripts and the player to a .json file.").param(string("path", "File path ending in .json.").req()).returns("{path}"),
         Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),

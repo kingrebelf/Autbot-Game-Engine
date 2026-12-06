@@ -1,0 +1,46 @@
+{
+  "_about": "Layer 3: how wealthy the place is as a whole (a poor country or district versus a rich one). wealth_shift multiplies the era's share of each household tier; tiers change what each tier wants (in a poor place the poor crowd the river for water and the cheap flood-prone land; in a rich place the riverbank is the most expensive address).",
+  "wealth": {
+    "poor": {
+      "label": "Poor", "keywords": ["poor", "poverty", "slum", "shanty", "favela", "informal", "third world", "developing", "deprived", "impoverished", "rough", "struggling"],
+      "code_compliance": 0.35,
+      "wealth_shift": {"poor": 3.0, "working": 1.2, "middle": 0.4, "affluent": 0.2, "elite": 0.15},
+      "tiers": {"poor": {"informal": true, "prefers": {"water": 0.8, "flood": 0.4, "centre": 0.4, "high_ground": 0.0, "main_street": 0.3}}, "working": {"informal": true, "prefers": {"water": 0.5, "flood": 0.0}}},
+      "by_era": {
+        "modern": {
+          "services": {"water": "standpipe", "water_walk_m": 200, "people_per_water_point": 250, "sanitation": "pit", "street_light_spacing_m": 0, "bus_stop_spacing_m": 800, "hydrant_spacing_m": 0, "parking_per_dwelling": 0.2},
+          "roads": {"classes": {"street": {"surface": "dirt", "sidewalk_m": 0, "lane_width_m": 2.8, "color": [0.5, 0.42, 0.32]}, "lane": {"surface": "dirt", "width_m": 3.0, "alignment": "track", "color": [0.52, 0.44, 0.33]}}},
+          "layout": {"setback_front_m": [0, 1.5], "setback_side_m": 0.0, "min_building_gap_m": 1.2, "max_coverage": 0.75, "party_walls": true},
+          "interior": {"doors": {"interior": {"width_m": 0.7, "height_m": 1.95, "latch_clear_m": 0.05}, "bathroom": {"width_m": 0.6, "height_m": 1.9, "latch_clear_m": 0.0}, "entrance": {"width_m": 0.8, "height_m": 2.0, "latch_clear_m": 0.05}}, "corridor_width_m": 0.8, "main_path_m": 0.7, "access_path_m": 0.5, "lux_factor": 0.3, "accessible": false, "lift_above_floors": 6, "second_stair_occupants": 9999,
+            "stairs": {"kind": "straight", "max_riser_m": 0.22, "min_tread_m": 0.22, "min_width_m": 0.75, "min_headroom_m": 1.95, "handrail_min_risers": 8, "both_sides_width_m": 99, "guard_drop_m": 1.2, "guard_height_m": 0.9, "baluster_gap_m": 0.25}},
+          "landmarks": [{"building": "stadium", "min_population": 150000, "chance": 0.5, "placement": "edge"}, {"building": "regional_airport", "min_population": 100000, "chance": 0.6, "placement": "outside"}, {"building": "international_airport", "min_population": 1500000, "chance": 0.8, "placement": "outside"}, {"building": "airstrip", "min_population": 2000, "chance": 0.2, "placement": "outside"}, {"building": "highrise_residential", "min_population": 300000, "chance": 0.5, "placement": "centre", "max": 6}, {"building": "skyscraper", "min_population": 600000, "chance": 0.5, "placement": "centre", "max": 4}, {"building": "shopping_mall", "min_population": 150000, "chance": 0.4, "placement": "edge"}]
+        },
+        "near_future": {"services": {"water": "standpipe", "water_walk_m": 200, "sanitation": "pit"}, "tiers": {"poor": {"informal": true}}}
+      }
+    },
+    "working": {
+      "label": "Modest", "keywords": ["working class", "modest", "industrial", "blue collar", "ordinary", "plain"],
+      "code_compliance": 0.75,
+      "wealth_shift": {"poor": 1.4, "working": 1.6, "middle": 0.8, "affluent": 0.5, "elite": 0.3}
+    },
+    "middle": {
+      "label": "Middling", "keywords": ["middle class", "average", "typical", "normal", "comfortable"],
+      "code_compliance": 1.0,
+      "wealth_shift": {"poor": 1.0, "working": 1.0, "middle": 1.0, "affluent": 1.0, "elite": 1.0}
+    },
+    "affluent": {
+      "label": "Affluent", "keywords": ["rich", "wealthy", "affluent", "upscale", "prosperous", "fancy", "posh", "nice", "first world", "luxurious", "leafy"],
+      "code_compliance": 1.0,
+      "wealth_shift": {"poor": 0.3, "working": 0.6, "middle": 1.3, "affluent": 2.5, "elite": 1.8},
+      "tiers": {"middle": {"house_scale": 1.15, "plot_scale": 1.2}, "affluent": {"prefers": {"water": 1.0}}},
+      "layout": {"min_building_gap_m": 4.0}
+    },
+    "elite": {
+      "label": "Very rich", "keywords": ["very rich", "elite", "luxury", "exclusive", "billionaire", "royal", "opulent", "gated", "lavish", "grand"],
+      "code_compliance": 1.0,
+      "wealth_shift": {"poor": 0.1, "working": 0.3, "middle": 0.8, "affluent": 2.5, "elite": 4.0},
+      "tiers": {"affluent": {"house_scale": 1.5, "plot_scale": 2.0}, "elite": {"plot_scale": 3.5}},
+      "layout": {"min_building_gap_m": 6.0}
+    }
+  }
+}

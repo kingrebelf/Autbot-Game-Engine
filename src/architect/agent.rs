@@ -1,0 +1,1118 @@
+//! Tool handlers: the architect rules as engine tools. Plans are generated on
+//! the engine's own ground, kept by name so an agent can inspect, validate,
+//! rebuild or clear them, and drawn into the world as simple primitives.
+
+use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
+use super::geom::{self, Obb};
+use super::roads::{CostField, Router};
+use super::settlement::{generate, Options, SettlementPlan};
+use super::terrain::Ground;
+use super::{profile_from, validate, Library};
+use crate::engine::Engine;
+use crate::scene::Entity;
+use glam::{Vec2, Vec3};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+const ENTITY_LIMIT: usize = 4096;
+
+struct EngineGround<'a>(&'a Engine);
+
+impl Ground for EngineGround<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        self.0.ground(x, z)
+    }
+    fn water_level(&self) -> f32 {
+        self.0.water_level()
+    }
+}
+
+struct Stored {
+    plan: SettlementPlan,
+    params: Value,
+    entities: Vec<u32>,
+    /// terrain edits (vegetation clearings) made when it was built
+    stamps: Vec<crate::engine::StampDef>,
+    /// trees removed along roads and on outlying sites
+    trees: Vec<crate::destruction::ChangeKey>,
+}
+
+static PLANS: Mutex<BTreeMap<String, Stored>> = Mutex::new(BTreeMap::new());
+
+fn body_name(e: &Engine) -> String {
+    if e.frame_body == e.cosmos.home { String::new() } else { e.cosmos.bodies[e.frame_body].def.name.clone() }
+}
+
+fn fnum(p: &Value, k: &str) -> Option<f32> {
+    p.get(k).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+fn player_xz(e: &Engine) -> Vec2 {
+    let p = e.player_local();
+    Vec2::new(p.x as f32, p.z as f32)
+}
+
+// ------------------------------------------------------------------ catalogue and rules
+
+pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
+    let lib = Library::get();
+    let mut c = lib.catalogue();
+    c["how_to"] = json!([
+        "Describe the place in words: plan_settlement {describe: \"a poor riverside fishing village in medieval Japan\", build: true}.",
+        "Or set the four knobs: era, region, wealth, settlement (ids below). Knobs you pass win over the description.",
+        "Fine-tune any rule with 'rules' (deep-merged over the resolved rule set; see describe_rules for every field), e.g. {rules: {roads: {pattern: \"grid\"}, population: {density_per_ha: 60}}}.",
+        "Same seed + same knobs = the same place. Change seed for another take.",
+        "plan_building plans one building's interior to code; plan_road routes one road over the land; validate_plan re-checks a stored plan; clear_settlement removes one.",
+    ]);
+    c["knobs"] = json!({
+        "describe": "free text; recognises era, region/country, wealth, settlement kind, 'river'/'coast', 'hill', 'walled', 'grid', 'organic', 'linear', 'radial', 'car-free' and a population number",
+        "era": "prehistoric .. far_future",
+        "region": "cultural region (country words map onto these)",
+        "wealth": "poor | working | middle | affluent | elite: the overall wealth of the place (its mix of rich and poor households follows)",
+        "settlement": "farmstead .. metropolis, suburb, informal_settlement, fortress, monastic",
+        "population": "people; sets size, services and which civic buildings and landmarks appear",
+        "seed": "variation",
+        "rules": "overrides of any rule field",
+    });
+    Ok(c)
+}
+
+pub fn describe_rules(_e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, info) = profile_from(p);
+    let rs = Library::get().resolve(&prof)?;
+    let v = serde_json::to_value(&rs).map_err(|e| e.to_string())?;
+    let out = match p.get("section").and_then(|s| s.as_str()) {
+        Some(s) => v.get(s).cloned().ok_or_else(|| {
+            let keys: Vec<&str> = v.as_object().map(|m| m.keys().map(|k| k.as_str()).collect()).unwrap_or_default();
+            format!("no section '{s}'{}; sections: {}", super::did_you_mean(s, keys.iter().copied()), keys.join(", "))
+        })?,
+        None => {
+            // without a section: everything except the large libraries, which are listed by key
+            let mut m = v.as_object().cloned().unwrap_or_default();
+            for k in ["buildings", "rooms", "furniture"] {
+                if let Some(Value::Object(x)) = m.get(k) {
+                    let keys: Vec<String> = x.keys().cloned().collect();
+                    m.insert(k.into(), json!({"_ask_with_section": k, "keys": keys}));
+                }
+            }
+            Value::Object(m)
+        }
+    };
+    Ok(json!({"interpreted": info, "rules": out}))
+}
+
+// ------------------------------------------------------------------ settlements
+
+pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, info) = profile_from(p);
+    let rs = Library::get().resolve(&prof)?;
+    let centre = match (fnum(p, "x"), fnum(p, "z")) {
+        (Some(x), Some(z)) => Vec2::new(x, z),
+        _ => player_xz(e),
+    };
+    let population = p.get("population").and_then(|v| v.as_u64()).map(|v| v as u32).or_else(|| info["population"].as_u64().map(|v| v as u32));
+    let opt = Options {
+        centre,
+        population,
+        seed: p.get("seed").and_then(|v| v.as_u64()).unwrap_or(1),
+        find_site: p.get("find_site").and_then(|v| v.as_bool()).unwrap_or(true),
+        max_buildings: p.get("max_buildings").and_then(|v| v.as_u64()).unwrap_or(1200) as usize,
+        essentials_only: p.get("essentials_only").and_then(|v| v.as_bool()).unwrap_or(false),
+    };
+    let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement").to_string();
+    let plan = {
+        let g = EngineGround(e);
+        generate(&g, &rs, &opt)
+    };
+    let report = {
+        let g = EngineGround(e);
+        validate::settlement(&plan, &rs, &g)
+    };
+    let mut out = summary(&plan);
+    out["name"] = json!(name);
+    out["interpreted"] = info;
+    out["validation"] = report_json(&report);
+    if p.get("detail").and_then(|v| v.as_str()) == Some("full") {
+        out["plan"] = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+    }
+    // replace any earlier plan with this name
+    let old = PLANS.lock().unwrap().remove(&name);
+    if let Some(o) = old {
+        unbuild(e, &o);
+    }
+    let mut ids = vec![];
+    let (mut stamps, mut trees) = (vec![], vec![]);
+    if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let budget = p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT);
+        if p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true) {
+            (stamps, trees) = clear_ground(e, &plan);
+        }
+        let (built, skipped) = build_settlement(e, &plan, &name, budget);
+        ids = built;
+        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "clearings": stamps.len(), "trees_removed": trees.len(), "note": "Entities are ordinary entities tagged 'architect' and 'settlement:<name>'; edit them like any other, or clear_settlement to remove them (and put the forest back)."});
+    }
+    if p.get("nav").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let nav = nav_settlement(&plan);
+        out["nav_sent"] = send_nav(e, &nav);
+        out["nav"] = nav;
+    }
+    PLANS.lock().unwrap().insert(name, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
+    Ok(out)
+}
+
+fn summary(plan: &SettlementPlan) -> Value {
+    let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
+    for b in &plan.buildings {
+        *by_type.entry(b.building.clone()).or_default() += 1;
+    }
+    let landmarks: Vec<Value> = plan.buildings.iter().filter(|b| b.landmark || b.category != "residential" && b.category != "commercial" && b.category != "agricultural").map(|b| json!({"id": b.id, "building": b.building, "label": b.label, "centre": b.centre, "size": b.size, "height_m": geom::r2(b.height_m), "landmark": b.landmark})).collect();
+    let mut roads: BTreeMap<String, (u32, f32)> = BTreeMap::new();
+    for r in &plan.roads {
+        let e = roads.entry(r.label.clone()).or_default();
+        e.0 += 1;
+        e.1 += r.length_m;
+    }
+    let mut feats: BTreeMap<String, u32> = BTreeMap::new();
+    for f in &plan.features {
+        *feats.entry(f.kind.clone()).or_default() += 1;
+    }
+    json!({
+        "label": plan.label,
+        "rules": plan.rules,
+        "seed": plan.seed,
+        "centre": plan.centre,
+        "radius_m": plan.radius_m,
+        "population": plan.population,
+        "households": plan.households,
+        "housed_households": plan.housed_households,
+        "road_pattern": plan.pattern,
+        "buildings": plan.buildings.len(),
+        "buildings_by_type": by_type,
+        "civic_and_landmarks": landmarks,
+        "roads": roads.into_iter().map(|(k, (n, l))| json!({"class": k, "count": n, "length_m": l.round()})).collect::<Vec<_>>(),
+        "walls": plan.walls.len(),
+        "features": feats,
+        "fields": plan.fields.len(),
+        "notes": plan.notes,
+        "stats": plan.stats,
+    })
+}
+
+fn report_json(r: &validate::Report) -> Value {
+    json!({
+        "ok": r.ok,
+        "errors": r.errors.iter().take(20).collect::<Vec<_>>(),
+        "error_count": r.errors.len(),
+        "warnings": r.warnings.iter().take(20).collect::<Vec<_>>(),
+        "warning_count": r.warnings.len(),
+        "checked": r.checked,
+    })
+}
+
+pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement");
+    let plans = PLANS.lock().unwrap();
+    let Some(st) = plans.get(name) else {
+        let names: Vec<&str> = plans.keys().map(|s| s.as_str()).collect();
+        return Err(format!("no plan named '{name}'{}; plans: [{}]", super::did_you_mean(name, names.iter().copied()), names.join(", ")));
+    };
+    let (prof, _) = profile_from(&st.params);
+    let rs = Library::get().resolve(&prof)?;
+    let g = EngineGround(e);
+    let rep = validate::settlement(&st.plan, &rs, &g);
+    let mut out = report_json(&rep);
+    // optionally check the floor plans of some of its buildings
+    if let Some(n) = p.get("interiors").and_then(|v| v.as_u64()) {
+        let mut res = vec![];
+        for b in st.plan.buildings.iter().take(n as usize) {
+            let r = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed });
+            res.push(json!({"id": b.id, "building": b.building, "ok": r.is_ok(), "error": r.err()}));
+        }
+        out["interiors"] = json!(res);
+    }
+    Ok(out)
+}
+
+pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement");
+    let st = PLANS.lock().unwrap().remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
+    let (n, c, t) = unbuild(e, &st);
+    Ok(json!({"name": name, "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
+}
+
+/// Take a built plan out of the world: its entities, clearings and felled trees.
+fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
+    let n = remove_ids(e, &st.entities);
+    let before = e.stamps.len();
+    let same = |a: &crate::engine::StampDef, b: &crate::engine::StampDef| a.x == b.x && a.z == b.z && a.radius == b.radius && a.kind == b.kind && a.body == b.body;
+    e.stamps.retain(|s| !st.stamps.iter().any(|m| same(s, m)));
+    let c = before - e.stamps.len();
+    if c > 0 {
+        e.compile_stamps();
+    }
+    let t = crate::destruction::forget_changes(e, &st.trees);
+    (n, c, t)
+}
+
+/// Terrain edits kept free for the player and other tools.
+const STAMP_RESERVE: usize = 32;
+
+/// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
+/// groups of fields, and trees taken out along roads and on outlying sites.
+fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>) {
+    use crate::engine::StampDef;
+    let body = body_name(e);
+    let mut room = crate::engine::Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len() + STAMP_RESERVE);
+    let mut stamps: Vec<StampDef> = vec![];
+    let mut circles: Vec<(f32, f32, f32)> = vec![];
+    let centre = Vec2::from(plan.centre);
+    let half_diag = |s: [f32; 2]| 0.5 * (s[0] * s[0] + s[1] * s[1]).sqrt();
+    // the built-up area: everything within the town radius, plus the buildings just outside it
+    let mut town_r = 0.0f32;
+    for b in &plan.buildings {
+        let d = Vec2::from(b.centre).distance(centre) + half_diag(b.size);
+        if d <= plan.radius_m * 1.25 {
+            town_r = town_r.max(d);
+        }
+    }
+    for q in &plan.squares {
+        town_r = town_r.max(Vec2::from(q.centre).distance(centre) + half_diag(q.size));
+    }
+    for w in &plan.walls {
+        for q in &w.points {
+            town_r = town_r.max(Vec2::from(*q).distance(centre) + w.thickness_m);
+        }
+    }
+    let mut clear: Vec<(Vec2, f32)> = vec![];
+    if town_r > 0.0 && room > 0 {
+        let r = town_r + 8.0;
+        stamps.push(StampDef { x: centre.x, z: centre.y, radius: r, height: 0.0, kind: 2.0, falloff: 12.0, body: body.clone() });
+        clear.push((centre, r));
+        room -= 1;
+    }
+    let inside = |clear: &[(Vec2, f32)], p: Vec2, r: f32| clear.iter().any(|(c, cr)| c.distance(p) + r <= *cr);
+    // fields, gathered into groups no wider than 260 m
+    let mut groups: Vec<(Vec2, f32)> = vec![];
+    for f in &plan.fields {
+        let (c, r) = (Vec2::from(f.centre), half_diag(f.size));
+        if inside(&clear, c, r) {
+            continue;
+        }
+        if let Some(g) = groups.iter_mut().find(|(gc, gr)| {
+            let d = gc.distance(c);
+            (d + r).max(*gr) <= 130.0 || d + r <= *gr
+        }) {
+            // smallest circle holding both
+            let d = g.0.distance(c);
+            if d + r > g.1 {
+                let nr = (g.1 + d + r) * 0.5;
+                let dir = if d > 1e-3 { (c - g.0) / d } else { Vec2::X };
+                g.0 += dir * (nr - g.1);
+                g.1 = nr;
+            }
+        } else {
+            groups.push((c, r));
+        }
+    }
+    groups.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    for (c, r) in groups {
+        if room > 0 {
+            stamps.push(StampDef { x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
+            clear.push((c, r + 3.0));
+            room -= 1;
+        } else {
+            circles.push((c.x, c.y, r + 2.0));
+        }
+    }
+    // outlying buildings and features
+    for b in &plan.buildings {
+        let (c, r) = (Vec2::from(b.centre), half_diag(b.size) + 4.0);
+        if !inside(&clear, c, r) {
+            circles.push((c.x, c.y, r));
+        }
+    }
+    // roads: a corridor a few metres wider than the carriageway
+    for road in &plan.roads {
+        let r = road.width_m * 0.5 + 3.0;
+        let step = (r * 0.8).max(2.0);
+        let xz = road.xz();
+        let (mut next, mut acc) = (0.0f32, 0.0f32);
+        for w in xz.windows(2) {
+            let len = w[0].distance(w[1]);
+            while next <= acc + len {
+                let p = w[0].lerp(w[1], ((next - acc) / len.max(1e-4)).clamp(0.0, 1.0));
+                if !inside(&clear, p, r) {
+                    circles.push((p.x, p.y, r));
+                }
+                next += step;
+            }
+            acc += len;
+        }
+    }
+    if !stamps.is_empty() {
+        e.stamps.extend(stamps.iter().cloned());
+        e.compile_stamps();
+    }
+    let trees = crate::destruction::remove_trees_near(e, &circles, "construction");
+    (stamps, trees)
+}
+
+pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let plans = PLANS.lock().unwrap();
+    match p.get("name").and_then(|v| v.as_str()) {
+        None => Ok(json!({"plans": plans.iter().map(|(k, s)| json!({"name": k, "label": s.plan.label, "buildings": s.plan.buildings.len(), "entities": s.entities.len()})).collect::<Vec<_>>()})),
+        Some(n) => {
+            let st = plans.get(n).ok_or_else(|| format!("no plan named '{n}'"))?;
+            let mut v = serde_json::to_value(&st.plan).map_err(|e| e.to_string())?;
+            if let Some(id) = p.get("building").and_then(|v| v.as_u64()) {
+                v = st.plan.buildings.iter().find(|b| b.id as u64 == id).map(|b| serde_json::to_value(b).unwrap_or_default()).ok_or(format!("no building {id} in '{n}'"))?;
+            }
+            Ok(v)
+        }
+    }
+}
+
+fn remove_ids(e: &mut Engine, ids: &[u32]) -> usize {
+    let set: std::collections::HashSet<u32> = ids.iter().copied().collect();
+    let mut c = e.scripts.ctx.borrow_mut();
+    let before = c.entities.len();
+    c.entities.retain(|x| !set.contains(&x.id));
+    before - c.entities.len()
+}
+
+// ------------------------------------------------------------------ drawing
+
+struct Painter<'a> {
+    e: &'a mut Engine,
+    tags: Vec<String>,
+    body: String,
+    left: usize,
+    ids: Vec<u32>,
+    skipped: BTreeMap<String, u32>,
+}
+
+impl Painter<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, data: Value) -> bool {
+        if self.left == 0 {
+            *self.skipped.entry(what.into()).or_default() += 1;
+            return false;
+        }
+        self.left -= 1;
+        // rule colours are written as people pick them (sRGB); entity colours are linear
+        let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
+        let mut tags = self.tags.clone();
+        tags.push(what.into());
+        let id = self.e.spawn_entity(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), ..Default::default() });
+        self.ids.push(id);
+        true
+    }
+
+    /// A box from a to b (centreline), width w and thickness t, its top following the line.
+    fn beam(&mut self, what: &str, a: Vec3, b: Vec3, w: f32, t: f32, color: [f32; 3], collider: bool) {
+        let d = b - a;
+        let flat = Vec2::new(d.x, d.z);
+        let len = flat.length();
+        if len < 0.05 && d.y.abs() < 0.05 {
+            return;
+        }
+        let yaw = geom::seg_angle(flat).to_degrees();
+        let pitch = -(d.y.atan2(len.max(1e-4))).to_degrees();
+        let c = (a + b) * 0.5 - Vec3::Y * t * 0.5;
+        self.put(what, "cube", c, [yaw, pitch, 0.0], Vec3::new(w, t, (len * len + d.y * d.y).sqrt() + 0.05), color, 0.0, collider, Value::Null);
+    }
+}
+
+fn budget(e: &Engine, want: usize) -> usize {
+    let n = e.scripts.ctx.borrow().entities.len();
+    want.min(ENTITY_LIMIT.saturating_sub(n + 32))
+}
+
+fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usize) -> (Vec<u32>, BTreeMap<String, u32>) {
+    let left = budget(e, max);
+    let body = body_name(e);
+    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new() };
+    // roads, simplified to keep the entity count down
+    for r in &plan.roads {
+        let xz = r.xz();
+        let keep = geom::simplify(&xz, 0.6);
+        let mut idx = vec![];
+        let mut k = 0;
+        for q in &keep {
+            while k < xz.len() && xz[k].distance(*q) > 1e-3 {
+                k += 1;
+            }
+            idx.push(k.min(xz.len() - 1));
+        }
+        // keep a point every 40 m at most so the profile is followed
+        let mut pts: Vec<usize> = vec![];
+        for w in idx.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            pts.push(a);
+            let step = (40.0 / super::roads::SAMPLE_M) as usize;
+            let mut m = a + step;
+            while m + step / 2 < b {
+                pts.push(m);
+                m += step;
+            }
+        }
+        if let Some(l) = idx.last() {
+            pts.push(*l);
+        }
+        for w in pts.windows(2) {
+            let (a, b) = (r.points[w[0]], r.points[w[1]]);
+            let s0 = w[0] as f32 * super::roads::SAMPLE_M;
+            let bridge = r.structures.iter().any(|s| s.kind == "bridge" && s0 >= s.from_m - 4.0 && s0 <= s.to_m);
+            pt.beam("road", Vec3::from(a) + Vec3::Y * 0.12, Vec3::from(b) + Vec3::Y * 0.12, r.width_m, if bridge { 0.8 } else { 0.3 }, r.color, bridge);
+        }
+    }
+    // squares
+    for s in &plan.squares {
+        let c = Vec2::from(s.centre);
+        let y = pt.e.ground(c.x, c.y);
+        pt.put("square", "cube", Vec3::new(c.x, y - 0.1, c.y), [s.angle_deg, 0.0, 0.0], Vec3::new(s.size[0], 0.4, s.size[1]), [0.62, 0.6, 0.56], 0.0, false, Value::Null);
+    }
+    // walls and towers
+    for w in &plan.walls {
+        let pts: Vec<Vec2> = w.points.iter().map(|q| Vec2::from(*q)).collect();
+        let closed: Vec<Vec2> = pts.iter().copied().chain(pts.first().copied()).collect();
+        let gates: Vec<Vec2> = w.gates.iter().map(|g| Vec2::from(*g)).collect();
+        for s in closed.windows(2) {
+            let len = s[0].distance(s[1]);
+            let n = (len / 20.0).ceil().max(1.0) as usize;
+            for i in 0..n {
+                let a = s[0].lerp(s[1], i as f32 / n as f32);
+                let b = s[0].lerp(s[1], (i + 1) as f32 / n as f32);
+                let mid = (a + b) * 0.5;
+                if gates.iter().any(|g| g.distance(mid) < 8.0) {
+                    continue;
+                }
+                let ya = pt.e.ground(a.x, a.y).min(pt.e.ground(b.x, b.y)) - 1.0;
+                let h = w.height_m + 1.0;
+                pt.beam("wall", Vec3::new(a.x, ya + h, a.y), Vec3::new(b.x, ya + h, b.y), w.thickness_m, h, [0.55, 0.52, 0.47], true);
+            }
+        }
+        for t in &w.towers {
+            let y = pt.e.ground(t[0], t[1]);
+            let h = w.height_m + 4.0;
+            pt.put("tower", "cylinder", Vec3::new(t[0], y + h * 0.5 - 1.0, t[1]), [0.0; 3], Vec3::new(w.thickness_m * 3.0, h + 2.0, w.thickness_m * 3.0), [0.5, 0.48, 0.44], 0.0, true, Value::Null);
+        }
+    }
+    // buildings: landmarks first so they survive a tight budget
+    let mut order: Vec<&super::settlement::Site> = plan.buildings.iter().collect();
+    order.sort_by_key(|b| (!b.landmark, b.category == "residential"));
+    for b in order {
+        draw_site(&mut pt, b);
+    }
+    for f in &plan.features {
+        draw_feature(&mut pt, f);
+    }
+    for f in &plan.fields {
+        let c = Vec2::from(f.centre);
+        let col = match f.kind.as_str() {
+            "paddy" | "rice" => [0.42, 0.6, 0.35],
+            "vineyard" | "orchard" => [0.35, 0.45, 0.25],
+            "pasture" | "meadow" => [0.45, 0.58, 0.3],
+            _ => [0.62, 0.55, 0.32],
+        };
+        pt.put("field", "plane", Vec3::new(c.x, 0.06, c.y), [f.angle_deg, 0.0, 0.0], Vec3::new(f.size[0], 1.0, f.size[1]), col, 0.0, false, json!({"kind": f.kind}));
+        if let Some(last) = pt.ids.last().copied() {
+            if let Some(ent) = pt.e.scripts.ctx.borrow_mut().entities.iter_mut().find(|x| x.id == last) {
+                ent.snap_to_ground = true;
+            }
+        }
+    }
+    (pt.ids, pt.skipped)
+}
+
+fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
+    let o: Obb = b.obb;
+    let c = o.c;
+    let (w, d) = (b.size[0], b.size[1]);
+    let yaw = b.angle_deg;
+    let base = b.ground_min - 0.6;
+    let body_top = b.floor_y + b.floors as f32 * b.floor_height_m;
+    let roof_h = (b.floor_y + b.height_m - body_top).max(0.0);
+    let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors});
+    let what = if b.landmark { "landmark" } else { "building" };
+    let fp = |k: &str, dflt: f32| b.form_params.get(k).copied().unwrap_or(dflt);
+    let solid = |pt: &mut Painter, pos: Vec3, scale: Vec3, color: [f32; 3], mesh: &str| {
+        pt.put(what, mesh, pos, [yaw, 0.0, 0.0], scale, color, 0.0, true, data.clone());
+    };
+    let at = |lx: f32, lz: f32| o.to_world(Vec2::new(lx, lz));
+    match b.form.as_str() {
+        "round" | "lighthouse" | "windmill" | "mill" | "capsule" | "cylinder_frame" => {
+            let h = body_top - base;
+            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d.min(w)), b.color, "cylinder");
+            if b.roof != "flat" && b.roof != "none" {
+                solid(pt, Vec3::new(c.x, body_top + roof_h.max(w * 0.4) * 0.5, c.y), Vec3::new(w * 1.1, roof_h.max(w * 0.4), d.min(w) * 1.1), b.roof_color, "cone");
+            }
+            if b.form == "windmill" {
+                let hub = Vec3::new(c.x, body_top + 1.0, c.y);
+                let face = o.to_world(Vec2::new(0.0, -w * 0.6)) - c;
+                let p = Vec3::new(face.x, 0.0, face.y) + hub;
+                pt.put(what, "cube", p, [yaw, 0.0, 45.0], Vec3::new(w * 2.2, 0.5, 0.3), [0.4, 0.3, 0.2], 0.0, false, data.clone());
+                pt.put(what, "cube", p, [yaw, 0.0, -45.0], Vec3::new(w * 2.2, 0.5, 0.3), [0.4, 0.3, 0.2], 0.0, false, data.clone());
+            }
+        }
+        "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "theatre" => {
+            // a ring of stands round an open field
+            let h = (body_top - b.floor_y).max(6.0);
+            let ring = fp("stand_depth_m", (w.min(d) * 0.16).max(6.0));
+            let field_col = if b.form == "racetrack" { [0.3, 0.3, 0.32] } else { [0.3, 0.55, 0.28] };
+            solid(pt, Vec3::new(c.x, b.floor_y - 0.2, c.y), Vec3::new(w, 0.5, d), field_col, "cube");
+            for (lx, lz, sw, sd) in [(0.0, -(d - ring) * 0.5, w, ring), (0.0, (d - ring) * 0.5, w, ring), (-(w - ring) * 0.5, 0.0, ring, d - 2.0 * ring), ((w - ring) * 0.5, 0.0, ring, d - 2.0 * ring)] {
+                if b.form == "half_bowl" && lz > 0.0 {
+                    continue;
+                }
+                let q = at(lx, lz);
+                solid(pt, Vec3::new(q.x, base + (b.floor_y + h - base) * 0.5, q.y), Vec3::new(sw, b.floor_y + h - base, sd), b.color, "cube");
+            }
+        }
+        "dome" | "domes" | "geodesic_dome" | "domed_church" | "mosque" | "sahel_mosque" | "torus_hall" | "shells" => {
+            let h = body_top - base;
+            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
+            let r = w.min(d) * 0.8;
+            solid(pt, Vec3::new(c.x, body_top, c.y), Vec3::new(r, r * 0.9, r), b.roof_color, "sphere");
+            if b.form == "mosque" || b.form == "sahel_mosque" {
+                let q = at(w * 0.5 - 2.0, -d * 0.5 + 2.0);
+                let mh = fp("minaret_m", (body_top - base) * 2.2);
+                solid(pt, Vec3::new(q.x, base + mh * 0.5, q.y), Vec3::new(3.0, mh, 3.0), b.color, "cylinder");
+            }
+        }
+        "church" | "cathedral" | "temple" | "clock_tower" | "gatehouse" | "castle" | "palace" => {
+            let h = body_top - base;
+            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
+            roof(pt, what, &data, c, yaw, w, d, body_top, b);
+            // a tower at the front (a keep in the middle for castles)
+            let (tl, ts) = if b.form == "castle" { (0.0, w.min(d) * 0.35) } else { (-d * 0.5 + w.min(d) * 0.2, w.min(d) * 0.4) };
+            let th = fp("tower_m", (body_top - b.floor_y) * if b.form == "cathedral" { 3.0 } else { 2.0 }) + b.floor_y - base;
+            let q = at(0.0, tl);
+            solid(pt, Vec3::new(q.x, base + th * 0.5, q.y), Vec3::new(ts, th, ts), b.color, "cube");
+            if b.form == "church" || b.form == "cathedral" {
+                solid(pt, Vec3::new(q.x, base + th + ts * 0.9, q.y), Vec3::new(ts, ts * 1.8, ts), b.roof_color, "cone");
+            }
+        }
+        "pyramid" | "stepped" | "pagoda" | "temple_east" | "shikhara" | "mound" | "terraced_green" => {
+            let steps = if b.form == "pagoda" { b.floors.max(3) } else { 5 };
+            let total = (b.height_m).max(6.0);
+            let sh = total / steps as f32;
+            for i in 0..steps {
+                let f = 1.0 - i as f32 / steps as f32 * if b.form == "pagoda" { 0.45 } else { 0.85 };
+                let y0 = b.floor_y + i as f32 * sh;
+                let lo = if i == 0 { base } else { y0 };
+                let col = if b.form == "pagoda" && i % 2 == 1 { b.roof_color } else { b.color };
+                solid(pt, Vec3::new(c.x, (lo + y0 + sh) * 0.5, c.y), Vec3::new(w * f, y0 + sh - lo, d * f), col, "cube");
+            }
+        }
+        "needle" | "tower" | "skyscraper" | "tower_block" | "green_tower" | "sculpted" | "arcology" | "tether" => {
+            // a podium and a tower that steps in (setbacks) as it rises
+            let h = body_top - base;
+            let tiers = if h > 120.0 { 3 } else if h > 40.0 { 2 } else { 1 };
+            let mut y = base;
+            for i in 0..tiers {
+                let f = 1.0 - i as f32 * 0.18;
+                let th = if i + 1 == tiers { body_top - y } else { h / tiers as f32 };
+                solid(pt, Vec3::new(c.x, y + th * 0.5, c.y), Vec3::new(w * f, th, d * f), b.color, "cube");
+                y += th;
+            }
+            if b.form == "needle" || b.form == "tether" {
+                solid(pt, Vec3::new(c.x, body_top + roof_h.max(20.0) * 0.5, c.y), Vec3::new(1.5, roof_h.max(20.0), 1.5), [0.8, 0.8, 0.82], "cylinder");
+            }
+        }
+        "stone_circle" => {
+            let n = 12;
+            for i in 0..n {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let q = c + Vec2::new(a.cos(), a.sin()) * w * 0.45;
+                let y = pt.e.ground(q.x, q.y);
+                pt.put(what, "cube", Vec3::new(q.x, y + 1.8, q.y), [a.to_degrees(), 0.0, 0.0], Vec3::new(1.2, 4.0, 0.7), b.color, 0.0, true, data.clone());
+            }
+        }
+        "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell" => {
+            // the runway, pads or water are features; here only the building
+            let h = (body_top - base).max(1.0);
+            let s = if b.form == "airport" || b.form == "airfield" { Vec3::new(w.min(120.0), h, d.min(60.0)) } else { Vec3::new(w, h, d) };
+            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), s, b.color, "cube");
+        }
+        _ => {
+            let h = body_top - base;
+            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
+            roof(pt, what, &data, c, yaw, w, d, body_top, b);
+        }
+    }
+    if b.stilts {
+        // the floor stands on posts above the flood line
+        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let q = at(sx * (w * 0.5 - 0.3), sz * (d * 0.5 - 0.3));
+            let g = pt.e.ground(q.x, q.y).min(b.ground_min) - 1.0;
+            pt.put(what, "cylinder", Vec3::new(q.x, (g + b.floor_y) * 0.5, q.y), [0.0; 3], Vec3::new(0.3, b.floor_y - g, 0.3), [0.35, 0.27, 0.2], 0.0, true, data.clone());
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d: f32, top: f32, b: &super::settlement::Site) {
+    match b.roof.as_str() {
+        "flat" | "none" | "green" | "pads" | "" => {
+            // a parapet line
+            pt.put(what, "cube", Vec3::new(c.x, top + 0.25, c.y), [yaw, 0.0, 0.0], Vec3::new(w + 0.2, 0.5, d + 0.2), if b.roof == "green" { [0.3, 0.5, 0.25] } else { b.roof_color }, 0.0, true, data.clone());
+        }
+        "dome" | "vault" | "curved" | "shells" | "ring" | "canopy" => {
+            let r = w.min(d);
+            pt.put(what, "sphere", Vec3::new(c.x, top, c.y), [yaw, 0.0, 0.0], Vec3::new(r * 0.9, r * 0.5, d.max(r) * 0.9), b.roof_color, 0.0, true, data.clone());
+        }
+        "cone" | "spire" => {
+            let h = (w.min(d) * 0.9).max(2.0);
+            pt.put(what, "cone", Vec3::new(c.x, top + h * 0.5, c.y), [yaw, 0.0, 0.0], Vec3::new(w * 1.05, h, d * 1.05), b.roof_color, 0.0, true, data.clone());
+        }
+        "sawtooth" => {
+            let n = (w / 6.0).ceil().max(1.0) as usize;
+            let o = b.obb;
+            for i in 0..n {
+                let lx = -w * 0.5 + (i as f32 + 0.5) * w / n as f32;
+                let q = o.to_world(Vec2::new(lx, 0.0));
+                let s = w / n as f32 / std::f32::consts::SQRT_2;
+                pt.put(what, "cube", Vec3::new(q.x, top, q.y), [yaw, 0.0, 45.0], Vec3::new(s, s, d), b.roof_color, 0.0, true, data.clone());
+            }
+        }
+        _ => {
+            // gable, hip, thatch, shed: a ridge along the long side at about 40 degrees
+            let (span, along, ry) = if w <= d { (w, d, yaw) } else { (d, w, yaw + 90.0) };
+            let s = span / std::f32::consts::SQRT_2 * 1.04;
+            let rise = if b.roof == "thatch" { 1.0 } else { 0.8 };
+            pt.put(what, "cube", Vec3::new(c.x, top, c.y), [ry, 0.0, 45.0], Vec3::new(s, s * rise, along + 0.4), b.roof_color, 0.0, true, data.clone());
+        }
+    }
+}
+
+fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
+    let p = Vec3::from(f.pos);
+    let s = Vec3::from(f.size);
+    let d = json!({"feature": f.kind});
+    let yaw = [f.yaw_deg, 0.0, 0.0];
+    match f.kind.as_str() {
+        "street_light" | "lamp" | "lantern" | "torch" => {
+            let h = s.y.max(4.0);
+            pt.put("street_light", "cylinder", p + Vec3::Y * h * 0.5, yaw, Vec3::new(0.15, h, 0.15), [0.2, 0.2, 0.22], 0.0, false, d.clone());
+            pt.put("street_light", "sphere", p + Vec3::Y * h, yaw, Vec3::splat(0.45), [1.0, 0.92, 0.75], 3.0, false, d);
+        }
+        "well" | "fountain" | "standpipe" | "pump" | "cistern" | "market_cross" | "statue" | "fire_pit" | "hydrant" => {
+            let col = match f.kind.as_str() {
+                "hydrant" => [0.8, 0.15, 0.1],
+                "fountain" => [0.7, 0.72, 0.75],
+                "fire_pit" => [0.25, 0.2, 0.18],
+                _ => [0.55, 0.52, 0.48],
+            };
+            pt.put(&f.kind, "cylinder", p + Vec3::Y * s.y * 0.5, yaw, s, col, 0.0, true, d);
+        }
+        "runway" | "apron" | "parking" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
+            let col = match f.kind.as_str() {
+                "runway" | "apron" => [0.22, 0.22, 0.24],
+                "parking" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
+                "cemetery" => [0.36, 0.5, 0.3],
+                _ => [0.5, 0.45, 0.36],
+            };
+            let mesh = if f.kind == "turning_circle" { "cylinder" } else { "cube" };
+            pt.put(&f.kind, mesh, p + Vec3::Y * 0.05, yaw, Vec3::new(s.x, s.y.max(0.1) + 0.3, s.z), col, 0.0, false, d);
+        }
+        "tree" => {
+            pt.put("tree", "tree:oak", p, yaw, Vec3::ONE, [1.0; 3], 0.0, false, d);
+        }
+        _ => {
+            pt.put(&f.kind, "cube", p + Vec3::Y * s.y * 0.5, yaw, s.max(Vec3::splat(0.2)), [0.55, 0.45, 0.35], 0.0, true, d);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ buildings
+
+pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, info) = profile_from(p);
+    let rs = Library::get().resolve(&prof)?;
+    let building = p.get("building").and_then(|v| v.as_str()).ok_or("building is required (see architect_options buildings_by_category)")?.to_string();
+    let inp = Input {
+        building,
+        width: fnum(p, "width"),
+        depth: fnum(p, "depth"),
+        floors: p.get("floors").and_then(|v| v.as_u64()).map(|v| v as u32),
+        tier: p.get("tier").and_then(|v| v.as_str()).unwrap_or(&prof.wealth).to_string(),
+        seed: p.get("seed").and_then(|v| v.as_u64()).unwrap_or(1),
+    };
+    let plan = fp_plan(&rs, &inp)?;
+    let rep = validate::building(&plan, &rs);
+    let mut out = building_summary(&plan);
+    out["interpreted"] = info;
+    out["validation"] = report_json(&rep);
+    if p.get("detail").and_then(|v| v.as_str()) == Some("full") {
+        out["plan"] = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+    }
+    if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let c = match (fnum(p, "x"), fnum(p, "z")) {
+            (Some(x), Some(z)) => Vec2::new(x, z),
+            _ => player_xz(e) + Vec2::new(0.0, -plan.depth * 0.5 - 6.0),
+        };
+        let yaw = fnum(p, "yaw").unwrap_or(0.0).to_radians();
+        let o = Obb { c, half: Vec2::new(plan.width * 0.5, plan.depth * 0.5), angle: yaw };
+        let floor = super::settlement::footprint_ground(&EngineGround(e), &o).1 + 0.15;
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
+        let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
+        let body = body_name(e);
+        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new() };
+        draw_interior(&mut pt, &plan, o, floor, p.get("roof").and_then(|v| v.as_bool()).unwrap_or(false));
+        let ids = pt.ids.len();
+        let skipped = pt.skipped.clone();
+        if p.get("nav").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let nav = nav_building(&plan, o, floor, &name);
+            out["nav_sent"] = send_nav(e, &nav);
+            out["nav"] = nav;
+        }
+        out["built"] = json!({"entities": ids, "skipped": skipped, "tag": format!("building:{name}"), "floor_y": floor, "centre": [c.x, c.y], "note": "Walls are drawn without a roof so you can look in from above; delete_entities {tag} removes it."});
+    }
+    Ok(out)
+}
+
+fn building_summary(p: &BuildingPlan) -> Value {
+    let levels: Vec<Value> = p
+        .levels
+        .iter()
+        .map(|l| {
+            json!({
+                "level": l.index,
+                "rooms": l.rooms.iter().map(|r| json!({"id": r.id, "room": r.kind, "label": r.label, "area_m2": geom::r2(r.area_m2), "lux": r.lux_planned, "unit": r.unit.as_ref().map(|u| json!({"building": u.plan.building, "rooms": u.plan.levels.iter().map(|x| x.rooms.len()).sum::<usize>()}))})).collect::<Vec<_>>(),
+                "doors": l.doors.len(),
+                "windows": l.windows.len(),
+                "items": l.items.len(),
+            })
+        })
+        .collect();
+    json!({
+        "building": p.building,
+        "label": p.label,
+        "plan": p.plan,
+        "width": p.width,
+        "depth": p.depth,
+        "floors": p.floors,
+        "floor_height_m": p.floor_height_m,
+        "occupants": p.occupants,
+        "bedrooms": p.bedrooms,
+        "wcs_required": p.wcs_required,
+        "levels": levels,
+        "stairs": p.stairs.iter().map(|s| json!({"kind": s.kind, "from": s.from_level, "to": s.to_level, "width": s.width, "risers": s.risers, "riser_mm": (s.riser_m * 1000.0).round(), "tread_mm": (s.tread_m * 1000.0).round(), "landings": s.landings.len(), "railings": s.railings.len()})).collect::<Vec<_>>(),
+        "notes": p.notes,
+    })
+}
+
+/// Draw a floor plan: slabs, walls with door gaps, windows, stairs, railings, furniture.
+fn draw_interior(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: bool) {
+    // building-local (x across 0..w, z 0..d from the front) to world
+    let w2 = |x: f32, z: f32| o.to_world(Vec2::new(x - p.width * 0.5, z - p.depth * 0.5));
+    let yaw = o.angle.to_degrees();
+    let put_box = |pt: &mut Painter, what: &str, r: [f32; 4], y0: f32, y1: f32, col: [f32; 3], emissive: f32, collider: bool| {
+        let c = w2((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        pt.put(what, "cube", Vec3::new(c.x, (y0 + y1) * 0.5, c.y), [yaw, 0.0, 0.0], Vec3::new((r[2] - r[0]).max(0.02), (y1 - y0).max(0.02), (r[3] - r[1]).max(0.02)), col, emissive, collider, Value::Null);
+    };
+    let wall_h = p.floor_height_m - SLAB;
+    const SLAB: f32 = super::floorplan::SLAB_M;
+    for (li, l) in p.levels.iter().enumerate() {
+        let y = floor + l.y;
+        // slab under each room (voids left open)
+        for r in &l.rooms {
+            if r.kind == "stair" && li > 0 {
+                continue;
+            }
+            let col = if r.outdoor { [0.55, 0.5, 0.42] } else { [0.72, 0.66, 0.58] };
+            put_box(pt, "floor", r.rect, y - SLAB, y, col, 0.0, true);
+        }
+        // walls: every room edge, minus door openings
+        let t = p.interior_wall_m.max(0.08);
+        let mut segs: Vec<(geom::Axis, f32, f32, f32, bool)> = vec![]; // axis, at, lo, hi, exterior
+        for r in &l.rooms {
+            if r.outdoor {
+                continue;
+            }
+            let [x0, z0, x1, z1] = r.rect;
+            segs.push((geom::Axis::X, z0, x0, x1, z0 <= p.exterior_wall_m + 0.05));
+            segs.push((geom::Axis::X, z1, x0, x1, z1 >= p.depth - p.exterior_wall_m - 0.05));
+            segs.push((geom::Axis::Z, x0, z0, z1, x0 <= p.exterior_wall_m + 0.05));
+            segs.push((geom::Axis::Z, x1, z0, z1, x1 >= p.width - p.exterior_wall_m - 0.05));
+        }
+        let open_rooms: Vec<&str> = l.rooms.iter().filter(|r| r.open || r.kind == "stair").map(|r| r.id.as_str()).collect();
+        for (axis, at, lo, hi, ext) in segs {
+            // gaps: doors on this line, windows (drawn as glass)
+            let mut cuts: Vec<(f32, f32, bool)> = vec![];
+            for d in &l.doors {
+                if d.axis == axis && (d.at - at).abs() < p.exterior_wall_m.max(t) + 0.3 {
+                    cuts.push((d.centre - d.width * 0.5, d.centre + d.width * 0.5, d.open && (open_rooms.contains(&d.a.as_str()) && open_rooms.contains(&d.b.as_str()))));
+                }
+            }
+            for wnd in &l.windows {
+                if wnd.axis == axis && (wnd.at - at).abs() < p.exterior_wall_m.max(t) + 0.3 {
+                    let (a, b) = (wnd.centre - wnd.width * 0.5, wnd.centre + wnd.width * 0.5);
+                    let r = match axis {
+                        geom::Axis::X => [a, at - 0.03, b, at + 0.03],
+                        geom::Axis::Z => [at - 0.03, a, at + 0.03, b],
+                    };
+                    put_box(pt, "window", r, y + wnd.sill, y + wnd.head, [0.55, 0.7, 0.85], 0.2, false);
+                    cuts.push((a, b, false));
+                }
+            }
+            cuts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let thick = if ext { p.exterior_wall_m.max(0.15) } else { t };
+            let col = if ext { [0.82, 0.78, 0.7] } else { [0.9, 0.88, 0.84] };
+            let mut s = lo;
+            let draw = |pt: &mut Painter, a: f32, b: f32, y0: f32, y1: f32| {
+                if b - a < 0.05 {
+                    return;
+                }
+                let r = match axis {
+                    geom::Axis::X => [a, at - thick * 0.5, b, at + thick * 0.5],
+                    geom::Axis::Z => [at - thick * 0.5, a, at + thick * 0.5, b],
+                };
+                put_box(pt, "wall", r, y0, y1, col, 0.0, true);
+            };
+            for (a, b, _) in &cuts {
+                let (a, b) = (a.max(lo), b.min(hi));
+                if b <= s {
+                    continue;
+                }
+                draw(pt, s, a, y, y + wall_h);
+                // over the door / around the window
+                let is_window = l.windows.iter().any(|wd| wd.axis == axis && ((wd.centre - wd.width * 0.5) - a).abs() < 0.01);
+                if is_window {
+                    let wnd = l.windows.iter().find(|wd| wd.axis == axis && ((wd.centre - wd.width * 0.5) - a).abs() < 0.01).unwrap();
+                    draw(pt, a, b, y, y + wnd.sill);
+                    draw(pt, a, b, y + wnd.head, y + wall_h);
+                } else {
+                    draw(pt, a, b, y + 2.1, y + wall_h);
+                }
+                s = b;
+            }
+            draw(pt, s, hi, y, y + wall_h);
+        }
+        // furniture and lights
+        for it in &l.items {
+            let col = pt_colour(&it.kind);
+            if it.kind == "light" {
+                let yy = y + if it.mount_height > 0.0 { it.mount_height } else { wall_h - 0.05 };
+                put_box(pt, "light", it.rect, yy - 0.06, yy, [1.0, 0.95, 0.85], 4.0, false);
+            } else if it.mount_height > 0.0 {
+                put_box(pt, "furniture", it.rect, y + it.mount_height, y + it.mount_height + it.height.max(0.05), col, 0.0, false);
+            } else {
+                put_box(pt, "furniture", it.rect, y, y + it.height.max(0.05), col, 0.0, true);
+            }
+        }
+        for r in &l.railings {
+            let a = w2(r.from[0], r.from[2]);
+            let b = w2(r.to[0], r.to[2]);
+            pt.beam("railing", Vec3::new(a.x, floor + r.from[1], a.y), Vec3::new(b.x, floor + r.to[1], b.y), 0.05, 0.05, [0.3, 0.25, 0.2], false);
+        }
+    }
+    // stairs: one box per tread, landings, railings
+    for s in &p.stairs {
+        for fl in &s.flights {
+            let n = fl.risers.max(1);
+            let [x0, z0, x1, z1] = fl.rect;
+            let run_z = fl.dir[1].abs() > 0.5;
+            for i in 0..n {
+                let t0 = i as f32 / n as f32;
+                let t1 = (i + 1) as f32 / n as f32;
+                let r = if run_z {
+                    if fl.dir[1] > 0.0 { [x0, z0 + (z1 - z0) * t0, x1, z0 + (z1 - z0) * t1] } else { [x0, z1 - (z1 - z0) * t1, x1, z1 - (z1 - z0) * t0] }
+                } else if fl.dir[0] > 0.0 {
+                    [x0 + (x1 - x0) * t0, z0, x0 + (x1 - x0) * t1, z1]
+                } else {
+                    [x1 - (x1 - x0) * t1, z0, x1 - (x1 - x0) * t0, z1]
+                };
+                let top = floor + fl.y0 + (fl.y1 - fl.y0) * (i + 1) as f32 / n as f32;
+                put_box(pt, "stair", r, top - 0.2, top, [0.6, 0.5, 0.4], 0.0, true);
+            }
+        }
+        for l in &s.landings {
+            put_box(pt, "stair", l.rect, floor + l.y - 0.2, floor + l.y, [0.6, 0.5, 0.4], 0.0, true);
+        }
+        for r in &s.railings {
+            let a = w2(r.from[0], r.from[2]);
+            let b = w2(r.to[0], r.to[2]);
+            pt.beam("railing", Vec3::new(a.x, floor + r.from[1], a.y), Vec3::new(b.x, floor + r.to[1], b.y), 0.06, 0.06, [0.3, 0.25, 0.2], false);
+        }
+    }
+    if roof {
+        let top = floor + p.floors as f32 * p.floor_height_m;
+        put_box(pt, "roof", [0.0, 0.0, p.width, p.depth], top - SLAB, top, [0.45, 0.35, 0.3], 0.0, true);
+    }
+}
+
+fn pt_colour(kind: &str) -> [f32; 3] {
+    match kind {
+        "fixture" => [0.95, 0.95, 0.97],
+        "appliance" => [0.8, 0.8, 0.82],
+        "hearth" => [0.4, 0.3, 0.25],
+        "decor" => [0.7, 0.3, 0.3],
+        "bed" => [0.75, 0.7, 0.85],
+        "seat" | "seating" => [0.5, 0.35, 0.25],
+        "storage" => [0.55, 0.4, 0.28],
+        _ => [0.6, 0.45, 0.3],
+    }
+}
+
+// ------------------------------------------------------------------ roads
+
+pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, info) = profile_from(p);
+    let mut rs = Library::get().resolve(&prof)?;
+    let get2 = |k: &str| -> Option<Vec2> { p.get(k).and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()).map(Vec2::from) };
+    let a = get2("from").unwrap_or_else(|| player_xz(e));
+    let b = get2("to").ok_or("to [x, z] is required")?;
+    let class = p.get("class").and_then(|v| v.as_str()).map(String::from).unwrap_or(rs.roads.arterial_class.clone());
+    if !rs.roads.classes.contains_key(&class) {
+        return Err(format!("unknown road class '{class}'{}; classes: {}", super::did_you_mean(&class, rs.roads.classes.keys().map(|s| s.as_str())), rs.roads.classes.keys().cloned().collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(al) = p.get("alignment").and_then(|v| v.as_str()) {
+        if !rs.roads.alignments.contains_key(al) {
+            return Err(format!("unknown alignment '{al}'{}; alignments: {}", super::did_you_mean(al, rs.roads.alignments.keys().map(|s| s.as_str())), rs.roads.alignments.keys().cloned().collect::<Vec<_>>().join(", ")));
+        }
+        rs.roads.classes.get_mut(&class).unwrap().alignment = al.into();
+    }
+    let seed = p.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
+    let road = {
+        let half = a.distance(b) * 0.75 + 300.0;
+        let g = EngineGround(e);
+        let cache = super::terrain::HeightCache::new(&g, (a + b) * 0.5, half, (half / 600.0).clamp(1.5, 20.0));
+        let router = Router { g: &cache, rs: &rs, seed };
+        router.road(0, &class, a, b, &CostField::default(), "road")?
+    };
+    let mut out = json!({
+        "interpreted": info,
+        "class": road.class,
+        "label": road.label,
+        "alignment": road.alignment,
+        "width_m": road.width_m,
+        "design_speed_kmh": road.design_speed_kmh,
+        "length_m": road.length_m.round(),
+        "steepest_pct": road.steepest_pct,
+        "max_grade_pct": road.max_grade_pct,
+        "structures": road.structures,
+        "bends": road.bends,
+    });
+    if p.get("detail").and_then(|v| v.as_str()) == Some("full") {
+        out["points"] = serde_json::to_value(&road.points).unwrap_or_default();
+    }
+    if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
+        let plan = SettlementPlan { roads: vec![road], ..empty_plan() };
+        let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize);
+        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}")});
+    }
+    Ok(out)
+}
+
+fn empty_plan() -> SettlementPlan {
+    SettlementPlan { rules: String::new(), label: String::new(), seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
+}
+
+// ------------------------------------------------------------------ navigation export
+
+/// Road class to the navigation road kind (see the nav_add tool).
+fn nav_kind(class: &str, label: &str) -> &'static str {
+    match class {
+        "highway" => "highway",
+        "main" => "road",
+        "street" => "street",
+        "lane" => "lane",
+        "path" => if label.to_lowercase().contains("track") { "track" } else { "footpath" },
+        _ => "road",
+    }
+}
+
+fn nav_roads(roads: &[super::roads::Road]) -> Vec<Value> {
+    roads
+        .iter()
+        .map(|r| {
+            let xz = r.xz();
+            let pts: Vec<[f32; 2]> = geom::simplify(&xz, 0.5).iter().map(|p| [geom::r2(p.x), geom::r2(p.y)]).collect();
+            json!({"points": pts, "kind": nav_kind(&r.class, &r.label), "width": r.width_m, "speed": geom::r2(r.design_speed_kmh / 3.6), "bridge": r.structures.iter().any(|s| s.kind == "bridge"), "name": format!("{} {}", r.label, r.id)})
+        })
+        .collect()
+}
+
+/// A settlement in the navigation format: roads, building footprints with
+/// their front doors, and named places (squares, landmarks, water points).
+pub fn nav_settlement(plan: &SettlementPlan) -> Value {
+    let buildings: Vec<Value> = plan
+        .buildings
+        .iter()
+        .map(|b| {
+            let fp: Vec<[f32; 2]> = b.obb.corners().iter().map(|p| [geom::r2(p.x), geom::r2(p.y)]).collect();
+            let (mut x0, mut z0, mut x1, mut z1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for p in &fp {
+                x0 = x0.min(p[0]);
+                z0 = z0.min(p[1]);
+                x1 = x1.max(p[0]);
+                z1 = z1.max(p[1]);
+            }
+            json!({
+                "id": b.id, "name": format!("{} {}", b.label, b.id), "kind": b.building, "footprint": fp,
+                "floors": [{"level": 0, "elevation": b.floor_y,
+                    "rooms": [{"name": "inside", "kind": b.category, "rect": [x0, z0, x1, z1]}],
+                    "doors": [{"pos": b.door, "width": 1.0, "rooms": ["inside", "outside"]}],
+                    "stairs": []}],
+            })
+        })
+        .collect();
+    let mut places: Vec<Value> = plan.squares.iter().map(|s| json!({"name": s.kind.replace('_', " "), "kind": s.kind, "pos": s.centre})).collect();
+    places.extend(plan.buildings.iter().filter(|b| b.landmark || b.households == 0 && b.category != "agricultural").map(|b| json!({"name": format!("{} {}", b.label, b.id), "kind": b.building, "pos": b.door})));
+    places.extend(plan.features.iter().filter(|f| matches!(f.kind.as_str(), "well" | "fountain" | "standpipe" | "pump" | "bus_stop" | "metro_entrance")).map(|f| json!({"name": f.kind.replace('_', " "), "kind": f.kind, "pos": [f.pos[0], f.pos[2]]})));
+    json!({"roads": nav_roads(&plan.roads), "buildings": buildings, "places": places})
+}
+
+/// A floor plan in the navigation format, placed in the world by `o`.
+pub fn nav_building(p: &BuildingPlan, o: Obb, floor: f32, name: &str) -> Value {
+    let w = |x: f32, z: f32| o.to_world(Vec2::new(x - p.width * 0.5, z - p.depth * 0.5));
+    let rect = |r: [f32; 4]| {
+        let (a, b) = (w(r[0], r[1]), w(r[2], r[3]));
+        [geom::r2(a.x.min(b.x)), geom::r2(a.y.min(b.y)), geom::r2(a.x.max(b.x)), geom::r2(a.y.max(b.y))]
+    };
+    let floors: Vec<Value> = p
+        .levels
+        .iter()
+        .map(|l| {
+            let stairs: Vec<Value> = p
+                .stairs
+                .iter()
+                .filter(|s| s.from_level == l.index)
+                .filter_map(|s| {
+                    let room = l.rooms.iter().find(|r| r.kind == "stair" && r.r.overlaps(&s.slot_r.shrink(0.05)))?;
+                    let up = p.levels.get(s.to_level as usize)?.rooms.iter().find(|r| r.kind == "stair" && r.r.overlaps(&s.slot_r.shrink(0.05)))?;
+                    let first = s.flights.first()?;
+                    let last = s.flights.last()?;
+                    let a = w((first.rect[0] + first.rect[2]) * 0.5, (first.rect[1] + first.rect[3]) * 0.5);
+                    let b = w((last.rect[0] + last.rect[2]) * 0.5, (last.rect[1] + last.rect[3]) * 0.5);
+                    Some(json!({"pos": [geom::r2(a.x), geom::r2(a.y)], "to_pos": [geom::r2(b.x), geom::r2(b.y)], "room": room.id, "to_floor": s.to_level, "to_room": up.id, "kind": if s.kind == "ladder" { "ladder" } else { "stairs" }}))
+                })
+                .collect();
+            json!({
+                "level": l.index,
+                "elevation": floor + l.y,
+                "rooms": l.rooms.iter().map(|r| json!({"name": r.id, "kind": r.kind, "rect": rect(r.rect)})).collect::<Vec<_>>(),
+                "doors": l.doors.iter().map(|d| { let q = d.pos(); let q = w(q.x, q.y); json!({"pos": [geom::r2(q.x), geom::r2(q.y)], "width": d.width, "rooms": [d.a, d.b]}) }).collect::<Vec<_>>(),
+                "stairs": stairs,
+            })
+        })
+        .collect();
+    let fp: Vec<[f32; 2]> = o.corners().iter().map(|q| [geom::r2(q.x), geom::r2(q.y)]).collect();
+    json!({"roads": [], "buildings": [{"id": 0, "name": name, "kind": p.building, "footprint": fp, "floors": floors}], "places": []})
+}
+
+/// Hand the navigation data to the engine's navigation tool when it has one.
+fn send_nav(e: &mut Engine, nav: &Value) -> Value {
+    if crate::tools::find("nav_add").is_some() {
+        match crate::tools::call(e, "nav_add", nav) {
+            Ok(v) => json!({"sent_to": "nav_add", "result": v}),
+            Err(err) => json!({"sent_to": "nav_add", "error": err.message}),
+        }
+    } else {
+        json!({"sent_to": null, "note": "This build has no nav_add tool; the data is in 'nav'."})
+    }
+}

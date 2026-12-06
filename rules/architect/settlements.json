@@ -1,0 +1,556 @@
+{
+ "_about": "Layer 4: the kind of place. It sets the size and adjusts the plan (a suburb of curving streets and cul-de-sacs, a village strung along one street, a dense city of apartments and towers).",
+ "settlements": {
+  "farmstead": {
+   "label": "Farmstead",
+   "keywords": [
+    "farm",
+    "farmstead",
+    "homestead",
+    "ranch",
+    "croft"
+   ],
+   "population": {
+    "default": 8,
+    "range": [
+     2,
+     30
+    ]
+   },
+   "roads": {
+    "exits": [
+     1,
+     1
+    ]
+   },
+   "layout": {
+    "centre": "compound_yard",
+    "centre_size_m": [
+     15,
+     25
+    ]
+   },
+   "fortification": {
+    "min_population": 999999
+   },
+   "by_era": {
+    "modern": {
+     "housing": {
+      "poor": {
+       "bungalow": 1
+      },
+      "working": {
+       "bungalow": 1
+      },
+      "middle": {
+       "suburban_house": 1
+      }
+     },
+     "civic": [
+      {
+       "building": "tithe_barn",
+       "min_population": 1,
+       "max": 2,
+       "placement": "any"
+      }
+     ]
+    },
+    "medieval": {
+     "civic": [
+      {
+       "building": "tithe_barn",
+       "min_population": 1,
+       "max": 1,
+       "placement": "any"
+      }
+     ]
+    }
+   }
+  },
+  "hamlet": {
+   "label": "Hamlet",
+   "keywords": [
+    "hamlet",
+    "few houses",
+    "tiny"
+   ],
+   "population": {
+    "default": 60,
+    "range": [
+     10,
+     150
+    ]
+   },
+   "roads": {
+    "exits": [
+     1,
+     2
+    ]
+   },
+   "fortification": {
+    "min_population": 999999
+   },
+   "by_era": {
+    "modern": {
+     "roads": {
+      "pattern": "linear"
+     }
+    },
+    "industrial": {
+     "roads": {
+      "pattern": "linear"
+     }
+    },
+    "early_modern": {
+     "roads": {
+      "pattern": "linear"
+     }
+    },
+    "near_future": {
+     "roads": {
+      "pattern": "linear"
+     }
+    }
+   }
+  },
+  "village": {
+   "label": "Village",
+   "keywords": [
+    "village",
+    "small",
+    "rural",
+    "countryside",
+    "fishing village"
+   ],
+   "population": {
+    "default": 400,
+    "range": [
+     80,
+     2500
+    ]
+   },
+   "roads": {
+    "exits": [
+     2,
+     3
+    ]
+   },
+   "by_era": {
+    "modern": {
+     "roads": {
+      "pattern": "linear"
+     }
+    },
+    "industrial": {
+     "roads": {
+      "pattern": "linear"
+     }
+    },
+    "early_modern": {
+     "roads": {
+      "pattern": "organic"
+     },
+     "fortification": {
+      "min_population": 999999
+     }
+    },
+    "near_future": {
+     "roads": {
+      "pattern": "organic"
+     }
+    }
+   }
+  },
+  "town": {
+   "label": "Town",
+   "keywords": [
+    "town",
+    "market town",
+    "small town"
+   ],
+   "population": {
+    "default": 5000,
+    "range": [
+     1000,
+     40000
+    ]
+   },
+   "roads": {
+    "exits": [
+     3,
+     5
+    ]
+   }
+  },
+  "city": {
+   "label": "City",
+   "keywords": [
+    "city",
+    "urban",
+    "large town"
+   ],
+   "population": {
+    "default": 80000,
+    "range": [
+     20000,
+     1500000
+    ]
+   },
+   "roads": {
+    "exits": [
+     4,
+     6
+    ]
+   },
+   "by_era": {
+    "modern": {
+     "population": {
+      "density_per_ha": 60
+     },
+     "housing": {
+      "working": {
+       "apartment_block": 0.8
+      },
+      "middle": {
+       "apartment_block": 0.5
+      }
+     }
+    },
+    "industrial": {
+     "housing": {
+      "poor": {
+       "tenement": 1.5
+      }
+     }
+    },
+    "near_future": {
+     "housing": {
+      "working": {
+       "mass_timber_block": 1.5
+      }
+     }
+    }
+   }
+  },
+  "metropolis": {
+   "label": "Metropolis",
+   "keywords": [
+    "metropolis",
+    "megacity",
+    "capital",
+    "huge city",
+    "big city",
+    "downtown",
+    "skyline"
+   ],
+   "population": {
+    "default": 2000000,
+    "range": [
+     500000,
+     30000000
+    ]
+   },
+   "roads": {
+    "exits": [
+     5,
+     8
+    ]
+   },
+   "by_era": {
+    "modern": {
+     "population": {
+      "density_per_ha": 120
+     },
+     "housing": {
+      "poor": {
+       "highrise_residential": 0.6
+      },
+      "working": {
+       "highrise_residential": 1.0,
+       "apartment_block": 1.0
+      },
+      "middle": {
+       "highrise_residential": 0.8,
+       "apartment_block": 1.0
+      }
+     }
+    },
+    "near_future": {
+     "population": {
+      "density_per_ha": 150
+     }
+    },
+    "industrial": {
+     "housing": {
+      "poor": {
+       "tenement": 2.0
+      },
+      "working": {
+       "tenement": 1.0
+      }
+     }
+    }
+   }
+  },
+  "suburb": {
+   "label": "Suburb",
+   "keywords": [
+    "suburb",
+    "suburbs",
+    "subdivision",
+    "estate",
+    "cul-de-sac",
+    "cul de sac",
+    "commuter"
+   ],
+   "population": {
+    "default": 6000,
+    "range": [
+     300,
+     80000
+    ]
+   },
+   "roads": {
+    "exits": [
+     2,
+     3
+    ]
+   },
+   "by_era": {
+    "modern": {
+     "roads": {
+      "pattern": "cul_de_sac",
+      "arterial_class": "main"
+     },
+     "population": {
+      "density_per_ha": 18
+     },
+     "wealth_mix": {
+      "poor": 0.03,
+      "working": 0.2,
+      "middle": 0.5,
+      "affluent": 0.22,
+      "elite": 0.05
+     },
+     "housing": {
+      "working": {
+       "apartment_block": 0.0,
+       "bungalow": 1.0
+      }
+     },
+     "layout": {
+      "centre": "green"
+     }
+    },
+    "near_future": {
+     "roads": {
+      "pattern": "cul_de_sac"
+     },
+     "population": {
+      "density_per_ha": 35
+     }
+    }
+   }
+  },
+  "informal_settlement": {
+   "label": "Informal settlement",
+   "keywords": [
+    "informal settlement",
+    "shanty town",
+    "shantytown",
+    "slum",
+    "favela",
+    "barrio",
+    "township",
+    "squatter"
+   ],
+   "population": {
+    "density_per_ha": 400
+   },
+   "roads": {
+    "pattern": "organic",
+    "exits": [
+     2,
+     4
+    ],
+    "branch_spacing_m": [
+     20,
+     50
+    ],
+    "branch_length_m": [
+     30,
+     120
+    ]
+   },
+   "wealth_mix": {
+    "poor": 0.85,
+    "working": 0.15
+   },
+   "layout": {
+    "frontage_m": [
+     5,
+     8
+    ],
+    "depth_m": [
+     6,
+     12
+    ],
+    "setback_front_m": [
+     0,
+     0.5
+    ],
+    "setback_side_m": 0,
+    "setback_rear_m": 0,
+    "party_walls": true,
+    "max_coverage": 0.9,
+    "min_building_gap_m": 1.0,
+    "centre": "none"
+   },
+   "by_era": {
+    "modern": {
+     "housing": {
+      "poor": {
+       "informal_shack": 1.0,
+       "self_built_house": 0.6
+      },
+      "working": {
+       "self_built_house": 1.0
+      }
+     },
+     "roads": {
+      "classes": {
+       "street": {
+        "surface": "dirt",
+        "lanes": 0,
+        "width_m": 4.0,
+        "sidewalk_m": 0,
+        "alignment": "track",
+        "color": [
+         0.5,
+         0.42,
+         0.32
+        ]
+       },
+       "lane": {
+        "surface": "dirt",
+        "width_m": 2.0,
+        "alignment": "footpath",
+        "color": [
+         0.52,
+         0.44,
+         0.33
+        ]
+       }
+      }
+     },
+     "civic": [
+      {
+       "building": "shop_house",
+       "min_population": 100,
+       "per_population": 300,
+       "max": 200,
+       "placement": "main_street"
+      },
+      {
+       "building": "church_modern",
+       "min_population": 500,
+       "per_population": 4000,
+       "max": 20,
+       "placement": "any"
+      },
+      {
+       "building": "school",
+       "min_population": 2000,
+       "per_population": 8000,
+       "max": 20,
+       "placement": "edge"
+      },
+      {
+       "building": "clinic",
+       "min_population": 5000,
+       "per_population": 30000,
+       "max": 10,
+       "placement": "edge"
+      }
+     ]
+    }
+   }
+  },
+  "fortress": {
+   "label": "Fortress town",
+   "keywords": [
+    "fortress",
+    "fort",
+    "castle town",
+    "citadel",
+    "walled",
+    "stronghold",
+    "garrison"
+   ],
+   "population": {
+    "default": 2500,
+    "range": [
+     100,
+     40000
+    ]
+   },
+   "site": {
+    "high_ground_weight": 1.0
+   },
+   "fortification": {
+    "min_population": 0
+   },
+   "landmarks": [
+    {
+     "building": "castle_keep",
+     "min_population": 0,
+     "chance": 1.0,
+     "placement": "high_ground"
+    }
+   ],
+   "by_era": {
+    "prehistoric": {
+     "fortification": {
+      "kind": "ditch_bank",
+      "radius_fraction": 1.05
+     }
+    },
+    "ancient": {
+     "roads": {
+      "pattern": "grid"
+     }
+    },
+    "modern": {
+     "fortification": {
+      "kind": "fence"
+     }
+    }
+   }
+  },
+  "monastic": {
+   "label": "Monastic settlement",
+   "keywords": [
+    "monastery",
+    "abbey",
+    "monastic",
+    "temple town",
+    "pilgrimage"
+   ],
+   "population": {
+    "default": 300,
+    "range": [
+     30,
+     3000
+    ]
+   },
+   "landmarks": [
+    {
+     "building": "monastery",
+     "min_population": 0,
+     "chance": 1.0,
+     "placement": "centre"
+    }
+   ]
+  }
+ }
+}

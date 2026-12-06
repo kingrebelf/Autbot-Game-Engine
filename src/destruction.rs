@@ -216,7 +216,7 @@ impl Change {
     }
 }
 
-type ChangeKey = (String, TileKey, [i32; 2]);
+pub type ChangeKey = (String, TileKey, [i32; 2]);
 
 fn ckey(body: &str, key: TileKey, q: [i32; 2]) -> ChangeKey {
     (body.to_string(), key, q)
@@ -292,6 +292,55 @@ fn tangent_basis(up: DVec3) -> (DVec3, DVec3) {
 }
 
 /// Standing choppable trees within `radius` m of the body-frame point `center`, nearest first.
+/// Remove the standing trees within each `(x, z, radius)` circle (site frame, metres), as
+/// builders do to make room for roads and buildings. Nothing is left behind. Returns the
+/// change keys made, so the caller can put the trees back with [`forget_changes`].
+pub fn remove_trees_near(e: &mut Engine, circles: &[(f32, f32, f32)], cause: &str) -> Vec<ChangeKey> {
+    let body = body_name(e);
+    let now = e.utime();
+    let site = e.site();
+    let mut made = vec![];
+    for &(x, z, r) in circles {
+        let h = e.ground(x, z) as f64;
+        let c = site.to_body(DVec3::new(x as f64, h, z as f64));
+        for f in find_trees(e, c, r as f64, 50_000) {
+            let k = ckey(&body, f.key, f.q);
+            if e.destroy.changes.contains_key(&k) {
+                continue;
+            }
+            let ch = Change {
+                body: body.clone(),
+                tile: [f.key.layer as u32, f.key.face as u32, f.key.x, f.key.y],
+                q: f.q,
+                arch: f.inst.arch(),
+                species: f.species.clone(),
+                state: TreeState::Gone,
+                damage: 0.0,
+                hp: 0.0,
+                time: now,
+                cause: cause.into(),
+                stump: None,
+                logs: vec![],
+            };
+            e.destroy.changes.insert(k.clone(), ch);
+            made.push(k);
+        }
+    }
+    if !made.is_empty() {
+        rebuild_edits(e);
+    }
+    made
+}
+
+/// Undo changes made by [`remove_trees_near`] (or any others): the trees stand again.
+pub fn forget_changes(e: &mut Engine, keys: &[ChangeKey]) -> usize {
+    let n = keys.iter().filter(|k| e.destroy.changes.remove(*k).is_some()).count();
+    if n > 0 {
+        rebuild_edits(e);
+    }
+    n
+}
+
 pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<Found> {
     let fb = e.frame_body;
     let data = e.cosmos.bodies[fb].data.clone();

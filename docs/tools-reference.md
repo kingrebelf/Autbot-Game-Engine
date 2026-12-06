@@ -765,6 +765,146 @@ Place many copies of a mesh by rule (slope, height, forest density, spacing, clu
 
 Returns: `{placed, requested, spawned, points: [{x, z, height, yaw, scale, id?}]}`
 
+## architect
+
+### `architect_options`
+
+Start here to build places. Every choice the architect rules offer: eras (prehistoric to far future), regions, wealth levels, settlement kinds, road alignments, building types by category, rooms and furniture, with what each knob does.
+
+No parameters.
+
+Returns: `{eras, regions, wealth, settlements, road_patterns, road_alignments, buildings_by_category, rooms, furniture, knobs, how_to}`
+
+### `describe_rules`
+
+The resolved rule set for a place (era + region + wealth + settlement + your overrides): site rules, roads and their curves and grades, layout, walls, services, population, housing by wealth tier, civic buildings and landmarks with their population thresholds, interior codes (doors, stairs, corridors, light). Pass section to see one part in full (buildings, rooms, furniture, interior, roads...). Every field shown can be overridden with 'rules'.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `section` | string | no | One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers. |
+
+Returns: `{interpreted, rules}`
+
+### `plan_settlement`
+
+Plan a whole place by rule and optionally build it: site, roads over the land, squares, walls and gates, civic buildings and landmarks sized to the population, plots, homes by wealth tier, wells, lights, bus stops, hydrants, fields. Describe it in words and/or set the knobs. Every plan is validated; anything that breaks a rule is dropped before you see it. Kept by name for validate_plan, get_plan and clear_settlement.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `x` | number | no | Centre X (default: the player). |
+| `z` | number | no | Centre Z (default: the player). |
+| `population` | integer | no | People (default from the settlement kind, or a number in describe). Range 1 to 50000000. |
+| `seed` | integer | no | Variation seed (default 1). Same seed and knobs give the same place. Minimum 0. |
+| `find_site` | boolean | no | Move to the best nearby site for this kind of place (water, flat, high ground). Default true. |
+| `max_buildings` | integer | no | Most buildings to plan (default 1200). Big cities are planned as their core. Range 1 to 20000. |
+| `essentials_only` | boolean | no | Leave out fields and street furniture. |
+| `name` | string | no | Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it. |
+| `build` | boolean | no | Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields). |
+| `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
+| `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
+| `max_entities` | integer | no | Most entities to spawn when building (the engine draws at most 4096). Range 1 to 4096. |
+| `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |
+
+Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}`
+
+### `plan_building`
+
+Plan one building's interior to the era's codes: rooms sized by use, corridors, doors sized by kind, stairs with landings, handrails and guards, windows by glazing ratio, washrooms by fixture ratio, lights by lux, furniture with clearances so every door and item can be reached. Optionally build it as walls, floors, stairs and furniture.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `building` | string | yes | Building type id (architect_options buildings_by_category). |
+| `width` | number | no | Footprint width in metres (default: sized from the programme). Range 2 to 500. |
+| `depth` | number | no | Footprint depth in metres. Range 2 to 500. |
+| `floors` | integer | no | Storeys (default from the building type). Range 1 to 200. |
+| `tier` | string | no | Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob). |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `build` | boolean | no | Draw it in the world (no roof unless roof is true, so you can look in). |
+| `x` | number | no | Centre X when building (default: in front of the player). |
+| `z` | number | no | Centre Z when building. |
+| `yaw` | number | no | Heading in degrees; the front faces yaw + 180 (default 0: front faces north). Range -360 to 360. |
+| `roof` | boolean | no | Put a flat roof on when building. |
+| `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
+| `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
+| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 4096. |
+| `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
+
+Returns: `{building, width, depth, floors, levels, stairs, validation, built?}`
+
+### `plan_road`
+
+Route one road over the land by the era and region's rules: straight Roman roads, contour-hugging lanes, mountain switchbacks, highways that cut and bridge. Returns its length, grades, bends (with advisory speeds where tighter than the design radius), cuts, fills, bridges and tunnels.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `from` | array | no | [x, z] start (default: the player). |
+| `to` | array | yes | [x, z] end. |
+| `class` | string | no | Road class (default: the arterial class): see describe_rules section roads. |
+| `alignment` | string | no | Override the class's alignment: roman, contour, track, footpath, town_street, mountain, highway, section_line, boulevard, suburban. |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `build` | boolean | no | Draw it in the world. |
+| `name` | string | no | Tag suffix (default 'road'). |
+| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 4096. |
+| `detail` | string | no | summary (default) or full (every centreline point). One of: summary, full. |
+
+Returns: `{class, alignment, length_m, steepest_pct, structures, bends, built?}`
+
+### `validate_plan`
+
+Check a stored settlement plan against its rules again: buildings clear of roads, walls and each other, on buildable ground above floods, near a road; road grades, water crossings and bend signs; water within walking distance. With interiors: N, also plans and checks the floor plans of its first N buildings.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Plan name (default 'settlement'). |
+| `interiors` | integer | no | Also check the floor plans of this many buildings. Range 0 to 2000. |
+
+Returns: `{ok, errors, warnings, checked, interiors?}`
+
+### `get_plan`
+
+A stored settlement plan in full (or one building of it). Without a name: the list of stored plans.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Plan name. |
+| `building` | integer | no | Only this building (its id in the plan). Minimum 0. |
+
+Returns: `plan | {plans}`
+
+### `clear_settlement`
+
+Forget a stored plan and delete the entities it spawned.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Plan name (default 'settlement'). |
+
+Returns: `{name, removed_entities}`
+
 ## scenes
 
 ### `save_scene`

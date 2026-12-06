@@ -184,7 +184,7 @@ fn land_tiles(body: &crate::procgen::BodyData, layer: u8, depth: u32) -> Vec<Til
     let n = 1u32 << depth;
     let mut out = vec![];
     for k in 0..4000u32 {
-        let (x, y) = ((k * 2_654_435_761u32.wrapping_mul(k + 1)) % n, (k * 40_503 + 17) % n);
+        let (x, y) = (k.wrapping_mul(2_654_435_761u32.wrapping_mul(k + 1)) % n, k.wrapping_mul(40_503).wrapping_add(17) % n);
         let geo = crate::forest::tile_geo(2, depth, x, y, body.radius);
         if body.height_dir(geo.origin.normalize(), &[]) > body.sea_level + 5.0 {
             out.push(TileKey { layer, face: 2, x, y });

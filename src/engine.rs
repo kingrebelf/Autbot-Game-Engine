@@ -353,7 +353,7 @@ impl Engine {
         self.sites[self.frame_body]
     }
 
-    fn compile_stamps(&mut self) {
+    pub(crate) fn compile_stamps(&mut self) {
         let mut per: Vec<Vec<Stamp>> = vec![vec![]; self.cosmos.bodies.len()];
         for st in &self.stamps {
             let b = self.body_or_home(&st.body);
