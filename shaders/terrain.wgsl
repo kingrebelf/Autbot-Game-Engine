@@ -74,10 +74,18 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
         let sl = PL.bodies[b].biome1.zw;
         snow = smoothstep(sl.x, sl.y, h);
     }
-    let grass = vec3f(0.085, 0.165, 0.040) * bs.a.rgb;
-    var col = mix(bs.b.rgb, grass, smoothstep(0.25, 0.60, bs.a.w));
-    col = mix(col, bs.f.rgb, bs.f.w * 0.6);
-    let floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
+    // Grass as the photoreal ground averages out: green where the biome's turf is green, straw where
+    // its tint is warm (savanna, steppe, tundra sedge) or the air is dry, thin over the bare ground
+    // where the cover is thin.
+    let gt = bs.a.rgb;
+    let dryk = max(smoothstep(0.05, 0.45, bs.e.w), clamp((gt.r / max(gt.g, 0.05) - 1.0) * 2.2, 0.0, 1.0));
+    let straw = vec3f(0.250, 0.195, 0.080) * gt / max(gt.g, 0.05);
+    let grass = mix(vec3f(0.085, 0.165, 0.040) * gt, straw, dryk);
+    var col = mix(bs.b.rgb, grass, smoothstep(0.10, 0.75, bs.a.w) * mix(1.0, 0.8, dryk));
+    col = mix(col, bs.f.rgb * 1.6, bs.f.w * 0.6);
+    var floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
+    // (under dry woods the floor is litter and dust, not moss)
+    floor_c = mix(floor_c, mix(bs.b.rgb, straw, 0.35) * 0.8, dryk);
     col = mix(col, floor_c, smoothstep(0.24, 0.62, dens));
     if ((flags & 2u) == 0u) {
         // a barren body: its own two surface colours, the second on slopes

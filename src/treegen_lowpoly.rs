@@ -17,6 +17,8 @@ use super::*;
 pub const LP_SOLID: u32 = 2;
 /// `MAT_CAP` layer of low-poly foliage (takes the per-tree leaf tint in veg.wgsl).
 pub const LP_LEAF: u32 = 3;
+/// `MAT_CAP` layer of low-poly stones (take the hue of the country they lie in, in veg.wgsl).
+pub const LP_STONE: u32 = 4;
 
 struct Lp {
     m: Mesh,
@@ -286,7 +288,7 @@ fn leaf_col(sp: &Species) -> Vec3 {
         LEAF_FAN => [0.090, 0.185, 0.055],
         LEAF_ACACIA => [0.110, 0.180, 0.040],
         LEAF_BAMBOO => [0.120, 0.230, 0.050],
-        LEAF_HEATHER => [0.220, 0.095, 0.200],
+        LEAF_HEATHER => [0.150, 0.105, 0.120],
         LEAF_WILLOW => [0.135, 0.220, 0.050],
         LEAF_YUCCA => [0.095, 0.170, 0.085],
         LEAF_BANANA => [0.100, 0.240, 0.040],
@@ -630,6 +632,10 @@ fn tree(sp: &Species, sk: &Skel, lod: u32, top: f32) -> Mesh {
                     // the understorey stays airy and a shade darker than the canopy: one walks through it
                     rad *= if sp.form == Form::Bush { 0.50 } else { 0.60 };
                     k *= 0.82;
+                    if sp.name.starts_with("dwarf") {
+                        // tundra scrub is dull and dark against the tawny ground, not spring green
+                        k = k.lerp(Vec3::splat(k.dot(Vec3::new(0.3, 0.5, 0.2))), 0.45) * 0.7;
+                    }
                 }
                 if sp.name == "baobab" {
                     // a bottle trunk with a small flat crown on top of it, nothing hanging down its sides
@@ -665,7 +671,7 @@ fn tree(sp: &Species, sk: &Skel, lod: u32, top: f32) -> Mesh {
 // ------------------------------------------------------------------ ground cover, deadwood, stones
 
 fn stone(b: &mut Lp, c: Vec3, size: Vec3, kind: u32, col: Vec3) {
-    b.blob(c, size, kind, 0.22, col, LP_SOLID);
+    b.blob(c, size, kind, 0.22, col, LP_STONE);
 }
 
 fn ground(sp: &Species, lod: u32, lo: Vec3, hi: Vec3) -> Mesh {

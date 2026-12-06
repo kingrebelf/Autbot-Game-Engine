@@ -1037,12 +1037,6 @@ impl Engine {
                     }
             }
         }
-        let tile_aux: Vec<[f32; 8]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
-            self.tile_aux_key.2 = 0;
-            self.tile_aux.iter().map(|x| x.1).collect()
-        } else {
-            vec![]
-        };
         // agent-placed trees live in the site frame of the frame body
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
@@ -1052,6 +1046,37 @@ impl Engine {
         }
         // felled trees: each in a loose slot with its own turned frame
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
+        // felled trees and agent-placed ones are as dry as the country they stand in: each loose slot by
+        // where its frame sits, the entities' slot by the site (with the slope of the dryness across it)
+        if self.cosmos.bodies[fb].data.climate.is_some() {
+            let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
+            let mut put = |slot: usize, origin: DVec3, frame: Option<DMat3>, aux: &mut Vec<(DVec3, [f32; 8])>| {
+                let key = (origin * 0.5).round();
+                if let Some(x) = aux.get_mut(slot)
+                    && x.0 != key {
+                        let mut c = tile_climate(body, stamps, &crate::forest::TileGeo { origin, frame: frame.unwrap_or(DMat3::IDENTITY) });
+                        if frame.is_none() {
+                            (c[1], c[2]) = (0.0, 0.0);
+                        }
+                        *x = (key, c);
+                        aux_dirty = true;
+                    }
+            };
+            for slot in self.forest.loose_base as usize..(self.forest.loose_base + crate::forest::LOOSE_SLOTS) as usize {
+                if let Some(x) = tile_xf.get(slot)
+                    && x.r != [[0.0; 4]; 3] {
+                        let rel = DVec3::new(x.r[0][3] as f64, x.r[1][3] as f64, x.r[2][3] as f64);
+                        put(slot, eye + a.transpose() * rel, None, &mut self.tile_aux);
+                    }
+            }
+            put(self.forest.extra_slot as usize, site_origin, Some(site_frame), &mut self.tile_aux);
+        }
+        let tile_aux: Vec<[f32; 8]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
+            self.tile_aux_key.2 = 0;
+            self.tile_aux.iter().map(|x| x.1).collect()
+        } else {
+            vec![]
+        };
 
         // entities
         let mut ents = vec![];
