@@ -1,0 +1,97 @@
+{
+  "_about": "Layer 2: regions (cultures and climates). A region changes materials, roof forms, plot habits and which buildings stand for which purpose (substitute). by_era holds changes for one era only. keywords are words an agent may use in a description.",
+  "regions": {
+    "western_europe": {
+      "label": "Western Europe", "keywords": ["england", "english", "britain", "british", "uk", "france", "french", "germany", "german", "dutch", "netherlands", "belgium", "ireland", "irish", "scotland", "europe", "european"],
+      "notes": ["Steep slate or tile roofs, brick, stone and timber frame; hedged lanes that follow old field boundaries.", "Towns grew round markets and churches; modern growth in semi-detached suburbs and estates."],
+      "roads": {"alignments": {"contour": {"wander": 0.45}}},
+      "by_era": {
+        "modern": {"housing": {"working": {"terraced_house": 0.6}, "middle": {"suburban_house": 1.0, "terraced_house": 0.3}}, "roads": {"pattern": "organic"}, "layout": {"frontage_m": [8, 14], "depth_m": [25, 40], "setback_front_m": [3, 6]}},
+        "industrial": {"roads": {"grid_orientation": "river"}}
+      },
+      "materials": {"walls": ["brick", "stone", "render"], "roofs": ["slate", "clay_tile"], "wall_colors": [[0.62, 0.36, 0.28], [0.78, 0.74, 0.64], [0.9, 0.88, 0.82]], "roof_colors": [[0.3, 0.3, 0.33], [0.55, 0.3, 0.22]]}
+    },
+    "mediterranean": {
+      "label": "Mediterranean", "keywords": ["italy", "italian", "spain", "spanish", "greece", "greek", "portugal", "portuguese", "rome", "roman", "mediterranean", "tuscany", "provence", "andalusia"],
+      "notes": ["Hill towns on high ground for defence and breeze; whitewashed or ochre stucco; low terracotta roofs; courtyards and loggias.", "Narrow shaded streets, piazzas; modern cities mostly apartment blocks."],
+      "site": {"high_ground_weight": 0.8, "max_building_slope_deg": 18},
+      "layout": {"party_walls": true},
+      "by_era": {
+        "medieval": {"housing": {"middle": {"courtyard_house": 0.6}, "affluent": {"courtyard_house": 0.6}}},
+        "modern": {"housing": {"poor": {"apartment_block": 1}, "working": {"apartment_block": 1.5}, "middle": {"apartment_block": 1, "suburban_house": 0.3}}, "roads": {"pattern": "organic"}},
+        "ancient": {"landmarks": [{"building": "amphitheatre", "min_population": 6000, "chance": 0.8, "placement": "edge"}, {"building": "greek_theatre", "min_population": 3000, "chance": 0.7, "placement": "high_ground"}, {"building": "lighthouse_ancient", "min_population": 8000, "chance": 0.5, "placement": "waterfront"}]}
+      },
+      "materials": {"walls": ["stucco", "stone"], "roofs": ["terracotta"], "wall_colors": [[0.95, 0.93, 0.88], [0.88, 0.72, 0.5], [0.9, 0.8, 0.62]], "roof_colors": [[0.68, 0.33, 0.22], [0.72, 0.4, 0.26]], "roof": "hip"}
+    },
+    "middle_east": {
+      "label": "Middle East and North Africa", "keywords": ["arab", "arabic", "middle east", "persia", "persian", "iran", "iraq", "egypt", "egyptian", "morocco", "moroccan", "syria", "turkey", "ottoman", "mesopotamia", "babylon", "desert", "islamic", "souk", "medina"],
+      "notes": ["Inward-looking courtyard houses with blank street walls and flat roofs for sleeping in summer.", "Old cities (medinas) have winding streets with many dead ends, the great mosque and covered souk at the centre, caravanserais at the gates.", "Hammams instead of bath halls; water from qanats, wells and public fountains."],
+      "site": {"water_weight": 1.0},
+      "layout": {"party_walls": true, "orientation": "courtyard"},
+      "substitute": {"parish_church": "mosque", "chapel": "mosque", "church_modern": "mosque", "baroque_church": "mosque", "cathedral": "great_mosque", "monastery": "caravanserai", "thermae": "hammam", "inn": "caravanserai", "market_hall": "souk_shop", "manor_house": "courtyard_house"},
+      "by_era": {
+        "ancient": {"landmarks": [{"building": "ziggurat", "min_population": 4000, "chance": 0.6, "placement": "centre"}, {"building": "pyramid", "min_population": 15000, "chance": 0.4, "placement": "outside_wall"}], "housing": {"poor": {"mudbrick_house": 1}, "working": {"mudbrick_house": 1}, "middle": {"mudbrick_house": 1}}, "roads": {"pattern": "organic"}},
+        "medieval": {"roads": {"pattern": "organic", "branch_length_m": [30, 120]}, "housing": {"poor": {"courtyard_house": 0.6, "cottage": 0.2}, "working": {"courtyard_house": 1}, "middle": {"courtyard_house": 1}, "affluent": {"courtyard_house": 1}, "elite": {"courtyard_house": 1}}, "layout": {"frontage_m": [10, 16], "depth_m": [12, 22], "setback_rear_m": 0}, "landmarks": [{"building": "great_mosque", "min_population": 3000, "chance": 0.8, "placement": "centre"}, {"building": "caravanserai", "min_population": 1500, "chance": 0.6, "placement": "edge"}]}
+      },
+      "materials": {"walls": ["mudbrick", "stone", "plaster"], "roofs": ["flat"], "wall_colors": [[0.86, 0.76, 0.6], [0.9, 0.85, 0.74], [0.78, 0.66, 0.5]], "roof_colors": [[0.84, 0.76, 0.6]], "roof": "flat"}
+    },
+    "east_asia": {
+      "label": "East Asia", "keywords": ["china", "chinese", "japan", "japanese", "korea", "korean", "taiwan", "east asia", "edo", "kyoto", "beijing", "tokyo"],
+      "notes": ["Planned capitals on a cardinal grid with walls and gates (Chang'an, Kyoto); buildings face south.", "Courtyard houses (siheyuan) in the north of China; narrow deep shop-houses (machiya) in Japanese towns.", "Temples and pagodas instead of churches; modern cities dense with high-rise apartments; mountain roads tunnel through ridges."],
+      "layout": {"orientation": "south"},
+      "roads": {"grid_orientation": "north", "alignments": {"mountain": {"tunnels": true, "tunnel_cost": 18}}},
+      "substitute": {"parish_church": "buddhist_temple", "chapel": "buddhist_temple", "church_modern": "buddhist_temple", "baroque_church": "buddhist_temple", "cathedral": "pagoda", "monastery": "buddhist_temple", "manor_house": "siheyuan", "thermae": "hammam"},
+      "by_era": {
+        "ancient": {"roads": {"pattern": "grid"}},
+        "medieval": {"roads": {"pattern": "grid", "grid_spacing_m": [110, 140]}, "housing": {"poor": {"minka": 1}, "working": {"machiya": 1}, "middle": {"machiya": 0.6, "siheyuan": 0.6}, "affluent": {"siheyuan": 1}, "elite": {"siheyuan": 1}}, "landmarks": [{"building": "pagoda", "min_population": 1500, "chance": 0.7, "placement": "centre"}, {"building": "castle_keep", "min_population": 3000, "chance": 0.5, "placement": "high_ground"}]},
+        "early_modern": {"roads": {"pattern": "grid"}, "housing": {"poor": {"minka": 1}, "working": {"machiya": 1}, "middle": {"machiya": 1}, "affluent": {"siheyuan": 1}, "elite": {"siheyuan": 1}}},
+        "modern": {"housing": {"poor": {"apartment_block": 1}, "working": {"apartment_block": 1.5, "highrise_residential": 0.6}, "middle": {"apartment_block": 1, "highrise_residential": 0.8, "suburban_house": 0.3}}, "layout": {"frontage_m": [9, 15], "setback_front_m": [1, 3]}, "population": {"density_per_ha": 70}}
+      },
+      "materials": {"walls": ["timber", "grey_brick", "plaster"], "roofs": ["ceramic_tile"], "wall_colors": [[0.4, 0.3, 0.22], [0.55, 0.55, 0.55], [0.9, 0.88, 0.84]], "roof_colors": [[0.25, 0.25, 0.28], [0.3, 0.35, 0.3]], "roof": "hip"}
+    },
+    "south_asia": {
+      "label": "South Asia", "keywords": ["india", "indian", "pakistan", "bangladesh", "nepal", "sri lanka", "rajasthan", "mughal", "south asia", "hindu"],
+      "notes": ["Dense organic old cities (pols, mohallas) of courtyard houses; havelis for the rich; temples with tall shikhara towers; stepwells.", "Modern cities mix planned colonies with large self-built and informal districts."],
+      "site": {"water_weight": 0.9},
+      "layout": {"party_walls": true},
+      "substitute": {"parish_church": "hindu_temple", "chapel": "hindu_temple", "church_modern": "hindu_temple", "baroque_church": "hindu_temple", "cathedral": "hindu_temple", "manor_house": "haveli", "thermae": "hammam"},
+      "by_era": {
+        "medieval": {"housing": {"poor": {"cottage": 1}, "working": {"courtyard_house": 1}, "middle": {"courtyard_house": 1}, "affluent": {"haveli": 1}, "elite": {"haveli": 1}}, "landmarks": [{"building": "stepwell", "min_population": 1000, "chance": 0.6, "placement": "centre"}, {"building": "great_mosque", "min_population": 8000, "chance": 0.4, "placement": "centre"}, {"building": "castle_keep", "min_population": 3000, "chance": 0.5, "placement": "high_ground"}]},
+        "modern": {"housing": {"poor": {"self_built_house": 1, "informal_shack": 0.6}, "working": {"self_built_house": 1, "apartment_block": 0.8}, "middle": {"apartment_block": 1, "suburban_house": 0.4}}, "population": {"density_per_ha": 150}}
+      },
+      "materials": {"walls": ["brick", "sandstone", "plaster"], "roofs": ["flat"], "wall_colors": [[0.86, 0.68, 0.5], [0.9, 0.6, 0.45], [0.8, 0.5, 0.55], [0.95, 0.85, 0.6]], "roof_colors": [[0.82, 0.7, 0.55]], "roof": "flat"}
+    },
+    "sub_saharan_africa": {
+      "label": "Sub-Saharan Africa", "keywords": ["africa", "african", "kenya", "nigeria", "ghana", "mali", "sahel", "zimbabwe", "south africa", "ethiopia", "tanzania", "uganda", "congo", "timbuktu"],
+      "notes": ["Rural homesteads are compounds: round houses with conical thatch round a swept yard, fenced, with granaries.", "Sahel trading towns of flat-roofed mud-brick houses round great mud mosques (Djenne, Timbuktu).", "Modern cities: planned cores with apartments, and large self-built and informal districts on the edge."],
+      "layout": {"centre": "compound_yard"},
+      "by_era": {
+        "medieval": {"roads": {"pattern": "cluster"}, "housing": {"poor": {"rondavel": 1}, "working": {"rondavel": 1}, "middle": {"rondavel": 0.5, "mudbrick_house": 1}, "affluent": {"mudbrick_house": 1}, "elite": {"mudbrick_house": 1}}, "landmarks": [{"building": "sahel_mosque", "min_population": 3000, "chance": 0.6, "placement": "centre"}, {"building": "stone_enclosure", "min_population": 2000, "chance": 0.3, "placement": "high_ground"}], "substitute": {"parish_church": "mosque", "chapel": "mosque", "cathedral": "sahel_mosque", "cottage": "rondavel", "burgage_house": "mudbrick_house", "manor_house": "mudbrick_house"}},
+        "prehistoric": {"housing": {"poor": {"rondavel": 1}, "working": {"rondavel": 1}, "middle": {"rondavel": 1}, "affluent": {"rondavel": 1}, "elite": {"rondavel": 1}}},
+        "early_modern": {"roads": {"pattern": "cluster"}, "housing": {"poor": {"rondavel": 1}, "working": {"rondavel": 1}, "middle": {"mudbrick_house": 1}}},
+        "modern": {"housing": {"poor": {"self_built_house": 1, "informal_shack": 1}, "working": {"self_built_house": 1, "apartment_block": 0.4}, "middle": {"bungalow": 1, "apartment_block": 0.5}}, "roads": {"alignments": {"town_street": {"wander": 0.35}}}}
+      },
+      "materials": {"walls": ["mud", "mudbrick", "concrete_block"], "roofs": ["thatch", "corrugated"], "wall_colors": [[0.7, 0.52, 0.38], [0.76, 0.6, 0.44], [0.85, 0.8, 0.7]], "roof_colors": [[0.62, 0.55, 0.32], [0.6, 0.58, 0.55]], "roof": "cone"}
+    },
+    "north_america": {
+      "label": "North America", "keywords": ["america", "american", "usa", "us", "united states", "canada", "canadian", "texas", "midwest", "california", "suburbia", "suburban"],
+      "notes": ["Towns on a survey grid; country roads run dead straight on section lines (one mile apart) whatever the terrain.", "Wide streets, big setbacks and lots, detached houses in timber and siding, car parking everywhere; suburbs of curving streets and cul-de-sacs; downtown towers in big cities."],
+      "roads": {"grid_orientation": "north", "alignments": {"suburban": {"wander": 0.3}}, "classes": {"main": {"lanes": 4, "lane_width_m": 3.66}, "street": {"lane_width_m": 3.35}, "rural": {"label": "Section-line road", "lanes": 2, "lane_width_m": 3.35, "shoulder_m": 1.0, "design_speed_kmh": 90, "max_grade_pct": 10, "surface": "gravel", "alignment": "section_line", "frontage": false, "color": [0.5, 0.46, 0.4]}}},
+      "by_era": {
+        "modern": {"roads": {"arterial_class": "rural", "grid_spacing_m": [120, 200]}, "layout": {"frontage_m": [15, 25], "depth_m": [30, 45], "setback_front_m": [6, 9]}, "population": {"density_per_ha": 25}},
+        "industrial": {"roads": {"grid_spacing_m": [80, 120]}, "housing": {"working": {"terraced_house": 0.5, "bungalow": 0.0}, "middle": {"villa_victorian": 1}}}
+      },
+      "materials": {"walls": ["siding", "brick", "render"], "roofs": ["asphalt_shingle"], "wall_colors": [[0.92, 0.92, 0.9], [0.75, 0.8, 0.85], [0.85, 0.82, 0.7], [0.7, 0.45, 0.35]], "roof_colors": [[0.3, 0.3, 0.32], [0.4, 0.32, 0.28]]}
+    },
+    "latin_america": {
+      "label": "Latin America", "keywords": ["mexico", "mexican", "brazil", "brazilian", "argentina", "peru", "colombia", "chile", "latin", "spanish colonial", "favela", "barrio", "caribbean", "cuba"],
+      "notes": ["Spanish colonial towns follow the Laws of the Indies (1573): a grid round a central plaza with the church on one side and the town hall (cabildo) on another.", "Single-storey colourful courtyard houses with flat or low tile roofs on the street line.", "Modern cities: dense centres and apartment towers; favelas and barrios climb the hillsides the rich avoid."],
+      "layout": {"party_walls": true, "setback_front_m": [0, 1]},
+      "by_era": {
+        "early_modern": {"roads": {"pattern": "grid", "grid_spacing_m": [100, 100], "grid_orientation": "north"}, "layout": {"centre": "plaza", "centre_size_m": [80, 110]}, "housing": {"working": {"courtyard_house": 1}, "middle": {"courtyard_house": 1}, "affluent": {"courtyard_house": 1}, "elite": {"courtyard_house": 1}}},
+        "modern": {"housing": {"poor": {"self_built_house": 1, "informal_shack": 0.5}, "working": {"self_built_house": 0.6, "apartment_block": 1}, "middle": {"apartment_block": 1, "townhouse_modern": 0.5}}, "tiers": {"poor": {"prefers": {"high_ground": 0.6, "flood": 0.3, "water": 0.3}}, "affluent": {"prefers": {"high_ground": -0.2}}}}
+      },
+      "materials": {"walls": ["stucco", "adobe", "concrete_block"], "roofs": ["terracotta", "flat"], "wall_colors": [[0.95, 0.75, 0.4], [0.4, 0.65, 0.75], [0.9, 0.45, 0.4], [0.95, 0.93, 0.88], [0.6, 0.75, 0.45]], "roof_colors": [[0.68, 0.33, 0.22], [0.75, 0.7, 0.62]]}
+    }
+  }
+}

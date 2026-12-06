@@ -1,0 +1,2988 @@
+{
+ "_about": "Layer 1: eras. Each era says how people laid out places and built in that period: street pattern, plots, defences, water, what buildings exist, which landmarks a big enough place may have, and the interior standards of the day (stairs, doors, light).",
+ "eras": {
+  "prehistoric": {
+   "label": "Prehistoric (Neolithic to Iron Age)",
+   "years": [
+    -10000,
+    -500
+   ],
+   "code_compliance": 0.0,
+   "notes": [
+    "Hamlets and villages of a few households on dry terraces above rivers or near springs.",
+    "No streets: footpaths between houses grouped round shared yards.",
+    "Iron Age hillforts: a ditch and bank ring on high ground.",
+    "Round houses in Atlantic Europe and Africa, long houses in central Europe; raised granaries keep grain from damp and rats."
+   ],
+   "site": {
+    "water_distance": [
+     30,
+     400
+    ],
+    "water_weight": 1.0,
+    "flood_freeboard_m": 2.0,
+    "high_ground_weight": 0.4,
+    "max_building_slope_deg": 10
+   },
+   "roads": {
+    "pattern": "cluster",
+    "exits": [
+     1,
+     3
+    ],
+    "arterial_class": "track",
+    "street_class": "path",
+    "lane_class": "path",
+    "path_class": "path",
+    "classes": {
+     "track": {
+      "label": "Track",
+      "lanes": 0,
+      "width_m": 2.5,
+      "design_speed_kmh": 8,
+      "max_grade_pct": 20,
+      "surface": "dirt",
+      "alignment": "track",
+      "frontage": false,
+      "color": [
+       0.5,
+       0.42,
+       0.3
+      ]
+     },
+     "path": {
+      "label": "Path",
+      "lanes": 0,
+      "width_m": 1.2,
+      "design_speed_kmh": 5,
+      "max_grade_pct": 30,
+      "surface": "dirt",
+      "alignment": "footpath",
+      "frontage": false,
+      "color": [
+       0.52,
+       0.45,
+       0.33
+      ]
+     }
+    }
+   },
+   "layout": {
+    "centre": "compound_yard",
+    "centre_size_m": [
+     12,
+     25
+    ],
+    "cluster_size": [
+     3,
+     8
+    ],
+    "cluster_radius_m": 16,
+    "min_building_gap_m": 3,
+    "setback_front_m": [
+     0,
+     0
+    ],
+    "orientation": "south",
+    "party_walls": false
+   },
+   "fortification": {
+    "kind": "ditch_bank",
+    "min_population": 150,
+    "wall_height_m": 3,
+    "wall_thickness_m": 4,
+    "tower_spacing_m": 0,
+    "moat": true,
+    "clear_zone_m": 10,
+    "radius_fraction": 1.05
+   },
+   "services": {
+    "water": "river",
+    "water_walk_m": 400,
+    "people_per_water_point": 200,
+    "sanitation": "pit",
+    "farmland_ha_per_person": 0.5,
+    "farmland": "gardens",
+    "cemetery": false
+   },
+   "population": {
+    "default": 60,
+    "range": [
+     10,
+     1000
+    ],
+    "household_size": 6,
+    "density_per_ha": 25
+   },
+   "wealth_mix": {
+    "poor": 0.5,
+    "working": 0.4,
+    "middle": 0.1
+   },
+   "housing": {
+    "poor": {
+     "roundhouse": 1
+    },
+    "working": {
+     "roundhouse": 1,
+     "longhouse_neolithic": 0.3
+    },
+    "middle": {
+     "longhouse_neolithic": 1,
+     "roundhouse": 0.5
+    },
+    "affluent": {
+     "longhouse_neolithic": 1
+    },
+    "elite": {
+     "longhouse_neolithic": 1
+    }
+   },
+   "civic": [
+    {
+     "building": "granary_raised",
+     "min_population": 20,
+     "per_population": 40,
+     "max": 12,
+     "placement": "any"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "stone_circle",
+     "min_population": 40,
+     "chance": 0.3,
+     "placement": "high_ground"
+    },
+    {
+     "building": "barrow",
+     "min_population": 30,
+     "chance": 0.4,
+     "placement": "outside_wall"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 0.8,
+      "height_m": 1.6,
+      "latch_clear_m": 0.0
+     },
+     "interior": {
+      "width_m": 0.7,
+      "height_m": 1.6,
+      "latch_clear_m": 0.0
+     },
+     "service": {
+      "width_m": 1.2,
+      "height_m": 1.8,
+      "latch_clear_m": 0.0
+     },
+     "closet": {
+      "width_m": 0.6,
+      "height_m": 1.5,
+      "latch_clear_m": 0.0
+     }
+    },
+    "corridor_width_m": 0.9,
+    "public_corridor_width_m": 1.2,
+    "main_path_m": 0.7,
+    "access_path_m": 0.5,
+    "lux_factor": 0.0,
+    "max_lights_per_room": 2,
+    "light": {
+     "item": "torch_bracket",
+     "efficiency": 0.3
+    },
+    "ceiling_height_m": 2.0,
+    "exterior_wall_m": 0.35,
+    "interior_wall_m": 0.12,
+    "window_sill_m": 0,
+    "window_head_m": 0,
+    "accessible": false,
+    "lift_above_floors": 99,
+    "second_stair_occupants": 9999,
+    "switch_height_m": 0,
+    "max_travel_m": 999,
+    "stairs": {
+     "kind": "ladder",
+     "max_riser_m": 0.3,
+     "min_tread_m": 0.1,
+     "stride_m": [
+      0.4,
+      0.9
+     ],
+     "min_width_m": 0.5,
+     "min_headroom_m": 1.6,
+     "max_flight_rise_m": 4,
+     "min_landing_m": 0.6,
+     "handrail_min_risers": 999,
+     "guard_drop_m": 99,
+     "guard_height_m": 0.0
+    }
+   },
+   "materials": {
+    "walls": [
+     "wattle_daub",
+     "timber"
+    ],
+    "roofs": [
+     "thatch"
+    ],
+    "roads": "dirt",
+    "wall_colors": [
+     [
+      0.6,
+      0.5,
+      0.38
+     ],
+     [
+      0.66,
+      0.56,
+      0.42
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.62,
+      0.55,
+      0.32
+     ]
+    ],
+    "roof": "cone"
+   },
+   "keywords": [
+    "prehistoric",
+    "stone age",
+    "neolithic",
+    "bronze age",
+    "iron age",
+    "celtic",
+    "tribal",
+    "primitive",
+    "hunter",
+    "gatherer",
+    "caveman"
+   ]
+  },
+  "ancient": {
+   "label": "Ancient and classical (Bronze Age to late Rome)",
+   "years": [
+    -3000,
+    500
+   ],
+   "code_compliance": 0.15,
+   "notes": [
+    "Planned towns use a grid (Hippodamian; Roman castrum with the cardo and decumanus crossing at the forum). Insulae (blocks) about 70 to 100 m.",
+    "Main streets 8 to 12 m with raised pavements, side streets 3 to 6 m.",
+    "Forum, temples and basilica at the centre; baths near it; the amphitheatre at the edge or outside the walls.",
+    "Water from aqueducts to street fountains within about 50 to 100 m of every house; public latrines.",
+    "Rich courtyard houses (domus) beside poor rented flats in multi-storey insulae; roads straight across country."
+   ],
+   "site": {
+    "water_distance": [
+     50,
+     1500
+    ],
+    "water_weight": 0.6,
+    "high_ground_weight": 0.3,
+    "max_building_slope_deg": 10
+   },
+   "roads": {
+    "pattern": "grid",
+    "grid_spacing_m": [
+     80,
+     100
+    ],
+    "grid_orientation": "north",
+    "exits": [
+     2,
+     4
+    ],
+    "arterial_class": "via",
+    "street_class": "street",
+    "lane_class": "lane",
+    "classes": {
+     "via": {
+      "label": "Paved road (via)",
+      "lanes": 0,
+      "width_m": 6.0,
+      "design_speed_kmh": 15,
+      "max_grade_pct": 10,
+      "surface": "stone_paving",
+      "alignment": "roman",
+      "frontage": true,
+      "color": [
+       0.55,
+       0.53,
+       0.5
+      ]
+     },
+     "street": {
+      "label": "Street with pavements",
+      "lanes": 0,
+      "width_m": 7.0,
+      "design_speed_kmh": 10,
+      "max_grade_pct": 12,
+      "surface": "stone_paving",
+      "alignment": "roman",
+      "color": [
+       0.56,
+       0.54,
+       0.5
+      ]
+     },
+     "lane": {
+      "label": "Side street",
+      "lanes": 0,
+      "width_m": 3.5,
+      "design_speed_kmh": 8,
+      "max_grade_pct": 15,
+      "surface": "stone_paving",
+      "alignment": "town_street",
+      "color": [
+       0.58,
+       0.55,
+       0.5
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     10,
+     20
+    ],
+    "depth_m": [
+     18,
+     35
+    ],
+    "setback_front_m": [
+     0,
+     0
+    ],
+    "setback_side_m": 0,
+    "setback_rear_m": 2,
+    "party_walls": true,
+    "max_coverage": 0.85,
+    "centre": "forum",
+    "centre_size_m": [
+     50,
+     90
+    ],
+    "main_street_commercial": 0.6
+   },
+   "fortification": {
+    "kind": "stone_wall",
+    "min_population": 2000,
+    "wall_height_m": 8,
+    "wall_thickness_m": 2.5,
+    "tower_spacing_m": 40,
+    "moat": true,
+    "clear_zone_m": 20,
+    "radius_fraction": 0.85
+   },
+   "services": {
+    "water": "aqueduct",
+    "water_walk_m": 100,
+    "people_per_water_point": 250,
+    "sanitation": "latrine",
+    "farmland_ha_per_person": 0.4,
+    "farmland": "grid",
+    "cemetery": true
+   },
+   "population": {
+    "default": 3000,
+    "range": [
+     100,
+     100000
+    ],
+    "household_size": 5,
+    "density_per_ha": 150
+   },
+   "wealth_mix": {
+    "poor": 0.45,
+    "working": 0.3,
+    "middle": 0.15,
+    "affluent": 0.07,
+    "elite": 0.03
+   },
+   "housing": {
+    "poor": {
+     "insula": 1,
+     "taberna": 0.5
+    },
+    "working": {
+     "taberna": 1,
+     "insula": 0.6,
+     "mudbrick_house": 0.4
+    },
+    "middle": {
+     "mudbrick_house": 1,
+     "taberna": 0.3
+    },
+    "affluent": {
+     "domus": 1
+    },
+    "elite": {
+     "domus": 1
+    }
+   },
+   "civic": [
+    {
+     "building": "temple_classical",
+     "min_population": 300,
+     "per_population": 3000,
+     "max": 6,
+     "placement": "centre"
+    },
+    {
+     "building": "basilica",
+     "min_population": 2000,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "thermae",
+     "min_population": 1500,
+     "per_population": 10000,
+     "max": 4,
+     "placement": "main_street"
+    },
+    {
+     "building": "latrine_block",
+     "min_population": 500,
+     "per_population": 1500,
+     "max": 20,
+     "placement": "main_street"
+    },
+    {
+     "building": "aqueduct_tower",
+     "min_population": 800,
+     "per_population": 400,
+     "max": 60,
+     "placement": "main_street"
+    },
+    {
+     "building": "smithy",
+     "min_population": 200,
+     "per_population": 1500,
+     "max": 8,
+     "placement": "edge"
+    },
+    {
+     "building": "villa_rustica",
+     "min_population": 500,
+     "per_population": 1500,
+     "max": 8,
+     "placement": "outside_wall"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "amphitheatre",
+     "min_population": 8000,
+     "chance": 0.7,
+     "placement": "edge"
+    },
+    {
+     "building": "greek_theatre",
+     "min_population": 4000,
+     "chance": 0.5,
+     "placement": "high_ground"
+    },
+    {
+     "building": "ziggurat",
+     "min_population": 5000,
+     "chance": 0.0,
+     "placement": "centre"
+    },
+    {
+     "building": "pyramid",
+     "min_population": 20000,
+     "chance": 0.0,
+     "placement": "outside_wall"
+    },
+    {
+     "building": "lighthouse_ancient",
+     "min_population": 10000,
+     "chance": 0.4,
+     "placement": "waterfront"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 1.0,
+      "height_m": 2.2,
+      "latch_clear_m": 0.1
+     },
+     "interior": {
+      "width_m": 0.8,
+      "height_m": 2.0,
+      "latch_clear_m": 0.1
+     },
+     "public": {
+      "width_m": 2.4,
+      "height_m": 3.0,
+      "latch_clear_m": 0.2
+     },
+     "bathroom": {
+      "width_m": 0.7,
+      "height_m": 1.9,
+      "latch_clear_m": 0.05
+     }
+    },
+    "corridor_width_m": 1.0,
+    "public_corridor_width_m": 2.4,
+    "main_path_m": 0.8,
+    "access_path_m": 0.55,
+    "lux_factor": 0.01,
+    "max_lights_per_room": 4,
+    "light": {
+     "item": "oil_lamp",
+     "efficiency": 0.35
+    },
+    "ceiling_height_m": 3.0,
+    "exterior_wall_m": 0.5,
+    "interior_wall_m": 0.25,
+    "window_sill_m": 1.4,
+    "window_head_m": 2.2,
+    "accessible": false,
+    "lift_above_floors": 99,
+    "second_stair_occupants": 9999,
+    "switch_height_m": 0,
+    "max_travel_m": 999,
+    "stairs": {
+     "kind": "straight",
+     "max_riser_m": 0.25,
+     "min_tread_m": 0.24,
+     "stride_m": [
+      0.6,
+      0.78
+     ],
+     "min_width_m": 0.8,
+     "min_headroom_m": 1.9,
+     "max_flight_rise_m": 4.5,
+     "min_landing_m": 0.8,
+     "handrail_min_risers": 999,
+     "guard_drop_m": 1.2,
+     "guard_height_m": 0.9,
+     "baluster_gap_m": 0.3
+    }
+   },
+   "materials": {
+    "walls": [
+     "stone_render",
+     "brick",
+     "mudbrick"
+    ],
+    "roofs": [
+     "terracotta"
+    ],
+    "roads": "stone_paving",
+    "wall_colors": [
+     [
+      0.86,
+      0.78,
+      0.65
+     ],
+     [
+      0.8,
+      0.62,
+      0.48
+     ],
+     [
+      0.9,
+      0.86,
+      0.78
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.68,
+      0.33,
+      0.22
+     ]
+    ],
+    "roof": "hip"
+   },
+   "keywords": [
+    "ancient",
+    "classical",
+    "roman",
+    "greek",
+    "antiquity",
+    "egyptian",
+    "babylonian",
+    "pharaoh",
+    "empire",
+    "toga"
+   ]
+  },
+  "medieval": {
+   "label": "Medieval",
+   "years": [
+    500,
+    1500
+   ],
+   "code_compliance": 0.15,
+   "notes": [
+    "Towns grow along roads and round a market place: a widened street, a triangle where roads meet, or a square in planned towns (bastides).",
+    "Burgage plots: narrow street frontage (about 5 to 10 m, often a perch or two) and long back plots (60 to 100 m) with yards, workshops, gardens and wells behind.",
+    "Houses stand gable or eaves to the street with shared side walls, two or three storeys, often a shop or workshop at the front.",
+    "The parish church sits by the market; a castle on high ground or a river bend; mills on the river; walls with towers about every 30 to 60 m and gates where the main roads come in.",
+    "Open fields in long strips round the town; streets 3 to 10 m, wider in the market."
+   ],
+   "site": {
+    "water_distance": [
+     30,
+     600
+    ],
+    "water_weight": 0.8,
+    "flood_freeboard_m": 2.0,
+    "high_ground_weight": 0.5,
+    "max_building_slope_deg": 14
+   },
+   "roads": {
+    "pattern": "organic",
+    "exits": [
+     2,
+     5
+    ],
+    "branch_spacing_m": [
+     40,
+     110
+    ],
+    "branch_length_m": [
+     50,
+     200
+    ],
+    "arterial_class": "high_street",
+    "street_class": "street",
+    "lane_class": "lane",
+    "classes": {
+     "high_street": {
+      "label": "High street",
+      "lanes": 0,
+      "width_m": 10.0,
+      "design_speed_kmh": 10,
+      "max_grade_pct": 12,
+      "surface": "cobbles",
+      "alignment": "town_street",
+      "color": [
+       0.5,
+       0.47,
+       0.42
+      ]
+     },
+     "road": {
+      "label": "Cart road",
+      "lanes": 0,
+      "width_m": 4.0,
+      "design_speed_kmh": 10,
+      "max_grade_pct": 12,
+      "surface": "dirt",
+      "alignment": "contour",
+      "frontage": false,
+      "color": [
+       0.5,
+       0.42,
+       0.32
+      ]
+     },
+     "street": {
+      "label": "Street",
+      "lanes": 0,
+      "width_m": 5.5,
+      "design_speed_kmh": 8,
+      "max_grade_pct": 15,
+      "surface": "cobbles",
+      "alignment": "town_street",
+      "color": [
+       0.52,
+       0.48,
+       0.42
+      ]
+     },
+     "lane": {
+      "label": "Lane",
+      "lanes": 0,
+      "width_m": 3.0,
+      "design_speed_kmh": 5,
+      "max_grade_pct": 20,
+      "surface": "dirt",
+      "alignment": "town_street",
+      "color": [
+       0.52,
+       0.45,
+       0.35
+      ]
+     },
+     "path": {
+      "label": "Path",
+      "lanes": 0,
+      "width_m": 1.5,
+      "design_speed_kmh": 5,
+      "max_grade_pct": 30,
+      "surface": "dirt",
+      "alignment": "footpath",
+      "frontage": false,
+      "color": [
+       0.52,
+       0.45,
+       0.33
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     5,
+     10
+    ],
+    "depth_m": [
+     40,
+     80
+    ],
+    "setback_front_m": [
+     0,
+     0.5
+    ],
+    "setback_side_m": 0,
+    "setback_rear_m": 15,
+    "party_walls": true,
+    "max_coverage": 0.45,
+    "centre": "market_square",
+    "centre_size_m": [
+     35,
+     70
+    ],
+    "main_street_frontage_scale": 0.9,
+    "main_street_commercial": 0.5
+   },
+   "fortification": {
+    "kind": "stone_wall",
+    "min_population": 1000,
+    "wall_height_m": 8,
+    "wall_thickness_m": 2,
+    "tower_spacing_m": 45,
+    "moat": true,
+    "clear_zone_m": 15,
+    "radius_fraction": 0.8
+   },
+   "services": {
+    "water": "wells",
+    "water_walk_m": 120,
+    "people_per_water_point": 120,
+    "sanitation": "privy",
+    "farmland_ha_per_person": 0.6,
+    "farmland": "strips",
+    "cemetery": true
+   },
+   "population": {
+    "default": 1200,
+    "range": [
+     30,
+     60000
+    ],
+    "household_size": 5,
+    "density_per_ha": 120
+   },
+   "wealth_mix": {
+    "poor": 0.5,
+    "working": 0.3,
+    "middle": 0.13,
+    "affluent": 0.05,
+    "elite": 0.02
+   },
+   "housing": {
+    "poor": {
+     "cottage": 1,
+     "peasant_longhouse": 0.6
+    },
+    "working": {
+     "burgage_house": 1,
+     "cottage": 0.4
+    },
+    "middle": {
+     "burgage_house": 1
+    },
+    "affluent": {
+     "merchant_house": 1
+    },
+    "elite": {
+     "manor_house": 1,
+     "merchant_house": 0.5
+    }
+   },
+   "civic": [
+    {
+     "building": "chapel",
+     "min_population": 60,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "parish_church",
+     "min_population": 250,
+     "per_population": 1500,
+     "max": 12,
+     "placement": "centre"
+    },
+    {
+     "building": "smithy",
+     "min_population": 80,
+     "per_population": 600,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "inn",
+     "min_population": 300,
+     "per_population": 800,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "watermill",
+     "min_population": 150,
+     "per_population": 1500,
+     "max": 6,
+     "placement": "waterfront"
+    },
+    {
+     "building": "tithe_barn",
+     "min_population": 100,
+     "max": 1,
+     "placement": "edge"
+    },
+    {
+     "building": "market_hall",
+     "min_population": 800,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "guildhall",
+     "min_population": 2500,
+     "per_population": 8000,
+     "max": 3,
+     "placement": "centre"
+    },
+    {
+     "building": "windmill",
+     "min_population": 400,
+     "per_population": 2000,
+     "max": 4,
+     "placement": "high_ground"
+    },
+    {
+     "building": "monastery",
+     "min_population": 2000,
+     "per_population": 10000,
+     "max": 3,
+     "placement": "edge"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "castle_keep",
+     "min_population": 500,
+     "chance": 0.6,
+     "placement": "high_ground"
+    },
+    {
+     "building": "cathedral",
+     "min_population": 5000,
+     "chance": 0.6,
+     "placement": "centre"
+    },
+    {
+     "building": "manor_house",
+     "min_population": 40,
+     "chance": 0.7,
+     "placement": "edge",
+     "max": 1
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 0.95,
+      "height_m": 1.9,
+      "latch_clear_m": 0.1
+     },
+     "interior": {
+      "width_m": 0.75,
+      "height_m": 1.85,
+      "latch_clear_m": 0.1
+     },
+     "bathroom": {
+      "width_m": 0.65,
+      "height_m": 1.8,
+      "latch_clear_m": 0.05
+     },
+     "closet": {
+      "width_m": 0.6,
+      "height_m": 1.8,
+      "latch_clear_m": 0.05
+     },
+     "service": {
+      "width_m": 1.6,
+      "height_m": 2.2,
+      "latch_clear_m": 0.1
+     },
+     "public": {
+      "width_m": 1.8,
+      "height_m": 2.6,
+      "latch_clear_m": 0.2
+     }
+    },
+    "corridor_width_m": 0.9,
+    "public_corridor_width_m": 1.5,
+    "main_path_m": 0.75,
+    "access_path_m": 0.55,
+    "lux_factor": 0.012,
+    "max_lights_per_room": 6,
+    "light": {
+     "item": "candle_sconce",
+     "efficiency": 0.35
+    },
+    "ceiling_height_m": 2.3,
+    "exterior_wall_m": 0.45,
+    "interior_wall_m": 0.15,
+    "window_sill_m": 1.0,
+    "window_head_m": 1.9,
+    "accessible": false,
+    "lift_above_floors": 99,
+    "second_stair_occupants": 9999,
+    "switch_height_m": 0,
+    "max_travel_m": 999,
+    "stairs": {
+     "kind": "straight",
+     "max_riser_m": 0.22,
+     "min_tread_m": 0.22,
+     "stride_m": [
+      0.6,
+      0.72
+     ],
+     "min_width_m": 0.75,
+     "min_headroom_m": 1.9,
+     "max_flight_rise_m": 4.0,
+     "min_landing_m": 0.75,
+     "handrail_min_risers": 8,
+     "handrail_height": [
+      0.85,
+      1.0
+     ],
+     "both_sides_width_m": 99,
+     "guard_drop_m": 1.0,
+     "guard_height_m": 0.9,
+     "baluster_gap_m": 0.2
+    }
+   },
+   "materials": {
+    "walls": [
+     "timber_frame",
+     "stone",
+     "wattle_daub"
+    ],
+    "roofs": [
+     "thatch",
+     "slate",
+     "clay_tile"
+    ],
+    "roads": "cobbles",
+    "wall_colors": [
+     [
+      0.9,
+      0.86,
+      0.76
+     ],
+     [
+      0.74,
+      0.7,
+      0.62
+     ],
+     [
+      0.82,
+      0.76,
+      0.64
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.6,
+      0.52,
+      0.3
+     ],
+     [
+      0.4,
+      0.38,
+      0.4
+     ],
+     [
+      0.55,
+      0.3,
+      0.22
+     ]
+    ],
+    "roof": "gable"
+   },
+   "keywords": [
+    "medieval",
+    "middle ages",
+    "feudal",
+    "castle",
+    "knights",
+    "viking",
+    "crusader",
+    "gothic",
+    "dark ages",
+    "norman",
+    "samurai"
+   ]
+  },
+  "early_modern": {
+   "label": "Early modern (Renaissance to Georgian)",
+   "years": [
+    1500,
+    1800
+   ],
+   "code_compliance": 0.3,
+   "notes": [
+    "Old organic cores keep their streets; new quarters are laid out in squares and straight axes.",
+    "Artillery forts replace tall walls: low thick ramparts with angled bastions (the trace italienne) and a cleared glacis.",
+    "Terraced town houses of three or four storeys, a basement kitchen and the best rooms on the first floor.",
+    "Theatres, palaces, domed churches; windmills on the edge."
+   ],
+   "roads": {
+    "pattern": "radial",
+    "rings": [
+     0.45,
+     0.8
+    ],
+    "exits": [
+     3,
+     6
+    ],
+    "arterial_class": "avenue",
+    "street_class": "street",
+    "lane_class": "lane",
+    "classes": {
+     "avenue": {
+      "label": "Avenue",
+      "lanes": 0,
+      "width_m": 14.0,
+      "design_speed_kmh": 15,
+      "max_grade_pct": 8,
+      "surface": "cobbles",
+      "alignment": "boulevard",
+      "color": [
+       0.52,
+       0.5,
+       0.46
+      ]
+     },
+     "street": {
+      "label": "Street",
+      "lanes": 0,
+      "width_m": 8.0,
+      "design_speed_kmh": 12,
+      "max_grade_pct": 12,
+      "surface": "cobbles",
+      "alignment": "town_street",
+      "color": [
+       0.52,
+       0.49,
+       0.44
+      ]
+     },
+     "lane": {
+      "label": "Lane",
+      "lanes": 0,
+      "width_m": 4.0,
+      "design_speed_kmh": 8,
+      "max_grade_pct": 15,
+      "surface": "cobbles",
+      "alignment": "town_street",
+      "color": [
+       0.53,
+       0.5,
+       0.44
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     6,
+     10
+    ],
+    "depth_m": [
+     25,
+     45
+    ],
+    "setback_front_m": [
+     0,
+     1
+    ],
+    "setback_side_m": 0,
+    "setback_rear_m": 8,
+    "party_walls": true,
+    "max_coverage": 0.6,
+    "centre": "plaza",
+    "centre_size_m": [
+     50,
+     100
+    ],
+    "main_street_commercial": 0.5
+   },
+   "fortification": {
+    "kind": "bastion",
+    "min_population": 3000,
+    "wall_height_m": 7,
+    "wall_thickness_m": 10,
+    "tower_spacing_m": 0,
+    "bastions": 6,
+    "moat": true,
+    "clear_zone_m": 80,
+    "radius_fraction": 0.85
+   },
+   "services": {
+    "water": "wells",
+    "water_walk_m": 150,
+    "people_per_water_point": 200,
+    "sanitation": "privy",
+    "farmland_ha_per_person": 0.4,
+    "farmland": "open_field",
+    "cemetery": true
+   },
+   "population": {
+    "default": 5000,
+    "range": [
+     50,
+     300000
+    ],
+    "household_size": 5,
+    "density_per_ha": 150
+   },
+   "wealth_mix": {
+    "poor": 0.45,
+    "working": 0.3,
+    "middle": 0.15,
+    "affluent": 0.07,
+    "elite": 0.03
+   },
+   "housing": {
+    "poor": {
+     "cottage": 0.5,
+     "terraced_house": 1
+    },
+    "working": {
+     "terraced_house": 1,
+     "burgage_house": 0.5
+    },
+    "middle": {
+     "townhouse_georgian": 1
+    },
+    "affluent": {
+     "townhouse_georgian": 1
+    },
+    "elite": {
+     "mansion": 1,
+     "townhouse_georgian": 0.5
+    }
+   },
+   "civic": [
+    {
+     "building": "parish_church",
+     "min_population": 250,
+     "per_population": 2500,
+     "max": 20,
+     "placement": "centre"
+    },
+    {
+     "building": "inn",
+     "min_population": 300,
+     "per_population": 1000,
+     "max": 15,
+     "placement": "main_street"
+    },
+    {
+     "building": "smithy",
+     "min_population": 100,
+     "per_population": 1500,
+     "max": 10,
+     "placement": "edge"
+    },
+    {
+     "building": "market_hall",
+     "min_population": 800,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "town_hall",
+     "min_population": 2000,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "windmill",
+     "min_population": 300,
+     "per_population": 2500,
+     "max": 6,
+     "placement": "high_ground"
+    },
+    {
+     "building": "watermill",
+     "min_population": 300,
+     "per_population": 3000,
+     "max": 4,
+     "placement": "waterfront"
+    },
+    {
+     "building": "school",
+     "min_population": 3000,
+     "per_population": 8000,
+     "max": 6,
+     "placement": "any"
+    },
+    {
+     "building": "warehouse",
+     "min_population": 3000,
+     "per_population": 6000,
+     "max": 8,
+     "placement": "waterfront"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "baroque_church",
+     "min_population": 5000,
+     "chance": 0.6,
+     "placement": "centre"
+    },
+    {
+     "building": "palace",
+     "min_population": 20000,
+     "chance": 0.5,
+     "placement": "edge"
+    },
+    {
+     "building": "playhouse",
+     "min_population": 8000,
+     "chance": 0.6,
+     "placement": "main_street"
+    },
+    {
+     "building": "cathedral",
+     "min_population": 10000,
+     "chance": 0.4,
+     "placement": "centre"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 1.0,
+      "height_m": 2.1,
+      "latch_clear_m": 0.15
+     },
+     "interior": {
+      "width_m": 0.8,
+      "height_m": 2.0,
+      "latch_clear_m": 0.15
+     },
+     "bathroom": {
+      "width_m": 0.7,
+      "height_m": 1.95,
+      "latch_clear_m": 0.1
+     },
+     "public": {
+      "width_m": 2.0,
+      "height_m": 2.8,
+      "latch_clear_m": 0.3
+     }
+    },
+    "corridor_width_m": 1.0,
+    "public_corridor_width_m": 1.8,
+    "main_path_m": 0.8,
+    "access_path_m": 0.6,
+    "lux_factor": 0.02,
+    "max_lights_per_room": 8,
+    "light": {
+     "item": "candle_sconce",
+     "efficiency": 0.4
+    },
+    "ceiling_height_m": 2.9,
+    "exterior_wall_m": 0.4,
+    "interior_wall_m": 0.15,
+    "window_sill_m": 0.75,
+    "window_head_m": 2.4,
+    "accessible": false,
+    "lift_above_floors": 99,
+    "second_stair_occupants": 9999,
+    "switch_height_m": 0,
+    "max_travel_m": 999,
+    "stairs": {
+     "kind": "u",
+     "max_riser_m": 0.2,
+     "min_tread_m": 0.25,
+     "stride_m": [
+      0.6,
+      0.68
+     ],
+     "min_width_m": 0.85,
+     "min_headroom_m": 2.0,
+     "max_flight_rise_m": 3.2,
+     "min_landing_m": 0.85,
+     "handrail_min_risers": 4,
+     "handrail_height": [
+      0.85,
+      1.0
+     ],
+     "both_sides_width_m": 99,
+     "guard_drop_m": 0.8,
+     "guard_height_m": 0.9,
+     "baluster_gap_m": 0.15
+    }
+   },
+   "materials": {
+    "walls": [
+     "brick",
+     "stone",
+     "stucco"
+    ],
+    "roofs": [
+     "slate",
+     "clay_tile"
+    ],
+    "roads": "cobbles",
+    "wall_colors": [
+     [
+      0.62,
+      0.36,
+      0.28
+     ],
+     [
+      0.86,
+      0.82,
+      0.72
+     ],
+     [
+      0.78,
+      0.74,
+      0.64
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.3,
+      0.3,
+      0.33
+     ],
+     [
+      0.55,
+      0.3,
+      0.22
+     ]
+    ],
+    "roof": "hip"
+   },
+   "keywords": [
+    "renaissance",
+    "early modern",
+    "baroque",
+    "georgian",
+    "colonial",
+    "tudor",
+    "elizabethan",
+    "17th century",
+    "18th century",
+    "edo period",
+    "pirate"
+   ]
+  },
+  "industrial": {
+   "label": "Industrial (1800 to 1920)",
+   "years": [
+    1800,
+    1920
+   ],
+   "code_compliance": 0.45,
+   "notes": [
+    "Railways and factories reshape towns: mills and works along rivers, canals and the railway, workers' terraces packed beside them.",
+    "By-law terraces after the 1870s: 4 to 5 m frontages on grid streets at least 36 ft (11 m) wide, back alleys, a privy in the yard, later indoor bathrooms.",
+    "The well-off move upwind to villas (the 'West End'); tenements in big cities.",
+    "Piped water, sewers, gas street lighting, parks, board schools, town halls with clock towers, railway stations."
+   ],
+   "roads": {
+    "pattern": "grid",
+    "grid_spacing_m": [
+     70,
+     110
+    ],
+    "grid_orientation": "river",
+    "exits": [
+     3,
+     6
+    ],
+    "arterial_class": "main",
+    "street_class": "street",
+    "lane_class": "lane",
+    "classes": {
+     "main": {
+      "label": "Main road",
+      "lanes": 2,
+      "lane_width_m": 3.5,
+      "shoulder_m": 0,
+      "sidewalk_m": 2.5,
+      "design_speed_kmh": 30,
+      "max_grade_pct": 8,
+      "surface": "setts",
+      "alignment": "town_street",
+      "color": [
+       0.38,
+       0.37,
+       0.36
+      ]
+     },
+     "street": {
+      "label": "Street",
+      "lanes": 2,
+      "lane_width_m": 3.0,
+      "shoulder_m": 0,
+      "sidewalk_m": 1.8,
+      "design_speed_kmh": 25,
+      "max_grade_pct": 12,
+      "surface": "setts",
+      "alignment": "town_street",
+      "color": [
+       0.4,
+       0.39,
+       0.38
+      ]
+     },
+     "lane": {
+      "label": "Back alley",
+      "lanes": 0,
+      "width_m": 3.0,
+      "design_speed_kmh": 10,
+      "max_grade_pct": 15,
+      "surface": "setts",
+      "alignment": "town_street",
+      "frontage": false,
+      "color": [
+       0.42,
+       0.4,
+       0.38
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     4.5,
+     7
+    ],
+    "depth_m": [
+     12,
+     25
+    ],
+    "setback_front_m": [
+     0,
+     2
+    ],
+    "setback_side_m": 0,
+    "setback_rear_m": 4,
+    "party_walls": true,
+    "max_coverage": 0.6,
+    "centre": "plaza",
+    "centre_size_m": [
+     30,
+     60
+    ],
+    "main_street_commercial": 0.6
+   },
+   "fortification": {
+    "kind": "none"
+   },
+   "services": {
+    "water": "standpipe",
+    "water_walk_m": 200,
+    "people_per_water_point": 300,
+    "sanitation": "sewer",
+    "farmland_ha_per_person": 0.0,
+    "cemetery": true,
+    "street_light_spacing_m": 40,
+    "hydrant_spacing_m": 150
+   },
+   "population": {
+    "default": 15000,
+    "range": [
+     200,
+     2000000
+    ],
+    "household_size": 5,
+    "density_per_ha": 200
+   },
+   "wealth_mix": {
+    "poor": 0.45,
+    "working": 0.35,
+    "middle": 0.12,
+    "affluent": 0.06,
+    "elite": 0.02
+   },
+   "housing": {
+    "poor": {
+     "tenement": 0.6,
+     "terraced_house": 1
+    },
+    "working": {
+     "terraced_house": 1
+    },
+    "middle": {
+     "villa_victorian": 0.6,
+     "terraced_house": 0.5,
+     "shop_house": 0.4
+    },
+    "affluent": {
+     "villa_victorian": 1
+    },
+    "elite": {
+     "mansion": 1
+    }
+   },
+   "civic": [
+    {
+     "building": "church_modern",
+     "min_population": 300,
+     "per_population": 3000,
+     "max": 30,
+     "placement": "any"
+    },
+    {
+     "building": "pub",
+     "min_population": 100,
+     "per_population": 500,
+     "max": 80,
+     "placement": "main_street"
+    },
+    {
+     "building": "shop_house",
+     "min_population": 100,
+     "per_population": 150,
+     "max": 200,
+     "placement": "main_street"
+    },
+    {
+     "building": "school",
+     "min_population": 600,
+     "per_population": 3000,
+     "max": 30,
+     "placement": "any"
+    },
+    {
+     "building": "factory",
+     "min_population": 1000,
+     "per_population": 3000,
+     "max": 40,
+     "placement": "waterfront"
+    },
+    {
+     "building": "warehouse",
+     "min_population": 2000,
+     "per_population": 5000,
+     "max": 20,
+     "placement": "waterfront"
+    },
+    {
+     "building": "town_hall",
+     "min_population": 3000,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "railway_station",
+     "min_population": 1500,
+     "per_population": 80000,
+     "max": 6,
+     "placement": "edge"
+    },
+    {
+     "building": "police_station",
+     "min_population": 5000,
+     "per_population": 30000,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "fire_station",
+     "min_population": 5000,
+     "per_population": 25000,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "post_office",
+     "min_population": 1000,
+     "per_population": 15000,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "hospital",
+     "min_population": 15000,
+     "per_population": 80000,
+     "max": 6,
+     "placement": "edge"
+    },
+    {
+     "building": "library",
+     "min_population": 10000,
+     "per_population": 50000,
+     "max": 6,
+     "placement": "centre"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "gasometer",
+     "min_population": 10000,
+     "chance": 0.6,
+     "placement": "waterfront",
+     "max": 2
+    },
+    {
+     "building": "clock_tower",
+     "min_population": 5000,
+     "chance": 0.4,
+     "placement": "centre"
+    },
+    {
+     "building": "playhouse",
+     "min_population": 20000,
+     "chance": 0.8,
+     "placement": "centre"
+    },
+    {
+     "building": "museum",
+     "min_population": 50000,
+     "chance": 0.6,
+     "placement": "centre"
+    },
+    {
+     "building": "cathedral",
+     "min_population": 40000,
+     "chance": 0.3,
+     "placement": "centre"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 0.9,
+      "height_m": 2.1,
+      "latch_clear_m": 0.15
+     },
+     "interior": {
+      "width_m": 0.76,
+      "height_m": 2.0,
+      "latch_clear_m": 0.15
+     },
+     "bathroom": {
+      "width_m": 0.7,
+      "height_m": 2.0,
+      "latch_clear_m": 0.1
+     },
+     "public": {
+      "width_m": 1.8,
+      "height_m": 2.4,
+      "latch_clear_m": 0.3
+     }
+    },
+    "corridor_width_m": 0.9,
+    "public_corridor_width_m": 1.8,
+    "main_path_m": 0.8,
+    "access_path_m": 0.6,
+    "lux_factor": 0.12,
+    "max_lights_per_room": 8,
+    "light": {
+     "item": "gas_lamp",
+     "efficiency": 0.35
+    },
+    "ceiling_height_m": 2.7,
+    "exterior_wall_m": 0.35,
+    "interior_wall_m": 0.12,
+    "window_sill_m": 0.8,
+    "window_head_m": 2.3,
+    "accessible": false,
+    "lift_above_floors": 99,
+    "second_stair_occupants": 200,
+    "switch_height_m": 0,
+    "max_travel_m": 90,
+    "stairs": {
+     "kind": "u",
+     "max_riser_m": 0.2,
+     "min_tread_m": 0.24,
+     "stride_m": [
+      0.6,
+      0.68
+     ],
+     "min_width_m": 0.85,
+     "min_headroom_m": 2.0,
+     "max_flight_rise_m": 3.2,
+     "min_landing_m": 0.85,
+     "handrail_min_risers": 4,
+     "handrail_height": [
+      0.85,
+      0.95
+     ],
+     "both_sides_width_m": 1.5,
+     "guard_drop_m": 0.8,
+     "guard_height_m": 0.9,
+     "baluster_gap_m": 0.13
+    }
+   },
+   "materials": {
+    "walls": [
+     "brick"
+    ],
+    "roofs": [
+     "slate"
+    ],
+    "roads": "setts",
+    "wall_colors": [
+     [
+      0.6,
+      0.34,
+      0.26
+     ],
+     [
+      0.55,
+      0.32,
+      0.25
+     ],
+     [
+      0.68,
+      0.45,
+      0.34
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.3,
+      0.3,
+      0.33
+     ]
+    ],
+    "roof": "gable"
+   },
+   "keywords": [
+    "industrial",
+    "victorian",
+    "steam",
+    "19th century",
+    "edwardian",
+    "factory town",
+    "mill town",
+    "gaslight",
+    "steampunk",
+    "wild west"
+   ]
+  },
+  "modern": {
+   "label": "Modern (1920 to today)",
+   "years": [
+    1920,
+    2030
+   ],
+   "code_compliance": 1.0,
+   "notes": [
+    "Zoning separates uses: a commercial core (high-rise in big cities), apartments round it, suburbs of detached houses on curving streets and cul-de-sacs, industry by the highway and rail.",
+    "Roads are designed for cars: lane widths 3.0 to 3.7 m, curve radius from design speed (R = V^2 / 127(e + f)), grades up to 5 to 8 % on main roads.",
+    "Every place needs services in proportion to its people: schools, clinics, hospitals, police and fire stations, shops, gas stations, parks; big cities add metro lines, airports, stadiums and towers.",
+    "Interiors follow codes: IRC/IBC stairs (riser 196 mm max at home, 178 mm in public), 914 mm minimum stair and hall widths, guards from 762 mm drops, IBC plumbing fixture counts, ADA turning circles and door widths."
+   ],
+   "roads": {
+    "pattern": "grid",
+    "grid_spacing_m": [
+     100,
+     200
+    ],
+    "grid_orientation": "north",
+    "exits": [
+     3,
+     6
+    ],
+    "arterial_class": "main",
+    "street_class": "street",
+    "lane_class": "lane"
+   },
+   "layout": {
+    "frontage_m": [
+     12,
+     22
+    ],
+    "depth_m": [
+     28,
+     45
+    ],
+    "setback_front_m": [
+     4.5,
+     8
+    ],
+    "setback_side_m": 1.5,
+    "setback_rear_m": 6,
+    "party_walls": false,
+    "max_coverage": 0.45,
+    "min_building_gap_m": 3.0,
+    "centre": "plaza",
+    "centre_size_m": [
+     40,
+     80
+    ],
+    "main_street_commercial": 0.5
+   },
+   "fortification": {
+    "kind": "none"
+   },
+   "services": {
+    "water": "piped",
+    "water_walk_m": 0,
+    "sanitation": "sewer",
+    "farmland_ha_per_person": 0,
+    "cemetery": true,
+    "street_light_spacing_m": 35,
+    "bus_stop_spacing_m": 400,
+    "hydrant_spacing_m": 120,
+    "metro_min_population": 600000,
+    "metro_station_spacing_m": 900,
+    "parking_per_dwelling": 1.5
+   },
+   "population": {
+    "default": 20000,
+    "range": [
+     50,
+     5000000
+    ],
+    "household_size": 2.5,
+    "density_per_ha": 35
+   },
+   "wealth_mix": {
+    "poor": 0.15,
+    "working": 0.3,
+    "middle": 0.35,
+    "affluent": 0.15,
+    "elite": 0.05
+   },
+   "housing": {
+    "poor": {
+     "apartment_block": 1
+    },
+    "working": {
+     "apartment_block": 0.6,
+     "townhouse_modern": 0.6,
+     "bungalow": 0.6
+    },
+    "middle": {
+     "suburban_house": 1,
+     "townhouse_modern": 0.3,
+     "bungalow": 0.3
+    },
+    "affluent": {
+     "suburban_house": 0.6,
+     "luxury_villa": 0.6
+    },
+    "elite": {
+     "luxury_villa": 1,
+     "mansion": 0.5
+    }
+   },
+   "civic": [
+    {
+     "building": "gas_station",
+     "min_population": 150,
+     "per_population": 4000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "church_modern",
+     "min_population": 200,
+     "per_population": 4000,
+     "max": 40,
+     "placement": "any"
+    },
+    {
+     "building": "restaurant",
+     "min_population": 200,
+     "per_population": 1200,
+     "max": 80,
+     "placement": "main_street"
+    },
+    {
+     "building": "shop_house",
+     "min_population": 100,
+     "per_population": 400,
+     "max": 120,
+     "placement": "main_street"
+    },
+    {
+     "building": "post_office",
+     "min_population": 500,
+     "per_population": 20000,
+     "max": 10,
+     "placement": "main_street"
+    },
+    {
+     "building": "school",
+     "min_population": 600,
+     "per_population": 3500,
+     "max": 60,
+     "placement": "any"
+    },
+    {
+     "building": "clinic",
+     "min_population": 1500,
+     "per_population": 8000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "fire_station",
+     "min_population": 800,
+     "per_population": 15000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "police_station",
+     "min_population": 3000,
+     "per_population": 30000,
+     "max": 30,
+     "placement": "main_street"
+    },
+    {
+     "building": "supermarket",
+     "min_population": 1500,
+     "per_population": 6000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "library",
+     "min_population": 4000,
+     "per_population": 30000,
+     "max": 20,
+     "placement": "centre"
+    },
+    {
+     "building": "town_hall",
+     "min_population": 3000,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "motel",
+     "min_population": 500,
+     "per_population": 10000,
+     "max": 6,
+     "placement": "edge"
+    },
+    {
+     "building": "hotel",
+     "min_population": 8000,
+     "per_population": 20000,
+     "max": 30,
+     "placement": "centre"
+    },
+    {
+     "building": "office_block",
+     "min_population": 8000,
+     "per_population": 4000,
+     "max": 120,
+     "placement": "centre"
+    },
+    {
+     "building": "hospital",
+     "min_population": 15000,
+     "per_population": 60000,
+     "max": 30,
+     "placement": "edge"
+    },
+    {
+     "building": "cinema",
+     "min_population": 10000,
+     "per_population": 50000,
+     "max": 12,
+     "placement": "main_street"
+    },
+    {
+     "building": "bus_station",
+     "min_population": 20000,
+     "per_population": 300000,
+     "max": 4,
+     "placement": "centre"
+    },
+    {
+     "building": "train_station_modern",
+     "min_population": 15000,
+     "per_population": 200000,
+     "max": 8,
+     "placement": "edge"
+    },
+    {
+     "building": "warehouse",
+     "min_population": 3000,
+     "per_population": 6000,
+     "max": 60,
+     "placement": "edge"
+    },
+    {
+     "building": "factory",
+     "min_population": 5000,
+     "per_population": 10000,
+     "max": 40,
+     "placement": "edge"
+    },
+    {
+     "building": "parking_garage",
+     "min_population": 40000,
+     "per_population": 40000,
+     "max": 30,
+     "placement": "centre"
+    },
+    {
+     "building": "data_center",
+     "min_population": 100000,
+     "per_population": 400000,
+     "max": 4,
+     "placement": "edge"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "airstrip",
+     "min_population": 300,
+     "chance": 0.2,
+     "placement": "outside",
+     "max": 1
+    },
+    {
+     "building": "regional_airport",
+     "min_population": 40000,
+     "chance": 0.75,
+     "placement": "outside",
+     "max": 1
+    },
+    {
+     "building": "international_airport",
+     "min_population": 700000,
+     "chance": 0.95,
+     "placement": "outside",
+     "max": 1
+    },
+    {
+     "building": "stadium",
+     "min_population": 60000,
+     "chance": 0.7,
+     "placement": "edge",
+     "max": 2
+    },
+    {
+     "building": "arena",
+     "min_population": 150000,
+     "chance": 0.6,
+     "placement": "centre"
+    },
+    {
+     "building": "shopping_mall",
+     "min_population": 30000,
+     "chance": 0.7,
+     "placement": "edge",
+     "max": 3
+    },
+    {
+     "building": "skyscraper",
+     "min_population": 150000,
+     "chance": 0.95,
+     "placement": "centre",
+     "max": 14
+    },
+    {
+     "building": "highrise_residential",
+     "min_population": 80000,
+     "chance": 0.8,
+     "placement": "centre",
+     "max": 20
+    },
+    {
+     "building": "opera_house",
+     "min_population": 400000,
+     "chance": 0.5,
+     "placement": "waterfront",
+     "wealth": [
+      "middle",
+      "affluent",
+      "elite"
+     ]
+    },
+    {
+     "building": "concert_hall",
+     "min_population": 250000,
+     "chance": 0.4,
+     "placement": "centre",
+     "wealth": [
+      "middle",
+      "affluent",
+      "elite"
+     ]
+    },
+    {
+     "building": "museum",
+     "min_population": 50000,
+     "chance": 0.7,
+     "placement": "centre",
+     "max": 3
+    },
+    {
+     "building": "university",
+     "min_population": 80000,
+     "chance": 0.7,
+     "placement": "edge"
+    },
+    {
+     "building": "tv_tower",
+     "min_population": 300000,
+     "chance": 0.35,
+     "placement": "high_ground"
+    },
+    {
+     "building": "racetrack",
+     "min_population": 100000,
+     "chance": 0.25,
+     "placement": "outside"
+    },
+    {
+     "building": "power_station",
+     "min_population": 100000,
+     "chance": 0.4,
+     "placement": "waterfront"
+    },
+    {
+     "building": "cathedral",
+     "min_population": 100000,
+     "chance": 0.3,
+     "placement": "centre"
+    },
+    {
+     "building": "lighthouse",
+     "min_population": 200,
+     "chance": 0.4,
+     "placement": "waterfront"
+    }
+   ],
+   "interior": {
+    "corridor_width_m": 0.914,
+    "public_corridor_width_m": 1.83,
+    "main_path_m": 0.914,
+    "access_path_m": 0.762,
+    "lux_factor": 1.0,
+    "max_lights_per_room": 40,
+    "light": {
+     "item": "led_ceiling",
+     "efficiency": 0.45
+    },
+    "ceiling_height_m": 2.44,
+    "exterior_wall_m": 0.3,
+    "interior_wall_m": 0.12,
+    "window_sill_m": 0.9,
+    "window_head_m": 2.1,
+    "accessible": true,
+    "turning_circle_m": 1.525,
+    "lift_above_floors": 1,
+    "second_stair_occupants": 49,
+    "switch_height_m": 1.2,
+    "max_travel_m": 60,
+    "stairs": {
+     "kind": "u",
+     "max_riser_m": 0.196,
+     "min_tread_m": 0.254,
+     "stride_m": [
+      0.6,
+      0.66
+     ],
+     "min_width_m": 0.914,
+     "min_headroom_m": 2.032,
+     "max_flight_rise_m": 3.66,
+     "min_landing_m": 0.914,
+     "handrail_min_risers": 4,
+     "handrail_height": [
+      0.864,
+      0.965
+     ],
+     "both_sides_width_m": 1.12,
+     "guard_drop_m": 0.762,
+     "guard_height_m": 0.914,
+     "baluster_gap_m": 0.1
+    }
+   },
+   "materials": {
+    "walls": [
+     "render",
+     "brick",
+     "siding",
+     "concrete",
+     "glass"
+    ],
+    "roofs": [
+     "asphalt_shingle",
+     "tile",
+     "membrane"
+    ],
+    "roads": "asphalt",
+    "wall_colors": [
+     [
+      0.88,
+      0.86,
+      0.8
+     ],
+     [
+      0.7,
+      0.45,
+      0.35
+     ],
+     [
+      0.78,
+      0.8,
+      0.82
+     ],
+     [
+      0.9,
+      0.88,
+      0.84
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.3,
+      0.3,
+      0.32
+     ],
+     [
+      0.5,
+      0.3,
+      0.24
+     ],
+     [
+      0.4,
+      0.4,
+      0.42
+     ]
+    ],
+    "roof": "gable"
+   },
+   "keywords": [
+    "modern",
+    "contemporary",
+    "today",
+    "present",
+    "20th century",
+    "21st century",
+    "current",
+    "now",
+    "present day"
+   ]
+  },
+  "near_future": {
+   "label": "Near future (2030 to 2100)",
+   "years": [
+    2030,
+    2100
+   ],
+   "code_compliance": 1.0,
+   "notes": [
+    "Transit-oriented: mid-rise mass-timber blocks round transit hubs, most daily needs within a 15-minute walk.",
+    "Fewer car lanes, wide sidewalks and cycle tracks; drone ports and air taxis; vertical farms.",
+    "Universal design throughout: 900 mm clear doors, 1.2 m halls, lifts in any public building over one floor."
+   ],
+   "roads": {
+    "pattern": "grid",
+    "grid_spacing_m": [
+     80,
+     130
+    ],
+    "exits": [
+     3,
+     6
+    ],
+    "classes": {
+     "main": {
+      "label": "Transit avenue",
+      "lanes": 2,
+      "lane_width_m": 3.3,
+      "shoulder_m": 2.0,
+      "sidewalk_m": 4.0,
+      "design_speed_kmh": 40,
+      "max_grade_pct": 6,
+      "surface": "permeable",
+      "alignment": "suburban",
+      "color": [
+       0.3,
+       0.32,
+       0.32
+      ]
+     },
+     "street": {
+      "label": "Shared street",
+      "lanes": 1,
+      "lane_width_m": 3.5,
+      "shoulder_m": 1.5,
+      "sidewalk_m": 3.0,
+      "design_speed_kmh": 25,
+      "max_grade_pct": 8,
+      "surface": "permeable",
+      "alignment": "town_street",
+      "color": [
+       0.4,
+       0.42,
+       0.4
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     14,
+     30
+    ],
+    "depth_m": [
+     25,
+     40
+    ],
+    "setback_front_m": [
+     2,
+     4
+    ],
+    "setback_side_m": 2,
+    "max_coverage": 0.55,
+    "centre": "plaza",
+    "centre_size_m": [
+     60,
+     100
+    ],
+    "main_street_commercial": 0.7
+   },
+   "fortification": {
+    "kind": "none"
+   },
+   "services": {
+    "water": "piped",
+    "water_walk_m": 0,
+    "sanitation": "sewer",
+    "cemetery": false,
+    "street_light_spacing_m": 30,
+    "bus_stop_spacing_m": 300,
+    "hydrant_spacing_m": 120,
+    "metro_min_population": 250000,
+    "metro_station_spacing_m": 800,
+    "parking_per_dwelling": 0.4
+   },
+   "population": {
+    "default": 40000,
+    "range": [
+     100,
+     5000000
+    ],
+    "household_size": 2.2,
+    "density_per_ha": 90
+   },
+   "wealth_mix": {
+    "poor": 0.1,
+    "working": 0.3,
+    "middle": 0.4,
+    "affluent": 0.15,
+    "elite": 0.05
+   },
+   "housing": {
+    "poor": {
+     "mass_timber_block": 1
+    },
+    "working": {
+     "mass_timber_block": 1
+    },
+    "middle": {
+     "mass_timber_block": 0.6,
+     "eco_house": 0.6
+    },
+    "affluent": {
+     "eco_house": 1,
+     "luxury_villa": 0.3
+    },
+    "elite": {
+     "luxury_villa": 1
+    }
+   },
+   "civic": [
+    {
+     "building": "transit_hub",
+     "min_population": 5000,
+     "per_population": 80000,
+     "max": 12,
+     "placement": "centre"
+    },
+    {
+     "building": "school",
+     "min_population": 600,
+     "per_population": 3500,
+     "max": 60,
+     "placement": "any"
+    },
+    {
+     "building": "clinic",
+     "min_population": 1000,
+     "per_population": 6000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "hospital",
+     "min_population": 15000,
+     "per_population": 60000,
+     "max": 30,
+     "placement": "edge"
+    },
+    {
+     "building": "fire_station",
+     "min_population": 800,
+     "per_population": 15000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "police_station",
+     "min_population": 3000,
+     "per_population": 40000,
+     "max": 20,
+     "placement": "main_street"
+    },
+    {
+     "building": "supermarket",
+     "min_population": 1500,
+     "per_population": 6000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "restaurant",
+     "min_population": 200,
+     "per_population": 1000,
+     "max": 80,
+     "placement": "main_street"
+    },
+    {
+     "building": "library",
+     "min_population": 3000,
+     "per_population": 20000,
+     "max": 20,
+     "placement": "centre"
+    },
+    {
+     "building": "drone_port",
+     "min_population": 5000,
+     "per_population": 50000,
+     "max": 10,
+     "placement": "edge"
+    },
+    {
+     "building": "vertical_farm",
+     "min_population": 20000,
+     "per_population": 40000,
+     "max": 12,
+     "placement": "edge"
+    },
+    {
+     "building": "office_block",
+     "min_population": 8000,
+     "per_population": 5000,
+     "max": 100,
+     "placement": "centre"
+    },
+    {
+     "building": "data_center",
+     "min_population": 50000,
+     "per_population": 300000,
+     "max": 4,
+     "placement": "edge"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "regional_airport",
+     "min_population": 60000,
+     "chance": 0.6,
+     "placement": "outside"
+    },
+    {
+     "building": "international_airport",
+     "min_population": 800000,
+     "chance": 0.9,
+     "placement": "outside"
+    },
+    {
+     "building": "skyscraper",
+     "min_population": 200000,
+     "chance": 0.9,
+     "placement": "centre",
+     "max": 10
+    },
+    {
+     "building": "stadium",
+     "min_population": 80000,
+     "chance": 0.6,
+     "placement": "edge"
+    },
+    {
+     "building": "concert_hall",
+     "min_population": 200000,
+     "chance": 0.5,
+     "placement": "centre"
+    },
+    {
+     "building": "museum",
+     "min_population": 50000,
+     "chance": 0.7,
+     "placement": "centre"
+    },
+    {
+     "building": "university",
+     "min_population": 80000,
+     "chance": 0.7,
+     "placement": "edge"
+    },
+    {
+     "building": "fusion_plant",
+     "min_population": 300000,
+     "chance": 0.3,
+     "placement": "outside"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "interior": {
+      "width_m": 0.9,
+      "height_m": 2.1,
+      "latch_clear_m": 0.457
+     },
+     "bathroom": {
+      "width_m": 0.9,
+      "height_m": 2.1,
+      "latch_clear_m": 0.457
+     }
+    },
+    "corridor_width_m": 1.2,
+    "public_corridor_width_m": 2.0,
+    "main_path_m": 1.0,
+    "access_path_m": 0.8,
+    "lux_factor": 1.0,
+    "light": {
+     "item": "led_panel",
+     "efficiency": 0.5
+    },
+    "ceiling_height_m": 2.6,
+    "accessible": true,
+    "lift_above_floors": 1,
+    "switch_height_m": 1.0,
+    "stairs": {
+     "kind": "u",
+     "max_riser_m": 0.178,
+     "min_tread_m": 0.279,
+     "stride_m": [
+      0.6,
+      0.66
+     ],
+     "min_width_m": 1.1,
+     "min_headroom_m": 2.1,
+     "max_flight_rise_m": 3.66,
+     "min_landing_m": 1.1,
+     "handrail_min_risers": 2,
+     "handrail_height": [
+      0.864,
+      0.965
+     ],
+     "both_sides_width_m": 0.0,
+     "guard_drop_m": 0.6,
+     "guard_height_m": 1.07,
+     "baluster_gap_m": 0.1
+    }
+   },
+   "materials": {
+    "walls": [
+     "timber_glass",
+     "render",
+     "green_facade"
+    ],
+    "roofs": [
+     "solar",
+     "green"
+    ],
+    "roads": "permeable",
+    "wall_colors": [
+     [
+      0.78,
+      0.66,
+      0.5
+     ],
+     [
+      0.9,
+      0.9,
+      0.88
+     ],
+     [
+      0.55,
+      0.65,
+      0.5
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.15,
+      0.18,
+      0.25
+     ],
+     [
+      0.35,
+      0.5,
+      0.3
+     ]
+    ],
+    "roof": "shed"
+   },
+   "keywords": [
+    "near future",
+    "future",
+    "sustainable",
+    "eco",
+    "green city",
+    "2050",
+    "solarpunk",
+    "smart city"
+   ]
+  },
+  "far_future": {
+   "label": "Far future",
+   "years": [
+    2100,
+    3000
+   ],
+   "code_compliance": 1.0,
+   "notes": [
+    "Speculative: dense arcologies and ring towns of prefabricated habitat modules, mostly car-free.",
+    "On airless or hostile worlds the whole settlement sits under pressurised domes linked by sealed tubes; every module has an airlock.",
+    "Spaceports and tether anchors replace airports in big settlements."
+   ],
+   "site": {
+    "water_weight": 0.2,
+    "flood_freeboard_m": 1.0
+   },
+   "roads": {
+    "pattern": "radial",
+    "rings": [
+     0.35,
+     0.7
+    ],
+    "exits": [
+     2,
+     4
+    ],
+    "classes": {
+     "main": {
+      "label": "Transit way",
+      "lanes": 2,
+      "lane_width_m": 3.5,
+      "shoulder_m": 1,
+      "sidewalk_m": 4,
+      "design_speed_kmh": 80,
+      "max_grade_pct": 5,
+      "surface": "composite",
+      "alignment": "highway",
+      "color": [
+       0.7,
+       0.72,
+       0.75
+      ]
+     },
+     "street": {
+      "label": "Walkway",
+      "lanes": 0,
+      "width_m": 6,
+      "design_speed_kmh": 15,
+      "max_grade_pct": 6,
+      "surface": "composite",
+      "alignment": "boulevard",
+      "color": [
+       0.8,
+       0.82,
+       0.84
+      ]
+     },
+     "lane": {
+      "label": "Service tube",
+      "lanes": 0,
+      "width_m": 4,
+      "design_speed_kmh": 15,
+      "max_grade_pct": 8,
+      "surface": "composite",
+      "alignment": "town_street",
+      "color": [
+       0.75,
+       0.77,
+       0.8
+      ]
+     }
+    }
+   },
+   "layout": {
+    "frontage_m": [
+     12,
+     24
+    ],
+    "depth_m": [
+     18,
+     30
+    ],
+    "setback_front_m": [
+     2,
+     3
+    ],
+    "setback_side_m": 2,
+    "max_coverage": 0.6,
+    "centre": "plaza",
+    "centre_size_m": [
+     80,
+     140
+    ]
+   },
+   "fortification": {
+    "kind": "none"
+   },
+   "services": {
+    "water": "piped",
+    "water_walk_m": 0,
+    "sanitation": "sewer",
+    "cemetery": false,
+    "street_light_spacing_m": 25,
+    "bus_stop_spacing_m": 250,
+    "metro_min_population": 50000,
+    "metro_station_spacing_m": 700,
+    "parking_per_dwelling": 0
+   },
+   "population": {
+    "default": 30000,
+    "range": [
+     20,
+     10000000
+    ],
+    "household_size": 2.0,
+    "density_per_ha": 120
+   },
+   "wealth_mix": {
+    "working": 0.3,
+    "middle": 0.5,
+    "affluent": 0.15,
+    "elite": 0.05
+   },
+   "housing": {
+    "poor": {
+     "habitat_module": 1
+    },
+    "working": {
+     "habitat_module": 1
+    },
+    "middle": {
+     "habitat_module": 1
+    },
+    "affluent": {
+     "habitat_module": 1,
+     "eco_house": 0.5
+    },
+    "elite": {
+     "luxury_villa": 1
+    }
+   },
+   "civic": [
+    {
+     "building": "transit_hub",
+     "min_population": 2000,
+     "per_population": 50000,
+     "max": 12,
+     "placement": "centre"
+    },
+    {
+     "building": "clinic",
+     "min_population": 200,
+     "per_population": 5000,
+     "max": 40,
+     "placement": "main_street"
+    },
+    {
+     "building": "vertical_farm",
+     "min_population": 500,
+     "per_population": 10000,
+     "max": 40,
+     "placement": "edge"
+    },
+    {
+     "building": "drone_port",
+     "min_population": 1000,
+     "per_population": 30000,
+     "max": 10,
+     "placement": "edge"
+    },
+    {
+     "building": "school",
+     "min_population": 500,
+     "per_population": 4000,
+     "max": 40,
+     "placement": "any"
+    },
+    {
+     "building": "fire_station",
+     "min_population": 500,
+     "per_population": 20000,
+     "max": 20,
+     "placement": "main_street"
+    }
+   ],
+   "landmarks": [
+    {
+     "building": "arcology",
+     "min_population": 50000,
+     "chance": 0.8,
+     "placement": "centre",
+     "max": 3
+    },
+    {
+     "building": "dome_habitat",
+     "min_population": 500,
+     "chance": 0.5,
+     "placement": "centre"
+    },
+    {
+     "building": "tether_anchor",
+     "min_population": 500000,
+     "chance": 0.3,
+     "placement": "outside"
+    },
+    {
+     "building": "fusion_plant",
+     "min_population": 100000,
+     "chance": 0.6,
+     "placement": "outside"
+    }
+   ],
+   "interior": {
+    "doors": {
+     "entrance": {
+      "width_m": 1.0,
+      "height_m": 2.2,
+      "latch_clear_m": 0.3
+     },
+     "interior": {
+      "width_m": 1.0,
+      "height_m": 2.2,
+      "latch_clear_m": 0.3
+     },
+     "bathroom": {
+      "width_m": 0.9,
+      "height_m": 2.2,
+      "latch_clear_m": 0.3
+     }
+    },
+    "corridor_width_m": 1.5,
+    "public_corridor_width_m": 2.4,
+    "main_path_m": 1.0,
+    "access_path_m": 0.8,
+    "lux_factor": 1.0,
+    "light": {
+     "item": "ambient_strip",
+     "efficiency": 0.6
+    },
+    "ceiling_height_m": 2.6,
+    "accessible": true,
+    "lift_above_floors": 0,
+    "switch_height_m": 0,
+    "stairs": {
+     "kind": "u",
+     "max_riser_m": 0.17,
+     "min_tread_m": 0.3,
+     "stride_m": [
+      0.6,
+      0.67
+     ],
+     "min_width_m": 1.2,
+     "min_headroom_m": 2.2,
+     "max_flight_rise_m": 3.0,
+     "min_landing_m": 1.2,
+     "handrail_min_risers": 2,
+     "both_sides_width_m": 0.0,
+     "guard_drop_m": 0.5,
+     "guard_height_m": 1.1,
+     "baluster_gap_m": 0.08
+    }
+   },
+   "materials": {
+    "walls": [
+     "composite"
+    ],
+    "roofs": [
+     "composite"
+    ],
+    "roads": "composite",
+    "wall_colors": [
+     [
+      0.88,
+      0.9,
+      0.92
+     ],
+     [
+      0.8,
+      0.84,
+      0.88
+     ],
+     [
+      0.9,
+      0.88,
+      0.84
+     ]
+    ],
+    "roof_colors": [
+     [
+      0.7,
+      0.72,
+      0.75
+     ]
+    ],
+    "roof": "vault"
+   },
+   "keywords": [
+    "far future",
+    "sci-fi",
+    "science fiction",
+    "space colony",
+    "colony",
+    "moon base",
+    "mars",
+    "cyberpunk",
+    "arcology",
+    "habitat",
+    "dome city",
+    "starship"
+   ]
+  }
+ }
+}

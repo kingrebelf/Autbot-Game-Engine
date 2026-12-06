@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 58 tools. They are available three ways, with the same names and
+You control a running game engine through 66 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -75,6 +75,18 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `remove_body {name}` removes a body. Look at the result with `screenshot {body, lat, lon, alt}`.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
+
+## Towns, buildings and roads by rule (architect)
+- `architect_options` lists every knob: eras (prehistoric to far future), regions, wealth levels, settlement kinds,
+  road alignments and building types. `describe_rules` shows the resolved rules for a place, section by section.
+- `plan_settlement {describe: "a poor riverside fishing village in medieval Japan", build: true}` plans and builds a
+  whole place: site, roads over the land, walls, civic buildings and landmarks sized to the population, homes by wealth,
+  wells, lights, bus stops, fields. Knobs (`era`, `region`, `wealth`, `settlement`, `population`, `seed`) win over the
+  words; `rules` overrides any rule field. Every plan is validated and anything that breaks a rule is dropped.
+- `plan_building {building, build: true}` plans one interior to the era's codes (doors, stairs with landings and
+  railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
+- Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
+  `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
 
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time

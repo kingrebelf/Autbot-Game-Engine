@@ -1,0 +1,47 @@
+{
+  "_about": "Layer 0: things that hold in every era and place (human body sizes do not change). Later layers (era, region, wealth, settlement, then the caller's overrides) are deep-merged on top.",
+  "code_compliance": 1.0,
+  "roads": {
+    "alignments": {
+      "roman":        {"label": "Roman road: surveyed straight between sighting points, cuts and embanks rather than wanders", "grade_cost": 0.15, "comfort_grade_pct": 6, "turn_cost": 0.6, "earthwork_cost": 0.12, "max_cut_m": 5, "max_fill_m": 4, "water_cost": 25, "bridges": true, "tunnels": false, "wander": 0.0, "switchbacks": true, "hairpin_radius_m": 15, "straight_segments": true},
+      "contour":      {"label": "Country lane: hugs the contours, follows field edges", "grade_cost": 0.9, "comfort_grade_pct": 4, "turn_cost": 0.01, "earthwork_cost": 2.0, "max_cut_m": 1.5, "max_fill_m": 1.0, "water_cost": 60, "bridges": true, "wander": 0.35, "wander_scale_m": 220, "switchbacks": true, "hairpin_radius_m": 10},
+      "track":        {"label": "Dirt track: meanders, fords streams", "grade_cost": 0.6, "comfort_grade_pct": 6, "turn_cost": 0.0, "earthwork_cost": 5.0, "max_cut_m": 0.5, "max_fill_m": 0.5, "water_cost": 12, "bridges": false, "wander": 0.6, "wander_scale_m": 150, "switchbacks": true, "hairpin_radius_m": 6},
+      "footpath":     {"label": "Footpath: direct, steep where it must be", "grade_cost": 0.25, "comfort_grade_pct": 10, "turn_cost": 0.0, "earthwork_cost": 5.0, "max_cut_m": 0.3, "max_fill_m": 0.3, "water_cost": 15, "bridges": false, "wander": 0.3, "wander_scale_m": 80, "switchbacks": true, "hairpin_radius_m": 2},
+      "town_street":  {"label": "Town street: grows along desire lines, gentle bends", "grade_cost": 0.5, "comfort_grade_pct": 6, "turn_cost": 0.04, "earthwork_cost": 1.0, "max_cut_m": 2, "max_fill_m": 2, "water_cost": 50, "bridges": true, "wander": 0.2, "wander_scale_m": 120, "switchbacks": false},
+      "mountain":     {"label": "Mountain road: switchbacks up the slope, tunnels through spurs", "grade_cost": 1.2, "comfort_grade_pct": 7, "turn_cost": 0.005, "earthwork_cost": 0.8, "max_cut_m": 8, "max_fill_m": 6, "water_cost": 40, "bridges": true, "tunnels": true, "tunnel_cost": 30, "wander": 0.05, "switchbacks": true, "hairpin_radius_m": 14},
+      "highway":      {"label": "Highway: big curves, cuts and fills, bridges across valleys", "grade_cost": 0.4, "comfort_grade_pct": 3, "turn_cost": 0.25, "earthwork_cost": 0.08, "max_cut_m": 25, "max_fill_m": 20, "water_cost": 8, "bridges": true, "tunnels": true, "tunnel_cost": 25, "wander": 0.0, "switchbacks": false},
+      "section_line": {"label": "Section-line road: dead straight on the survey grid, over hill and dale", "grade_cost": 0.05, "comfort_grade_pct": 8, "turn_cost": 2.0, "earthwork_cost": 0.05, "max_cut_m": 3, "max_fill_m": 3, "water_cost": 10, "bridges": true, "wander": 0.0, "straight_segments": true, "snap_heading_deg": 90, "switchbacks": false},
+      "boulevard":    {"label": "Boulevard: straight axes between monuments", "grade_cost": 0.2, "comfort_grade_pct": 4, "turn_cost": 1.0, "earthwork_cost": 0.1, "max_cut_m": 6, "max_fill_m": 6, "water_cost": 10, "bridges": true, "wander": 0.0, "straight_segments": true, "switchbacks": false},
+      "suburban":     {"label": "Suburban collector: flowing curves, avoids steep ground", "grade_cost": 0.7, "comfort_grade_pct": 5, "turn_cost": 0.03, "earthwork_cost": 0.5, "max_cut_m": 3, "max_fill_m": 3, "water_cost": 30, "bridges": true, "wander": 0.25, "wander_scale_m": 260, "switchbacks": false}
+    },
+    "classes": {
+      "highway":  {"label": "Highway", "lanes": 4, "lane_width_m": 3.66, "shoulder_m": 3.0, "design_speed_kmh": 110, "max_grade_pct": 5, "surface": "asphalt", "alignment": "highway", "frontage": false, "color": [0.22, 0.22, 0.24]},
+      "main":     {"label": "Main road", "lanes": 2, "lane_width_m": 3.5, "shoulder_m": 1.0, "sidewalk_m": 2.0, "design_speed_kmh": 60, "max_grade_pct": 8, "surface": "asphalt", "alignment": "suburban", "color": [0.25, 0.25, 0.27]},
+      "street":   {"label": "Street", "lanes": 2, "lane_width_m": 3.0, "shoulder_m": 0.5, "sidewalk_m": 1.5, "design_speed_kmh": 40, "max_grade_pct": 12, "surface": "asphalt", "alignment": "town_street", "color": [0.28, 0.28, 0.3]},
+      "lane":     {"label": "Lane", "lanes": 0, "width_m": 4.5, "design_speed_kmh": 25, "max_grade_pct": 15, "surface": "asphalt", "alignment": "town_street", "color": [0.32, 0.32, 0.33]},
+      "path":     {"label": "Path", "lanes": 0, "width_m": 1.8, "design_speed_kmh": 5, "max_grade_pct": 25, "surface": "gravel", "alignment": "footpath", "frontage": false, "color": [0.6, 0.55, 0.45]}
+    }
+  },
+  "tiers": {
+    "poor":     {"label": "Poor", "plot_scale": 0.6, "house_scale": 0.7, "extra_bedrooms": -1, "bathrooms_per_bedroom": 0.0, "prefers": {"water": 0.2, "flood": 0.0, "centre": 0.3, "high_ground": -0.2, "main_street": 0.1, "quiet": 0.0}, "finish": "rough", "palette": [[0.6, 0.55, 0.5], [0.66, 0.6, 0.5], [0.55, 0.5, 0.46]]},
+    "working":  {"label": "Working", "plot_scale": 0.8, "house_scale": 0.85, "extra_bedrooms": 0, "bathrooms_per_bedroom": 0.25, "prefers": {"water": 0.1, "flood": -0.3, "centre": 0.3, "high_ground": 0.0, "main_street": 0.2, "quiet": 0.0}, "finish": "plain", "palette": [[0.75, 0.7, 0.62], [0.7, 0.66, 0.6], [0.72, 0.62, 0.52]]},
+    "middle":   {"label": "Middle", "plot_scale": 1.0, "house_scale": 1.0, "extra_bedrooms": 0, "bathrooms_per_bedroom": 0.4, "prefers": {"water": 0.3, "flood": -0.8, "centre": 0.2, "high_ground": 0.2, "main_street": -0.2, "quiet": 0.4}, "finish": "good", "palette": [[0.85, 0.82, 0.76], [0.8, 0.76, 0.68], [0.78, 0.8, 0.82]]},
+    "affluent": {"label": "Affluent", "plot_scale": 1.6, "house_scale": 1.35, "extra_bedrooms": 1, "bathrooms_per_bedroom": 0.75, "extra_floors": 0, "prefers": {"water": 0.9, "flood": -1.0, "centre": 0.1, "high_ground": 0.6, "main_street": -0.5, "quiet": 0.8}, "finish": "fine", "palette": [[0.92, 0.9, 0.86], [0.88, 0.84, 0.76], [0.94, 0.94, 0.92]]},
+    "elite":    {"label": "Elite", "plot_scale": 2.6, "house_scale": 1.8, "extra_bedrooms": 2, "bathrooms_per_bedroom": 1.0, "extra_floors": 1, "prefers": {"water": 1.0, "flood": -1.0, "centre": 0.4, "high_ground": 0.9, "main_street": -0.3, "quiet": 1.0}, "finish": "luxury", "palette": [[0.95, 0.93, 0.88], [0.9, 0.86, 0.78], [0.96, 0.96, 0.95]]}
+  },
+  "interior": {
+    "doors": {
+      "entrance":   {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.457},
+      "interior":   {"width_m": 0.813, "height_m": 2.032, "latch_clear_m": 0.305},
+      "bathroom":   {"width_m": 0.762, "height_m": 2.032, "latch_clear_m": 0.15},
+      "accessible": {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.457},
+      "closet":     {"width_m": 0.61,  "height_m": 2.032, "latch_clear_m": 0.1},
+      "service":    {"width_m": 0.915, "height_m": 2.134, "latch_clear_m": 0.305},
+      "public":     {"width_m": 1.83,  "height_m": 2.134, "latch_clear_m": 0.457},
+      "wide":       {"width_m": 1.12,  "height_m": 2.134, "latch_clear_m": 0.457},
+      "garage":     {"width_m": 2.75,  "height_m": 2.3,   "latch_clear_m": 0.15},
+      "fire_exit":  {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.305}
+    }
+  },
+  "materials": {"walls": ["render"], "roofs": ["tile"], "roads": "asphalt", "wall_colors": [[0.85, 0.82, 0.76]], "roof_colors": [[0.45, 0.27, 0.2]], "roof": "gable"}
+}

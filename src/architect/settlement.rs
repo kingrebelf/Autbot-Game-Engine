@@ -1,0 +1,1722 @@
+//! Settlements: where a place sits, its roads, plots, buildings, walls, wells,
+//! fields and street furniture, all from one RuleSet.
+//!
+//! Order of work (each step reads the rules, never constants):
+//! 1. size from population and density; optionally move to a better site;
+//! 2. the central space; 3. roads by pattern (exits are routed over the land);
+//! 4. walls and gates; 5. civic buildings and landmarks, each placed where its
+//! rule says (centre, main street, waterfront, high ground, edge, outside);
+//! 6. plots along streets; 7. households by wealth tier, richest first, each
+//! tier taking the plots it prefers; 8. houses on plots; 9. water points,
+//! lights, stops, hydrants, fields; 10. validate and drop anything that fails.
+
+use super::geom::{self, r2, Obb, Rng};
+use super::roads::{CostField, Road, Router};
+use super::rules::{BuildingType, RuleSet};
+use super::terrain::{Ground, HeightCache};
+use super::validate;
+use glam::Vec2;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Square {
+    pub kind: String,
+    pub centre: [f32; 2],
+    pub size: [f32; 2],
+    pub angle_deg: f32,
+    #[serde(skip)]
+    pub obb: Obb,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Plot {
+    pub id: usize,
+    pub road: usize,
+    pub side: i32,
+    pub seq: usize,
+    pub main_street: bool,
+    pub tier: String,
+    pub centre: [f32; 2],
+    pub size: [f32; 2],
+    pub angle_deg: f32,
+    pub used: bool,
+    #[serde(skip)]
+    pub obb: Obb,
+    #[serde(skip)]
+    pub score: BTreeMap<String, f32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Site {
+    pub id: usize,
+    pub building: String,
+    pub label: String,
+    pub category: String,
+    pub form: String,
+    pub roof: String,
+    pub tier: String,
+    pub landmark: bool,
+    pub plot: Option<usize>,
+    /// Footprint centre [x, z], size [width, depth], heading (front faces the street).
+    pub centre: [f32; 2],
+    pub size: [f32; 2],
+    pub angle_deg: f32,
+    pub floors: u32,
+    pub floor_height_m: f32,
+    pub height_m: f32,
+    /// Ground floor level and the ground range under the footprint.
+    pub floor_y: f32,
+    pub ground_min: f32,
+    pub ground_max: f32,
+    pub door: [f32; 2],
+    pub households: u32,
+    pub occupants: u32,
+    pub color: [f32; 3],
+    pub roof_color: [f32; 3],
+    pub party_wall: bool,
+    pub stilts: bool,
+    pub form_params: BTreeMap<String, f32>,
+    pub seed: u64,
+    #[serde(skip)]
+    pub obb: Obb,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Feature {
+    pub kind: String,
+    pub pos: [f32; 3],
+    pub yaw_deg: f32,
+    pub size: [f32; 3],
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Wall {
+    pub kind: String,
+    pub points: Vec<[f32; 2]>,
+    pub height_m: f32,
+    pub thickness_m: f32,
+    pub gates: Vec<[f32; 2]>,
+    pub towers: Vec<[f32; 2]>,
+    pub moat: bool,
+    pub clear_zone_m: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Field {
+    pub kind: String,
+    pub centre: [f32; 2],
+    pub size: [f32; 2],
+    pub angle_deg: f32,
+    #[serde(skip)]
+    pub obb: Obb,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SettlementPlan {
+    pub rules: String,
+    pub label: String,
+    pub seed: u64,
+    pub centre: [f32; 2],
+    pub radius_m: f32,
+    pub population: u32,
+    pub households: u32,
+    pub housed_households: u32,
+    pub pattern: String,
+    pub squares: Vec<Square>,
+    pub roads: Vec<Road>,
+    pub walls: Vec<Wall>,
+    pub plots: Vec<Plot>,
+    pub buildings: Vec<Site>,
+    pub features: Vec<Feature>,
+    pub fields: Vec<Field>,
+    pub notes: Vec<String>,
+    pub stats: Value,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub centre: Vec2,
+    pub population: Option<u32>,
+    pub seed: u64,
+    pub find_site: bool,
+    pub max_buildings: usize,
+    /// Leave out fields and street furniture (faster, fewer entities).
+    pub essentials_only: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false }
+    }
+}
+
+pub fn obb_from(c: Vec2, w: f32, d: f32, angle: f32) -> Obb {
+    Obb { c, half: Vec2::new(w * 0.5, d * 0.5), angle }
+}
+
+fn deg(a: f32) -> f32 {
+    r2(a.to_degrees())
+}
+
+/// Height samples over a footprint: (min, max, any water).
+pub fn footprint_ground(g: &dyn Ground, o: &Obb) -> (f32, f32, bool) {
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    let mut wet = false;
+    let wl = g.water_level();
+    for i in 0..=2 {
+        for j in 0..=2 {
+            let l = Vec2::new((i as f32 - 1.0) * o.half.x, (j as f32 - 1.0) * o.half.y);
+            let p = o.to_world(l);
+            let h = g.height(p.x, p.y);
+            lo = lo.min(h);
+            hi = hi.max(h);
+            wet |= h < wl;
+        }
+    }
+    (lo, hi, wet)
+}
+
+/// How much the ground may vary under a footprint before it is unbuildable.
+pub fn allowed_relief(rs: &RuleSet, w: f32, d: f32) -> f32 {
+    let small = rs.site.max_building_slope_deg.to_radians().tan() * w.min(d);
+    let terrace = rs.site.max_terrace_slope_deg.to_radians().tan() * w.min(d).min(12.0);
+    small.max(terrace).max(0.8)
+}
+
+struct Gen<'a> {
+    g: &'a dyn Ground,
+    rs: &'a RuleSet,
+    rng: Rng,
+    plan: SettlementPlan,
+    wall_poly: Vec<Vec2>,
+    water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
+}
+
+pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
+    let mut rng = Rng::new(opt.seed);
+    let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
+    let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
+    let area_ha = pop as f32 / rs.population.density_per_ha.max(1.0);
+    let mut radius = (area_ha * 10_000.0 / std::f32::consts::PI).sqrt().clamp(25.0, 9000.0);
+    let mut notes = vec![];
+    // a big city is planned as its core when it would need more buildings than allowed
+    let mean_hh = {
+        let mut s = 0.0;
+        let mut n = 0.0;
+        for (t, w) in &rs.wealth_mix {
+            if let Some(m) = rs.housing.get(t) {
+                let tot: f32 = m.values().sum();
+                for (b, bw) in m {
+                    let units = rs.buildings.get(b).map(|bt| households_per(bt)).unwrap_or(1) as f32;
+                    s += w * bw / tot.max(1e-6) * units;
+                    n += w * bw / tot.max(1e-6);
+                }
+            }
+        }
+        if n > 0.0 { (s / n).max(1.0) } else { 1.0 }
+    };
+    let need_buildings = households as f32 / mean_hh;
+    if need_buildings > opt.max_buildings as f32 {
+        let f = (opt.max_buildings as f32 / need_buildings).sqrt();
+        radius *= f;
+        notes.push(format!("A place of {pop} people needs about {} buildings; this plan details the central {:.0} m and its main services. Raise max_buildings for more.", need_buildings as u32, radius));
+    }
+    let mut centre = opt.centre;
+    if opt.find_site {
+        centre = find_site(ground, rs, centre, radius, &mut rng);
+    }
+    let needs_airfield = rs.landmarks.iter().any(|l| rs.buildings.get(&l.building).map(|b| b.form_params.contains_key("runway_m")).unwrap_or(false) && pop >= l.min_population);
+    let extra = if needs_airfield { 4200.0 } else { 0.0 };
+    let half = (radius * 1.9 + 200.0).max(radius + extra);
+    let cell = (half / 600.0).clamp(1.5, 20.0);
+    let cache = HeightCache::new(ground, centre, half, cell);
+    let plan = SettlementPlan {
+        rules: rs.id.clone(),
+        label: rs.label.clone(),
+        seed: opt.seed,
+        centre: [r2(centre.x), r2(centre.y)],
+        radius_m: r2(radius),
+        population: pop,
+        households,
+        housed_households: 0,
+        pattern: rs.roads.pattern.clone(),
+        squares: vec![],
+        roads: vec![],
+        walls: vec![],
+        plots: vec![],
+        buildings: vec![],
+        features: vec![],
+        fields: vec![],
+        notes,
+        stats: json!({}),
+    };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
+    gn.water_field(centre, half);
+    gn.square(centre, radius);
+    gn.road_network(centre, radius);
+    gn.walls(centre, radius);
+    gn.big_buildings(centre, radius, pop);
+    gn.plots(centre, radius, households, mean_hh);
+    gn.housing(households);
+    if !opt.essentials_only {
+        gn.services(centre, radius, pop);
+        gn.fields(centre, radius, pop);
+    } else {
+        gn.water_points();
+    }
+    // repair: anything the validator rejects is removed (never shipped broken)
+    for _ in 0..4 {
+        let report = validate::settlement(&gn.plan, rs, &cache);
+        let bad: Vec<usize> = report.errors.iter().filter_map(|e| e.building).collect();
+        let bad_roads: Vec<usize> = report.errors.iter().filter_map(|e| e.road).collect();
+        if bad.is_empty() && bad_roads.is_empty() {
+            break;
+        }
+        let nb = bad.len();
+        gn.plan.buildings.retain(|b| !bad.contains(&b.id));
+        gn.plan.roads.retain(|r| !bad_roads.contains(&r.id));
+        gn.plan.notes.push(format!("Removed {} building(s) and {} road(s) that broke a rule while planning.", nb, bad_roads.len()));
+    }
+    gn.plan.housed_households = gn.plan.buildings.iter().map(|b| b.households).sum();
+    gn.stats();
+    gn.plan
+}
+
+pub fn households_per(bt: &BuildingType) -> u32 {
+    if bt.category == "residential" && bt.occupancy == "none" { ((bt.bedrooms[0] + bt.bedrooms[1]) / 4).max(2) } else if bt.category == "residential" { 1 } else { 0 }
+}
+
+/// Look round for a better site: dry, buildable, near water and high ground as the era likes.
+pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &mut Rng) -> Vec2 {
+    let search = rs.site.search_radius_m.max(radius);
+    let wl = g.water_level();
+    let mut best = (f32::MIN, around);
+    let n = 140;
+    for i in 0..n {
+        let a = i as f32 * 2.399_963 + rng.f() * 0.1;
+        let r = search * ((i as f32 + 0.5) / n as f32).sqrt();
+        let c = around + Vec2::new(a.cos(), a.sin()) * r;
+        let hc = g.height(c.x, c.y);
+        if hc < wl + rs.site.flood_freeboard_m {
+            continue;
+        }
+        let mut ok = 0;
+        let mut tot = 0;
+        let mut hsum = 0.0;
+        for k in 0..24 {
+            let b = k as f32 * std::f32::consts::TAU / 24.0;
+            for rr in [0.3, 0.6, 0.9] {
+                let p = c + Vec2::new(b.cos(), b.sin()) * radius * rr;
+                tot += 1;
+                let h = g.height(p.x, p.y);
+                hsum += h;
+                if h > wl + rs.site.flood_freeboard_m && g.slope_deg(p.x, p.y) <= rs.site.max_building_slope_deg {
+                    ok += 1;
+                }
+            }
+        }
+        let buildable = ok as f32 / tot as f32;
+        // water distance by rays
+        let mut wd = 3000.0f32;
+        for k in 0..16 {
+            let b = k as f32 * std::f32::consts::TAU / 16.0;
+            let dir = Vec2::new(b.cos(), b.sin());
+            let mut s = 20.0;
+            while s < 2500.0 {
+                let p = c + dir * s;
+                if g.height(p.x, p.y) < wl {
+                    wd = wd.min(s);
+                    break;
+                }
+                s += 25.0;
+            }
+        }
+        let [wlo, whi] = rs.site.water_distance;
+        let wscore = if wd < wlo { wd / wlo.max(1.0) } else if wd <= whi { 1.0 } else { (1.0 - (wd - whi) / 2000.0).max(0.0) };
+        let high = ((hc - hsum / tot as f32) / 20.0).clamp(-1.0, 1.0);
+        let score = buildable * 3.0 * rs.site.flat_weight + wscore * rs.site.water_weight + high * rs.site.high_ground_weight - r / search * 0.3;
+        if score > best.0 {
+            best = (score, c);
+        }
+    }
+    best.1
+}
+
+impl Gen<'_> {
+    fn next_id(&self) -> usize {
+        self.plan.buildings.iter().map(|b| b.id + 1).max().unwrap_or(0)
+    }
+
+    fn water_field(&mut self, centre: Vec2, half: f32) {
+        let cell = (half / 120.0).max(10.0);
+        let n = ((2.0 * half / cell) as usize + 1).min(400);
+        let origin = centre - Vec2::splat(half);
+        let wl = self.g.water_level();
+        let mut d = vec![f32::MAX; n * n];
+        let mut q = std::collections::VecDeque::new();
+        for j in 0..n {
+            for i in 0..n {
+                let p = origin + Vec2::new(i as f32, j as f32) * cell;
+                if self.g.height(p.x, p.y) < wl {
+                    d[j * n + i] = 0.0;
+                    q.push_back((i, j));
+                }
+            }
+        }
+        while let Some((i, j)) = q.pop_front() {
+            let v = d[j * n + i];
+            for (di, dj, c) in [(1i32, 0i32, 1.0f32), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0), (1, 1, 1.414), (-1, -1, 1.414), (1, -1, 1.414), (-1, 1, 1.414)] {
+                let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                if ni < 0 || nj < 0 || ni >= n as i32 || nj >= n as i32 {
+                    continue;
+                }
+                let k = nj as usize * n + ni as usize;
+                if v + c * cell < d[k] {
+                    d[k] = v + c * cell;
+                    q.push_back((ni as usize, nj as usize));
+                }
+            }
+        }
+        self.water_dist = Some((origin, cell, n, d));
+    }
+
+    fn water_distance(&self, p: Vec2) -> f32 {
+        match &self.water_dist {
+            Some((o, c, n, d)) => {
+                let l = (p - *o) / *c;
+                let (i, j) = (l.x.round() as i32, l.y.round() as i32);
+                if i < 0 || j < 0 || i >= *n as i32 || j >= *n as i32 {
+                    return 5000.0;
+                }
+                d[j as usize * n + i as usize].min(5000.0)
+            }
+            None => 5000.0,
+        }
+    }
+
+    fn square(&mut self, centre: Vec2, radius: f32) {
+        let l = &self.rs.layout;
+        if l.centre == "none" {
+            return;
+        }
+        let s = self.rng.range(l.centre_size_m).min(radius * 0.6).max(8.0);
+        let shape = if l.centre == "market_square" { self.rng.range([0.6, 1.0]) } else { 1.0 };
+        let angle = self.rng.f() * 0.3;
+        let obb = obb_from(centre, s, s * shape, angle);
+        self.plan.squares.push(Square { kind: l.centre.clone(), centre: [r2(centre.x), r2(centre.y)], size: [r2(s), r2(s * shape)], angle_deg: deg(angle), obb });
+    }
+
+    fn router(&self) -> Router<'_> {
+        Router { g: self.g, rs: self.rs, seed: self.plan.seed }
+    }
+
+    fn add_road(&mut self, class: &str, raw: &[Vec2], role: &str) -> Option<usize> {
+        let id = self.plan.roads.iter().map(|r| r.id + 1).max().unwrap_or(0);
+        match self.router().build(id, class, raw, role) {
+            Ok(r) => {
+                self.plan.roads.push(r);
+                Some(id)
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn route_road(&mut self, class: &str, a: Vec2, b: Vec2, role: &str, reuse: bool) -> Option<usize> {
+        let mut field = CostField::default();
+        for s in &self.plan.squares {
+            field.avoid.push((Vec2::from(s.centre), s.size[0].max(s.size[1]) * 0.5));
+        }
+        if reuse {
+            field.reuse = self.plan.roads.iter().map(|r| r.xz()).collect();
+        }
+        let raw = self.router().route(class, a, b, &field)?;
+        self.add_road(class, &raw, role)
+    }
+
+    /// Edge of the central square in a direction (roads start there).
+    fn square_edge(&self, centre: Vec2, dir: Vec2) -> Vec2 {
+        match self.plan.squares.first() {
+            Some(s) => centre + dir * (s.size[0].max(s.size[1]) * 0.5 + 2.0),
+            None => centre,
+        }
+    }
+
+    fn exits(&mut self, centre: Vec2, radius: f32) -> Vec<(Vec2, Vec2)> {
+        let [lo, hi] = self.rs.roads.exits;
+        let n = self.rng.int(lo as i64, hi.max(lo) as i64).max(1) as usize;
+        let base = self.rng.f() * std::f32::consts::TAU;
+        let wl = self.g.water_level();
+        let mut out = vec![];
+        for k in 0..n {
+            let mut best: Option<(f32, Vec2)> = None;
+            let a0 = base + k as f32 * std::f32::consts::TAU / n as f32;
+            for t in -3..=3 {
+                let a = a0 + t as f32 * 0.12 + self.rng.f() * 0.05;
+                let dir = Vec2::new(a.cos(), a.sin());
+                let end = centre + dir * radius * 1.7;
+                let h = self.g.height(end.x, end.y);
+                if h < wl + 0.5 {
+                    continue;
+                }
+                let score = -self.g.slope_deg(end.x, end.y) - (t as f32).abs();
+                if best.map(|b| score > b.0).unwrap_or(true) {
+                    best = Some((score, end));
+                }
+            }
+            if let Some((_, end)) = best {
+                let dir = (end - centre).normalize();
+                out.push((dir, end));
+            }
+        }
+        out
+    }
+
+    fn road_network(&mut self, centre: Vec2, radius: f32) {
+        let pat = self.rs.roads.pattern.clone();
+        let art = self.rs.roads.arterial_class.clone();
+        let street = self.rs.roads.street_class.clone();
+        let lane = self.rs.roads.lane_class.clone();
+        let path = self.rs.roads.path_class.clone();
+        let exits = self.exits(centre, radius);
+        match pat.as_str() {
+            "grid" => {
+                let theta = self.grid_angle(centre);
+                let [sx, sz] = self.rs.roads.grid_spacing_m;
+                let (ax, az) = (Vec2::new(theta.cos(), theta.sin()), Vec2::new(-theta.sin(), theta.cos()));
+                let r = radius;
+                let nx = (r / sx).ceil() as i32;
+                let nz = (r / sz).ceil() as i32;
+                for i in -nx..=nx {
+                    let off = i as f32 * sx;
+                    if off.abs() >= r {
+                        continue;
+                    }
+                    let l = (r * r - off * off).sqrt();
+                    let a = centre + ax * off - az * l;
+                    let b = centre + ax * off + az * l;
+                    let class = if i == 0 { &art } else { &street };
+                    self.grid_line(class, a, b, "grid");
+                }
+                for j in -nz..=nz {
+                    let off = j as f32 * sz;
+                    if off.abs() >= r {
+                        continue;
+                    }
+                    let l = (r * r - off * off).sqrt();
+                    let a = centre + az * off - ax * l;
+                    let b = centre + az * off + ax * l;
+                    let class = if j == 0 { &art } else { &street };
+                    self.grid_line(class, a, b, "grid");
+                }
+                for (dir, end) in exits {
+                    let start = centre + dir * radius * 0.98;
+                    self.route_road(&art, start, end, "exit", false);
+                }
+            }
+            "radial" => {
+                for (dir, end) in exits.iter() {
+                    let start = self.square_edge(centre, *dir);
+                    self.route_road(&art, start, *end, "exit", false);
+                }
+                let rings = if self.rs.roads.rings.is_empty() { vec![0.5, 0.85] } else { self.rs.roads.rings.clone() };
+                for f in rings {
+                    let rr = radius * f;
+                    let n = ((rr * std::f32::consts::TAU) / 20.0).ceil().max(12.0) as usize;
+                    let pts: Vec<Vec2> = (0..=n).map(|k| centre + Vec2::from_angle(k as f32 / n as f32 * std::f32::consts::TAU) * rr).collect();
+                    // try the ring whole, then in arcs
+                    if self.add_road(&street, &pts, "ring").is_none() {
+                        let q = n / 6;
+                        for a in 0..6 {
+                            let arc = &pts[a * q..((a + 1) * q + 1).min(pts.len())];
+                            if arc.len() >= 2 {
+                                self.add_road(&street, arc, "ring");
+                            }
+                        }
+                    }
+                }
+                self.branches(centre, radius, &street, 0.6);
+            }
+            "linear" => {
+                // one main street through the centre along the easiest line
+                let mut e = exits.clone();
+                if e.len() < 2 {
+                    let d = e.first().map(|x| x.0).unwrap_or(Vec2::X);
+                    e.push((-d, centre - d * radius * 1.7));
+                }
+                let (d0, e0) = e[0];
+                let opp = e.iter().skip(1).min_by(|a, b| a.0.dot(d0).partial_cmp(&b.0.dot(d0)).unwrap()).copied().unwrap();
+                self.route_road(&art, centre, e0, "main_street", false);
+                self.route_road(&art, centre, opp.1, "main_street", true);
+                for (dir, end) in e.iter().skip(1) {
+                    if end.distance(opp.1) > 1.0 {
+                        let start = centre + *dir * radius * 0.3;
+                        self.route_road(&street, start, *end, "exit", true);
+                    }
+                }
+                self.branches(centre, radius, &lane, 0.35);
+            }
+            "cul_de_sac" => {
+                for (dir, end) in exits.iter() {
+                    let start = self.square_edge(centre, *dir);
+                    self.route_road(&art, start, *end, "exit", false);
+                }
+                // collector loop
+                let n = 8;
+                let rr = radius * 0.55;
+                let mut pts = vec![];
+                for k in 0..n {
+                    let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rng.f() * 0.2;
+                    pts.push(centre + Vec2::from_angle(a) * rr * self.rng.range([0.85, 1.15]));
+                }
+                for k in 0..n {
+                    self.route_road(&street, pts[k], pts[(k + 1) % n], "collector", true);
+                }
+                // dead-end branches with turning bulbs
+                let collectors: Vec<Vec<Vec2>> = self.plan.roads.iter().filter(|r| r.role == "collector").map(|r| r.xz()).collect();
+                for c in collectors {
+                    let len = geom::poly_len(&c);
+                    let mut s = self.rng.range([30.0, 60.0]);
+                    while s < len - 30.0 {
+                        let (p, t) = geom::poly_at(&c, s);
+                        let nrm = Vec2::new(-t.y, t.x);
+                        let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+                        let l = self.rng.range([60.0, 130.0]);
+                        let end = p + nrm * side * l + t * self.rng.range([-20.0, 20.0]);
+                        if end.distance(centre) < radius * 1.05 {
+                            if let Some(id) = self.add_road(&lane, &[p + nrm * side * 6.0, end], "cul_de_sac") {
+                                let e = *self.plan.roads.iter().find(|r| r.id == id).unwrap().points.last().unwrap();
+                                self.plan.features.push(Feature { kind: "turning_circle".into(), pos: e, yaw_deg: 0.0, size: [24.0, 0.1, 24.0] });
+                            }
+                        }
+                        s += self.rng.range([70.0, 110.0]);
+                    }
+                }
+            }
+            "cluster" => {
+                for (_dir, end) in exits.iter() {
+                    self.route_road(&art, centre, *end, "exit", true);
+                }
+                // compounds are laid out in `plots`; paths join them there
+                let _ = path;
+            }
+            "none" => {}
+            _ => {
+                // organic: exits from the square, then side streets that join up
+                for (dir, end) in exits.iter() {
+                    let start = self.square_edge(centre, *dir);
+                    self.route_road(&art, start, *end, "exit", true);
+                }
+                self.branches(centre, radius, &street, 1.0);
+                if radius > 250.0 {
+                    self.branches(centre, radius, &lane, 0.5);
+                }
+            }
+        }
+    }
+
+    fn grid_angle(&mut self, centre: Vec2) -> f32 {
+        match self.rs.roads.grid_orientation.as_str() {
+            "random" => self.rng.f() * std::f32::consts::FRAC_PI_2,
+            "contour" | "river" => {
+                // along the slope's contour (rivers run in valleys, so this follows them too)
+                let e = 30.0;
+                let dx = self.g.height(centre.x + e, centre.y) - self.g.height(centre.x - e, centre.y);
+                let dz = self.g.height(centre.x, centre.y + e) - self.g.height(centre.x, centre.y - e);
+                if dx.abs() + dz.abs() < 0.05 { 0.0 } else { dz.atan2(dx) + std::f32::consts::FRAC_PI_2 }
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// A straight grid street, split where it cannot be built (too steep, water).
+    fn grid_line(&mut self, class: &str, a: Vec2, b: Vec2, role: &str) {
+        if self.add_road(class, &[a, b], role).is_some() {
+            return;
+        }
+        let pts = geom::resample(&[a, b], 30.0);
+        let mut run: Vec<Vec2> = vec![];
+        let wl = self.g.water_level();
+        for p in pts {
+            if self.g.height(p.x, p.y) < wl + 0.3 {
+                if run.len() >= 2 {
+                    let r = run.clone();
+                    self.add_road(class, &r, role);
+                }
+                run.clear();
+            } else {
+                run.push(p);
+            }
+        }
+        if run.len() >= 2 {
+            self.add_road(class, &run, role);
+        }
+    }
+
+    /// Side streets branching off existing roads, curving to join others.
+    fn branches(&mut self, centre: Vec2, radius: f32, class: &str, density: f32) {
+        let parents: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().map(|r| (r.xz(), r.width_m)).collect();
+        let mut made = 0;
+        let cap = ((radius / 40.0).powf(1.4) * density) as usize + 2;
+        for (pts, w) in parents {
+            let len = geom::poly_len(&pts);
+            let mut s = self.rng.range(self.rs.roads.branch_spacing_m) * 0.5;
+            while s < len && made < cap {
+                let (p, t) = geom::poly_at(&pts, s);
+                s += self.rng.range(self.rs.roads.branch_spacing_m);
+                if p.distance(centre) > radius * 0.95 {
+                    continue;
+                }
+                let nrm = Vec2::new(-t.y, t.x) * if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+                let l = self.rng.range(self.rs.roads.branch_length_m);
+                let turn = self.rng.range([-0.5, 0.5]);
+                let dir = (nrm * turn.cos() + t * turn.sin()).normalize();
+                let end = p + dir * l;
+                if end.distance(centre) > radius * 1.05 {
+                    continue;
+                }
+                let start = p + nrm * (w * 0.5 + 1.0);
+                if self.route_road(class, start, end, "branch", true).is_some() {
+                    made += 1;
+                }
+            }
+        }
+    }
+
+    fn walls(&mut self, centre: Vec2, radius: f32) {
+        let f = self.rs.fortification.clone();
+        if f.kind == "none" || self.plan.population < f.min_population {
+            return;
+        }
+        let rw = radius * f.radius_fraction;
+        let n = if f.kind == "bastion" { (f.bastions.max(4) * 2) as usize } else { 48 };
+        let mut pts = vec![];
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            let r = if f.kind == "bastion" { if k % 2 == 0 { rw * 1.18 } else { rw * 0.92 } } else { rw * (1.0 + 0.1 * (geom::value_noise(a.cos() * 2.0 + 5.0, a.sin() * 2.0 + 5.0, self.plan.seed) - 0.5)) };
+            pts.push(centre + Vec2::from_angle(a) * r);
+        }
+        let mut closed = pts.clone();
+        closed.push(pts[0]);
+        // gates where roads cross
+        let mut gates = vec![];
+        for r in &self.plan.roads {
+            let rp = r.xz();
+            for w in rp.windows(2) {
+                for e in closed.windows(2) {
+                    if let Some((x, _, _)) = geom::seg_intersect(w[0], w[1], e[0], e[1]) {
+                        if gates.iter().all(|g: &Vec2| g.distance(x) > 15.0) {
+                            gates.push(x);
+                        }
+                    }
+                }
+            }
+        }
+        let mut towers = vec![];
+        if f.tower_spacing_m > 0.0 {
+            let len = geom::poly_len(&closed);
+            let mut s = 0.0;
+            while s < len {
+                let (p, _) = geom::poly_at(&closed, s);
+                if gates.iter().all(|g| g.distance(p) > 12.0) {
+                    towers.push([r2(p.x), r2(p.y)]);
+                }
+                s += f.tower_spacing_m;
+            }
+        } else if f.kind == "bastion" {
+            towers = pts.iter().step_by(2).map(|p| [r2(p.x), r2(p.y)]).collect();
+        }
+        self.wall_poly = closed.clone();
+        self.plan.walls.push(Wall {
+            kind: f.kind.clone(),
+            points: closed.iter().map(|p| [r2(p.x), r2(p.y)]).collect(),
+            height_m: f.wall_height_m,
+            thickness_m: f.wall_thickness_m,
+            gates: gates.iter().map(|p| [r2(p.x), r2(p.y)]).collect(),
+            towers,
+            moat: f.moat,
+            clear_zone_m: f.clear_zone_m,
+        });
+        for gpt in gates {
+            if f.kind == "stone_wall" || f.kind == "bastion" {
+                // gatehouses are features drawn on the wall
+                let h = self.g.height(gpt.x, gpt.y);
+                self.plan.features.push(Feature { kind: "gatehouse".into(), pos: [gpt.x, h, gpt.y], yaw_deg: 0.0, size: [12.0, f.wall_height_m + 4.0, 10.0] });
+            }
+        }
+    }
+
+    fn inside_wall(&self, p: Vec2) -> bool {
+        if self.wall_poly.len() < 3 {
+            return true;
+        }
+        let mut inside = false;
+        let v = &self.wall_poly;
+        let mut j = v.len() - 1;
+        for i in 0..v.len() {
+            if (v[i].y > p.y) != (v[j].y > p.y) && p.x < (v[j].x - v[i].x) * (p.y - v[i].y) / (v[j].y - v[i].y) + v[i].x {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    /// Is a footprint free of roads, squares, walls, water and other buildings?
+    fn free(&self, o: &Obb, gap: f32, ignore_road: Option<usize>) -> bool {
+        for r in &self.plan.roads {
+            if Some(r.id) == ignore_road {
+                continue;
+            }
+            let pts = r.xz();
+            let hw = r.width_m * 0.5 + 0.5;
+            // quick reject
+            if geom::dist_point_poly(o.c, &pts).0 > o.half.length() + hw + 2.0 {
+                continue;
+            }
+            for w in pts.windows(2) {
+                if o.hits_segment(w[0], w[1], hw) {
+                    return false;
+                }
+            }
+        }
+        for s in &self.plan.squares {
+            if o.overlaps(&s.obb) {
+                return false;
+            }
+        }
+        for b in &self.plan.buildings {
+            if o.grow(gap * 0.5).overlaps(&b.obb.grow(gap * 0.5)) {
+                return false;
+            }
+        }
+        for f in &self.plan.fields {
+            if o.overlaps(&f.obb) {
+                return false;
+            }
+        }
+        if self.wall_poly.len() > 2 {
+            let w = &self.rs.fortification;
+            let hw = w.wall_thickness_m * 0.5 + 2.0;
+            for s in self.wall_poly.windows(2) {
+                if o.hits_segment(s[0], s[1], hw) {
+                    return false;
+                }
+            }
+            // clear zone outside
+            if !self.inside_wall(o.c) && w.clear_zone_m > 0.0 {
+                let d = self.wall_poly.windows(2).map(|s| geom::dist_point_seg(o.c, s[0], s[1]).0).fold(f32::MAX, f32::min);
+                if d < w.clear_zone_m + o.half.length() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn nearest_road(&self, p: Vec2) -> Option<(usize, f32, Vec2, f32)> {
+        let mut best: Option<(usize, f32, Vec2, f32)> = None;
+        for r in &self.plan.roads {
+            let pts = r.xz();
+            let (d, s) = geom::dist_point_poly(p, &pts);
+            if best.map(|b| d < b.1).unwrap_or(true) {
+                let (q, _) = geom::poly_at(&pts, s);
+                best = Some((r.id, d, q, r.width_m));
+            }
+        }
+        best
+    }
+
+    /// Make a site record for a building type at an oriented footprint.
+    fn make_site(&mut self, key: &str, bt: &BuildingType, o: Obb, tier: &str, plot: Option<usize>, landmark: bool, floors: u32, households: u32) -> Option<Site> {
+        let (lo, hi, wet) = footprint_ground(self.g, &o);
+        let wl = self.g.water_level();
+        let free = self.rs.site.flood_freeboard_m;
+        let stilts = (lo < wl + free || wet) && self.rs.site.stilts_allowed;
+        if (lo < wl + free || wet) && !stilts {
+            return None;
+        }
+        if hi - lo > allowed_relief(self.rs, o.half.x * 2.0, o.half.y * 2.0) && !landmark_terrace_ok(self.rs, bt, hi - lo) {
+            return None;
+        }
+        let floor_y = if stilts { hi.max(wl + free) } else { hi } + 0.15;
+        let height = floors as f32 * bt.floor_height_m.max(2.0) + roof_height(bt, o.half.x * 2.0);
+        let door = o.to_world(Vec2::new(0.0, -o.half.y));
+        let mut color = bt.color;
+        let mut roof_color = bt.roof_color;
+        if bt.category == "residential" || bt.category == "commercial" {
+            let pal = self.rs.tiers.get(tier).map(|t| t.palette.clone()).unwrap_or_default();
+            let mats = &self.rs.materials.wall_colors;
+            if !mats.is_empty() && self.rng.chance(0.7) {
+                color = mats[self.rng.int(0, mats.len() as i64 - 1) as usize];
+            } else if !pal.is_empty() {
+                color = pal[self.rng.int(0, pal.len() as i64 - 1) as usize];
+            }
+            let rc = &self.rs.materials.roof_colors;
+            if !rc.is_empty() {
+                roof_color = rc[self.rng.int(0, rc.len() as i64 - 1) as usize];
+            }
+        }
+        let occupants = if bt.m2_per_occupant > 0.0 { (o.area() * floors as f32 / bt.m2_per_occupant) as u32 } else { (households as f32 * self.rs.population.household_size).round() as u32 };
+        let roof = if bt.category == "residential" && bt.roof == "gable" && !self.rs.materials.roof.is_empty() { self.rs.materials.roof.clone() } else { bt.roof.clone() };
+        let mut form_params = bt.form_params.clone();
+        if let Some(v) = form_params.get_mut("variants") {
+            *v = self.rng.int(0, (*v as i64 - 1).max(0)) as f32;
+        }
+        if bt.form == "skyscraper" {
+            form_params.insert("twist_deg".into(), if self.rng.chance(0.3) { self.rng.range([20.0, 90.0]) } else { 0.0 });
+            form_params.insert("taper".into(), self.rng.range([0.0, 0.5]));
+            form_params.insert("setbacks".into(), self.rng.int(0, 4) as f32);
+            form_params.insert("spire_m".into(), if self.rng.chance(0.4) { self.rng.range([20.0, 120.0]) } else { 0.0 });
+        }
+        Some(Site {
+            id: self.next_id(),
+            building: key.to_string(),
+            label: bt.label.clone(),
+            category: bt.category.clone(),
+            form: bt.form.clone(),
+            roof,
+            tier: tier.to_string(),
+            landmark,
+            plot,
+            centre: [r2(o.c.x), r2(o.c.y)],
+            size: [r2(o.half.x * 2.0), r2(o.half.y * 2.0)],
+            angle_deg: deg(o.angle),
+            floors,
+            floor_height_m: bt.floor_height_m,
+            height_m: r2(height),
+            floor_y: r2(floor_y),
+            ground_min: r2(lo),
+            ground_max: r2(hi),
+            door: [r2(door.x), r2(door.y)],
+            households,
+            occupants,
+            color,
+            roof_color,
+            party_wall: false,
+            stilts,
+            form_params,
+            seed: self.rng.next_u64() >> 12,
+            obb: o,
+        })
+    }
+
+    fn footprint(&mut self, bt: &BuildingType, scale: f32) -> (f32, f32) {
+        let area = self.rng.range(bt.area_m2) * scale;
+        let aspect = self.rng.range(bt.aspect).clamp(0.05, 1.0);
+        if bt.footprint == "round" {
+            let d = (area / std::f32::consts::FRAC_PI_4 * aspect.max(0.5)).sqrt();
+            return (d, d / aspect.max(0.5));
+        }
+        let w = (area * aspect).sqrt();
+        (w, area / w)
+    }
+
+    fn candidates(&mut self, placement: &str, centre: Vec2, radius: f32, d: f32) -> Vec<(Vec2, f32)> {
+        // (position of the footprint centre, heading); front faces the road
+        let mut c = vec![];
+        let road_pts = |s: &Self, filter: &dyn Fn(&Road) -> bool| -> Vec<(Vec2, Vec2, f32)> {
+            let mut v = vec![];
+            for r in s.plan.roads.iter().filter(|r| filter(r)) {
+                let pts = r.xz();
+                let len = geom::poly_len(&pts);
+                let mut t = 6.0;
+                while t < len {
+                    let (p, tan) = geom::poly_at(&pts, t);
+                    v.push((p, tan, r.width_m));
+                    t += 12.0;
+                }
+            }
+            v
+        };
+        let off = |p: Vec2, tan: Vec2, w: f32, side: f32| -> (Vec2, f32) {
+            let n = Vec2::new(-tan.y, tan.x) * side;
+            let setback = 2.0;
+            (p + n * (w * 0.5 + setback + d * 0.5 + 0.6), geom::seg_angle(n))
+        };
+        let art = self.rs.roads.arterial_class.clone();
+        match placement {
+            "centre" => {
+                if let Some(s) = self.plan.squares.first() {
+                    let sc = Vec2::from(s.centre);
+                    let rr = s.size[0].max(s.size[1]) * 0.5;
+                    for k in 0..32 {
+                        let a = k as f32 / 32.0 * std::f32::consts::TAU;
+                        let dir = Vec2::from_angle(a);
+                        c.push((sc + dir * (rr + d * 0.5 + 3.0), geom::seg_angle(dir)));
+                    }
+                }
+                let mut v = road_pts(self, &|_| true);
+                v.sort_by(|a, b| a.0.distance(centre).partial_cmp(&b.0.distance(centre)).unwrap());
+                for (p, t, w) in v.into_iter().take(200) {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+            "main_street" => {
+                let mut v = road_pts(self, &|r: &Road| r.class == art && r.role != "exit" || r.role == "main_street" || r.role == "grid" && r.class == art);
+                v.extend(road_pts(self, &|r: &Road| r.class == art));
+                v.retain(|(p, _, _)| p.distance(centre) < radius);
+                self.shuffle(&mut v);
+                for (p, t, w) in v {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+            "edge" => {
+                let mut v = road_pts(self, &|_| true);
+                v.retain(|(p, _, _)| (radius * 0.55..radius * 1.15).contains(&p.distance(centre)));
+                self.shuffle(&mut v);
+                for (p, t, w) in v {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+            "waterfront" => {
+                let mut v = road_pts(self, &|_| true);
+                v.retain(|(p, _, _)| p.distance(centre) < radius * 1.3);
+                v.sort_by(|a, b| self.water_distance(a.0).partial_cmp(&self.water_distance(b.0)).unwrap());
+                for (p, t, w) in v.into_iter().take(300) {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+            "high_ground" => {
+                let mut pts = vec![];
+                for k in 0..400 {
+                    let a = k as f32 * 2.399_963;
+                    let rr = radius * 1.1 * ((k as f32 + 0.5) / 400.0).sqrt();
+                    let p = centre + Vec2::from_angle(a) * rr;
+                    pts.push((self.g.height(p.x, p.y), p));
+                }
+                pts.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                for (_, p) in pts.into_iter().take(80) {
+                    let ang = match self.nearest_road(p) {
+                        Some((_, _, q, _)) => geom::seg_angle((p - q).normalize_or_zero()),
+                        None => 0.0,
+                    };
+                    c.push((p, ang));
+                }
+            }
+            "outside_wall" | "outside" => {
+                let mut v = road_pts(self, &|_| true);
+                v.retain(|(p, _, _)| (radius * 1.05..radius * 1.9).contains(&p.distance(centre)));
+                self.shuffle(&mut v);
+                for (p, t, w) in v {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+            _ => {
+                let mut v = road_pts(self, &|_| true);
+                v.retain(|(p, _, _)| p.distance(centre) < radius);
+                self.shuffle(&mut v);
+                for (p, t, w) in v {
+                    c.push(off(p, t, w, 1.0));
+                    c.push(off(p, t, w, -1.0));
+                }
+            }
+        }
+        c
+    }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = self.rng.int(0, i as i64) as usize;
+            v.swap(i, j);
+        }
+    }
+
+    /// Civic buildings and landmarks, each where its rule says.
+    fn big_buildings(&mut self, centre: Vec2, radius: f32, pop: u32) {
+        let mut list: Vec<(String, String, bool)> = vec![];
+        for l in self.rs.landmarks.clone() {
+            if pop < l.min_population || !(l.wealth.is_empty() || l.wealth.contains(&self.rs.wealth)) {
+                continue;
+            }
+            if !self.rng.chance(l.chance) {
+                continue;
+            }
+            let n = (1.0 + (pop as f32 / l.min_population.max(1) as f32).log2().max(0.0)).floor() as u32;
+            for _ in 0..n.clamp(1, l.max.max(1)) {
+                list.push((l.building.clone(), l.placement.clone(), true));
+            }
+        }
+        for c in self.rs.civic.clone() {
+            if pop < c.min_population {
+                continue;
+            }
+            let extra = if c.per_population > 0 { (pop - c.min_population) / c.per_population } else { 0 };
+            for _ in 0..(1 + extra).min(c.max.max(1)) {
+                list.push((c.building.clone(), c.placement.clone(), false));
+            }
+        }
+        // metro stations along the main roads
+        let s = &self.rs.services;
+        if s.metro_min_population > 0 && pop >= s.metro_min_population && self.rs.buildings.contains_key("metro_station") {
+            let art_len: f32 = self.plan.roads.iter().filter(|r| r.class == self.rs.roads.arterial_class).map(|r| r.length_m.min(radius * 2.0)).sum();
+            let n = (art_len / s.metro_station_spacing_m.max(200.0)).ceil() as u32;
+            for _ in 0..n.min(40) {
+                list.push(("metro_station".into(), "main_street".into(), false));
+            }
+        }
+        // biggest first, so they get the good spots
+        list.sort_by(|a, b| {
+            let ar = self.rs.buildings.get(&a.0).map(|x| x.area_m2[1]).unwrap_or(0.0);
+            let br = self.rs.buildings.get(&b.0).map(|x| x.area_m2[1]).unwrap_or(0.0);
+            br.partial_cmp(&ar).unwrap().then(b.2.cmp(&a.2))
+        });
+        let mut placed: BTreeMap<String, u32> = BTreeMap::new();
+        for (key, placement, landmark) in list {
+            let Some(bt) = self.rs.buildings.get(&key).cloned() else { continue };
+            if let Some(rw) = bt.form_params.get("runway_m").copied() {
+                if self.place_airfield(&key, &bt, centre, radius, rw) {
+                    *placed.entry(key).or_default() += 1;
+                }
+                continue;
+            }
+            if self.place_big(&key, &bt, &placement, centre, radius, landmark) {
+                *placed.entry(key).or_default() += 1;
+            } else {
+                self.plan.notes.push(format!("No room for a {} ({}) on this terrain.", bt.label.to_lowercase(), placement));
+            }
+        }
+    }
+
+    fn place_big(&mut self, key: &str, bt: &BuildingType, placement: &str, centre: Vec2, radius: f32, landmark: bool) -> bool {
+        for attempt in 0..3 {
+            let scale = 1.0 - attempt as f32 * 0.25;
+            let (w, d) = self.footprint(bt, scale);
+            let cands = self.candidates(placement, centre, radius, d);
+            let gap = self.rs.layout.min_building_gap_m + bt.open_ground_m;
+            for (p, ang) in cands.into_iter().take(600) {
+                let o = obb_from(p, w, d, ang);
+                if !self.free(&o, gap.max(2.0), None) {
+                    continue;
+                }
+                if placement != "outside" && placement != "outside_wall" && placement != "edge" && !self.inside_wall(o.c) && self.wall_poly.len() > 2 {
+                    continue;
+                }
+                if (placement == "outside" || placement == "outside_wall") && self.inside_wall(o.c) && self.wall_poly.len() > 2 {
+                    continue;
+                }
+                // reachable: door near a road
+                let door = o.to_world(Vec2::new(0.0, -o.half.y));
+                let Some((_, dist, q, rw)) = self.nearest_road(door) else { continue };
+                let (fmin, fmax) = (bt.floors[0], bt.floors[1].max(bt.floors[0]));
+                let floors = self.rng.int(fmin as i64, fmax as i64) as u32;
+                let Some(site) = self.make_site(key, bt, o, "", None, landmark, floors, if bt.category == "residential" { households_per(bt) } else { 0 }) else { continue };
+                if dist > rw * 0.5 + 30.0 {
+                    // a drive to the nearest road
+                    let lane = self.rs.roads.lane_class.clone();
+                    let lw = self.rs.roads.classes.get(&lane).map(|c| c.total_width()).unwrap_or(3.0);
+                    let start = o.to_world(Vec2::new(0.0, -o.half.y - lw * 0.5 - 1.0));
+                    if self.add_road(&lane, &[start, q], "drive").is_none() {
+                        continue;
+                    }
+                }
+                self.plan.buildings.push(site);
+                if bt.open_ground_m > 0.0 && (bt.form_params.contains_key("parking_spaces") || bt.category == "leisure") {
+                    let lot = o.grow(bt.open_ground_m * 0.6);
+                    let h = self.g.height(lot.c.x, lot.c.y);
+                    self.plan.features.push(Feature { kind: "parking".into(), pos: [lot.c.x, h, lot.c.y], yaw_deg: deg(o.angle), size: [lot.half.x * 2.0, 0.05, lot.half.y * 2.0] });
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Airfields need a long flat strip: search outside the town for one.
+    fn place_airfield(&mut self, key: &str, bt: &BuildingType, centre: Vec2, radius: f32, len: f32) -> bool {
+        let width = bt.form_params.get("runway_width_m").copied().unwrap_or(30.0);
+        let gmax = self.rs.services.runway_max_grade_pct.max(0.5) / 100.0;
+        let wl = self.g.water_level();
+        for k in 0..240 {
+            let a = k as f32 * 2.399_963;
+            let rr = radius * 1.15 + len * 0.55 + (k as f32 / 240.0) * (len * 1.2 + 1500.0);
+            let c = centre + Vec2::from_angle(a) * rr;
+            for h in 0..12 {
+                let ang = h as f32 / 12.0 * std::f32::consts::PI;
+                let dir = Vec2::from_angle(ang);
+                let rw = Obb { c, half: Vec2::new(width * 0.5 + 40.0, len * 0.5 + 60.0), angle: geom::seg_angle(dir) };
+                // flat enough end to end?
+                let mut ok = true;
+                let mut prev = None;
+                let n = (len / 30.0) as i32;
+                for i in 0..=n {
+                    let p = c + dir * (i as f32 / n as f32 - 0.5) * len;
+                    let hh = self.g.height(p.x, p.y);
+                    if hh < wl + 1.0 {
+                        ok = false;
+                        break;
+                    }
+                    if let Some(pv) = prev {
+                        if ((hh - pv) as f32).abs() / (len / n as f32) > gmax * 2.5 {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    prev = Some(hh);
+                }
+                if !ok {
+                    continue;
+                }
+                let h0 = self.g.height((c - dir * len * 0.5).x, (c - dir * len * 0.5).y);
+                let h1 = self.g.height((c + dir * len * 0.5).x, (c + dir * len * 0.5).y);
+                if (h1 - h0).abs() / len > gmax || !self.free(&rw, 5.0, None) || rw.contains(centre) {
+                    continue;
+                }
+                // terminal beside the runway's middle
+                let side = Vec2::new(-dir.y, dir.x);
+                let (tw, td) = self.footprint(bt, 1.0);
+                let tc = c + side * (width * 0.5 + 40.0 + 90.0 + td * 0.5);
+                let to = obb_from(tc, tw, td, geom::seg_angle(side));
+                if !self.free(&to, 10.0, None) {
+                    continue;
+                }
+                let floors = bt.floors[0];
+                let Some(site) = self.make_site(key, bt, to, "", None, true, floors, 0) else { continue };
+                // access road to town
+                let door = to.to_world(Vec2::new(0.0, -to.half.y));
+                let Some((_, _, q, _)) = self.nearest_road(door) else { continue };
+                let main = self.rs.roads.arterial_class.clone();
+                let n_roads = self.plan.roads.len();
+                let start = door + (door - tc).normalize_or_zero() * 4.0;
+                if self.route_road(&main, start, q, "airport_access", true).is_none() && self.plan.roads.len() == n_roads {
+                    continue;
+                }
+                let runway_y = (h0 + h1) * 0.5;
+                self.plan.features.push(Feature { kind: "runway".into(), pos: [c.x, runway_y, c.y], yaw_deg: deg(geom::seg_angle(dir)), size: [width, 0.3, len] });
+                if bt.form_params.get("runways").copied().unwrap_or(1.0) >= 2.0 {
+                    let c2 = c - side * (width + 300.0);
+                    self.plan.features.push(Feature { kind: "runway".into(), pos: [c2.x, runway_y, c2.y], yaw_deg: deg(geom::seg_angle(dir)), size: [width, 0.3, len] });
+                }
+                let apron = c + side * (width * 0.5 + 40.0 + 45.0);
+                self.plan.features.push(Feature { kind: "apron".into(), pos: [apron.x, runway_y, apron.y], yaw_deg: deg(geom::seg_angle(dir)), size: [80.0, 0.2, len * 0.4] });
+                self.plan.buildings.push(site);
+                return true;
+            }
+        }
+        self.plan.notes.push(format!("No flat strip of {:.0} m for the {} within reach.", len, bt.label.to_lowercase()));
+        false
+    }
+
+    fn plots(&mut self, centre: Vec2, radius: f32, households: u32, mean_hh: f32) {
+        if self.rs.roads.pattern == "cluster" {
+            self.compounds(centre, radius, households);
+            return;
+        }
+        let need = ((households as f32 / mean_hh) * 1.25) as usize + 4;
+        let l = self.rs.layout.clone();
+        let art = self.rs.roads.arterial_class.clone();
+        // main streets first: they fill up first in real towns
+        let mut order: Vec<usize> = (0..self.plan.roads.len()).collect();
+        order.sort_by_key(|&i| {
+            let r = &self.plan.roads[i];
+            (if r.class == art { 0 } else if r.class == self.rs.roads.street_class { 1 } else { 2 }, (geom::dist_point_poly(centre, &r.xz()).0) as i64)
+        });
+        let mut seq = 0usize;
+        for i in order {
+            if self.plan.plots.len() >= need {
+                break;
+            }
+            let r = self.plan.roads[i].clone();
+            let cls = self.rs.roads.classes.get(&r.class).cloned().unwrap_or_default();
+            if !cls.frontage || r.role == "drive" || r.role == "airport_access" {
+                continue;
+            }
+            let main = r.class == art;
+            let pts = r.xz();
+            let len = geom::poly_len(&pts);
+            for side in [1.0f32, -1.0] {
+                let mut s = 4.0;
+                while s < len - 4.0 && self.plan.plots.len() < need {
+                    let f = self.rng.range(l.frontage_m) * if main { l.main_street_frontage_scale } else { 1.0 };
+                    let d = self.rng.range(l.depth_m);
+                    let (p, t) = geom::poly_at(&pts, s + f * 0.5);
+                    s += f;
+                    let nrm = Vec2::new(-t.y, t.x) * side;
+                    let front = p + nrm * (r.width_m * 0.5 + 0.5);
+                    let c = front + nrm * d * 0.5;
+                    if c.distance(centre) > radius * 1.08 {
+                        continue;
+                    }
+                    let o = obb_from(c, f, d, geom::seg_angle(nrm));
+                    if !self.free(&o.grow(-0.05), 0.0, Some(r.id)) {
+                        continue;
+                    }
+                    // not crossing its own road elsewhere (bends)
+                    if pts.windows(2).any(|w| o.grow(-0.3).hits_segment(w[0], w[1], r.width_m * 0.5)) {
+                        continue;
+                    }
+                    if self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
+                        continue;
+                    }
+                    let h = self.g.height(front.x, front.y);
+                    if h < self.g.water_level() + 0.3 {
+                        continue;
+                    }
+                    let id = self.plan.plots.len();
+                    seq += 1;
+                    self.plan.plots.push(Plot { id, road: r.id, side: side as i32, seq, main_street: main, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(f), r2(d)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+                }
+                seq += 1000;
+            }
+        }
+        // what each plot offers
+        let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
+        let hs: Vec<f32> = self.plan.plots.iter().map(|p| self.g.height(p.obb.c.x, p.obb.c.y)).collect();
+        for h in &hs {
+            hmin = hmin.min(*h);
+            hmax = hmax.max(*h);
+        }
+        let wl = self.g.water_level();
+        for (k, p) in self.plan.plots.iter_mut().enumerate() {
+            let _ = k;
+            p.score.insert("centre".into(), 1.0 - (p.obb.c.distance(centre) / radius).min(1.0));
+            p.score.insert("high_ground".into(), if hmax > hmin { (hs[k] - hmin) / (hmax - hmin) } else { 0.0 });
+            p.score.insert("flood".into(), if hs[k] - wl < 3.0 { 1.0 } else { 0.0 });
+            p.score.insert("main_street".into(), if p.main_street { 1.0 } else { 0.0 });
+            p.score.insert("quiet".into(), if p.main_street { 0.0 } else { 1.0 });
+        }
+        let wd: Vec<f32> = self.plan.plots.iter().map(|p| self.water_distance(p.obb.c)).collect();
+        for (k, p) in self.plan.plots.iter_mut().enumerate() {
+            p.score.insert("water".into(), (-wd[k] / 150.0).exp());
+        }
+    }
+
+    /// Compounds round shared yards (cluster pattern), joined by paths.
+    fn compounds(&mut self, centre: Vec2, radius: f32, households: u32) {
+        let [cmin, cmax] = self.rs.layout.cluster_size;
+        let cr = self.rs.layout.cluster_radius_m.max(6.0);
+        let mut yards: Vec<Vec2> = vec![];
+        let n_need = (households as f32 / ((cmin + cmax) as f32 * 0.5)).ceil() as usize;
+        for k in 0..n_need * 30 {
+            if yards.len() >= n_need {
+                break;
+            }
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let rr = radius * (self.rng.f()).sqrt() * (1.0 + k as f32 / (n_need * 30) as f32);
+            let p = centre + Vec2::from_angle(a) * rr;
+            if yards.iter().any(|y| y.distance(p) < cr * 2.6) || self.plan.squares.iter().any(|s| s.obb.grow(cr).contains(p)) {
+                continue;
+            }
+            let o = obb_from(p, cr * 2.0, cr * 2.0, 0.0);
+            let (lo, hi, wet) = footprint_ground(self.g, &o);
+            if wet || lo < self.g.water_level() + self.rs.site.flood_freeboard_m || hi - lo > allowed_relief(self.rs, cr, cr) * 1.5 {
+                continue;
+            }
+            if !self.free(&o, 2.0, None) {
+                continue;
+            }
+            yards.push(p);
+        }
+        // paths: each yard to the nearest of (centre, earlier yards)
+        let path = self.rs.roads.path_class.clone();
+        let mut joined = vec![self.plan.squares.first().map(|s| Vec2::from(s.centre)).unwrap_or(centre)];
+        let mut order = yards.clone();
+        order.sort_by(|a, b| a.distance(centre).partial_cmp(&b.distance(centre)).unwrap());
+        for y in &order {
+            let to = *joined.iter().min_by(|a, b| a.distance(*y).partial_cmp(&b.distance(*y)).unwrap()).unwrap();
+            let start = *y + (to - *y).normalize_or_zero() * (cr + 1.5);
+            let end = to + (*y - to).normalize_or_zero() * (cr * 0.5);
+            self.add_road(&path, &[start, end], "path");
+            joined.push(*y);
+        }
+        // each yard becomes a ring of plots facing it
+        for (yi, y) in yards.iter().enumerate() {
+            let n = self.rng.int(cmin as i64, cmax.max(cmin) as i64) as usize;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rng.f() * 0.3;
+                let dir = Vec2::from_angle(a);
+                let c = *y + dir * cr;
+                let s = (cr * std::f32::consts::TAU / n as f32 * 0.8).clamp(5.0, 14.0);
+                let o = obb_from(c, s, s, geom::seg_angle(dir));
+                let id = self.plan.plots.len();
+                self.plan.plots.push(Plot { id, road: usize::MAX, side: 0, seq: yi * 100 + k, main_street: false, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(s), r2(s)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+            }
+            self.plan.squares.push(Square { kind: "yard".into(), centre: [r2(y.x), r2(y.y)], size: [r2(cr), r2(cr)], angle_deg: 0.0, obb: obb_from(*y, cr * 0.9, cr * 0.9, 0.0) });
+        }
+        for p in self.plan.plots.iter_mut() {
+            p.score.insert("centre".into(), 1.0 - (p.obb.c.distance(centre) / radius).min(1.0));
+        }
+    }
+
+    fn housing(&mut self, households: u32) {
+        let tiers: Vec<String> = super::TIERS.iter().rev().map(|s| s.to_string()).collect();
+        let mut left = households as i64;
+        let total_plots = self.plan.plots.len();
+        if total_plots == 0 {
+            return;
+        }
+        let l = self.rs.layout.clone();
+        // households per tier
+        let mut want: BTreeMap<String, i64> = BTreeMap::new();
+        for t in &tiers {
+            let share = self.rs.wealth_mix.get(t).copied().unwrap_or(0.0);
+            want.insert(t.clone(), (share * households as f32).round() as i64);
+        }
+        for t in &tiers {
+            let tr = self.rs.tiers.get(t).cloned().unwrap_or_default();
+            let mut hh_left = want[t];
+            if hh_left <= 0 {
+                continue;
+            }
+            let Some(mix) = self.rs.housing.get(t).cloned() else { continue };
+            let items: Vec<(String, f32)> = mix.into_iter().collect();
+            // rank free plots by what this tier wants
+            let mut ranked: Vec<(f32, usize)> = self.plan.plots.iter().filter(|p| !p.used).map(|p| {
+                let mut s = 0.0;
+                for (k, w) in &tr.prefers {
+                    s += w * p.score.get(k).copied().unwrap_or(0.0);
+                }
+                (s, p.id)
+            }).collect();
+            for r in ranked.iter_mut() {
+                r.0 += self.rng.f() * 0.25;
+            }
+            ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            for (_, pid) in ranked {
+                if hh_left <= 0 || left <= 0 {
+                    break;
+                }
+                if self.plan.plots[pid].used {
+                    continue;
+                }
+                // rich households take neighbouring plots too
+                let mut o = self.plan.plots[pid].obb;
+                let take = tr.plot_scale.round().max(1.0) as usize;
+                let mut taken = vec![pid];
+                if take > 1 {
+                    let (road, side, seq) = (self.plan.plots[pid].road, self.plan.plots[pid].side, self.plan.plots[pid].seq);
+                    for k in 1..take {
+                        if let Some(q) = self.plan.plots.iter().find(|q| !q.used && q.road == road && q.side == side && q.seq == seq + k) {
+                            let a = o.to_local(q.obb.c);
+                            if a.y.abs() < 1.0 {
+                                let lo = (-o.half.x).min(a.x - q.obb.half.x);
+                                let hi = o.half.x.max(a.x + q.obb.half.x);
+                                let nc = o.to_world(Vec2::new((lo + hi) * 0.5, 0.0));
+                                o = Obb { c: nc, half: Vec2::new((hi - lo) * 0.5, o.half.y.max(q.obb.half.y)), angle: o.angle };
+                                taken.push(q.id);
+                            }
+                        }
+                    }
+                }
+                let Some(key) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
+                let Some(bt) = self.rs.buildings.get(&key).cloned() else { continue };
+                if let Some(site) = self.house_on(&key, &bt, o, t, pid, &tr, &l) {
+                    hh_left -= site.households as i64;
+                    left -= site.households as i64;
+                    for q in &taken {
+                        self.plan.plots[*q].used = true;
+                        self.plan.plots[*q].tier = t.clone();
+                    }
+                    self.plan.buildings.push(site);
+                }
+            }
+        }
+        // whoever is still unhoused takes what is left
+        if left > 0 {
+            let poorest = tiers.iter().rev().find(|t| self.rs.housing.get(*t).map(|m| !m.is_empty()).unwrap_or(false)).cloned();
+            if let Some(t) = poorest {
+                let tr = self.rs.tiers.get(&t).cloned().unwrap_or_default();
+                let items: Vec<(String, f32)> = self.rs.housing[&t].clone().into_iter().collect();
+                let free: Vec<usize> = self.plan.plots.iter().filter(|p| !p.used).map(|p| p.id).collect();
+                for pid in free {
+                    if left <= 0 {
+                        break;
+                    }
+                    let Some(key) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
+                    let bt = self.rs.buildings[&key].clone();
+                    let o = self.plan.plots[pid].obb;
+                    if let Some(site) = self.house_on(&key, &bt, o, &t, pid, &tr, &l) {
+                        left -= site.households as i64;
+                        self.plan.plots[pid].used = true;
+                        self.plan.plots[pid].tier = t.clone();
+                        self.plan.buildings.push(site);
+                    }
+                }
+            }
+        }
+        if left > 0 {
+            self.plan.notes.push(format!("{left} households could not be housed on the buildable land in this radius."));
+        }
+        self.plan.plots.retain(|p| p.used);
+    }
+
+    fn house_on(&mut self, key: &str, bt: &BuildingType, plot: Obb, tier: &str, pid: usize, tr: &super::rules::TierRules, l: &super::rules::LayoutRules) -> Option<Site> {
+        let front = self.rng.range(l.setback_front_m);
+        let side = if l.party_walls { 0.0 } else { l.setback_side_m };
+        let aw = plot.half.x * 2.0 - 2.0 * side;
+        let ad = plot.half.y * 2.0 - front - l.setback_rear_m;
+        if aw < 3.0 || ad < 3.0 {
+            return None;
+        }
+        let (mut w, mut d) = self.footprint(bt, tr.house_scale);
+        if l.party_walls && bt.category == "residential" && bt.plan != "single" {
+            w = aw;
+        }
+        w = w.min(aw);
+        d = d.min(ad);
+        let cap = l.max_coverage * plot.area();
+        if w * d > cap {
+            let f = (cap / (w * d)).sqrt();
+            w *= f;
+            d *= f;
+        }
+        if w * d < bt.area_m2[0] * 0.55 || w < 3.0 || d < 3.0 {
+            return None;
+        }
+        let local = Vec2::new(0.0, -plot.half.y + front + d * 0.5);
+        let o = obb_from(plot.to_world(local), w, d, plot.angle);
+        let gap = if l.party_walls { 0.0 } else { self.rs.layout.min_building_gap_m };
+        if !self.free_except_party(&o, gap, l.party_walls) {
+            return None;
+        }
+        let floors = (self.rng.int(bt.floors[0] as i64, bt.floors[1].max(bt.floors[0]) as i64) + tr.extra_floors as i64).clamp(1, (bt.floors[1] + 1) as i64) as u32;
+        let hh = households_per(bt).max(1) * if bt.occupancy == "none" { floors.max(1) / bt.floors[0].max(1) } else { 1 }.max(1);
+        let mut site = self.make_site(key, bt, o, tier, Some(pid), false, floors, hh)?;
+        site.party_wall = l.party_walls && side == 0.0;
+        Some(site)
+    }
+
+    fn free_except_party(&self, o: &Obb, gap: f32, party: bool) -> bool {
+        if party {
+            // terraces may touch side by side but not overlap
+            let shrunk = Obb { c: o.c, half: o.half - Vec2::new(0.05, 0.05), angle: o.angle };
+            self.free(&shrunk, 0.0, None)
+        } else {
+            self.free(o, gap, None)
+        }
+    }
+
+    fn water_points(&mut self) {
+        let s = self.rs.services.clone();
+        if s.water_walk_m <= 0.0 {
+            return;
+        }
+        let kind = match s.water.as_str() {
+            "aqueduct" => "fountain",
+            "standpipe" => "standpipe",
+            "river" => "well",
+            _ => "well",
+        };
+        let homes: Vec<Vec2> = self.plan.buildings.iter().filter(|b| b.households > 0).map(|b| Vec2::from(b.door)).collect();
+        let mut points: Vec<Vec2> = vec![];
+        if let Some(sq) = self.plan.squares.first() {
+            points.push(Vec2::from(sq.centre));
+        }
+        for h in &homes {
+            // a river close enough counts as the water point
+            if s.water == "river" && self.water_distance(*h) <= s.water_walk_m {
+                continue;
+            }
+            if points.iter().any(|p| p.distance(*h) <= s.water_walk_m * 0.95) {
+                continue;
+            }
+            if let Some((_, _, q, w)) = self.nearest_road(*h) {
+                let dir = (*h - q).normalize_or_zero();
+                let p = q + dir * (w * 0.5 + 0.8);
+                if p.distance(*h) <= s.water_walk_m * 0.95 {
+                    points.push(p);
+                    continue;
+                }
+            }
+            points.push(*h + Vec2::new(2.0, 0.0));
+        }
+        let need = (self.plan.population as f32 / s.people_per_water_point.max(1.0)).ceil() as usize;
+        let mut extra = need.saturating_sub(points.len());
+        let roads: Vec<Vec<Vec2>> = self.plan.roads.iter().filter(|r| r.role != "exit").map(|r| r.xz()).collect();
+        'outer: for r in roads {
+            let len = geom::poly_len(&r);
+            let mut t = 40.0;
+            while t < len {
+                if extra == 0 {
+                    break 'outer;
+                }
+                let (p, _) = geom::poly_at(&r, t);
+                if points.iter().all(|q| q.distance(p) > 40.0) {
+                    points.push(p);
+                    extra -= 1;
+                }
+                t += 60.0;
+            }
+        }
+        for p in points {
+            let h = self.g.height(p.x, p.y);
+            self.plan.features.push(Feature { kind: kind.into(), pos: [p.x, h, p.y], yaw_deg: 0.0, size: [1.6, 1.2, 1.6] });
+        }
+    }
+
+    fn services(&mut self, centre: Vec2, radius: f32, _pop: u32) {
+        self.water_points();
+        let s = self.rs.services.clone();
+        let art = self.rs.roads.arterial_class.clone();
+        let along = |me: &mut Self, kind: &str, spacing: f32, only_art: bool, size: [f32; 3]| {
+            if spacing <= 0.0 {
+                return;
+            }
+            let roads: Vec<(Vec<Vec2>, f32)> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.xz(), r.width_m)).collect();
+            let mut flip = 1.0;
+            for (pts, w) in roads {
+                let len = geom::poly_len(&pts);
+                let mut t = spacing * 0.5;
+                while t < len {
+                    let (p, tan) = geom::poly_at(&pts, t);
+                    t += spacing;
+                    if p.distance(centre) > radius * 1.05 {
+                        continue;
+                    }
+                    let n = Vec2::new(-tan.y, tan.x) * flip;
+                    flip = -flip;
+                    let q = p + n * (w * 0.5 + 0.6);
+                    let h = me.g.height(q.x, q.y);
+                    if h < me.g.water_level() {
+                        continue;
+                    }
+                    me.plan.features.push(Feature { kind: kind.into(), pos: [q.x, h, q.y], yaw_deg: deg(geom::seg_angle(n)), size });
+                }
+            }
+        };
+        along(self, "street_light", s.street_light_spacing_m, false, [0.3, 7.0, 0.3]);
+        along(self, "hydrant", s.hydrant_spacing_m, false, [0.3, 0.8, 0.3]);
+        along(self, "bus_stop", s.bus_stop_spacing_m, true, [3.0, 2.6, 1.5]);
+        // the square's centrepiece
+        if let Some(sq) = self.plan.squares.first().cloned() {
+            let c = Vec2::from(sq.centre);
+            let h = self.g.height(c.x, c.y);
+            let kind = match sq.kind.as_str() {
+                "market_square" => "market_cross",
+                "forum" => "statue",
+                "plaza" => "fountain",
+                "green" => "tree",
+                "compound_yard" => "fire_pit",
+                _ => "",
+            };
+            if !kind.is_empty() {
+                self.plan.features.push(Feature { kind: kind.into(), pos: [c.x, h, c.y], yaw_deg: 0.0, size: [3.0, 3.5, 3.0] });
+            }
+            if sq.kind == "market_square" || sq.kind == "forum" {
+                for k in 0..6 {
+                    let a = k as f32 / 6.0 * std::f32::consts::TAU;
+                    let p = c + Vec2::from_angle(a) * sq.size[0].min(sq.size[1]) * 0.32;
+                    self.plan.features.push(Feature { kind: "market_stall".into(), pos: [p.x, self.g.height(p.x, p.y), p.y], yaw_deg: deg(a), size: [2.5, 2.2, 1.5] });
+                }
+            }
+        }
+        // cemetery by the edge
+        if s.cemetery && self.plan.population > 60 {
+            let size = (self.plan.population as f32 * 0.4).sqrt().clamp(15.0, 120.0);
+            for (p, ang) in self.candidates("edge", centre, radius, size) {
+                let o = obb_from(p, size, size, ang);
+                if self.free(&o, 3.0, None) {
+                    let (lo, hi, wet) = footprint_ground(self.g, &o);
+                    if !wet && hi - lo < size * 0.15 {
+                        self.plan.features.push(Feature { kind: "cemetery".into(), pos: [p.x, lo, p.y], yaw_deg: deg(ang), size: [size, 0.1, size] });
+                        self.plan.fields.push(Field { kind: "cemetery".into(), centre: [r2(p.x), r2(p.y)], size: [r2(size), r2(size)], angle_deg: deg(ang), obb: o });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn fields(&mut self, centre: Vec2, radius: f32, pop: u32) {
+        let s = self.rs.services.clone();
+        if s.farmland_ha_per_person <= 0.0 {
+            return;
+        }
+        let want = pop as f32 * s.farmland_ha_per_person * 10_000.0;
+        let (fw, fd, max_slope) = match s.farmland.as_str() {
+            "strips" => (22.0, 200.0, 8.0),
+            "open_field" => (90.0, 140.0, 8.0),
+            "gardens" => (25.0, 35.0, 10.0),
+            "grid" => (100.0, 100.0, 6.0),
+            "terraces" => (14.0, 80.0, 25.0),
+            "paddies" => (35.0, 50.0, 3.0),
+            _ => (60.0, 80.0, 8.0),
+        };
+        let mut got = 0.0;
+        let start = radius * if self.wall_poly.is_empty() { 1.02 } else { 1.0 } + 10.0;
+        let mut tries = 0;
+        let wl = self.g.water_level();
+        while got < want && tries < 6000 && self.plan.fields.len() < 400 {
+            tries += 1;
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let rr = start + self.rng.f() * (radius * 1.2 + 400.0);
+            let c = centre + Vec2::from_angle(a) * rr;
+            let mut ang = a + std::f32::consts::FRAC_PI_2;
+            if s.farmland == "terraces" {
+                let e = 8.0;
+                let dx = self.g.height(c.x + e, c.y) - self.g.height(c.x - e, c.y);
+                let dz = self.g.height(c.x, c.y + e) - self.g.height(c.x, c.y - e);
+                ang = dz.atan2(dx);
+            }
+            let o = obb_from(c, fw, fd, ang);
+            let (lo, hi, wet) = footprint_ground(self.g, &o);
+            if wet || lo < wl + 0.5 {
+                continue;
+            }
+            let rel = (hi - lo) / fw.min(fd).max(1.0);
+            if rel.atan().to_degrees() > max_slope * 2.0 {
+                continue;
+            }
+            if !self.free(&o, 2.0, None) {
+                continue;
+            }
+            got += o.area();
+            self.plan.fields.push(Field { kind: s.farmland.clone(), centre: [r2(c.x), r2(c.y)], size: [fw, fd], angle_deg: deg(ang), obb: o });
+        }
+    }
+
+    fn stats(&mut self) {
+        let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
+        let mut by_tier: BTreeMap<String, u32> = BTreeMap::new();
+        let mut by_feature: BTreeMap<String, u32> = BTreeMap::new();
+        for b in &self.plan.buildings {
+            *by_type.entry(b.building.clone()).or_default() += 1;
+            if !b.tier.is_empty() {
+                *by_tier.entry(b.tier.clone()).or_default() += b.households;
+            }
+        }
+        for f in &self.plan.features {
+            *by_feature.entry(f.kind.clone()).or_default() += 1;
+        }
+        let road_len: f32 = self.plan.roads.iter().map(|r| r.length_m).sum();
+        let bridges = self.plan.roads.iter().flat_map(|r| r.structures.iter()).filter(|s| s.kind == "bridge").count();
+        let tunnels = self.plan.roads.iter().flat_map(|r| r.structures.iter()).filter(|s| s.kind == "tunnel").count();
+        let landmarks: Vec<&str> = self.plan.buildings.iter().filter(|b| b.landmark).map(|b| b.label.as_str()).collect();
+        self.plan.stats = json!({
+            "buildings": self.plan.buildings.len(),
+            "roads": self.plan.roads.len(),
+            "road_km": r2(road_len / 1000.0),
+            "bridges": bridges,
+            "tunnels": tunnels,
+            "plots": self.plan.plots.len(),
+            "fields": self.plan.fields.len(),
+            "by_type": by_type,
+            "households_by_tier": by_tier,
+            "features": by_feature,
+            "landmarks": landmarks,
+        });
+    }
+}
+
+fn landmark_terrace_ok(rs: &RuleSet, bt: &BuildingType, relief: f32) -> bool {
+    // big buildings get a graded platform up to a sensible depth
+    let _ = rs;
+    bt.area_m2[1] > 2000.0 && relief < 10.0
+}
+
+pub fn roof_height(bt: &BuildingType, w: f32) -> f32 {
+    match bt.roof.as_str() {
+        "gable" | "hip" | "thatch" => w * 0.35,
+        "cone" | "pagoda" => w * 0.5,
+        "dome" => w * 0.3,
+        "flat" | "none" | "membrane" | "green" | "pads" => 0.6,
+        _ => w * 0.15,
+    }
+}

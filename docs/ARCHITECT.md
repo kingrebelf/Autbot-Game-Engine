@@ -1,0 +1,152 @@
+# Architect: towns, buildings and roads by rule
+
+The architect plans what people build: where a place sits, how its roads run over the land, which buildings it
+needs, where the rich and the poor live, and what is inside each building down to door widths, stair railings,
+washroom counts and the space round a chair. Everything comes from rule sets that change with **era**, **region**,
+**wealth** and **settlement kind**, so a medieval market town, a Roman colony, a poor modern informal settlement and a
+rich American suburb come out laid out, sized and serviced the way such places really are.
+
+Every plan is checked by an independent validator before it reaches the world. Anything that breaks a rule is
+dropped and the plan says so in its `notes`.
+
+## Quick start
+
+    architect_options {}                                   # every knob and every choice
+    plan_settlement {describe: "a poor riverside fishing village in medieval Japan", build: true}
+    plan_settlement {era: "modern", region: "north_america", wealth: "affluent", settlement: "suburb",
+                     population: 6000, seed: 3, name: "oakridge", build: true}
+    plan_building {building: "townhouse_georgian", era: "early_modern", build: true, x: 40, z: -20}
+    plan_road {to: [2400, -900], alignment: "mountain", build: true}
+    validate_plan {name: "oakridge", interiors: 20}
+    clear_settlement {name: "oakridge"}
+
+`screenshot` or `multi_view` afterwards to look at it.
+
+## The knobs
+
+| Knob | Choices | What it changes |
+|---|---|---|
+| `era` | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future | Road patterns and surfaces, walls, water and sanitation, which buildings exist, building codes (door widths, stair steepness, light sources), materials |
+| `region` | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america | Street patterns, courtyard or street-facing houses, religious and civic buildings (church, mosque, temple), materials and colours, building substitutions |
+| `wealth` | poor, working, middle, affluent, elite | The mix of household tiers, plot and house sizes, how strictly codes are followed (`code_compliance`), services (standpipes and dirt streets when poor) |
+| `settlement` | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic | Population and density, road pattern, which civic buildings and landmarks are due |
+| `population` | number | Size, number of wells, schools, stations; landmarks appear above their population threshold |
+| `seed` | number | Another take on the same kind of place. Same seed and knobs give the same place. |
+| `describe` | words | Recognises the knobs above (country names map to regions), plus *river*, *coast*, *hill*, *walled*, *grid*, *organic*, *linear*, *radial*, *car-free* and a population number. Knobs you also pass win. |
+| `rules` | object | Deep-merged over the resolved rule set. Any field `describe_rules` shows can be changed. |
+
+Examples of `rules` overrides:
+
+    {"roads": {"pattern": "grid", "grid_spacing_m": [90, 110]}}       # a planned grid town
+    {"population": {"density_per_ha": 120}}                           # denser
+    {"fortification": {"kind": "wall", "min_population": 0}}          # walled even if small
+    {"site": {"water_weight": 3}}                                     # hug the river
+    {"interior": {"doors": {"interior": {"width_m": 0.9}}}}           # wider doors
+    {"landmarks": [{"building": "stadium", "min_population": 0, "chance": 1, "max": 1, "placement": "edge"}]}
+
+Arrays replace, objects merge. Keys starting with `_` are ignored.
+
+## How rules are layered
+
+`base` → `era` → `region` (and the region's `by_era` block) → `wealth` (and its `by_era`) → `settlement` (and its
+`by_era`) → your `rules`. Each layer is plain JSON in `rules/architect/`. A `substitute` map swaps one building type
+for another (a mosque for a church in the Middle East). A wealth tier with no housing of its own borrows from the
+nearest tier, so every combination of knobs resolves; the tests check all of them.
+
+To change the rules for good, edit the JSON files. A `rules/architect` folder in the engine's working directory or
+next to the executable overrides the built-in copies, so a game can ship its own rules without rebuilding.
+
+## Settlements
+
+The generator works in this order, reading every number from the rules:
+
+1. **Size** from population and density. Big cities are planned as their core plus main services (raise `max_buildings`).
+2. **Site** (with `find_site`): water nearby, flat ground, high ground for defence, weighted by era.
+3. **Centre**: market place, forum, plaza, green or none.
+4. **Roads** by pattern: organic, grid, radial, linear, cul-de-sac, cluster. Exits are routed over the land to the
+   edge of the area.
+5. **Walls**, gates and towers where the era and size call for them, with a clear zone outside.
+6. **Civic buildings and landmarks** placed where their rule says: centre, main street, waterfront, high ground,
+   edge, outside. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
+   school, police and fire station, and a city gets a stadium, opera house, hospital, metro stations and an airport
+   (on a flat runway strip of the right length).
+7. **Plots** along the streets: medieval burgage strips, Roman insulae, suburban lots.
+8. **Homes by wealth tier**, richest first. Each tier takes the plots it prefers (by the water, high ground, near the
+   centre, quiet streets); rich tiers merge plots, poor tiers build informally where the rules allow.
+9. **Water points** within walking distance, street lights, bus stops, hydrants, cemetery, fields sized by people.
+10. **Validation and repair.**
+
+## Roads
+
+Roads are routed by A* over the terrain with a cost for length, grade, earthwork, water, turning and a wander noise.
+The **alignment** decides the character:
+
+| Alignment | Character |
+|---|---|
+| `roman` | Straight lines between sighting points; cuts and fills rather than detours |
+| `contour` | Follows the lie of the land, gentle grades, many bends |
+| `track`, `footpath` | Wanders, steep, fords streams |
+| `town_street` | Short, follows the plots |
+| `mountain` | Switchbacks with hairpins where the slope is too steep |
+| `highway` | Wide curves, cuts, embankments, bridges and tunnels |
+| `section_line` | Straight along the compass, the American grid |
+| `boulevard` | Straight and wide |
+| `suburban` | Curving, cul-de-sacs |
+
+The path is simplified and its corners are rounded at the design radius R = V² / (127 (e + f)) for the class's design
+speed. Bends tighter than that carry an advisory speed, as on real roads. The vertical profile keeps within the
+class's maximum grade, bridges water with clearance and records cuts, fills, bridges, tunnels and fords.
+
+## Interiors
+
+`plan_building` lays out rooms by plan type (single, row, corridor, hall, courtyard; flats and hotel rooms get their
+own suite plan), then adds:
+
+- **Doors** sized by kind: entrance, interior, bathroom, accessible, closet, service, public, wide, garage, fire exit.
+- **Stairs** worked out from the storey height: risers at most the era's maximum, treads at least its minimum, the
+  2R + T pace in the comfortable range, landings at least the stair's width, a handrail from the era's riser count at
+  the right height, guards beside open drops and round stairwell openings. Modern rules follow the IRC/IBC
+  (196 mm riser, 254 mm tread, 914 mm width, 2032 mm headroom, 864 to 965 mm handrails, 914 mm guards).
+- **Washrooms** from IBC plumbing fixture ratios by occupancy; separate men's and women's rooms when the count is high,
+  an accessible WC where the era has accessibility rules; latrines or privies in eras and places without sewers.
+- **Windows** to the room's glazing ratio, clear of doors.
+- **Lights** from the room's lux target: lumens = lux × area / efficiency, with the era's light source (LED, gas,
+  oil, candles, torches).
+- **Furniture** with clearances (NKBA kitchen aisles, room round beds and tables, space behind seated diners), door
+  swings kept clear, then proven walkable on a 10 cm grid: a path of main-path width between every pair of doors,
+  and every item reachable at access width.
+
+## What the validator checks
+
+Errors (the plan is fixed or the item removed): rooms inside the shell and not overlapping; every room reachable from
+an entrance through doors and stairs; doors in walls and wide enough for their kind; stairs climbing the full storey
+with legal risers, treads, width, headroom, landings, handrails and guards; required furniture present; furniture
+inside rooms, not overlapping, and walkable; enough WCs; buildings clear of roads, squares, walls and each other, on
+ground they can stand on and above the flood line; roads within their grade, not through water without a bridge or
+ford, with signed tight bends.
+
+Warnings (real places get these wrong too): dark or dim rooms, long walks to water, homes far from a road, too few
+homes for the population.
+
+In poor and informal places (`code_compliance` below 0.75) door widths, corridor widths and room sizes are warnings,
+not errors. Stairs, access and structure are always errors.
+
+## Drawing
+
+`build: true` draws plans with primitives: roads as segments following the profile (bridges get colliders), buildings
+as bodies with roofs shaped by their roof type, landmarks by form (stadium bowls, domes and minarets, church towers
+and spires, stepped pyramids and pagodas, skyscrapers with setbacks, stone circles, windmills), walls and towers,
+wells, lights, runways, fields. Interiors are drawn as floors, walls with door and window openings, stairs tread by
+tread, railings, furniture and lights. The engine draws at most 4096 entities; landmarks are drawn first and
+anything left out is listed under `built.skipped`.
+
+## Research behind the rules
+
+- Medieval English town plans (burgage plots, wedge-shaped market places, churches and castles at the centre):
+  Herefordshire Through Time and Conzen's town-plan analysis.
+- Roman colonies: cardo and decumanus grid, forum at the crossing, insulae.
+- Stairs, guards and handrails: International Residential Code R311.7 and R312, IBC 1011.
+- Plumbing fixtures: IBC table 2902.1.
+- Kitchen and dining clearances: NKBA planning guidelines.
+- Curve radii and grades: AASHTO Green Book and TxDOT Roadway Design Manual minimum radius tables.
+- Informal settlements: UN-Habitat descriptions of self-built housing, standpipes and pit latrines.
