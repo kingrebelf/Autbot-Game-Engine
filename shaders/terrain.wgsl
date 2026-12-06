@@ -39,6 +39,8 @@ fn node_height(b: u32, slot: u32, s: LayerSums, g: vec2f, k: f32, p: WPos) -> f3
 }
 
 const GRID: u32 = 32u;
+// Largest terrain facet of the low-poly art style, metres.
+const LOWPOLY_FACET_M: f32 = 6.0;
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -275,6 +277,12 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     let rot = body_rot(b);
     let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     var g = g0;
+    if (G.style.x > 1.5 && G.style.x < 2.5) {
+        // Low-poly style: near nodes drop to facets a few metres across. The step is a power of two
+        // on a quadtree, so every node snaps to the same lattice and shared edges still meet.
+        let st = clamp(exp2(floor(log2(LOWPOLY_FACET_M / node.cell))), 1.0, f32(GRID));
+        g = floor(g0 / st + 0.5) * st;
+    }
     var gp = node_grid(node, g);
     // Fade noise detail finer than the grid can show at this distance (a
     // function of position only, so neighbouring nodes agree on shared edges).
