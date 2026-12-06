@@ -248,17 +248,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let ground_alb = vec3f(0.17, 0.15, 0.085);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
-    var amb = sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
-        + canopy_light(sky_vis) + ground_alb * ground_irr * down;
+    let sd = sky_day(s.up);
+    var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
+        + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
     col += albedo * (amb * occ + ss.rgb * s.ao);
     if (tr > 0.0) {
-        col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5;
+        col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
-    col += env * env_brdf(s.f0, s.rough, nov) * occ * sky_vis * (1.0 - s.rough * 0.6);
+    col += env * env_brdf(s.f0, s.rough, nov) * occ * sky_vis * (1.0 - s.rough * 0.6) * sd;
     return col;
 }
 
@@ -350,9 +351,9 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
         let sys = fbm3(pq, 4, 19u, 4u, 110u);
         let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u, 4u, 114u);
         tex += wide * tx;
-        let cover = smoothstep(0.10, 0.62, sys + 0.25 * tx);
+        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx);
         // broken cumulus fields between the systems read as a faint speckle
-        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(1200.0, 4000.0, foot));
+        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot));
         dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
     }
     let op = (1.0 - exp(-dens * 2.2)) * w;

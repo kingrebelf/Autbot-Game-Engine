@@ -113,7 +113,11 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     }
     let dir = vec3f(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
     // the real sun, also when it is under the horizon: that is what makes twilight
-    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), G.sun_true.xyz);
+    // From space the look-up lights the whole visible half of the planet, not the camera's spot:
+    // there it holds a plain daytime sky, and each surface dims it by its own sun height (sky_day).
+    let st = G.sun_true.xyz;
+    let sb = normalize(mix(st, normalize(vec3f(st.x, 0.75, st.z)), G.space.w));
+    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), sb);
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
@@ -179,7 +183,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let d = (s - cell - sp_xy) * (1.0 + 0.0 * ad.x);
             let m = f32((h >> 24u) & 0xffu) / 255.0;
             // brightness: most are faint, a few stand out
-            let mag = 0.004 + 0.25 * pow(m, 10.0);
+            let mag = (0.004 + 0.25 * pow(m, 10.0)) * (1.0 + 2.0 * sp);
             let r = 0.10 + 0.07 * pow(m, 10.0);
             let tint = mix(vec3f(1.0, 0.86, 0.72), vec3f(0.78, 0.88, 1.0), f32((h >> 12u) & 0xfu) / 15.0);
             // air near the horizon hides them
