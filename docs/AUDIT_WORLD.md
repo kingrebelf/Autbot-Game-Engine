@@ -41,4 +41,5 @@ then W5 and W8 with the terrain work, then W4, W6 and W7.
 | W5 Water | partly done: shore foam. Open: whitecaps and swell with wind, wet sand, rivers, waterfalls |
 | W4 Weather | partly done: `cloud_cover` and `rain` settings and `weather` presets (clear, fair, cloudy, overcast, drizzle, rain, storm, fog) with grey light, falling rain and wet ground. Open: snow, lightning, puddles, splashes, rain sound, weather that changes by itself and by climate |
 | W7 Life | started: bird skeins and soaring raptors in the daytime sky. Open: birds near the ground and on water, insects, fish, herds, `fauna_scale` hookup |
+| W6 Wind and motion | started: gusts travel downwind over grass (bend and a paler sheen) and lean and shake tree crowns. Open: gusts on far grass, falling leaves, pollen and dust |
 | W8 Far terrain | in progress |
