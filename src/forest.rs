@@ -602,7 +602,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
     let p0 = cube_dir(face, uc, vc);
     let area = (cube_dir(face, uc + e, vc) - p0).cross(cube_dir(face, uc, vc + e) - p0).length() / (e * e * std::f64::consts::FRAC_PI_4 * std::f64::consts::FRAC_PI_4);
     let keep = area.min(1.0) as f32;
-    let seed = body.seed ^ (key.layer as u32 * 0x9e37) ^ ((face as u32 + 1) * 0x85eb_ca6b);
+    let seed = body.seed ^ (key.layer as u32).wrapping_mul(0x9e37) ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
     let (gx0, gy0) = ((key.x * cells) as i32, (key.y * cells) as i32);
     let layer_z = key.layer as i32;
     // Large props (boulders, deadwood, stumps) on and around this tile, and the ground they occupy.
@@ -1057,7 +1057,7 @@ fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, 
 /// identical answer (that tile draws it; its neighbours keep clear of it).
 fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Option<BigProp> {
     let radius = body.radius;
-    let seed = body.seed ^ 0x9e37 ^ ((face as u32 + 1) * 0x85eb_ca6b);
+    let seed = body.seed ^ 0x9e37 ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
     let rnd = |k: u32| (procgen::hash3(gx, gy, 1, seed ^ k) >> 8) as f32 * (1.0 / 16_777_216.0);
     let r1 = rnd(0x51);
     // a further slice of cells is held for rock ledges; it only comes into play on rock faces
@@ -1337,7 +1337,7 @@ fn tree_candidates(face: usize, dir: DVec3, radius: f64, body_seed: u32, geo: &T
     let (u, v) = (a.atan() / std::f64::consts::FRAC_PI_4, b.atan() / std::f64::consts::FRAC_PI_4);
     // cube_dir may use either mapping; verify and fall back to the linear one
     let (u, v) = if (cube_dir(face, u, v) - dir).length() < 1e-6 { (u, v) } else { (a, b) };
-    let seed = body_seed ^ ((face as u32 + 1) * 0x85eb_ca6b);
+    let seed = body_seed ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
     let (cx, cy) = (((u + 1.0) / cell_uv).floor() as i64, ((v + 1.0) / cell_uv).floor() as i64);
     let inv = geo.frame.transpose();
     let mut out = Vec::with_capacity(49);
