@@ -768,7 +768,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -970,6 +970,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
+    v.extend(crate::particles::tools());
     v
 }
 

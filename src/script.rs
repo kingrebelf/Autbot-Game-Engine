@@ -45,6 +45,8 @@ pub struct ScriptCtx {
     pub sound_requests: Vec<(String, Option<[f64; 3]>)>,
     /// Game UI requests from scripts: (show|update|remove|toast, id, fields).
     pub ui_requests: Vec<(String, String, serde_json::Value)>,
+    /// Particle requests from scripts: (preset, site position, entity to follow, emitter to stop).
+    pub particle_requests: Vec<(String, [f64; 3], Option<u32>, Option<u32>)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -86,6 +88,9 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("set_scale", 4, "set_scale(id, x, y, z)"),
     ("set_color", 4, "set_color(id, r, g, b)"),
     ("set_emissive", 2, "set_emissive(id, strength)"),
+    ("particles", 4, "particles(preset, x, y, z): start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood)"),
+    ("particles_on", 2, "particles_on(preset, id): a particle effect that follows an entity"),
+    ("stop_particles", 1, "stop_particles(emitter_id): stop an emitter (ids from the spawn_particles tool or list_particles)"),
     ("play_anim", 2, "play_anim(id, clip): loop a clip of the entity's glTF model (blends from the last one)"),
     ("play_anim_once", 2, "play_anim_once(id, clip): play a clip once and hold its last pose"),
     ("stop_anim", 1, "stop_anim(id): back to the rest pose"),
@@ -459,6 +464,28 @@ impl Scripts {
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].emissive = v as f32;
+            }
+        });
+        // ---- particles
+        let c = ctx.clone();
+        r.register_fn("particles", move |preset: &str, x: f64, y: f64, z: f64| {
+            let mut c = c.borrow_mut();
+            if c.particle_requests.len() < 64 {
+                c.particle_requests.push((preset.to_string(), [x, y, z], None, None));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("particles_on", move |preset: &str, id: i64| {
+            let mut c = c.borrow_mut();
+            if c.particle_requests.len() < 64 && id >= 0 {
+                c.particle_requests.push((preset.to_string(), [0.0; 3], Some(id as u32), None));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("stop_particles", move |id: i64| {
+            let mut c = c.borrow_mut();
+            if c.particle_requests.len() < 64 && id >= 0 {
+                c.particle_requests.push((String::new(), [0.0; 3], None, Some(id as u32)));
             }
         });
         // ---- animation
@@ -976,6 +1003,9 @@ mod tests {
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
                 "play_anim" | "play_anim_once" => vec!["1", "\"walk\""],
+                "particles" => vec!["\"smoke\"", "0.0", "0.0", "0.0"],
+                "particles_on" => vec!["\"fire\"", "1"],
+                "stop_particles" => vec!["1"],
                 "stop_anim" | "get_anim" => vec!["1"],
                 "set_anim_speed" => vec!["1", "2.0"],
                 "set_dynamic" => vec!["1", "true"],
