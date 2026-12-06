@@ -1408,3 +1408,82 @@ Package a game folder for players: copies the game (without saves, screenshots o
 
 Returns: `{game, version, target, out, executable, launchers, files, bytes}`
 
+## game ui
+
+### `ui_show`
+
+Put a widget on screen (or replace one): text, a panel or a bar, anchored to a corner, edge or the centre so it stays put at any window size. Shown in the game window and in screenshots, under the engine's HUD and menus. Example: {id: "health", kind: "bar", anchor: "bottom_left", offset: [20, -20], size: [300, 24], value: 80, max: 100, text: "Health", color: "#d03030"}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Your name for it (letters, digits, '_', '-', '.'). |
+| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
+| `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
+| `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
+| `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
+| `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
+| `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
+| `value` | number | no | Bar: current value. |
+| `max` | number | no | Bar: full value (default 1). |
+| `visible` | boolean | no | Shown (default true). |
+| `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
+| `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
+
+Returns: `{id}`
+
+### `ui_update`
+
+Change some fields of a widget, for example {id: "health", value: 55} or {id: "quest", text: "Find the well"}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The widget. |
+| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
+| `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
+| `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
+| `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
+| `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
+| `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
+| `value` | number | no | Bar: current value. |
+| `max` | number | no | Bar: full value (default 1). |
+| `visible` | boolean | no | Shown (default true). |
+| `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
+| `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
+
+Returns: `{id}`
+
+### `ui_remove`
+
+Remove a widget, every widget whose id starts with a prefix, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | no | The widget. |
+| `prefix` | string | no | Remove every widget whose id starts with this. |
+| `all` | boolean | no | Remove every widget. |
+
+Returns: `{removed}`
+
+### `ui_toast`
+
+Show a short message at the bottom of the screen that goes away by itself; several stack up.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `text` | string | yes | The message. |
+| `seconds` | number | no | How long (default 3). Range 0.1 to 600. |
+
+Returns: `{id}`
+
+### `ui_list`
+
+Every widget on screen with all its fields.
+
+No parameters.
+
+Returns: `{id: {kind, anchor, offset, size, text, color, background, scale, value, max, visible, seconds, layer}}`
+

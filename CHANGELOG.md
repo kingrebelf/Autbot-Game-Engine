@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Game UI
+
+- Games can show their own **text, panels, bars and toasts**, placed by anchor and scaled with the window, drawn
+  under the engine HUD and visible in screenshots. Tools `ui_show`, `ui_update`, `ui_remove`, `ui_toast`, `ui_list`;
+  script functions `ui_text`, `ui_bar`, `ui_remove`, `ui_toast`. Guide: [docs/GAME_UI.md](docs/GAME_UI.md).
+
 ### Shipping games
 
 - **Game folders** with `game.json` (name, version, start scene, window title, preset, agent API on/off, admin,

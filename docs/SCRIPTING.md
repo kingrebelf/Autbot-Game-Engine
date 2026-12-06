@@ -123,6 +123,17 @@ ground contact); see [PHYSICS.md](PHYSICS.md#dynamic-entities).
 | `set_dynamic(id, bool)` | | Turn the physics step on or off for the entity. |
 | `set_material(id, name)` | | Set the material (`wood`, `stone`, `iron`, ... see the `list_materials` tool). Unknown names are an error. |
 
+### Game UI
+
+| Function | Description |
+| --- | --- |
+| `ui_text(id, text)` | Show or change a line of text on screen. |
+| `ui_bar(id, label, value, max)` | Show or change a bar such as health or stamina. |
+| `ui_remove(id)` | Take a widget off the screen. |
+| `ui_toast(text, seconds)` | A short message near the bottom of the screen that goes away by itself. |
+
+Place and style widgets with the `ui_show` tool; see [GAME_UI.md](GAME_UI.md).
+
 ### Engine
 
 | Function | Description |
