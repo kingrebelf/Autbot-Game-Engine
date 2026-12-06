@@ -16,7 +16,9 @@ const MINIMAP: u32 = 0xFFFFFF01u;
 const ARROW: u32 = 0xFFFFFF02u;
 
 struct Glyph { pos: vec2f, size: vec2f, ch: u32, color: u32, pad0: u32, pad1: u32 };
-struct Screen { px: vec4f, flags: vec4f };
+// mini: how the minimap on screen maps onto its image: shift (u, v) of the player from the
+// image centre in image units, scale (screen minimap side / image side), rotation (radians)
+struct Screen { px: vec4f, flags: vec4f, mini: vec4f };
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read> glyphs: array<Glyph>;
 @group(0) @binding(2) var<uniform> screen: Screen;
@@ -92,7 +94,14 @@ fn fs(i: VOut) -> @location(0) vec4f {
         if (cov <= 0.0) { discard; }
         let n = f32(i.p1);
         let dim = vec2f(textureDimensions(minimap));
-        let t = clamp(i.uv * n, vec2f(0.5), vec2f(n - 0.5)) / dim;
+        // the image is drawn around where the player was a moment ago and a little larger than
+        // the minimap; shift and turn it so the map glides under a fixed player arrow
+        let q = i.uv - 0.5;
+        let ca = cos(screen.mini.w);
+        let sa = sin(screen.mini.w);
+        let r = vec2f(q.x * ca + q.y * sa, -q.x * sa + q.y * ca);
+        let src = 0.5 + r * screen.mini.z + screen.mini.xy;
+        let t = clamp(src * n, vec2f(0.5), vec2f(n - 0.5)) / dim;
         var c = textureSampleLevel(minimap, lin, t, 0.0).rgb;
         if (screen.flags.x > 0.5) { c = to_linear(c); }
         return vec4f(c, i.color.a * cov);

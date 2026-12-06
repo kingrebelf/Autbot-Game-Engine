@@ -107,7 +107,8 @@ Settlement generators get all of this by passing `name` and `kind` to `nav_add`,
 Console: `minimap`, `minimap in`, `minimap out`, `minimap zoom 800`, `minimap rotate`, `minimap round`,
 `minimap style dark`. The map image is drawn on a worker thread when the player has moved a little or turned (about
 0.1 s for 160 x 160 on a 4-core machine), uploaded as one small texture, and drawn smoothed with an anti-aliased
-round frame by the HUD shader. To preview it without a game window:
+round frame by the HUD shader. The image reaches a quarter further than the minimap shows; between redraws the shader
+slides and turns it under the player, who stays fixed in the middle, so the map scrolls smoothly at any speed. To preview it without a game window:
 `AUTBOT_MAP_PREVIEW=out cargo test --release preview_minimap -- --ignored`.
 
 ## Performance
