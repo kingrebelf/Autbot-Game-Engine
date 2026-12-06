@@ -1646,13 +1646,13 @@ fn terrain_material(i: VOut) -> GroundMat {
                 }
                 kg *= mix(vec3f(0.94, 0.98, 1.0), vec3f(1.08, 0.97, 0.94), var1);
                 // no beds: a few curved joints metres apart cut it into rounded slabs, each a shade of its own
-                let jf = 1.0 - smoothstep(0.8, 2.5, fpx);
+                let jf = 1.0 - smoothstep(0.15, 0.7, fpx);
                 if (jf > 0.0) {
                     let jw = vnoise3(wp, 1, 3u, 66u);
                     let c = cells3(wpos_add(wp, jw.yzw * 1.5), 1, 3u, 67u);
                     // (a joint runs for a while and dies out: half the net is closed)
                     let open = smoothstep(-0.30, 0.10, vnoise3(wp, 1, 4u, 68u).x + 0.3 * jw.x);
-                    kg *= mix(1.0, (0.95 + 0.10 * c.y) * (1.0 - 0.45 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.x))), jf);
+                    kg *= mix(1.0, (0.95 + 0.10 * c.y) * (1.0 - 0.28 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.x))), jf);
                 }
             }
             if (rk_k.y > 0.0) {
