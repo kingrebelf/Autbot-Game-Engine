@@ -15,18 +15,27 @@ the moon. Nothing is stored on disk: terrain, trees and whole planets are genera
 
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
-version 0.1.0 and runs on Windows.
+version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
 
 ## Play it in 60 seconds
 
-You need Windows 10 or 11 and a graphics card with a current driver (DirectX 12 or Vulkan).
+| System | You need | Launcher |
+| --- | --- | --- |
+| Windows 10 / 11 (x64) | a graphics card with a current DirectX 12 or Vulkan driver | double-click `Play Autbot.bat` |
+| Linux (x64, X11 or Wayland) | a Vulkan driver: NVIDIA's own driver, or Mesa (`mesa-vulkan-drivers`) for AMD and Intel | `./play.sh` |
+| macOS 11 or newer | any Metal Mac; Apple Silicon (M1 or newer) recommended | double-click `Play Autbot.command`, or `./play.sh` |
 
-1. **Get the folder.** `git clone https://github.com/kingrebelf/Autbot-Game-Engine.git`, or download and unpack it.
-2. **Double-click `Play Autbot.bat`.**
-   - If the folder has no `autbot.exe` yet, the launcher builds one. That needs the Rust tools and takes a few
-     minutes the first time; if they are missing it says so. `setup.bat` checks your PC and prints what to install.
+1. **Get the folder.** Download the package for your system from the
+   [releases page](https://github.com/kingrebelf/Autbot-Game-Engine/releases) and unpack it, or
+   `git clone https://github.com/kingrebelf/Autbot-Game-Engine.git`.
+2. **Start the launcher for your system** (table above).
+   - If the folder has no engine program yet (`autbot.exe` on Windows, `autbot` on Linux and macOS), the
+     launcher builds one. That needs the Rust tools and takes a few minutes the first time; if they are missing
+     it says so. `setup.bat` (Windows) or `./setup.sh` (Linux, macOS) checks your computer and prints what to install.
+   - On macOS, a downloaded package is blocked by Gatekeeper the first time because it is not notarised. Run
+     `xattr -dr com.apple.quarantine .` in the unpacked folder once, or right-click `Play Autbot.command` and pick Open.
    - The first start is fullscreen, with the quality level picked for your graphics card (`--preset auto`).
-3. **Play.** A screen with all controls appears; press any key.
+3. **Play.** A screen with all controls appears; press any key. On a Mac keyboard, hold `fn` for the `F1`-`F12` keys.
 
 | Key | Action |
 | --- | --- |
@@ -36,7 +45,7 @@ You need Windows 10 or 11 and a graphics card with a current driver (DirectX 12 
 | `F` | fly on / off |
 | `F1` or `H` | show the controls again |
 | `Esc` | menu: quality, resolution, fullscreen, time of day, quit |
-| `F2` | save a screenshot to `screenshots\` |
+| `F2` | save a screenshot to `screenshots/` |
 | `F3` | statistics display (HUD) on / off |
 | `F11` | fullscreen on / off |
 | `` ` `` (backtick) or `T` | console: type a command, press Enter |
@@ -84,6 +93,8 @@ under two minutes of flying with `Shift` held.
 More in [docs/PLAYING.md](docs/PLAYING.md).
 
 ## Command line
+
+The program is `autbot.exe` on Windows and `autbot` on Linux and macOS (run it as `./autbot` from its folder).
 
     autbot.exe                      play in a window (same as: autbot.exe play)
     autbot.exe --preset ultra       quality: low, medium, high, ultra, extreme, or auto
@@ -199,7 +210,8 @@ All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measure
 The engine speaks the Model Context Protocol (MCP) over stdio and JSON-RPC over HTTP on your own machine.
 Start with [AGENTS.md](AGENTS.md); the guide is [docs/AGENT_API.md](docs/AGENT_API.md).
 
-**Claude Code.** Run `claude mcp add autbot -- C:\path\to\autbot.exe mcp`, or put this in `.mcp.json`
+**Claude Code.** Run `claude mcp add autbot -- C:\path\to\autbot.exe mcp` (Linux and macOS:
+`claude mcp add autbot -- /path/to/autbot mcp`), or put this in `.mcp.json`
 in your project (see `mcp.example.json`):
 
 ```json
@@ -226,28 +238,34 @@ session and you can watch it. If none is running it starts one.
 
 ## Building from source
 
-You need the Rust toolchain (stable, 1.88 or newer) and, on Windows, the Microsoft C++ build tools.
-`setup.bat` checks both and tells you exactly what to install; it installs nothing itself.
+You need the Rust toolchain (stable, 1.88 or newer) and a C linker: the Microsoft C++ build tools on Windows,
+`build-essential` (or your distribution's equivalent) on Linux, the Xcode command line tools on macOS.
+`setup.bat` (Windows) or `./setup.sh` (Linux, macOS) checks everything and tells you exactly what to install; it
+installs nothing itself.
 
     git clone https://github.com/kingrebelf/Autbot-Game-Engine.git
     cd Autbot-Game-Engine
     cargo build --release
-    target\release\autbot.exe
+    target/release/autbot          (target\release\autbot.exe on Windows)
 
 The first build downloads the crates listed in `Cargo.lock` and takes a few minutes. `cargo test --release` runs
 the tests. Step-by-step instructions: [docs/BUILDING.md](docs/BUILDING.md).
 
-Platform status: Windows 10/11 with the MSVC toolchain is the only platform that has been built and tested.
-The code uses only cross-platform crates, so Linux and macOS may work, but nobody has verified them.
+Platform status: every push is built, tested and linted on Windows, Linux and macOS (Apple Silicon) by CI.
+Pushing a tag such as `v0.2.0` builds ready-to-play packages for all three (Windows x64, Linux x64, and one macOS
+binary for Apple Silicon and Intel) and attaches them to a GitHub release. Playing has been tested on Windows;
+see [docs/BUILDING.md](docs/BUILDING.md#supported-platforms) for what has been checked on each system.
 
 ## Troubleshooting
 
 | Problem | Try |
 | --- | --- |
-| The launcher says the build tools are missing | Run `setup.bat`; it prints what to install. Or put a prebuilt `autbot.exe` next to `Play Autbot.bat`. |
+| The launcher says the build tools are missing | Run `setup.bat` (Windows) or `./setup.sh` (Linux, macOS); it prints what to install. Or put a prebuilt engine from the releases page next to the launcher. |
 | The game stops with an error at start | Update the graphics driver. The message, and `autbot_crash.log`, say what went wrong. |
-| Black or garbled picture | Force the other graphics backend: `set WGPU_BACKEND=dx12` (or `vulkan`), then start again. |
-| Too slow | Esc, then lower "Quality"; or `"Play Autbot.bat" --windowed --preset low --size 1280x720`. |
+| Black or garbled picture | Windows: force the other graphics backend with `set WGPU_BACKEND=dx12` (or `vulkan`), then start again. Linux: update the Vulkan driver; `vulkaninfo --summary` should list your graphics card. |
+| macOS says the app "cannot be opened" or is "damaged" | The download is not notarised. In the unpacked folder run `xattr -dr com.apple.quarantine .` once. |
+| `./play.sh: Permission denied` | `chmod +x play.sh setup.sh bench.sh autbot` |
+| Too slow | Esc, then lower "Quality"; or `"Play Autbot.bat" --windowed --preset low --size 1280x720` (or `./play.sh --windowed ...`). |
 | Settings are in a bad state | Delete `autbot_settings.json`. |
 | The mouse is stuck in the window | Press `Esc`. |
 
