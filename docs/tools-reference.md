@@ -591,7 +591,7 @@ Returns: `{key: value} (all settings)`
 
 ### `profile`
 
-Render a number of frames off-screen from the current camera and report frame times and render stats.
+Render a number of frames off-screen from the current camera and report frame times, render stats and a per-stage breakdown: GPU passes and CPU steps, including the simulation (player, scripts, NPCs, destruction, audio). Compare two runs to see what got slower.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -601,7 +601,7 @@ Render a number of frames off-screen from the current camera and report frame ti
 | `height` | integer | no | Image height in pixels (default 720). Range 64 to 4320. |
 | `settle` | boolean | no | Wait for streaming first (default true). |
 
-Returns: `{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, cpu_update_ms}`
+Returns: `{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, gpu, cpu_frame_build_ms, stages: {gpu_ms, cpu_ms, gpu_timers}}`
 
 ## universe and procgen
 
@@ -1323,4 +1323,51 @@ Add a game action (for example 'interact' on key:e and pad:west). Scripts read i
 | `doc` | string | no | What it does (shown in get_bindings). |
 
 Returns: `{action, bindings, warnings}`
+
+## audio
+
+### `play_sound`
+
+Play a sound: a procedural one (footstep, thud, chop, creak, crash, splash, tone) or a .wav file. With position it is placed in the world (panned and quieter with distance from the player).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player. |
+| `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
+| `pitch` | number | no | Playback speed / pitch, 0.25..4. Range 0.25 to 4. |
+| `pan` | number | no | -1 left .. 1 right (overrides the position's). Range -1 to 1. |
+| `bus` | string | no | effects (default), ambience, music or ui. One of: effects, ambience, music, ui. |
+| `surface` | string | no | For footstep: grass, dirt, rock, sand, snow, wood or water. Default: the ground under the player. One of: grass, dirt, rock, sand, snow, wood, water. |
+| `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
+| `seconds` | number | no | For tone: length. Range 0.02 to 10. |
+
+Returns: `{playing, gain, pan}`
+
+### `audio_state`
+
+What is being heard: output device, volumes, level meters (peak and RMS) per bus and for the mix, sounds playing, and the ambience the world drives (wind, forest, water, birds, insects, under water). Use it to check sound without listening.
+
+No parameters.
+
+Returns: `{output, device, sample_rate, volume, master: {peak, rms}, buses, voices, playing, ambience, listener}`
+
+### `record_audio`
+
+Record the final mix for some seconds (real time) to a 16-bit stereo .wav file. The event audio_recorded {path, seconds, peak, rms} says when it is written.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File ending in .wav. |
+| `seconds` | number | yes | How long, 0.1..60. Range 0.1 to 60. |
+
+Returns: `{recording, seconds}`
+
+### `stop_sounds`
+
+Stop every sound effect that is playing (the ambience goes on).
+
+No parameters.
+
+Returns: `{stopped}`
 

@@ -160,6 +160,8 @@ pub struct Engine {
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
     pub input_map: crate::input::InputMap,
     pub input_raw: crate::input::Raw,
+    /// Sound (see audio.rs); off until main.rs starts it.
+    pub audio: crate::audio::AudioState,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -252,6 +254,7 @@ impl Engine {
             saves: Default::default(),
             input_map: Default::default(),
             input_raw: Default::default(),
+            audio: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -596,7 +599,9 @@ impl Engine {
             air_drag: self.settings.air_drag,
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
+        let t = crate::perf::Stopwatch::new();
         self.player.update(dt, input, &env);
+        self.renderer.perf.cpu("sim player", t.ms());
         self.step_entities(dt as f64);
 
         // scripts
@@ -621,7 +626,9 @@ impl Engine {
             let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0);
             c.next_id = c.next_id.max(max_id);
         }
+        let t = crate::perf::Stopwatch::new();
         self.scripts.update(dt as f64, &mut self.script_inited);
+        self.renderer.perf.cpu("sim scripts", t.ms());
         let (cmds, logs) = {
             let mut c = self.scripts.ctx.borrow_mut();
             (std::mem::take(&mut c.commands), std::mem::take(&mut c.logs))
@@ -637,11 +644,19 @@ impl Engine {
             }
         }
         // NPCs walk their routes; the minimap follows the player
+        let t = crate::perf::Stopwatch::new();
         crate::navmap_api::tick(self, dt);
+        self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
+        let t = crate::perf::Stopwatch::new();
         crate::destruction::tick(self, dt);
+        self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         crate::savegame::tick(self, dt);
+        // what the player hears
+        let t = crate::perf::Stopwatch::new();
+        crate::audio::tick(self, dt);
+        self.renderer.perf.cpu("sim audio", t.ms());
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1917,6 +1932,7 @@ impl Engine {
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
+            "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" => crate::input::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
@@ -2189,6 +2205,12 @@ impl Engine {
         let n = self.body().normal_dir(dir, &self.body_stamps[self.frame_body], eps).as_dvec3();
         let (ex, up, ez) = site.axes_at(dir);
         Vec3::new(n.dot(ex) as f32, n.dot(up) as f32, n.dot(ez) as f32)
+    }
+
+    /// Height, slope, forest density, biome and water at site-local (x, z) on the body the player is on.
+    pub fn query_point(&self, x: f32, z: f32) -> Value {
+        let dir = self.site().dir(x as f64, z as f64);
+        self.terrain_info(self.frame_body, dir)
     }
 
     /// Forest density (0..1) at site-local (x, z).
@@ -3194,6 +3216,7 @@ script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
 quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
+volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
 bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
@@ -3213,7 +3236,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

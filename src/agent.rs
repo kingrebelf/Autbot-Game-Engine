@@ -205,6 +205,16 @@ pub struct AgentState {
 }
 
 impl AgentState {
+    /// Sequence number the next event will get.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Kind and data of every kept event from `since` on (for the engine's own listeners, such as audio).
+    pub fn events_from(&self, since: u64) -> Vec<(String, Value)> {
+        self.events.iter().filter(|ev| ev.seq >= since).map(|ev| (ev.kind.clone(), ev.data.clone())).collect()
+    }
+
     pub fn emit(&mut self, time: f64, kind: &str, data: Value) {
         self.events.push_back(Event { seq: self.next_seq, time, kind: kind.to_string(), data });
         self.next_seq += 1;
@@ -1122,6 +1132,10 @@ pub fn profile(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     times.sort_by(|a, b| a.total_cmp(b));
     let avg = times.iter().sum::<f32>() / times.len().max(1) as f32;
+    // per-stage breakdown: GPU passes (when the GPU has timers) and CPU steps, smoothed
+    let stage = |v: Vec<(&'static str, f32)>| v.into_iter().map(|(k, ms)| (k.to_string(), json!(r2(ms)))).collect::<serde_json::Map<_, _>>();
+    let stages = json!({"gpu_ms": stage(e.renderer.perf.gpu_ms()), "cpu_ms": stage(e.renderer.perf.cpu_ms()), "gpu_timers": e.renderer.perf.gpu_available(),
+                        "note": "cpu_ms includes the simulation steps (labels starting with 'sim') from the last frames the engine ran"});
     let pct = |q: f32| times[((times.len() as f32 * q) as usize).min(times.len() - 1)];
     e.renderer.stats.resident_tiles = e.forest.resident_tiles() as u32;
     e.renderer.stats.resident_instances = e.forest.instance_count() as u32;
@@ -1130,6 +1144,7 @@ pub fn profile(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "avg_ms": r2(avg), "median_ms": r2(pct(0.5)), "p99_ms": r2(pct(0.99)), "min_ms": r2(times[0]), "max_ms": r2(times[times.len() - 1]),
         "fps": r2(1000.0 / avg.max(1e-4)),
         "cpu_frame_build_ms": r2(cpu_build),
+        "stages": stages,
         "render": e.renderer.stats,
         "streaming": {"resident_tiles": e.forest.resident_tiles(), "pending_tiles": e.forest.pending_count(), "instances": e.forest.instance_count()},
         "entities": e.scripts.ctx.borrow().entities.len(),

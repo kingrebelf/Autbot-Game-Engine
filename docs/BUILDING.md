@@ -60,8 +60,9 @@ No other tools, SDKs or assets are required. Open a **new** terminal after insta
 2. **A C compiler and linker:** `sudo apt install build-essential pkg-config` (Debian, Ubuntu),
    `sudo dnf install gcc pkgconf-pkg-config` (Fedora) or `sudo pacman -S base-devel` (Arch).
    No X11 or Wayland development packages are needed: winit loads those libraries when the game starts.
-   **libudev** for gamepads: `sudo apt install libudev-dev` (Debian, Ubuntu), `sudo dnf install systemd-devel`
-   (Fedora); Arch has it already.
+   **libudev and ALSA** for gamepads and sound: `sudo apt install libudev-dev libasound2-dev` (Debian, Ubuntu),
+   `sudo dnf install systemd-devel alsa-lib-devel` (Fedora), `sudo pacman -S alsa-lib` (Arch). PulseAudio and
+   PipeWire desktops play through their ALSA plug-in.
 3. **A Vulkan driver** to run the result. NVIDIA's proprietary driver includes Vulkan; for AMD and Intel install
    Mesa's (`sudo apt install mesa-vulkan-drivers`). `vulkaninfo --summary` (package `vulkan-tools`) should list
    your graphics card. A desktop session (X11 or Wayland) is needed to play; `autbot headless` and `autbot shot`

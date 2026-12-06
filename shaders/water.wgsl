@@ -156,7 +156,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
-    var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    let sd = sky_day(up);
+    var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
     refl = mix(refl, hit.rgb, hit.a);
     let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
@@ -172,7 +173,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
     // light scattered back out of the water body: greener and brighter in the shallows
     let scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
-    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sun * max(G.sun_dir.y, 0.0) * 0.8 * mix(0.35, 1.0, sh));
+    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-path * 0.42), 0.0, 1.0);
     let a = max(alpha, fres);

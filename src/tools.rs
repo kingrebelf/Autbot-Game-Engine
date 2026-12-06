@@ -778,12 +778,12 @@ fn build() -> Vec<Tool> {
             .param(string("physics", "Physics preset to apply first: realistic (gravity as the masses give it, air drag, real-time days) or arcade (firm jumps, no air drag, 20-minute days).").choices(crate::settings::PHYSICS_PRESETS))
             .open()
             .returns("{key: value} (all settings)"),
-        Tool::new("profile", "settings and performance", "Render a number of frames off-screen from the current camera and report frame times and render stats.")
+        Tool::new("profile", "settings and performance", "Render a number of frames off-screen from the current camera and report frame times, render stats and a per-stage breakdown: GPU passes and CPU steps, including the simulation (player, scripts, NPCs, destruction, audio). Compare two runs to see what got slower.")
             .param(int("frames", "Frames to time (default 60).").range(1.0, 2000.0))
             .param(int("warmup", "Frames to render first without timing (default 5).").range(0.0, 200.0))
             .params(image_params())
             .param(boolean("settle", "Wait for streaming first (default true)."))
-            .returns("{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, cpu_update_ms}")
+            .returns("{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, gpu, cpu_frame_build_ms, stages: {gpu_ms, cpu_ms, gpu_timers}}")
             .run(a::profile),
         // ------------------------------------------------------------ universe and procedural generation
         Tool::new("list_bodies", "universe and procgen", "Every star, planet and moon of the active star system, with radius, gravity, orbit and where it is now.").returns("[{name, kind, parent, radius, surface_gravity, ...}]"),
@@ -958,6 +958,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::destruction::tools());
     v.extend(crate::savegame::tools());
     v.extend(crate::input::tools());
+    v.extend(crate::audio::tools());
     v
 }
 
