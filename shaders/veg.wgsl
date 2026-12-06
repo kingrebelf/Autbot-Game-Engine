@@ -111,10 +111,11 @@ fn season_leaf(c: vec3f, sea: vec4f, k: f32) -> vec3f {
 
 // Impostors: which parts of a crown have lost their leaves (0..1, compared with sea.w), fixed on the card.
 fn imp_patch(i: VOut) -> f32 {
-    return smoothstep(0.22, 0.78, vnoise_d(i.uv * 15.0 + vec2f(f32(i.seed % 89u), f32(i.seed % 53u)), 57u).x * 0.5 + 0.5);
+    // (never quite 0 or 1: nothing is bare before the fall starts, and all of it is once the fall is over)
+    return 0.02 + 0.96 * smoothstep(0.12, 0.88, vnoise_d(i.uv * 15.0 + vec2f(f32(i.seed % 89u), f32(i.seed % 53u)), 57u).x * 0.5 + 0.5);
 }
 // share of the pixels of a bare patch that still show something: the haze of twigs
-const IMP_TWIGS: f32 = 0.22;
+const IMP_TWIGS: f32 = 0.17;
 
 fn imp_dry(r: f32) -> f32 { return floor(r / 4096.0) / 15.0; }
 fn imp_half(r: f32) -> f32 { return r - 4096.0 * floor(r / 4096.0); }
@@ -123,6 +124,7 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
+const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
 
@@ -311,7 +313,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (arch.season.x > 0.75) {
             // each tree keeps its own calendar, a stand shares part of it, and now and then one is weeks late
             let off = (rand_u(sid * 31u + 17u) - 0.5) * 0.5 + 0.07 * sin(inst.pos.x * 0.013 + 1.1) * sin(inst.pos.z * 0.017 + 0.4) - 0.15 * step(0.93, rand_u(sid * 37u + 5u));
-            let ta = sw + off;
+            // (the turning is spread wider than the fall, and the yellow species turn before the russet ones:
+            // in mid autumn some crowns are still green and the first are already brown)
+            let ta = sw + clamp(off * 1.3 + (0.45 - arch.season.y) * 0.27, -0.45, 0.35);
             let tl = select(sw, sw + 4.0, sw < 1.0) + off * 0.6;
             var shed = 0.0;
             if (sw < 1.0 || tl > 3.5) {
@@ -324,12 +328,15 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
                 let u = (ta - 1.5) / 0.6;
                 o.sea.x = clamp(select(u, 1.0 + (u - 1.0) * 0.667, u > 1.0) + (fract(ch * 7.13) - 0.5) * 0.5, 0.0, 2.2);
                 shed = smoothstep(1.95, 2.85, sw + max(off, -0.25) * 0.6); // (by midwinter the latest tree is bare)
-                // (the dead leaves a tree holds are for close by: on the big cards of the further LODs a few held
-                // sprays are brown plates in an empty crown)
-                if (!(mat == MAT_LEAF && lod >= 1u)) { shed = min(shed, 1.0 - arch.season.w); }
+                // (the dead leaves a tree holds are single leaves, seen from close by: on spray cards and impostors
+                // a few held patches are brown plates in an empty crown)
+                // (and the last sprays go early: a few big cards left in a crown are plates too)
+                if (mat == MAT_LEAF) {
+                    if (layer >= 13u && layer <= 17u) { shed = min(shed, 1.0 - arch.season.w); } else { shed = min(shed * (1.0 + 0.7 * shed), 1.0); }
+                }
             }
             o.sea.y = clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0);
-            o.sea.w = shed;
+            o.sea.w = select(shed, 0.0, mat == MAT_LEAF); // (impostors; on a spray card w marks a bare one, below)
             if (mat == MAT_LEAF && ch < shed) {
                 // single leaves (the near tier, bushes) are gone and leave their twig; a spray card shows its bare twigs
                 if ((layer >= 13u && layer <= 17u) || ch < shed * SHED_GONE) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
@@ -355,7 +362,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     if (bare) {
         layer = LEAF_BARE;
-        o.sea = vec4f(0.0);
+        o.sea = vec4f(0.0, 0.0, 0.0, 1.0); // (w marks the bare spray for veg_alpha)
         o.color = vec3f(0.80 + 0.2 * r1);
     } else if (mat == MAT_LEAF) {
         // card-to-card tint differences are what one sees of single sprays close by; from afar they turn
@@ -734,6 +741,12 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.4 * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
+        if (i.sea.w > 0.5) {
+            // a bare spray seen as a haze (veg_alpha): the colour of twigs, and no light through it
+            let hz = smoothstep(14.0, 48.0, dist);
+            m.albedo = mix(m.albedo, vec3f(0.094, 0.082, 0.070) * i.color, hz);
+            m.translucency *= 1.0 - hz;
+        }
     } else if (mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) {
         var a: vec4f;
         var b: vec4f;
@@ -1014,9 +1027,18 @@ fn veg_alpha(i: VOut) -> f32 {
     if (mat == MAT_LEAF) {
         let needle = is_needle(layer);
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
-        a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
+        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
+        a = ta - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
         a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
+        if (i.sea.w > 0.5) {
+            // a bare spray further off: its twigs are finer than a pixel, and a hard cut-out either loses them
+            // or fills the card. They are a haze as dense as the twigs are, and the crown keeps its shape.
+            let far = smoothstep(14.0, 48.0, length(i.rel));
+            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
+                a = select(-1.0, 1.0, smoothstep(BARE_HAZE.x, BARE_HAZE.y, ta) * BARE_HAZE.z > ign(i.clip.xy + vec2f(23.0, 41.0)));
+            }
+        }
         // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
         // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
         // temporal anti-aliasing resolve a clean, sharp outline.
