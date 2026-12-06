@@ -323,7 +323,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
                 // (full colour comes quickly; the browning of what still hangs takes the rest of the autumn)
                 let u = (ta - 1.5) / 0.6;
                 o.sea.x = clamp(select(u, 1.0 + (u - 1.0) * 0.667, u > 1.0) + (fract(ch * 7.13) - 0.5) * 0.5, 0.0, 2.2);
-                shed = smoothstep(1.95, 2.85, sw + off * 0.6);
+                shed = smoothstep(1.95, 2.85, sw + max(off, -0.25) * 0.6); // (by midwinter the latest tree is bare)
                 // (the dead leaves a tree holds are for close by: on the big cards of the further LODs a few held
                 // sprays are brown plates in an empty crown)
                 if (!(mat == MAT_LEAF && lod >= 1u)) { shed = min(shed, 1.0 - arch.season.w); }

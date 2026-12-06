@@ -345,14 +345,14 @@ pub const FLAG_FAR: u32 = 1 << 30;
 pub fn season_traits(sp: &Species) -> [f32; 4] {
     let base = sp.name.trim_end_matches(|c: char| c.is_ascii_digit());
     match base {
-        "oak" => [1.0, 0.88, 0.12, 0.08],
+        "oak" => [1.0, 0.88, 0.12, 0.03],
         "birch" => [1.0, 0.04, 0.06, 0.0],
-        "beech" => [1.0, 0.42, 0.18, 0.12],
+        "beech" => [1.0, 0.42, 0.18, 0.05],
         "maple" => [1.0, 0.56, 0.30, 0.0],
         "larch" => [1.0, 0.12, 0.06, 0.0],
         "willow" => [1.0, 0.05, 0.06, 0.0],
         "bush" => [1.0, 0.45, 0.40, 0.0],
-        "sapling" => [1.0, 0.42, 0.20, 0.25],
+        "sapling" => [1.0, 0.42, 0.20, 0.15],
         "dwarf_birch" => [1.0, 0.30, 0.30, 0.0],
         "dwarf_willow" => [1.0, 0.06, 0.08, 0.0],
         "fern" => [0.5, 1.0, 0.0, 0.5],
