@@ -53,6 +53,19 @@ pub struct Entity {
     /// A dynamic entity that never tips over (crates on a ship, characters): it slides but does not tumble.
     #[serde(skip_serializing_if = "is_false")]
     pub upright: bool,
+    /// Clip of a glTF model to play ("" = none: the model stands in its rest pose). See anim.rs.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub animation: String,
+    /// Playback speed of the clip (1 = as authored, negative plays backwards).
+    #[serde(skip_serializing_if = "is_one")]
+    pub animation_speed: f32,
+    /// Play the clip once and hold its last pose (event animation_finished) instead of looping.
+    #[serde(skip_serializing_if = "is_false")]
+    pub animation_once: bool,
+}
+
+fn is_one(x: &f32) -> bool {
+    *x == 1.0
 }
 
 fn is_false(b: &bool) -> bool {
@@ -90,6 +103,9 @@ impl Default for Entity {
             restitution: None,
             friction: None,
             upright: false,
+            animation: String::new(),
+            animation_speed: 1.0,
+            animation_once: false,
         }
     }
 }
@@ -207,7 +223,7 @@ pub fn primitive_meshes() -> Vec<(&'static str, Mesh)> {
 const MAX_GLTF_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_GLTF_VERTICES: usize = 20_000_000;
 
-fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], mesh: &mut Mesh, depth: u32, skipped: &mut u32) -> anyhow::Result<()> {
+fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data], mesh: &mut Mesh, depth: u32, skipped: &mut u32) -> anyhow::Result<()> {
     if depth > 64 {
         anyhow::bail!("node hierarchy is deeper than 64 levels");
     }
@@ -225,8 +241,7 @@ fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], mes
                 anyhow::bail!("mesh has more than {MAX_GLTF_VERTICES} vertices");
             }
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
-            let colors: Option<Vec<[f32; 4]>> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
-            let base = prim.material().pbr_metallic_roughness().base_color_factor();
+            let cols = vertex_colors(&prim, buffers, images, positions.len());
             let start = mesh.vertices.len() as u32;
             let count = positions.len() as u32;
             // read the indices first and check them: an index past the end would read
@@ -248,22 +263,56 @@ fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], mes
                 // accessors may be shorter than the position list in a broken file
                 let n = normals.as_ref().and_then(|n| n.get(i)).copied().unwrap_or([0.0, 1.0, 0.0]);
                 let n = normal_xf.transform_vector3(Vec3::from(n)).normalize_or(Vec3::Y);
-                let c = colors.as_ref().and_then(|c| c.get(i)).copied().unwrap_or([1.0; 4]);
-                let col = Vec3::new(c[0] * base[0], c[1] * base[1], c[2] * base[2]).clamp(Vec3::ZERO, Vec3::ONE);
-                mesh.vert(wp, n, col, 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                mesh.vert(wp, n, cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
             }
             mesh.indices.extend(indices.into_iter().map(|i| i + start));
         }
     }
     for child in node.children() {
-        gltf_node(child, xf, buffers, mesh, depth + 1, skipped)?;
+        gltf_node(child, xf, buffers, images, mesh, depth + 1, skipped)?;
     }
     Ok(())
 }
 
-/// Load a glTF/GLB file into a single mesh (all primitives merged, node transforms
-/// applied through the hierarchy, base colours baked into vertices).
-pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
+/// Colour of each vertex of a primitive: its colour attribute times the material's base colour, times
+/// its base colour texture sampled at the vertex (the engine draws vertex colours, not textures).
+pub fn vertex_colors(prim: &gltf::Primitive, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data], n: usize) -> Vec<Vec3> {
+    let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
+    let colors: Option<Vec<[f32; 4]>> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
+    let pbr = prim.material().pbr_metallic_roughness();
+    let base = pbr.base_color_factor();
+    let tex = pbr.base_color_texture().and_then(|info| {
+        let img = images.get(info.texture().source().index())?;
+        let uv: Vec<[f32; 2]> = reader.read_tex_coords(info.tex_coord())?.into_f32().collect();
+        let bpp = match img.format {
+            gltf::image::Format::R8G8B8A8 => 4,
+            gltf::image::Format::R8G8B8 => 3,
+            _ => return None,
+        };
+        if img.width == 0 || img.height == 0 || img.pixels.len() < (img.width * img.height) as usize * bpp {
+            return None;
+        }
+        Some((img, uv, bpp))
+    });
+    let srgb = |c: u8| (c as f32 / 255.0).powf(2.2);
+    (0..n)
+        .map(|i| {
+            let c = colors.as_ref().and_then(|c| c.get(i)).copied().unwrap_or([1.0; 4]);
+            let mut col = Vec3::new(c[0] * base[0], c[1] * base[1], c[2] * base[2]);
+            if let Some((img, uv, bpp)) = &tex
+                && let Some(t) = uv.get(i) {
+                    let x = ((t[0].rem_euclid(1.0) * img.width as f32) as u32).min(img.width - 1);
+                    let y = ((t[1].rem_euclid(1.0) * img.height as f32) as u32).min(img.height - 1);
+                    let o = (y * img.width + x) as usize * bpp;
+                    col *= Vec3::new(srgb(img.pixels[o]), srgb(img.pixels[o + 1]), srgb(img.pixels[o + 2]));
+                }
+            col.clamp(Vec3::ZERO, Vec3::ONE)
+        })
+        .collect()
+}
+
+/// The checks every glTF load makes before reading the file: extension, existence, size.
+pub fn check_gltf_path(path: &str) -> anyhow::Result<()> {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext != "gltf" && ext != "glb" {
         anyhow::bail!("unknown mesh '{path}': use cube, sphere, cylinder, cone, plane, tree:<species> or a .gltf/.glb file");
@@ -272,7 +321,14 @@ pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
     if meta.len() > MAX_GLTF_BYTES {
         anyhow::bail!("{path} is too large ({} MB; limit {} MB)", meta.len() / 1024 / 1024, MAX_GLTF_BYTES / 1024 / 1024);
     }
-    let (doc, buffers, _) = gltf::import(path)?;
+    Ok(())
+}
+
+/// Load a glTF/GLB file into a single mesh (all primitives merged, node transforms
+/// applied through the hierarchy, base colours baked into vertices).
+pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
+    check_gltf_path(path)?;
+    let (doc, buffers, images) = gltf::import(path)?;
     let mut mesh = Mesh::default();
     let mut skipped = 0;
     // every scene's roots; a file without scenes falls back to nodes that nobody parents
@@ -282,7 +338,7 @@ pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
         roots = doc.nodes().filter(|n| !children.contains(&n.index())).collect();
     }
     for node in roots {
-        gltf_node(node, Mat4::IDENTITY, &buffers, &mut mesh, 0, &mut skipped)?;
+        gltf_node(node, Mat4::IDENTITY, &buffers, &images, &mut mesh, 0, &mut skipped)?;
     }
     if mesh.indices.is_empty() {
         anyhow::bail!("no triangle meshes found in {path}{}", if skipped > 0 { format!(" ({skipped} primitive(s) skipped: not triangles, or indices out of range)") } else { String::new() });
@@ -307,6 +363,14 @@ impl Entity {
             *c = c.max(0.0);
         }
         self.emissive = if self.emissive.is_finite() { self.emissive.clamp(0.0, 1000.0) } else { 0.0 };
+        self.animation_speed = if self.animation_speed.is_finite() { self.animation_speed.clamp(-100.0, 100.0) } else { 1.0 };
+        if self.animation.len() > 128 {
+            let mut n = 128;
+            while !self.animation.is_char_boundary(n) {
+                n -= 1;
+            }
+            self.animation.truncate(n);
+        }
         fix(&mut self.velocity, 0.0, 1.0e5);
         self.density = if self.density.is_finite() { self.density.clamp(0.0, 1.0e6) } else { 0.0 };
         self.mass = if self.mass.is_finite() { self.mass.clamp(0.0, 1.0e15) } else { 0.0 };
@@ -349,7 +413,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

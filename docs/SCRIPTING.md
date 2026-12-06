@@ -123,6 +123,18 @@ ground contact); see [PHYSICS.md](PHYSICS.md#dynamic-entities).
 | `set_dynamic(id, bool)` | | Turn the physics step on or off for the entity. |
 | `set_material(id, name)` | | Set the material (`wood`, `stone`, `iron`, ... see the `list_materials` tool). Unknown names are an error. |
 
+### Animation
+
+| Function | Description |
+| --- | --- |
+| `play_anim(id, clip)` | Loop a clip of the entity's glTF model; blends from the one before. |
+| `play_anim_once(id, clip)` | Play a clip once and hold its last pose (event `animation_finished`). |
+| `stop_anim(id)` | Back to the rest pose. |
+| `set_anim_speed(id, speed)` | 1 as authored, negative plays backwards. |
+| `get_anim(id)` | The clip playing, or `""`. |
+
+See [ANIMATION.md](ANIMATION.md).
+
 ### Game UI
 
 | Function | Description |
