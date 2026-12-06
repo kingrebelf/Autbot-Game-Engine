@@ -599,7 +599,9 @@ impl Engine {
             air_drag: self.settings.air_drag,
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
+        let t = crate::perf::Stopwatch::new();
         self.player.update(dt, input, &env);
+        self.renderer.perf.cpu("sim player", t.ms());
         self.step_entities(dt as f64);
 
         // scripts
@@ -624,7 +626,9 @@ impl Engine {
             let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0);
             c.next_id = c.next_id.max(max_id);
         }
+        let t = crate::perf::Stopwatch::new();
         self.scripts.update(dt as f64, &mut self.script_inited);
+        self.renderer.perf.cpu("sim scripts", t.ms());
         let (cmds, logs) = {
             let mut c = self.scripts.ctx.borrow_mut();
             (std::mem::take(&mut c.commands), std::mem::take(&mut c.logs))
@@ -640,13 +644,19 @@ impl Engine {
             }
         }
         // NPCs walk their routes; the minimap follows the player
+        let t = crate::perf::Stopwatch::new();
         crate::navmap_api::tick(self, dt);
+        self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
+        let t = crate::perf::Stopwatch::new();
         crate::destruction::tick(self, dt);
+        self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         crate::savegame::tick(self, dt);
         // what the player hears
+        let t = crate::perf::Stopwatch::new();
         crate::audio::tick(self, dt);
+        self.renderer.perf.cpu("sim audio", t.ms());
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();

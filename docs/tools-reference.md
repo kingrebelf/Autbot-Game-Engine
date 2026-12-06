@@ -591,7 +591,7 @@ Returns: `{key: value} (all settings)`
 
 ### `profile`
 
-Render a number of frames off-screen from the current camera and report frame times and render stats.
+Render a number of frames off-screen from the current camera and report frame times, render stats and a per-stage breakdown: GPU passes and CPU steps, including the simulation (player, scripts, NPCs, destruction, audio). Compare two runs to see what got slower.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -601,7 +601,7 @@ Render a number of frames off-screen from the current camera and report frame ti
 | `height` | integer | no | Image height in pixels (default 720). Range 64 to 4320. |
 | `settle` | boolean | no | Wait for streaming first (default true). |
 
-Returns: `{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, cpu_update_ms}`
+Returns: `{frames, avg_ms, median_ms, p99_ms, min_ms, max_ms, fps, resolution, render, streaming, entities, gpu, cpu_frame_build_ms, stages: {gpu_ms, cpu_ms, gpu_timers}}`
 
 ## universe and procgen
 
