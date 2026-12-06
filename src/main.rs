@@ -41,6 +41,7 @@ mod maps;
 mod navmap_api;
 mod destruction;
 mod savegame;
+mod input;
 
 use engine::Engine;
 use player::Mode;
@@ -639,7 +640,8 @@ struct WinState {
     last: Instant,
     captured: bool,
     focused: bool,
-    keys: std::collections::HashSet<KeyCode>,
+    /// Gamepads (None if the system's gamepad service could not start).
+    gilrs: Option<gilrs::Gilrs>,
     /// Keyboard movement last frame; the engine's input is only overwritten when the
     /// keyboard is in use, so `set_input` from an agent keeps working in a window.
     kbd_active: bool,
@@ -682,21 +684,124 @@ impl WinState {
         self.window.set_cursor_visible(!on);
     }
 
-    fn update_input(&mut self) {
-        let k = |c: KeyCode| self.keys.contains(&c);
-        let i = player::Input {
-            forward: (k(KeyCode::KeyW) as i32 - k(KeyCode::KeyS) as i32) as f32,
-            right: (k(KeyCode::KeyD) as i32 - k(KeyCode::KeyA) as i32) as f32,
-            up: (k(KeyCode::Space) as i32 - (k(KeyCode::ControlLeft) || k(KeyCode::KeyC)) as i32) as f32,
-            run: k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight),
-            jump: k(KeyCode::Space),
-            crouch: k(KeyCode::ControlLeft) || k(KeyCode::KeyC),
-        };
+    /// Read the gamepads, work out the input actions and act on the ones just pressed.
+    fn update_input(&mut self, el: &ActiveEventLoop) {
+        self.poll_gamepads();
+        let playing = self.splash.is_none() && !self.engine.console.open && !self.engine.ui.captures_input();
+        if !playing {
+            self.engine.input_raw.clear();
+        }
+        let (pressed, _) = self.engine.poll_actions();
+        if playing {
+            for a in pressed {
+                match a.as_str() {
+                    "console" => {
+                        self.engine.console.open = true;
+                        self.engine.input_raw.clear();
+                    }
+                    "help" => {
+                        self.engine.ui.help_open = true;
+                        self.engine.input_raw.clear();
+                        self.set_capture(false);
+                    }
+                    "menu" => {
+                        self.engine.ui.open_menu(&mut self.engine.agent);
+                        self.engine.input_raw.clear();
+                        self.set_capture(false);
+                    }
+                    "fullscreen" => {
+                        let on = !self.engine.ui.fullscreen;
+                        self.set_fullscreen(on);
+                    }
+                    // the axe: chop the tree in front, or cut a fallen one into logs
+                    "primary" => self.player_command("swing"),
+                    _ => {
+                        if let Some(c) = input::builtin_command(&a) {
+                            self.player_command(c);
+                        }
+                    }
+                }
+            }
+        }
+        if self.engine.quit {
+            el.exit();
+        }
+        let i = self.engine.input_map.player_input();
         let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump || i.crouch;
+        // the engine's input is only overwritten while the player uses it, so set_input from an agent keeps working
         if active || self.kbd_active {
             self.engine.input = i;
         }
         self.kbd_active = active;
+        if self.engine.input_map.dirty {
+            self.engine.input_map.dirty = false;
+            self.cfg.input = self.engine.input_map.cfg.clone();
+            self.mark_dirty();
+        }
+    }
+
+    /// Gamepad events: buttons and sticks become sources for the input map; in the menu
+    /// and on the controls screen the pad navigates instead.
+    fn poll_gamepads(&mut self) {
+        let Some(g) = self.gilrs.as_mut() else { return };
+        let mut events = vec![];
+        while let Some(ev) = g.next_event() {
+            events.push(ev.event);
+        }
+        if !events.is_empty() || self.engine.input_map.gamepads.is_empty() {
+            self.engine.input_map.gamepads = g.gamepads().filter(|(_, p)| p.is_connected()).map(|(_, p)| p.name().to_string()).collect();
+        }
+        let dz = self.engine.input_map.cfg.deadzone;
+        for ev in events {
+            use gilrs::EventType as E;
+            match ev {
+                E::ButtonPressed(b, _) => {
+                    let Some(name) = pad_button(b) else { continue };
+                    if self.splash.is_some() {
+                        if let Some(s) = self.splash.as_mut() {
+                            s.skip();
+                        }
+                    } else if self.engine.ui.help_open {
+                        self.close_overlays_and_play();
+                    } else if self.engine.ui.menu_open {
+                        match name {
+                            "up" => self.engine.ui.move_sel(-1),
+                            "down" => self.engine.ui.move_sel(1),
+                            "left" => ui::activate(&mut self.engine, -1),
+                            "right" => ui::activate(&mut self.engine, 1),
+                            "south" => ui::activate(&mut self.engine, 0),
+                            "east" | "start" => self.engine.ui.close_menu(&mut self.engine.agent),
+                            _ => {}
+                        }
+                        if !self.engine.ui.captures_input() {
+                            self.set_capture(true);
+                        }
+                    } else if !self.engine.console.open {
+                        self.engine.input_raw.press(format!("pad:{name}"));
+                    }
+                }
+                E::ButtonReleased(b, _) => {
+                    if let Some(name) = pad_button(b) {
+                        self.engine.input_raw.release(&format!("pad:{name}"));
+                    }
+                }
+                E::AxisChanged(a, v, _) => {
+                    let name = match a {
+                        gilrs::Axis::LeftStickX => "lx",
+                        gilrs::Axis::LeftStickY => "ly",
+                        gilrs::Axis::RightStickX => "rx",
+                        gilrs::Axis::RightStickY => "ry",
+                        _ => continue,
+                    };
+                    if self.engine.ui.captures_input() || self.engine.console.open {
+                        continue;
+                    }
+                    self.engine.input_raw.axis(name, v, dz);
+                }
+                E::Disconnected => self.engine.input_raw.clear(),
+                _ => {}
+            }
+        }
     }
 
     fn resize(&mut self, w: u32, h: u32) {
@@ -893,6 +998,10 @@ impl App {
         engine.ui.window_size = (config.width, config.height);
         engine.ui.monitor_size = mon_size;
         engine.ui.show_help_on_start = b.cfg.show_help_on_start;
+        engine.input_map = input::InputMap::new(b.cfg.input.clone());
+        for n in engine.input_map.sanitize() {
+            engine.console.print(format!("settings file: {n}"));
+        }
         engine.ui.help_open = b.cfg.show_help_on_start && !o.no_help;
         let mut st = WinState {
             window,
@@ -903,7 +1012,13 @@ impl App {
             last: Instant::now(),
             captured: false,
             focused: true,
-            keys: Default::default(),
+            gilrs: match gilrs::Gilrs::new() {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    log::warn!("gamepads are off: {e}");
+                    None
+                }
+            },
             kbd_active: false,
             cursor: (0.0, 0.0),
             cfg: b.cfg,
@@ -980,7 +1095,7 @@ impl App {
         // --- controls screen: any key closes it
         if st.engine.ui.help_open {
             if pressed && !repeat {
-                st.keys.clear();
+                st.engine.input_raw.clear();
                 st.close_overlays_and_play();
             }
             return;
@@ -1020,42 +1135,22 @@ impl App {
             }
             return;
         }
-        // --- playing
-        if pressed {
-            st.keys.insert(code);
-        } else {
-            st.keys.remove(&code);
-        }
-        if pressed && !repeat {
-            match code {
-                KeyCode::Backquote | KeyCode::KeyT => {
-                    st.engine.console.open = true;
-                    st.keys.clear();
-                }
-                KeyCode::KeyF => st.player_command("fly"),
-                KeyCode::KeyN => st.player_command("noclip"),
-                KeyCode::F1 | KeyCode::KeyH => {
-                    st.engine.ui.help_open = true;
-                    st.keys.clear();
-                    st.set_capture(false);
-                }
-                KeyCode::F2 => st.player_command("screenshot"),
-                KeyCode::F3 => st.player_command("hud"),
-                KeyCode::F5 => st.player_command("quicksave"),
-                KeyCode::F9 => st.player_command("quickload"),
-                KeyCode::KeyM => st.player_command("minimap"),
-                KeyCode::F11 => {
-                    let on = !st.engine.ui.fullscreen;
-                    st.set_fullscreen(on);
-                }
-                KeyCode::Escape => {
-                    st.engine.ui.open_menu(&mut st.engine.agent);
-                    st.keys.clear();
-                    st.set_capture(false);
-                }
-                _ => {}
+        // --- playing: Esc always opens the menu; every other key is a source for the input map
+        if code == KeyCode::Escape {
+            if pressed && !repeat {
+                st.engine.ui.open_menu(&mut st.engine.agent);
+                st.engine.input_raw.clear();
+                st.set_capture(false);
             }
+            return;
         }
+        let src = format!("key:{}", format!("{code:?}").to_ascii_lowercase());
+        if !pressed {
+            st.engine.input_raw.release(&src);
+        } else if !repeat {
+            st.engine.input_raw.press(src);
+        }
+
     }
 
     fn frame(&mut self, el: &ActiveEventLoop) {
@@ -1065,10 +1160,15 @@ impl App {
                 st.engine.handle_api(req);
             }
         }
-        st.update_input();
+        st.update_input(el);
         let now = Instant::now();
         let dt = (now - st.last).as_secs_f32();
         st.last = now;
+        // gamepad look (the mouse turns the player in device_event)
+        let (yaw, pitch) = st.engine.input_map.look(dt.min(0.1));
+        if yaw != 0.0 || pitch != 0.0 {
+            st.engine.player.turn(yaw, pitch);
+        }
         st.engine.update(dt);
         st.run_ui_actions();
         if st.engine.quit {
@@ -1125,8 +1225,10 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta } = event
             && st.splash.is_none()
             && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
-                let sens = 0.0022 * (st.engine.settings.fov / 70.0);
-                st.engine.player.turn(delta.0 as f32 * sens, -delta.1 as f32 * sens);
+                let m = &st.engine.input_map.cfg;
+                let sens = 0.0022 * (st.engine.settings.fov / 70.0) * m.mouse_sensitivity;
+                let dy = if m.invert_y { delta.1 } else { -delta.1 };
+                st.engine.player.turn(delta.0 as f32 * sens, dy as f32 * sens);
             }
     }
 
@@ -1137,7 +1239,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => st.resize(size.width, size.height),
             WindowEvent::Focused(f) => {
                 st.focused = f;
-                st.keys.clear();
+                st.engine.input_raw.clear();
                 if !f {
                     // alt-tab: let go of the mouse and stop moving
                     st.set_capture(false);
@@ -1175,8 +1277,22 @@ impl ApplicationHandler for App {
                 } else if !st.captured {
                     st.set_capture(true);
                 } else if !st.engine.console.open {
-                    // the axe: chop the tree in front, or cut a fallen one into logs
-                    st.player_command("swing");
+                    st.engine.input_raw.press("mouse:left");
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let name = match button {
+                    MouseButton::Left => "left",
+                    MouseButton::Right => "right",
+                    MouseButton::Middle => "middle",
+                    MouseButton::Back => "back",
+                    MouseButton::Forward => "forward",
+                    _ => return,
+                };
+                if state == ElementState::Released {
+                    st.engine.input_raw.release(&format!("mouse:{name}"));
+                } else if st.captured && !st.engine.console.open && !st.engine.ui.captures_input() && st.splash.is_none() {
+                    st.engine.input_raw.press(format!("mouse:{name}"));
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1316,6 +1432,31 @@ fn main() {
     }
 }
 
+/// Name of a gamepad button in bindings (`pad:<name>`).
+fn pad_button(b: gilrs::Button) -> Option<&'static str> {
+    use gilrs::Button as B;
+    Some(match b {
+        B::South => "south",
+        B::East => "east",
+        B::West => "west",
+        B::North => "north",
+        B::LeftTrigger => "lb",
+        B::RightTrigger => "rb",
+        B::LeftTrigger2 => "lt",
+        B::RightTrigger2 => "rt",
+        B::Select => "select",
+        B::Start => "start",
+        B::Mode => "mode",
+        B::LeftThumb => "lstick",
+        B::RightThumb => "rstick",
+        B::DPadUp => "up",
+        B::DPadDown => "down",
+        B::DPadLeft => "left",
+        B::DPadRight => "right",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1411,3 +1552,4 @@ mod tests {
         }
     }
 }
+

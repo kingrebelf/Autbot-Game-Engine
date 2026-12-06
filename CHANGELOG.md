@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Controls: actions, rebinding and gamepads
+
+- **Every control is a named action** bound to keys, mouse buttons and gamepad controls. Rebind in the console
+  (`bind jump key:space pad:a`, `unbind`, `resetbinds`, `sensitivity`, `invert`); saved in `autbot_settings.json`.
+- **Gamepads** (Xbox, PlayStation and others): left stick moves, right stick looks, A jumps, RT swings, Start opens
+  the menu, and the d-pad drives the menu.
+- **Game actions:** `define_action`, script functions `action_down` and `action_value`, `action` events, and
+  `set_input {actions}` for play-tests. Tools `get_bindings`, `set_bindings`, `define_action`. Guide: [docs/INPUT.md](docs/INPUT.md).
+- Arrow keys now walk too. Building on Linux needs libudev (`libudev-dev`).
+
 ### Save games
 
 - **Save slots** in `saves/`: the whole world plus play time and position, without the machine's quality settings.

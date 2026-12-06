@@ -563,11 +563,14 @@ pub struct UserConfig {
     pub window_height: u32,
     pub fullscreen: bool,
     pub show_help_on_start: bool,
+    /// Key, mouse and gamepad bindings and look options (see input.rs).
+    #[serde(default)]
+    pub input: crate::input::InputConfig,
 }
 
 impl Default for UserConfig {
     fn default() -> Self {
-        UserConfig { settings: serde_json::json!({}), window_width: 0, window_height: 0, fullscreen: false, show_help_on_start: true }
+        UserConfig { settings: serde_json::json!({}), window_width: 0, window_height: 0, fullscreen: false, show_help_on_start: true, input: Default::default() }
     }
 }
 
@@ -708,7 +711,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("s.json");
         let p = p.to_str().unwrap();
-        let c = UserConfig { settings: json!({"fov": 80.0}), window_width: 1920, window_height: 1080, fullscreen: true, show_help_on_start: false };
+        let c = UserConfig { settings: json!({"fov": 80.0}), window_width: 1920, window_height: 1080, fullscreen: true, show_help_on_start: false, ..Default::default() };
         c.save(p).unwrap();
         assert_eq!(UserConfig::load(p).0, c);
         // old flat format

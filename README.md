@@ -116,6 +116,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | --- | --- |
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
+| rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
 | make trees (and later anything) choppable and destructible per game | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |

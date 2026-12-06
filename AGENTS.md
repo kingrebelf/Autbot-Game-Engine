@@ -66,6 +66,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in
   `saves/`; loading keeps the machine's quality settings. Checkpoint with a slot before a risky change and load it to roll
   back. Players use F5/F9 and the Esc menu. See [docs/SAVES.md](docs/SAVES.md).
+- **Input actions:** what the player does is a named action bound to keys, mouse and gamepad (`get_bindings`,
+  `set_bindings`). `define_action {name: "interact", bindings: ["key:e", "pad:west"]}` adds a game action; scripts read it
+  with `action_down("interact")`, agents get `action` events and hold it with `set_input {actions: ["interact"]}`.
+  See [docs/INPUT.md](docs/INPUT.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
@@ -154,7 +158,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     time() rand() log(text) print(value) cmd(console_command) emit(name,data)
     get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
-    time_of_day() day() sun_elevation() player_in_water() player_underwater()
+    time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
 
 Example: a lantern that bobs and spins.

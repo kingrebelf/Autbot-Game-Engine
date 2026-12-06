@@ -39,6 +39,8 @@ pub struct ScriptCtx {
     pub destroy_requests: Vec<(String, serde_json::Value)>,
     /// The active destruction profile.
     pub destroy_profile: String,
+    /// Input actions held this frame and how far (sticks), from the input map.
+    pub actions: std::collections::BTreeMap<String, f32>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -112,6 +114,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("sun_elevation", 0, "sun_elevation() -> degrees above the horizon at the player (negative at night)"),
     ("player_in_water", 0, "player_in_water() -> bool"),
     ("player_underwater", 0, "player_underwater() -> bool: the camera is below the surface"),
+    ("action_down", 1, "action_down(name) -> bool: an input action (\"jump\", or one added with define_action) is held"),
+    ("action_value", 1, "action_value(name) -> 0..1: how far an action is held (gamepad sticks give fractions)"),
     ("npc_goto", 3, "npc_goto(id, x, z): walk there along a planned path"),
     ("npc_goto_place", 2, "npc_goto_place(id, name): walk to a named place, building or room (\"tavern\", \"Inn/kitchen\") or \"player\""),
     ("npc_wander", 2, "npc_wander(id, radius): wander around where it stands"),
@@ -510,6 +514,10 @@ impl Scripts {
         r.register_fn("player_in_water", move || -> bool { c.borrow().phys.player_in_water });
         let c = ctx.clone();
         r.register_fn("player_underwater", move || -> bool { c.borrow().phys.player_underwater });
+        let c = ctx.clone();
+        r.register_fn("action_down", move |name: &str| -> bool { c.borrow().actions.get(name).is_some_and(|v| *v > 0.0) });
+        let c = ctx.clone();
+        r.register_fn("action_value", move |name: &str| -> f64 { c.borrow().actions.get(name).copied().unwrap_or(0.0) as f64 });
 
         let c = ctx.clone();
         r.register_fn("exists", move |id: i64| -> bool { c.borrow().find(id).is_some() });
@@ -864,7 +872,7 @@ mod tests {
                 "set_data" => vec!["1", "\"k\"", "1"],
                 "get_data" | "has_tag" | "add_tag" => vec!["1", "\"k\""],
                 "emit" => vec!["\"e\"", "1"],
-                "log" | "cmd" | "find" | "tagged" => vec!["\"x\""],
+                "log" | "cmd" | "find" | "tagged" | "action_down" | "action_value" => vec!["\"x\""],
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
