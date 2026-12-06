@@ -959,6 +959,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::savegame::tools());
     v.extend(crate::input::tools());
     v.extend(crate::audio::tools());
+    v.extend(crate::package::tools());
     v
 }
 

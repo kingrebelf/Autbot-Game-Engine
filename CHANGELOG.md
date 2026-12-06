@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shipping games
+
+- **Game folders** with `game.json` (name, version, start scene, window title, preset, agent API on/off, admin,
+  destruction profile, game actions). `autbot --game <dir>` runs one; the folder becomes the working folder.
+- **`autbot package --game <dir> --out <dir>`** (tool `package_game`) builds a folder for players: the engine named
+  after the game, launchers for its system, README and licence; saves and personal settings are left out. A packaged
+  game starts by itself. `--exe` and `--target` package for another system.
+- Tools `create_game` (from the current world) and `check_game`. Guide: [docs/GAMES.md](docs/GAMES.md).
+
 ### Profiling
 
 - The simulation steps (player, scripts, NPCs, destruction, sound) are timed every frame and shown with the render
