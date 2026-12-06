@@ -102,11 +102,19 @@ fn tilt_rot(g: vec3f, v: vec3f) -> vec3f {
 fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let t = G.cam_pos.w;
     let s = G.fog.w;
-    let gust = 0.6 + 0.4 * sin(t * 0.35 + world.x * 0.004 + world.z * 0.003);
+    // gust fronts as travelling waves (the grass uses noise, see wind_gust; this runs for every tree vertex in
+    // six passes, so it is two sines): wavy bands across the wind, moving downwind at 9 m/s
+    let wd = vec2f(0.9439, 0.3304);
+    let ga = dot(world.xz, wd) - t * 9.0;
+    let gc = dot(world.xz, vec2f(-wd.y, wd.x));
+    let gv = smoothstep(-0.3, 0.8, 0.7 * sin(ga * 0.05 + 1.7 * sin(gc * 0.017 + 0.8)) + 0.4 * sin(ga * 0.021 + gc * 0.031 + 2.0));
+    let gust = 0.3 + 1.0 * gv;
     let sway = sin(t * 1.3 + phase) * 0.6 + sin(t * 2.7 + phase * 1.7) * 0.25;
     let flutter = sin(t * 7.0 + phase * 5.0 + world.y * 2.0 + world.x * 3.0) * 0.08;
     let dir = normalize(vec3f(1.0, 0.0, 0.35));
-    return (dir * (sway * gust) + vec3f(0.0, flutter, 0.0) + dir.zxy * flutter) * weight * s;
+    // a gust also leans the crown downwind while it lasts, and makes the leaves flutter harder
+    let fl = flutter * (0.6 + 0.9 * gv);
+    return (dir * (sway * gust + 0.55 * gv) + vec3f(0.0, fl, 0.0) + dir.zxy * fl) * weight * s;
 }
 
 @vertex
