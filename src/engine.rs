@@ -94,6 +94,10 @@ struct BodyGpu {
     biome1: [f32; 4],
     tint_a: [f32; 4],
     tint_b: [f32; 4],
+    clim: [f32; 4],
+    az: [f32; 12],
+    /// (ground agent) terrain shape field, see Shape::gpu
+    shape: [f32; 8],
 }
 
 pub struct Engine {
@@ -143,6 +147,10 @@ pub struct Engine {
     pub agent: crate::agent::AgentState,
     /// Help overlay and pause menu (see ui.rs).
     pub ui: crate::ui::Ui,
+    /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
+    pub nav: crate::navmap_api::NavState,
+    /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
+    pub destroy: crate::destruction::Destruction,
     pub quit: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
@@ -228,6 +236,8 @@ impl Engine {
             mesh_failures: HashMap::new(),
             agent: Default::default(),
             ui: Default::default(),
+            nav: Default::default(),
+            destroy: Default::default(),
             quit: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
@@ -359,6 +369,16 @@ impl Engine {
         self.forest.extra.clear(); // re-uploaded next frame
     }
 
+    /// Terrain edits of body `b`, compiled.
+    pub fn body_stamps_of(&self, b: usize) -> Arc<Vec<Stamp>> {
+        self.body_stamps[b].clone()
+    }
+
+    /// Surface queries for navigation and maps on body `b` (cheap to clone, thread-safe).
+    pub fn probe(&self, b: usize) -> crate::nav::BodyProbe {
+        crate::nav::BodyProbe { data: self.cosmos.bodies[b].data.clone(), stamps: self.body_stamps[b].clone(), site: self.sites[b] }
+    }
+
     /// Height of the ground above the datum at site-local (x, z) of body `b`.
     pub fn ground_on(&self, b: usize, x: f64, z: f64) -> f32 {
         self.cosmos.bodies[b].data.height_dir(self.sites[b].dir(x, z), &self.body_stamps[b])
@@ -454,6 +474,7 @@ impl Engine {
         self.player.pos = rt * (sys - pos[to]);
         self.player.vel = rt * (v_sys - vel[to]) - self.cosmos.spin(to).cross(self.player.pos);
         self.player.heading = rt * (rf * self.player.heading);
+        self.player.up = rt * (rf * self.player.up);
         self.player.reorient();
         self.frame_body = to;
         self.anchor = None;
@@ -589,6 +610,10 @@ impl Engine {
                 _ => {}
             }
         }
+        // NPCs walk their routes; the minimap follows the player
+        crate::navmap_api::tick(self, dt);
+        // felled trees fall and lie; stumps rot, trees grow back
+        crate::destruction::tick(self, dt);
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -767,12 +792,27 @@ impl Engine {
         }
     }
 
+    /// Where the camera is and where it looks (body frame), and a field of view in degrees
+    /// when the rig sets its own. "first" is the player's eyes; the other views stand back
+    /// from the player with a long lens, which is what gives 2.5D its flat look.
+    fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
+        let p = &self.player;
+        let look = match self.settings.view.as_str() {
+            "iso" => p.heading * 0.777 - p.up * 0.629,   // 39 degrees down
+            "top" => p.heading * 0.035 - p.up * 0.9994,
+            "side" => -p.right() * 0.951 - p.up * 0.309, // from the player's right, 18 degrees down
+            _ => return (p.eye(), p.forward(), None),
+        };
+        let look = look.normalize();
+        (p.eye() - look * self.settings.view_distance as f64, look, Some(24.0))
+    }
+
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
         let rots: Vec<DMat3> = (0..pos.len()).map(|i| self.cosmos.orientation(i, t)).collect();
-        let eye = self.player.eye();
+        let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
         // the render frame follows the camera in steps (a tangent frame at an anchor point)
@@ -801,10 +841,10 @@ impl Engine {
         let alt = eye.length() - radius;
 
         let s = &self.settings;
-        let fwd = (a * self.player.forward()).as_vec3().normalize();
+        let fwd = (a * look).as_vec3().normalize();
         let cam_up = (a * self.player.up).as_vec3();
         let aspect = width as f32 / height.max(1) as f32;
-        let fov = s.fov.to_radians();
+        let fov = rig_fov.unwrap_or(s.fov).to_radians();
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.1);
         let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, fwd, cam_up);
         let vp = proj * view;
@@ -840,7 +880,10 @@ impl Engine {
         order.insert(0, fb);
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
+        let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
+        let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
+        let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
         let mut gpu_stamps: Vec<GpuStamp> = vec![];
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
@@ -874,9 +917,36 @@ impl Engine {
                 layers: [(gi * procgen::MAX_LAYERS) as u32, d.layers.len() as u32, d.forest_kn.0 as u32 | d.forest_kn.1 << 16, d.conifer_kn.0 as u32 | d.conifer_kn.1 << 16],
                 biome0: [bi.forest_lo, bi.forest_hi, bi.treeline[0], bi.treeline[1]],
                 biome1: [bi.conifer_line[0], bi.conifer_line[1], bi.snow_line[0], bi.snow_line[1]],
-                tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], 0.0],
+                tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)],
                 tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
+                clim: match &d.climate {
+                    Some(c) => [1.0 + c.grad, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
+                    None => [0.0; 4],
+                },
+                az: {
+                    let mut a = [0.0f32; 12];
+                    if let Some(c) = &d.climate {
+                        a[..crate::biomes::AZONAL.len()].copy_from_slice(&c.azonal);
+                        a[9] = c.shadow_d; // (ground agent) az2.y: reach of the rain shadow; z, w: the planet's temperature and wetness offsets
+                        a[10] = c.t0;
+                        a[11] = c.wet0;
+
+                    }
+                    a
+                },
+                // (ground agent) the per-biome shape table only fits once: the body the camera is on has it
+                shape: d.shape.as_ref().map(|s| s.gpu(gi == 0)).unwrap_or([0.0; 8]),
             }));
+            shaped |= d.shape.as_ref().is_some_and(|s| s.field);
+            if let (0, Some(l)) = (gi, d.shape.as_ref().and_then(|s| s.lut_gpu())) {
+                shape_lut.copy_from_slice(&l);
+            }
+            if let Some(c) = &d.climate {
+                let n = crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4;
+                for (k, v) in c.lut.iter().enumerate() {
+                    biome_lut[gi * n + k] = v.to_array();
+                }
+            }
             for (k, l) in d.layers.iter().enumerate() {
                 layers[gi * procgen::MAX_LAYERS + k] = *l;
             }
@@ -934,6 +1004,8 @@ impl Engine {
         }
         planets.extend_from_slice(bytemuck::bytes_of(&grass));
         planets.extend_from_slice(bytemuck::cast_slice(&grass_cell));
+        planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
+        planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
@@ -949,6 +1021,8 @@ impl Engine {
         if let Some(x) = tile_xf.get_mut(self.forest.extra_slot as usize) {
             *x = TileXf::new(a * site_frame, a * (site_origin - eye));
         }
+        // felled trees: each in a loose slot with its own turned frame
+        crate::destruction::write_xf(self, &mut tile_xf, a, eye);
 
         // entities
         let mut ents = vec![];
@@ -991,6 +1065,18 @@ impl Engine {
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
         }
+        // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
+        if self.settings.view != "first"
+            && let Some(mesh) = self.mesh_for("cylinder")
+            && let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+                let h = self.player.eye_height + 0.1;
+                let wp = self.player.pos + self.player.up * (h as f64 * 0.5);
+                let rel = (b2r * wp + center).as_vec3();
+                let (ex, eu, ez) = self.sites[fb].axes_at(wp);
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::new(0.5, h, 0.5));
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [0.75, 0.12, 0.08, 1.0], params: [0.0; 4] } });
+        }
         extra.truncate(crate::forest::TILE_CAP);
         let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
         if extra_changed {
@@ -1026,6 +1112,7 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
+            style: [crate::settings::style_id(&s.style) as f32, 0.0, 0.0, 0.0],
             post: [s.exposure, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
@@ -1034,7 +1121,12 @@ impl Engine {
             ..bytemuck::Zeroable::zeroed()
         };
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
-        let glyphs = if with_hud { self.hud_glyphs(width, height) } else { vec![] };
+        let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
+        let mut glyphs = vec![];
+        if with_hud {
+            crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            glyphs.extend(self.hud_glyphs(width, height));
+        }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         FrameOwned {
@@ -1046,6 +1138,7 @@ impl Engine {
             shadow_nodes,
             water_nodes,
             planets,
+            shaped,
             tile_xf,
             entities: ents,
             glyphs,
@@ -1128,7 +1221,9 @@ impl Engine {
             let t = crate::agent::time_frames(self, w, h, 4);
             self.agent.capture_ms = Some(t[1..].iter().sum::<f32>() / (t.len() - 1) as f32);
         }
+        self.nav.capturing = true;
         let f = self.build_frame(w, h, hud);
+        self.nav.capturing = false;
         self.agent.capture_ms = None;
         if f.cull.occlusion {
             // occlusion culling tests against the previous frame; a still starts clean
@@ -1381,6 +1476,80 @@ impl Engine {
                 self.set_player_local(x as f64, y as f64, z as f64);
                 Ok(format!("teleported to {x:.0} {y:.0} {z:.0}"))
             }
+            "planet" => {
+                self.need_admin()?;
+                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet flora [preset] [tree_scale:2 biome.knob:value plant:weight] (also: planet new ... flora:jurassic)   |   planet shape [preset] [relief:0.5 biome.knob:value] (also: planet new ... shape:gentle)   |   planet biomes";
+                // (ground agent) words such as tilt:35 temp:0.8 are the planet's climate rules, the rest are biomes
+                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:", "flora:", "shape:"].iter().any(|k| w.starts_with(k));
+                let rules_of = |words: &[&str]| -> Result<serde_json::Map<String, Value>, String> {
+                    let mut m = serde_json::Map::new();
+                    for w in words.iter().filter(|w| is_rule(w)) {
+                        let (k, v) = w.split_once(':').unwrap();
+                        if k == "flora" || k == "shape" {
+                            continue; // a flora or shape preset name, read by `planet new`
+                        }
+                        m.insert(k.to_string(), json!(v.parse::<f64>().map_err(|_| format!("'{w}': expected a number after ':'"))?));
+                    }
+                    Ok(m)
+                };
+                match args.first().copied() {
+                    Some("climate") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let m = rules_of(&args[1..])?;
+                        if args.len() > 1 && m.len() != args.len() - 1 {
+                            return Err(usage.into());
+                        }
+                        if !m.is_empty() {
+                            self.api("set_terrain", &json!({"body": name, "climate": m}))?;
+                        }
+                        match &self.cosmos.bodies[self.frame_body].data.climate {
+                            Some(c) => Ok(format!("{name}: {}", c.describe()["summary"].as_str().unwrap_or(""))),
+                            None => Ok(format!("{name} has no biome mix, so no climate rules are in use (start with: planet new <seed> all)")),
+                        }
+                    }
+                    Some("flora") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        if args.len() > 1 {
+                            let patch = if args[1] == "off" || args[1] == "none" { Value::Null } else { crate::biomes::FloraRules::words_to_patch(&args[1..])? };
+                            self.api("set_terrain", &json!({"body": name, "flora": patch}))?;
+                        }
+                        let v = self.api("get_body", &json!({"body": name}))?;
+                        Ok(format!("{name} flora: {}   (presets: {})", v["flora_in_effect"], crate::biomes::FLORA_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+                    }
+                    // (ground agent) terrain shape knobs: planet shape gentle | planet shape relief:0.5 taiga.ruggedness:2 | planet shape off
+                    Some("shape") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        if args.len() > 1 {
+                            let patch = if args[1] == "off" || args[1] == "none" { Value::Null } else { crate::shape::ShapeRules::words_to_patch(&args[1..])? };
+                            self.api("set_terrain", &json!({"body": name, "shape": patch}))?;
+                        }
+                        let v = self.api("get_body", &json!({"body": name}))?;
+                        Ok(format!("{name} shape: {}   walkable (under 30 degrees): {:.0}% of the land   (presets: {})", v["shape_in_effect"], v["walkability"].as_f64().unwrap_or(0.0) * 100.0, crate::shape::SHAPE_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+                    }
+                    Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
+                    Some("new") => {
+                        let seed: u64 = args.get(1).ok_or(usage)?.parse().map_err(|_| usage.to_string())?;
+                        let rules = rules_of(&args[2..])?;
+                        let words: Vec<&str> = args[2..].iter().copied().filter(|w| !is_rule(w)).collect();
+                        let sel = if words.is_empty() { crate::biomes::BiomeSel::Name("all".into()) } else { crate::biomes::BiomeSel::parse_words(&words)? };
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let t0 = std::time::Instant::now();
+                        let mut call = json!({"body": name, "seed": seed, "biomes": sel});
+                        if !rules.is_empty() {
+                            call["climate"] = Value::Object(rules);
+                        }
+                        if let Some(f) = args[2..].iter().find_map(|w| w.strip_prefix("flora:")) {
+                            call["flora"] = json!(f);
+                        }
+                        if let Some(f) = args[2..].iter().find_map(|w| w.strip_prefix("shape:")) {
+                            call["shape"] = json!(f);
+                        }
+                        self.api("set_terrain", &call)?;
+                        Ok(format!("{name}: new planet from seed {seed} in {:.2} s, biomes {}", t0.elapsed().as_secs_f32(), serde_json::to_string(&sel).unwrap_or_default()))
+                    }
+                    _ => Err(usage.into()),
+                }
+            }
             "goto" => {
                 self.need_admin()?;
                 let name = args.first().ok_or("usage: goto <body>   (see 'bodies')")?;
@@ -1486,6 +1655,29 @@ impl Engine {
                 self.settings.set_checked("day_length_minutes", json!(f(0)?))?;
                 let m = self.settings.day_length_minutes;
                 Ok(if m > 0.0 { format!("a day on {} now takes {m} real minutes (the clock runs at {:.1}x)", self.cosmos.bodies[self.cosmos.home].def.name, self.clock_rate()) } else { format!("real time: a day takes {:.2} hours", self.cosmos.clock_day() / 3600.0) })
+            }
+            "style" => {
+                let Some(name) = args.first().copied() else {
+                    return Ok(format!("style {} (choices: {})", self.settings.style, crate::settings::STYLES.join(", ")));
+                };
+                if !crate::settings::STYLES.contains(&name) {
+                    return Err(format!("no style called '{name}' (choices: {})", crate::settings::STYLES.join(", ")));
+                }
+                self.settings.style = name.to_string();
+                Ok(format!("style {name}"))
+            }
+            "view" => {
+                let Some(name) = args.first().copied() else {
+                    return Ok(format!("view {} at {} m (choices: {})", self.settings.view, self.settings.view_distance, crate::settings::VIEWS.join(", ")));
+                };
+                if !crate::settings::VIEWS.contains(&name) {
+                    return Err(format!("no view called '{name}' (choices: {})   usage: view iso [distance]", crate::settings::VIEWS.join(", ")));
+                }
+                if let Some(d) = args.get(1) {
+                    self.settings.view_distance = d.parse::<f32>().map_err(|_| "the distance must be a number of metres".to_string())?.clamp(5.0, 2000.0);
+                }
+                self.settings.view = name.to_string();
+                Ok(format!("view {name}"))
             }
             "physics" => {
                 let name = args.first().copied().unwrap_or("");
@@ -1624,6 +1816,8 @@ impl Engine {
                 self.quit = true;
                 Ok("bye".into())
             }
+            "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
+            "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -1672,6 +1866,8 @@ impl Engine {
             "entities": c.entities,
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
+            "nav": crate::navmap_api::save(self),
+            "destruction": crate::destruction::save(self),
         })
     }
 
@@ -1825,6 +2021,16 @@ impl Engine {
         }
         for w in &warnings {
             self.console.print(format!("scene warning: {w}"));
+        }
+        if let Some(n) = v.get("nav") {
+            if let Err(e) = crate::navmap_api::load(self, n) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("destruction") {
+            if let Err(e) = crate::destruction::load(self, d) {
+                warnings.push(e);
+            }
         }
         Ok(warnings)
     }
@@ -2492,6 +2698,23 @@ impl Engine {
                     }
                 }
                 v["sea_level_in_effect"] = if rt.data.has_water { json!(rt.data.sea_level) } else { Value::Null };
+                // (ground agent) the climate rules in effect on a body with biomes
+                if let Some(c) = &rt.data.climate {
+                    v["climate_in_effect"] = c.describe();
+                }
+                // (ground agent) the flora dials in effect (all 1 without a flora block)
+                v["flora_in_effect"] = match &rt.data.flora {
+                    Some(f) => f.describe(),
+                    None => crate::biomes::Flora::build(&Default::default()).unwrap().describe(),
+                };
+                // (ground agent) the terrain shape knobs in effect (all 1 without a shape block), and how walkable the land is
+                v["shape_in_effect"] = match &rt.data.shape {
+                    Some(s) => s.describe(),
+                    None => crate::shape::Shape::build(&Default::default(), rt.def.radius).unwrap().describe(),
+                };
+                if rt.def.kind != BodyKind::Star {
+                    v["walkability"] = json!((*rt.data.walk30.get_or_init(|| rt.data.walkability(30.0)) * 1000.0).round() / 1000.0);
+                }
                 // everything that follows from the definition (read-only; define_body ignores it)
                 let ph = rt.def.physical();
                 let gm = universe::G_CONST * rt.mass;
@@ -2554,8 +2777,18 @@ impl Engine {
                 let name = self.cosmos.bodies[b].def.name.clone();
                 let target = name.clone();
                 let patch = p.clone();
+                // (ground agent) a new seed is a new planet: the home body takes its seed from the
+                // settings, and the old spawn site means nothing on the new surface
+                let reseed = p.get("seed").and_then(|v| v.as_u64()).map(|s| s as u32);
+                let on_it = self.frame_body == b;
+                if let (Some(s), true) = (reseed, b == self.cosmos.home) {
+                    self.settings.seed = s;
+                }
                 self.edit_bodies(move |bodies| {
                     let body = bodies.iter_mut().find(|x| x.name == target).ok_or("body not found")?;
+                    if reseed.is_some() {
+                        body.spawn = None;
+                    }
                     if let Some(preset) = patch.get("preset").and_then(|v| v.as_str()) {
                         procgen::preset(preset, body.radius).ok_or(format!("unknown preset '{preset}' (try one of {:?})", procgen::PRESETS))?;
                         body.preset = preset.to_string();
@@ -2571,10 +2804,71 @@ impl Engine {
                     if let Some(s) = patch.get("seed").and_then(|v| v.as_u64()) {
                         body.seed = s as u32;
                     }
+                    if let Some(t) = patch.get("biomes") {
+                        body.biomes = if t.is_null() {
+                            None
+                        } else {
+                            let sel: crate::biomes::BiomeSel = serde_json::from_value(t.clone()).map_err(|_| "biomes: expected \"all\", a biome name, a list of names, or {name: weight, ...}".to_string())?;
+                            sel.weights()?;
+                            Some(sel)
+                        };
+                    }
+                    // (ground agent) the planet's own climate rules: {tilt, temperature, contrast, wetness}, each optional
+                    if let Some(t) = patch.get("climate") {
+                        if t.is_null() {
+                            body.climate = None;
+                        } else {
+                            let o = t.as_object().ok_or("climate: expected {tilt, temperature, contrast, wetness} (each optional) or null")?;
+                            let mut r = body.climate.unwrap_or_default();
+                            for (k, v) in o {
+                                let x = v.as_f64().ok_or(format!("climate.{k}: expected a number"))?;
+                                match k.as_str() {
+                                    "tilt" | "axial_tilt" => {
+                                        if !(0.0..=90.0).contains(&x) {
+                                            return Err(format!("climate.tilt must be 0 to 90 degrees, got {x}"));
+                                        }
+                                        body.axial_tilt = x
+                                    }
+                                    "temperature" | "temp" => r.temperature = x as f32,
+                                    "contrast" => r.contrast = x as f32,
+                                    "wetness" | "wet" => r.wetness = x as f32,
+                                    _ => return Err(format!("climate: unknown field '{k}' (use tilt, temperature, contrast, wetness)")),
+                                }
+                            }
+                            r.check()?;
+                            body.climate = Some(r);
+                        }
+                    }
+                    // (ground agent) dials for plant and stone size and density: a preset name, or {preset, knobs, species, biomes}
+                    if let Some(t) = patch.get("flora") {
+                        if t.is_null() {
+                            body.flora = None;
+                        } else {
+                            let mut r = body.flora.clone().unwrap_or_default();
+                            r.patch(t)?;
+                            crate::biomes::Flora::build(&r)?;
+                            body.flora = Some(r);
+                        }
+                    }
+                    // (ground agent) terrain shape knobs: a preset name, or {preset, knobs, biomes}
+                    if let Some(t) = patch.get("shape") {
+                        if t.is_null() {
+                            body.shape = None;
+                        } else {
+                            let mut r = body.shape.clone().unwrap_or_default();
+                            r.patch(t)?;
+                            crate::shape::Shape::build(&r, body.radius)?;
+                            body.shape = Some(r);
+                        }
+                    }
                     Ok(())
                 })?;
+                if reseed.is_some() && on_it {
+                    self.spawn_player_default();
+                }
                 self.api("get_body", &json!({"body": name}))
             }
+            "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "flora": crate::biomes::flora_help(), "shape": crate::shape::shape_help(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
             "procgen_presets" => {
                 let r = num("radius").map(|v| v as f64).unwrap_or(self.body().radius);
                 let mut m = serde_json::Map::new();
@@ -2674,6 +2968,8 @@ impl Engine {
             "settings": self.settings,
             "species": self.archetypes.iter().map(|a| a.species.name).collect::<Vec<_>>(),
             "primitives": ["cube", "sphere", "cylinder", "cone", "plane", "tree:<species>", "<path to .gltf/.glb>"],
+            "flora": crate::biomes::flora_help(),
+            "shape": crate::shape::shape_help(),
             "scripting": SCRIPT_DOC,
             "procgen": PROCGEN_DOC,
             "bodies": self.cosmos.bodies.iter().map(|b| json!({"name": b.def.name, "kind": b.def.kind, "radius": b.def.radius, "preset": b.def.preset})).collect::<Vec<_>>(),
@@ -2691,6 +2987,7 @@ pub struct FrameOwned {
     pub shadow_nodes: Vec<Node>,
     pub water_nodes: Vec<Node>,
     pub planets: Vec<u8>,
+    pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
     pub entities: Vec<EntityDraw>,
     pub glyphs: Vec<Glyph>,
@@ -2715,6 +3012,7 @@ impl FrameOwned {
             shadow_nodes: &self.shadow_nodes,
             water_nodes: &self.water_nodes,
             planets: &self.planets,
+            shaped: self.shaped,
             tile_xf: &self.tile_xf,
             entities: &self.entities,
             glyphs: &self.glyphs,
@@ -2752,14 +3050,25 @@ bodies                         list the bodies of the star system
 up [metres] | pos | look <yaw> <pitch> | respawn
 time <hours> | timescale <x> | daylength <minutes>   set the clock / its speed / real minutes per day (0 = real time)
 physics realistic|arcade       gravity, drag and day length presets
+style photoreal|toon|lowpoly|pixel|sketch|painterly   how the world is drawn
+view first|iso|top|side [metres]   camera rig: own eyes, 2.5D from above, straight down, side-scroller
 preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
+planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | planet flora off   size and density of plants (presets: earth jurassic carboniferous ice_age miniature overgrown)
+planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
+planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1; its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>
+minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
+destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
+swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
+fell                          fell the tree in front of you at once, away from you
+map [area|world|system|galaxy] [style] [size_m]   save a map image (styles: modern dark satellite topo scroll blueprint hologram pixel minimal sketch)
+npc spawn [n] [profile] | npc wander [r] | npc follow | npc goto <place | x z> | npc stop   quick NPC tests
 screenshot [path.png] | admin on|off | hud | cls | quit
 controls | menu | pause | resume | version   overlays and pausing";
 
@@ -2776,6 +3085,11 @@ air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation(
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
+NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
+npc_follow(id,target_id,distance) (-1 = the player), npc_patrol(id,[[x,z],...] or [names]), npc_stop(id), npc_state(id)->state,
+find_path(x0,z0,x1,z1)->[[x,y,z],...] (a walker's route through roads, doors and terrain; [] if there is no way).
+Destruction: damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
+clear_trees(x,z,radius) (leaves stumps), destruction_profile()->name. Events tree_damaged, tree_felled, tree_landed, tree_limbed.
 Positions are in the local site frame of the body the player is on (x east, z south, y above the datum).
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";
 
@@ -2789,6 +3103,9 @@ layer = {name, noise: fbm|erosion|ridged|craters, wavelength (m), octaves, seed,
   mask:  contributes no height; later layers use it through `mask` (factor = mask_bias + mask_scale * value)
   blend: height = mix(height, sea_level + target, value * mask), faded in between sea_level+blend_lo and +blend_hi (rivers, shelves)
   remap smoothstep(lo,hi) and valley (1 - smoothstep(lo,hi,|v|)) shape the raw noise; power sharpens it.
+shape = \"gentle\" | {preset?, relief, ruggedness, mountain_height, valley_depth, valley_width, flatness, cliffiness, max_slope (degrees, 0 = off),
+         biomes: {<climate biome>: {knobs}}}: how drastic or level the land is, without touching the recipe. Every knob is 1 by default.
+         Presets: default, gentle, flat, dramatic, plateau, playable. set_terrain {body, shape}; get_body shows shape_in_effect and walkability.
 biome = {vegetation, forest_wavelength, forest_lo, forest_hi, treeline:[lo,hi], conifer_wavelength, conifer_line:[lo,hi],
          snow_line:[lo,hi], polar (m of extra 'height' at the poles), tint_a, tint_b (ground colours of barren bodies)}
 Scatter rule = {min_height, max_height, max_slope_deg, min_forest, max_forest, spacing, allow_water,

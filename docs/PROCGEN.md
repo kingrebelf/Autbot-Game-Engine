@@ -9,7 +9,9 @@ from positions and seeds. This page explains the pieces you can change, and walk
 
 - [How terrain is generated](#how-terrain-is-generated)
 - [Terrain recipes](#terrain-recipes)
+- [Terrain shape](#terrain-shape)
 - [Biome rules](#biome-rules)
+- [The biome library](#the-biome-library)
 - [The built-in presets](#the-built-in-presets)
 - [Tools](#tools)
 - [Scatter rules](#scatter-rules)
@@ -75,6 +77,93 @@ about 32 m across, each drawn as a 32 x 32 grid.
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
 
+## Terrain shape
+
+A recipe says what the land is made of. A body's `shape` block says how drastic or how level it is, without
+touching the recipe: a few knobs, per planet and per biome, saved with the body and in scenes like `climate` and
+`flora`. Every knob is 1 by default (and `max_slope` 0), and a body without the block is generated exactly as
+before, bit for bit.
+
+    autbot call set_terrain '{"body":"Terra","shape":"gentle"}'
+    autbot call set_terrain '{"body":"Terra","shape":{"relief":0.7,"max_slope":35,"biomes":{"taiga":{"ruggedness":2},"prairie":{"flatness":4}}}}'
+    autbot call set_terrain '{"body":"Terra","shape":null}'
+
+| Knob | Range | Meaning |
+| --- | --- | --- |
+| `relief` | 0 to 3 | overall height range: every height is scaled about sea level. 0.5 halves mountains and sea depths alike; coasts stay where they are. |
+| `ruggedness` | 0 to 4 | amplitude of the mid and small scale layers: hills, hummocks, dunes, small craters |
+| `mountain_height` | 0 to 3 | amplitude of the mountain layers |
+| `valley_depth` | 0 to 3 | how deep rivers, canyons and cracks cut. 0 = none (and no rivers); above 1 the floors get wider and the walls steeper. |
+| `valley_width` | 0.3 to 4 | width of river valleys and canyons. Wide floors are easy to walk out of. Whole body only. |
+| `flatness` | 0 to 4 | share of the land that is near level. 2 levels about a third of it in patches some kilometres across, 4 nearly all of it; mountains outside the patches stay as they are. Below 1 the calm half of the land gets rougher. |
+| `cliffiness` | 0 to 4 | 0 gives walkable slopes everywhere (a slope cap of 40 degrees, rising to none at 1). Above 1 the land breaks into benches 70 m apart with steep risers between them: terraces at 2, mesas at 3 and more. |
+| `max_slope` | 0, or 5 to 80 degrees | a gameplay cap, 0 = off. Where the land could be steeper, mountains and hills are lowered and river cuts made shallower until it fits. |
+| `biomes` | | the same knobs (not `valley_width`) for one climate biome by name; a knob given there replaces the body's value in that biome |
+
+Presets (one table, `SHAPE_PRESETS` in `src/shape.rs`); `walkable` is the share of Terra's land under 30 degrees,
+measured, with the highest ground above the sea for scale:
+
+| Preset | What it is | Walkable | Highest |
+| --- | --- | --- | --- |
+| `default` | the terrain as the recipe makes it | 88% | 1,220 m |
+| `gentle` (`rolling`) | rolling country: low rounded mountains, shallow wide valleys, no cliffs | 98% | 600 m |
+| `flat` (`plains`) | plains with low hills, hardly any mountains or valleys | 100% | 130 m |
+| `dramatic` (`epic`) | taller peaks, rougher ground, deeper canyons | 70% | 2,230 m |
+| `plateau` (`mesa`) | tablelands: level tops and benches with cliffs between them | 90% | 970 m |
+| `playable` (`gameplay`) | slopes capped at 32 degrees, valley floors more than twice as wide: nothing traps a player | 99.7% | 370 m |
+
+A preset can be combined with knobs of your own: `{"preset": "gentle", "relief": 1.5}`. Naming a preset starts
+again from it; other fields change only what they name; `null` removes the block.
+
+In the console: `planet shape` shows the values in effect and the walkable share, `planet shape gentle`,
+`planet shape relief:0.5 taiga.ruggedness:2`, `planet shape off`, and `planet new 42 all shape:gentle flora:jurassic`.
+`get_body` returns the block as `shape`, every value in effect as `shape_in_effect`, and `walkability` (the share
+of the land under 30 degrees, from 3,000 sampled points). `define_body` takes the same `shape` field.
+
+**How it works.** Each layer of the recipe belongs to a class: layers 12 km and wider are the broad land, valley-shaped
+cuts are valleys, other layers of 150 m and more are mountains, and the rest is the rugged small stuff. `relief`,
+`ruggedness`, `mountain_height`, `valley_depth` and `valley_width` only rescale layers, so they are written into
+the compiled recipe: the CPU and the GPU read the same layers, and these knobs cost nothing. `flatness`,
+`cliffiness`, `max_slope` and the per-biome overrides vary from place to place: the layer loop keeps how much of
+the height came from each class, and a second step (`src/shape.rs` on the CPU, `shape_q` and `shape_apply` in
+`shaders/planet.wgsl`) applies the multipliers of the place. A test compares the two.
+
+**Things to know about shape.**
+
+- **The slope cap is statistical, not absolute.** A cap that held at every single point would need to look at the
+  neighbourhood of each point, which the GPU cannot afford per vertex. Instead the engine measures on 5,000
+  points how much steeper than expected this planet's ground gets, and scales by that: at least 99% of the land
+  ends up under the cap, and the rare steeper spot is within about 15 degrees of it. Check with `get_body`
+  (`walkability`) or `query_terrain` (`slope_deg`).
+- **Capping slopes lowers mountains.** Terra's mountains are 2.6 km wide; under a 30 degree cap they cannot be
+  much more than 400 m high. `max_slope: 30` therefore gives hills where the default has peaks. For high but
+  walkable mountains, give them room in the recipe (a longer `wavelength`).
+- **Per-biome knobs follow the climate of the broad land,** not of the finished height, so the shape of a place never
+  depends on itself. A mountain takes the shape of the biome at its foot, even where its summit is alpine. The
+  knobs blend across the same border zone as the biome's colours and plants (no step in the ground, on CPU or
+  GPU), and they are strongest in the heart of a biome. Biomes placed by the terrain itself (`marsh`,
+  `sandy_beach`, `alpine` ...) cannot have shape knobs. Needs a body with a biome mix.
+- **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
+  borders move with `relief` and `mountain_height`.
+- A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
+- **Cost.** `relief`, `ruggedness`, `mountain_height`, `valley_depth` and `valley_width` are free. `flatness`,
+  `cliffiness`, `max_slope` and per-biome knobs need to know the climate and one noise at each place, which costs
+  more than the terrain itself, so the renderer does not look them up per vertex: each terrain node gets them
+  once, on 17 x 17 grid points (every second vertex), from a compute pass that runs when the node first appears
+  (`shaders/shape_bake.wgsl`, `shape::BakeSlots`), and its terrain, shadow and water vertices read between those
+  points and look the multipliers up from there. Grass looks its spot up once per tuft. On the cruise bench
+  (High, 2560x1440, V100S) a planet with every biome and a per-biome rule takes 53.0 ms of GPU time a frame
+  against 49.6 ms for the same planet without a shape (it was 90.6 ms when every vertex did the lookup).
+  The CPU (collision, placement, `query_terrain`) keeps the exact field. Between grid points the drawn ground
+  can differ from it; measured on 3,200 land points: by at most 1.2 cm on nodes up to 64 m across (everything within about 190 m of the
+  camera), by 2 mm on average and 0.4 m at worst on 512 m nodes (1.5 to 3 km away), and by tens of metres at
+  rare points of 4 km nodes (12 km and more away, where a grid cell is 128 m). The test
+  `baked_multipliers_stay_close` measures this. The shaders with the shape code are a second set of pipelines
+  (`SHAPE_CODE` in `shaders/planet.wgsl`), used only while a body needs them, so a system without such a body
+  pays nothing.
+- Away from the body the camera is on, the GPU draws per-biome overrides with the body's own values (the
+  per-biome table is kept for one body). Collision and queries are right everywhere.
+
 ## Biome rules
 
 The biome decides what grows on the terrain and how it is coloured.
@@ -92,6 +181,106 @@ The biome decides what grows on the terrain and how it is coloured.
 
 Forest density is also reduced on steep slopes, close to the water line and in natural clearings. The species
 mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
+
+## The biome library
+
+A body can instead carry a mix of biomes from a library of 26 Earth biomes. The library is one table
+(`src/biomes.rs`); `list_biomes` returns it with every field.
+
+| Zonal (placed by climate) | Azonal (placed by the terrain) |
+| --- | --- |
+| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
+
+Short names work too: `forest`, `desert`, `tropical`, `jungle`, `grassland` and others (see `aliases` in `list_biomes`).
+
+**Choosing.** `biomes` on a body is `"all"`, one name, a list of names, or weights:
+
+    autbot call set_terrain '{"body":"Terra","seed":42,"biomes":{"forest":3,"tundra":1,"hot_desert":1,"tropical_rainforest":1,"prairie":1}}'
+    autbot call set_terrain '{"body":"Terra","seed":7,"biomes":"all"}'
+    autbot call set_terrain '{"body":"Terra","biomes":"hot_desert"}'
+    autbot call set_terrain '{"body":"Terra","biomes":null}'
+
+The same in the console: `planet new 42 forest:3 tundra:1 desert:1`. The planet is rebuilt in place, without a
+restart; a new seed also chooses a new spawn site. `define_body` takes the same `biomes` field, and scenes save it
+with the body. A body without `biomes` uses the single set of [biome rules](#biome-rules) above, as before.
+
+**Placement.** Every point has a temperature and a moisture, and both follow the planet first and noise second:
+
+- *Temperature* falls from the equator to the poles and with height (1 unit per 2,600 m). The poles are the ends
+  of the body's spin axis, so the band where the sun stands overhead is the equator, in both hemispheres.
+- *Moisture* follows the rain belts (wet at the equator, dry near 21 degrees, wet near 47, dry at the poles), one
+  continent-sized noise, and the low ground by the sea.
+- *Rain shadow.* The wind blows along the latitude: from the east in the tropics, from the west in the middle
+  latitudes. Where the land upwind (about 3% of the radius away, 10 km on Terra) stands more than a few hundred
+  metres higher than here, the air has lost its rain and the lee side is dry; slopes that face the wind are wetter.
+- Noise from 32 km down to 400 m frays every border, so borders are ragged at every scale and never straight.
+
+Each zonal biome has a climate envelope; a point gets the chosen biome whose envelope is nearest, so biomes that
+were left out are replaced by their nearest neighbour. With weights, the borders are shifted until the land areas
+follow the weights, but only inside the rules: a weight cannot move a biome more than about a quarter of the
+temperature scale, so rainforest never reaches the poles. A single biome still covers the whole planet. `"all"`
+keeps every biome in its natural climate. Azonal biomes are laid over the zonal ones where the terrain asks for
+them: beaches and mangroves at the water line, marsh and bog on level ground just above the water table or in
+level hollows where it rains nearly every day, alpine rock above 900 m, salt flats in dry basins, lava in patches.
+
+**Climate rules of a planet.** Every body can have its own rules, saved with the body:
+
+    autbot call set_terrain '{"body":"Terra","climate":{"tilt":35,"temperature":0.8,"contrast":1,"wetness":1.2}}'
+
+| Field | Meaning |
+| --- | --- |
+| `tilt` | axial tilt in degrees, 0 to 90 (this is the body's `axial_tilt`, the same axis the sun and the day use). An upright planet has the steepest fall of temperature from equator to pole; the more it leans, the more summer sun the poles get and the weaker the fall. |
+| `temperature` | 0 to 2, 1 = Earth-like. 0.8 is an ice-age world (ice from about 50 degrees), 1.3 a hothouse without ice. |
+| `contrast` | 0 to 2, 1 = Earth-like: how much colder the poles are than the equator. 0 = the same everywhere. |
+| `wetness` | 0 to 2, 1 = Earth-like: more or less rain everywhere. |
+
+In the console: `planet climate` shows the rules of the planet you are on and the latitudes of its bands,
+`planet climate tilt:35 temp:0.8 wet:1.2` changes them, and `planet new 42 all tilt:10 temp:1.2` makes a new
+planet with them. `get_body` returns the rules as `climate` and what follows from them as `climate_in_effect`
+(the latitude where the tropics end and where temperate, boreal, tundra and ice begin). `define_body` takes the
+same `climate` object (without `tilt`: use `axial_tilt`). Biomes do not move with the seasons.
+
+**Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
+like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
+defaults to 1, and a body without the block is generated exactly as before.
+
+    autbot call set_terrain '{"body":"Terra","flora":"jurassic"}'
+    autbot call set_terrain '{"body":"Terra","flora":{"tree_scale":2,"species":{"tree_fern":5,"oak":0},"biomes":{"savanna":{"tree_density":0.3}}}}'
+
+| Dial | Range | Meaning |
+| --- | --- | --- |
+| `tree_scale` | 0.2 to 6 | size of trees and tall plants. Collision, shadows, impostors, LOD distances and culling follow it. An instance can be at most 4 times its model, so a tree that is already large stops growing there. |
+| `tree_density` | 0 to 4 | how many trees stand per area (a closed forest cannot get much denser than it is) |
+| `size_variance` | 0 to 3 | spread between small and veteran trees; 0 = all one size |
+| `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather and dwarf shrubs |
+| `grass_height` | 0.2 to 3 | height of the grass blades |
+| `rock_scale`, `rock_density` | 0.2 to 6, 0 to 5 | loose stones (and the size of boulders) |
+| `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
+| `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
+| `fauna_scale` | 0.1 to 10 | reserved: the engine has no animals yet. Stored and returned, changes nothing. |
+
+Presets (one table, `FLORA_PRESETS` in `src/biomes.rs`): `earth`, `jurassic` (trees and ferns twice the size; tree
+ferns, conifers and palms favoured; no flowers), `carboniferous` (giant ferns, tree ferns and cane thickets),
+`ice_age` (stunted, sparse, cold species), `miniature` (0.4 of the size, also `bonsai`), `overgrown` (denser).
+A preset can be combined with dials of your own: `{"preset": "jurassic", "tree_scale": 3}`.
+
+In the console: `planet flora` shows the values in effect, `planet flora jurassic`, `planet flora tree_scale:2
+savanna.tree_density:0.3 fern:3`, `planet flora off`, and `planet new 42 all flora:jurassic`. `get_body` returns
+the block as `flora` and every value in effect as `flora_in_effect`; `list_biomes` lists dials and presets.
+
+**Forests change with latitude inside one biome.** The share of conifers rises towards the cold, and the species
+follow the temperature: the cold end of any forest is spruce, pine and birch, the middle oak, beech and maple.
+Each biome lists its own species (`vegetation` in `list_biomes`); the tropical, dry and wetland species in those
+lists appear as soon as the tree catalogue has them, and are skipped until then.
+
+**What a biome sets.** Grass colour, cover and height; the colour of bare ground and whether it is sand; loose
+stones; rock pavement and rock colour; snow; wetness; pools of standing water (marsh, bog, tidal mud, thaw ponds);
+aridity (no moss on stones, sun-cracked mud, a salt crust in polygons, cured straw instead of green blades); low
+woody cover such as heather, sage and maquis with its own colour; forest density and the share of conifers; and
+a list of plants by name with weights. That list also covers the undergrowth and the litter (`fern`, `bush`,
+`sapling`, `tallgrass`, `flower`, `herb`, `mushroom`, `leaflitter`, `twigs`, `cones`, `mosspad`, `pebbles`): a
+biome that does not list a kind has none of it. A name the engine does not have is skipped. `query_terrain` and
+the script function `biome(x, z)` return the biome's name.
 
 ## The built-in presets
 
@@ -120,6 +309,9 @@ the body). It is the best starting point for your own recipe:
 | `get_body {body}` | the recipe and biome a body is using now |
 | `set_terrain {body, preset}` | switch a body to a preset (clears a custom recipe) |
 | `set_terrain {body, terrain, biome, seed}` | give a body a custom recipe and/or biome; `null` removes it again |
+| `set_terrain {body, seed, biomes}` | a new planet from a seed and a biome mix, see [The biome library](#the-biome-library) |
+| `set_terrain {body, shape}` | how drastic or level the land is: a preset or knobs, see [Terrain shape](#terrain-shape) |
+| `list_biomes` | every biome in the library with its climate, ground and species |
 | `define_body {...}` | add a body with a preset or recipe, see [UNIVERSE.md](UNIVERSE.md#tools) |
 | `sample_noise {noise, wavelength, octaves, seed, points}` | evaluate one noise function at `[x, z]` points, to preview a layer |
 | `query_terrain` | height, slope, forest density, biome and `underwater` at points (`points: [[x,z]]` or `latlon: [[lat,lon]]`) |

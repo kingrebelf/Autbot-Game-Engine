@@ -182,7 +182,7 @@ impl PostFx {
         let bg_gi = [0, 1].map(|p: usize| bg("ssgi", &hist[p], &gi[1 - p], dummy, &gid[1 - p], &depth));
         let bg_bloom_first = [0, 1].map(|p: usize| bg("bloom first", &hist[p], dummy, dummy, dummy_dist, dummy_depth));
         let bg_bloom_mip = bloom.iter().map(|m| bg("bloom mip", m, dummy, dummy, dummy_dist, dummy_depth)).collect();
-        let bg_final = [0, 1].map(|p: usize| bg("final", &hist[p], &bloom[0], exposure, dummy_dist, dummy_depth));
+        let bg_final = [0, 1].map(|p: usize| bg("final", &hist[p], &bloom[0], exposure, dummy_dist, &depth));
         Sized { hdr, depth, vol, hist, gi, gid, bloom, bg_vol, bg_vol_apply, bg_taa, bg_gi, bg_bloom_first, bg_bloom_mip, bg_final }
     }
 

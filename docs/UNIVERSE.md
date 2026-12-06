@@ -154,7 +154,7 @@ and the `get_sky` tool.
 | `get_sky {body?, lat?, lon?}` | where the sun and the other bodies are in the sky of a place, with phases and eclipses |
 | `define_body {name, ...}` | add a planet or moon, or change fields of an existing one |
 | `remove_body {name}` | remove a body (not the home planet, and not one that others orbit) |
-| `set_terrain {body, preset / terrain / biome / seed}` | change how a body's terrain is generated |
+| `set_terrain {body, preset / terrain / biome / seed / biomes}` | change how a body's terrain is generated, or make a new planet from a seed and a biome mix |
 
 Adding a small moon to Terra and looking at it:
 

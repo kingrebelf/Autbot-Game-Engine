@@ -59,6 +59,12 @@ pub struct Settings {
     pub exposure_speed: f32,
     /// "agx" or "aces".
     pub tonemap: String,
+    /// The look of the whole picture: one of `STYLES`. "photoreal" is the engine's own look.
+    pub style: String,
+    /// Camera rig: one of `VIEWS`. "first" is the player's own eyes.
+    pub view: String,
+    /// How far the camera stands from the player in the 2.5D views, metres.
+    pub view_distance: f32,
     /// -1 cool .. +1 warm.
     pub white_balance: f32,
     /// Temporal anti-aliasing.
@@ -131,6 +137,9 @@ impl Default for Settings {
             vignette: 0.25,
             exposure_speed: 1.5,
             tonemap: "agx".into(),
+            style: "photoreal".into(),
+            view: "first".into(),
+            view_distance: 45.0,
             white_balance: 0.15,
             taa: true,
             shadow_update_near: 2,
@@ -203,7 +212,14 @@ impl Settings {
             return Err(format!("unknown setting '{key}'"));
         }
         map.insert(key.to_string(), value);
-        *self = serde_json::from_value(obj).map_err(|e| format!("bad value for {key}: {e}"))?;
+        let t: Settings = serde_json::from_value(obj).map_err(|e| format!("bad value for {key}: {e}"))?;
+        if !STYLES.contains(&t.style.as_str()) {
+            return Err(format!("no style called '{}' (choices: {})", t.style, STYLES.join(", ")));
+        }
+        if !VIEWS.contains(&t.view.as_str()) {
+            return Err(format!("no view called '{}' (choices: {})", t.view, VIEWS.join(", ")));
+        }
+        *self = t;
         Ok(())
     }
 }
@@ -287,7 +303,10 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("sharpen", 0.0, 1.0, "x", Scope::Display, "Sharpening after anti-aliasing."),
     info("vignette", 0.0, 1.0, "x", Scope::Display, "Darkening towards the corners."),
     info("exposure_speed", 0.05, 20.0, "1/s", Scope::Display, "How fast the automatic exposure adapts."),
+    info("view", 0.0, 0.0, "", Scope::Display, "Camera rig: \"first\" (the player's eyes, default), \"iso\" (2.5D, looking down at an angle from behind the player), \"top\" (straight down) or \"side\" (side-scroller). Mouse and movement keys work as before."),
+    info("view_distance", 5.0, 2000.0, "m", Scope::Display, "Distance from the camera to the player in the iso, top and side views."),
     info("tonemap", 0.0, 0.0, "", Scope::Display, "Tone curve: \"agx\" (filmic, default) or \"aces\"."),
+    info("style", 0.0, 0.0, "", Scope::Display, "Art style of the whole picture: \"photoreal\" (default), \"toon\", \"lowpoly\", \"pixel\", \"sketch\" or \"painterly\". The world stays the same; only how it is drawn changes."),
     info("white_balance", -1.0, 1.0, "", Scope::Display, "Colour temperature: -1 cool, +1 warm."),
     info("taa", 0.0, 1.0, "", Scope::Quality, "Temporal anti-aliasing."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
@@ -313,6 +332,15 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
+/// Camera rigs for the `view` setting.
+pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
+
+/// Art styles, in the order of the id the shaders see (`G.style.x`).
+pub const STYLES: &[&str] = &["photoreal", "toon", "lowpoly", "pixel", "sketch", "painterly"];
+/// Shader id of a style name (0 = photoreal, also for unknown names).
+pub fn style_id(name: &str) -> u32 {
+    STYLES.iter().position(|s| *s == name).unwrap_or(0) as u32
+}
 
 pub fn setting_info(key: &str) -> Option<&'static SettingInfo> {
     SETTING_INFO.iter().find(|i| i.key == key)

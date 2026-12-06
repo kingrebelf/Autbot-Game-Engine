@@ -240,6 +240,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Shift", "run (fly: 6x speed)"),
     ("Space", "jump, swim up (fly: up)"),
     ("Ctrl or C", "dive (fly: down)"),
+    ("Left click", "chop the tree in front (axe)"),
     ("Mouse wheel", "fly speed"),
     ("F", "fly on/off"),
     ("N", "noclip on/off"),

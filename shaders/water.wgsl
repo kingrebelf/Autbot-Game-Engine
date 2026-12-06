@@ -5,6 +5,29 @@
 struct PassU { view_proj: mat4x4f, params: vec4u };
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> nodes: array<Node>;
+@group(2) @binding(1) var<storage, read> shape_bake: array<vec4f>;  // see "shape multipliers, baked" in planet.wgsl
+
+// The node's baked shape_cf (see "shape multipliers, baked" in planet.wgsl) between four grid points `st` apart, starting at i.
+fn shape_bil(base: u32, i: vec2u, st: u32, f: vec2f) -> vec4f {
+    let a = base + i.y * SHAPE_ROW + i.x;
+    let dy = st * SHAPE_ROW;
+    return mix(mix(shape_bake[a], shape_bake[a + st], f.x), mix(shape_bake[a + dy], shape_bake[a + dy + st], f.x), f.y);
+}
+
+// The multipliers at grid position g (0..32) of a node. k is the vertex's CDLOD morph: at 1 the grid
+// points are read as the next coarser node has them (every second one), so that the two meet without a
+// step along their shared edge, and a node that splits starts where its parent was.
+fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
+    let base = slot * SHAPE_TEXELS;
+    let t = clamp(g * 0.5, vec2f(0.0), vec2f(16.0));
+    let i = min(vec2u(t), vec2u(15u));
+    var cf = shape_bil(base, i, 1u, t - vec2f(i));
+    if (k > 0.0) {
+        let j = min(vec2u(t * 0.5), vec2u(7u)) * 2u;
+        cf = mix(cf, shape_bil(base, j, 2u, (t - vec2f(j)) * 0.5), k);
+    }
+    return shape_q(b, cf.xyz);
+}
 
 struct VOut {
     @invariant @builtin(position) clip: vec4f,
@@ -34,13 +57,17 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     // makes sure the overlap is still blended only once.
     let g0 = vec2f(f32(vid % 33u), f32(vid / 33u));
     let edge = step(vec2f(31.5), g0) - step(g0, vec2f(0.5));
-    if (edge.x != 0.0 || edge.y != 0.0) { gp = node_grid(node, g + edge * 0.04); }
+    if (edge.x != 0.0 || edge.y != 0.0) { g += edge * 0.04; gp = node_grid(node, g); }
     let rel = node.center_rel + rot * (gp.off + gp.dir * sea);
     var o: VOut;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.up = rot * gp.dir;
-    o.depth = sea - terrain_height(b, gp.wp, gp.dir);
+    if (shape_on(b)) {
+        o.depth = sea - terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+    } else {
+        o.depth = sea - terrain_height(b, gp.wp, gp.dir);
+    }
     o.body = b;
     return o;
 }

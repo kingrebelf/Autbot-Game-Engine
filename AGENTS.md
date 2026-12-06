@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 66 tools. They are available three ways, with the same names and
+You control a running game engine through 85 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -67,12 +67,25 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
-- `set_terrain {body, preset | terrain | biome | seed}` changes how a body is generated.
+- `set_terrain {body, preset | terrain | biome | seed | biomes | climate | flora | shape}` changes how a body is generated.
+- **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
+  (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 26 Earth biomes
+  (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
   `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
   Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
   `orbit.period`); a day from `rotation_period` or `day_length`.
   `remove_body {name}` removes a body. Look at the result with `screenshot {body, lat, lon, alt}`.
+- **Plants outside the usual:** `set_terrain {body, flora: "jurassic"}` or `{flora: {tree_scale: 2, tree_density: 0.5,
+  undergrowth_scale: 2, grass_height: 0.5, species: {tree_fern: 5, oak: 0}, biomes: {savanna: {tree_density: 0.3}}}}`.
+  Every dial is 1 by default. Presets: `earth`, `jurassic`, `carboniferous`, `ice_age`, `miniature`, `overgrown`
+  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`.
+- **How drastic or level the land is:** `set_terrain {body, shape: "gentle"}` or `{shape: {relief: 0.7, ruggedness: 1,
+  mountain_height: 1, valley_depth: 1, valley_width: 1, flatness: 2, cliffiness: 0, max_slope: 35,
+  biomes: {taiga: {ruggedness: 2}}}}`. Every knob is 1 by default (`max_slope` is degrees, 0 = off). Presets: `default`,
+  `gentle`, `flat`, `dramatic`, `plateau`, `playable` (console: `planet shape gentle`, `planet shape relief:0.5
+  taiga.ruggedness:2`, `planet new 42 all shape:gentle`). `get_body` shows `shape_in_effect` and `walkability`
+  (share of the land under 30 degrees). The slope cap holds for at least 99% of the land and lowers mountains to do it.
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 
@@ -87,6 +100,32 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+
+## Maps and NPCs
+- **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
+  a world map (`projection: globe|flat`), the solar `system`, the `galaxy` or a building's floor plan (`interior`).
+  Ten styles (`map_styles`): modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch;
+  reskin with `style: {preset: "scroll", route: "#2050a0", paper_texture: "art/paper.png"}`. `routes: [{to}]`
+  plans and draws routes; `markers` pins things. `set_minimap` sets the in-game minimap (the player toggles it with M).
+- **Pathfinding:** `find_path {to, from?, profile?}` plans across terrain, along roads, through doors and up stairs.
+  Targets are `[x, z]`, an entity id, `"player"`, a place name or `{building, room}`. Profiles: walker, runner,
+  hiker, elder, child, soldier, deer, wolf, horse, cart, car, truck, boat, swimmer, climber, drone.
+- **Roads, buildings, places:** `nav_add {roads, buildings, places, obstacles}` tells navigation about them (a
+  settlement generator should call this); `nav_info` lists them.
+- **NPCs:** `spawn_npc {count, profile, wander | goto | patrol | schedule | follow}` or `npc_behave {id | tag, ...}`
+  on any entity; `npc_state` shows progress; events `npc_arrived`, `npc_failed`. Scripts: `npc_goto`,
+  `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
+- Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
+## Destruction (trees you can chop)
+- What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),
+  `survival`, `sandbox`, `warfare` or `arcade`, plus any field (`effort`, `regrow_days`, `causes`...).
+  `describe_destruction` lists them and the wood model. Phase 1 covers trees.
+- `damage {x, z, energy, cause}` puts joules into the nearest tree's cut (obeys the profile); `fell_tree {x, z,
+  direction}` drops one now; `clear_area {x, z, radius, leave: stumps|logs|nothing}` logs in bulk; `query_damage`,
+  `restore {all}`. The player chops with the left mouse button (tool `swing`). Felled trees leave stumps and logs
+  that stay after you leave the area and are saved with scenes. Events `tree_felled`, `tree_landed`, `tree_limbed`.
+- Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time
@@ -113,6 +152,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
     time_of_day() day() sun_elevation() player_in_water() player_underwater()
+    damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
 
 Example: a lantern that bobs and spins.
 

@@ -4,6 +4,42 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Destruction, phase 1: trees you can chop
+
+- **Destruction profiles per game.** `static`, `light` (the default), `survival`, `sandbox`, `warfare`, `arcade`,
+  each a preset of fields any game can override (`effort`, `size_exponent`, `causes`, `debris_seconds`, `logs`,
+  `stump_days`, `regrow_days`...). Tools `set_destruction`, `describe_destruction`; console `destroy`.
+- **Chop with the left mouse button.** Each swing puts 120 J into the cut; the tree falls away from you. Effort
+  follows the toughness of wood and each species' hardness (oak 1.6 x pine), scaled by the profile.
+- **Felling physics.** A felled tree falls as a hinged rod under the body's gravity, lands on the ground or water,
+  bounces once and lies whole, drawn by the same photoreal tree renderer in a loose slot with its own transform.
+  Then it is cut into logs; it leaves a stump scaled to its trunk.
+- **Cut trees are remembered.** Per-tree records are applied to every generated tile, so stumps and logs stay after
+  you leave and come back, and are saved in scenes under `destruction`. Stumps rot and trees grow back by the clock.
+- Tools `damage`, `fell_tree`, `clear_area`, `query_damage`, `restore`, `swing`; script functions `damage_tree`,
+  `fell_tree`, `clear_trees`, `destruction_profile`; events `tree_damaged`, `tree_felled`, `tree_landed`,
+  `tree_limbed`, `tree_regrown`, `area_cleared`, `destruction_changed`. Guide: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
+- Fixed: `census` crashed on bodies with biomes (the count array had 32 entries for 61 archetypes).
+
+### Maps, pathfinding and NPCs
+
+- **Maps of everything.** `make_map` draws area maps (a town to a 2,000 km region), world maps (lit globe or flat),
+  the solar system, the galaxy and building floor plans, with routes, markers, NPCs and the player. Ten built-in
+  styles: modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch. Any style field can
+  be overridden, and paper textures and marker icons can be your own images. New tool `map_styles`; console `map`.
+- **In-game minimap.** Round or square, north-up or heading-up, any style. `M` toggles it; `set_minimap` and the
+  `minimap` console command change it.
+- **Pathfinding everywhere.** `find_path` plans trips in legs: indoors (rooms, doors, stairs, elevators), terrain
+  (A* on travel time with a coarse-then-fine hierarchy for long trips, Tobler's hiking function on slopes, forest,
+  wading and swimming) and roads (speed limits, one-way streets). 16 movement profiles from walker to boat.
+- **Navigation world.** `nav_add` takes roads, buildings with floors, rooms, doors and stairs, named places and
+  obstacles; colliders are obstacles automatically. Saved in scenes under `nav`. Tools `nav_info`, `nav_clear`.
+- **NPCs.** `spawn_npc` and `npc_behave`: go to, wander, patrol, daily schedule by the clock, follow; separation
+  steering and re-planning when stuck. `npc_state`; events `npc_departed`, `npc_arrived`, `npc_failed`; console
+  `npc ...`; script functions `npc_goto`, `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`,
+  `npc_state`, `find_path`.
+- New guides: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
 ### Simulation core: one clock, physical bodies, matter, water
 
 - **One simulation clock.** Spin, orbits, sun direction, seasons, moon phases and eclipses all follow from it.

@@ -7,7 +7,7 @@
 //   shade()            lighting only; consumes a VegMaterial
 //   fs / fs_shadow     alpha handling + the two calls above
 
-struct PassU { view_proj: mat4x4f, params: vec4u }; // params.x view index, y is_shadow
+struct PassU { view_proj: mat4x4f, params: vec4u }; // params.x view index, y is_shadow, z sky occlusion map
 struct Instance { pos: vec3f, packed: u32 };
 struct Arch { lod_d: vec4f, bound: vec4f, thin: vec4f }; // thin: x pixels, y min keep, z 1/reference pixel angle, w LOD jitter
 
@@ -42,7 +42,7 @@ const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
-// (the two impostor LODs share their upright card; only the cap comes and goes, over a short band,
+// (the two impostor LODs are the same card and cap; they change over a short band,
 // or every tree between 430 and 600 m would be drawn twice)
 const LOD_BAND_FAR: f32 = 0.92;
 const LOD_BAND: f32 = 0.72; // cross-fade starts at this fraction of a LOD distance (see cull.wgsl)
@@ -62,7 +62,7 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
     @location(3) uv: vec2f,
-    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer
+    @location(4) @interpolate(flat) mat: u32,     // bits 0-7 material, 8-15 texture layer, 16 relief already in the mesh
     @location(5) ao: f32,
     @location(6) fade: f32,
     @location(7) @interpolate(flat) seed: u32,
@@ -160,8 +160,23 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let right = vec3f(hc.y, 0.0, -hc.x);
         let elev = to_cam.y / max(length(to_cam), 1e-3);
         let tilt = clamp(elev, 0.0, 0.8) * 0.55;
-        let up = normalize(vec3f(0.0, 1.0, 0.0) - vec3f(hc.x, 0.0, hc.y) * tilt);
-        rp = right * lp.x + up * lp.y;
+        var up = normalize(vec3f(0.0, 1.0, 0.0) - vec3f(hc.x, 0.0, hc.y) * tilt);
+        var y = lp.y;
+        if (is_shadow) {
+            // The shadow of an upright card is as long as the tree is tall, but a crown has depth as well: the
+            // shadow of an ellipsoid of half-height a and radius r is longer by sqrt(1 + (r / a)^2 tan^2 e) than
+            // that of its upright section. The card is stretched by that about the middle of the crown, so its
+            // shadow has the outline of the mesh's. (crown centre and r / a: impostor_mesh in treegen.rs)
+            up = vec3f(0.0, 1.0, 0.0);
+            let cy = v.normal.x * 64.0 * scale * build.y;
+            let ra = v.normal.z * 4.0 * build.x / build.y;
+            let te = elev / max(sqrt(1.0 - elev * elev), 0.25);
+            y = cy + (lp.y - cy) * min(sqrt(1.0 + ra * ra * te * te), 3.0);
+        }
+        rp = right * lp.x + up * y;
+        // Moved towards the sun, along its rays, the card casts the same shadow on the ground, but more of the
+        // tree's own crown lies behind it: the mesh it shades keeps a lit shell, not a lit half.
+        if (is_shadow && P.params.z == 0u) { rp += normalize(to_cam) * (0.25 * abs(lp.x)); }
         n = normalize(vec3f(hc.x, 0.6, hc.y));
         // atlas frame from the view azimuth in object space
         let co = vec2f(hc.x * cs + hc.y * sn, -hc.x * sn + hc.y * cs);
@@ -173,10 +188,18 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let to_cam = cam_l - inst.pos;
         o.imp = vec4f(0.0, 0.0, 0.0, to_cam.y / max(length(to_cam), 1e-3));
     }
+    // the cap is for looking down on a tree; the stretched card alone has the shadow's outline
+    // (the sky occlusion map does look down)
+    var no_cap = mat == MAT_IMPOSTOR_TOP && is_shadow && P.params.z == 0u;
+    // camera: the cap is invisible from low down and the card from straight above (the fades in
+    // veg_material); neither is rasterised where it would only be discarded
+    if (!is_shadow && mat == MAT_IMPOSTOR_TOP && abs(o.imp.w) <= 0.30) { no_cap = true; }
+    if (!is_shadow && mat == MAT_IMPOSTOR && abs(o.imp.w) >= 0.97) { no_cap = true; }
     let phase = f32(sid % 97u) * 0.37;
     let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
     let rel = trot * (world - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
+    if (no_cap) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
     o.rel = rel;
     o.normal = trot * n;
     // Per-instance variation: brightness for everything, a little hue drift for foliage.
@@ -209,14 +232,18 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     if (mat == MAT_BARK || mat == MAT_TRIPLANAR) { o.color.r *= tint.r; } else { o.color *= tint; }
     o.uv = v.uv;
-    o.mat = mat | (layer << 8u);
+    o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
     o.seed = sid;
     o.opos = lp;
+    // shadow passes: offset from the plant's foot instead, for a dither that stays put on the ground
+    if (is_shadow) { o.opos = trot * (world - inst.pos); }
     o.onormal = v.normal.xyz;
     // Far trees dissolve into the terrain canopy layer.
     o.basis = trot * o.basis;
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
+    // a thinned-out tree that comes back as the camera approaches fades in
+    o.fade = min(o.fade, veg_thin_fade(d, arch.bound.y * base_scale, arch.thin.xy, sid));
     // LOD cross-fade: inside the band before each switch distance the culler
     // emits the instance in both LODs; complementary dither ranges blend them.
     o.dither = vec2f(-1.0, 2.0);
@@ -239,6 +266,15 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             if (o.dither.x <= 0.0) { o.dither.x = -1.0; }
         }
     }
+    if (is_shadow && arch.bound.z >= 4.0) {
+        // mesh shadow near the camera, card shadow beyond, both over a band (veg_shadow_card in common.wgsl;
+        // the culler emits the pair)
+        let dc = length(inst.pos - cam_l + vec3f(0.0, arch.bound.x * base_scale, 0.0));
+        let ts = veg_shadow_card(dc, sid);
+        let ds = veg_lod_ds(dc, base_scale, sid, arch.thin.zw);
+        if (lod == 1u && ts > 0.0) { o.dither.x = ts; }
+        if (lod == 2u && ts < 1.0 && ds <= arch.lod_d.y) { o.dither.y = ts; }
+    }
     // Near tier: single leaves for the tree one stands next to, cards beyond; the same noise decides
     // for both, so every pixel shows exactly one of them while they change over.
     if ((v.flags & (FLAG_NEAR | FLAG_FAR)) != 0u) {
@@ -256,7 +292,91 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // They drop out one by one between 180 and 330 m instead.
     if (arch.bound.z < 3.0 && arch.bound.y < 3.5 && !is_shadow) {
         let gone = smoothstep(180.0, 330.0, length(inst.pos - cam_l));
-        if (rand_u(sid * 11u + 5u) < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        let rg = rand_u(sid * 11u + 5u);
+        if (rg < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        // each fades out over the last stretch before it goes
+        o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg));
+    }
+    return o;
+}
+
+// ------------------------------------------------------------------ relief
+// The relief rule. A material that wants real depth up close provides:
+//   - a height map in the alpha of its first texture (1 = highest point, 0 = deepest),
+//   - a normal map made from that same height map (vegtex::finish_surface does both),
+//   - its depth in metres (vegtex::SURF_RELIEF_M; the same numbers here).
+// relief_trace() then finds where the view ray really meets the surface, how deep that point lies and
+// how much of the sun the relief around it hides. Nothing here is noise: the result is a function of
+// the view ray only, so it holds still under TAA and moves correctly with the camera.
+fn relief_depth(layer: i32) -> f32 {
+    var d = array<f32, 18>(0.030, 0.008, 0.006, 0.018, 0.028, 0.015, 0.006, 0.0, 0.04, 0.0, 0.0, 0.0, 0.016, 0.0, 0.0, 0.014, 0.018, 0.009);
+    return d[clamp(layer, 0, 17)];
+}
+
+struct Relief {
+    uv: vec2f,   // where the ray meets the height field
+    h: f32,      // height there, 1 = top of the relief
+    sun: f32,    // 1 = the sun reaches the point, 0 = a ridge stands in the way
+};
+
+// How far a texture coordinate moves when the shaded point moves by `lat` (metres, render frame) along
+// the surface; duv1/duv2 are that coordinate's screen derivatives. Lets several projections of one
+// surface (triplanar rock) follow a single relief trace.
+fn relief_uv(duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, lat: vec3f) -> vec2f {
+    let r1 = cross(dp2, n);
+    let r2 = cross(n, dp1);
+    let det = dot(dp1, r1);
+    if (abs(det) < 1e-14) { return vec2f(0.0); }
+    return vec2f(dot(r1 * duv1.x + r2 * duv2.x, lat), dot(r1 * duv1.y + r2 * duv2.y, lat)) / det;
+}
+
+// n: surface normal, view: towards the eye, depth: metres (already faded by distance).
+fn relief_trace(layer: i32, uv: vec2f, duv1: vec2f, duv2: vec2f, dp1: vec3f, dp2: vec3f, n: vec3f, view: vec3f, depth: f32) -> Relief {
+    var o = Relief(uv, 1.0, 1.0);
+    // gradients of u and v across the surface, per metre
+    let r1 = cross(dp2, n);
+    let r2 = cross(n, dp1);
+    let det = dot(dp1, r1);
+    if (abs(det) < 1e-14) { return o; }
+    let gu = (r1 * duv1.x + r2 * duv2.x) / det;
+    let gv = (r1 * duv1.y + r2 * duv2.y) / det;
+    // a thin stem cannot carry the trunk's furrows: never deeper than a few percent of one repeat
+    let d = min(depth, 0.045 / max(max(length(gu), length(gv)), 1e-3));
+    let ndv = max(dot(n, view), 0.0);
+    let vt = view - n * dot(n, view);
+    // texture distance the ray covers on its way to the floor; limited at grazing angles, where the
+    // relief settles towards the outline instead of smearing
+    let span = -vec2f(dot(gu, vt), dot(gv, vt)) * (d / max(ndv, 0.28));
+    // steps by angle and by how many centimetres are left after the distance fade
+    let steps = max(ceil(mix(9.0, 26.0, 1.0 - ndv) * clamp(d / 0.012, 0.35, 1.0)), 4.0);
+    let inv = 1.0 / steps;
+    var t0 = 0.0;
+    var gap0 = 1.0 - textureSampleGrad(surf_a, veg_samp, uv, layer, duv1, duv2).a;
+    var hit = 1.0;
+    for (var s = 1.0; s <= steps; s += 1.0) {
+        let t = s * inv;
+        let gap = (1.0 - t) - textureSampleGrad(surf_a, veg_samp, uv + span * t, layer, duv1, duv2).a;
+        if (gap <= 0.0) {
+            hit = mix(t0, t, gap0 / max(gap0 - gap, 1e-4));
+            break;
+        }
+        t0 = t;
+        gap0 = gap;
+    }
+    o.uv = uv + span * hit;
+    o.h = 1.0 - hit;
+    // towards the sun from the point found: does the relief rise above the ray?
+    let ndl = dot(n, G.sun_dir.xyz);
+    if (ndl > 0.02 && hit > 0.02) {
+        let lt = G.sun_dir.xyz - n * ndl;
+        let sspan = vec2f(dot(gu, lt), dot(gv, lt)) * (d * hit / max(ndl, 0.22));
+        var over = 0.0;
+        for (var s = 1.0; s <= 6.0; s += 1.0) {
+            let t = (s - 0.5) / 6.0;
+            let h = textureSampleGrad(surf_a, veg_samp, o.uv + sspan * t, layer, duv1, duv2).a;
+            over = max(over, (h - (o.h + hit * t)) * (1.3 - t));
+        }
+        o.sun = 1.0 - smoothstep(0.0, 0.10, over);
     }
     return o;
 }
@@ -272,6 +392,8 @@ struct VegMaterial {
     alpha: f32,          // coverage before alpha-to-coverage sharpening
     foliage: f32,        // 1 for leaves, needles, fronds and impostors of them
     depth: vec3f,        // impostors: from the card to the real crown surface (render frame, metres)
+    canopy: f32,         // impostors near the tree draw limit: 1 = shaded as a piece of the terrain's canopy layer
+    sun: f32,            // 1 = lit, 0 = in the shadow of the surface's own relief
 };
 
 // Tangent frame from screen-space derivatives (no vertex tangents needed).
@@ -295,9 +417,14 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
     return (vec2f(frame % 4.0, floor(frame / 4.0)) + cuv) * vec2f(0.25, 0.375);
 }
 
+// needle foliage (the list of vegtex.rs, is_needle): pine, spruce, spruce shoot, fir, larch
+fn is_needle(layer: i32) -> bool {
+    return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
+}
+
 fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, do1: vec3f, do2: vec3f) -> VegMaterial {
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     let dist = length(i.rel);
     let view = -i.rel / max(dist, 1e-3);
     var m: VegMaterial;
@@ -309,25 +436,42 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
     m.alpha = 1.0;
     m.foliage = 0.0;
     m.depth = vec3f(0.0);
+    m.canopy = 0.0;
+    m.sun = 1.0;
     var ng = normalize(cross(dp1, dp2));
     if (dot(ng, view) < 0.0) { ng = -ng; }
 
     if (mat == MAT_BARK) {
-        var a = textureSampleGrad(surf_a, veg_samp, i.uv, layer, duv1, duv2);
-        var b = textureSampleGrad(surf_b, veg_samp, i.uv, layer, duv1, duv2);
+        // Relief: within a few metres the bark is traced as a height field (see relief_trace). It fades out
+        // by 15 m and on young, thin wood, so far trees and twigs pay nothing.
+        var uvb = i.uv;
+        // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
+        // Each repeat of the texture is turned round the stem by its own amount (and cross-faded over
+        // the join, below), so no two stretches of trunk (and no two trees) show the same marks.
+        let row = floor(i.uv.y);
+        var o0 = 0.0;
         if (layer == 1 || layer == 2) {
-            // Smooth bark (birch, beech) shows its scars and blotches as a stamp repeated up the trunk.
-            // Each repeat of the texture is turned round the stem by its own amount, cross-faded over
-            // the join, so no two stretches of trunk (and no two trees) show the same marks.
-            let row = floor(i.uv.y);
+            o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
+            uvb.x += o0;
+        }
+        var relief_h = 1.0;
+        // where the mesh itself already carries the broad relief (the fine near-trunk mesh), only the rest is traced
+        let residual = select(1.0, 0.4, (i.mat & 0x10000u) != 0u);
+        let relief_m = relief_depth(layer) * residual * (1.0 - smoothstep(8.0, 15.0, dist)) * (1.0 - max(i.color.b * 2.0 - 1.0, 0.0));
+        let relief_on = clamp(relief_m / 0.002, 0.0, 1.0);
+        if (relief_m > 0.001) {
+            let rl = relief_trace(layer, uvb, duv1, duv2, dp1, dp2, m.normal, view, relief_m);
+            uvb = rl.uv;
+            relief_h = rl.h;
+            m.sun = mix(1.0, rl.sun, relief_on);
+        }
+        var a = textureSampleGrad(surf_a, veg_samp, uvb, layer, duv1, duv2);
+        var b = textureSampleGrad(surf_b, veg_samp, uvb, layer, duv1, duv2);
+        if (layer == 1 || layer == 2) {
             let f = i.uv.y - row;
-            let o0 = rand_u(u32(i32(row) + 4096) * 7u + i.seed * 13u);
-            let uv0 = vec2f(i.uv.x + o0, i.uv.y);
-            a = textureSampleGrad(surf_a, veg_samp, uv0, layer, duv1, duv2);
-            b = textureSampleGrad(surf_b, veg_samp, uv0, layer, duv1, duv2);
             if (f < 0.14) {
                 let o1 = rand_u(u32(i32(row) + 4095) * 7u + i.seed * 13u);
-                let uv1 = vec2f(i.uv.x + o1, i.uv.y);
+                let uv1 = vec2f(uvb.x + o1 - o0, uvb.y);
                 let w = smoothstep(0.0, 0.14, f);
                 a = mix(textureSampleGrad(surf_a, veg_samp, uv1, layer, duv1, duv2), a, w);
                 b = mix(textureSampleGrad(surf_b, veg_samp, uv1, layer, duv1, duv2), b, w);
@@ -349,7 +493,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // young bark has not yet split as deep as the trunk's
         var tn = unpack_normal(b, 1.0 - 0.45 * young);
         m.roughness = b.z;
-        var cavity = b.w;
+        // the floor of a furrow sees a slit of sky
+        var cavity = b.w * (1.0 - 0.55 * relief_on * pow(1.0 - relief_h, 1.5));
         // Moss and algae: near the ground, on the north side (+Z) and on top of leaning wood.
         let patch_n = fbm(i.opos.xz * 2.3 + vec2f(i.opos.y * 1.7, f32(i.seed % 13u)), 3u, 77u) * 0.5 + 0.5;
         let patch2 = fbm(i.opos.xz * 9.0 + vec2f(i.opos.y * 6.0, 3.0), 2u, 79u) * 0.5 + 0.5;
@@ -360,7 +505,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
         let algae = i.color.g * (0.25 + 0.75 * north) * (1.0 - smoothstep(0.3, 6.0, i.opos.y + (patch_n - 0.5) * 3.0)) * (0.35 + 0.65 * patch2);
-        m.albedo = mix(m.albedo, mix(m.albedo * vec3f(0.60, 0.95, 0.40), vec3f(0.070, 0.105, 0.040), 0.45), smoothstep(0.12, 0.62, algae) * 0.62);
+        m.albedo = mix(m.albedo, mix(m.albedo * vec3f(0.60, 0.95, 0.40), vec3f(0.070, 0.105, 0.040), 0.45), smoothstep(0.12, 0.62, algae) * select(0.62, 0.26, layer == 4 || layer == 5));
         // crustose lichen: sharp-edged pale grey-green crusts, flat and matt, more of them on the shaded side
         // (noise taken on the two upright planes and blended by facing, so the blotches are round on every side)
         let cz = smoothstep(0.3, 0.7, wn.z * wn.z / max(wn.x * wn.x + wn.z * wn.z, 1e-4));
@@ -412,7 +557,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
-        let needle = layer == 4 || layer == 5 || layer == 18;
+        let needle = is_needle(layer);
         // the mips keep the coverage of the full image (vegtex.rs), so the cut stays near one half
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
@@ -473,7 +618,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown_h = i.uv.y;
         if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(i.imp_r, 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
-        m.albedo *= mix(0.50, 1.0, pit);
+        m.albedo *= mix(0.60, 1.0, pit);
         // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
         // in the sun, the rest of the crown lies in its own shadow. A card cannot cast that shadow on itself,
         // so it is worked out from where the texel sits in the crown.
@@ -482,13 +627,25 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(i.imp_r, 0.01) + 0.25);
         }
         let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
-        m.albedo *= mix(0.46, 0.94, own_shade);
-        m.alpha *= smoothstep(0.12, 0.55, a.a);
+        m.albedo *= mix(0.58, 0.95, own_shade);
+        m.alpha *= smoothstep(0.16, 0.66, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;
         m.foliage = smoothstep(0.05, 0.4, b.z);
         m.ao = b.w * mix(0.55, 1.0, pit);
         m.roughness = 0.6;
+        // Towards the draw limit the trees hand over to the canopy layer of the terrain (terrain.wgsl), which
+        // is one lit surface with crowns drawn on it. Over the last third of the way a tree takes on that
+        // surface's colour and lighting, so where the two meet there is no step in tone, only the trees'
+        // relief giving out.
+        m.canopy = smoothstep(0.60, 0.86, dist / max(G.lod.w, 1.0));
+        if (m.canopy > 0.0) {
+            m.normal = normalize(mix(m.normal, local_up(i.rel), m.canopy * 0.85));
+            m.ao = mix(m.ao, 0.5, m.canopy);
+            m.roughness = mix(m.roughness, 0.97, m.canopy);
+            m.translucency *= 1.0 - m.canopy;
+            m.depth *= 1.0 - m.canopy;
+        }
     } else if (mat == MAT_TRIPLANAR) {
         // Rocks: three planar projections in object space, blended by the normal.
         var on = normalize(i.onormal);
@@ -512,6 +669,24 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             on = m.normal;
             px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
+        }
+        // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
+        // projection that faces the surface most squarely, and the point found under the surface is
+        // then looked up in all three projections, so they stay registered with each other.
+        var rock_h = 1.0;
+        let rock_m = relief_depth(layer) * (1.0 - smoothstep(8.0, 15.0, dist));
+        if (rock_m > 0.001) {
+            let wa = abs(on);
+            var ru = pz; var rg1 = gz1; var rg2 = gz2;
+            if (wa.x >= wa.y && wa.x >= wa.z) { ru = px; rg1 = gx1; rg2 = gx2; } else if (wa.y >= wa.z) { ru = py; rg1 = gy1; rg2 = gy2; }
+            let rl = relief_trace(layer, ru, rg1, rg2, dp1, dp2, m.normal, view, rock_m);
+            let ndv_r = dot(m.normal, view);
+            let lat = -(view - m.normal * ndv_r) * (rock_m * (1.0 - rl.h) / max(ndv_r, 0.28));
+            px += relief_uv(gx1, gx2, dp1, dp2, m.normal, lat);
+            py += relief_uv(gy1, gy2, dp1, dp2, m.normal, lat);
+            pz += relief_uv(gz1, gz2, dp1, dp2, m.normal, lat);
+            rock_h = rl.h;
+            m.sun = rl.sun;
         }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
@@ -548,7 +723,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let wth = clamp(patch_w * 1.3 - var1 * 0.3, 0.0, 1.0);
             // strongly coloured beds of the far tile would paint a whole slab face one hue: keep them faint
             let grey = vec3f(dot(a.rgb, vec3f(0.3, 0.6, 0.1)));
-            m.albedo = mix(a.rgb, grey * vec3f(1.02, 1.0, 0.96), 0.55) * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * mix(0.58, 1.05, smoothstep(0.25, 0.75, wth)) * 0.9;
+            m.albedo = mix(a.rgb, grey * vec3f(1.02, 1.0, 0.96), 0.55) * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * mix(0.58, 1.05, smoothstep(0.16, 0.66, wth)) * 0.9;
         }
         if (!bedrock && layer != SURF_LITTER) {
             // (ground agent) crisp crystal grain within a few metres: the 2.4 m tile alone goes soft at arm's length
@@ -585,7 +760,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.roughness = mix(m.roughness, 0.95, moss);
         }
         if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
-        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5);
+        m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour
         m.roughness = 0.72; // (ground agent) dead leaves, cones and mushroom caps are matt
@@ -620,23 +795,29 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         let lum_f = dot(alb, vec3f(0.25, 0.60, 0.15));
         alb = mix(vec3f(lum_f) * vec3f(1.0, 1.04, 0.92), alb, mix(0.92, 0.70, smoothstep(25.0, 260.0, length(i.rel))));
     }
+    if (m.canopy > 0.0) {
+        // the canopy layer's leaf colour (terrain.wgsl, leaf_b), with the tree's own tone drift
+        let lum_c = dot(m.albedo, vec3f(0.25, 0.60, 0.15));
+        alb = mix(alb, vec3f(0.040, 0.092, 0.024) * clamp(lum_c / 0.035, 0.72, 1.28), m.canopy);
+    }
     let height01 = clamp(i.ao, 0.0, 1.0);
     var s = surface_default();
     s.albedo = alb;
     s.n = m.normal;
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
+    s.sun_occ = m.sun;
     if (foliage) {
         // A crown seen from afar is a rough volume: leaves shadow each other's highlights, so the
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
         s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.006, far);
-        s.wrap = 0.35;
-        s.leak = 0.22;
-        s.trans = alb * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency);
+        s.wrap = 0.35 * (1.0 - m.canopy);
+        s.leak = 0.22 * (1.0 - m.canopy);
+        s.trans = alb * vec3f(0.85, 1.05, 0.45) * (0.35 + 0.65 * m.translucency) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(0.42, 1.0, height01 * height01);
+        s.sky_vis = mix(mix(0.42, 1.0, height01 * height01), 1.0, m.canopy);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
@@ -660,10 +841,10 @@ fn veg_alpha(i: VOut) -> f32 {
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
-        let needle = layer == 4 || layer == 5 || layer == 18;
+        let needle = is_needle(layer);
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
@@ -679,11 +860,11 @@ fn veg_alpha(i: VOut) -> f32 {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.12, 0.55, ta) - 0.5;
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16, 0.66, ta) - 0.5;
     } else if (mat == MAT_IMPOSTOR_TOP) {
         let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
         let ta = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a;
-        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.12, 0.55, ta) - 0.5;
+        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16, 0.66, ta) - 0.5;
     }
     if (a <= 0.0) { return 0.0; }
     // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,
@@ -723,19 +904,31 @@ fn fs_equal(i: VOut, @builtin(front_facing) front: bool) -> FOut {
 
 @fragment
 fn fs_shadow(i: VOut) {
+    // Cells in the plane facing the sun, counted from the plant's foot: noise that stays put on the ground
+    // whether the camera or the cascade moves, and is the same for two shadows of one tree where they overlap.
+    let lx = normalize(cross(G.sun_dir.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let ly = cross(G.sun_dir.xyz, lx);
+    let cell = floor(vec2f(dot(i.opos, lx), dot(i.opos, ly)) / 0.16);
     let duv1 = dpdx(i.uv);
     let duv2 = dpdy(i.uv);
     let mat = i.mat & 0xffu;
-    let layer = i32(i.mat >> 8u);
+    let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
         a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a - 0.4;
     } else if (mat == MAT_IMPOSTOR) {
-        let u0 = imp_uv(i.imp.x, i.uv);
-        a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * vec2f(0.25, 0.375), duv2 * vec2f(0.25, 0.375)).a - 0.3;
+        // (the nearer of the two frames: the outline of the tree as the sun sees it)
+        let u0 = imp_uv(select(i.imp.x, i.imp.y, i.imp.z > 0.5), i.uv);
+        // partly covered texels let part of the light through, as the leaves they stand for do
+        a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * vec2f(0.25, 0.375), duv2 * vec2f(0.25, 0.375)).a - (0.14 + 0.52 * hashf(i32(cell.x), i32(cell.y), i.seed + 77u));
     } else if (mat == MAT_IMPOSTOR_TOP) {
         let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
         a = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a - 0.3;
     }
     if (a < 0.0 || i.fade < 0.5) { discard; }
+    if (i.dither.x > 0.0 || i.dither.y < 0.9995) {
+        // mesh and card shadow of one tree change over by a dither: no holes where they overlap, nothing twice
+        let noise = hashf(i32(cell.x), i32(cell.y), i.seed);
+        if (noise < i.dither.x || noise >= i.dither.y) { discard; }
+    }
 }

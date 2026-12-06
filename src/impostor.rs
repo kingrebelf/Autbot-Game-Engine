@@ -155,7 +155,9 @@ pub fn raster(mesh: &crate::treegen::Mesh, view: &View, w: usize, h: usize, surf
 /// Downsample a supersampled view into an atlas tile and bleed colour outwards.
 /// `out` receives albedo + coverage and normal + translucency + AO, `outc.b` the
 /// depth of the surface in front of the card plane (0.5 = on the plane, +-0.5 = +-`reach` metres).
-fn resolve(t: &Target, view: &View, reach: f32, out: &mut Layer, outc: &mut Layer, ox: usize, oy: usize) {
+/// The card shows what the mesh shows, holes and all: a card that closed the gaps in a crown would be
+/// a different tree from the mesh it takes over from.
+fn resolve(t: &Target, view: &View, reach: f32, fill: bool, out: &mut Layer, outc: &mut Layer, ox: usize, oy: usize) {
     let (w, h) = (t.w / SS, t.h / SS);
     let mut a = vec![[0.0f32; 4]; w * h];
     let mut b = vec![[0.5f32, 0.5, 0.0, 1.0]; w * h];
@@ -188,11 +190,12 @@ fn resolve(t: &Target, view: &View, reach: f32, out: &mut Layer, outc: &mut Laye
             }
         }
     }
-    // Crown fill. A crown of leaf cards is lace: from a hundred metres the sky and the grass show through
-    // it everywhere, which a real crown, many leaf layers deep, never allows. Wherever the surroundings are
-    // mostly foliage the holes are closed with the dark inside of the crown, set back behind the lit
-    // leaves. The outline stays as ragged as the cards make it; only the interior becomes a volume.
-    {
+    // Crown fill, for the view from above only. Seen from the side the card shows what the mesh shows, holes
+    // and all (a card that closed the gaps would be a different tree from the mesh it takes over from). From
+    // above the leaf cards are mostly edge-on and the ground shows through everywhere, which a real crown,
+    // many leaf layers deep, never allows: wherever the surroundings are mostly foliage the holes are closed
+    // with the dark inside of the crown, set back behind the lit leaves.
+    if fill {
         let fol: Vec<f32> = (0..w * h).map(|i| if a[i][3] > 0.0 && b[i][2] > 0.1 { 1.0 } else { 0.0 }).collect();
         let ones = vec![1.0f32; w * h];
         let r = 7;
@@ -220,35 +223,11 @@ fn resolve(t: &Target, view: &View, reach: f32, out: &mut Layer, outc: &mut Laye
     // Crown relief: a blurred copy of the depth gives the lumps of the leaf masses. Its slope bends
     // the baked normals (so each clump has a lit and a shaded side) and hollows between clumps get darker.
     let blur = {
-        let pass = |src: &[f32], wgt: &[f32], horiz: bool| -> (Vec<f32>, Vec<f32>) {
-            let (mut o, mut ow) = (vec![0.0f32; w * h], vec![0.0f32; w * h]);
-            let r = 3i32;
-            for y in 0..h as i32 {
-                for x in 0..w as i32 {
-                    let (mut s, mut k) = (0.0, 0.0);
-                    for d in -r..=r {
-                        let (xx, yy) = if horiz { (x + d, y) } else { (x, y + d) };
-                        if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 {
-                            continue;
-                        }
-                        let j = yy as usize * w + xx as usize;
-                        s += src[j] * wgt[j];
-                        k += wgt[j];
-                    }
-                    let i = y as usize * w + x as usize;
-                    o[i] = if k > 0.0 { s / k } else { 0.0 };
-                    ow[i] = k / (2 * r + 1) as f32;
-                }
-            }
-            (o, ow)
-        };
         let w0: Vec<f32> = a.iter().map(|p| if p[3] > 0.0 { 1.0 } else { 0.0 }).collect();
-        let (b1, w1) = pass(&z, &w0, true);
-        let (b2, _) = pass(&b1, &w1, false);
-        b2
+        box_blur(&z, &w0, w, h, 3).0
     };
     let px = Vec2::new(2.0 * view.half.x / w as f32, 2.0 * view.half.y / h as f32);
-    let mut c = vec![[0.0f32, 0.0, 0.0, 1.0]; w * h];
+    let mut c = vec![[0.5f32, 0.0, 0.0, 1.0]; w * h];
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
@@ -365,12 +344,12 @@ pub fn bake(arch: &Archetype, surf: &[Vec<Layer>], leaf: &[Vec<Layer>]) -> (Laye
     let mut out = Layer { n: ATLAS, a: vec![[0.0; 4]; ATLAS * ATLAS], b: vec![[0.5, 0.5, 0.0, 1.0]; ATLAS * ATLAS] };
     let mut outc = Layer { n: ATLAS, a: vec![[0.0; 4]; ATLAS * ATLAS], b: vec![[0.5, 0.0, 0.0, 1.0]; ATLAS * ATLAS] };
     let vs = views(&info);
-    let tiles: Vec<Target> = vs.par_iter().enumerate().map(|(k, v)| raster(&arch.lods[0], v, TILE_W * SS, if k == VIEWS { TILE_W } else { TILE_H } * SS, surf, leaf)).collect();
+    let tiles: Vec<Target> = vs.par_iter().enumerate().map(|(k, v)| raster(&arch.lods[1], v, TILE_W * SS, if k == VIEWS { TILE_W } else { TILE_H } * SS, surf, leaf)).collect();
     for (k, t) in tiles.iter().enumerate() {
         if k == VIEWS {
-            resolve(t, &vs[k], info.radius, &mut out, &mut outc, 0, TILE_H * 2);
+            resolve(t, &vs[k], info.radius, true, &mut out, &mut outc, 0, TILE_H * 2);
         } else {
-            resolve(t, &vs[k], info.radius, &mut out, &mut outc, (k % 4) * TILE_W, (k / 4) * TILE_H);
+            resolve(t, &vs[k], info.radius, false, &mut out, &mut outc, (k % 4) * TILE_W, (k / 4) * TILE_H);
         }
     }
     (out, outc)

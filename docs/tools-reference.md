@@ -546,7 +546,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -620,7 +620,7 @@ Full definition of one body, including the terrain recipe and biome in effect.
 | --- | --- | --- | --- |
 | `body` | string | no | Body name (default: the one the player is on). |
 
-Returns: `{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, atmosphere, seed, spawn, physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}`
+Returns: `{name, kind, parent, radius, mass, surface_gravity, rotation_period, axial_tilt, orbit, preset, terrain, biome, biomes, climate, flora, shape, atmosphere, seed, spawn, climate_in_effect, flora_in_effect, shape_in_effect: {relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, preset, biomes}, walkability (share of the land under 30 degrees, 0..1), physical: {mass, radius, density, surface_gravity, escape_velocity, low_orbit_speed, rotation_period, day_length, orbit_period, orbital_speed, year, sphere_of_influence, air_density}}`
 
 ### `gravity_at`
 
@@ -675,6 +675,8 @@ Add a planet or moon, or change fields of an existing one (matched by name). Siz
 | `atmosphere` | number | no | 0 (none) to 1 (earth-like). Range 0 to 1. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `spawn` | array | no | [lat, lon] of the body's site frame origin, in degrees. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Other parameters are accepted (see description).
 
@@ -692,7 +694,7 @@ Returns: `{bodies}`
 
 ### `set_terrain`
 
-Change how a body's terrain is generated: pick a preset, or pass a layered noise recipe and/or biome rules.
+Change how a body's terrain is generated: pick a preset, pass a layered noise recipe and/or biome rules, a biome mix, or shape knobs (how drastic or level the land is).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -701,8 +703,20 @@ Change how a body's terrain is generated: pick a preset, or pass a layered noise
 | `terrain` | any | no | Terrain recipe {base, sea_level, layers: [{noise, wavelength, octaves, amplitude, ...}]}; null removes it. |
 | `biome` | any | no | Biome rules; null removes them. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
+| `biomes` | any | no | Biomes from the library (list_biomes), placed by climate: "all", one name, a list of names, or weights such as {"forest": 3, "tundra": 1, "hot_desert": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call. |
+| `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Returns: `the body, as get_body`
+
+### `list_biomes`
+
+The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.
+
+No parameters.
+
+Returns: `{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, shape: {usage, knobs, presets}, usage}`
 
 ### `procgen_presets`
 
@@ -941,4 +955,280 @@ What changed between two scenes: entities added, removed and changed (field by f
 | `to` | string | no | Newer side (default 'current'). |
 
 Returns: `{identical, entities: {added, removed, changed}, settings, terrain_edits, scripts, player}`
+
+## maps and navigation
+
+### `make_map`
+
+Draw a map and save it as a PNG: an area map (town, forest, region), a world map (globe or flat), the solar system, the galaxy, or a building's floor plan. Pick a built-in style (modern, dark, satellite, topo, scroll, blueprint, hologram, pixel, minimal, sketch) and override any of its fields to reskin it. Can draw routes (planned for you), markers, NPCs and the player.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | no | area (default), world, system, galaxy or interior. One of: area, world, globe, system, galaxy, interior. |
+| `style` | any | no | Style name, or {preset, ...fields} to reskin (see map_styles): colours as "#rrggbb", paper_texture as an image path, and so on. |
+| `center` | any | no | Area maps: centre of the map. A target: [x, z], a place name, "player"... Default: the player. |
+| `x` | number | no | Area maps: centre X (instead of center). |
+| `z` | number | no | Area maps: centre Z. |
+| `size` | number | no | Area maps: metres across (default 1000). Range 10 to 2000000. |
+| `heading` | number | no | Area maps: this heading points up (degrees; default 0 = north up). Range -360 to 360. |
+| `lat` | number | no | World maps: latitude to centre on (default: the player). Range -90 to 90. |
+| `lon` | number | no | World maps: longitude to centre on. Range -360 to 360. |
+| `projection` | string | no | World maps: globe (one hemisphere, lit) or flat (the whole planet). One of: globe, flat. |
+| `graticule` | number | no | World maps: degrees between latitude/longitude lines (0 = none, default 30). Range 0 to 90. |
+| `scale` | string | no | System maps: log (default; everything fits) or linear distances. One of: log, linear. |
+| `building` | string | no | Interior maps: building id or name (see nav_info). |
+| `floor` | integer | no | Interior maps: floor level (default 0). |
+| `markers` | array | no | Pins: [{pos: [x,z] (or lat, lon on world maps), label, icon: pin\|dot\|star\|flag\|x\|house\|castle\|skull\|tree\|ring\|<path.png>, color, size}]. |
+| `routes` | array | no | Routes to draw: [{to, from? (default the player), profile?, color?, label?}] are planned with find_path; or [{points: [[x,z],...]}]. |
+| `labels` | boolean | no | Draw place and road names (default true). |
+| `player` | boolean | no | Show the player (default true). |
+| `npcs` | boolean | no | Show NPCs (default true). |
+| `npc_names` | boolean | no | Label NPCs with their names. |
+| `title` | string | no | Title drawn at the top (world and system maps default to the body or system name). |
+| `width` | integer | no | Pixels (default 1024). Range 64 to 4096. |
+| `height` | integer | no | Pixels (default = width). Range 64 to 4096. |
+| `path` | string | no | Where to save the PNG. Default: screenshots/map_<kind>_<style>_<n>.png. |
+
+Returns: `{path, width, height, kind, style, georef: {center, metres_per_pixel, rotation_deg, projection, note}, routes: [{to, length_m, time_s, legs}], ms}`
+
+### `map_styles`
+
+The built-in map styles and every style field with the modern style's values (for reskinning with make_map {style: {preset, ...}} or set_minimap).
+
+No parameters.
+
+Returns: `{presets: [{name, about}], fields, usage}`
+
+### `set_minimap`
+
+The in-game minimap (the player toggles it with M): on/off, style, zoom, heading-up, round or square, corner, size.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Show it. |
+| `style` | any | no | Style name or object, as for make_map (default minimal). |
+| `radius_m` | number | no | Metres from the centre to the edge (default 300). Range 20 to 200000. |
+| `size` | number | no | Fraction of the screen height (default 0.26). Range 0.08 to 0.9. |
+| `rotate` | boolean | no | Heading up instead of north up. |
+| `round` | boolean | no | Round (default) or square. |
+| `corner` | string | no | Where on screen. One of: top-right, top-left, bottom-right, bottom-left. |
+| `cells` | integer | no | Detail: cells across (16-96, default 64). Range 16 to 96. |
+
+Returns: `the minimap settings`
+
+### `find_path`
+
+Plan a route for someone or something: across terrain, through forest, around water and cliffs, along roads, through doors and up stairs. The trip is split into legs (indoors, terrain, roads) and each uses the search that fits. Times use Tobler's hiking function for walkers and speed limits on roads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | any | no | Start (default: the player). A target: [x, z], {x, z}, {lat, lon}, an entity id, "player", a place name or {building, room, floor}. |
+| `to` | any | yes | Destination: [x, z], [x, y, z], {x, z}, {lat, lon}, an entity id, "player", a place name or {building, room, floor}. |
+| `profile` | any | no | Who travels: walker (default), runner, hiker, elder, child, soldier, deer, wolf, horse, cart, car, truck, boat, swimmer, climber, drone; or {preset, ...fields} (speed, max_slope_deg, forest_factor, wade_depth, swim, roads_only...). |
+| `cell` | number | no | Terrain grid spacing in metres (default by distance: 2, 4 or 8). Range 0.5 to 64. |
+| `max_points` | integer | no | Most waypoints to return (default 400; doors and stairs are always kept). Range 2 to 100000. |
+| `show` | boolean | no | Drop glowing marker spheres along the route (tag route_marker) to see it in screenshots. |
+
+Returns: `{waypoints: [{x, y, z, kind: ground|road|bridge|water|door|indoor|stairs, building?, floor?}], count, length_m, time_s, legs, from, to, profile, search_ms}`
+
+### `nav_add`
+
+Tell navigation about roads, buildings (footprints, floors, rooms, doors, stairs), named places and obstacles on the body the player is on. Settlement generators and agents feed this; NPCs and maps use it. Entities with collider: true are obstacles automatically.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roads` | array | no | [{points: [[x,z],...], kind?: motorway\|highway\|road\|street\|avenue\|alley\|lane\|track\|path\|trail\|footpath\|bridge\|corridor\|rail, width?, speed? (m/s), oneway?, bridge?, name?}]. Ends that touch another road make junctions. |
+| `buildings` | array | no | [{id, name?, kind?, footprint?: [[x,z],...], floors?: [{level, elevation?, rooms: [{name, kind, rect: [x0,z0,x1,z1]}], doors: [{pos: [x,z], width, rooms: [a, b\|"outside"], locked?}], stairs: [{pos, to_pos?, room, to_floor, to_room, kind?: stairs\|ramp\|ladder\|elevator}]}]}]. A footprint alone makes a one-room building with a door in the south wall. |
+| `places` | array | no | [{name, pos: [x,z], kind?}] named spots NPCs can be sent to ("market", "well"). |
+| `obstacles` | array | no | [{pos: [x,z], radius}] that paths go around. |
+
+Returns: `{added, world: {roads, buildings, rooms, places, obstacles}}`
+
+### `nav_clear`
+
+Remove navigation data on this body.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `what` | string | no | all (default), roads, buildings, places or obstacles. One of: all, roads, buildings, places, obstacles. |
+
+Returns: `{cleared, world}`
+
+### `nav_info`
+
+What navigation knows on this body: places, buildings and rooms, road totals, movement profiles and road kinds.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `detail` | boolean | no | Also list rooms as places and the whole road graph. |
+
+Returns: `{body, world, places, buildings, profiles, road_kinds, npcs, roads?}`
+
+### `spawn_npc`
+
+Spawn NPCs (people, animals, vehicles) that move by themselves, optionally with a behaviour right away. Without a mesh they are simple shapes sized for the profile; pass a .glb for a real character.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | integer | no | How many (default 1, at most 500). Range 1 to 500. |
+| `at` | any | no | Where: a target (default: next to the player). |
+| `spread` | number | no | Spread them over this radius in metres (default 6 for groups). Range 0 to 10000. |
+| `profile` | any | no | Movement profile (default walker; see find_path). |
+| `mesh` | string | no | Mesh (default: cylinder for people and animals, cube for vehicles). |
+| `color` | array | no | [r, g, b] 0-1. |
+| `height` | number | no | Height in metres (default by profile). Range 0.1 to 50. |
+| `name` | string | no | Name (numbered for groups). |
+| `tags` | array | no | Extra tags ("npc" is always added). |
+| `pace` | number | no | Speed multiplier (default 1). Range 0.05 to 10. |
+| `goto` | any | no | [x, z], [x, y, z], {x, z}, {lat, lon}, an entity id, "player", a place name ("tavern", "The Inn/kitchen") or {building, room, floor} |
+| `wander` | number | no | Wander within this radius of where they start. |
+| `patrol` | array | no | Targets to walk between in a loop. |
+| `schedule` | array | no | [[hour, target], ...], for example [[8, "market"], [18, "tavern"], [22, "home"]]. |
+| `follow` | any | no | Target to follow ("player" or an entity id). |
+| `behaviour` | object | no | Full form: {type: idle\|go_to\|wander\|patrol\|schedule\|follow, ...}. |
+
+Returns: `{ids, profile, at}`
+
+### `npc_behave`
+
+Make existing entities walk somewhere, wander, patrol, keep a daily schedule (by the time of day), follow someone, or stop. Any entity can be an NPC. Events npc_departed, npc_arrived and npc_failed are reported by poll_events.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity id. Minimum 0. |
+| `ids` | array | no | Several entity ids. |
+| `tag` | string | no | Every entity with this tag. |
+| `name` | string | no | Every entity with this name. |
+| `goto` | any | no | [x, z], [x, y, z], {x, z}, {lat, lon}, an entity id, "player", a place name ("tavern", "The Inn/kitchen") or {building, room, floor} |
+| `wander` | number | no | Wander within this radius (around `center`, default where it stands). |
+| `center` | array | no | [x, z] for wander. |
+| `patrol` | array | no | Targets to walk between. |
+| `looped` | boolean | no | Patrol in a loop (default true). |
+| `pause` | number | no | Seconds to wait at each patrol point (default 2). Range 0 to 3600. |
+| `schedule` | array | no | [[hour, target], ...]: where to be from each hour on. |
+| `follow` | any | no | Target to follow ("player" or an entity id). |
+| `distance` | number | no | Follow distance in metres (default 3). Range 0.5 to 1000. |
+| `stop` | boolean | no | Stand still (with remove: true, stop being an NPC). |
+| `remove` | boolean | no | With stop: forget the NPC. |
+| `behaviour` | object | no | Full form: {type: idle\|go_to\|wander\|patrol\|schedule\|follow, ...}. |
+| `profile` | any | no | Change the movement profile. |
+| `pace` | number | no | Speed multiplier. Range 0.05 to 10. |
+
+Returns: `{npcs: [{id, behaviour}]}`
+
+### `npc_state`
+
+Where NPCs are and what they are doing: state (idle, planning, moving, waiting, arrived, failed), goal, distance left, the reason for a failure.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | One NPC (default: all). Minimum 0. |
+| `ids` | array | no | Several. |
+| `tag` | string | no | By tag. |
+
+Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
+
+## destruction
+
+### `set_destruction`
+
+Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. Phase 1 covers trees: chopping, felling, stumps, logs, rot and regrowth.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `profile` | string | no | static, light, survival, sandbox, warfare or arcade. One of: static, light, survival, sandbox, warfare, arcade. |
+| `trees` | boolean | no | Trees can be damaged and felled. |
+| `causes` | array | no | What may damage trees: tool, melee, projectile, blast, vehicle, fire, script. |
+| `effort` | number | no | Multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0.1 = ten times easier, 0 = one hit. Range 0 to 100. |
+| `size_exponent` | number | no | How effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the diameter, 0.5 = gently, 0 = every tree the same. Range 0 to 3. |
+| `swing_energy` | number | no | Joules one swing of the player's axe puts into a cut (a strong swing is about 120). Range 0 to 10000000. |
+| `swing_reach` | number | no | Metres the player can reach with a swing. Range 0.5 to 20. |
+| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once). Range 0 to 1000000. |
+| `logs` | boolean | no | Felled trees leave logs. |
+| `stump_days` | number | no | Game days until stumps and logs rot away (0 = never). Range 0 to 100000. |
+| `regrow_days` | number | no | Game days until a felled or cleared tree has grown back (0 = never). Range 0 to 100000. |
+
+Returns: `{profile, trees, causes, effort, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
+
+### `describe_destruction`
+
+The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, and how many trees are damaged, felled, gone, falling or lying.
+
+No parameters.
+
+Returns: `{active, profiles, causes, breakable, wood: {toughness_j_per_m2, cut_fraction, formula, hardness}, state}`
+
+### `damage`
+
+Put energy into the nearest standing tree's cut (like an axe swing, a shot or a blast would). It falls when the cut is through. Obeys the destruction profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the spot. |
+| `radius` | number | no | How far from the spot to look for a tree, m (default 4). Range 0.1 to 100. |
+| `energy` | number | no | Joules (default: one axe swing, swing_energy). Range 0 to 1000000000. |
+| `cause` | string | no | tool, melee, projectile, blast, vehicle, fire or script (default script). One of: tool, melee, projectile, blast, vehicle, fire, script. |
+| `direction` | number | no | If it falls: the way it falls, yaw in degrees (0 north, 90 east). Default: downhill. Range -360 to 360. |
+
+Returns: `{species, position, felled, cut (0-1), energy_needed | direction, height, trunk_diameter}`
+
+### `fell_tree`
+
+Fell the nearest standing tree now, the way you choose. It falls about its stump, lands, lies whole for debris_seconds and is then cut into logs. Works whatever the profile (an author's action).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the spot. |
+| `radius` | number | no | How far from the spot to look for a tree, m (default 4). Range 0.1 to 100. |
+| `direction` | number | no | Yaw in degrees the tree falls towards (0 north, 90 east). Default: downhill. Range -360 to 360. |
+
+Returns: `{species, position, felled, direction, height, trunk_diameter}`
+
+### `clear_area`
+
+Logging in bulk: remove every standing tree within a radius at once (no falling), leaving stumps, stumps and logs, or nothing. Works whatever the profile. Undo with restore.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 20). Range 0.5 to 2000. |
+| `leave` | string | no | stumps (default), logs (stumps and logs) or nothing. One of: stumps, logs, nothing. |
+
+Returns: `{trees, leave, center, radius}`
+
+### `query_damage`
+
+Trees that have been cut, felled or cleared near a spot on the body the player is on: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 100). Range 0.1 to 1000000. |
+
+Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}]}`
+
+### `restore`
+
+Undo destruction: trees near a spot (or everywhere with all) stand again as generated.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Site-frame X of the spot (with z). Default: where the player stands. |
+| `z` | number | no | Site-frame Z of the centre. |
+| `radius` | number | no | Metres (default 50). Range 0.1 to 10000000. |
+| `all` | boolean | no | Every record on every body. |
+
+Returns: `{restored, remaining}`
+
+### `swing`
+
+The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs.
+
+No parameters.
+
+Returns: `{result}`
 
