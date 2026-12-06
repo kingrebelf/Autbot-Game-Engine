@@ -40,4 +40,5 @@ then W5 and W8 with the terrain work, then W4, W6 and W7.
 | W3 Planet from orbit | partly done: clouds and weather systems from above, day and night side, terminator. Open: biome colours and snow far away on biome-mix planets, city lights, cloud shadows from orbit |
 | W5 Water | partly done: shore foam. Open: whitecaps and swell with wind, wet sand, rivers, waterfalls |
 | W4 Weather | partly done: `cloud_cover` and `rain` settings and `weather` presets (clear, fair, cloudy, overcast, drizzle, rain, storm, fog) with grey light, falling rain and wet ground. Open: snow, lightning, puddles, splashes, rain sound, weather that changes by itself and by climate |
-| W8 Far terrain | next |
+| W7 Life | started: bird skeins and soaring raptors in the daytime sky. Open: birds near the ground and on water, insects, fish, herds, `fauna_scale` hookup |
+| W8 Far terrain | in progress |
