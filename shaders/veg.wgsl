@@ -76,9 +76,13 @@ struct VOut {
     @location(10) @interpolate(flat) imp: vec4f,  // impostor: frame a, frame b, blend, view elevation
     @location(11) @interpolate(flat) dither: vec2f, // keep fragment when noise is inside [x, y)
     @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
-    @location(13) @interpolate(flat) imp_r: f32,    // impostor: half-width of the card in metres
-    @location(14) @interpolate(flat) dry: f32,      // share of its foliage a tree has shed to drought (0 in humid country)
+    // impostor: half-width of the card in metres, plus 4096 x (sixteenths of its foliage the tree has
+    // shed to drought, 0 in humid country): read with imp_half() and imp_dry()
+    @location(13) @interpolate(flat) imp_r: f32,
 };
+
+fn imp_dry(r: f32) -> f32 { return floor(r / 4096.0) / 15.0; }
+fn imp_half(r: f32) -> f32 { return r - 4096.0 * floor(r / 4096.0); }
 
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
@@ -232,8 +236,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     // Dry country (savanna, dry forest, shrubland, desert): crowns are olive and yellowed, each tree
     // as far gone as its own roots let it be, and the worst off have shed most of their leaves.
-    let AX = tile_aux[id / TILE_CAP];
-    o.dry = 0.0;
+    // (only bodies with a climate have the record: elsewhere it is not even read)
+    var AX = TileAux(vec4f(0.0), vec4f(0.0));
+    if (biome_mode(0u)) { AX = tile_aux[id / TILE_CAP]; }
     if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
         let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
         let own = rand_u(sid * 23u + 9u);
@@ -242,10 +247,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
             if (arch.bound.z >= 3.0) {
-                o.dry = dryk * (0.06 + 0.80 * own * own);
+                let shed = dryk * (0.06 + 0.80 * own * own);
+                o.imp_r += 4096.0 * floor(shed * 15.0 + 0.5);
                 // a shed spray is not drawn (every vertex of a card has the card's own colour: one draw for all four)
                 let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
-                if (mat == MAT_LEAF && ch < o.dry) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+                if (mat == MAT_LEAF && ch < shed) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
             }
         }
     }
@@ -263,6 +269,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         o.color.g *= 1.0 - smoothstep(0.25, 0.5, AX.a.x);
         o.basis = vec3f(1.0) + AX.b.rgb;
     }
+    // (layer 4 of the plain-colour material: the stones of the low-poly art style)
+    if (mat == MAT_CAP && layer == 4u) { o.color *= vec3f(1.0) + AX.b.rgb * 1.3; }
     o.uv = v.uv;
     o.mat = mat | (layer << 8u) | ((v.flags >> 31u) << 16u); // bit 16: mesh already displaced by its relief
     o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
@@ -629,7 +637,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), i.imp.z);
             b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), i.imp.z);
             let dz = mix(textureSampleGrad(imp_c, veg_samp, u0, layer, g1, g2).r, textureSampleGrad(imp_c, veg_samp, u1, layer, g1, g2).r, i.imp.z);
-            m.depth = fwd * ((dz - 0.5) * 2.0 * i.imp_r);
+            m.depth = fwd * ((dz - 0.5) * 2.0 * imp_half(i.imp_r));
             // seen from above the upright card thins out and the cap takes over
             m.alpha = 1.0 - smoothstep(0.82, 0.97, abs(i.imp.w));
         } else {
@@ -637,7 +645,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let u0 = vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25);
             a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
             b = textureSampleGrad(imp_b, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
-            m.depth = vec3f(0.0, (textureSampleGrad(imp_c, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25).r - 0.5) * 2.0 * i.imp_r, 0.0);
+            m.depth = vec3f(0.0, (textureSampleGrad(imp_c, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25).r - 0.5) * 2.0 * imp_half(i.imp_r), 0.0);
             right = i.basis;                               // rotated +X
             up = vec3f(-i.basis.z, 0.0, i.basis.x);        // rotated +Z
             fwd = vec3f(0.0, 1.0, 0.0);
@@ -650,7 +658,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // the neighbours and the gaps between crowns are dark pits. From the side that is the height up
         // the card, from above the baked height of the crown surface.
         var crown_h = i.uv.y;
-        if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(i.imp_r, 0.01) * 0.5 + 0.62, 0.0, 1.0); }
+        if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(imp_half(i.imp_r), 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
         m.albedo *= mix(0.60, 1.0, pit);
         // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
@@ -658,7 +666,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // so it is worked out from where the texel sits in the crown.
         var rad = right * (i.uv.x * 2.0 - 1.0) + up * (i.uv.y * 2.0 - 1.0) + vec3f(0.0, 0.7, 0.0);
         if (mat == MAT_IMPOSTOR) {
-            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(i.imp_r, 0.01) + 0.25);
+            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(imp_half(i.imp_r), 0.01) + 0.25);
         }
         let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
         m.albedo *= mix(0.58, 0.95, own_shade);
@@ -899,11 +907,11 @@ fn veg_alpha(i: VOut) -> f32 {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * i.dry, 0.66 + 0.5 * i.dry, ta) - 0.5;
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r), 0.66 + 0.5 * imp_dry(i.imp_r), ta) - 0.5;
     } else if (mat == MAT_IMPOSTOR_TOP) {
         let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
         let ta = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a;
-        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16 + 0.5 * i.dry, 0.66 + 0.5 * i.dry, ta) - 0.5;
+        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r), 0.66 + 0.5 * imp_dry(i.imp_r), ta) - 0.5;
     }
     if (a <= 0.0) { return 0.0; }
     // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,
