@@ -771,7 +771,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_BIRCH, broad * 0.14 + edge * 0.9 + conif * 0.12 + thick * broad * 0.2),
                     (ARCH_SPRUCE, conif * (0.35 + 0.75 * moist) * (1.0 - 0.6 * dry_ridge)),
                     (ARCH_PINE, conif * (0.30 + 0.7 * (1.0 - moist)) + dry_ridge * 0.6),
-                    (ARCH_SNAG, 0.022 + 0.03 * conif),
+                    // (a biome can list "snag": in seasonal dry woods part of the trees stand leafless)
+                    (ARCH_SNAG, 0.022 + 0.03 * conif + if clim.is_some() { cw("snag") } else { 0.0 }),
                 ];
                 // (ground agent) biomes: each biome lists its species; the others are rare strays there
                 let mut weights = weights;
@@ -811,7 +812,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     // dead trees in proportion to the living ones (a desert has almost none of either)
                     let living: f32 = weights.iter().filter(|x| x.0 != ARCH_SNAG).map(|x| x.1).sum();
                     for w in weights.iter_mut().filter(|x| x.0 == ARCH_SNAG) {
-                        w.1 *= if is_lone { 0.0 } else { living.min(1.0) }; // (and none out on the open heath or savanna)
+                        w.1 = if is_lone { lw("snag") } else { w.1 * living.min(1.0) }; // (out in the open only where the biome lists them)
                     }
                 }
                 // flora: plants favoured or removed by name; a favoured tree also joins woods that do not list it
@@ -928,8 +929,8 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                     // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
-                    (ARCH_DWARF_BIRCH, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * fern_patch) * cw("dwarf_birch") }, 0.0, 0.7, 1.4),
-                    (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow") }, 0.0, 0.7, 1.4),
+                    (ARCH_DWARF_BIRCH, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * fern_patch) * cw("dwarf_birch").min(3.0) }, 0.0, 0.9, 1.9),
+                    (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow").min(3.0) }, 0.0, 0.9, 2.0),
                 ];
                 // flora dials: stones and undergrowth, each kind by its name
                 let mut size = [1.0f32; 13];
@@ -1407,7 +1408,7 @@ mod site_tests {
     /// Every plant a biome lists must be something the engine can place; names without a model are printed.
     #[test]
     fn every_listed_species_exists() {
-        let old = ["oak", "oak2", "beech", "maple", "birch", "birch2", "spruce", "spruce2", "pine", "pine2"];
+        let old = ["oak", "oak2", "beech", "maple", "birch", "birch2", "spruce", "spruce2", "pine", "pine2", "snag"];
         let cover = crate::biomes::COVER_KINDS;
         let is_tree = |n: &str| old.contains(&n) || super::LIBRARY_TREES.iter().any(|(_, k)| *k == n);
         let mut unknown: Vec<String> = vec![];

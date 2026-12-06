@@ -885,7 +885,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // worn ground: rare and small
     canopy_c = mix(canopy_c, vec3f(0.092, 0.086, 0.052), smoothstep(0.90, 0.98, patch_n + (var2 - 0.5) * 0.3) * 0.3);
     // (straw-coloured biomes: the thatch underfoot is cured too)
-    if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.75, 1.50, 0.85), dry_bio * 0.75), g.a.a); }
+    // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
+    if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, blade_w * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
@@ -1025,7 +1026,7 @@ fn terrain_material(i: VOut) -> GroundMat {
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6), pb.a.a);
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         // (biomes: a stone pavement to the horizon must not show its tile: beyond 6 to 24 m it keeps its tone, not its stones)
-        if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
+        if (bio && dist > 6.0) { pb.a = vec4f(mix(pb.a.rgb, mix(textureSampleLevel(ground_a, ground_samp, vec2f(0.5), G_PEBBLES, 9.0).rgb * mix(0.62, 0.40, forest) * bs.c.rgb, bs.b.rgb * 0.78, bs.e.w * 0.7) * (0.80 + 0.40 * var1), smoothstep(6.0, 24.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(6.0, 24.0, dist); }
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
@@ -1288,10 +1289,11 @@ fn terrain_material(i: VOut) -> GroundMat {
             rk.a = vec4f(rk.a.rgb * mix(1.0, mix(0.72, 1.10, blk.y) * (1.0 - 0.40 * smoothstep(0.35, 0.6, blk.x)), blk_w), rk.a.a);
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
-        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist);
+        // (not in the dry: desert rock is bare from any distance)
+        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
         rk.a = vec4f(mix(rk.a.rgb, vec3f(0.045, 0.070, 0.026), ledge * 0.8), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
-        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil), rk.a.a);
+        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), vec3f(0.050, 0.068, 0.028) * (0.7 + 0.6 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
         g = hblend(g, rk, rock_w);
