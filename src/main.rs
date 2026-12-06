@@ -46,6 +46,7 @@ mod audio;
 mod audio_dsp;
 mod package;
 mod game_ui;
+mod rigid;
 
 use engine::Engine;
 use player::Mode;

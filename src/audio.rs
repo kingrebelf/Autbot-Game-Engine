@@ -352,6 +352,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
                 let speed = data["crown_speed"].as_f64().unwrap_or(10.0) as f32;
                 cmds.push(effect(Sound::Crash, (0.4 + speed / 30.0).min(1.0) * g, pan, "crash"));
             }
+            "entity_hit" => {
+                let speed = data["speed"].as_f64().unwrap_or(4.0) as f32;
+                cmds.push(effect(Sound::Thud { freq: 70.0 + speed * 6.0 }, (speed / 15.0).clamp(0.1, 0.9) * g, pan, "thud"));
+            }
             "tree_limbed" => cmds.push(effect(Sound::Chop, 0.7 * g, pan, "chop")),
             "entered_water" | "submerged" => cmds.push(effect(Sound::Splash, 0.6, 0.0, "splash")),
             "game_saved" => cmds.push(Cmd::Play(Play { sound: Sound::Tone { freq: 880.0, seconds: 0.25 }, gain: 0.4, pan: 0.0, pitch: 1.0, bus: dsp::BUS_UI, name: "saved".into() })),

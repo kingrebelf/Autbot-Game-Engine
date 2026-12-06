@@ -127,6 +127,8 @@ pub struct Engine {
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
     rigid: HashMap<u32, RigidState>,
+    /// One rigid-body simulation per body that has dynamic entities.
+    sims: HashMap<usize, crate::rigid::Sim>,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
     pub terrain: Terrain,
@@ -171,8 +173,6 @@ pub struct Engine {
 
 #[derive(Default, Clone)]
 struct RigidState {
-    /// position in f64, valid while the entity's f32 position is still `pos`
-    exact: DVec3,
     pos: [f32; 3],
     still: f64,
     asleep: bool,
@@ -230,6 +230,7 @@ impl Engine {
             tod_exact: 0.0,
             tod_synced: f32::NAN,
             rigid: HashMap::new(),
+            sims: HashMap::new(),
             archetypes,
             forest,
             terrain: Terrain::new(),
@@ -685,76 +686,97 @@ impl Engine {
         crate::agent::tick(self, dt);
     }
 
-    /// One physics step for every entity with `dynamic: true` (see physics.rs). Each is
-    /// simulated in the site frame of its own body; entities at rest are skipped until
-    /// something moves them or gives them a velocity.
+    /// One physics step for every entity with `dynamic: true` (see rigid.rs): one rapier simulation
+    /// per body, in its site frame, with our gravity, buoyancy and drag. Dynamic entities tumble and
+    /// hit each other, static entities with colliders, tree trunks near them, the player and the ground.
     fn step_entities(&mut self, dt: f64) {
-        use crate::physics::{Rigid, World};
         if dt <= 0.0 {
             return;
         }
+        let mut sims = std::mem::take(&mut self.sims);
         let mut states = std::mem::take(&mut self.rigid);
+        let tree_version = self.destroy.changes.len() + self.destroy.fallers.len();
+        let fb = self.frame_body;
+        let mut hits = vec![];
         {
             let mut c = self.scripts.ctx.borrow_mut();
-            if states.len() > 64 && states.len() > c.entities.len() * 2 {
-                let ids: HashSet<u32> = c.entities.iter().map(|e| e.id).collect();
-                states.retain(|id, _| ids.contains(id));
-            }
-            for e in c.entities.iter_mut().filter(|e| e.dynamic) {
+            // snap new dynamic entities onto the ground: from now on their height is their own
+            for e in c.entities.iter_mut().filter(|e| e.dynamic && e.snap_to_ground) {
                 let b = self.body_or_home(&e.body);
+                e.position[1] += self.ground_on(b, e.position[0] as f64, e.position[2] as f64);
+                e.snap_to_ground = false;
+            }
+            let mut on: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (i, e) in c.entities.iter().enumerate().filter(|(_, e)| e.dynamic) {
+                let b = self.body_or_home(&e.body);
+                if self.cosmos.bodies[b].def.kind != BodyKind::Star {
+                    on.entry(b).or_default().push(i);
+                }
+            }
+            sims.retain(|b, _| on.contains_key(b));
+            states.retain(|id, _| c.entities.iter().any(|e| e.id == *id && e.dynamic));
+            for (b, idx) in on {
                 let rt = &self.cosmos.bodies[b];
-                if rt.def.kind == BodyKind::Star {
-                    continue;
+                let (site, data, stamps) = (self.sites[b], rt.data.clone(), self.body_stamps[b].clone());
+                let sim = sims.entry(b).or_default();
+                {
+                    let dynamic: Vec<&Entity> = idx.iter().map(|&i| &c.entities[i]).collect();
+                    let statics: Vec<&Entity> =
+                        c.entities.iter().filter(|e| !e.dynamic && e.collider && !e.mesh.starts_with("tree:") && self.body_or_home(&e.body) == b).take(2048).collect();
+                    sim.sync(&dynamic, &statics);
                 }
-                let (site, data, stamps) = (self.sites[b], &rt.data, &self.body_stamps[b]);
-                let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), stamps) as f64;
-                if e.snap_to_ground {
-                    // a dynamic entity has a height of its own
-                    e.position[1] += ground(e.position[0] as f64, e.position[2] as f64) as f32;
-                    e.snap_to_ground = false;
+                if b == fb {
+                    let feet = site.to_local(self.player.pos);
+                    sim.set_player(Some(feet), self.player.eye_height as f64 + 0.1);
+                    // tree trunks near bodies that move
+                    if sim.tree_version != tree_version {
+                        sim.clear_trunks();
+                        sim.tree_version = tree_version;
+                    }
+                    for (_, p, size) in sim.awake_near(2.0) {
+                        let found = crate::destruction::find_trees(self, site.to_body(p), size + 6.0, 24);
+                        let trunks: Vec<crate::rigid::Trunk> = found
+                            .iter()
+                            .map(|f| {
+                                let l = site.to_local(f.pos);
+                                crate::rigid::Trunk { base: l, radius: f.trunk_r as f64, height: f.height as f64 }
+                            })
+                            .collect();
+                        sim.add_trunks(&trunks);
+                    }
+                } else {
+                    sim.set_player(None, 0.0);
                 }
-                let st = states.entry(e.id).or_default();
-                let moved = e.position != st.pos;
-                if st.asleep && (moved || e.velocity != [0.0; 3]) {
-                    st.asleep = false;
-                    st.still = 0.0;
-                }
-                if st.asleep {
-                    continue;
-                }
-                let normal = |x: f64, z: f64| {
-                    let d = site.dir(x, z);
-                    let n = data.normal_dir(d, stamps, 0.5).as_dvec3();
-                    let (ex, up, ez) = site.axes_at(d * site.radius);
-                    DVec3::new(n.dot(ex), n.dot(up), n.dot(ez)).normalize_or(DVec3::Y)
-                };
-                let w = World {
+                let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64;
+                let env = crate::rigid::Env {
                     ground: &ground,
-                    normal: &normal,
                     sea_level: data.has_water.then_some(data.sea_level as f64),
                     gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
                     radius: rt.def.radius,
                     air: crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
                     drag: self.settings.air_drag,
+                    terrain_version: Arc::as_ptr(&stamps) as usize,
                 };
-                let mut r = Rigid::from_entity(e);
-                if !moved {
-                    r.pos = st.exact;
+                let mut refs: Vec<&mut Entity> = c.entities.iter_mut().filter(|e| e.dynamic && self.body_or_home(&e.body) == b).collect();
+                let out = sim.step(&env, &mut refs, dt);
+                for e in refs.iter() {
+                    let Some(o) = out.get(&e.id) else { continue };
+                    let st = states.entry(e.id).or_default();
+                    st.contact = o.contact;
+                    st.asleep = o.asleep;
+                    st.pos = e.position;
+                    // a sudden change of speed is a hit (not the first frame, when it is still settling)
+                    if o.impact > 3.0 && st.still > 0.0 && b == fb {
+                        hits.push(json!({"id": e.id, "speed": o.impact, "position": e.position}));
+                    }
+                    st.still += dt;
                 }
-                let contact = r.step(&w, dt);
-                let resting = r.vel.length() < 0.02 && (contact.on_ground || contact.submerged > 0.0);
-                st.still = if resting { st.still + dt } else { 0.0 };
-                if st.still > 1.0 {
-                    st.asleep = true;
-                    r.vel = DVec3::ZERO;
-                }
-                e.position = [r.pos.x as f32, r.pos.y as f32, r.pos.z as f32];
-                e.velocity = [r.vel.x as f32, r.vel.y as f32, r.vel.z as f32];
-                st.exact = r.pos;
-                st.pos = e.position;
-                st.contact = contact;
             }
         }
+        for h in hits {
+            self.agent.emit(self.time, "entity_hit", h);
+        }
+        self.sims = sims;
         self.rigid = states;
     }
 

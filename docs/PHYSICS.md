@@ -280,17 +280,28 @@ Static entities (the default) are not simulated and cost nothing. `dynamic: true
     autbot call apply_impulse '{"id":7,"impulse":[500,0,0]}'
     autbot call update_entities '{"filter":{"tag":"crate"},"set":{"dynamic":true,"material":"wood"}}'
 
-Each step (1/120 s or shorter) it gets:
+Dynamic entities are simulated with [rapier](https://rapier.rs) as real rigid bodies, one simulation per
+celestial body in its site frame. Each step (1/60 s or shorter) every entity gets:
 
 - **Gravity** of its body at its height, `G M / r^2` times `gravity_scale`.
 - **Buoyancy**: the weight of the water and air it displaces. Wood floats with 65% of its height under water,
   ice with 92%, stone lies on the bed, a hollow iron ball floats, a helium balloon rises.
 - **Drag** from air and water, `1/2 rho Cd A v^2`, with the shape's drag coefficient and the area it shows to
-  the flow. This gives terminal velocity in air and a slow sink in water.
-- **Ground contact** with the terrain (including terrain edits): it bounces with the material's `restitution`
-  (or its own), slow touches do not bounce, and friction (`friction`) stops a sliding block within
-  `v^2 / (2 mu g)`. A block stays on a slope it can hold on to and slides down a steeper one. Spheres roll.
-- **Sleep**: something at rest for a second is skipped until it is moved, pushed or changed.
+  the flow. This gives terminal velocity in air and a slow sink in water. Water also slows spinning.
+- **Contacts** with its real shape (box, ball, cylinder, cone, capsule, thin plane; imported models and trees
+  are boxes of their `scale`) and rotation. Things **tumble**, roll, topple off edges, **stack** and **knock
+  each other over**. They hit:
+  - the **ground**, including terrain edits (built as small height tiles around whatever is moving);
+  - **other dynamic entities**;
+  - **static entities** with `collider: true` (walls, floors, ramps you build out of cubes);
+  - **tree trunks** near them, on the body the player is on (felled trees stop being obstacles);
+  - **the player**, who pushes them out of the way by walking into them.
+  Bounce is the material's `restitution` (or the entity's own), sliding is `friction`.
+- **Sleep**: something at rest is skipped until it is moved, pushed, hit or changed.
+
+`upright: true` keeps a dynamic entity from tipping over: it falls, slides and is pushed but never rotates
+(crates on a deck, characters). A hit harder than about 3 m/s raises the event `entity_hit` `{id, speed,
+position}` and makes a thud whose pitch and loudness follow the speed.
 
 `velocity` is a field like any other (m/s, site frame). `apply_impulse` adds momentum: the velocity changes by
 impulse / mass. A dynamic entity with `snap_to_ground` is given its real height once and then moves freely.
@@ -378,11 +389,11 @@ So that nothing here is mistaken for more than it is:
   each other's orbits, and a planet does not wobble around the common centre of mass with its moon. The player
   and entities feel all of them; the bodies themselves do not.
 - **Time compression moves the sky only** (see [One clock](#one-clock)).
-- **Rigid bodies are point masses with an upright bounding shape.** They do not tumble or roll visibly, do not
-  collide with each other or with trees, and the player neither stands on a moving one nor is pushed by it
-  (the player is pushed out of colliders, as before). Rotated boxes are treated as unrotated. They feel only
-  their own body's gravity (no tide) and none of the spin terms. Positions are in the site frame, which is
-  distorted far from the spawn site.
+- **Rigid bodies feel only their own body's gravity** (no tide) and none of the spin terms. The player pushes
+  them but does not stand on a moving one, and is pushed out of colliders as before rather than by the
+  simulation. Imported models collide as boxes. Trees are obstacles only on the body the player is on.
+  Positions are in the site frame, which is distorted far from the spawn site. Buoyancy uses the height of
+  the shape as it is turned, not its exact submerged volume.
 - **One sea level per body.** No lakes above it, no rivers with a current, no waves or wakes. Water has no
   temperature and does not freeze.
 - **No damage, breath or stamina.** Falls, drowning and cold are game rules; the events and state are there to

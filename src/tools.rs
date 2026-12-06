@@ -529,15 +529,16 @@ pub fn entity_fields() -> Vec<Param> {
         string("script", "Rhai source. May define fn init() and fn update(dt). ID is the entity id."),
         arr("tags", "List of strings, for tagged(tag) and filters."),
         any("data", "Any JSON you want to keep on the entity (health, quest state...)."),
-        boolean("collider", "Whether the player collides with it (default true)."),
+        boolean("collider", "Whether the player and dynamic entities collide with it (default true)."),
         string("body", "Planet or moon the entity is on (default: the body the player is on). Its position is in that body's site frame."),
-        boolean("dynamic", "Simulate it as a rigid body: it falls under the body's gravity, lands, bounces, slides or rolls, is slowed by air and water, and floats or sinks by its density. Default false (static, free)."),
+        boolean("dynamic", "Simulate it as a rigid body: it falls under the body's gravity, tumbles, rolls, stacks and hits other entities, tree trunks and the player, is slowed by air and water, and floats or sinks by its density. Default false (static, free)."),
         string("material", "What it is made of: gives density, bounce and friction (see list_materials), for example wood, stone, iron, ice, rubber. Default: stone, or wood for trees."),
         num("density", "Density in kg/m^3 instead of the material's. Mass = density times the volume of the shape at its scale.").range(0.0, 1.0e6),
         num("mass", "Mass in kg instead of density times volume. With density as well, the two fix how much material there is (a hollow shape).").range(0.0, 1.0e15).big(),
         vec3("velocity", "[x,y,z] in m/s (dynamic entities)."),
         num("restitution", "Bounce, 0 (none) to 1 (perfect). Default: from the material.").range(0.0, 1.0),
         num("friction", "Sliding friction coefficient. Default: from the material.").range(0.0, 10.0),
+        boolean("upright", "A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false."),
     ]
 }
 
@@ -764,7 +765,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed. With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
