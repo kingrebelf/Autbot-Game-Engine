@@ -79,7 +79,8 @@ fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     var d = vnoise3(wpos_add(wp, vec3f(t * 0.6, 0.0, t * 0.4)), 5, 6u, 61u).yzw * 0.045 * (1.0 - smoothstep(600.0, 6000.0, dist));
     d += vnoise3(wpos_add(wp, vec3f(-t * 0.3, 0.0, t * 0.2)), 3, 3u, 62u).yzw * 0.03 * fade;
     d += vnoise3(wpos_add(wp, vec3f(t * 0.21, 0.0, t * 0.15)), 3, 1u, 63u).yzw * 0.018 * fade;
-    let dr = rot * d;
+    // wind raises the chop: a calm day is nearly a mirror, a gale is rough (1 = the default breeze)
+    let dr = rot * (d * clamp(0.45 + 0.55 * G.fog.w, 0.45, 2.2));
     return normalize(up - (dr - up * dot(dr, up)));
 }
 
@@ -199,6 +200,29 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
             col = mix(col, foam_col, foam);
             a = max(a, foam);
+        }
+    }
+    // Whitecaps: above a fresh breeze, crests on open water break into short streaks of foam that
+    // drift downwind and fade. More wind, more of them.
+    let wcap = smoothstep(1.05, 2.5, G.fog.w);
+    if (wcap > 0.0 && i.depth > 0.6 && dist < 4000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+        let wp = wpos_from_rel(i.body, i.rel);
+        let t = G.cam_pos.w;
+        // crests run across the wind about 7 m apart and move with it; only short pieces of a crest
+        // break at any moment (dashes a few metres long), and the foam itself is a lace of bubbles
+        let q = G.cam_pos.xz + i.rel.xz;
+        let along = dot(q, vec2f(0.9439, 0.3304)) - t * 1.8;
+        let bend = vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 5, 6u, 74u).x;
+        let line = pow(0.5 + 0.5 * sin(along * 0.9 + bend * 5.5), 12.0);
+        let brk = vnoise3(wpos_add(wp, vec3f(-t * 1.7, 0.0, -t * 0.6)), 5, 4u, 75u).x * 0.5 + 0.5;
+        let lace = smoothstep(-0.25, 0.25, vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 3, 0u, 76u).x);
+        let thr = 0.78 - 0.20 * wcap;
+        let cap = smoothstep(thr, thr + 0.10, brk) * line * (0.35 + 0.65 * lace)
+            * smoothstep(1.2, 4.0, i.depth) * (1.0 - smoothstep(1200.0, 4000.0, dist));
+        if (cap > 0.0) {
+            let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+            col = mix(col, foam_col, cap * 0.9);
+            a = max(a, cap);
         }
     }
     return vec4f(apply_fog(col, i.rel), a);
