@@ -1,4 +1,4 @@
-MIT License
+Autbot Engine License (MIT with Splash Screen Attribution)
 
 Copyright (c) 2026 kingrebelf
 
@@ -9,8 +9,28 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+2. Splash screen. Any game, application or other program that includes or is
+   built with the Software, or a substantial portion or modified version of it,
+   and that is distributed or made available to others, must display the
+   unmodified "Made with Autbot" splash screen supplied with the Software
+   (src/splash.rs and assets/branding/) each time it starts, before any other
+   splash screen or logo, for its full supplied duration, without covering,
+   altering, recolouring or obscuring it. The user may skip it only in the way
+   the supplied splash screen allows. Programs that open no window (for
+   example command-line, server or headless tools) are exempt.
+
+3. Name and logo. The Autbot name and logos are not licensed for any other use
+   by this license. A modified version of the Software must not be called
+   "Autbot" or use the Autbot logos as its own name or logo, and nothing made
+   with the Software may suggest that it is made or endorsed by Autbot without
+   written permission. Stating truthfully that a work is "Made with Autbot
+   Engine" is permitted. BRANDING.md gives the details.
+
+4. Separate written permission from the copyright holder may waive or change
+   conditions 2 and 3 for a particular work.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

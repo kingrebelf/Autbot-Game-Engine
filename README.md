@@ -293,6 +293,8 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/splash.rs       the "Made with Autbot" splash screen and window icon
+    assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)
     shaders/            WGSL shaders, embedded at build time
     scenes/             scenes shipped with the engine
     examples/           tested example scenes and scripts
@@ -309,4 +311,6 @@ Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTR
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+The Autbot Engine License: MIT plus one condition. You may use, change and redistribute the engine for free,
+including in commercial games, as long as your game opens with the unchanged "Made with Autbot" splash screen
+and you do not use the Autbot name or logo as your own. See [LICENSE](LICENSE) and [BRANDING.md](BRANDING.md).
