@@ -48,7 +48,8 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 | Option | Meaning |
 | --- | --- |
 | `--frames N` | frames to time |
-| `--path cruise` or `fastfly` | a steady low flight, or a fast one that stresses streaming |
+| `--path cruise`, `fastfly` or `walk` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail). `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
+| `--dump N` | with `--out`, save the last N frames as rendered in motion (`FILE_000.png` ...) |
 | `--speed N` | flight speed in m/s |
 | `--out FILE.png` | also save the last frame as an image |
 | `--preset`, `--size`, `--set key=value` | as for playing |

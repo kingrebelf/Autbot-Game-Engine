@@ -483,10 +483,10 @@ fn ground_trace(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, per: f32, vt: vec2f
     let inv = 1.0 / steps;
     // (the heights are read at a level whose texels are as wide as one step: a joint narrower than
     // a step is otherwise caught by some rays and stepped over by their neighbours, and shows as a
-    // row of dots. Up close the screen footprint is far below a texel, so it cannot set the level;
-    // three texels at least, which also turns a hairline joint into a ledge with a clean edge.)
+    // row of dots. Up close the screen footprint is far below a texel, so it cannot set the level.
+    // What the height maps hold must itself be wide enough for their texels: see rock() in groundtex.rs.)
     let gl = max(max(length(gx), length(gy)), 1e-7);
-    let hs = max(max(2.0, length(span) * inv / gl), 0.003 / gl);
+    let hs = max(2.0, length(span) * inv / gl);
     let hx = gx * hs;
     let hy = gy * hs;
     var t0 = 0.0;

@@ -168,6 +168,13 @@ taps, the cross-fade between tree levels of detail and the leaf alpha edges.
   out by 15 m. Sun cracks in dry mud are a formula, not a texture, and get their 1.5 cm the same way. The top of
   the relief is the mesh surface, so plants, stones and litter still stand on the ground. Boulders and outcrop
   blocks are vegetation meshes (`shaders/veg.wgsl`) and are not covered by this.
+  A height map can only hold what its texels resolve, and the far rock tile has 15 mm texels: a groove
+  narrower than about five of them, or a step inside one, comes back from the bilinear filter as a row of pits
+  one texel apart wherever it runs at an angle to the grid, and the trace shows every one. The bedding seams of
+  the rock layer are therefore five texels wide in the height (the dark line in the colour stays narrow), beds
+  reach their level over five texels, and a healed bedding plane has no seam from either side (`rock()` in
+  `src/groundtex.rs`). `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored` writes each
+  layer's height map for a look without a GPU.
 - **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
   dips below it. Depth sets colour and opacity; the surface reflects the sky lookup and the sun. It does not
   reflect terrain or trees and does not flow.
