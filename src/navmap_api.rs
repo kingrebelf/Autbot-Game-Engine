@@ -53,6 +53,9 @@ struct MiniCache {
     n: u32,
     colors: std::sync::Arc<Vec<u32>>,
     radius: f32,
+    /// metres from the image's centre to its edge: more than `radius`, so the image can slide
+    /// and turn under the minimap until the next one is ready
+    extent: f32,
     /// changes whenever the image does (the renderer uploads it then)
     ver: u64,
 }
@@ -1047,7 +1050,9 @@ fn refresh_minimap(e: &mut Engine) {
     let moved = crate::nav::world::dist(c.center, [p[0], p[2]]);
     let turn = ((heading - c.heading + 540.0).rem_euclid(360.0) - 180.0).abs();
     let same = !c.colors.is_empty() && c.body == e.frame_body && c.radius == m.radius_m && c.n == m.cells;
-    let fresh = same && c.rev == rev && moved < m.radius_m * 2.0 / m.cells as f32 * 1.5 && turn < 3.0 && e.time - c.time < 10.0;
+    // the image slides under the arrow, so it only needs redrawing before its spare edge runs out
+    let spare = c.extent - m.radius_m;
+    let fresh = same && c.rev == rev && moved < spare * 0.35 && turn < 25.0 && e.time - c.time < 10.0;
     if fresh || same && e.time - c.time < 0.12 {
         return;
     }
@@ -1077,15 +1082,22 @@ fn refresh_minimap(e: &mut Engine) {
     let w = world(e);
     let g = probe(e);
     let (time, body) = (e.time, e.frame_body);
-    let spec = AreaSpec { center: [p[0], p[2]], size_m: m.radius_m * 2.0, width: m.cells, height: m.cells, heading, labels: false, bare: true, ..Default::default() };
+    let extent = minimap_extent(&m);
+    let spec = AreaSpec { center: [p[0], p[2]], size_m: extent * 2.0, width: m.cells, height: m.cells, heading, labels: false, bare: true, ..Default::default() };
     let (tx, rx) = std::sync::mpsc::channel();
     e.nav.mini_job = Some(rx);
     std::thread::spawn(move || {
         let (cv, _) = maps::render_area(&g, &w, &spec, &st, &Overlay::default());
         let colors = std::sync::Arc::new(cv.px.iter().map(|c| pack(*c, 1.0)).collect());
         let ver = MINIMAP_VER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: spec.size_m * 0.5, ver });
+        let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: m.radius_m, extent, ver });
     });
+}
+
+/// How far the minimap image reaches from its centre: the minimap's radius plus a spare edge
+/// (a square heading-up minimap needs more, for its corners when it turns).
+fn minimap_extent(m: &MinimapCfg) -> f32 {
+    m.radius_m * if m.round || !m.rotate { 1.25 } else { 1.6 }
 }
 
 /// The style the minimap draws its image with: the named style, without paper, wobble,
@@ -1191,7 +1203,7 @@ fn smooth_text(g: &mut Vec<Glyph>, c: [f32; 2], text: &str, chh: f32, color: u32
 
 /// Draws the minimap into the HUD glyphs (colours 0xAABBGGRR, sRGB) and returns its image
 /// for the renderer: (version, cells across, pixels).
-pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<(u64, u32, std::sync::Arc<Vec<u32>>)> {
+pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<(u64, u32, std::sync::Arc<Vec<u32>>, [f32; 4])> {
     let m = &e.nav.minimap;
     let c = &e.nav.mini;
     if !m.enabled || e.nav.capturing || c.colors.is_empty() || c.body != e.frame_body {
@@ -1200,25 +1212,41 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     let st = e.nav.mini_style.as_ref().map(|s| s.1.clone()).unwrap_or_else(|| Style::preset("minimap").unwrap());
     let ctx = e.scripts.ctx.borrow();
     let npcs: Vec<P2> = e.nav.agents.keys().filter_map(|id| ctx.entities.iter().find(|x| x.id == *id)).map(|x| [x.position[0], x.position[2]]).collect();
-    let view = MiniView { cfg: m, heading: c.heading, radius: c.radius, n: c.n, center: c.center, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)), npcs: &npcs };
+    let heading = if m.rotate { e.yaw_deg() } else { 0.0 };
+    let view = MiniView { cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)), npcs: &npcs };
     draw_minimap(&view, w, h, g);
-    Some((c.ver, c.n, c.colors.clone()))
+    Some((c.ver, c.n, c.colors.clone(), minimap_image_view(&view)))
 }
 
 /// Everything the minimap frame needs, apart from the image itself.
 pub struct MiniView<'a> {
     pub cfg: &'a MinimapCfg,
-    /// degrees that point up (0 = north up)
+    /// degrees that point up now (0 = north up)
     pub heading: f32,
     pub radius: f32,
     pub n: u32,
     /// the point (x, z) the image is centred on: the player when it was drawn
-    pub center: P2,
+    pub image_center: P2,
+    /// the heading the image was drawn with
+    pub image_heading: f32,
+    /// metres from the image's centre to its edge
+    pub image_extent: f32,
     pub player: [f32; 3],
     pub yaw_deg: f32,
     pub style: &'a Style,
     pub world: Option<&'a NavWorld>,
     pub npcs: &'a [P2],
+}
+
+/// How the shader finds the minimap image under the screen minimap (see shaders/text.wgsl):
+/// [shift u, shift v, scale, rotation]. The player stays in the middle of the minimap and the
+/// image, drawn a moment ago around where they were then, slides and turns under them.
+pub fn minimap_image_view(v: &MiniView) -> [f32; 4] {
+    let a = v.image_heading.to_radians();
+    let (ca, sa) = (a.cos(), a.sin());
+    let (dx, dz) = (v.player[0] - v.image_center[0], v.player[2] - v.image_center[1]);
+    let side = v.image_extent * 2.0;
+    [(dx * ca + dz * sa) / side, (-dx * sa + dz * ca) / side, v.radius / v.image_extent, (v.image_heading - v.heading).to_radians()]
 }
 
 /// The minimap's quads: shadow, image, frame, labels, NPCs, the player arrow and north.
@@ -1247,7 +1275,7 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
     let mpp = v.radius * 2.0 / size;
     let a = v.heading.to_radians();
     let (ca, sa) = (a.cos(), a.sin());
-    let p = [v.center[0], 0.0, v.center[1]];
+    let p = v.player;
     let inside = |q: [f32; 2], pad: f32| -> bool {
         let (du, dv) = (q[0] - center[0], q[1] - center[1]);
         if m.round {
@@ -1312,7 +1340,7 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
     // the player: an arrow pointing where they face
     let yaw = (v.yaw_deg - v.heading).to_radians();
     let ar = (30.0 * u).round();
-    let me = to_px([v.player[0], v.player[2]]);
+    let me = center;
     g.push(quad([me[0] - ar * 0.42, me[1] - ar * 0.42 + 1.5 * u], [ar * 0.84, ar * 0.84], pack([0.0; 3], 0.25), ar, 0.0));
     g.push(Glyph { pos: [me[0] - ar * 0.5, me[1] - ar * 0.5], size: [ar, ar], ch: CH_ARROW, color: pack(st.player.0, 1.0), _pad: [yaw.to_bits(), 0] });
     // north: a small badge on the rim
@@ -1664,24 +1692,46 @@ mod tests {
         let (bw, bh) = bg.dimensions();
         let player = [c[0] - 5.0, 0.0, c[1] + 10.0];
         let npcs = vec![[c[0] + 30.0, c[1] - 20.0], [c[0] - 70.0, c[1] + 40.0]];
+        // one HUD frame: the image drawn around `img_at` with `img_heading`, shown for the player at `player` facing `heading`
+        let frame = |cfg: &MinimapCfg, st: &Style, heading: f32, img_at: P2, img_heading: f32| {
+            let extent = minimap_extent(cfg);
+            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: img_at, size_m: extent * 2.0, width: cfg.cells, height: cfg.cells, heading: img_heading, labels: false, bare: true, ..Default::default() }, st, &Overlay::default());
+            let px: Vec<u32> = cv.px.iter().map(|q| pack(*q, 1.0)).collect();
+            let view = MiniView { cfg, heading, radius: cfg.radius_m, n: cfg.cells, image_center: img_at, image_heading: img_heading, image_extent: extent, player, yaw_deg: 35.0, style: st, world: Some(&w), npcs: &npcs };
+            let mut glyphs = vec![];
+            draw_minimap(&view, bw, bh, &mut glyphs);
+            let n = glyphs.len();
+            (crate::renderer::hud_preview(&bg, &glyphs, Some((cfg.cells, &px)), minimap_image_view(&view)), n)
+        };
         for (name, radius, style, rotate) in [("town", 250.0, "minimap", false), ("zoomed", 110.0, "minimap", false), ("heading_up", 250.0, "minimap", true), ("dark", 250.0, "dark", false)] {
             let cfg = MinimapCfg { radius_m: radius, style: json!(style), rotate, ..Default::default() };
             let st = minimap_style(&cfg.style);
             let heading = if rotate { 35.0 } else { 0.0 };
             let t = std::time::Instant::now();
-            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: [player[0], player[2]], size_m: radius * 2.0, width: cfg.cells, height: cfg.cells, heading, labels: false, bare: true, ..Default::default() }, &st, &Overlay::default());
+            let (img, quads) = frame(&cfg, &st, heading, [player[0], player[2]], heading);
             let ms = t.elapsed().as_millis();
-            let px: Vec<u32> = cv.px.iter().map(|q| pack(*q, 1.0)).collect();
-            let view = MiniView { cfg: &cfg, heading, radius, n: cfg.cells, center: [player[0], player[2]], player, yaw_deg: 35.0, style: &st, world: Some(&w), npcs: &npcs };
-            let mut glyphs = vec![];
-            draw_minimap(&view, bw, bh, &mut glyphs);
-            let img = crate::renderer::hud_preview(&bg, &glyphs, Some((cfg.cells, &px)));
             img.save(format!("{dir}/minimap_hud_{name}.png")).unwrap();
             // and a close crop of the corner
             let size = (bh as f32 * cfg.size) as u32 + 120;
             let crop = image::imageops::crop_imm(&img, bw - size, bh - size - 60, size, size + 60).to_image();
             crop.save(format!("{dir}/minimap_crop_{name}.png")).unwrap();
-            println!("minimap {name}: image {ms} ms, {} quads", glyphs.len());
+            // moving fast: an image drawn 40 m back (and 10 degrees ago) must look the same as a fresh one
+            let (stale, _) = frame(&cfg, &st, heading, [player[0] - 32.0, player[2] + 24.0], heading - if rotate { 10.0 } else { 0.0 });
+            let (mut diff, mut cnt) = (0.0f64, 0u32);
+            let (cx, cy, r) = (bw as f32 - 24.0 * bh as f32 / 1440.0 - bh as f32 * cfg.size * 0.5, bh as f32 - (24.0 + 44.0) * bh as f32 / 1440.0 - bh as f32 * cfg.size * 0.5, bh as f32 * cfg.size * 0.5 - 8.0);
+            for y in (cy - r) as u32..(cy + r) as u32 {
+                for x in (cx - r) as u32..(cx + r) as u32 {
+                    if ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() < r {
+                        let (p0, p1) = (img.get_pixel(x, y), stale.get_pixel(x, y));
+                        diff += (0..3).map(|k| (p0[k] as f64 - p1[k] as f64).abs()).sum::<f64>() / 3.0;
+                        cnt += 1;
+                    }
+                }
+            }
+            let mean = diff / cnt as f64;
+            image::imageops::crop_imm(&stale, bw - size, bh - size - 60, size, size + 60).to_image().save(format!("{dir}/minimap_crop_{name}_moving.png")).unwrap();
+            println!("minimap {name}: {ms} ms, {quads} quads, moving vs fresh mean difference {mean:.2}/255");
+            assert!(mean < 6.0, "{name}: the sliding image does not line up ({mean:.2})");
         }
     }
 }
