@@ -671,6 +671,12 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
             };
             // (flora dials of the body, or of the biome here if it has its own)
             let fl = body.flora.as_ref().map(|f| f.at(zw.as_ref()));
+            // (variants inside a biome, see biomes.rs `Pole`: the ground part is already in `bsamp`, this is the plants' part)
+            let va = match (&clim, &zw) {
+                (Some((c, cp)), Some((z, w))) => c.vary_at(*z, w, crate::biomes::Climate::variant(*cp), fl.map(|f| f.variation).unwrap_or(1.0)),
+                _ => crate::biomes::VaryAt::NONE,
+            };
+            let (stand_k, open) = (stand_k * va.stand, (open + va.open).max(0.0));
             let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
             if h < wlv + 0.5 && az_mangrove < 0.5 {
                 continue;
@@ -727,12 +733,12 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
-                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0), 0.7, 1.3, 0.15),
-                    (ARCH_FLOWER, fo * flower_patch * 0.025 * cw("flower"), 0.8, 1.2, 0.15),
-                    (ARCH_FLOWER2, fo * flower_patch * 0.025 * cw("flower2"), 0.8, 1.2, 0.15),
+                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
+                    (ARCH_FLOWER, fo * flower_patch * 0.025 * cw("flower") * va.under * va.sp("flower"), 0.8, 1.2, 0.15),
+                    (ARCH_FLOWER2, fo * flower_patch * 0.025 * cw("flower2") * va.under * va.sp("flower2"), 0.8, 1.2, 0.15),
                 ];
                 let mut pick = r1;
                 for (arch, prob, s0, s1, pad) in table {
@@ -754,7 +760,7 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge) * stand_k * tree_density;
                 // lone trees, cacti and dwarf shrubs of the open biomes: evenly scattered, woods or not
                 let lw = |name: &str| match (&clim, &zw) {
-                    (Some((c, _)), Some((z, w))) => c.lone_weight(*z, w, name),
+                    (Some((c, _)), Some((z, w))) => c.lone_weight(*z, w, name) + if va.open > 0.0 { va.open * crate::biomes::Climate::lone_share(*z, name) } else { 0.0 },
                     _ => 0.0,
                 };
                 let lone = tree_density * open * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
@@ -837,6 +843,15 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                         }
                     }
                 }
+                // variants: the species a region favours or holds back
+                if va != crate::biomes::VaryAt::NONE {
+                    for w in weights.iter_mut() {
+                        let name = if w.0 == ARCH_SNAG { "snag" } else { tree_name(w.0) };
+                        if !name.is_empty() {
+                            w.1 *= va.sp(name);
+                        }
+                    }
+                }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
                 if total <= 1e-5 {
                     continue; // nothing on the biome's list grows here
@@ -871,6 +886,9 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     scale *= 0.62; // suppressed understorey tree
                 }
                 let mut scale = scale.clamp(0.38, 1.5);
+                if va.size != 1.0 {
+                    scale = (scale * va.size).clamp(0.38, 1.9); // thickets of young trees, old growth of big ones
+                }
                 if let Some(f) = fl {
                     if f.size_variance != 1.0 {
                         scale = (0.8 + (scale - 0.8) * f.size_variance).clamp(0.3, 2.2);
@@ -943,6 +961,30 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
                     (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
+                // variants: more or less undergrowth and loose stone, and the kinds a region favours
+                if va != crate::biomes::VaryAt::NONE {
+                    for e in table.iter_mut() {
+                        if e.0 == ARCH_ROCK || e.0 == ARCH_DRYSTONE || e.0 == ARCH_FROSTBLOCK {
+                            e.1 *= va.rocks;
+                        } else {
+                            let kind = match e.0 {
+                                ARCH_FERN => "fern",
+                                ARCH_BUSH => "bush",
+                                ARCH_SAPLING => "sapling",
+                                ARCH_TWIGS => "twigs",
+                                ARCH_HERB => "herb",
+                                ARCH_FLOWER => "flower",
+                                ARCH_MUSHROOM => "mushroom",
+                                ARCH_TALLGRASS => "tallgrass",
+                                ARCH_FLOWER2 => "flower2",
+                                ARCH_SAGEBRUSH => "sagebrush",
+                                ARCH_BUNCHGRASS => "bunchgrass",
+                                a => tree_name(a),
+                            };
+                            e.1 *= va.under * va.sp(kind);
+                        }
+                    }
+                }
                 // flora dials: stones and undergrowth, each kind by its name
                 let mut size = [1.0f32; 15];
                 if let Some(f) = fl {
@@ -1545,6 +1587,51 @@ mod site_tests {
     }
 
     /// Prints which tree-layer plants stand around a biome's review site: `cargo test --release census_at -- --ignored --nocapture`
+    /// Map of the variants inside the biomes round a site (seed 7, all biomes, as the scenes/biomes/site_*.json worlds):
+    /// `SITE=lat,lon SPAN=3000 cargo test --release variant_map -- --ignored --nocapture`. Site frame, north up,
+    /// L lush, S sparse, O other, : old, . plain; lower case (or blank) where another biome than the site's rules, ~ water.
+    #[test]
+    #[ignore]
+    fn variant_map() {
+        use crate::universe::{Cosmos, Universe};
+        let (lat, lon): (f64, f64) = match std::env::var("SITE") { Ok(v) => { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) } _ => (-19.633115117618505, 32.19240803698064) };
+        let span: f64 = std::env::var("SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(3000.0);
+        // (SHOWCASE=2.5 SEED=244 SITE=0,0 is the world of scenes/showcase.json)
+        let seed: u32 = std::env::var("SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
+        let mut u = Universe::default_system(seed, 320_000.0);
+        let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+        terra.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        if let Some(km) = std::env::var("SHOWCASE").ok().and_then(|v| v.parse().ok()) {
+            terra.climate = Some(crate::biomes::ClimateRules { showcase_km: km, ..Default::default() });
+        }
+        let cosmos = Cosmos::build(u, seed, 40.0).unwrap();
+        let site = cosmos.site(cosmos.home, lat, lon);
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        let c = body.climate.as_ref().unwrap();
+        let at = |x: f64, z: f64| {
+            let d = site.dir(x, z);
+            let h = body.height_dir(d, &[]);
+            let cp = c.point(&body, crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), h);
+            (c.name(cp, (h - body.zero_level()).max(0.0), 0.0), crate::biomes::Climate::variant(cp), h)
+        };
+        let mut home = at(0.0, 0.0);
+        // (BIOME=name maps that biome's patches instead of the one at the site)
+        if let Some(i) = std::env::var("BIOME").ok().and_then(|n| crate::biomes::find(&n)) {
+            home.0 = crate::biomes::BIOMES[i].name;
+        }
+        println!("site {lat},{lon}: {} at {:.0} m, sea {:.0}; x runs east from {:.0} to {:.0}, rows from z = {:.0} (north) down", home.0, home.2, body.sea_level, -span, span, -span);
+        let step = span / 30.0;
+        for j in -30..=30 {
+            let mut row = String::new();
+            for i in -30..=30 {
+                let (name, vw, h) = at(i as f64 * step, j as f64 * step);
+                let ch = if h < body.sea_level { '~' } else if vw[2] > 0.5 { 'O' } else if vw[0] > 0.5 { 'L' } else if vw[1] > 0.5 { 'S' } else if vw[3] > 0.5 { ':' } else { '.' };
+                row.push(if ch == '~' { ch } else if name == home.0 { ch } else if ch == ':' || ch == '.' { ' ' } else { ch.to_ascii_lowercase() });
+            }
+            println!("{row}  z {:.0}", j as f64 * step);
+        }
+    }
+
     #[test]
     #[ignore]
     fn census_at() {

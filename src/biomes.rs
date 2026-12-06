@@ -126,6 +126,132 @@ pub struct BiomeDef {
     pub open: f32,
     /// plants by species name with relative density; unknown names are skipped
     pub vegetation: &'static [(&'static str, f32)],
+    // ---- variants: the different country inside one biome (see `Pole`)
+    /// the dense, lush or wet end: closed forest and thicket, tall grass, shrub tundra, cactus and shrub desert
+    pub lush: Pole,
+    /// the thin, dry or stony end: open woodland, short grass with bare soil, fellfield, stone pavement
+    pub sparse: Pole,
+    /// country of another kind that lies in patches of its own: meadows in a forest, the dune sea, groves on a prairie, pools
+    pub other: Pole,
+    /// old stands (plants only): few big trees, little under them
+    pub old: Pole,
+}
+
+/// One variant of a biome: what a region of it differs by from the biome's own row. A biome has four
+/// (`lush`, `sparse`, `other`, `old`); slow fields of the seed (`Climate::variant`) say how much of each
+/// rules a place, so one biome holds regions a few hundred metres to a few kilometres across that look
+/// different, with soft borders. The ground values are added to the row (the terrain and grass shaders
+/// read the sum); the plant values change what forest.rs places. `AUTO` derives a mild variant from the row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pole {
+    /// true = derive this variant from the biome's row (`auto_pole`); the other fields are ignored
+    pub auto: bool,
+    // ---- ground: added to the row's value of the same name
+    pub grass_cover: f32,
+    pub grass_height: f32,
+    pub forest: f32,
+    pub scrub: f32,
+    pub sand: f32,
+    pub stones: f32,
+    pub bare_rock: f32,
+    pub pools: f32,
+    pub wet: f32,
+    // ---- plants
+    /// multiplier on how closely the trees of the woods stand
+    pub stand: f32,
+    /// added to the chance per tree cell of a lone tree, cactus or shrub outside the woods (-1 = none at all)
+    pub open: f32,
+    /// multiplier on the undergrowth (ferns, bushes, herbs, flowers, tall grass, low shrubs)
+    pub under: f32,
+    /// multiplier on loose stones
+    pub rocks: f32,
+    /// multiplier on the size of the trees
+    pub size: f32,
+    /// species favoured or held back here: multipliers on their weight
+    pub species: &'static [(&'static str, f32)],
+}
+
+/// A variant that changes nothing; write `Pole { forest: 0.3, ..NP }`.
+pub const NP: Pole = Pole { auto: false, grass_cover: 0.0, grass_height: 0.0, forest: 0.0, scrub: 0.0, sand: 0.0, stones: 0.0, bare_rock: 0.0, pools: 0.0, wet: 0.0, stand: 1.0, open: 0.0, under: 1.0, rocks: 1.0, size: 1.0, species: &[] };
+/// A variant derived from the biome's own row (the default of every row).
+pub const AUTO: Pole = Pole { auto: true, ..NP };
+
+/// The four variants every forest biome shares: closed young forest, open woodland with grass between
+/// the trees, meadow clearings, old growth.
+const WOODS: [Pole; 4] = [
+    Pole { forest: 0.35, grass_cover: -0.10, stand: 1.5, under: 1.5, size: 0.86, species: &[("birch", 1.8), ("birch2", 1.8), ("sapling", 1.6), ("larch", 1.5), ("bamboo", 2.5), ("banana", 1.6), ("tree_fern", 1.6), ("fern", 1.4)], ..NP },
+    Pole { forest: -0.30, grass_height: 0.15, stones: 0.08, stand: 0.55, open: 0.012, under: 0.8, species: &[("oak", 1.5), ("pine", 1.6), ("scots_pine", 1.8), ("acacia", 1.5), ("baobab", 2.0), ("fern", 0.5), ("mushroom", 0.5), ("tallgrass", 1.6), ("flower", 1.5)], ..NP },
+    Pole { forest: -0.52, grass_cover: 0.15, grass_height: 0.30, stand: 0.6, open: 0.003, under: 1.3, species: &[("tallgrass", 2.0), ("flower", 2.0), ("flower2", 2.0), ("bush", 1.5), ("fern", 0.4)], ..NP },
+    Pole { stand: 0.5, under: 0.6, size: 1.38, species: &[("beech", 1.8), ("fir", 1.6), ("spruce", 1.3), ("kapok", 2.5), ("fig", 1.6), ("mahogany", 1.4), ("birch", 0.4), ("birch2", 0.4), ("sapling", 0.4), ("snag", 2.0), ("mosspad", 1.6), ("mushroom", 1.6)], ..NP },
+];
+
+/// The mild variants of a row that names none: thicker and thinner cover, bare patches, older trees.
+pub fn auto_pole(d: &BiomeDef, k: usize) -> Pole {
+    let wooded = if d.forest > 0.1 { 1.0 } else { 0.0 };
+    match k {
+        0 => Pole { grass_cover: 0.3 * d.grass_cover * (1.0 - d.grass_cover), grass_height: 0.2 * d.grass_height, forest: 0.2 * wooded, scrub: 0.5 * d.scrub * (1.0 - d.scrub), stones: -0.4 * d.stones, stand: 1.25, open: d.open, under: 1.6, rocks: 0.7, ..NP },
+        1 => Pole { grass_cover: -0.3 * d.grass_cover, grass_height: -0.25 * d.grass_height, forest: -0.25 * wooded * d.forest, scrub: -0.4 * d.scrub, stones: 0.3 * d.stones * (1.0 - d.stones) + 0.05 * (1.0 - d.sand) * (1.0 - d.snow), stand: 0.6, open: -0.6 * d.open, under: 0.5, rocks: 1.4, ..NP },
+        2 => Pole { grass_cover: -0.7 * d.grass_cover, forest: -0.6 * d.forest, scrub: -0.7 * d.scrub, stand: 0.3, open: -0.8 * d.open, under: 0.3, ..NP },
+        _ => Pole { stand: 0.55, under: 0.7, size: 1.3, ..NP },
+    }
+}
+
+/// The variants of a biome in the order lush, sparse, other, old, with `AUTO` resolved.
+pub fn poles_of(d: &BiomeDef) -> [Pole; 4] {
+    let p = [d.lush, d.sparse, d.other, d.old];
+    std::array::from_fn(|k| if p[k].auto { auto_pole(d, k) } else { p[k] })
+}
+
+/// Names of the variants, in the order of `poles_of`.
+pub const POLES: [&str; 4] = ["lush", "sparse", "other", "old"];
+/// Values per climate cell that the shaders read for the variants (`vary_rows`), in vec4s.
+pub const VARY_VEC4: usize = 7;
+
+/// The ground part of a biome's variants as the shaders read it, scaled by the `variation` dial `k`:
+/// per variant (lush, sparse, other) two rows (grass cover, grass height, forest, scrub) and
+/// (sand, stones, bare rock, pools), then one row with the wetness of the three.
+fn vary_rows(d: &BiomeDef, k: f32) -> [Vec4; VARY_VEC4] {
+    let p = poles_of(d);
+    let mut o = [Vec4::ZERO; VARY_VEC4];
+    for i in 0..3 {
+        o[i * 2] = Vec4::new(p[i].grass_cover, p[i].grass_height, p[i].forest, p[i].scrub) * k;
+        o[i * 2 + 1] = Vec4::new(p[i].sand, p[i].stones, p[i].bare_rock, p[i].pools) * k;
+    }
+    o[6] = Vec4::new(p[0].wet, p[1].wet, p[2].wet, 0.0) * k;
+    o
+}
+
+/// The plants of a variant blend at one place (see `Climate::vary_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VaryAt {
+    pub stand: f32,
+    pub open: f32,
+    pub under: f32,
+    pub rocks: f32,
+    pub size: f32,
+    /// biome whose variants rule here, and how much of each (already times the dial)
+    biome: usize,
+    w: [f32; 4],
+}
+
+impl VaryAt {
+    pub const NONE: VaryAt = VaryAt { stand: 1.0, open: 0.0, under: 1.0, rocks: 1.0, size: 1.0, biome: 0, w: [0.0; 4] };
+    /// Multiplier on the weight of a species or undergrowth kind here.
+    pub fn sp(&self, name: &str) -> f32 {
+        if self.w == [0.0; 4] {
+            return 1.0;
+        }
+        let p = poles_of(&BIOMES[self.biome]);
+        let mut m = 1.0;
+        for k in 0..4 {
+            if self.w[k] > 0.0 {
+                if let Some((_, x)) = p[k].species.iter().find(|(n, _)| *n == name) {
+                    m *= (1.0 + (x - 1.0) * self.w[k]).max(0.0);
+                }
+            }
+        }
+        m
+    }
 }
 
 const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static str) -> BiomeDef {
@@ -158,6 +284,10 @@ const fn b(name: &'static str, aliases: &'static [&'static str], about: &'static
         stand: 1.0,
         open: 0.0,
         vegetation: &[],
+        lush: AUTO,
+        sparse: AUTO,
+        other: AUTO,
+        old: AUTO,
     }
 }
 
@@ -171,64 +301,108 @@ pub static BIOMES: &[BiomeDef] = &[
         stand: 0.0, open: 0.0, ..b("ice_sheet", &["ice", "ice_cap", "glacier", "polar"], "permanent ice and snow") },
     BiomeDef { temp: (0.14, 0.07), moist: (0.45, 0.35), grass_tint: [1.0, 0.77, 0.46], grass_cover: 0.56, grass_height: 0.35, bare: [0.30, 0.29, 0.25], stones: 0.45, snow: 0.28, wet: 0.25, pools: 0.07, scrub: 0.55, scrub_tint: [0.088, 0.050, 0.030], forest: 0.02, conifer: 0.5,
         vegetation: &[("dwarf_birch", 2.5), ("dwarf_willow", 2.5), ("heather", 0.8), ("mosspad", 3.0), ("pebbles", 1.5), ("herb", 0.2)],
-        stand: 0.0, open: 0.1, ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
+        stand: 0.0, open: 0.1, lush: Pole { grass_cover: 0.25, grass_height: 0.15, scrub: 0.30, stones: -0.25, under: 1.7, open: 0.10, rocks: 0.6, ..NP },
+        sparse: Pole { grass_cover: -0.38, scrub: -0.38, stones: 0.40, bare_rock: 0.18, under: 0.35, open: -0.08, rocks: 1.6, species: &[("mosspad", 0.6)], ..NP },
+        other: Pole { grass_cover: 0.25, grass_height: 0.25, scrub: -0.35, stones: -0.30, pools: 0.22, wet: 0.45, under: 0.5, rocks: 0.4, ..NP }, old: NP,
+        ..b("tundra", &["arctic_tundra"], "treeless cold plains: sedge, moss, lichen, frost-heaved stones, snow patches") },
     BiomeDef { temp: (0.27, 0.07), moist: (0.55, 0.3), grass_tint: [0.74, 0.80, 0.62], grass_cover: 0.8, grass_height: 0.6, bare: [0.13, 0.10, 0.07], stones: 0.2, snow: 0.08, wet: 0.2, scrub: 0.3, scrub_tint: [0.034, 0.048, 0.027], forest: 0.82, conifer: 0.92,
         vegetation: &[("spruce", 1.0), ("spruce2", 0.8), ("pine", 0.6), ("larch", 0.6), ("fir", 0.5), ("scots_pine", 0.3), ("birch", 0.3), ("cones", 2.0), ("twigs", 1.2), ("mosspad", 2.0), ("mushroom", 1.5), ("fern", 0.5), ("sapling", 0.6), ("herb", 0.5), ("leaflitter", 0.5)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("taiga", &["boreal_forest", "boreal"], "boreal conifer forest: spruce, pine, larch, moss and bilberry floor") },
     // ------------------------------------------------------------ cool and temperate
     BiomeDef { temp: (0.38, 0.06), moist: (0.62, 0.2), grass_tint: [0.86, 0.92, 0.80], grass_height: 0.8, stones: 0.25, forest: 0.78, conifer: 0.85,
         vegetation: &[("spruce", 0.8), ("fir", 1.0), ("pine2", 0.6), ("scots_pine", 0.3), ("larch", 0.4), ("birch", 0.1), ("cones", 1.6), ("twigs", 1.0), ("mosspad", 1.0), ("fern", 0.7), ("herb", 0.8), ("mushroom", 1.0), ("sapling", 0.8), ("tallgrass", 0.6), ("flower", 0.8), ("pebbles", 1.3)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("montane_conifer_forest", &["montane_forest", "montane"], "mountain conifer forest below the tree line") },
     BiomeDef { temp: (0.50, 0.07), moist: (0.62, 0.12), forest: 0.62, conifer: 0.08,
         vegetation: &[("oak", 1.0), ("oak2", 0.7), ("beech", 1.0), ("maple", 0.7), ("birch", 0.5), ("fern", 1.0), ("bush", 1.0), ("sapling", 1.0), ("tallgrass", 1.0), ("flower", 1.0), ("flower2", 1.0), ("herb", 1.0), ("mushroom", 1.0), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.0), ("cones", 1.0), ("turf", 1.0)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("temperate_broadleaf_forest", &["temperate_forest", "forest", "broadleaf_forest", "deciduous_forest"], "oak, beech and maple woods with meadows and glades (the engine's home look)") },
     BiomeDef { temp: (0.42, 0.06), moist: (0.50, 0.12), grass_tint: [0.94, 0.97, 0.90], forest: 0.66, conifer: 0.5,
         vegetation: &[("oak", 0.6), ("beech", 0.6), ("birch", 0.8), ("birch2", 0.5), ("pine", 0.8), ("spruce", 0.7), ("maple", 0.4), ("fir", 0.3), ("fern", 0.8), ("bush", 0.8), ("sapling", 1.0), ("tallgrass", 0.9), ("flower", 0.8), ("flower2", 0.8), ("herb", 1.0), ("mushroom", 1.2), ("leaflitter", 1.0), ("twigs", 1.0), ("mosspad", 1.2), ("cones", 1.0), ("turf", 1.0)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("temperate_mixed_forest", &["mixed_forest"], "broadleaves and conifers together") },
     BiomeDef { temp: (0.48, 0.08), moist: (0.92, 0.10), grass_tint: [0.72, 0.98, 0.70], grass_height: 1.2, bare: [0.10, 0.08, 0.05], wet: 0.45, scrub: 0.35, scrub_tint: [0.022, 0.050, 0.018], forest: 0.95, conifer: 0.7,
         vegetation: &[("fir", 1.0), ("spruce", 0.8), ("spruce2", 0.6), ("larch", 0.2), ("maple", 0.4), ("tree_fern", 0.2), ("fern", 2.5), ("mosspad", 3.0), ("mushroom", 2.0), ("twigs", 1.2), ("cones", 1.0), ("leaflitter", 0.6), ("sapling", 0.8), ("herb", 1.2), ("bush", 0.6), ("turf", 0.6)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
     BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.22, 1.03, 0.58], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
         vegetation: &[("oak", 0.3), ("willow", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
-        stand: 0.5, open: 0.002, ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
+        stand: 0.5, open: 0.002, lush: Pole { grass_height: 0.35, under: 1.8, species: &[("tallgrass", 1.6), ("flower", 1.5), ("flower2", 1.5)], ..NP },
+        sparse: Pole { grass_cover: -0.30, grass_height: -0.70, stones: 0.12, under: 0.35, open: -1.0, ..NP },
+        other: Pole { forest: 0.30, scrub: 0.30, grass_height: -0.2, open: 0.02, under: 1.2, species: &[("bush", 3.0), ("oak", 1.5)], ..NP }, old: NP,
+        ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
     BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.50, 1.20, 0.74], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
         vegetation: &[("pebbles", 2.0), ("bunchgrass", 2.0), ("sagebrush", 0.3)],
-        stand: 0.0, open: 0.0, ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
+        stand: 0.0, open: 0.0, lush: Pole { grass_cover: 0.35, grass_height: 0.35, stones: -0.15, under: 1.8, ..NP },
+        sparse: Pole { grass_cover: -0.32, grass_height: -0.15, stones: 0.25, bare_rock: 0.08, under: 0.4, rocks: 1.5, ..NP },
+        other: Pole { scrub: 0.40, grass_cover: -0.10, under: 1.5, species: &[("sagebrush", 4.0), ("bunchgrass", 0.7)], ..NP }, old: NP,
+        ..b("steppe", &["cold_steppe", "shortgrass"], "dry short-grass plains with bare soil between the tufts") },
     BiomeDef { temp: (0.36, 0.07), moist: (0.78, 0.10), grass_tint: [1.05, 0.80, 0.60], grass_cover: 0.92, grass_height: 0.45, bare: [0.07, 0.055, 0.05], stones: 0.25, wet: 0.3, pools: 0.04, scrub: 0.62, scrub_tint: [0.062, 0.040, 0.048], forest: 0.03, conifer: 0.6,
         vegetation: &[("heather", 2.0), ("birch", 0.02), ("scots_pine", 0.01), ("fern", 0.5), ("mosspad", 1.5), ("pebbles", 1.2)],
-        stand: 0.05, open: 0.5, ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
+        stand: 0.05, open: 0.5, lush: Pole { scrub: 0.30, grass_height: 0.20, stones: -0.10, under: 1.4, open: 0.25, species: &[("birch", 8.0), ("scots_pine", 10.0), ("fern", 2.0)], ..NP },
+        sparse: Pole { scrub: -0.48, grass_height: -0.10, stones: 0.25, bare_rock: 0.10, under: 0.4, open: -0.3, species: &[("heather", 0.25)], ..NP },
+        other: Pole { scrub: -0.35, grass_cover: -0.30, pools: 0.14, wet: 0.45, under: 0.5, open: -0.4, species: &[("heather", 0.4), ("mosspad", 1.8)], ..NP }, old: NP,
+        ..b("heath", &["moorland", "moor", "heathland"], "windswept heather and coarse grass on peat, with rock showing through") },
     // ------------------------------------------------------------ warm and dry
     BiomeDef { temp: (0.66, 0.06), moist: (0.36, 0.08), grass_tint: [1.45, 1.18, 0.66], grass_cover: 0.5, grass_height: 0.55, bare: [0.36, 0.29, 0.20], stones: 0.45, bare_rock: 0.14, rock_tint: [1.22, 1.14, 1.0], arid: 0.6, scrub: 0.42, scrub_tint: [0.034, 0.046, 0.026], forest: 0.15, conifer: 0.25,
         vegetation: &[("oak", 0.7), ("scots_pine", 0.6), ("pine", 0.3), ("fan_palm", 0.08), ("yucca", 0.1), ("bush", 1.6), ("pebbles", 2.0), ("twigs", 0.6), ("herb", 0.4)],
-        stand: 0.6, open: 0.05, ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
+        stand: 0.6, open: 0.05, lush: Pole { scrub: 0.42, forest: 0.32, stones: -0.15, stand: 1.3, under: 1.6, open: 0.03, ..NP },
+        sparse: Pole { scrub: -0.22, forest: -0.15, grass_cover: -0.20, stones: 0.30, bare_rock: 0.22, under: 0.5, rocks: 1.5, ..NP },
+        other: Pole { scrub: -0.36, forest: -0.15, grass_cover: 0.35, grass_height: 0.25, stones: -0.20, under: 0.6, open: -0.03, ..NP }, old: NP,
+        ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
     BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.06, conifer: 0.0,
         vegetation: &[("acacia", 1.0), ("baobab", 0.08), ("tallgrass", 1.5), ("pebbles", 1.0), ("twigs", 0.5)],
-        stand: 0.35, open: 0.012, ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
+        stand: 0.35, open: 0.012, lush: Pole { grass_cover: 0.12, grass_height: 0.20, under: 1.6, open: -0.006, ..NP },
+        sparse: Pole { grass_cover: -0.40, grass_height: -0.85, stones: 0.15, under: 0.4, open: -0.008, ..NP },
+        other: Pole { forest: 0.22, scrub: 0.25, grass_height: -0.3, stand: 1.3, open: 0.035, under: 1.3, species: &[("acacia", 1.4), ("baobab", 1.8)], ..NP }, old: NP,
+        ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
     BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.42, 1.05, 0.54], grass_cover: 0.62, grass_height: 0.8, bare: [0.37, 0.27, 0.17], stones: 0.05, arid: 0.45, scrub: 0.14, scrub_tint: [0.078, 0.062, 0.042], forest: 0.5, conifer: 0.0,
         vegetation: &[("mahogany", 0.5), ("acacia", 1.0), ("fig", 0.15), ("baobab", 0.12), ("snag", 0.32), ("bush", 0.4), ("leaflitter", 2.6), ("twigs", 2.2), ("sapling", 0.3), ("pebbles", 1.0)],
-        stand: 0.38, open: 0.02, ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
+        stand: 0.38, open: 0.02, lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
+        ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
     BiomeDef { temp: (0.90, 0.10), moist: (0.88, 0.14), grass_tint: [0.55, 0.95, 0.50], grass_cover: 0.42, grass_height: 1.5, bare: [0.085, 0.055, 0.038], wet: 0.6, scrub: 0.5, scrub_tint: [0.018, 0.044, 0.015], forest: 1.0, conifer: 0.0,
         vegetation: &[("kapok", 0.5), ("mahogany", 1.2), ("fig", 0.8), ("fan_palm", 0.3), ("coconut_palm", 0.2), ("banana", 0.5), ("tree_fern", 0.6), ("bamboo", 0.4), ("fern", 3.0), ("bush", 2.0), ("sapling", 2.0), ("leaflitter", 1.6), ("twigs", 1.5), ("mushroom", 1.5), ("mosspad", 1.5), ("herb", 1.5)],
+        lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("tropical_rainforest", &["rainforest", "jungle", "tropical"], "closed evergreen jungle on red clay, dripping wet") },
     BiomeDef { temp: (0.80, 0.14), moist: (0.06, 0.07), grass_cover: 0.02, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.52, 0.36, 0.20], sand: 1.0, rock_tint: [1.35, 1.0, 0.72], arid: 1.0,
         vegetation: &[("date_palm", 0.04), ("acacia", 0.10), ("barrel_cactus", 0.4), ("prickly_pear", 0.3), ("yucca", 0.2), ("pebbles", 0.6)],
-        stand: 0.0, open: 0.002, dunes: 1.0, ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
+        stand: 0.0, open: 0.002, dunes: 1.0,
+        lush: Pole { grass_cover: 0.10, scrub: 0.20, sand: -0.30, stones: 0.15, open: 0.045, under: 3.0, species: &[("acacia", 2.5), ("date_palm", 2.0)], ..NP },
+        sparse: Pole { sand: -0.78, stones: 0.78, bare_rock: 0.22, scrub: 0.05, open: 0.006, rocks: 2.5, species: &[("date_palm", 0.0), ("acacia", 0.3)], ..NP },
+        other: Pole { grass_cover: -0.02, open: -1.0, under: 0.0, rocks: 0.0, ..NP }, old: NP,
+        ..b("hot_desert", &["desert", "sand_desert", "dunes", "erg"], "sand seas: dunes and rippled sand, almost nothing grows") },
     BiomeDef { temp: (0.70, 0.12), moist: (0.13, 0.06), grass_cover: 0.05, grass_tint: [1.4, 1.0, 0.5], grass_height: 0.4, bare: [0.40, 0.24, 0.15], sand: 0.35, stones: 0.8, bare_rock: 0.5, rock_tint: [1.45, 0.88, 0.62], arid: 1.0,
         vegetation: &[("saguaro", 0.3), ("barrel_cactus", 0.5), ("prickly_pear", 0.5), ("yucca", 0.3), ("pebbles", 4.0), ("sagebrush", 0.5), ("bunchgrass", 0.6)],
-        stand: 0.0, open: 0.03, ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
+        stand: 0.0, open: 0.03, lush: Pole { grass_cover: 0.12, scrub: 0.28, stones: -0.15, bare_rock: -0.25, open: 0.06, under: 2.0, ..NP },
+        sparse: Pole { stones: -0.25, bare_rock: 0.42, sand: -0.20, open: -0.025, under: 0.3, ..NP },
+        other: Pole { sand: 0.55, stones: -0.55, bare_rock: -0.42, open: -0.022, under: 0.4, rocks: 0.3, ..NP }, old: NP,
+        ..b("rocky_desert", &["badlands", "hamada", "stone_desert"], "bare red rock, gravel plains and banded badlands") },
     BiomeDef { temp: (0.68, 0.10), moist: (0.24, 0.06), grass_tint: [1.40, 1.02, 0.56], grass_cover: 0.30, grass_height: 0.5, bare: [0.38, 0.27, 0.17], sand: 0.4, stones: 0.35, rock_tint: [1.25, 0.98, 0.78], arid: 0.85, scrub: 0.3, scrub_tint: [0.080, 0.082, 0.060], forest: 0.03,
         vegetation: &[("joshua_tree", 0.2), ("yucca", 0.7), ("prickly_pear", 0.5), ("acacia", 0.05), ("barrel_cactus", 0.2), ("pebbles", 3.0), ("twigs", 1.5), ("sagebrush", 2.0), ("bunchgrass", 2.0)],
-        stand: 0.0, open: 0.07, ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
+        stand: 0.0, open: 0.07, lush: Pole { grass_cover: 0.25, grass_height: 0.15, scrub: 0.30, stones: -0.10, open: 0.10, under: 1.8, species: &[("joshua_tree", 2.0), ("acacia", 3.0)], ..NP },
+        sparse: Pole { grass_cover: -0.20, scrub: -0.20, stones: 0.32, bare_rock: 0.12, open: -0.04, under: 0.45, rocks: 1.6, ..NP },
+        other: Pole { grass_cover: -0.28, scrub: -0.28, sand: 0.45, stones: -0.30, open: -0.065, under: 0.12, rocks: 0.3, ..NP }, old: NP,
+        ..b("semi_arid_shrubland", &["shrubland", "scrub", "semi_desert", "outback"], "widely spaced shrubs and bunch grass on dusty ground") },
     // ------------------------------------------------------------ azonal (see AZONAL for the order)
     BiomeDef { temp: (0.6, 0.45), moist: (0.6, 0.45), altitude: (0.0, 12.0), slope: (0.0, 5.0), coast: 12.0, grass_tint: [0.85, 1.08, 0.72], grass_cover: 0.9, grass_height: 1.3, bare: [0.19, 0.16, 0.11], wet: 0.4, pools: 0.10, forest: 0.4,
         vegetation: &[("willow", 1.0), ("birch", 0.3), ("maple", 0.2), ("tallgrass", 2.0), ("fern", 0.6), ("bush", 0.8), ("herb", 1.0), ("flower", 0.8), ("flower2", 0.8), ("pebbles", 1.5), ("twigs", 0.8), ("leaflitter", 0.8), ("sapling", 0.6)],
-        stand: 1.0, open: 0.06, ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
+        stand: 1.0, open: 0.06, lush: Pole { forest: 0.45, stand: 1.3, under: 1.4, ..NP },
+        sparse: Pole { forest: -0.35, grass_cover: -0.50, stones: 0.50, sand: 0.3, under: 0.4, open: -0.04, rocks: 1.8, ..NP },
+        other: Pole { forest: -0.35, grass_height: 0.30, pools: 0.10, wet: 0.3, under: 1.3, open: -0.03, ..NP }, old: NP,
+        ..b("river_floodplain", &["floodplain", "riparian"], "level ground along rivers and lakes: lush grass, willows, silt") },
     BiomeDef { temp: (0.65, 0.35), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [0.82, 0.96, 0.50], grass_cover: 0.9, grass_height: 1.7, bare: [0.07, 0.065, 0.045], wet: 0.9, pools: 0.5, forest: 0.04,
         vegetation: &[("willow", 0.3), ("tallgrass", 3.0), ("turf", 1.0)],
-        stand: 0.5, open: 0.01, ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
+        stand: 0.5, open: 0.01, lush: Pole { forest: 0.35, pools: -0.30, open: 0.05, under: 1.3, ..NP },
+        sparse: Pole { pools: 0.35, grass_cover: -0.30, under: 0.5, open: -1.0, ..NP },
+        other: Pole { grass_cover: -0.60, grass_height: -0.8, pools: 0.10, under: 0.2, open: -1.0, ..NP }, old: NP,
+        ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
     BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [1.0, 0.80, 0.46], grass_cover: 0.9, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, pools: 0.3, scrub: 0.4, scrub_tint: [0.058, 0.040, 0.028], forest: 0.02, conifer: 0.9,
         vegetation: &[("dwarf_birch", 0.3), ("scots_pine", 0.1), ("heather", 0.2), ("mosspad", 4.0)],
-        stand: 0.3, open: 0.04, ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
+        stand: 0.3, open: 0.04, lush: Pole { scrub: 0.32, pools: -0.20, grass_height: 0.15, open: 0.10, under: 1.5, ..NP },
+        sparse: Pole { pools: 0.32, scrub: -0.30, under: 0.5, open: -1.0, ..NP },
+        other: Pole { scrub: -0.38, pools: -0.14, grass_cover: 0.10, under: 0.6, open: -0.03, species: &[("mosspad", 1.5)], ..NP }, old: NP,
+        ..b("bog", &["peat_bog", "muskeg", "mire"], "cold waterlogged peat: sphagnum, cotton grass, black pools") },
     BiomeDef { temp: (0.6, 0.5), moist: (0.5, 0.5), altitude: (0.0, 3.5), slope: (0.0, 10.0), coast: 3.5, grass_cover: 0.05, grass_tint: [1.0, 1.0, 0.7], grass_height: 0.7, bare: [0.60, 0.52, 0.38], sand: 1.0,
         vegetation: &[("coconut_palm", 1.0), ("fan_palm", 0.15), ("pebbles", 2.5), ("twigs", 0.4)],
         stand: 0.0, open: 0.035, ..b("sandy_beach", &["beach", "shore"], "pale sand above the waterline") },
@@ -242,7 +416,10 @@ pub static BIOMES: &[BiomeDef] = &[
         stand: 0.0, open: 0.0, ..b("salt_flat", &["salt_pan", "playa", "salar"], "dead-level white salt crust in desert basins") },
     BiomeDef { temp: (0.15, 0.2), moist: (0.5, 0.5), altitude: (900.0, 9000.0), grass_tint: [0.85, 0.80, 0.55], grass_cover: 0.3, grass_height: 0.3, bare: [0.20, 0.19, 0.18], stones: 0.9, bare_rock: 0.6, snow: 0.62, rock_tint: [0.95, 0.97, 1.02],
         vegetation: &[("dwarf_willow", 0.3), ("scots_pine", 0.05), ("pebbles", 4.0), ("mosspad", 1.0), ("herb", 0.3)],
-        stand: 0.0, open: 0.01, ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
+        stand: 0.0, open: 0.01, lush: Pole { grass_cover: 0.45, grass_height: 0.20, stones: -0.45, bare_rock: -0.32, scrub: 0.12, under: 2.0, rocks: 0.5, ..NP },
+        sparse: Pole { grass_cover: -0.22, stones: 0.10, bare_rock: -0.25, under: 0.3, rocks: 1.6, ..NP },
+        other: Pole { grass_cover: -0.26, stones: -0.40, bare_rock: 0.36, under: 0.3, rocks: 0.5, ..NP }, old: NP,
+        ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
     BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], arid: 0.5, forest: 0.02,
         vegetation: &[("fern", 0.1), ("pebbles", 3.0)],
         stand: 0.0, open: 0.0, ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
@@ -482,6 +659,8 @@ pub struct Climate {
     pub cell_biome: [u8; GRID * GRID],
     /// `LUT_CELLS` x `LUT_VEC4` values: the climate cells row by row (moisture major), then the azonal rows
     pub lut: Vec<Vec4>,
+    /// `LUT_CELLS` x `VARY_VEC4` values: the variants of each cell's biome (`vary_rows`), times the `variation` dial
+    pub vary: Vec<Vec4>,
 }
 
 impl Climate {
@@ -508,6 +687,7 @@ impl Climate {
             showcase: if rules.showcase_km > 0.0 { showcase_cell(body.radius, rules.showcase_km) } else { 0.0 },
             cell_biome: [0; GRID * GRID],
             lut: vec![Vec4::ZERO; LUT_CELLS * LUT_VEC4],
+            vary: vec![Vec4::ZERO; LUT_CELLS * VARY_VEC4],
         };
         for (k, name) in AZONAL.iter().enumerate() {
             let i = find(name).expect("azonal biome in the table");
@@ -596,7 +776,82 @@ impl Climate {
             let j = GRID * GRID + k;
             c.lut[j * LUT_VEC4..(j + 1) * LUT_VEC4].copy_from_slice(&rows);
         }
+        c.set_variation(None);
         Ok(c)
+    }
+
+    /// Index into `BIOMES` of the biome whose row a table cell holds.
+    fn biome_of_cell(&self, j: usize) -> usize {
+        let nz = GRID * GRID;
+        if j < nz { self.cell_biome[j] as usize } else { find(AZONAL[j - nz]).unwrap() }
+    }
+
+    /// Fills the variant table for a `flora` block's `variation` dial (1 without one, 0 = one look per biome).
+    pub fn set_variation(&mut self, f: Option<&Flora>) {
+        for j in 0..LUT_CELLS {
+            let i = self.biome_of_cell(j);
+            let k = f.map(|f| f.per[i].as_ref().unwrap_or(&f.base).variation).unwrap_or(1.0);
+            self.vary[j * VARY_VEC4..(j + 1) * VARY_VEC4].copy_from_slice(&vary_rows(&BIOMES[i], k));
+        }
+    }
+
+    /// How much of each variant of the biome rules a place: (lush, sparse, other, old), each 0 to 1.
+    /// Two slow fields the climate already carries (the local variation, 2.7 km and finer, and the
+    /// lava fields' noise, 4.7 km and finer) span a warped map of the land; two wave patterns laid over
+    /// that map cut it into irregular patches some 400 m to 1.5 km across. The first runs from sparse
+    /// to lush, the second from old stands to country of the other kind, which takes the place over.
+    /// About a fifth of the land goes to each of lush, sparse and other, a quarter stays the plain biome.
+    /// Twin of `variant_weights` in planet.wgsl (which has no use for the fourth).
+    pub fn variant(cp: ClimatePoint) -> [f32; 4] {
+        let s1 = (cp.local * 4.0 + 0.6).sin() * (cp.lava * 3.0 - 0.4).cos();
+        let s2 = (cp.lava * 3.6 + 2.0).sin() * (cp.local * 3.2 + 1.1).sin();
+        let other = smoothstep(0.30, 0.50, s2);
+        let lush = smoothstep(0.12, 0.32, s1) * (1.0 - other);
+        let sparse = smoothstep(0.22, 0.42, -s1) * (1.0 - other);
+        [lush, sparse, other, smoothstep(0.25, 0.45, -s2)]
+    }
+
+    fn vary_cell(&self, j: usize) -> [Vec4; VARY_VEC4] {
+        let mut o = [Vec4::ZERO; VARY_VEC4];
+        o.copy_from_slice(&self.vary[j * VARY_VEC4..(j + 1) * VARY_VEC4]);
+        o
+    }
+
+    /// What the variants add to the ground of table cell `j` for the weights `vw`: (grass cover, grass
+    /// height, forest, scrub), (sand, stones, bare rock, pools) and the wetness.
+    fn vary_add(&self, j: usize, vw: [f32; 4]) -> (Vec4, Vec4, f32) {
+        let r = self.vary_cell(j);
+        let (side, ws) = if vw[1] > 0.0 { (2, vw[1]) } else { (0, vw[0]) };
+        (r[side] * ws + r[4] * vw[2], r[side + 1] * ws + r[5] * vw[2], r[6].x * vw[0] + r[6].y * vw[1] + r[6].z * vw[2])
+    }
+
+    /// The plants of the variants at a place: `zonal` and `w` as for `stand`, `vw` from `variant`,
+    /// `k` the `variation` dial there.
+    pub fn vary_at(&self, zonal: usize, w: &[f32; AZONAL.len()], vw: [f32; 4], k: f32) -> VaryAt {
+        // (the azonal biome that rules the spot has its own variants; elsewhere the zonal one's)
+        let nz = zonal_count();
+        let biome = w.iter().enumerate().filter(|(_, x)| **x > 0.5).max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| nz + i).unwrap_or(zonal);
+        let p = poles_of(&BIOMES[biome]);
+        let mut v = VaryAt { biome, w: vw.map(|x| x * k), ..VaryAt::NONE };
+        for i in 0..4 {
+            let x = v.w[i];
+            if x > 0.0 {
+                v.stand *= (1.0 + (p[i].stand - 1.0) * x).max(0.0);
+                v.under *= (1.0 + (p[i].under - 1.0) * x).max(0.0);
+                v.rocks *= (1.0 + (p[i].rocks - 1.0) * x).max(0.0);
+                v.size *= (1.0 + (p[i].size - 1.0) * x).max(0.3);
+                v.open += p[i].open * x;
+            }
+        }
+        v
+    }
+
+    /// Share of a species among the trees and tall plants a biome lists (for lone plants a variant adds).
+    pub fn lone_share(biome: usize, species: &str) -> f32 {
+        let d = &BIOMES[biome];
+        let all: f32 = d.vegetation.iter().filter(|(n, _)| !COVER_KINDS.contains(n)).map(|(_, x)| *x).sum();
+        let own = d.vegetation.iter().find(|(n, _)| *n == species).map(|(_, x)| *x).unwrap_or(0.0);
+        if all > 0.0 { own / all } else { 0.0 }
     }
 
     /// The table for the showcase layout: each cell of `SHOWCASE` gets its biome (a biome that is not
@@ -723,6 +978,15 @@ impl Climate {
         for k in 0..LUT_VEC4 {
             v[k] = c00[k].lerp(c10[k], fx).lerp(c01[k].lerp(c11[k], fx), fy);
         }
+        // the variants of the biomes here: what they add is blended exactly as the rows are
+        let vw = Self::variant(cp);
+        let varied = vw[0] + vw[1] + vw[2] > 0.0;
+        let mut add = (Vec4::ZERO, Vec4::ZERO, 0.0);
+        if varied {
+            let (j, q) = (y0 * GRID + x0, |j: usize| self.vary_add(j, vw));
+            let (a, b, c, d) = (q(j), q(j + 1), q(j + GRID), q(j + GRID + 1));
+            add = (a.0.lerp(b.0, fx).lerp(c.0.lerp(d.0, fx), fy), a.1.lerp(b.1, fx).lerp(c.1.lerp(d.1, fx), fy), (a.2 + (b.2 - a.2) * fx) + ((c.2 + (d.2 - c.2) * fx) - (a.2 + (b.2 - a.2) * fx)) * fy);
+        }
         // inside one biome the forest still follows the temperature: more conifers towards the cold
         v[3].y = (v[3].y + ((0.36 - cp.temp) * 1.5).clamp(-0.15, 0.6)).clamp(0.0, 1.0);
         let w = self.azonal_weights(cp, alt, slope);
@@ -732,7 +996,22 @@ impl Climate {
                 for i in 0..LUT_VEC4 {
                     v[i] = v[i].lerp(row[i], *wk);
                 }
+                if varied {
+                    let a = self.vary_add(GRID * GRID + k, vw);
+                    add = (add.0.lerp(a.0, *wk), add.1.lerp(a.1, *wk), add.2 + (a.2 - add.2) * *wk);
+                }
             }
+        }
+        if varied {
+            v[0].w = (v[0].w + add.0.x).clamp(0.0, 1.0);
+            v[2].w = (v[2].w + add.0.y).clamp(0.1, 2.0);
+            v[3].x = (v[3].x + add.0.z).clamp(0.0, 1.0);
+            v[5].w = (v[5].w + add.0.w).clamp(0.0, 1.0);
+            v[1].w = (v[1].w + add.1.x).clamp(0.0, 1.0);
+            v[4].x = (v[4].x + add.1.y).clamp(0.0, 1.0);
+            v[4].y = (v[4].y + add.1.z).clamp(0.0, 1.0);
+            v[4].z = (v[4].z + add.1.w).clamp(0.0, 1.0);
+            v[3].w = (v[3].w + add.2).clamp(0.0, 1.0);
         }
         BiomeSample::from_rows(&v)
     }
@@ -806,9 +1085,9 @@ impl Climate {
 
     /// Per-biome grass heights of a `flora` block, relative to the body's own (which the shader applies everywhere).
     pub fn scale_grass(&mut self, f: &Flora) {
-        let nz = GRID * GRID;
+        self.set_variation(Some(f));
         for j in 0..LUT_CELLS {
-            let i = if j < nz { self.cell_biome[j] as usize } else { find(AZONAL[j - nz]).unwrap() };
+            let i = self.biome_of_cell(j);
             if let Some(p) = &f.per[i] {
                 let v = &mut self.lut[j * LUT_VEC4 + 2];
                 v.w = (v.w * p.grass_height / f.base.grass_height).clamp(0.3, 1.7);
@@ -861,6 +1140,8 @@ pub fn catalogue() -> serde_json::Value {
                                "stones": d.stones, "bare_rock": d.bare_rock, "rock_tint": d.rock_tint, "snow": d.snow, "wetness": d.wet,
                                "pools": d.pools, "aridity": d.arid, "scrub": d.scrub, "scrub_colour": d.scrub_tint},
                     "forest": d.forest, "conifer_share": d.conifer,
+                    "variants": poles_of(d).iter().zip(POLES).map(|(p, n)| serde_json::json!({"name": n, "ground_added": {"grass_cover": p.grass_cover, "grass_height": p.grass_height, "forest": p.forest, "scrub": p.scrub, "sand": p.sand, "stones": p.stones, "bare_rock": p.bare_rock, "pools": p.pools, "wetness": p.wet},
+                        "plants": {"stand": p.stand, "lone_plants_added": p.open, "undergrowth": p.under, "loose_stones": p.rocks, "tree_size": p.size, "species": p.species.iter().map(|(s, w)| serde_json::json!({"species": s, "times": w})).collect::<Vec<_>>()}})).collect::<Vec<_>>(),
                     "vegetation": d.vegetation.iter().map(|(n, w)| serde_json::json!({"species": n, "density": w})).collect::<Vec<_>>(),
                 })
             })
@@ -873,7 +1154,7 @@ pub fn catalogue() -> serde_json::Value {
 // ---------------------------------------------------------------------------------------------
 
 /// The dials of a `flora` block with their allowed range. All default to 1 (no change).
-pub const FLORA_KNOBS: [(&str, f32, f32, &str); 8] = [
+pub const FLORA_KNOBS: [(&str, f32, f32, &str); 9] = [
     ("tree_scale", 0.2, 6.0, "size of trees and tall plants (an instance can be at most 4 times its model, so big values level off)"),
     ("tree_density", 0.0, 4.0, "how many trees stand per area"),
     ("size_variance", 0.0, 3.0, "spread between small and veteran trees (0 = all the same size)"),
@@ -882,6 +1163,7 @@ pub const FLORA_KNOBS: [(&str, f32, f32, &str); 8] = [
     ("grass_height", 0.2, 3.0, "height of the grass blades"),
     ("rock_scale", 0.2, 6.0, "size of loose stones and boulders"),
     ("rock_density", 0.0, 5.0, "how many loose stones lie about"),
+    ("variation", 0.0, 2.0, "how different the regions inside one biome are (dense and open woods, meadows, dune sea and cactus desert...): 0 = every biome looks the same all over, 1 = as the biome library says"),
 ];
 
 /// Named sets of dials: (name, aliases, about, knobs, species weights). Add a row to add a preset.
@@ -1029,7 +1311,7 @@ impl FloraRules {
             *self = FloraRules { preset: Some(named(n)?), ..Default::default() };
             return Ok(());
         }
-        let o = v.as_object().ok_or("flora: expected a preset name or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species, biomes, fauna_scale} (each optional), or null")?;
+        let o = v.as_object().ok_or("flora: expected a preset name or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species, biomes, fauna_scale} (each optional), or null")?;
         if let Some(p) = o.get("preset") {
             *self = FloraRules { preset: if p.is_null() { None } else { Some(named(p.as_str().ok_or("flora.preset: expected a name")?)?) }, ..Default::default() };
         }
@@ -1098,6 +1380,8 @@ pub struct FloraAt {
     pub grass_height: f32,
     pub rock_scale: f32,
     pub rock_density: f32,
+    /// how different the regions inside one biome are (0 = none, see `Pole`)
+    pub variation: f32,
     pub species: BTreeMap<String, f32>,
 }
 
@@ -1115,7 +1399,7 @@ impl FloraAt {
         }
         let k = |n: &str| knobs.get(n).copied().unwrap_or(1.0);
         species.retain(|_, v| *v != 1.0);
-        FloraAt { tree_scale: k("tree_scale"), tree_density: k("tree_density"), size_variance: k("size_variance"), undergrowth_scale: k("undergrowth_scale"), undergrowth_density: k("undergrowth_density"), grass_height: k("grass_height"), rock_scale: k("rock_scale"), rock_density: k("rock_density"), species }
+        FloraAt { tree_scale: k("tree_scale"), tree_density: k("tree_density"), size_variance: k("size_variance"), undergrowth_scale: k("undergrowth_scale"), undergrowth_density: k("undergrowth_density"), grass_height: k("grass_height"), rock_scale: k("rock_scale"), rock_density: k("rock_density"), variation: k("variation"), species }
     }
 
     /// Weight of a plant by name (1 where the block does not mention it).
@@ -1128,7 +1412,7 @@ impl FloraAt {
 
     fn json(&self) -> serde_json::Value {
         serde_json::json!({"tree_scale": self.tree_scale, "tree_density": self.tree_density, "size_variance": self.size_variance, "undergrowth_scale": self.undergrowth_scale, "undergrowth_density": self.undergrowth_density,
-            "grass_height": self.grass_height, "rock_scale": self.rock_scale, "rock_density": self.rock_density, "species": self.species})
+            "grass_height": self.grass_height, "rock_scale": self.rock_scale, "rock_density": self.rock_density, "variation": self.variation, "species": self.species})
     }
 }
 
@@ -1603,6 +1887,107 @@ mod tests {
         };
         assert_eq!(body_of(cpu, "pub fn azonal_weights", "\n    }\n"), body_of(src, "fn azonal_weights", "\n}\n"), "azonal rules differ between biomes.rs and planet.wgsl");
         assert_eq!(body_of(cpu, "pub fn point(&self", "\n    }\n"), body_of(src, "fn climate_point", "\n}\n"), "climate model differs between biomes.rs and planet.wgsl");
+        // the variants inside a biome: the same fields, thresholds and limits on both sides
+        assert!(src.contains(&format!("const VARY_VEC4: i32 = {VARY_VEC4};")));
+        assert!(src.contains(&format!("rows: array<vec4f, {}>", 8 * LUT_CELLS * VARY_VEC4)));
+        // (the fourth variant, old stands, changes plants only: the shader has no use for it)
+        assert_eq!(body_of(cpu, "pub fn variant(cp", "\n    }\n")[..16], body_of(src, "fn variant_weights", "\n}\n")[..], "variant fields differ between biomes.rs and planet.wgsl");
+        let clamps = |s: &str, a: &str, e: &str| body_of(s, a, e);
+        assert_eq!(clamps(cpu, "v[0].w = (v[0].w + add.0.x)", "BiomeSample::from_rows"), clamps(src, "v[0].w = clamp(v[0].w + add.a.x", "return BiomeSample"), "variant limits differ between biomes.rs and planet.wgsl");
+    }
+
+    /// Every biome has regions that differ, the `variation` dial scales them and 0 gives the plain rows back.
+    #[test]
+    fn variants_inside_a_biome() {
+        let body = planet(11, &BiomeSel::Name("all".into()));
+        let c = body.climate.as_ref().unwrap();
+        let flat = body.clone().with_flora(&FloraRules::try_from(serde_json::json!({"variation": 0.0})).unwrap()).unwrap();
+        let c0 = flat.climate.as_ref().unwrap();
+        assert!(c0.vary.iter().all(|v| *v == Vec4::ZERO) && c.vary.iter().any(|v| *v != Vec4::ZERO));
+        assert_eq!(c.lut, c0.lut);
+        // with the dial at 0 a sample is the blend of the rows alone, whatever the fields say
+        let mut plain = (**c).clone();
+        plain.vary.iter_mut().for_each(|v| *v = Vec4::ZERO);
+        let mut rng = procgen::Rng::new(5);
+        let (mut differ, mut n) = (0, 0);
+        let mut share = [0.0f32; 5];
+        for _ in 0..4000 {
+            let cp = ClimatePoint { temp: rng.next() as f32, moist: rng.next() as f32, lava: (rng.next() * 2.0 - 1.0) as f32, local: (rng.next() * 2.0 - 1.0) as f32 };
+            let (alt, slope) = (rng.next() as f32 * 60.0, rng.next() as f32 * 0.1);
+            let (a, b0, b1) = (plain.sample(cp, alt, slope), c0.sample(cp, alt, slope), c.sample(cp, alt, slope));
+            assert_eq!(a, b0);
+            let vw = Climate::variant(cp);
+            assert!(vw.iter().all(|x| (0.0..=1.0).contains(x)) && vw[0] * vw[1] == 0.0 && vw[2] * vw[3] == 0.0);
+            if vw[0] + vw[1] + vw[2] == 0.0 {
+                assert_eq!(a, b1);
+            }
+            for v in [b1.grass_cover, b1.forest, b1.scrub, b1.sand, b1.stones, b1.bare_rock, b1.pools, b1.wet] {
+                assert!((0.0..=1.0).contains(&v));
+            }
+            // colours, snow and the conifer share are the biome's own everywhere
+            assert!(a.grass_tint == b1.grass_tint && a.bare == b1.bare && a.rock_tint == b1.rock_tint && a.snow == b1.snow && a.conifer == b1.conifer && a.arid == b1.arid);
+            n += 1;
+            differ += (a != b1) as i32;
+        }
+        assert!(differ * 3 > n, "only {differ} of {n} places differ from the plain biome");
+        // the fields as the planet really has them: every variant holds a fair share of the land
+        let mut land = 0.0;
+        for _ in 0..6000 {
+            let z = rng.next() * 2.0 - 1.0;
+            let a = rng.next() * std::f64::consts::TAU;
+            let dir = DVec3::new((1.0 - z * z).sqrt() * a.cos(), z, (1.0 - z * z).sqrt() * a.sin());
+            let h = body.height_dir(dir, &[]);
+            if h < body.sea_level {
+                continue;
+            }
+            let vw = Climate::variant(c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h));
+            land += 1.0;
+            for k in 0..4 {
+                share[k] += (vw[k] > 0.5) as i32 as f32;
+            }
+            share[4] += (vw[0] + vw[1] + vw[2] < 0.1) as i32 as f32;
+        }
+        let share = share.map(|x| x / land);
+        println!("land where a variant rules: lush {:.2} sparse {:.2} other {:.2} old {:.2}, plain {:.2}", share[0], share[1], share[2], share[3], share[4]);
+        assert!(share.iter().all(|x| *x > 0.08 && *x < 0.5), "{share:?}");
+        // the desert's variants are what they are meant to be: a dune sea without plants, stone pavement, cactus country
+        let d = find("hot_desert").unwrap();
+        let one = planet(11, &BiomeSel::Name("hot_desert".into()));
+        let c1 = one.climate.as_ref().unwrap();
+        // (a place in the fields where variant `k` rules alone; 4 = none does)
+        let field = |k: usize| {
+            let mut r = procgen::Rng::new(3);
+            loop {
+                let (lava, local) = ((r.next() * 2.0 - 1.0) as f32, (r.next() * 2.0 - 1.0) as f32);
+                let vw = Climate::variant(ClimatePoint { temp: 0.5, moist: 0.5, lava, local });
+                if (0..4).all(|i| vw[i] == if i == k { 1.0 } else { 0.0 }) {
+                    return (lava, local);
+                }
+            }
+        };
+        let at = |k: usize| {
+            let (lava, local) = field(k);
+            let cp = ClimatePoint { temp: 0.8, moist: 0.06, lava, local };
+            (c1.sample(cp, 50.0, 0.0), c1.vary_at(d, &[0.0; AZONAL.len()], Climate::variant(cp), 1.0))
+        };
+        let (dune, reg, cactus, plain) = (at(2), at(1), at(0), at(4));
+        assert!(dune.0.sand == 1.0 && dune.0.grass_cover == 0.0 && dune.0.scrub == 0.0 && BIOMES[d].open + dune.1.open <= 0.0 && dune.1.under == 0.0 && dune.1.rocks == 0.0);
+        assert!(reg.0.stones > 0.7 && reg.0.sand < 0.3 && cactus.0.scrub > 0.15 && cactus.1.open > 0.03 && cactus.1.sp("acacia") > 2.0);
+        assert!(plain.0 == BiomeSample::from_rows(&rows_of(&BIOMES[d])) && plain.1.open == 0.0 && plain.1.stand == 1.0 && plain.1.sp("acacia") == 1.0);
+        // a forest: closed, open, meadow, old growth
+        let f = find("temperate_broadleaf_forest").unwrap();
+        let w = planet(11, &BiomeSel::Name("forest".into()));
+        let cw = w.climate.as_ref().unwrap();
+        let at = |k: usize| {
+            let (lava, local) = field(k);
+            let cp = ClimatePoint { temp: 0.5, moist: 0.62, lava, local };
+            (cw.sample(cp, 50.0, 0.0), cw.vary_at(f, &[0.0; AZONAL.len()], Climate::variant(cp), 1.0))
+        };
+        let (dense, open, meadow, old) = (at(0), at(1), at(2), at(3));
+        assert!(dense.0.forest > 0.9 && open.0.forest < 0.4 && meadow.0.forest < 0.2 && old.0.forest == BIOMES[f].forest);
+        assert!(dense.1.stand > 1.3 && dense.1.size < 0.9 && open.1.stand < 0.7 && old.1.size > 1.3 && old.1.sp("beech") > 1.5);
+        // the catalogue names them
+        assert_eq!(catalogue()[0]["variants"].as_array().unwrap().len(), 4);
     }
 }
 
