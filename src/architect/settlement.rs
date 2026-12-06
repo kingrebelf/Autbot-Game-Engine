@@ -195,6 +195,8 @@ struct Gen<'a> {
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
     /// roads already lined with plots, and the radius they were lined to
     plotted: BTreeMap<usize, f32>,
+    /// plots wanted when a trial housing showed the first estimate was short (0 = estimate)
+    plot_target: usize,
 }
 
 pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
@@ -264,7 +266,7 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         notes,
         stats: json!({}),
     };
-    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None, plotted: BTreeMap::new() };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None, plotted: BTreeMap::new(), plot_target: 0 };
     gn.water_field(centre, half);
     gn.square(centre, radius);
     gn.road_network(centre, radius);
@@ -273,15 +275,26 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     gn.plots(centre, radius, households, mean_hh);
     // needs first: when the streets do not give every household a plot, lay out more lanes
     // (back lanes, closes, side streets) and then let the place spread a little, as towns do
-    let need_plots = ((households as f32 / mean_hh) * 1.25) as usize + 4;
+    let mut need_plots = ((households as f32 / mean_hh) * 1.25) as usize + 4;
     let grown = radius;
+    let mut housed = false;
     if gn.rs.roads.pattern != "cluster" && gn.rs.roads.pattern != "none" {
         let infill = if gn.rs.roads.lane_class.is_empty() { gn.rs.roads.street_class.clone() } else { gn.rs.roads.lane_class.clone() };
         // big places are planned as a core; their infill is bounded so planning stays quick
         let rounds = if grown > 1500.0 { 0 } else if core && grown > 500.0 { 3 } else { 6 };
         for round in 0..rounds {
             if gn.plan.plots.len() >= need_plots {
-                break;
+                // enough plots on paper: try the housing, and keep it if everyone has a home
+                let snap = (gn.plan.clone(), gn.rng.clone());
+                let left = gn.housing(households);
+                if left <= 0 {
+                    housed = true;
+                    break;
+                }
+                (gn.plan, gn.rng) = snap;
+                let got = (households as i64 - left).max(1) as f32;
+                need_plots = ((gn.plan.plots.len() as f32 * households as f32 / got) * 1.1) as usize + 4;
+                gn.plot_target = need_plots;
             }
             if round >= 2 && !core && radius < grown * 1.5 {
                 radius = (radius * 1.12).min(grown * 1.5);
@@ -291,7 +304,7 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
             gn.prune_plots();
             gn.plots(centre, radius, households, mean_hh);
         }
-        if gn.plan.plots.len() < need_plots && gn.rs.layout.alley_m > 0.0 {
+        if !housed && gn.plan.plots.len() < need_plots && gn.rs.layout.alley_m > 0.0 {
             gn.alley_plots(centre, radius, need_plots);
         }
         if radius > grown {
@@ -299,16 +312,26 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
             gn.plan.notes.push(format!("The place spread from {grown:.0} m to {radius:.0} m to house everyone."));
         }
     }
-    gn.housing(households);
+    if !housed {
+        gn.housing(households);
+    }
     if !opt.essentials_only {
         gn.services(centre, radius, pop);
         gn.fields(centre, radius, pop);
     } else {
         gn.water_points();
     }
-    // repair: anything the validator rejects is removed (never shipped broken)
+    // the planning cache is an approximation: seat every building on the true ground
+    for b in gn.plan.buildings.iter_mut() {
+        let (lo, hi, _) = footprint_ground(ground, &b.obb);
+        if b.floor_y < hi + 0.15 {
+            b.floor_y = hi + 0.3;
+        }
+        b.ground_min = b.ground_min.min(lo);
+    }
+    // repair: anything the validator rejects on the true ground is removed (never shipped broken)
     for _ in 0..4 {
-        let report = validate::settlement(&gn.plan, rs, &cache);
+        let report = validate::settlement(&gn.plan, rs, ground);
         let bad: Vec<usize> = report.errors.iter().filter_map(|e| e.building).collect();
         let bad_roads: Vec<usize> = report.errors.iter().filter_map(|e| e.road).collect();
         if bad.is_empty() && bad_roads.is_empty() {
@@ -359,22 +382,26 @@ pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &
         if hc < wl + rs.site.flood_freeboard_m {
             continue;
         }
-        let mut ok = 0;
+        // buildable share, the heart of the place counting most (the square, church and
+        // market go there)
+        let (mut ok, mut wsum) = (0.0f32, 0.0f32);
         let mut tot = 0;
         let mut hsum = 0.0;
         for k in 0..24 {
             let b = k as f32 * std::f32::consts::TAU / 24.0;
-            for rr in [0.3, 0.6, 0.9] {
+            for rr in [0.1f32, 0.3, 0.6, 0.9] {
                 let p = c + Vec2::new(b.cos(), b.sin()) * radius * rr;
+                let w = 1.6 - rr;
                 tot += 1;
+                wsum += w;
                 let h = g.height(p.x, p.y);
                 hsum += h;
                 if h > wl + rs.site.flood_freeboard_m && g.slope_deg(p.x, p.y) <= rs.site.max_building_slope_deg {
-                    ok += 1;
+                    ok += w;
                 }
             }
         }
-        let buildable = ok as f32 / tot as f32;
+        let buildable = ok / wsum.max(1e-6);
         // water distance by rays
         let mut wd = 3000.0f32;
         for k in 0..16 {
@@ -697,18 +724,28 @@ impl Gen<'_> {
         let wl = self.g.water_level();
         for p in pts {
             if self.g.height(p.x, p.y) < wl + 0.3 {
-                if run.len() >= 2 {
-                    let r = run.clone();
-                    self.add_road(class, &r, role);
-                }
-                run.clear();
+                let r = std::mem::take(&mut run);
+                self.add_road_pieces(class, &r, role);
             } else {
                 run.push(p);
             }
         }
-        if run.len() >= 2 {
-            self.add_road(class, &run, role);
+        self.add_road_pieces(class, &run, role);
+    }
+
+    /// A straight street that breaks a rule as a whole (too steep somewhere) is built in the
+    /// pieces that keep the rules, as grid towns on hills do (stepped streets, dead ends).
+    fn add_road_pieces(&mut self, class: &str, pts: &[Vec2], role: &str) {
+        if pts.len() < 2 || self.add_road(class, pts, role).is_some() {
+            return;
         }
+        if geom::poly_len(pts) < 50.0 || pts.len() < 3 {
+            return;
+        }
+        let m = pts.len() / 2;
+        let (a, b) = (pts[..=m].to_vec(), pts[m..].to_vec());
+        self.add_road_pieces(class, &a, role);
+        self.add_road_pieces(class, &b, role);
     }
 
     /// Side streets branching off existing roads, curving to join others.
@@ -1309,7 +1346,7 @@ impl Gen<'_> {
             self.compounds(centre, radius, households);
             return;
         }
-        let need = ((households as f32 / mean_hh) * 1.25) as usize + 4;
+        let need = (((households as f32 / mean_hh) * 1.25) as usize + 4).max(self.plot_target);
         let l = self.rs.layout.clone();
         let art = self.rs.roads.arterial_class.clone();
         // main streets first: they fill up first in real towns
@@ -1441,9 +1478,10 @@ impl Gen<'_> {
                 let Some((rid, _, _, _)) = self.nearest_road(p0) else { continue };
                 for side in [-1.0f32, 1.0] {
                     // fronts on the alleys above and below the pair
-                    let c = p0 + Vec2::new(0.0, side * d * 0.5);
+                    // self-built rows are never quite straight
+                    let c = p0 + Vec2::new(self.rng.range([-0.4, 0.4]), side * d * 0.5 + self.rng.range([-0.3, 0.3]));
                     let face = Vec2::new(0.0, -side); // the plot frame faces away from its front
-                    let o = obb_from(c, f, d, geom::seg_angle(face));
+                    let o = obb_from(c, f * 0.97, d * 0.97, geom::seg_angle(face) + self.rng.range([-0.07, 0.07]));
                     if !self.free(&o.grow(-0.05), 0.0, None) || self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
                         continue;
                     }
@@ -1549,12 +1587,13 @@ impl Gen<'_> {
         }
     }
 
-    fn housing(&mut self, households: u32) {
+    /// Homes for every household, richest first within fair shares. Returns the households left.
+    fn housing(&mut self, households: u32) -> i64 {
         let tiers: Vec<String> = super::TIERS.iter().rev().map(|s| s.to_string()).collect();
         let mut left = households as i64;
         let total_plots = self.plan.plots.len();
         if total_plots == 0 {
-            return;
+            return households as i64;
         }
         let l = self.rs.layout.clone();
         // households per tier
@@ -1662,6 +1701,7 @@ impl Gen<'_> {
                 }
             }
         }
+        let without_lodgers = left;
         // still short: households share houses (lodgers, tenements, subdivided homes), at most
         // doubling up, poorest homes first, as crowded towns always have
         if left > 0 {
@@ -1697,6 +1737,8 @@ impl Gen<'_> {
             self.plan.notes.push(format!("{left} households could not be housed on the buildable land in this radius."));
         }
         self.plan.plots.retain(|p| p.used);
+        // what the plots alone could not house (lodgers are the last resort, not the plan)
+        without_lodgers
     }
 
     /// A home of the tier's mix on a plot: the type the dice pick first, then the others from
