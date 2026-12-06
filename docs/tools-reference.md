@@ -254,6 +254,9 @@ Also accepted as `spawn`.
 | `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
 | `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
 | `upright` | boolean | no | A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false. |
+| `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
+| `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
+| `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -288,6 +291,9 @@ Change fields of one entity. Only the fields you pass change.
 | `restitution` | number | no | Bounce, 0 (none) to 1 (perfect). Default: from the material. Range 0 to 1. |
 | `friction` | number | no | Sliding friction coefficient. Default: from the material. Range 0 to 10. |
 | `upright` | boolean | no | A dynamic entity that never tips over: it falls, slides and is pushed but does not rotate. Default false. |
+| `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
+| `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
+| `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
 
 Returns: `{id}`
 
@@ -549,7 +555,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1489,4 +1495,40 @@ Every widget on screen with all its fields.
 No parameters.
 
 Returns: `{id: {kind, anchor, offset, size, text, color, background, scale, value, max, visible, seconds, layer}}`
+
+## animation
+
+### `list_animations`
+
+The clips of a glTF model (by entity id or by file): name and length in seconds.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
+| `mesh` | string | no | Or the model file itself. |
+
+Returns: `{mesh, clips: [{name, seconds}]}`
+
+### `play_animation`
+
+Play a clip on an entity with a glTF model (changing clip blends over 0.25 s). An empty clip stops and returns to the rest pose. Same as setting the entity's animation fields.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `clip` | string | yes | Clip name (list_animations), or "" to stop. |
+| `speed` | number | no | Playback speed, 1 as authored; negative plays backwards. Range -100 to 100. |
+| `once` | boolean | no | Play once and hold the last pose (event animation_finished) instead of looping. |
+
+Returns: `{id, clip, seconds}`
+
+### `animation_state`
+
+What an animated entity is playing: clip, time in it, length, whether it finished or is blending.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+
+Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
 

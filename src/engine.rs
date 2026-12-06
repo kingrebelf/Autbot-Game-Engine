@@ -161,6 +161,8 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Animated glTF entities and their models.
+    pub anims: crate::anim::Anims,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
     pub input_map: crate::input::InputMap,
     pub input_raw: crate::input::Raw,
@@ -256,6 +258,7 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            anims: Default::default(),
             input_map: Default::default(),
             input_raw: Default::default(),
             audio: Default::default(),
@@ -659,6 +662,10 @@ impl Engine {
         crate::savegame::tick(self, dt);
         // game UI: what scripts asked for, and toasts running out
         crate::game_ui::script_requests(self);
+        // skeletons and moving parts of glTF models
+        let t = crate::perf::Stopwatch::new();
+        crate::anim::tick(self, dt);
+        self.renderer.perf.cpu("sim animation", t.ms());
         self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
@@ -1182,7 +1189,13 @@ impl Engine {
                     continue;
                 }
             }
-            let Some(mesh) = self.mesh_for(&e.mesh) else { continue };
+            let mesh = match self.anims.inst.get(&e.id) {
+                Some(i) if i.mesh == e.mesh => i.range,
+                _ => {
+                    let Some(m) = self.mesh_for(&e.mesh) else { continue };
+                    m
+                }
+            };
             let rel = (b2r * wp + center).as_vec3();
             if rel.length() > 400_000.0 {
                 continue;
@@ -3283,7 +3296,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

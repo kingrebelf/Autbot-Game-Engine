@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Animation
+
+- glTF models play their **animation clips** (skeletons and moving parts), with a blend when the clip changes,
+  looping or once (`animation_finished`). Tools `list_animations`, `play_animation`, `animation_state`; entity
+  fields `animation`, `animation_speed`, `animation_once`; script functions `play_anim`, `play_anim_once`,
+  `stop_anim`, `set_anim_speed`, `get_anim`. Guide: [docs/ANIMATION.md](docs/ANIMATION.md).
+- glTF models now keep the colours of their **base colour textures** (sampled per vertex).
+
 ### Physics objects
 
 - Dynamic entities are now real rigid bodies (rapier): they **tumble, roll, stack and knock each other over**,

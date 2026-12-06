@@ -772,7 +772,7 @@ impl Renderer {
             ent_mesh_cpu.vertices.extend_from_slice(&m.vertices);
             ent_mesh_cpu.indices.extend_from_slice(&m.indices);
         }
-        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX });
+        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
         let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
 
         // --- text
@@ -1302,10 +1302,20 @@ impl Renderer {
         let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
         self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
         self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX });
+        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
         self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
         self.ent_meshes.insert(name.to_string(), r);
         r
+    }
+
+    /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame).
+    pub fn write_entity_vertices(&mut self, r: MeshRange, verts: &[crate::treegen::Vertex]) {
+        let start = r.base_vertex.max(0) as usize;
+        if start + verts.len() > self.ent_mesh_cpu.vertices.len() {
+            return;
+        }
+        let size = std::mem::size_of::<crate::treegen::Vertex>();
+        self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
     }
 
     fn font_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
