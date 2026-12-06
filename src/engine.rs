@@ -906,6 +906,9 @@ impl Engine {
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
+        // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
+        let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
+        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 3500.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
         let sd = s.shadow_distance;
@@ -1210,7 +1213,7 @@ impl Engine {
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
-            style: [crate::settings::style_id(&s.style) as f32, dark, 0.0, 0.0],
+            style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             light: [s.ao, s.bounce, s.mist * (1.0 - night), 0.0],
