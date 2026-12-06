@@ -47,7 +47,11 @@ pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
     0.028, // pine: thick plates, deep furrows
     0.015, // spruce: lifted round scales
     0.006, // dead wood: weathering checks
-    0.0, 0.0, 0.0, 0.0, 0.0, // rings, rock, moss, bedrock, litter: flat (ground agent's to set)
+    0.0,   // cut wood (rings)
+    0.040, // rock: boulders (the terrain's rock is 5 cm, groundtex::GROUND_RELIEF)
+    0.0,   // moss
+    0.0,   // bedrock (outcrops): not yet traced, see the rock branch in veg.wgsl
+    0.0,   // litter
     0.016, // palm: stepped internodes with raised leaf-scar lips
     0.0,   // cactus: the ribs are geometry
     0.0,   // bamboo
@@ -821,6 +825,30 @@ pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
     })
 }
 
+/// Rebuild a rock layer's height map (and with it the normal map and cavity shade) so the relief rule
+/// has something to trace: broken faces lying at different levels, open joints between them, broad
+/// swells, weathering pits and grit. Colour and roughness are kept; the old fine height stays as detail.
+fn rock_relief(l: &Layer, bump: f32, s: u32) -> Layer {
+    let n = l.n;
+    let h: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (u, v) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
+            let (wu, wv) = (pfbm(u, v, 4, 4, 3, s + 1) * 0.06, pfbm(u, v, 4, 4, 3, s + 2) * 0.06);
+            let (f1, f2, id, _) = pworley_v(u + wu * 2.0, v + wv * 2.0, 5, 5, s + 3);
+            let joint = smoothstep(0.0, 0.07, f2 - f1 + pfbm(u, v, 30, 30, 2, s + 7) * 0.03);
+            let facet = 0.26 + 0.60 * id;
+            let lump = pfbm(u, v, 3, 3, 4, s + 4) * 0.16;
+            let pit = smoothstep(0.25, 0.6, pfbm(u, v, 24, 24, 3, s + 5)) * 0.10;
+            let grit = pfbm(u, v, 90, 90, 2, s + 6) * 0.035;
+            ((facet + lump - pit + grit) * (0.62 + 0.38 * joint) * (0.65 + 0.35 * l.a[i][3])).clamp(0.0, 1.0)
+        })
+        .collect();
+    let col: Vec<Vec3> = l.a.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+    let rough: Vec<f32> = l.b.iter().map(|p| p[2]).collect();
+    finish_surface(n, bump, &col, &h, &rough, None)
+}
+
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
@@ -844,6 +872,8 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_FIG as usize], 1.0), fig_texel)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
+    // The boulder rock was drawn as a speckled face with hairline cracks: almost no height to trace.
+    layers[SURF_ROCK as usize] = rock_relief(&layers[SURF_ROCK as usize], bump_for(SURF_RELIEF_M[SURF_ROCK as usize], 2.4), 811);
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
     for p in layers[SURF_DEAD as usize].a.iter_mut() {
         p[0] *= 0.42;
