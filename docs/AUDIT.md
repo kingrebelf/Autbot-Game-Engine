@@ -85,7 +85,7 @@ buildings, biomes and low-poly looks, the minimap) are not touched here.
 
 | Item | Status |
 |---|---|
-| 2 Save games | in progress |
+| 2 Save games | done ([SAVES.md](SAVES.md)) |
 | 3 Input mapping and gamepads | next |
 | 1 Audio | next |
 | 10 Profiler | planned |
