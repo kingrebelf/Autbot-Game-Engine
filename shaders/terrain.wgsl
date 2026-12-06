@@ -294,6 +294,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (op == 3u) {
             // a river (see terrain_layers in planet.wgsl); the water level kept in g_wl is that of p0
             reg[i] = vec3f(0.0);
+            if (g_river_off) { continue; }
             let land = s_hr - s_mtn_r - s_rug_r - s_carve_r;
             let rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
             var near = rv > vec3f(0.0);
@@ -405,6 +406,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
     let node = nodes[ni];
     let b = (node.info >> 4u) & 15u;
+    g_river_off = (node.info & 0x4000u) != 0u;
     let rot = body_rot(b);
     let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     var g = g0;

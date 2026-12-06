@@ -38,10 +38,12 @@ struct VOut {
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
 };
 
-@vertex
-fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
+// with_bed: the colour pass wants the depth of the water everywhere. The depth pre-pass (vs_depth) does
+// not, and so reads no terrain at all on nodes without a river: that is most of the water's cost.
+fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     let node = nodes[ni];
     let b = (node.info >> 4u) & 15u;
+    g_river_off = (node.info & 0x4000u) != 0u;
     let rot = body_rot(b);
     let sea = body_sea(b);
     var g = vec2f(f32(vid % 33u), f32(vid / 33u));
@@ -75,10 +77,12 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         }
         wl = g_wl;
         flow = g_rflow;
-    } else if (shape_on(b)) {
-        bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
-    } else {
-        bed = terrain_height(b, gp.wp, gp.dir);
+    } else if (with_bed) {
+        if (shape_on(b)) {
+            bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+        } else {
+            bed = terrain_height(b, gp.wp, gp.dir);
+        }
     }
     let rel = node.center_rel + rot * (gp.off + gp.dir * wl);
     var o: VOut;
@@ -90,6 +94,12 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.body = b;
     return o;
 }
+
+@vertex
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, true); }
+
+@vertex
+fn vs_depth(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, false); }
 
 fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;

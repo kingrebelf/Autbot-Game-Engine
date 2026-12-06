@@ -320,6 +320,9 @@ var<private> g_wl: f32 = 0.0;
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
 var<private> g_flow_on: bool = false;
+// Set from a terrain node's info (bit 14, BodyData::river_clear): no river layer changes anything on
+// the node, so they are skipped there.
+var<private> g_river_off: bool = false;
 
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
@@ -425,7 +428,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (op == 3u) {
             // a river: a blend whose share and target come from the distance to the river's line
             reg[i] = 0.0;
-            if (g_octcap < 3u) { continue; }
+            if (g_octcap < 3u || g_river_off) { continue; }
             // (most places are settled early: nothing to change here, or the line too far off even with
             // the bends still to come, which move it by at most 300, 160 and 45 m)
             let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
