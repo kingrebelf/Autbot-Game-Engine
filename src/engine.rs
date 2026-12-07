@@ -1156,7 +1156,8 @@ impl Engine {
                 morph_start: (cx - ox) as f32,
                 morph_end: (cy - oy) as f32,
                 pos_i: wp.i.to_array(),
-                info: face as u32,
+                // (bit 13: no alpine range or crag within 160 m, see BodyData::mountain_clear)
+                info: face as u32 | (data.mountain_clear(&[cam_dir], 400.0) as u32) << 13,
                 pos_f: wp.f.to_array(),
                 cell: GRASS_SPACING as f32,
             };
