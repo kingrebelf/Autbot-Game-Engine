@@ -40,6 +40,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     // so tufts stay put on the planet as the camera moves.
     if ((body_flags(0u) & 2u) == 0u) { tufts_w[ii] = out; return; }
     let node = PL.grass;
+    g_mtn_off = (node.info & 0x2000u) != 0u;
     // offset from the lattice origin cell (the origin is snapped so it rarely moves; the
     // camera's offset from it rides in the node's two morph fields)
     let go = vec2i(i32(ii % n_side), i32(ii / n_side)) - vec2i(i32(n_side / 2u)) + vec2i(i32(node.morph_start), i32(node.morph_end));

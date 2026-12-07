@@ -149,7 +149,8 @@ impl Terrain {
         // + canopy layer on top
         // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it)
         let clear = !river && arc < RIVER_WATER_ARC && d.river_clear(corners, &found, arc as f32);
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14);
+        // (13: no alpine range and no crag on it)
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }

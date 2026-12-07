@@ -4,6 +4,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Mountain types and canyon country
+- Mountains are no longer all smooth domes. A planet now has mountain belts (one field from the seed): some 15 km
+  wide, hundreds of kilometres long, winding and forking. Inside a belt the mountains are alpine ranges: ridged,
+  with sharp crests, spurs and horns, bare rock of the local rock type and valleys between, highest along the
+  belt's axis, with a lower ridge joining one massif to the next and a gap where a river crosses (new noise kind
+  `alpine`). Outside the belts the old rounded mountains stay as they were, as one type among others.
+- Crags: outcrops, tors and bands of cliff 10 to 45 m high break through the hills near the axis of a belt (new noise
+  kind `crag`), away from river valleys and the sea.
+- Snow no longer lies as a smooth cap: it breaks up on faces steeper than about 40 degrees and is gone by 55. Far
+  slopes of an alpine range show their rock.
+- Canyon country: new biome `canyonlands` (red sandstone tablelands with sagebrush and a few pines; aliases
+  `canyon_country`, `mesa_country`, `red_rock`, `plateau_desert`), and `rocky_desert` and `semi_arid_shrubland`
+  have a share of the same landform (new biome field `mesas`). A tableland 120 m above its surroundings, mesas and
+  buttes, trunk canyons with side canyons branching off, walls stepped into beds, rivers in canyons of their own.
+  The library has 27 biomes, so a planet made with `all` (the showcase world too) has canyon country and its other
+  biomes have moved a little.
+- Alpine ranges leave the coasts alone (they start 20 m above the sea and never lower land under it), and their
+  valleys go down to the land the mountains stand on, not below.
+- The climate and the biomes of the earthlike planet are unchanged; the spawn meadow and the site's origin (the
+  vertical slice scene) are as they were, with an alpine range on the spawn's horizon. Elsewhere heights changed:
+  the golden height hashes of `earthlike` and `biomes` were regenerated on purpose, and the biome test scenes
+  (`scenes/biomes/site_*.json`) were written again.
+- Cost: terrain nodes that no mountain belt touches are flagged by the CPU and skip the new layers. See the bench
+  numbers in the commit message.
+- `max_slope` and `cliffiness` below 1 hold the new landforms down like the old ones (no joining ridges, no canyons).
+
 ### Biomes within biomes
 - Every biome now has regions that differ, some 400 m to 1.5 km across with soft irregular borders. A hot desert
   has a dune sea of bare sand with no plants, cactus and shrub country with scattered trees, and stone pavement.
@@ -42,6 +68,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.
 - `query_terrain` and `terrain_info` report the local `rock`.
+- Rock relief by type: granite is cut into rounded slabs a few metres across that fall away to their joints and shed
+  shells in small steps (near view only: from across a valley it is massive, without a net); basalt on steep faces is
+  standing columns, each with its own facet, some a hand prouder than their neighbours and shading them, darker than
+  before and matte; level basalt stays a pavement of polygons. Sandstone beds lie flatter (they read as wind ripples).
+- River bluffs and other rock seen from above are no longer near black: the far ledge pattern was dark all through
+  with pale rims (now a shade per ledge and a thin undercut), ledge turf and soil take the colour of the ground around
+  instead of a fixed dark green, painted bed shadows are left off faces that are already in shade, and damp and
+  weathered rock is darkened less.
+- Rivers seen from more than about 4 km are tinted as water (dark blue-green, smooth) in the terrain itself, so they
+  read from altitude as rivers and not as pale beds.
 
 ### Fixes
 - Water tiles over deep water were dropped at the edge of the view, leaving small triangles of lake bed at the bottom of the screen. The tile bounds now reach the water surface.
