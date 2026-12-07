@@ -296,6 +296,76 @@ pub fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32, up: Vec3) -> f
     a
 }
 
+/// Alpine ranges, 0..1: a ridged multifractal on a warped domain. The crest lines of the first
+/// octave are the ranges (the warp bends and forks them); each further octave is weighted by what
+/// the ones before it left, so crests are sharp and carry spurs and horns while the valleys between
+/// stay smooth (the look erosion gives: aretes above cirques). Twin of alpine3 in planet.wgsl.
+pub fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
+    let wl = (1u64 << n) as f32 / k as f32;
+    let wv = vnoise3(p, k, n + 1, seed ^ 0xa1e5);
+    let q = p.add(Vec3::new(wv.y, wv.z, wv.w) * (wl * 0.30));
+    let mut a = 0.0;
+    let mut b = 0.5;
+    let mut wgt = 1.0f32;
+    for o in 0..octaves {
+        let x = noise_octave(q, k, n, o, seed).x;
+        let mut r = 1.0 - x.abs().min(1.0);
+        r = r * r * wgt;
+        wgt = (r * 2.0).clamp(0.0, 1.0);
+        a += b * r;
+        b *= 0.5;
+    }
+    a * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))
+}
+
+/// Where a planet's mountains are alpine ranges (1) and where they stay rounded (0), from how rugged the
+/// region is (`rugged_region`). Twin of alpine_region in planet.wgsl.
+pub fn alpine_region(r: f32) -> f32 {
+    smoothstep(-0.24, 0.0, r)
+}
+
+/// How rugged a place on the planet is (0.34 on the axis of a mountain belt, falling away to its sides): one field for
+/// the body, read by `alpine_region` and `crag_region`. The belts follow the zero lines of a noise 65 km to the cell, so
+/// they are some 15 km wide and run for hundreds of kilometres, winding and forking. Inside a belt the mountains are
+/// alpine ranges, highest along the axis, and the hills have crags; outside, the old rounded mountains and smooth
+/// hills. Twin of rugged_region in planet.wgsl.
+pub fn rugged_region(p: WPos, seed: u32) -> f32 {
+    0.34 - 2.4 * vnoise3(p, 1, 16, seed ^ RUGGED_SEED).x.abs()
+}
+pub const RUGGED_SEED: u32 = 0x2dfc51;
+
+/// Where a planet has crags (see `crag3`): its most rugged regions. Twin of crag_region in planet.wgsl.
+pub fn crag_region(r: f32) -> f32 {
+    smoothstep(0.10, 0.34, r)
+}
+/// The middle of a mountain belt (1 within some 2 km of its axis, 0 from about 8 km): where the alpine range
+/// is highest and runs on between the massifs. Twin of belt_core in planet.wgsl.
+pub fn belt_core(r: f32) -> f32 {
+    smoothstep(-0.10, 0.25, r)
+}
+/// How much of an alpine layer's mask the axis of a belt makes up for (see the layer loop).
+pub const ALPINE_JOIN: f32 = 2.6;
+
+/// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
+/// others have none (`crag_region`, applied by the layer loop); inside a region they come in groups
+/// about a kilometre across. An outcrop is a step with a wall a few metres wide, some with a second
+/// tier, and a blocky top. On a hillside the same step is a band of cliff. Twin of crag3 in planet.wgsl.
+pub fn crag3(p: WPos, k: i32, n: u32, seed: u32) -> f32 {
+    let m = smoothstep(-0.15, 0.35, vnoise3(p, 1, 10, seed ^ 0xc4ab).x);
+    if m <= 0.0 {
+        return 0.0;
+    }
+    let b = noise_octave(p, k, n, 0, seed).x + 0.45 * noise_octave(p, k, n, 1, seed).x + 0.22 * noise_octave(p, k, n, 2, seed).x;
+    let th = 0.50 - 0.22 * m;
+    let t1 = smoothstep(th, th + 0.07, b);
+    if t1 <= 0.0 {
+        return 0.0;
+    }
+    let t2 = smoothstep(th + 0.24, th + 0.30, b);
+    let top = 0.10 * noise_octave(p, k, n, 3, seed).x;
+    m * (t1 * (0.55 + top) + 0.40 * t2)
+}
+
 /// Impact craters: one bowl-with-rim per lattice cell, summed over octaves.
 /// Roughly [-1, 0.3].
 pub fn craters3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
@@ -354,6 +424,10 @@ pub enum NoiseKind {
     Erosion,
     Ridged,
     Craters,
+    /// ridged multifractal on a warped domain, 0..1: alpine ranges (see `alpine3`); skipped where its mask is not above 0
+    Alpine,
+    /// rock outcrops and cliff bands at human scale in regions of their own, 0..1 (see `crag3`); skipped where its mask is not above 0, and under water
+    Crag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -408,7 +482,9 @@ pub struct Layer {
     pub mask_bias: f32,
     pub mask_scale: f32,
     pub op: Op,
-    /// Blend: target height relative to sea level, and the optional height band
+    /// Blend: target height relative to sea level, and the optional height band.
+    /// Alpine: the share (0..1) of the mountain layers before it that the range replaces.
+    /// Crag: blend_lo..blend_hi are the heights above the sea over which crags come in (none on the sea bed).
     pub target: f32,
     pub blend_lo: f32,
     pub blend_hi: f32,
@@ -640,11 +716,19 @@ impl BodyData {
             // how steep the layer gets per metre of amplitude, roughly: 1 / wavelength, more for sharpened noise
             // (a valley cut is as steep as it is deep over the width of its wall; the weights 1.7 and 2 were
             // measured on the earthlike recipe, so that mountains, hills and river walls reach a slope cap together)
-            let steep = l.power.max(1.0) * if l.noise == NoiseKind::Ridged || l.noise == NoiseKind::Craters { 2.0 } else { 1.0 } * k as f32 / (1u64 << n) as f32
+            // (an alpine crest is sharper still)
+            let sharp = match l.noise {
+                NoiseKind::Ridged | NoiseKind::Craters => 2.0,
+                NoiseKind::Alpine => 4.0,
+                // (a crag is a wall whatever its wavelength: it is held to a slope cap in the layer loop itself)
+                NoiseKind::Crag => 0.0,
+                _ => 1.0,
+            };
+            let steep = l.power.max(1.0) * sharp * k as f32 / (1u64 << n) as f32
                 * if carve { 2.0 / (rhi - rlo).abs().max(1.0e-3) } else if class == 2 { 1.7 } else { 1.0 };
             // (a river's widths are metres already: its valley wall is as steep as it is deep over the valley's half width)
             let steep = if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
-            let l = &Layer { amplitude, lo: rlo, hi: rhi, target: l.target * k_rel, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
+            let l = &Layer { amplitude, lo: rlo, hi: rhi, target: if l.noise == NoiseKind::Alpine { l.target } else { l.target * k_rel }, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
             // (a river's depth scales with the relief; the relief itself rides in the slot of blend_lo, see river_cut)
             let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), ..l.clone() } } else { l.clone() };
             layers.push(GpuLayer {
@@ -658,6 +742,7 @@ impl BodyData {
                 Remap::None => match l.noise {
                     NoiseKind::Craters => (-2.0, 0.6),
                     NoiseKind::Erosion => (-1.6, 1.6),
+                    NoiseKind::Alpine | NoiseKind::Crag => (0.0, 1.0),
                     _ => (-1.0, 1.0),
                 },
                 _ => (0.0, 1.0),
@@ -735,10 +820,19 @@ impl BodyData {
 
     /// `height_layers`, and what the recipe's river layer (if it has one) found here.
     pub fn height_layers_river(&self, p: WPos, up: Vec3, cap: u32) -> (crate::shape::Sums, River) {
+        self.height_layers_reg(p, up, cap, None)
+    }
+
+    /// `height_layers_river`; `regs` receives the value each layer left for later layers to use as a mask
+    /// (a mask layer's value, a river's cut share, an added layer's noise).
+    pub fn height_layers_reg(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River) {
         let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, mf: f32::MIN };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
+        let mut rugged = None;
+        // the largest share any river has cut here so far
+        let mut rcut = 0.0f32;
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
@@ -756,8 +850,44 @@ impl BodyData {
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
                 river.mf = river.mf.max(mf);
             }
-            if mf == 0.0 {
+            if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
+            }
+            if noise >= 4 {
+                // (the broad shape of the land, cap 2, has neither: the climate reads the old mountains)
+                if cap < 3 {
+                    continue;
+                }
+                // crags stand on dry land: none on the sea bed, and they come in over the first metres above the shore
+                // (blend_lo, blend_hi: metres above the sea); alpine ranges leave the coasts as they are in the same way
+                let bl = if l.x[1] > l.x[0] { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h) } else { 1.0 };
+                if bl <= 0.0 {
+                    continue;
+                }
+                // (one field for both, asked once)
+                let r = *rugged.get_or_insert_with(|| rugged_region(p, self.seed));
+                let core = crag_region(r);
+                if noise == 5 {
+                    mf = mf.min(1.0) * bl * core;
+                    // a slope cap (max_slope, or cliffiness under 1) holds the crags down: a wall is about 4 m wide
+                    if let Some(sh) = self.shape.as_ref().filter(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+                        mf = mf.min(sh.tcap * 4.0 / l.v[0].abs().max(0.001));
+                    }
+                } else {
+                    // along the axis of a belt the range needs less of the mask, so the massifs of one belt join
+                    // into a range; it is highest there; and a river valley stays open through it (a water gap)
+                    // (and there it rises from lower ground too, so it crosses the lowlands between them: 80 m above
+                    // the sea instead of 320, unless a slope cap is on)
+                    let capped = self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF);
+                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1] - 0.8 * (l.x[1] - l.x[0]) * belt_core(r), h) } else { bl };
+                    let core = belt_core(r);
+                    // (under a slope cap the range keeps to its mask, where no river runs: the cap's estimate knows neither)
+                    let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut) };
+                    mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);
+                }
+                if mf <= 0.0 {
+                    continue;
+                }
             }
             let (k, n, oct, seed) = (l.u[1] as i32, l.u[2], l.u[3].min(cap), l.x[2].to_bits());
             if op == 3 {
@@ -774,6 +904,7 @@ impl BodyData {
                     continue;
                 }
                 h = mix(h, tgt, t);
+                rcut = rcut.max(t);
                 let keep = 1.0 - t;
                 s.mtn *= keep;
                 s.rug *= keep;
@@ -787,6 +918,8 @@ impl BodyData {
                 1 => erosion3(p, k, n, oct, seed, up),
                 2 => ridged3(p, k, n, oct, seed),
                 3 => craters3(p, k, n, oct, seed),
+                4 => alpine3(p, k, n, oct, seed),
+                5 => crag3(p, k, n, seed),
                 _ => fbm3(p, k, n, oct, seed),
             };
             v = match remap {
@@ -821,7 +954,16 @@ impl BodyData {
                 }
                 _ => {
                     reg[i] = v;
-                    let d = l.v[0] * (v + l.w[0]) * mf;
+                    let mut d = l.v[0] * (v + l.w[0]) * mf;
+                    if noise == 4 {
+                        // an alpine range stands in place of a share (`target`) of the mountains before it, not on top of them
+                        // (its valleys go down to the land the mountains stand on, not below it)
+                        d = ((l.v[0] * (v + l.w[0])).max((l.w[3] - 1.0) * s.mtn.max(0.0)) - l.w[3] * s.mtn.max(0.0)) * mf;
+                        // (and never under the sea: land stays land)
+                        if l.x[1] > l.x[0] {
+                            d = d.max(self.sea_level + 0.6 * l.x[0] - h);
+                        }
+                    }
                     h += d;
                     s.hr += d;
                     if class == 1 {
@@ -841,6 +983,9 @@ impl BodyData {
             }
         }
         s.h = h;
+        if let Some(r) = regs {
+            *r = reg;
+        }
         (s, river)
     }
 
@@ -856,6 +1001,13 @@ impl BodyData {
     /// node's width in metres. Errs on the side of "not clear": the river's line must be further from
     /// every point than its reach there (`river_reach` at the node's highest ground, three times over as
     /// in `river_line`, and the bends), the node's own width and half as much again.
+    /// No alpine range and no crag anywhere on a terrain node: its shaders skip those layers (bit 13 of the node's
+    /// info). `dirs` = the node's nine points, `arc` = its width in metres. `rugged_region` changes by less than
+    /// 2.4e-4 a metre and no place of the node is further than 0.36 widths from one of the points.
+    pub fn mountain_clear(&self, dirs: &[DVec3], arc: f32) -> bool {
+        !self.layers.iter().any(|l| l.u[0] & 0xff >= 4) || dirs.iter().all(|d| rugged_region(WPos::from_d(*d * self.radius), self.seed) + arc * 1.0e-4 < -0.24)
+    }
+
     pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
         // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
@@ -1094,6 +1246,14 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
                     layer("detail", NoiseKind::Fbm, 38.0, 3, 0x55, 1.2),
                     // (the mask ends the rivers where the mountains begin: full below 0.25, none above 0.45)
                     Layer { op: Op::River, lo: 11.0, hi: 110.0, target: -32.0, bias: 2.6, mask: "mountain_mask".into(), mask_bias: 2.25, mask_scale: -5.0, ..layer("rivers", NoiseKind::Fbm, 7000.0, 2, 0x66, 0.0) },
+                    // Mountain types by region. (These layers come after the rivers so that everything before
+                    // them keeps its place in the list, and with it its seed: the land outside is unchanged.)
+                    // Alpine ranges: in regions of their own (alpine_region), and only well inside the mountains (the mask is
+                    // 0 at mountain_mask 0.45, where the rivers end, and full from 0.7): ridged ranges take the place of most of the
+                    // old domes there. Elsewhere the mountains stay the old rounded ones.
+                    Layer { bias: -0.22, target: 0.7, blend_lo: 20.0, blend_hi: 320.0, mask: "mountain_mask".into(), mask_bias: -1.8, mask_scale: 4.0, ..layer("alpine", NoiseKind::Alpine, 5000.0, 9, 0x78, 1700.0) },
+                    // Crags: outcrops, tors and cliff bands in regions of their own (see crag3), not in a river's valley.
+                    Layer { blend_lo: 3.0, blend_hi: 15.0, mask: "rivers".into(), mask_bias: 1.0, mask_scale: -8.0, ..layer("crags", NoiseKind::Crag, 256.0, 4, 0x7b, 46.0) },
                 ],
             },
             Biome::default(),
@@ -1430,6 +1590,34 @@ mod tests {
         }
         println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
         assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
+    }
+
+    /// A terrain node flagged "no mountain kinds here" (`mountain_clear`) has no alpine range and no crag
+    /// anywhere on it, and a fair share of nodes get the flag.
+    #[test]
+    fn mountain_clear_nodes_have_no_alpine_or_crag() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let (mut clear, nodes) = (0, 3000);
+        for k in 1..=nodes {
+            let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
+            let arc = 32.0 * (1u32 << (k % 9)) as f32;
+            let (t1, t2) = tangent_basis(d.as_vec3());
+            let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
+            let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
+            if !body.mountain_clear(&dirs, arc) {
+                continue;
+            }
+            clear += 1;
+            for j in 0..80 {
+                // (a little past the edges too: border vertices reach into the neighbour)
+                let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
+                let r = rugged_region(WPos::from_d(e * body.radius), body.seed);
+                assert!(alpine_region(r) == 0.0 && crag_region(r) == 0.0, "ruggedness {r} on a node of {arc} m that was flagged clear");
+            }
+        }
+        println!("{clear} of {nodes} nodes are clear of alpine ranges and crags");
+        assert!(clear * 3 > nodes, "too few nodes are clear of mountain kinds to be worth the flag ({clear} of {nodes})");
     }
 
     #[test]

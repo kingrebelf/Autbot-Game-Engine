@@ -12,7 +12,7 @@ These are at or beyond the level of the big engines for this kind of game, so th
   validation, "did you mean" hints, batching, deterministic `step`, `play_test` with checks, event polling,
   scene snapshots and diffs, screenshots that wait for streaming. No mainstream engine has this built in.
 - **Procedural worlds.** Spherical planets in a star system with derived physics (Kepler orbits, gravity from
-  mass, spin-driven day and night), 26 Earth biomes, flora and shape dials, procedural trees and textures,
+  mass, spin-driven day and night), 27 Earth biomes, flora and shape dials, procedural trees and textures,
   GPU-driven culling, Hi-Z occlusion, impostors and voxel proxies for long draw distance.
 - **Navigation and maps.** Pathfinding with 16 movement profiles across terrain, roads, doors and stairs;
   NPC behaviours; 11 map styles from area to galaxy.

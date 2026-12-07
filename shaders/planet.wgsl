@@ -256,6 +256,53 @@ fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> f32 {
     return a;
 }
 
+// Alpine ranges, 0..1: a ridged multifractal on a warped domain. Twin of alpine3 in procgen.rs.
+fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
+    let wl = exp2(f32(n)) / f32(k);
+    let wv = vnoise3(p, k, n + 1u, s ^ 0xa1e5u);
+    let q = wpos_add(p, wv.yzw * (wl * 0.30));
+    var a = 0.0;
+    var b = 0.5;
+    var wgt = 1.0;
+    for (var o = 0u; o < octaves; o++) {
+        let w = octave_weight(k, n, o);
+        if (w <= 0.0) { break; }
+        let x = noise_octave(q, k, n, o, s).x;
+        var r = 1.0 - min(abs(x), 1.0);
+        r = r * r * wgt;
+        wgt = clamp(r * 2.0, 0.0, 1.0);
+        a += b * w * r;
+        b *= 0.5;
+    }
+    return a * (1.0 / (1.0 - pow(0.5, f32(octaves))));
+}
+
+// How rugged a region is, and from it where the mountains are alpine ranges and where the land has crags.
+// Twins of rugged_region, alpine_region and crag_region in procgen.rs.
+fn rugged_region(p: WPos, s: u32) -> f32 {
+    return 0.34 - 2.4 * abs(vnoise3(p, 1, 16u, s ^ RUGGED_SEED).x);
+}
+const RUGGED_SEED: u32 = 0x2dfc51u;
+const ALPINE_JOIN: f32 = 2.6;
+fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
+fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
+fn belt_core(r: f32) -> f32 { return smoothstep(-0.10, 0.25, r); }
+
+// Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
+fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
+    let w0 = octave_weight(k, n, 2u);
+    if (w0 <= 0.0) { return 0.0; }
+    let m = smoothstep(-0.15, 0.35, vnoise3(p, 1, 10u, s ^ 0xc4abu).x);
+    if (m <= 0.0) { return 0.0; }
+    let b = noise_octave(p, k, n, 0u, s).x + 0.45 * noise_octave(p, k, n, 1u, s).x + 0.22 * noise_octave(p, k, n, 2u, s).x;
+    let th = 0.50 - 0.22 * m;
+    let t1 = smoothstep(th, th + 0.07, b);
+    if (t1 <= 0.0) { return 0.0; }
+    let t2 = smoothstep(th + 0.24, th + 0.30, b);
+    let top = 0.10 * noise_octave(p, k, n, 3u, s).x * octave_weight(k, n, 3u);
+    return w0 * m * (t1 * (0.55 + top) + 0.40 * t2);
+}
+
 fn craters3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 1.0;
@@ -319,6 +366,8 @@ fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
 // The water level at the terrain point evaluated last (terrain_layers, terrain_height3 and all that call
 // them): the sea level, or the level of the river that runs there. Compare heights with this, not with body_sea.
 var<private> g_wl: f32 = 0.0;
+// how much the place is canyon country (cliffiness from 2 to 3), set with the shape field (shape_wl)
+var<private> g_mesa: f32 = 0.0;
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -326,6 +375,10 @@ var<private> g_flow_on: bool = false;
 // Set from a terrain node's info (bit 14, BodyData::river_clear): no river layer changes anything on
 // the node, so they are skipped there.
 var<private> g_river_off: bool = false;
+// Set from a terrain node's info (bit 13, BodyData::mountain_clear): no alpine range and no crag on the node.
+var<private> g_mtn_off: bool = false;
+// How much of an alpine range the terrain point evaluated last is (0..1), for the far look of the ground.
+var<private> g_alp: f32 = 0.0;
 
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
@@ -412,7 +465,10 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     let first = PL.bodies[b].layers.x;
     let count = PL.bodies[b].layers.y;
     var reg: array<f32, 12>;
+    var rugged = -9.0;
+    var rcut = 0.0;
     g_wl = sea;
+    g_alp = 0.0;
     g_rflow = vec3f(0.0);
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
@@ -423,7 +479,32 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         let lclass = l.u.x >> 28u;
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
-        if (mf == 0.0) { continue; }
+        if (mf == 0.0 || (noise == 5u && mf <= 0.0) || (noise == 4u && mf <= -ALPINE_JOIN)) { continue; }
+        if (noise >= 4u) {
+            if (g_octcap < 3u || g_mtn_off) { continue; }
+            var bl = 1.0;
+            if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
+            if (bl <= 0.0) { continue; }
+            if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
+            let core = crag_region(rugged);
+            if (noise == 5u) {
+                mf = min(mf, 1.0) * bl * core;
+                // a slope cap holds the crags down (see height_layers_reg)
+                let sc = PL.bodies[b].shape0;
+                if (sc.x != 0.0 && sc.w < 15.9) { mf = min(mf, sc.w * 4.0 / max(abs(l.v.x), 0.001)); }
+            } else {
+                // (joined along the belt's axis, highest there, open where a river runs: see height_layers_reg)
+                let sc = PL.bodies[b].shape0;
+                let bc = belt_core(rugged);
+                var jn = ALPINE_JOIN;
+                var rc = rcut;
+                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc, h); }
+                mf = clamp(mf + jn * bc, 0.0, 1.0) * bl * alpine_region(rugged) * (0.62 + 0.38 * bc) * (1.0 - rc);
+                g_alp = mf;
+            }
+            if (mf <= 0.0) { continue; }
+        }
         let k = i32(l.u.y);
         let n = l.u.z;
         let oct = min(l.u.w, g_octcap);
@@ -457,6 +538,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * t);
             }
             h = mix(h, rc.y, t);
+            rcut = max(rcut, t);
             let keep = 1.0 - t;
             s.mtn *= keep;
             s.rug *= keep;
@@ -470,6 +552,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); }
+        else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, 0.0); }
@@ -495,7 +579,14 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             s.pbt += reach * tgt;
         } else {
             reg[i] = v;
-            let d = l.v.x * (v + l.w.x) * mf;
+            var d = l.v.x * (v + l.w.x) * mf;
+            // (an alpine range stands in place of a share of the mountains before it)
+            // (its valleys go down to the land the mountains stand on, not below it)
+            if (noise == 4u) {
+                d = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s.mtn, 0.0)) - l.w.w * max(s.mtn, 0.0)) * mf;
+                // (and never under the sea: land stays land)
+                if (l.x.y > l.x.x) { d = max(d, sea + 0.6 * l.x.x - h); }
+            }
             h += d;
             s.hr += d;
             if (lclass == 1u) {
@@ -660,6 +751,19 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
         o += min(q.cliff - 2.0, 1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+        // canyons (see field_extra in shape.rs)
+        if (q.tcap >= 15.9) {
+            o += min(q.cliff - 2.0, 1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+        }
+        let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, o - zero_level(b));
+        if (deep > 0.0 && q.tcap >= 15.9) {
+            let c1 = abs(fbm3(p, 1, 13u, 3u, seed ^ 0xca70u));
+            let c2 = abs(fbm3(p, 1, 11u, 2u, seed ^ 0xca71u));
+            let d = max(max(1.0 - c1 * (1.0 / 0.13), 0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))), 0.0);
+            o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
+        }
+        let u = o * (1.0 / 16.0);
+        o += min(q.cliff - 2.0, 1.0) * 0.7 * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - o);
     }
     if (q.dune > 0.0) {
         let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, abs(f32(p.i.y)));
@@ -695,6 +799,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
 fn shape_wl(b: u32, q: ShapeQ) {
     let zl = zero_level(b);
     g_wl = zl + q.rel * (g_wl - zl);
+    g_mesa = clamp(q.cliff - 2.0, 0.0, 1.0);
 }
 
 // Height above the datum radius at p, shape field included, before terrain edits. Twin of BodyData::height_base.

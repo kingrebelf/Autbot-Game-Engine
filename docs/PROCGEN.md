@@ -51,7 +51,7 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | `""` | a label; needed if another layer uses this one as a mask |
-| `noise` | `fbm` | `fbm` (smooth rolling noise), `erosion` (noise that is flattened on slopes, giving ridges and valleys), `ridged` (sharp crests) or `craters` (bowls with rims) |
+| `noise` | `fbm` | `fbm` (smooth rolling noise), `erosion` (noise that is flattened on slopes, giving ridges and valleys), `ridged` (sharp crests), `craters` (bowls with rims), `alpine` (0..1: ridged ranges with sharp crests, spurs and smooth valleys between; see Mountain types) or `crag` (0..1: rock outcrops and cliff bands; see Mountain types) |
 | `wavelength` | 1000 | size of the largest features in metres. Snapped to the nearest size the generator supports, so `get_body` may show a slightly different number than you set. |
 | `octaves` | 4 | levels of detail, 1 to 12; each one adds features half the size of the previous |
 | `seed` | 0 | changes the pattern of this layer only |
@@ -63,8 +63,8 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | `mask` | `""` | name of an **earlier** layer; this layer is multiplied by `mask_bias + mask_scale * that layer's value` |
 | `mask_bias`, `mask_scale` | 0, 1 | see `mask` |
 | `op` | `add` | what the layer does with its value, see below |
-| `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level |
-| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level |
+| `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level. For an `alpine` layer: the share (0 to 1) of the mountain layers before it that the range replaces |
+| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level. For a `crag` or `alpine` layer: it comes in between these two heights above the sea (none on the sea bed) |
 
 ### Layer operations
 
@@ -103,6 +103,45 @@ agent's ray casts and the nav map still take the sea level as the only water sur
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
+
+### Mountain types
+
+The `earthlike` preset has three kinds of mountain, chosen by place from the seed. One field per body
+(`rugged_region`) draws mountain belts: they follow the zero lines of a noise 65 km to the cell, so a belt is some
+15 km wide and runs for hundreds of kilometres, winding and forking. Inside a belt the mountains are alpine ranges
+and the hills have crags; outside, the mountains are the old rounded ones and the hills are smooth.
+
+- **Alpine ranges** (`alpine` layer, noise `alpine`): ridged ranges with sharp crests, spurs, horns and smooth
+  valleys between, standing in place of most of the older domes (`target` 0.7). A range is highest along the axis of
+  its belt. Near the axis it needs less of its mask (`belt_core`, `ALPINE_JOIN`), so the massifs of one belt are joined
+  by a lower ridge across the country between them, and there it rises from 80 m above the sea instead of 320. Where
+  a river crosses a belt the range stays open (a water gap). Its valleys go down to the land the mountains stand on
+  and no lower; it comes in between `blend_lo` and `blend_hi` metres above the sea and never lowers land under the sea.
+- **Old rounded mountains** (`mountains` layer): everywhere outside the belts, which is most of the mountain country.
+- **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high near the axis of a
+  belt, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
+
+An `alpine` or `crag` layer's mask counts as 1 at most. Both are left out of the broad shape of the land that the
+climate reads, so adding them does not move a planet's biomes. Steep faces of all three are bare rock of the local
+rock type; far slopes of an alpine range show rock from gentler angles, and snow does not lie on faces steeper than
+about 40 to 55 degrees. A slope cap (`max_slope`, or `cliffiness` below 1) lowers alpine ranges like other
+mountains, keeps them to their mask (no joining ridge, no water gap) and holds crags down to walls the cap allows
+(a wall is about 4 m wide, so a cap of 30 degrees leaves steps of about 2 m). The cap that counts here is the
+body's own, not a per-biome one.
+
+Cost: a terrain node that no belt touches is flagged by the CPU (`BodyData::mountain_clear`, bit 13 of the node's
+info, like bit 14 for rivers) and its vertices skip both layers without reading the field.
+
+### Canyon country
+
+Biomes can ask for canyon country with `mesas` (0 to 1) in the biome table: `canyonlands` 1, `rocky_desert` 0.75,
+`semi_arid_shrubland` 0.5. It sets the cliffiness of the biome's land to 1 + 2 x `mesas` unless the shape rules
+give that biome a cliffiness of their own. At full strength (cliffiness 3) the land is a tableland 120 m above the
+country round it, with mesas and buttes on top (80 m, some with a second tier of 60 m), trunk canyons along the
+zero lines of an 8 km noise and side canyons that branch off them (a rim wall of 70 m, a bench, an inner gorge of
+70 m), and every wall stepped into beds 16 m apart. Rivers keep their level, so a river that crosses the tableland
+runs in a canyon of its own. The rock of canyon country is shaded as sandstone whatever the region's rock is
+(`query_terrain` still reports the region's rock). Under a slope cap there is no uplift and there are no canyons.
 
 ## Terrain shape
 
@@ -230,12 +269,12 @@ mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
 
 ## The biome library
 
-A body can instead carry a mix of biomes from a library of 26 Earth biomes. The library is one table
+A body can instead carry a mix of biomes from a library of 27 Earth biomes. The library is one table
 (`src/biomes.rs`); `list_biomes` returns it with every field.
 
 | Zonal (placed by climate) | Azonal (placed by the terrain) |
 | --- | --- |
-| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
+| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland`, `canyonlands` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
 
 Short names work too: `forest`, `desert`, `tropical`, `jungle`, `grassland` and others (see `aliases` in `list_biomes`).
 
@@ -299,7 +338,7 @@ cold biomes climb the hills and wet ones gather in the lowlands. The climate tab
 chosen biome gets a fair part of the land (the test `showcase_gives_every_biome_a_fair_share` checks that none
 falls far below the mean). The result has no straight lines or repeats: regions are blobs and fingers of
 different sizes that follow the land, from a few hundred metres to several km. The azonal biomes (shores, marsh,
-lava fields...) keep their own terrain rules. With seed 244 all 26 biomes are within about 5.5 km of the spawn
+lava fields...) keep their own terrain rules. With seed 244 all 27 biomes are within about 5.5 km of the spawn
 point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125); another seed needs its own spawn
 (the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
 
@@ -373,7 +412,7 @@ the script function `biome(x, z)` return the biome's name.
 
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
-| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river) | sea at 40 m | yes | Terra |
+| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
 | `ice` | plates, ridges, cracks, detail | none | no | |

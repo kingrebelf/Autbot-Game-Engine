@@ -331,15 +331,19 @@ impl Shape {
 
     /// The per-biome table, once the body's climate has put a biome in every climate cell.
     fn with_cells(mut self, cell_biome: &[u8; GRID * GRID]) -> Shape {
-        // (a biome with dunes needs the table too, shape block or not)
-        if self.per.iter().all(|p| p.is_none()) && cell_biome.iter().all(|b| BIOMES[*b as usize].dunes <= 0.0) {
+        // (a biome with dunes or canyon country needs the table too, shape block or not)
+        if self.per.iter().all(|p| p.is_none()) && cell_biome.iter().all(|b| BIOMES[*b as usize].dunes <= 0.0 && BIOMES[*b as usize].mesas <= 0.0) {
             return self;
         }
         let ratio = |x: f32, f: f32| if f > 0.0 { x / f } else { 1.0 };
         let lut = cell_biome
             .iter()
             .map(|b| {
-                let v = self.per[*b as usize].unwrap_or(self.base);
+                let mut v = self.per[*b as usize].unwrap_or(self.base);
+                // canyon country is the biome's own cliffiness, unless the shape block gives one
+                if v[K_CLIFF] == 1.0 {
+                    v[K_CLIFF] = 1.0 + 2.0 * BIOMES[*b as usize].mesas;
+                }
                 [quant(ratio(v[K_RELIEF], self.fold[0])), quant(ratio(v[K_RUG], self.fold[1])), quant(ratio(v[K_MTN], self.fold[2])), quant(ratio(v[K_VAL], self.fold[3])), quant(v[K_FLAT]), quant(v[K_CLIFF]), quant(tcap_of(&v)), quant(BIOMES[*b as usize].dunes)]
             })
             .collect();
@@ -487,6 +491,25 @@ impl Shape {
             let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
             let n = fbm3(p, 1, 11, 3, seed ^ 0xb077);
             o += (q.cliff - 2.0).min(1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+            // canyons: trunk canyons run along the zero lines of an 8 km noise, side canyons along those of a 2 km
+            // noise where a trunk is near, so they branch off it. Two cliffs with a bench between (a rim wall of
+            // 70 m, an inner gorge of 70 m), only where the tableland stands high enough to be cut, and not with a slope cap.
+            // The tableland itself stands 120 m above the country round it and above its rivers, whose valleys
+            // stay where they were and so become canyons with the river on the floor.
+            if q.tcap >= 15.9 {
+                o += (q.cliff - 2.0).min(1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+            }
+            let deep = (q.cliff - 2.0).min(1.0) * smoothstep(60.0, 150.0, o - zl);
+            if deep > 0.0 && q.tcap >= 15.9 {
+                let c1 = fbm3(p, 1, 13, 3, seed ^ 0xca70).abs();
+                let c2 = fbm3(p, 1, 11, 2, seed ^ 0xca71).abs();
+                let d = (1.0 - c1 * (1.0 / 0.13)).max(0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))).max(0.0);
+                o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
+            }
+            // beds: every wall of canyon country is stepped, a cliff for each hard bed and a ledge on the soft one
+            // under it, 16 m apart and level (on gentle ground they are low benches)
+            let u = o * (1.0 / 16.0);
+            o += (q.cliff - 2.0).min(1.0) * 0.7 * ((u.floor() + smoothstep(0.30, 0.70, u - u.floor())) * 16.0 - o);
         }
         if q.dune > 0.0 {
             // transverse dunes about 256 m apart, crests across the wind (which blows along the meridian): a long
@@ -539,8 +562,8 @@ impl BodyData {
     /// Second step of a `shape` block, after `with_biomes`: the per-biome table (it needs to know
     /// which biome holds which climate cell) and the strength of the slope cap, measured on this planet.
     pub fn finish_shape(mut self) -> BodyData {
-        // (a planet whose biomes have dunes needs the field for them even without a shape block)
-        if self.shape.is_none() && self.climate.as_ref().is_some_and(|c| c.cell_biome.iter().any(|b| BIOMES[*b as usize].dunes > 0.0)) {
+        // (a planet whose biomes have dunes or canyon country needs the field for them even without a shape block)
+        if self.shape.is_none() && self.climate.as_ref().is_some_and(|c| c.cell_biome.iter().any(|b| BIOMES[*b as usize].dunes > 0.0 || BIOMES[*b as usize].mesas > 0.0)) {
             self.shape = Shape::build(&ShapeRules::default(), self.radius).ok().map(std::sync::Arc::new);
         }
         let Some(sh) = self.shape.clone() else { return self };
@@ -553,6 +576,10 @@ impl BodyData {
         sh.field = sh.needs_field();
         if sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[7] > 0)) {
             self.max_height += 30.0;
+        }
+        // (buttes on the tablelands of a canyon biome)
+        if sh.cliff <= 2.0 && sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[5] > quant(2.0))) {
+            self.max_height += 280.0;
         }
         if !sh.capped() {
             self.shape = Some(std::sync::Arc::new(sh));
@@ -852,12 +879,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x31da3b6201699241), // (changed when the rivers became carved channels: op river)
+        ("earthlike", 0x875d5de9e1ab8d99), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xe9741b2a8db8317c), // (changed when the hot desert got its dunes: field_extra; and with the carved rivers)
+        ("biomes", 0x11f0f0779ee9b946), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]
@@ -1040,7 +1067,7 @@ mod tests {
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }
         // the layer loop keeps the same sums on both sides, and terrain.wgsl's three-point copy too
-        let (rs, sh, t3) = (body(layers, "pub fn height_layers_river(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
+        let (rs, sh, t3) = (body(layers, "pub fn height_layers_reg(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
         for line in ["s.tc=s.tc*keep+t*tgt", "s.pbw+=reach", "s.pbt+=reach*tgt", "s.hr+=d", "s.mtn_r+=d", "s.rug_r+=d", "s.carve_r+=d", "s.mtn*=keep", "s.rug*=keep", "s.carve*=keep"] {
             assert!(rs.contains(line), "height_layers lost the line {line}");
             assert!(sh.contains(line), "terrain_layers (planet.wgsl) lost the line {line}");
@@ -1203,5 +1230,31 @@ mod tests {
         println!("border site: lat {lat:.3} lon {lon:.3}, look towards yaw {} (score {:.0})", best.2, best.0);
         write("border", 7, &system(7, Some(shape), Some("all"), Some([lat, lon])));
         write("border_plain", 7, &system(7, None, Some("all"), Some([lat, lon])));
+    }
+}
+
+#[cfg(test)]
+mod steep_probe {
+    use super::*;
+    use crate::procgen;
+    /// `cargo test --release steepest_capped_points -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn steepest_capped_points() {
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let r = ShapeRules::try_from(serde_json::json!({"max_slope": 20})).unwrap();
+        let b = BodyData::compile_shaped("t", 320_000.0, 1337, &t, &bi, Some(&r)).unwrap().finish_shape();
+        let sh = b.shape.as_ref().unwrap();
+        println!("kappa {}", sh.kappa);
+        let mut v: Vec<(f32, DVec3)> = land_sample(&b, 6000, 99).iter().map(|d| (slope_tan(&b, *d).atan().to_degrees(), *d)).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (deg, d) in v.iter().take(8) {
+            let (p, up) = (WPos::from_d(*d * b.radius), d.as_vec3());
+            let mut reg = [0.0f32; procgen::MAX_LAYERS];
+            let (s, _) = b.height_layers_reg(p, up, u32::MAX, Some(&mut reg));
+            let q = sh.field_q(sh.field_cf(&b, p, up, s.land()));
+            let sc = (q.tcap / (sh.kappa * q.rel * (q.mtn * s.pm + q.rug * s.pr)).max(0.000001)).min(1.0);
+            println!("{deg:.1} deg: h {:.0} mtn {:.0} rug {:.1} pm {:.3} pr {:.3} sc {sc:.4} alpine {:.2} crag {:.2} river {:.2}", b.height_dir(*d, &[]), s.mtn_r, s.rug_r, s.pm, s.pr, reg[9], reg[10], reg[8]);
+        }
     }
 }

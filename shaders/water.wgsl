@@ -45,6 +45,7 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     let node = nodes[ni];
     let b = (node.info >> 4u) & 15u;
     g_river_off = (node.info & 0x4000u) != 0u;
+    g_mtn_off = (node.info & 0x2000u) != 0u;
     let rot = body_rot(b);
     let sea = body_sea(b);
     var g = vec2f(f32(vid % 33u), f32(vid / 33u));

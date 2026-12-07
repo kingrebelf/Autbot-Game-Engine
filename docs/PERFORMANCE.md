@@ -51,10 +51,17 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 | `--path cruise`, `fastfly` or `walk` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail). `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
 | `--dump N` | with `--out`, save the last N frames as rendered in motion (`FILE_000.png` ...) |
 | `--speed N` | flight speed in m/s |
+| `--at LAT,LON` | start the path at this latitude and longitude instead of at the scene's spawn (a fixed view, so builds compare like for like even when a scene's spawn moves) |
 | `--out FILE.png` | also save the last frame as an image |
 | `--preset`, `--size`, `--set key=value` | as for playing |
 
 `bench.bat` runs the `high` and `ultra` presets at 2560 x 1440 with 900 frames each.
+
+**Benchmarking the start world.** Bench `scenes/showcase.json` from a fixed view:
+`autbot bench --scene scenes/showcase.json --at 0,0 --preset high --size 2560x1440 --frames 600`. Its spawn
+(latitude -5.221, longitude -142.5125) looks east over a large lake: from there the terrain and water passes cost
+more (about 11 ms on a V100 at 1440p high, measured 2026-12-06) because more water and ground are on screen. That
+is the price of that view, not a regression; compare builds with `--at 0,0`.
 
 For a fair number: close other programs that use the GPU, and run it twice (the first run after a build is slower while shaders are cached).
 
