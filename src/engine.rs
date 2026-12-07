@@ -3573,6 +3573,46 @@ mod rock_tests {
     use super::*;
 
     /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
+    /// A shaded height map of a square of the default planet, to judge the shape of ranges without rendering:
+    /// `MAP=x,z,size_m,pixels,out.png cargo test --release dump_height_map -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_height_map() {
+        let Ok(spec) = std::env::var("MAP") else { return };
+        let f: Vec<&str> = spec.split(',').collect();
+        let (cx, cz, size, n): (f64, f64, f64, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap());
+        let s = Settings::default();
+        let (cosmos, sites) = build_cosmos(Universe::default_system(s.seed, s.planet_radius as f64), &s).unwrap();
+        let b = cosmos.home;
+        let d = &cosmos.bodies[b].data;
+        let step = size / n as f64;
+        let hs: Vec<f32> = (0..n * n).map(|i| d.height_dir(sites[b].dir(cx + ((i % n) as f64 - n as f64 * 0.5) * step, cz + ((i / n) as f64 - n as f64 * 0.5) * step), &[])).collect();
+        let mut img = image::RgbImage::new(n as u32, n as u32);
+        let mut top = 0.0f32;
+        for z in 0..n { for x in 0..n {
+            let h = hs[z * n + x];
+            top = top.max(h);
+            let (hx, hz) = (hs[z * n + (x + 1).min(n - 1)] - hs[z * n + x.saturating_sub(1)], hs[(z + 1).min(n - 1) * n + x] - hs[z.saturating_sub(1) * n + x]);
+            let nrm = glam::Vec3::new(-hx, 2.0 * step as f32, -hz).normalize();
+            let sh = (0.25 + 0.75 * nrm.dot(glam::Vec3::new(-0.6, 0.6, -0.5).normalize()).max(0.0)).min(1.0);
+            let rel = h - d.sea_level;
+            let c = if rel < 0.0 { [40.0, 70.0, 140.0] } else if rel > 1250.0 { [245.0, 245.0, 250.0] } else if rel > 800.0 { [150.0, 140.0, 130.0] } else { [70.0 + rel * 0.12, 130.0 + rel * 0.03, 60.0 + rel * 0.06] };
+            img.put_pixel(x as u32, z as u32, image::Rgb([(c[0] * sh) as u8, (c[1] * sh) as u8, (c[2] * sh) as u8]));
+        } }
+        if let Ok(t) = std::env::var("TRANSECT") {
+            let t: Vec<f64> = t.split(',').map(|v| v.parse().unwrap()).collect();
+            for i in 0..=40 {
+                let (x, z) = (t[0] + (t[2] - t[0]) * i as f64 / 40.0, t[1] + (t[3] - t[1]) * i as f64 / 40.0);
+                let dir = sites[b].dir(x, z);
+                let mut r = [0.0f32; procgen::MAX_LAYERS];
+                d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
+                println!("x {x:.0} z {z:.0} h {:.0} rugged {:.3} regs {:?}", d.height_dir(dir, &[]), procgen::rugged_region(WPos::from_d(dir * d.radius), d.seed), r.iter().take(d.layers.len()).map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
+            }
+        }
+        img.save(f[4]).unwrap();
+        println!("highest {top:.0}");
+    }
+
     /// `cargo test --release find_mountain_sites -- --ignored --nocapture`
     #[test]
     #[ignore]

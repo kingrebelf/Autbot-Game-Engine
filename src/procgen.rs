@@ -343,6 +343,17 @@ pub fn crag_region(r: f32) -> f32 {
 pub fn belt_core(r: f32) -> f32 {
     smoothstep(-0.10, 0.25, r)
 }
+/// Rivers rise in the ranges: a river's share is whole outside a belt and none along its axis, so a river
+/// that meets a range runs up into it as a stream that ends below the crest. Twin of belt_source in planet.wgsl.
+pub fn belt_source(r: f32) -> f32 {
+    1.0 - smoothstep(-0.05, 0.24, r)
+}
+/// The main crest of a belt: 0 some 5 km from its axis, 1 on the axis itself, rounded at both ends (the peaks
+/// and cols along it come from the layer's own ridges). Twin of belt_crest in planet.wgsl.
+pub fn belt_crest(r: f32) -> f32 {
+    let t = ((r + 0.10) / 0.44).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 /// How much of an alpine layer's mask the axis of a belt makes up for (see the layer loop).
 pub const ALPINE_JOIN: f32 = 2.6;
 
@@ -730,7 +741,8 @@ impl BodyData {
             let steep = if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
             let l = &Layer { amplitude, lo: rlo, hi: rhi, target: if l.noise == NoiseKind::Alpine { l.target } else { l.target * k_rel }, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
             // (a river's depth scales with the relief; the relief itself rides in the slot of blend_lo, see river_cut)
-            let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), ..l.clone() } } else { l.clone() };
+            // (and in the slot of blend_hi, -1 where the recipe has alpine ranges: its rivers rise in them, see belt_source)
+            let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), blend_hi: if recipe.layers.iter().any(|a| a.noise == NoiseKind::Alpine) { -1.0 } else { 0.0 }, ..l.clone() } } else { l.clone() };
             layers.push(GpuLayer {
                 u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24 | class << 28, k as u32, n, octaves],
                 v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
@@ -742,13 +754,16 @@ impl BodyData {
                 Remap::None => match l.noise {
                     NoiseKind::Craters => (-2.0, 0.6),
                     NoiseKind::Erosion => (-1.6, 1.6),
-                    NoiseKind::Alpine | NoiseKind::Crag => (0.0, 1.0),
+                    // (the main crest of a belt takes it up to 1.93: see the layer loop)
+                    NoiseKind::Alpine => (0.0, 1.93),
+                    NoiseKind::Crag => (0.0, 1.0),
                     _ => (-1.0, 1.0),
                 },
                 _ => (0.0, 1.0),
             };
             let (vlo, vhi) = if l.power != 1.0 { (0.0f32, vhi.max(0.0).powf(l.power)) } else { (vlo, vhi) };
-            let mmax = if mask > 0 { l.mask_bias.abs().max((l.mask_bias + l.mask_scale).abs()) } else { 1.0 };
+            // (the layer loop clamps the mask of an alpine or crag layer to 1)
+            let mmax = if mask > 0 && !matches!(l.noise, NoiseKind::Alpine | NoiseKind::Crag) { l.mask_bias.abs().max((l.mask_bias + l.mask_scale).abs()) } else { 1.0 };
             match l.op {
                 Op::Add => {
                     let a = l.amplitude * (vlo + l.bias) * mmax;
@@ -833,6 +848,10 @@ impl BodyData {
         let mut rugged = None;
         // the largest share any river has cut here so far
         let mut rcut = 0.0f32;
+        // how far up the main crest of its belt an alpine layer stands here (0 away from the axis, or under a slope cap)
+        let mut crest = 0.0f32;
+        // and how far inside the belt (its spurs stand higher there)
+        let mut spur = 0.0f32;
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
@@ -849,6 +868,11 @@ impl BodyData {
                 river.hpre = river.hpre.max(h);
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
                 river.mf = river.mf.max(mf);
+                // (in a recipe with alpine ranges: the flag rides in the slot of blend_hi)
+                // (not under a slope cap, where the ranges keep to their mask)
+                if l.x[1] < 0.0 && mf > 0.0 && cap >= 3 && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+                    mf *= belt_source(*rugged.get_or_insert_with(|| rugged_region(p, self.seed)));
+                }
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
@@ -861,7 +885,8 @@ impl BodyData {
                 // crags stand on dry land: none on the sea bed, and they come in over the first metres above the shore
                 // (blend_lo, blend_hi: metres above the sea); alpine ranges leave the coasts as they are in the same way
                 let bl = if l.x[1] > l.x[0] { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h) } else { 1.0 };
-                if bl <= 0.0 {
+                // (a belt's range crosses lakes and shallow seas, see below)
+                if bl <= 0.0 && (noise == 5 || h <= self.sea_level + l.x[0] - 0.9 * (l.x[1] - l.x[0])) {
                     continue;
                 }
                 // (one field for both, asked once)
@@ -879,8 +904,12 @@ impl BodyData {
                     // (and there it rises from lower ground too, so it crosses the lowlands between them: 80 m above
                     // the sea instead of 320, unless a slope cap is on)
                     let capped = self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF);
-                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1] - 0.8 * (l.x[1] - l.x[0]) * belt_core(r), h) } else { bl };
                     let core = belt_core(r);
+                    crest = if capped { 0.0 } else { belt_crest(r) };
+                    spur = if crest > 0.0 { core } else { 0.0 };
+                    // (in the middle of a belt the range comes in 270 m lower: whole from 50 m above the sea, and it
+                    // fades over the 250 m below it, so it crosses the lowlands, lakes and shallow straits)
+                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h + 0.9 * (l.x[1] - l.x[0]) * core) } else { bl };
                     // (under a slope cap the range keeps to its mask, where no river runs: the cap's estimate knows neither)
                     let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut) };
                     mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);
@@ -918,7 +947,13 @@ impl BodyData {
                 1 => erosion3(p, k, n, oct, seed, up),
                 2 => ridged3(p, k, n, oct, seed),
                 3 => craters3(p, k, n, oct, seed),
-                4 => alpine3(p, k, n, oct, seed),
+                // (the main crest: across the belt the ridges are 40% higher, on its axis 110% and the ground between
+                // them a fifth of the layer's height, falling away ever more gently to both sides: the divide is one
+                // line of peaks and cols above the tree line, and the spurs that branch off it stand high too)
+                4 => {
+                    let v = alpine3(p, k, n, oct, seed);
+                    (v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest).min(1.93)
+                }
                 5 => crag3(p, k, n, seed),
                 _ => fbm3(p, k, n, oct, seed),
             };
@@ -961,7 +996,7 @@ impl BodyData {
                         d = ((l.v[0] * (v + l.w[0])).max((l.w[3] - 1.0) * s.mtn.max(0.0)) - l.w[3] * s.mtn.max(0.0)) * mf;
                         // (and never under the sea: land stays land)
                         if l.x[1] > l.x[0] {
-                            d = d.max(self.sea_level + 0.6 * l.x[0] - h);
+                            d = d.max((self.sea_level + 0.6 * l.x[0] - h).min(0.0));
                         }
                     }
                     h += d;

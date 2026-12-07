@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ranges that read as ranges
+- An alpine belt now has a main crest: along its axis the range is one line of peaks and cols, mostly above the
+  tree line, with spurs branching off to both sides, instead of separate massifs joined by low wooded hills. From
+  30 km up and from the ground 20 km away a belt shows as one long line of rock and snow.
+- The range no longer stops at every lake: in the middle of a belt it crosses lowlands, lakes and straits less than
+  about 250 m deep (as a ridge, or a chain of islands), and it no longer leaves holes with sheer walls around ponds.
+- Rivers rise in the ranges. A river that meets a belt runs up into it as a narrowing stream that ends below the
+  crest; it no longer cuts a slot straight through the range.
+- Peaks are higher (about 2,900 m above their surroundings at most, was 2,300). Far alpine ground shows more rock.
+- Heights changed inside the belts only: the golden hashes of `earthlike` and `biomes` were regenerated on
+  purpose. The spawn meadow, the site's origin and the showcase spawn are outside the belts and unchanged.
+- New test tool: `MAP=x,z,size_m,pixels,out.png cargo test --release dump_height_map -- --ignored` writes a shaded
+  height map of a square of the default planet.
+
 ### Mountain types and canyon country
 - Mountains are no longer all smooth domes. A planet now has mountain belts (one field from the seed): some 15 km
   wide, hundreds of kilometres long, winding and forking. Inside a belt the mountains are alpine ranges: ridged,

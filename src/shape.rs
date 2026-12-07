@@ -879,12 +879,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x875d5de9e1ab8d99), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
+        ("earthlike", 0x8ff6163512495ab4), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x11f0f0779ee9b946), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
+        ("biomes", 0x5b8dc30e6e72fb6e), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]

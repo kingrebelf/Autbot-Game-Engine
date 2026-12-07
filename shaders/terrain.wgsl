@@ -390,6 +390,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var reg: array<vec3f, 12>;
     var rugged = -9.0;
     var rcut = vec3f(0.0);
+    var crest = 0.0;
+    var spur = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     for (var i = 0u; i < count; i++) {
@@ -401,6 +403,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         let lclass = l.u.x >> 28u;
         var mf = vec3f(1.0);
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
+        if (op == 3u && l.x.y < 0.0 && !g_mtn_off && any(mf > vec3f(0.0)) && !(PL.bodies[b].shape0.x != 0.0 && PL.bodies[b].shape0.w < 15.9)) {
+            if (rugged < -8.0) { rugged = rugged_region3(p0, body_seed(b)); }
+            mf *= belt_source(rugged);
+        }
         // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
         var live = mf != vec3f(0.0);
         if (noise >= 4u) {
@@ -410,7 +416,9 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h); }
             var jn = 0.0;
             if (noise == 4u) { jn = ALPINE_JOIN; }
-            if (!any(and3(mf > vec3f(-jn), bl > vec3f(0.0)))) { continue; }
+            var dry = bl > vec3f(0.0);
+            if (noise == 4u) { dry = h > vec3f(sea + l.x.x - 0.9 * (l.x.y - l.x.x)); }
+            if (!any(and3(mf > vec3f(-jn), dry))) { continue; }
             // (the region is the same at the three points to one part in a million: asked once)
             if (rugged < -8.0) { rugged = rugged_region3(p0, body_seed(b)); }
             let core = crag_region(rugged);
@@ -423,8 +431,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 let bc = belt_core(rugged);
                 var jn2 = ALPINE_JOIN;
                 var rc = rcut;
-                if (sc.x != 0.0 && sc.w < 15.9) { jn2 = 0.0; rc = vec3f(0.0); }
-                else if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc), h); }
+                crest = belt_crest(rugged);
+                if (sc.x != 0.0 && sc.w < 15.9) { jn2 = 0.0; rc = vec3f(0.0); crest = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h + 0.9 * (l.x.y - l.x.x) * bc); }
+                spur = bc * sign(crest);
                 mf = clamp(mf + jn2 * bc, vec3f(0.0), vec3f(1.0)) * bl * (alpine_region(rugged) * (0.62 + 0.38 * bc)) * (1.0 - rc);
                 g_alp = mf.x;
             }
@@ -488,7 +498,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
-        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
         if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
@@ -517,7 +527,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             var dd = l.v.x * (v + l.w.x) * mf;
             if (noise == 4u) {
                 dd = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s_mtn, vec3f(0.0))) - l.w.w * max(s_mtn, vec3f(0.0))) * mf;
-                if (l.x.y > l.x.x) { dd = max(dd, sea + 0.6 * l.x.x - h); }
+                if (l.x.y > l.x.x) { dd = max(dd, min(sea + 0.6 * l.x.x - h, vec3f(0.0))); }
             }
             let d = select(vec3f(0.0), dd, live);
             h = select(h, h + dd, live);
@@ -1180,7 +1190,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     let bare_far = clamp(alp * 0.9 + gul_w * smoothstep(0.0, 0.8, -gv) * 0.5, 0.0, 1.0);
     // far slopes are smoother in the mesh than they are: bedrock shows a little sooner there, in
     // gully beds first, and sooner still above the trees
-    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.15 + 0.08 * (patch_n - 0.5));
+    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.22 + 0.08 * (patch_n - 0.5));
 
     // The weights of the layers that are laid further down, needed here already: the relief is
     // traced through whichever of them covers this spot.

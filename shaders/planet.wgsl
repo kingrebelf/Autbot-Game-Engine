@@ -287,6 +287,9 @@ const ALPINE_JOIN: f32 = 2.6;
 fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
 fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
 fn belt_core(r: f32) -> f32 { return smoothstep(-0.10, 0.25, r); }
+// Rivers rise in the ranges: a river's share is whole outside a belt and none along its axis.
+fn belt_source(r: f32) -> f32 { return 1.0 - smoothstep(-0.05, 0.24, r); }
+fn belt_crest(r: f32) -> f32 { let t = clamp((r + 0.10) / 0.44, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
 // Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
 fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
@@ -467,6 +470,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var reg: array<f32, 12>;
     var rugged = -9.0;
     var rcut = 0.0;
+    var crest = 0.0;
+    var spur = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     g_rflow = vec3f(0.0);
@@ -479,12 +484,17 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         let lclass = l.u.x >> 28u;
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
+        if (op == 3u && l.x.y < 0.0 && mf > 0.0 && g_octcap >= 3u && !g_mtn_off && !(PL.bodies[b].shape0.x != 0.0 && PL.bodies[b].shape0.w < 15.9)) {
+            if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
+            mf *= belt_source(rugged);
+        }
         if (mf == 0.0 || (noise == 5u && mf <= 0.0) || (noise == 4u && mf <= -ALPINE_JOIN)) { continue; }
         if (noise >= 4u) {
             if (g_octcap < 3u || g_mtn_off) { continue; }
             var bl = 1.0;
             if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
-            if (bl <= 0.0) { continue; }
+            // (a belt's range crosses lakes and shallow seas: see height_layers_reg)
+            if (bl <= 0.0 && (noise == 5u || h <= sea + l.x.x - 0.9 * (l.x.y - l.x.x))) { continue; }
             if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
             let core = crag_region(rugged);
             if (noise == 5u) {
@@ -498,8 +508,10 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 let bc = belt_core(rugged);
                 var jn = ALPINE_JOIN;
                 var rc = rcut;
-                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; }
-                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc, h); }
+                crest = belt_crest(rugged);
+                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; crest = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h + 0.9 * (l.x.y - l.x.x) * bc); }
+                spur = bc * sign(crest);
                 mf = clamp(mf + jn * bc, 0.0, 1.0) * bl * alpine_region(rugged) * (0.62 + 0.38 * bc) * (1.0 - rc);
                 g_alp = mf;
             }
@@ -552,7 +564,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
-        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); }
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
@@ -585,7 +597,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             if (noise == 4u) {
                 d = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s.mtn, 0.0)) - l.w.w * max(s.mtn, 0.0)) * mf;
                 // (and never under the sea: land stays land)
-                if (l.x.y > l.x.x) { d = max(d, sea + 0.6 * l.x.x - h); }
+                if (l.x.y > l.x.x) { d = max(d, min(sea + 0.6 * l.x.x - h, 0.0)); }
             }
             h += d;
             s.hr += d;
