@@ -901,29 +901,33 @@ fn lut_row(b: u32, cell: i32, k: i32) -> vec4f {
 // ---- variants inside a biome (twin of Climate::variant, vary_add and the end of Climate::sample)
 const VARY_VEC4: i32 = 7;
 
-// How much of each variant of the biome rules a place: (lush, sparse, other).
-fn variant_weights(cp: vec4f) -> vec3f {
-    let s1 = sin(cp.w * 4.0 + 0.6) * cos(cp.z * 3.0 - 0.4);
-    let s2 = sin(cp.z * 3.6 + 2.0) * sin(cp.w * 3.2 + 1.1);
+// How much of each variant of the biome rules a place: (lush, sparse, other, old).
+fn vary_wave(x: f32) -> f32 {
+    let u = 2.0 * fract(x * 0.15915494) - 1.0;
+    return -4.0 * u * (1.0 - abs(u));
+}
+fn variant_weights(cp: vec4f) -> vec4f {
+    let s1 = vary_wave(cp.w * 4.0 + 1.4) * vary_wave(cp.z * 7.0 + 7.07);
+    let s2 = vary_wave(cp.z * 7.0 + 0.9) * vary_wave(cp.w * 3.2 + 3.0);
     let other = smoothstep(0.30, 0.50, s2);
     let lush = smoothstep(0.12, 0.32, s1) * (1.0 - other);
     let sparse = smoothstep(0.22, 0.42, -s1) * (1.0 - other);
-    return vec3f(lush, sparse, other);
+    return vec4f(lush, sparse, other, smoothstep(0.25, 0.45, -s2));
 }
 
 // What the variants add to the ground of one table cell: a (grass cover, grass height, forest, scrub),
-// b (sand, stones, bare rock, pools), w wetness.
-struct VaryAdd { a: vec4f, b: vec4f, w: f32 };
-fn vary_add(b: u32, cell: i32, vw: vec3f) -> VaryAdd {
+// b (sand, stones, bare rock, pools), w (wetness, the variation dial). No branches: they cost more here than
+// the rows they would save (measured: 0.9 ms of the terrain pass at 1440p).
+struct VaryAdd { a: vec4f, b: vec4f, w: vec2f };
+fn vary_add(b: u32, cell: i32, vw: vec4f) -> VaryAdd {
     let o = (i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * VARY_VEC4;
     let side = select(0, 2, vw.y > 0.0);
-    let ws = select(vw.x, vw.y, vw.y > 0.0);
-    var r = VaryAdd(BV.rows[o + side] * ws, BV.rows[o + side + 1] * ws, dot(BV.rows[o + 6].xyz, vw));
-    if (vw.z > 0.0) {
-        r.a += BV.rows[o + 4] * vw.z;
-        r.b += BV.rows[o + 5] * vw.z;
-    }
-    return r;
+    let ws = max(vw.x, vw.y);
+    let last = BV.rows[o + 6];
+    return VaryAdd(BV.rows[o + side] * ws + BV.rows[o + 4] * vw.z, BV.rows[o + side + 1] * ws + BV.rows[o + 5] * vw.z, vec2f(dot(last.xyz, vw.xyz), last.w));
+}
+fn vary_mix(p: VaryAdd, q: VaryAdd, t: f32) -> VaryAdd {
+    return VaryAdd(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.w, q.w, t));
 }
 
 // The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
@@ -940,16 +944,14 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     for (var k = 0; k < BIOME_VEC4; k++) {
         v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
     }
-    // the variants of the biomes here: what they add is blended exactly as the rows are
+    // the variants of the biome here: of the nearest cell alone, fading out where the nearest cell changes
     let vw = variant_weights(cp);
-    let varied = vw.x + vw.y + vw.z > 0.0;
-    var add = VaryAdd(vec4f(0.0), vec4f(0.0), 0.0);
+    let varied = vw.x + vw.y + vw.z + vw.w > 0.0;
+    var add = VaryAdd(vec4f(0.0), vec4f(0.0), vec2f(0.0));
     if (varied) {
-        let q0 = vary_add(b, c, vw);
-        let q1 = vary_add(b, c + 1, vw);
-        let q2 = vary_add(b, c + BIOME_GRID, vw);
-        let q3 = vary_add(b, c + BIOME_GRID + 1, vw);
-        add = VaryAdd(mix(mix(q0.a, q1.a, fx), mix(q2.a, q3.a, fx), fy), mix(mix(q0.b, q1.b, fx), mix(q2.b, q3.b, fx), fy), mix(mix(q0.w, q1.w, fx), mix(q2.w, q3.w, fx), fy));
+        let m = smoothstep(0.0, 0.25, abs(fx - 0.5)) * smoothstep(0.0, 0.25, abs(fy - 0.5));
+        let q = vary_add(b, c + select(0, 1, fx > 0.5) + select(0, BIOME_GRID, fy > 0.5), vw);
+        add = VaryAdd(q.a * m, q.b * m, q.w * m);
     }
     // inside one biome the forest still follows the temperature: more conifers towards the cold
     v[3].y = clamp(v[3].y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
@@ -960,7 +962,7 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
             for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
             if (varied) {
                 let q = vary_add(b, BIOME_GRID * BIOME_GRID + k, vw);
-                add = VaryAdd(mix(add.a, q.a, wk), mix(add.b, q.b, wk), mix(add.w, q.w, wk));
+                add = vary_mix(add, q, wk);
             }
         }
     }
@@ -973,7 +975,13 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         v[4].x = clamp(v[4].x + add.b.y, 0.0, 1.0);
         v[4].y = clamp(v[4].y + add.b.z, 0.0, 1.0);
         v[4].z = clamp(v[4].z + add.b.w, 0.0, 1.0);
-        v[3].w = clamp(v[3].w + add.w, 0.0, 1.0);
+        v[3].w = clamp(v[3].w + add.w.x, 0.0, 1.0);
+        // colour, so that the regions read from the air (see Climate::sample)
+        let t = vec4f(vw.xyz, vw.w * v[3].x) * add.w.y;
+        let grass = vec3f(1.0) + t.x * vec3f(-0.24, -0.10, -0.28) + t.y * vec3f(0.16, 0.07, -0.12) + t.z * vec3f(0.06, 0.05, -0.08) + t.w * vec3f(-0.28, -0.20, -0.28);
+        v[0] = vec4f(v[0].rgb * grass, v[0].w);
+        v[5] = vec4f(v[5].rgb * (1.0 - 0.18 * t.x + 0.14 * t.y - 0.15 * t.w), v[5].w);
+        v[1] = vec4f(v[1].rgb * ((1.0 + 0.10 * t.y - 0.08 * t.x) * (1.0 - 0.45 * max(add.b.y, 0.0))), v[1].w);
     }
     return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
 }

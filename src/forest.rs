@@ -677,6 +677,23 @@ pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stam
                 _ => crate::biomes::VaryAt::NONE,
             };
             let (stand_k, open) = (stand_k * va.stand, (open + va.open).max(0.0));
+            // inside a region: groves, clearings and clusters tens of metres across, and the lie of the land
+            // (more grows in hollows, along rivers and shores, less on ridges and steep ground; a desert's
+            // plants gather in its washes). All of it follows the variation dial: nothing changes at 0.
+            let mut va = va;
+            let vk = if clim.is_some() { fl.map(|f| f.variation).unwrap_or(1.0).min(1.0) } else { 0.0 };
+            let (stand_k, open) = if vk > 0.0 {
+                // (the fine litter follows the groves only: it is the densest layer, and the lie of the land costs five heights)
+                let (g, topo) = (grain_at(body, p), if key.layer == 2 { 0.0 } else { lie_of_land(body, dir, h, slope, &river) });
+                let mix = |x: f32| 1.0 + (x - 1.0) * vk;
+                let dry = 1.0 + 2.0 * arid;
+                let grove = mix(procgen::smoothstep(-0.62, -0.38, g) * (1.0 + 0.5 * procgen::smoothstep(0.1, 0.6, g))) * (1.0 + vk * 0.45 * topo).max(0.3);
+                let cluster = mix(0.25 + 2.2 * procgen::smoothstep(0.0, 0.5, g)) * (1.0 + vk * if topo > 0.0 { 2.0 * dry * topo } else { 0.7 * topo });
+                va.under *= mix(0.4 + 1.3 * procgen::smoothstep(-0.3, 0.4, g)) * (1.0 + vk * if topo > 0.0 { 0.8 * dry * topo } else { 0.6 * topo });
+                (stand_k * grove, open * cluster)
+            } else {
+                (stand_k, open)
+            };
             let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
             if h < wlv + 0.5 && az_mangrove < 0.5 {
                 continue;
@@ -1089,6 +1106,33 @@ fn clear_gap(p: DVec3, caps: &[(DVec3, DVec3, f32)]) -> f32 {
 /// Every large prop whose cell lies in the face rectangle `lo`..`hi` (face
 /// coordinates) or within about 16 m of it. Cheap: only the few percent of
 /// cells whose hash puts them in the large-prop slice are evaluated.
+/// Groves and gaps: a field of about +-1 with features 50 to 100 m across (see `generate_tile`).
+fn grain_at(body: &BodyData, p: WPos) -> f32 {
+    procgen::fbm3(p, 5, 9, 2, body.seed ^ 0x6e41)
+}
+
+/// How far the ground lies under the mean of the ground 40 m around it, in metres: positive in hollows and
+/// valley floors, negative on ridges and knolls (about -3 to 3 on Terra). From the broad octaves of the land,
+/// which carry nearly all of it.
+fn hollow_at(body: &BodyData, dir: DVec3) -> f32 {
+    let a = dir.any_orthonormal_vector();
+    let b = dir.cross(a);
+    let hc = |d: DVec3| {
+        let d = d.normalize();
+        body.height_layers(WPos::from_d(d * body.radius), d.as_vec3(), 4).h
+    };
+    let k = 40.0 / body.radius;
+    (hc(dir + a * k) + hc(dir - a * k) + hc(dir + b * k) + hc(dir - b * k)) * 0.25 - hc(dir)
+}
+
+/// How well the lie of the land suits plants, -1 (ridge, steep face) to 1 (hollow, river bank, lake shore).
+fn lie_of_land(body: &BodyData, dir: DVec3, h: f32, slope: f32, river: &procgen::River) -> f32 {
+    let hollow = (hollow_at(body, dir) / 3.0).clamp(-1.0, 1.0);
+    let bank = if river.d < 1.0e6 { 1.0 - procgen::smoothstep(10.0, 70.0, river.d) } else { 0.0 };
+    let shore = if body.has_water { 1.0 - procgen::smoothstep(river.wl + 1.0, river.wl + 14.0, h) } else { 0.0 };
+    (0.8 * hollow + 0.8 * bank.max(shore) - 0.6 * procgen::smoothstep(0.10, 0.22, slope)).clamp(-1.0, 1.0)
+}
+
 fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, stamps: &[Stamp]) -> Vec<BigProp> {
     let (depth, cells) = lattice_of(body.radius, GROUND_TILE, GROUND_CELL);
     let n = (1i64 << depth) * cells as i64;
@@ -1177,9 +1221,16 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
                     // rock faces (steeper than about 40 degrees) break into ledges every few metres
                     let cliff = procgen::smoothstep(0.22, 0.30, slope);
+                    // (variants inside a biome: no boulder stands in a dune sea, many lie on stone pavement)
+                    let rocks_k = body.climate.as_ref().map(|c| {
+                        let cp = c.point(body, p, up, h);
+                        let zw = (c.zonal_at(cp), c.azonal_weights(cp, (h - body.zero_level()).max(0.0), slope));
+                        let k = body.flora.as_ref().map(|f| f.at(Some(&zw)).variation).unwrap_or(1.0);
+                        c.vary_at(zw.0, &zw.1, crate::biomes::Climate::variant(cp), k).rocks
+                    }).unwrap_or(1.0);
                     let big: [(u32, f32); 6] = [
                         (ARCH_OUTCROP, if extra { 1.0 } else { 0.0 * cliff }),
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1) * rests / BIG_SLICE).min(0.5)),
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1) * rests * rocks_k / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
                         (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
@@ -1629,6 +1680,50 @@ mod site_tests {
                 row.push(if ch == '~' { ch } else if name == home.0 { ch } else if ch == ':' || ch == '.' { ' ' } else { ch.to_ascii_lowercase() });
             }
             println!("{row}  z {:.0}", j as f64 * step);
+        }
+        // (POINT=x,z: the biome and the variant weights (lush, sparse, other, old) at one place of the site frame)
+        if let Ok(v) = std::env::var("POINT") {
+            let q: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect();
+            let r = at(q[0], q[1]);
+            let d = site.dir(q[0], q[1]);
+            let bs = c.sample(c.point(&body, crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), r.2), (r.2 - body.zero_level()).max(0.0), 0.0);
+            println!("at {},{}: {} {:.2?} height {:.0}; grass cover {:.2}, scrub {:.2}, sand {:.2}, stones {:.2}, forest {:.2}", q[0], q[1], r.0, r.1, r.2, bs.grass_cover, bs.scrub, bs.sand, bs.stones, bs.forest);
+        }
+        // (WHERE=1: for every biome in the map, places where it and one variant hold a block of 3 x 3 cells)
+        if std::env::var("WHERE").is_ok() {
+            let mut found: std::collections::BTreeMap<(String, char), Vec<(i32, i32)>> = Default::default();
+            for j in -28..=28 {
+                for i in -28..=28 {
+                    let (name, vw, h) = at(i as f64 * step, j as f64 * step);
+                    let tag = |vw: [f32; 4]| if vw[2] > 0.9 { 'O' } else if vw[0] > 0.9 { 'L' } else if vw[1] > 0.9 { 'S' } else if vw[3] > 0.9 { ':' } else if vw.iter().sum::<f32>() == 0.0 { '.' } else { '?' };
+                    let t = tag(vw);
+                    if h < body.sea_level + 2.0 || t == '?' {
+                        continue;
+                    }
+                    if (-1..=1).all(|dj| (-1..=1).all(|di| { let q = at((i + di) as f64 * step, (j + dj) as f64 * step); q.0 == name && tag(q.1) == t && q.2 > body.sea_level + 2.0 })) {
+                        found.entry((name.to_string(), t)).or_default().push(((i as f64 * step) as i32, (j as f64 * step) as i32));
+                    }
+                }
+            }
+            for ((n, t), v) in found {
+                println!("{n} {t}: {} places, e.g. {:?}", v.len(), v.iter().step_by((v.len() / 3).max(1)).take(3).collect::<Vec<_>>());
+            }
+        }
+        // (how hollow the land is, see `hollow_at`)
+        let mut v: Vec<f32> = vec![];
+        for j in -30..=30 {
+            for i in -30..=30 {
+                let d = site.dir(i as f64 * step, j as f64 * step);
+                let h = body.height_dir(d, &[]);
+                if h > body.sea_level {
+                    v.push(hollow_at(&body, d));
+                }
+            }
+        }
+        v.sort_by(|a, b| a.total_cmp(b));
+        if !v.is_empty() {
+            let q = |f: f32| v[((v.len() - 1) as f32 * f) as usize];
+            println!("hollow (m): 5% {:.0}, 25% {:.0}, 50% {:.0}, 75% {:.0}, 95% {:.0}", q(0.05), q(0.25), q(0.5), q(0.75), q(0.95));
         }
     }
 
