@@ -4,14 +4,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Broken rock, and canyon country from far off
+- Canyon walls are no longer clean ribbons. Alcoves a hundred metres across move the line of a wall, gullies cut
+  back into it, and the lower two fifths of each cliff is a talus slope that reaches out in cones. The beds are
+  10 to 24 m thick instead of an even 16; two in three stand as cliffs with a ledge on top, the others weather
+  back to plain slopes, and ledges rise and fall a few metres along a wall.
+- A canyon's walls are rock with scree on the ledges and at the foot: no more strip of turf on every bed.
+- Crags have a talus slope at the foot (the lowest quarter of the step).
+- From far off canyon country shows its relief: the floors are darker, the walls darker than the tableland and
+  banded bed by bed.
+- Rock faces: the gully field that is painted on far slopes is off on alpine ranges (their mesh has its own ribs,
+  and on so uneven a face the field came out as swirls like the grain of wood). The painted beds of far faces
+  come in stretches and are fainter on alpine rock, whose beds now dip by 10 to 25 degrees, so they cross a face
+  at an angle instead of drawing its contours. Up close the slabs of massive rock are pulled out of shape and two thirds of their joints are closed
+  (an even net of open joints read as cracked mud).
+- Heights changed in canyon country and at crags: the golden hashes of `earthlike` and `biomes` were regenerated
+  on purpose and the biome test scenes written again.
+
 ### Ranges that read as ranges
 - An alpine belt now has a main crest: along its axis the range is one line of peaks and cols, mostly above the
   tree line, with spurs branching off to both sides, instead of separate massifs joined by low wooded hills. From
   30 km up and from the ground 20 km away a belt shows as one long line of rock and snow.
-- The range no longer stops at every lake: in the middle of a belt it crosses lowlands, lakes and straits less than
-  about 250 m deep (as a ridge, or a chain of islands), and it no longer leaves holes with sheer walls around ponds.
-- Rivers rise in the ranges. A river that meets a belt runs up into it as a narrowing stream that ends below the
-  crest; it no longer cuts a slot straight through the range.
+- The range no longer stops at every lake: in the middle of a belt it crosses lowlands, lakes and shallow straits (where
+  the land under the range lies less than about 60 m below the sea; a later change, it was 250 m at first and
+  raised ridges out of deep water), and it no longer leaves holes with sheer walls around ponds.
+- Rivers still cross a range in water gaps, as before (letting them end below the crest was tried and cost
+  0.9 ms of terrain time on the default scene, so it was taken out).
 - Peaks are higher (about 2,900 m above their surroundings at most, was 2,300). Far alpine ground shows more rock.
 - Heights changed inside the belts only: the golden hashes of `earthlike` and `biomes` were regenerated on
   purpose. The spawn meadow, the site's origin and the showcase spawn are outside the belts and unchanged.

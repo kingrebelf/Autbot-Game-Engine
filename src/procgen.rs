@@ -343,11 +343,6 @@ pub fn crag_region(r: f32) -> f32 {
 pub fn belt_core(r: f32) -> f32 {
     smoothstep(-0.10, 0.25, r)
 }
-/// Rivers rise in the ranges: a river's share is whole outside a belt and none along its axis, so a river
-/// that meets a range runs up into it as a stream that ends below the crest. Twin of belt_source in planet.wgsl.
-pub fn belt_source(r: f32) -> f32 {
-    1.0 - smoothstep(-0.05, 0.24, r)
-}
 /// The main crest of a belt: 0 some 5 km from its axis, 1 on the axis itself, rounded at both ends (the peaks
 /// and cols along it come from the layer's own ridges). Twin of belt_crest in planet.wgsl.
 pub fn belt_crest(r: f32) -> f32 {
@@ -360,7 +355,7 @@ pub const ALPINE_JOIN: f32 = 2.6;
 /// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
 /// others have none (`crag_region`, applied by the layer loop); inside a region they come in groups
 /// about a kilometre across. An outcrop is a step with a wall a few metres wide, some with a second
-/// tier, and a blocky top. On a hillside the same step is a band of cliff. Twin of crag3 in planet.wgsl.
+/// tier, a blocky top and a talus slope at the foot. On a hillside the same step is a band of cliff. Twin of crag3 in planet.wgsl.
 pub fn crag3(p: WPos, k: i32, n: u32, seed: u32) -> f32 {
     let m = smoothstep(-0.15, 0.35, vnoise3(p, 1, 10, seed ^ 0xc4ab).x);
     if m <= 0.0 {
@@ -368,7 +363,8 @@ pub fn crag3(p: WPos, k: i32, n: u32, seed: u32) -> f32 {
     }
     let b = noise_octave(p, k, n, 0, seed).x + 0.45 * noise_octave(p, k, n, 1, seed).x + 0.22 * noise_octave(p, k, n, 2, seed).x;
     let th = 0.50 - 0.22 * m;
-    let t1 = smoothstep(th, th + 0.07, b);
+    // (the wall, and the talus at its foot: the lowest quarter of the step is a slope of some 35 degrees)
+    let t1 = 0.72 * smoothstep(th, th + 0.07, b) + 0.28 * smoothstep(th - 0.11, th + 0.01, b);
     if t1 <= 0.0 {
         return 0.0;
     }
@@ -741,8 +737,7 @@ impl BodyData {
             let steep = if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
             let l = &Layer { amplitude, lo: rlo, hi: rhi, target: if l.noise == NoiseKind::Alpine { l.target } else { l.target * k_rel }, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
             // (a river's depth scales with the relief; the relief itself rides in the slot of blend_lo, see river_cut)
-            // (and in the slot of blend_hi, -1 where the recipe has alpine ranges: its rivers rise in them, see belt_source)
-            let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), blend_hi: if recipe.layers.iter().any(|a| a.noise == NoiseKind::Alpine) { -1.0 } else { 0.0 }, ..l.clone() } } else { l.clone() };
+            let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), ..l.clone() } } else { l.clone() };
             layers.push(GpuLayer {
                 u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24 | class << 28, k as u32, n, octaves],
                 v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
@@ -868,11 +863,6 @@ impl BodyData {
                 river.hpre = river.hpre.max(h);
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
                 river.mf = river.mf.max(mf);
-                // (in a recipe with alpine ranges: the flag rides in the slot of blend_hi)
-                // (not under a slope cap, where the ranges keep to their mask)
-                if l.x[1] < 0.0 && mf > 0.0 && cap >= 3 && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
-                    mf *= belt_source(*rugged.get_or_insert_with(|| rugged_region(p, self.seed)));
-                }
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
@@ -908,8 +898,10 @@ impl BodyData {
                     crest = if capped { 0.0 } else { belt_crest(r) };
                     spur = if crest > 0.0 { core } else { 0.0 };
                     // (in the middle of a belt the range comes in 270 m lower: whole from 50 m above the sea, and it
-                    // fades over the 250 m below it, so it crosses the lowlands, lakes and shallow straits)
-                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h + 0.9 * (l.x[1] - l.x[0]) * core) } else { bl };
+                    // fades over the 250 m below it, so it crosses the lowlands and the lakes and inlets in them; not
+                    // the open sea, where the broad land lies 60 m or more under water: that is most of the sea bed,
+                    // and the range's nine octaves would be worked out for all of it)
+                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h + 0.9 * (l.x[1] - l.x[0]) * core * smoothstep(self.sea_level - 0.2 * (l.x[1] - l.x[0]), self.sea_level, s.hr - s.mtn_r - s.rug_r - s.carve_r)) } else { bl };
                     // (under a slope cap the range keeps to its mask, where no river runs: the cap's estimate knows neither)
                     let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut) };
                     mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);

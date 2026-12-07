@@ -117,10 +117,8 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   on ground a fifth of the amplitude up, so the divide is one line of peaks and cols with spurs to both sides
   (the layer's value reaches 1.93 at most). Near the axis the range needs less of its mask (`ALPINE_JOIN`), so it
   runs on between the massifs, and it comes in 270 m lower there: whole from 50 m above the sea, fading over the
-  250 m below it, so it crosses lowlands, lakes and shallow straits. Rivers rise in the ranges: a `river` layer in a
-  recipe with an alpine layer loses its share towards the axis of a belt (`belt_source`: whole 5 km out, none
-  within about 1.5 km), so a river runs up into the range as a narrowing stream and ends below the crest. Its
-  valleys go down to the land the mountains stand on and no lower; outside the belts it comes in between `blend_lo`
+  250 m below it, so it crosses lowlands, lakes and shallow straits (only where the land the mountains stand on
+  is less than 60 m under the sea). A river that meets a range crosses it in a water gap. The range's valleys go down to the land the mountains stand on and no lower; outside the belts it comes in between `blend_lo`
   and `blend_hi` metres above the sea, and it never lowers land under the sea.
 - **Old rounded mountains** (`mountains` layer): everywhere outside the belts, which is most of the mountain country.
 - **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high near the axis of a
@@ -144,7 +142,12 @@ Biomes can ask for canyon country with `mesas` (0 to 1) in the biome table: `can
 give that biome a cliffiness of their own. At full strength (cliffiness 3) the land is a tableland 120 m above the
 country round it, with mesas and buttes on top (80 m, some with a second tier of 60 m), trunk canyons along the
 zero lines of an 8 km noise and side canyons that branch off them (a rim wall of 70 m, a bench, an inner gorge of
-70 m), and every wall stepped into beds 16 m apart. Rivers keep their level, so a river that crosses the tableland
+70 m). The walls are broken: alcoves 100 m across move the line of a wall, gullies cut back into it along the zero
+lines of a 30 m noise, and the lower two fifths of each cliff is a talus slope that reaches out in cones. Walls are
+stepped into level beds 10 to 24 m thick; two in three are hard (a cliff with a ledge on top), the others weather
+back to plain slopes. The terrain shader gets two values with the height (`g_wall`, `g_cany`: on a wall, and how
+far down in a canyon): walls are rock and scree without turf, and from far off the floors are darker and the walls
+banded. Rivers keep their level, so a river that crosses the tableland
 runs in a canyon of its own. The rock of canyon country is shaded as sandstone whatever the region's rock is
 (`query_terrain` still reports the region's rock). Under a slope cap there is no uplift and there are no canyons.
 
