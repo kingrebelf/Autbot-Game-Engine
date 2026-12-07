@@ -1350,8 +1350,8 @@ impl FloraRules {
         self.set.merge(o, "flora", &["preset", "biomes", "fauna_scale"])?;
         if let Some(f) = o.get("fauna_scale") {
             let x = f.as_f64().ok_or("flora.fauna_scale: expected a number")? as f32;
-            if !(0.1..=10.0).contains(&x) {
-                return Err(format!("flora.fauna_scale must be 0.1 to 10, got {x}"));
+            if !(0.0..=10.0).contains(&x) {
+                return Err(format!("flora.fauna_scale must be 0 to 10, got {x}"));
             }
             self.fauna_scale = x;
         }
@@ -1503,7 +1503,7 @@ pub fn flora_help() -> serde_json::Value {
         "knobs": FLORA_KNOBS.iter().map(|(n, lo, hi, about)| serde_json::json!({"name": n, "min": lo, "max": hi, "default": 1.0, "about": about})).collect::<Vec<_>>(),
         "species": "weight per plant name: 0 removes it, 1 leaves it alone, more favours it; a tree weighted above 1 also turns up in woods whose biome does not list it",
         "presets": FLORA_PRESETS.iter().map(|p| serde_json::json!({"name": p.0, "aliases": p.1, "about": p.2})).collect::<Vec<_>>(),
-        "fauna_scale": "reserved for animals (none exist yet): stored and returned, changes nothing",
+        "fauna_scale": "how many small animals there are (butterflies, dragonflies, ground birds, waterfowl, herons, deer): 0 = none, 1 = default, up to 10",
     })
 }
 

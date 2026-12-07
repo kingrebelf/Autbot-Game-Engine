@@ -4,6 +4,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The first animals
+- The land has small animals now, as decoration (no collision, no behaviour towards the player). Butterflies and
+  other day-flying insects wander over meadows, glades and flower patches (most among the flowers, at most two or
+  three per 100 square metres); dragonflies hover and dart along the water's edge; flocks of four to nine small
+  birds hop and peck on open ground with thin grass; ducks sit in small groups on calm shallow water, head to wind,
+  drifting, bobbing, turning their heads and dipping them; herons and white egrets stand on shores; deer graze in
+  groups of two to six in open woods and on grassland, heads down, looking up now and then.
+- Where and when: how many follows the climate, the ground and the variant of the biome (lush regions hum, sparse
+  ones are quiet); none above the tree line, in towns or in cold or snow-covered country. Insects fly by day, not in
+  rain, not from late autumn to the end of winter; ground birds are there by day and leave snow; most water birds
+  leave in winter and all leave frozen country.
+- `flora.fauna_scale` (it existed but did nothing) now sets how many there are: 0 = none, 1 = default, up to 10.
+- They are instances of the vegetation path (one shared archetype, meshes built in code in `src/fauna.rs`, all
+  motion in the vertex shader), streamed per tile like plants, each kind drawn only as far as it can be seen
+  (insects about 30 m, ground birds 110 m, ducks 320 m, herons 380 m, deer 660 m on `high`).
+- `census` returns a `fauna` object with the count of each kind (`butterfly`, `dragonfly`, `ground_bird`, `duck`,
+  `heron`, `deer`) next to the plant counts.
+- The unused `outcrop` mesh (`tree:outcrop`) is gone: its archetype slot holds the animals (`tree:fauna`).
+
 ### Mountain types and canyon country
 - Mountains are no longer all smooth domes. A planet now has mountain belts (one field from the seed): some 15 km
   wide, hundreds of kilometres long, winding and forking. Inside a belt the mountains are alpine ranges: ridged,

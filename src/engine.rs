@@ -3023,7 +3023,10 @@ impl Engine {
                 for (i, a) in self.archetypes.iter().enumerate() {
                     m.insert(a.species.name.to_string(), json!(c[i]));
                 }
-                Ok(json!({"radius": r, "counts": m, "note": "only tiles currently streamed in are counted"}))
+                // the animals share one archetype ("fauna" above is their sum): here by kind
+                let fc = self.forest.fauna_census(site.dir(x, z) * site.radius, r);
+                let fauna: serde_json::Map<String, Value> = crate::fauna::SPECIES.iter().map(|(sp, name)| (name.to_string(), json!(fc[*sp as usize]))).collect();
+                Ok(json!({"radius": r, "counts": m, "fauna": fauna, "note": "only tiles currently streamed in are counted; insects stream within about 35 m, ground birds within the ground-cover distance"}))
             }
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;

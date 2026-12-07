@@ -301,18 +301,6 @@
    "collider": false
   },
   {
-   "id": 26,
-   "name": "outcrop",
-   "mesh": "tree:outcrop",
-   "position": [
-    -32.0,
-    0.0,
-    -20.0
-   ],
-   "snap_to_ground": true,
-   "collider": false
-  },
-  {
    "id": 27,
    "name": "drystone",
    "mesh": "tree:drystone",

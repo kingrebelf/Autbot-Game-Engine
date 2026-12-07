@@ -156,6 +156,228 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     return (dir * (sway * gust + 0.55 * gv) + vec3f(0.0, fl, 0.0) + dir.zxy * fl) * weight * s;
 }
 
+// ------------------------------------------------------------------ animals
+// Small animals (fauna.rs): one archetype whose mesh holds every kind. The instance says which it is (the bits
+// a plant uses for its ground tilt), each vertex says whose it is and which moving part (the layer byte:
+// species << 5 | recolour << 4 | part). Everything they do is worked out here from the time and the animal's
+// own seed: nothing is simulated. A vertex of another kind collapses.
+const MAT_FAUNA: u32 = 7u;
+struct FaunaPose { p: vec3f, n: vec3f, color: vec3f, fade: f32 };
+fn fa_rx(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
+fn fa_ry(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c); }
+fn fa_rz(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
+// the yaw that turns the model's forward (+Z) to the direction d (x, z)
+fn fa_head(d: vec2f) -> f32 { return atan2(-d.x, d.y + 1e-6); }
+// the k-th random place of an animal: x, z in -1..1, y in 0..1
+fn fa_pt(sid: u32, k: u32) -> vec3f {
+    let h = sid * 2654435761u + k * 40503u;
+    return vec3f(rand_u(h) * 2.0 - 1.0, rand_u(h + 1u), rand_u(h + 2u) * 2.0 - 1.0);
+}
+
+// lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
+// sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32) -> FaunaPose {
+    var o: FaunaPose;
+    o.p = lp; o.n = nn; o.color = col; o.fade = 0.0;
+    let sp = code >> 5u;
+    if (sp != ((packed >> 12u) & 7u)) { return o; }
+    let far = fauna_far(sp, maxd);
+    if (d >= far) { return o; }
+    let part = code & 15u;
+    let tinted = (code & 16u) != 0u;
+    let t = G.cam_pos.w;
+    let r1 = rand_u(sid * 61u + 7u);
+    let r2 = rand_u(sid * 67u + 3u);
+    let r3 = rand_u(sid * 71u + 9u);
+    let ph = r1 * 6.2831853;
+    let rain = G.style.w;
+    let snow = snow_lying();
+    let sw = G.season.x;
+    // deep autumn to the end of winter
+    let winter = smoothstep(2.3, 2.7, sw) * (1.0 - smoothstep(3.6, 3.95, sw));
+    let day = smoothstep(-0.03, 0.10, sun_h);
+    var here = 1.0;   // how many of them are about, 0..1: each animal has its own threshold
+    var p = lp;
+    var n = nn;
+    var a = ang;
+    var off = vec3f(0.0);
+    var c = col;
+    let lum = dot(col, vec3f(0.3, 0.5, 0.2));
+    if (sp == 0u) {
+        // butterfly: wanders over a few metres of meadow, never straight, wings beating about nine times a second
+        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow));
+        let w = 0.32 + 0.22 * r2;
+        let s1 = t * w + ph;
+        let R = 1.2 + 1.3 * r3;
+        off = vec3f(R * (sin(s1) + 0.45 * sin(2.3 * s1 + 1.7 * ph)), 0.0, R * (cos(1.31 * s1 + ph) + 0.45 * sin(1.9 * s1 + 0.6)));
+        let vel = vec2f(cos(s1) + 1.035 * cos(2.3 * s1 + 1.7 * ph), -1.31 * sin(1.31 * s1 + ph) + 0.855 * cos(1.9 * s1 + 0.6));
+        a = fa_head(vel);
+        let f = t * (50.0 + 16.0 * r2) + ph * 5.0;
+        off.y = 0.85 + 0.35 * sin(0.9 * s1 + 2.0 * ph) + 0.06 * sin(t * 6.1 + ph * 3.0) + 0.035 * sin(t * 9.7 + ph) + 0.012 * cos(f);
+        if (part != 0u) {
+            let th = mix(-0.30, 1.25, 0.5 + 0.5 * sin(f));
+            let sg = sign(lp.x);
+            p = vec3f(lp.x * cos(th), lp.y + abs(lp.x) * sin(th), lp.z);
+            n = vec3f(-sg * sin(th), cos(th), 0.0);
+        }
+        if (tinted) {
+            // whites, yellows, orange with dark tips, small blues, browns
+            let k = rand_u(sid * 79u + 11u);
+            var base = vec3f(0.82, 0.82, 0.74);
+            var edge = vec3f(0.30, 0.30, 0.28);
+            if (k > 0.30) { base = vec3f(0.80, 0.66, 0.10); edge = vec3f(0.22, 0.16, 0.04); }
+            if (k > 0.52) { base = vec3f(0.78, 0.33, 0.05); edge = vec3f(0.04, 0.03, 0.02); }
+            if (k > 0.72) { base = vec3f(0.22, 0.38, 0.78); edge = vec3f(0.05, 0.06, 0.12); }
+            if (k > 0.86) { base = vec3f(0.34, 0.21, 0.11); edge = vec3f(0.10, 0.06, 0.03); }
+            c = mix(edge, base, smoothstep(0.25, 0.60, col.r));
+        }
+    } else if (sp == 1u) {
+        // dragonfly: hangs in the air, darts a few metres, hangs again
+        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow));
+        let q = t / (1.4 + r2) + ph;
+        let k = u32(floor(q));
+        let f = fract(q);
+        let ext = vec3f(2.4, 0.6, 2.4);
+        let pa = fa_pt(sid, k) * ext;
+        let pb = fa_pt(sid, k + 1u) * ext;
+        let pc = fa_pt(sid, k + 2u) * ext;
+        off = mix(pb, pc, smoothstep(0.62, 1.0, f)) + vec3f(0.0, 0.30 + 0.02 * sin(t * 11.0 + ph), 0.0);
+        a = fa_head(mix(normalize(pb.xz - pa.xz + vec2f(1e-4, 0.0)), normalize(pc.xz - pb.xz + vec2f(1e-4, 0.0)), smoothstep(0.50, 0.70, f)));
+        if (part != 0u) {
+            // (far faster than the frame rate: what one sees is a flicker)
+            let th = 0.45 * sin(t * 230.0 + uv.x * 2.0 + ph);
+            let sg = sign(lp.x);
+            p = vec3f(lp.x * cos(th), lp.y + abs(lp.x) * sin(th), lp.z);
+            n = vec3f(-sg * sin(th), cos(th), 0.0);
+        }
+        if (tinted) {
+            let k2 = rand_u(sid * 79u + 11u);
+            if (k2 > 0.45) { c = vec3f(0.58, 0.08, 0.05); }
+            if (k2 > 0.75) { c = vec3f(0.16, 0.40, 0.10); }
+        }
+    } else if (sp == 3u) {
+        // ground bird: a few hops to a new spot, then it pecks or looks about
+        here = smoothstep(-0.08, 0.03, sun_h) * (1.0 - 0.7 * smoothstep(0.1, 0.5, rain)) * (1.0 - smoothstep(0.25, 0.6, snow));
+        let q = t * (0.20 + 0.12 * r2) + ph;
+        let k = u32(floor(q));
+        let f = fract(q);
+        let pa = fa_pt(sid, k).xz * 0.45;
+        let pb = fa_pt(sid, k + 1u).xz * 0.45;
+        let m = smoothstep(0.0, 0.22, f);
+        off = vec3f(mix(pa.x, pb.x, m), 0.03 * scale * abs(sin(m * 9.42478)), mix(pa.y, pb.y, m));
+        let pecks = rand_u(sid * 83u + k) < 0.65;
+        let stay = smoothstep(0.25, 0.35, f);
+        a = fa_head(pb - pa) + select(0.7 * sin(t * 1.9 + ph) * stay, 0.0, pecks);
+        if (part == 1u && pecks) {
+            let x = clamp((f - 0.30) / 0.62, 0.0, 1.0);
+            let s = sin(x * 9.42478);
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            p = fa_rx(p - piv, 0.95 * s * s) + piv;
+            n = fa_rx(n, 0.95 * s * s);
+        }
+        if (tinted) {
+            // a flock is of one kind: sparrow-brown as built, dove grey, or dark as a starling
+            let fl = rand_u(u32(i32(floor(ipos.x / 24.0)) + 4096) * 73u + u32(i32(floor(ipos.z / 24.0)) + 4096) * 9176u);
+            if (fl > 0.45) { c = mix(col, vec3f(lum) * vec3f(1.05, 1.12, 1.25), 0.85); }
+            if (fl > 0.72) { c = col * vec3f(0.30, 0.32, 0.38); }
+        }
+    } else if (sp == 4u) {
+        // duck: rides the water head to wind, drifts, turns its head, now and then dips it
+        here = (1.0 - smoothstep(0.35, 0.8, snow)) * (1.0 - 0.6 * winter);
+        off = vec3f(1.3 * sin(t * 0.06 + ph), 0.012 * sin(t * 1.4 + ph * 4.0), 1.3 * sin(t * 0.045 + ph * 2.3));
+        a = 1.9075 + (r2 - 0.5) * 0.9 + 0.3 * sin(t * 0.13 + ph * 3.0);
+        if (part == 1u) {
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let dab = smoothstep(0.86, 0.95, sin(t * 0.21 + ph * 5.0));
+            let turn = 0.7 * sin(t * 0.37 + ph * 7.0) * (1.0 - dab);
+            p = fa_rx(fa_ry(p - piv, turn), dab * 1.2) + piv;
+            n = fa_rx(fa_ry(n, turn), dab * 1.2);
+        }
+        let roll = 0.045 * sin(t * 1.15 + ph * 2.0);
+        p = fa_rz(p, roll);
+        n = fa_rz(n, roll);
+        // half of them are hens: mottled brown all over
+        if (tinted && rand_u(sid * 89u + 5u) < 0.5) { c = vec3f(0.40, 0.33, 0.25) * (0.55 + 1.1 * lum); }
+    } else if (sp == 5u) {
+        // heron: stands and waits; only the neck moves
+        here = (1.0 - smoothstep(0.15, 0.5, snow)) * (1.0 - 0.8 * winter);
+        if (part == 1u) {
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let turn = 0.5 * sin(t * 0.19 + ph);
+            let nod = 0.08 + 0.10 * sin(t * 0.31 + ph * 2.0);
+            p = fa_rx(fa_ry(p - piv, turn), nod) + piv;
+            n = fa_rx(fa_ry(n, turn), nod);
+        }
+        // a third are egrets
+        if (tinted && rand_u(sid * 89u + 5u) < 0.35) { c = mix(col, vec3f(0.88, 0.88, 0.85), 0.9); }
+    } else {
+        // deer: grazes with its head down for a while, then looks up; the tail flicks
+        let graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
+        if (part == 1u || part == 2u) {
+            if (part == 2u) {
+                // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
+                let poll = vec3f(0.0, 1.37, 0.67) * scale;
+                p = fa_rx(p - poll, -1.30 * graze) + poll;
+                n = fa_rx(n, -1.30 * graze);
+            }
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0);
+            let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph);
+            p = fa_ry(fa_rx(p - piv, down), turn) + piv;
+            n = fa_ry(fa_rx(n, down), turn);
+        } else if (part == 3u) {
+            let fl = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0));
+            p.x += (uv.x * scale - p.y) * 0.8 * fl;
+        }
+    }
+    o.p = fa_ry(p, a) + off;
+    o.n = fa_ry(n, a);
+    o.color = c;
+    o.fade = clamp((here * 1.2 - r3) * 6.0, 0.0, 1.0) * (1.0 - smoothstep(far * 0.8, far, d));
+    return o;
+}
+
+fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3f, cam_l: vec3f, d: f32, scale: f32, ang: f32, is_shadow: bool) -> VOut {
+    var o: VOut;
+    o.clip = vec4f(0.0, 0.0, 2.0, 1.0);
+    o.rel = vec3f(0.0);
+    o.normal = vec3f(0.0, 1.0, 0.0);
+    o.color = vec3f(0.0);
+    o.uv = vec2f(0.0);
+    o.mat = MAT_FAUNA | (64u << 8u); // (a layer no plain-colour special case uses)
+    o.ao = 1.0;
+    o.fade = 0.0;
+    o.seed = sid;
+    o.opos = vec3f(0.0);
+    o.onormal = vec3f(0.0, 1.0, 0.0);
+    o.imp = vec4f(0.0);
+    o.dither = vec2f(-1.0, 2.0);
+    o.basis = vec3f(1.0, 0.0, 0.0);
+    o.imp_r = 0.0;
+    o.sea = vec4f(0.0);
+    let sun_h = dot(G.sun_true.xyz, trot * vec3f(0.0, 1.0, 0.0));
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w);
+    if (f.fade <= 0.0) { return o; }
+    let rel = trot * (ipos + f.p - cam_l);
+    o.clip = P.view_proj * vec4f(rel, 1.0);
+    o.rel = rel;
+    o.normal = trot * f.n;
+    // (the colours are written as one sees them; albedo here is linear)
+    o.color = pow(f.color, vec3f(2.2)) * (0.88 + 0.22 * rand_u(sid * 3u + 1u));
+    o.fade = f.fade;
+    o.opos = f.p;
+    if (is_shadow) { o.opos = trot * f.p; }
+    o.onormal = v.normal.xyz;
+    if (!is_shadow) {
+        // the two LODs cross-fade as those of plants do (the culler emits both inside the band)
+        let dc = length(ipos - cam_l + vec3f(0.0, arch.bound.x * scale, 0.0));
+        let ds = veg_lod_ds(dc, scale, sid, arch.thin.zw);
+        let x = smoothstep(arch.lod_d.x * LOD_BAND, arch.lod_d.x, ds);
+        if (((v.flags >> 16u) & 0xfu) == 0u) { o.dither.x = select(x, -1.0, x <= 0.0); } else { o.dither.y = select(x, 2.0, x >= 1.0); }
+    }
+    return o;
+}
+
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
@@ -181,6 +403,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let lod = (v.flags >> 16u) & 0xfu;
     var layer = (v.flags >> 20u) & 0xffu;
     let is_shadow = P.params.y == 1u;
+    if (mat == MAT_FAUNA) { return fauna_vs(v, inst.pos, inst.packed, sid, arch, trot, cam_l, d, base_scale, ang, is_shadow); }
     // No two trees have the same build: each is a little broader or slimmer, taller or squatter than its
     // archetype, and the small ones (young, suppressed or grown in the open at a wood's edge) are stockier,
     // with a crown wide for their height instead of a scaled-down forest pole. A property of the instance
