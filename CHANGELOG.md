@@ -52,7 +52,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   thinning fringe instead of a hard edge.
 - Bare winter sprays cast the thin shade of twigs where the shadow map is too coarse to hold them.
 ### Showcase start world: every biome and a town of each style near the spawn
-- The launchers now start in `scenes/showcase.json`: Terra (seed 244) with all 26 Earth biomes in flowing regions of
+- The launchers now start in `scenes/showcase.json`: Terra (seed 244) with all 27 Earth biomes in flowing regions of
   mixed sizes that follow the land, every one within about 5.5 km of the spawn, and seven towns built round the spawn when the scene loads
   (a walled medieval village, an industrial mill town, a Roman town, a walled Middle Eastern town, an American
   suburb, an Edo-period town and a near-future city).

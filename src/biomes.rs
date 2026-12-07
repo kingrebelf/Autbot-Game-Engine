@@ -42,7 +42,7 @@ pub fn showcase_tm(nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, alt: f32, lapse:
 }
 
 /// The spawn of `scenes/showcase.json` (Terra, seed 244, `showcase_km` 2.5): latitude and longitude of a
-/// place where every biome is within about 5.5 km (found with the ignored test `showcase_spawns`).
+/// place where every biome is within about 5 km (found with the ignored test `showcase_spawns`).
 pub const SHOWCASE_SPAWN: [f64; 2] = [-5.2210, -142.5125];
 
 /// Temperature lost per metre of height in the showcase climate (the full scale over 1.6 km).

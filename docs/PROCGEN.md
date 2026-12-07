@@ -338,7 +338,7 @@ cold biomes climb the hills and wet ones gather in the lowlands. The climate tab
 chosen biome gets a fair part of the land (the test `showcase_gives_every_biome_a_fair_share` checks that none
 falls far below the mean). The result has no straight lines or repeats: regions are blobs and fingers of
 different sizes that follow the land, from a few hundred metres to several km. The azonal biomes (shores, marsh,
-lava fields...) keep their own terrain rules. With seed 244 all 27 biomes are within about 5.5 km of the spawn
+lava fields...) keep their own terrain rules. With seed 244 all 27 biomes are within about 5 km of the spawn
 point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125); another seed needs its own spawn
 (the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
 

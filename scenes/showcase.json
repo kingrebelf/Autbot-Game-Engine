@@ -1,5 +1,5 @@
 {
- "_about": "Showcase world: Terra with every Earth biome in natural-looking regions a few km across (climate.showcase_km), all 26 within about 5.5 km of the spawn, and one town of each style built near the spawn when the scene loads. Delete the build list for an empty planet.",
+ "_about": "Showcase world: Terra with every Earth biome in natural-looking regions a few km across (climate.showcase_km), all 27 within about 5 km of the spawn, and one town of each style built near the spawn when the scene loads. Delete the build list for an empty planet.",
  "engine": "autbot",
  "version": "0.1.0",
  "settings": {
