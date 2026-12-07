@@ -4,22 +4,64 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Mountain types
-- Mountains are no longer all smooth domes. A planet now has rugged regions and gentle ones (one field from the seed,
-  regions some 30 km across). On the earthlike planet about three quarters of the mountain country is rugged and so
-  alpine: long ridged ranges with sharp crests, spurs and horns, bare rock faces of the local rock type and valleys
-  between (new noise kind `alpine`: a ridged multifractal on a warped domain, which stands in place of most of the old
-  domes). The rest keeps the old rounded mountains as one type among others.
-- Crags: outcrops, tors and bands of cliff 10 to 45 m high break through the hills of the most rugged regions
-  (new noise kind `crag`), away from river valleys and the sea.
+### Mountain types and canyon country
+- Mountains are no longer all smooth domes. A planet now has mountain belts (one field from the seed): some 15 km
+  wide, hundreds of kilometres long, winding and forking. Inside a belt the mountains are alpine ranges: ridged,
+  with sharp crests, spurs and horns, bare rock of the local rock type and valleys between, highest along the
+  belt's axis, with a lower ridge joining one massif to the next and a gap where a river crosses (new noise kind
+  `alpine`). Outside the belts the old rounded mountains stay as they were, as one type among others.
+- Crags: outcrops, tors and bands of cliff 10 to 45 m high break through the hills near the axis of a belt (new noise
+  kind `crag`), away from river valleys and the sea.
+- Snow no longer lies as a smooth cap: it breaks up on faces steeper than about 40 degrees and is gone by 55. Far
+  slopes of an alpine range show their rock.
+- Canyon country: new biome `canyonlands` (red sandstone tablelands with sagebrush and a few pines; aliases
+  `canyon_country`, `mesa_country`, `red_rock`, `plateau_desert`), and `rocky_desert` and `semi_arid_shrubland`
+  have a share of the same landform (new biome field `mesas`). A tableland 120 m above its surroundings, mesas and
+  buttes, trunk canyons with side canyons branching off, walls stepped into beds, rivers in canyons of their own.
+  The library has 27 biomes, so a planet made with `all` (the showcase world too) has canyon country and its other
+  biomes have moved a little.
 - Alpine ranges leave the coasts alone (they start 20 m above the sea and never lower land under it), and their
   valleys go down to the land the mountains stand on, not below.
-- The land outside the alpine ranges and the crags is unchanged, bit for bit, and so are the climate and the
-  biomes; the spawn meadow and the site's origin (the vertical slice scene) are as they were, with alpine ranges
-  on the spawn's horizon and crags about 7 km away. The golden height hashes of `earthlike` were regenerated on purpose.
-- Cost: the terrain pass is about 1.5 ms slower at 2560x1440 on the benchmark server (cruise 17.8 to 19.4 ms, walk
-  16.3 to 17.7 ms), half of it for the longer shader and half for alpine ranges in view.
-- `max_slope` and `cliffiness` below 1 hold the new landforms down like the old ones.
+- The climate and the biomes of the earthlike planet are unchanged; the spawn meadow and the site's origin (the
+  vertical slice scene) are as they were, with an alpine range on the spawn's horizon. Elsewhere heights changed:
+  the golden height hashes of `earthlike` and `biomes` were regenerated on purpose, and the biome test scenes
+  (`scenes/biomes/site_*.json`) were written again.
+- Cost: terrain nodes that no mountain belt touches are flagged by the CPU and skip the new layers. See the bench
+  numbers in the commit message.
+- `max_slope` and `cliffiness` below 1 hold the new landforms down like the old ones (no joining ridges, no canyons).
+
+### Biomes within biomes
+- Every biome now has regions that differ, some 400 m to 1.5 km across with soft irregular borders. A hot desert
+  has a dune sea of bare sand with no plants, cactus and shrub country with scattered trees, and stone pavement.
+  A forest has closed young forest, open woodland with grass between the trees, meadow country with groves, and
+  old growth of few big trees. Grasslands have tall grass, short grass with bare soil, and groves; tundra, heath,
+  bog, marsh and alpine ground have their own (shrubby, stony, wet with pools). The ground matches the plants.
+- New flora dial `variation` (0 to 2, default 1): `set_terrain {body, flora: {variation: 0}}` or
+  `planet flora variation:0` gives every biome one look again, exactly as before. It can be set per biome.
+- `list_biomes` lists each biome's `variants`. See "Variants inside a biome" in docs/PROCGEN.md.
+
+### Tropical seas
+- On planets with climates, warm seas are clear with turquoise shallows that shade to deep blue, so tropical coasts show from the air and from orbit. Cool seas and the forest-only planet are unchanged.
+### Boulders of the local rock, softer conifers
+- Boulders and loose stones take the colour of the rock they lie on (granite, limestone, sandstone, basalt), on
+  every body: pale cream stones under a limestone cliff, dark ones on basalt. They keep the rock's hue in full and
+  most of its tone, since a loose stone is weathered. The low-poly art style's stones follow too.
+- Spruce: the sprays taper to a point with notched sides instead of ending as tongue-shaped plates, the boughs
+  differ more in length and carry more hanging sprays, so the crown is fuller and its outline ragged.
+- Pine tufts are round with an uneven rim instead of square, and needle sprays further than about 10 m end in a
+  thinning fringe instead of a hard edge.
+- Bare winter sprays cast the thin shade of twigs where the shadow map is too coarse to hold them.
+### Showcase start world: every biome and a town of each style near the spawn
+- The launchers now start in `scenes/showcase.json`: Terra (seed 244) with all 26 Earth biomes in flowing regions of
+  mixed sizes that follow the land, every one within about 5.5 km of the spawn, and seven towns built round the spawn when the scene loads
+  (a walled medieval village, an industrial mill town, a Roman town, a walled Middle Eastern town, an American
+  suburb, an Edo-period town and a near-future city).
+- New `climate.showcase_km` (and `planet new <seed> all showcase:2.5`): shrinks the climate to a few km so every
+  biome gets a fair share nearby, with no grid or straight borders. See PROCGEN.md.
+- Scenes can carry a `build` list of tool calls (towns, buildings, roads) run when they load. See SCENES.md.
+- The renderer draws up to 16,384 entities (the nearest, when there are more), one instanced draw per mesh, so
+  several towns can stand at once. Settlements spend at most 10 terrain edits on their fields, so later towns still
+  get their own clearing, and clearing trees along a town's roads is several times faster.
 
 ### Rock types (audit W11)
 - The bedrock of a planet now differs from region to region (tens of kilometres, from the seed): granite (pale grey-pink, massive, a net of curved joints, crystals up close), limestone (pale cream-grey, level beds and blocks), sandstone (buff to red, fine laminae and coloured bands, smooth) and basalt (near black, columns). Cliffs, bluffs, far slopes, scree and shingle take the local rock's colour; regions blend over several hundred metres.

@@ -23,7 +23,7 @@ struct Body {
     biome0: vec4f,   // forest lo, forest hi, treeline lo, treeline hi
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
     tint_a: vec4f,   // surface colours of bodies without vegetation; w = grass height dial (flora, 1 by default)
-    tint_b: vec4f,
+    tint_b: vec4f,   // w = 1: showcase climate (biomes.rs showcase_tm), 0: biomes by the planet's climate
     clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
     az1: vec4f,      // rows 4..7
@@ -68,6 +68,9 @@ struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index),
 
 @group(0) @binding(1) var<storage, read> stamps: array<StampGpu>;
 @group(0) @binding(9) var<uniform> PL: Planets;
+// Variants inside the biomes (biomes.rs `Pole`, `vary_rows`): per body and table cell 7 values, see biome_sample.
+struct BiomeVary { rows: array<vec4f, 4088> };
+@group(0) @binding(12) var<uniform> BV: BiomeVary;
 
 // ----------------------------------------------------------------- positions
 
@@ -277,10 +280,13 @@ fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
 // How rugged a region is, and from it where the mountains are alpine ranges and where the land has crags.
 // Twins of rugged_region, alpine_region and crag_region in procgen.rs.
 fn rugged_region(p: WPos, s: u32) -> f32 {
-    return vnoise3(p, 1, 15u, s ^ 0x2da1fcu).x;
+    return 0.34 - 2.4 * abs(vnoise3(p, 1, 16u, s ^ RUGGED_SEED).x);
 }
+const RUGGED_SEED: u32 = 0x2dfc51u;
+const ALPINE_JOIN: f32 = 2.6;
 fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
 fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
+fn belt_core(r: f32) -> f32 { return smoothstep(-0.10, 0.25, r); }
 
 // Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
 fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
@@ -369,6 +375,10 @@ var<private> g_flow_on: bool = false;
 // Set from a terrain node's info (bit 14, BodyData::river_clear): no river layer changes anything on
 // the node, so they are skipped there.
 var<private> g_river_off: bool = false;
+// Set from a terrain node's info (bit 13, BodyData::mountain_clear): no alpine range and no crag on the node.
+var<private> g_mtn_off: bool = false;
+// How much of an alpine range the terrain point evaluated last is (0..1), for the far look of the ground.
+var<private> g_alp: f32 = 0.0;
 
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
@@ -456,7 +466,9 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     let count = PL.bodies[b].layers.y;
     var reg: array<f32, 12>;
     var rugged = -9.0;
+    var rcut = 0.0;
     g_wl = sea;
+    g_alp = 0.0;
     g_rflow = vec3f(0.0);
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
@@ -467,20 +479,30 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         let lclass = l.u.x >> 28u;
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
-        if (mf == 0.0 || (noise >= 4u && mf <= 0.0)) { continue; }
-        if (noise >= 4u && l.x.y > l.x.x) {
-            mf *= smoothstep(sea + l.x.x, sea + l.x.y, h);
-        }
+        if (mf == 0.0 || (noise == 5u && mf <= 0.0) || (noise == 4u && mf <= -ALPINE_JOIN)) { continue; }
         if (noise >= 4u) {
-            if (mf <= 0.0 || g_octcap < 3u) { continue; }
-            mf = min(mf, 1.0);
+            if (g_octcap < 3u || g_mtn_off) { continue; }
+            var bl = 1.0;
+            if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
+            if (bl <= 0.0) { continue; }
             if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
+            let core = crag_region(rugged);
             if (noise == 5u) {
-                mf *= crag_region(rugged);
+                mf = min(mf, 1.0) * bl * core;
                 // a slope cap holds the crags down (see height_layers_reg)
                 let sc = PL.bodies[b].shape0;
                 if (sc.x != 0.0 && sc.w < 15.9) { mf = min(mf, sc.w * 4.0 / max(abs(l.v.x), 0.001)); }
-            } else { mf *= alpine_region(rugged); }
+            } else {
+                // (joined along the belt's axis, highest there, open where a river runs: see height_layers_reg)
+                let sc = PL.bodies[b].shape0;
+                let bc = belt_core(rugged);
+                var jn = ALPINE_JOIN;
+                var rc = rcut;
+                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc, h); }
+                mf = clamp(mf + jn * bc, 0.0, 1.0) * bl * alpine_region(rugged) * (0.62 + 0.38 * bc) * (1.0 - rc);
+                g_alp = mf;
+            }
             if (mf <= 0.0) { continue; }
         }
         let k = i32(l.u.y);
@@ -516,6 +538,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * t);
             }
             h = mix(h, rc.y, t);
+            rcut = max(rcut, t);
             let keep = 1.0 - t;
             s.mtn *= keep;
             s.rug *= keep;
@@ -729,12 +752,15 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
         o += min(q.cliff - 2.0, 1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
         // canyons (see field_extra in shape.rs)
-        let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, a0);
+        if (q.tcap >= 15.9) {
+            o += min(q.cliff - 2.0, 1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+        }
+        let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, o - zero_level(b));
         if (deep > 0.0 && q.tcap >= 15.9) {
             let c1 = abs(fbm3(p, 1, 13u, 3u, seed ^ 0xca70u));
             let c2 = abs(fbm3(p, 1, 11u, 2u, seed ^ 0xca71u));
-            let d = max(max(1.0 - c1 * (1.0 / 0.07), 0.8 * (1.0 - c2 * (1.0 / 0.10)) * (1.0 - smoothstep(0.06, 0.24, c1))), 0.0);
-            o -= deep * (60.0 * smoothstep(0.12, 0.26, d) + 50.0 * smoothstep(0.55, 0.68, d));
+            let d = max(max(1.0 - c1 * (1.0 / 0.13), 0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))), 0.0);
+            o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
         }
         let u = o * (1.0 / 16.0);
         o += min(q.cliff - 2.0, 1.0) * 0.7 * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - o);
@@ -921,9 +947,23 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let hh = max(h, zl);
     let lee = smoothstep(120.0, 600.0, hu - hh) * min(abs(wind) * 2.0, 1.0);
     let lift = smoothstep(100.0, 500.0, hh - hu) * min(abs(wind) * 2.0, 1.0);
-    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u) + 0.04 * d3 + 0.035 * d1;
-    let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u) + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
-    return vec4f(clamp(temp, 0.0, 1.0), clamp(moist, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
+    let nt = fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u);
+    let nm = fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u);
+    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
+    let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * nm + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    var tm = vec2f(temp, moist);
+    if (PL.bodies[b].tint_b.w > 0.0) { tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y); }
+    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
+}
+
+// The showcase climate (tint_b.w > 0): the planet-wide bands are set aside and temperature and moisture
+// come from two noises a few km across, spread evenly over 0..1, so every climate (and so every biome)
+// turns up within a short flight, in regions of every size with ragged borders. High ground is colder and
+// low ground by the water wetter, so the biomes follow the land. Twin of biomes::showcase_tm.
+fn showcase_tm(nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, alt: f32, lapse: f32) -> vec2f {
+    let t = 0.5 + 0.5 * tanh(3.2 * (nt + 0.30 * d1 + 0.15 * d3)) - alt * lapse;
+    let m = 0.5 + 0.5 * tanh(3.2 * (nm + 0.30 * d2 - 0.15 * d3)) + 0.10 * (1.0 - smoothstep(0.0, 40.0, alt));
+    return vec2f(t, m);
 }
 
 // The climate at a vertex. The fraying of the borders (3 km down to 400 m) fades where the terrain
@@ -963,6 +1003,34 @@ fn lut_row(b: u32, cell: i32, k: i32) -> vec4f {
     return PL.lut[(i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * BIOME_VEC4 + k];
 }
 
+// ---- variants inside a biome (twin of Climate::variant, vary_add and the end of Climate::sample)
+const VARY_VEC4: i32 = 7;
+
+// How much of each variant of the biome rules a place: (lush, sparse, other).
+fn variant_weights(cp: vec4f) -> vec3f {
+    let s1 = sin(cp.w * 4.0 + 0.6) * cos(cp.z * 3.0 - 0.4);
+    let s2 = sin(cp.z * 3.6 + 2.0) * sin(cp.w * 3.2 + 1.1);
+    let other = smoothstep(0.30, 0.50, s2);
+    let lush = smoothstep(0.12, 0.32, s1) * (1.0 - other);
+    let sparse = smoothstep(0.22, 0.42, -s1) * (1.0 - other);
+    return vec3f(lush, sparse, other);
+}
+
+// What the variants add to the ground of one table cell: a (grass cover, grass height, forest, scrub),
+// b (sand, stones, bare rock, pools), w wetness.
+struct VaryAdd { a: vec4f, b: vec4f, w: f32 };
+fn vary_add(b: u32, cell: i32, vw: vec3f) -> VaryAdd {
+    let o = (i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * VARY_VEC4;
+    let side = select(0, 2, vw.y > 0.0);
+    let ws = select(vw.x, vw.y, vw.y > 0.0);
+    var r = VaryAdd(BV.rows[o + side] * ws, BV.rows[o + side + 1] * ws, dot(BV.rows[o + 6].xyz, vw));
+    if (vw.z > 0.0) {
+        r.a += BV.rows[o + 4] * vw.z;
+        r.b += BV.rows[o + 5] * vw.z;
+    }
+    return r;
+}
+
 // The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
 fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let g = f32(BIOME_GRID);
@@ -977,6 +1045,17 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     for (var k = 0; k < BIOME_VEC4; k++) {
         v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
     }
+    // the variants of the biomes here: what they add is blended exactly as the rows are
+    let vw = variant_weights(cp);
+    let varied = vw.x + vw.y + vw.z > 0.0;
+    var add = VaryAdd(vec4f(0.0), vec4f(0.0), 0.0);
+    if (varied) {
+        let q0 = vary_add(b, c, vw);
+        let q1 = vary_add(b, c + 1, vw);
+        let q2 = vary_add(b, c + BIOME_GRID, vw);
+        let q3 = vary_add(b, c + BIOME_GRID + 1, vw);
+        add = VaryAdd(mix(mix(q0.a, q1.a, fx), mix(q2.a, q3.a, fx), fy), mix(mix(q0.b, q1.b, fx), mix(q2.b, q3.b, fx), fy), mix(mix(q0.w, q1.w, fx), mix(q2.w, q3.w, fx), fy));
+    }
     // inside one biome the forest still follows the temperature: more conifers towards the cold
     v[3].y = clamp(v[3].y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
     let w = azonal_weights(b, cp, alt, slope);
@@ -984,7 +1063,22 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         let wk = w[k];
         if (wk > 0.0) {
             for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
+            if (varied) {
+                let q = vary_add(b, BIOME_GRID * BIOME_GRID + k, vw);
+                add = VaryAdd(mix(add.a, q.a, wk), mix(add.b, q.b, wk), mix(add.w, q.w, wk));
+            }
         }
+    }
+    if (varied) {
+        v[0].w = clamp(v[0].w + add.a.x, 0.0, 1.0);
+        v[2].w = clamp(v[2].w + add.a.y, 0.1, 2.0);
+        v[3].x = clamp(v[3].x + add.a.z, 0.0, 1.0);
+        v[5].w = clamp(v[5].w + add.a.w, 0.0, 1.0);
+        v[1].w = clamp(v[1].w + add.b.x, 0.0, 1.0);
+        v[4].x = clamp(v[4].x + add.b.y, 0.0, 1.0);
+        v[4].y = clamp(v[4].y + add.b.z, 0.0, 1.0);
+        v[4].z = clamp(v[4].z + add.b.w, 0.0, 1.0);
+        v[3].w = clamp(v[3].w + add.w, 0.0, 1.0);
     }
     return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
 }

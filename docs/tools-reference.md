@@ -685,7 +685,7 @@ Add a planet or moon, or change fields of an existing one (matched by name). Siz
 | `atmosphere` | number | no | 0 (none) to 1 (earth-like). Range 0 to 1. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `spawn` | array | no | [lat, lon] of the body's site frame origin, in degrees. |
-| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 | `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Other parameters are accepted (see description).
@@ -714,8 +714,8 @@ Change how a body's terrain is generated: pick a preset, pass a layered noise re
 | `biome` | any | no | Biome rules; null removes them. |
 | `seed` | integer | no | Terrain seed. Minimum 0. |
 | `biomes` | any | no | Biomes from the library (list_biomes), placed by climate: "all", one name, a list of names, or weights such as {"forest": 3, "tundra": 1, "hot_desert": 1}. Biomes left out are replaced by the nearest one chosen. null returns to the single-biome rules. With `seed`, this makes a new planet in one call. |
-| `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. null returns to Earth-like rules. |
-| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
+| `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. showcase_km (0.5 to 50) shrinks the climate to that scale so every chosen biome gets a fair share in flowing regions a few times that size (0 = off). null returns to Earth-like rules. |
+| `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 | `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
 
 Returns: `the body, as get_body`
@@ -824,7 +824,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `build` | boolean | no | Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields). |
 | `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
 | `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
-| `max_entities` | integer | no | Most entities to spawn when building (the engine draws at most 4096). Range 1 to 4096. |
+| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
 | `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |
 
 Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}`
@@ -854,7 +854,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `roof` | boolean | no | Put a flat roof on when building. |
 | `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
-| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 4096. |
+| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 16384. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
 
 Returns: `{building, width, depth, floors, levels, stairs, validation, built?}`
@@ -878,7 +878,7 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
 | `build` | boolean | no | Draw it in the world. |
 | `name` | string | no | Tag suffix (default 'road'). |
-| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 4096. |
+| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 16384. |
 | `detail` | string | no | summary (default) or full (every centreline point). One of: summary, full. |
 
 Returns: `{class, alignment, length_m, steepest_pct, structures, bends, built?}`

@@ -394,7 +394,7 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("pine", Whorled)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.9, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.02, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
@@ -755,7 +755,7 @@ impl<'a> Gen<'a> {
             let az = rot0 + k as f32 * 2.4 + self.rng.range(-0.3, 0.3);
             let hz = Vec3::new(az.cos(), 0.0, az.sin());
             let (pitch, len, b0, b1) = if spruce {
-                (-0.45 + 1.1 * tt * tt, h * sp.limb_len * (1.0 - tt).powf(0.8) * self.rng.range(0.85, 1.1) + 0.4, -sp.droop * 1.4, sp.up * 1.5)
+                (-0.45 + 1.1 * tt * tt, h * sp.limb_len * (1.0 - tt).powf(0.8) * self.rng.range(0.76, 1.12) + 0.4, -sp.droop * 1.4, sp.up * 1.5)
             } else {
                 (0.05 + 0.75 * tt, h * sp.limb_len * (1.0 - 0.6 * tt) * self.rng.range(0.7, 1.15), sp.up * 0.4, sp.up)
             };
@@ -794,7 +794,7 @@ impl<'a> Gen<'a> {
                     self.card(mp, md + Vec3::Y * 0.2, Vec3::Y, sp.card * 0.7);
                     self.card(mp, md - Vec3::Y * 0.9, hz.cross(Vec3::Y), sp.card * 0.7);
                 }
-                let hang = (len / 0.24).ceil() as u32;
+                let hang = (len / 0.21).ceil() as u32;
                 for j in 0..hang {
                     let bt = 0.18 + 0.8 * (j as f32 + self.rng.next()) / hang as f32;
                     let (bp, _, bd) = sample_path(&pts, bt);

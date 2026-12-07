@@ -100,8 +100,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
 - `set_terrain {body, preset | terrain | biome | seed | biomes | climate | flora | shape}` changes how a body is generated.
 - **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
-  (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 26 Earth biomes
+  (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 27 Earth biomes
   (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
+  `climate: {showcase_km: 2.5}` shrinks the climate so every biome gets a fair share in flowing regions
+  a few km across (with seed 244, all within about 5.5 km of the scene's spawn); the default start scene `scenes/showcase.json` uses it.
   `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
   Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
@@ -110,7 +112,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Plants outside the usual:** `set_terrain {body, flora: "jurassic"}` or `{flora: {tree_scale: 2, tree_density: 0.5,
   undergrowth_scale: 2, grass_height: 0.5, species: {tree_fern: 5, oak: 0}, biomes: {savanna: {tree_density: 0.3}}}}`.
   Every dial is 1 by default. Presets: `earth`, `jurassic`, `carboniferous`, `ice_age`, `miniature`, `overgrown`
-  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`.
+  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`. Biomes have regional variants (dense and open woods, dune sea and cactus desert); `flora: {variation: 0}` turns them off.
 - **How drastic or level the land is:** `set_terrain {body, shape: "gentle"}` or `{shape: {relief: 0.7, ruggedness: 1,
   mountain_height: 1, valley_depth: 1, valley_width: 1, flatness: 2, cliffiness: 0, max_slope: 35,
   biomes: {taiga: {ruggedness: 2}}}}`. Every knob is 1 by default (`max_slope` is degrees, 0 = off). Presets: `default`,
@@ -208,6 +210,7 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 - **A scene without a `universe` key is treated as an old flat-world scene:** the star system is reset to the
   default and heights are re-based onto Terra. Put `"universe": {}` in hand-written scenes to use the default
   system with coordinates taken as written.
+- **A scene's `build` list** (`[{method, params}]`, e.g. `plan_settlement`) runs when it loads; see docs/SCENES.md.
 - **`load_scene` only replaces the sections the scene contains.** To clear everything, pass
   `{"universe": {}, "entities": [], "terrain_edits": [], "scripts": []}`.
 - **`set_settings {"preset": "extreme"}` is refused** although the preset exists. Use `command {line: "preset extreme"}`.
@@ -227,7 +230,7 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts in the low thousands (the renderer draws at most 4096). Vegetation is the instanced path that
+- Keep entity counts under about 16,000 (the renderer draws the nearest 16384, one instanced draw per mesh). Vegetation is the instanced path that
   scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.

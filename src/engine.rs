@@ -173,6 +173,10 @@ pub struct Engine {
     /// Sound (see audio.rs); off until main.rs starts it.
     pub audio: crate::audio::AudioState,
     pub quit: bool,
+    /// tool calls from a scene's `build` list still to run (see `load_scene`)
+    pub pending_builds: std::collections::VecDeque<(usize, String, Value)>,
+    /// run a scene's `build` list over the first frames instead of while loading (the windowed game)
+    pub defer_builds: bool,
     pub screenshot_dir: std::path::PathBuf,
     started: Instant,
 }
@@ -269,6 +273,8 @@ impl Engine {
             input_raw: Default::default(),
             audio: Default::default(),
             quit: false,
+            pending_builds: Default::default(),
+            defer_builds: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
             settings,
             started: Instant::now(),
@@ -597,6 +603,10 @@ impl Engine {
     // ------------------------------------------------------------------ update
 
     pub fn update(&mut self, dt: f32) {
+        if !self.pending_builds.is_empty() {
+            // a start scene's towns go up one per frame, after the world is already on screen
+            self.run_pending_builds(1);
+        }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
         if !self.ui.windowed {
@@ -1026,6 +1036,7 @@ impl Engine {
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
+        let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
@@ -1063,7 +1074,7 @@ impl Engine {
                 biome0: [bi.forest_lo, bi.forest_hi, bi.treeline[0], bi.treeline[1]],
                 biome1: [bi.conifer_line[0], bi.conifer_line[1], bi.snow_line[0], bi.snow_line[1]],
                 tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)],
-                tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
+                tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], d.climate.as_ref().map(|c| c.showcase).unwrap_or(0.0)],
                 clim: match &d.climate {
                     Some(c) => [1.0 + c.grad, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
                     None => [0.0; 4],
@@ -1090,6 +1101,10 @@ impl Engine {
                 let n = crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4;
                 for (k, v) in c.lut.iter().enumerate() {
                     biome_lut[gi * n + k] = v.to_array();
+                }
+                let n = crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4;
+                for (k, v) in c.vary.iter().enumerate() {
+                    biome_vary[gi * n + k] = v.to_array();
                 }
             }
             for (k, l) in d.layers.iter().enumerate() {
@@ -1166,7 +1181,7 @@ impl Engine {
             self.tile_aux = vec![(DVec3::NAN, [0.0; 8]); tile_xf.len()];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
-        if self.cosmos.bodies[fb].data.climate.is_some() {
+        {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             for (slot, geo) in self.forest.tiles() {
                 if let Some(x) = self.tile_aux.get_mut(slot as usize)
@@ -1187,7 +1202,7 @@ impl Engine {
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
         // felled trees and agent-placed ones are as dry as the country they stand in: each loose slot by
         // where its frame sits, the entities' slot by the site (with the slope of the dryness across it)
-        if self.cosmos.bodies[fb].data.climate.is_some() {
+        {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             let mut put = |slot: usize, origin: DVec3, frame: Option<DMat3>, aux: &mut Vec<(DVec3, [f32; 8])>| {
                 let key = (origin * 0.5).round();
@@ -1220,7 +1235,8 @@ impl Engine {
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
-        let list: Vec<Entity> = self.scripts.ctx.borrow().entities.clone();
+        // (taken out for the loop and put back after it, instead of copying thousands of entities every frame)
+        let list: Vec<Entity> = std::mem::take(&mut self.scripts.ctx.borrow_mut().entities);
         let mut extra = vec![];
         for e in &list {
             let bi = self.body_or_home(&e.body);
@@ -1270,6 +1286,12 @@ impl Engine {
             let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+        }
+        {
+            // put the entities back, keeping any a script or tool added meanwhile (none should)
+            let mut ctx = self.scripts.ctx.borrow_mut();
+            let added = std::mem::replace(&mut ctx.entities, list);
+            ctx.entities.extend(added);
         }
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
@@ -1388,10 +1410,11 @@ impl Engine {
             shadow_nodes,
             water_nodes,
             planets,
+            biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
             tile_xf,
             tile_aux,
-            entities: ents,
+            entities: renderer::order_entities(ents),
             particles,
             lights,
             glyphs,
@@ -1743,9 +1766,9 @@ impl Engine {
             }
             "planet" => {
                 self.need_admin()?;
-                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet flora [preset] [tree_scale:2 biome.knob:value plant:weight] (also: planet new ... flora:jurassic)   |   planet shape [preset] [relief:0.5 biome.knob:value] (also: planet new ... shape:gentle)   |   planet biomes";
+                let usage = "usage: planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 contrast:1 wet:1 showcase:2.5]   e.g. planet new 42 forest:3 tundra:1 desert:1 tilt:35 temp:0.8   |   planet climate [tilt:23 temp:1 contrast:1 wet:1]   |   planet flora [preset] [tree_scale:2 biome.knob:value plant:weight] (also: planet new ... flora:jurassic)   |   planet shape [preset] [relief:0.5 biome.knob:value] (also: planet new ... shape:gentle)   |   planet biomes";
                 // (ground agent) words such as tilt:35 temp:0.8 are the planet's climate rules, the rest are biomes
-                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:", "flora:", "shape:"].iter().any(|k| w.starts_with(k));
+                let is_rule = |w: &str| ["tilt:", "temp:", "temperature:", "contrast:", "wet:", "wetness:", "showcase:", "showcase_km:", "flora:", "shape:"].iter().any(|k| w.starts_with(k));
                 let rules_of = |words: &[&str]| -> Result<serde_json::Map<String, Value>, String> {
                     let mut m = serde_json::Map::new();
                     for w in words.iter().filter(|w| is_rule(w)) {
@@ -2158,9 +2181,39 @@ impl Engine {
         })
     }
 
+    /// Tools a scene's `build` list may call when it loads.
+    pub const SCENE_BUILD_TOOLS: [&'static str; 6] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain"];
+
+    /// Run up to `n` of the scene's pending `build` calls; returns their errors.
+    pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
+        let mut errs = vec![];
+        let t0 = std::time::Instant::now();
+        let mut done = 0;
+        while done < n {
+            let Some((i, method, params)) = self.pending_builds.pop_front() else { break };
+            match crate::tools::call(self, &method, &params) {
+                Ok(r) => {
+                    let what = r.get("label").or_else(|| r.get("name")).and_then(|l| l.as_str()).unwrap_or(&method).to_string();
+                    self.console.print(format!("built {what}"));
+                }
+                Err(e) => {
+                    let w = format!("build[{i}] {method}: {e}");
+                    self.console.print(format!("scene warning: {w}"));
+                    errs.push(w);
+                }
+            }
+            done += 1;
+        }
+        if done > 0 {
+            log::info!("scene build: {done} call(s) in {:.1}s, {} left", t0.elapsed().as_secs_f32(), self.pending_builds.len());
+        }
+        errs
+    }
+
     /// Load a scene. Scenes written for the flat world (no `universe` key) are
     /// placed at the home planet's spawn site: their heights are re-based from
     /// the old terrain to the planet's, so things stay on the ground.
+    /// A `build` list of tool calls ({method, params}) is run after the rest has loaded.
     pub fn load_scene(&mut self, v: &Value) -> Result<Vec<String>, String> {
         if !v.is_object() {
             return Err("a scene must be a JSON object with any of: settings, universe, terrain_edits, entities, scripts, player".into());
@@ -2318,6 +2371,27 @@ impl Engine {
             if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
             }
+        }
+        // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
+        // scene can say "a medieval village here" instead of carrying thousands of entities
+        if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
+            self.pending_builds.clear();
+            for (i, c) in calls.iter().enumerate() {
+                let method = c.get("method").and_then(|m| m.as_str()).unwrap_or("");
+                if !Self::SCENE_BUILD_TOOLS.contains(&method) {
+                    warnings.push(format!("build[{i}]: '{method}' is not allowed here (use one of {})", Self::SCENE_BUILD_TOOLS.join(", ")));
+                    continue;
+                }
+                self.pending_builds.push_back((i, method.to_string(), c.get("params").cloned().unwrap_or_else(|| json!({}))));
+            }
+            if self.defer_builds {
+                self.console.print(format!("building {} place(s) from the scene...", self.pending_builds.len()));
+            } else {
+                warnings.extend(self.run_pending_builds(usize::MAX));
+            }
+        }
+        for w in warnings.iter().filter(|w| w.starts_with("build[")) {
+            self.console.print(format!("scene warning: {w}"));
         }
         Ok(warnings)
     }
@@ -3155,7 +3229,8 @@ impl Engine {
                                     "temperature" | "temp" => r.temperature = x as f32,
                                     "contrast" => r.contrast = x as f32,
                                     "wetness" | "wet" => r.wetness = x as f32,
-                                    _ => return Err(format!("climate: unknown field '{k}' (use tilt, temperature, contrast, wetness)")),
+                                    "showcase_km" | "showcase" => r.showcase_km = x as f32,
+                                    _ => return Err(format!("climate: unknown field '{k}' (use tilt, temperature, contrast, wetness, showcase_km)")),
                                 }
                             }
                             r.check()?;
@@ -3310,6 +3385,7 @@ pub struct FrameOwned {
     pub shadow_nodes: Vec<Node>,
     pub water_nodes: Vec<Node>,
     pub planets: Vec<u8>,
+    pub biome_vary: Vec<u8>,
     pub shaped: bool,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
@@ -3339,6 +3415,7 @@ impl FrameOwned {
             shadow_nodes: &self.shadow_nodes,
             water_nodes: &self.water_nodes,
             planets: &self.planets,
+            biome_vary: &self.biome_vary,
             shaped: self.shaped,
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
@@ -3390,7 +3467,7 @@ set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set pl
 seed <n>                       new world
 planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | planet flora off   size and density of plants (presets: earth jurassic carboniferous ice_age miniature overgrown)
 planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
-planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1; its climate rules
+planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
@@ -3452,6 +3529,15 @@ Scatter rule = {min_height, max_height, max_slope_deg, min_forest, max_forest, s
 Everything is deterministic: same seed and recipe, same world. Workflow: procgen_presets -> edit JSON -> set_terrain or define_body
 -> screenshot from orbit (alt) and on the ground; query_terrain / scatter dry_run to pick sites.";
 
+// What each rock does to a grey rock texture's colour (the same numbers as in terrain.wgsl; a test checks it).
+const ROCK_GRANITE: Vec3 = Vec3::new(1.20, 1.12, 1.12);
+const ROCK_LIME: Vec3 = Vec3::new(1.42, 1.37, 1.22);
+const ROCK_SAND_BUFF: Vec3 = Vec3::new(1.42, 1.02, 0.62);
+const ROCK_SAND_RED: Vec3 = Vec3::new(1.22, 0.56, 0.34);
+const ROCK_BASALT: Vec3 = Vec3::new(0.17, 0.18, 0.21);
+/// how much of the rock's lightness or darkness a loose stone keeps (its hue it keeps in full)
+const STONE_TONE: f32 = 0.6;
+
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
@@ -3462,13 +3548,22 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
         let (p, up) = (WPos::from_d(dir * body.radius), dir.as_vec3());
         body.biome_at(p, up, body.height(p, up, stamps), 0.0)
     };
-    let Some(c) = at(0.0, 0.0) else { return [0.0; 8] };
+    // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
+    // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
+    let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
+    let w = body.rock_kind(p0);
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x);
+    let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
+    let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
+    let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
+    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, 0.0, t.x, t.y, t.z, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
+    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
 }
 
@@ -3531,6 +3626,17 @@ mod rock_tests {
 
     /// Prints steep ground of each rock type near the spawn site, in site coordinates (for screenshots):
     /// `cargo test --release find_rock_sites -- --ignored --nocapture`
+    /// Loose stones take the tint the terrain gives its bedrock: the numbers must stay the same.
+    #[test]
+    fn stone_tints_match_the_terrain_shader() {
+        let wgsl = include_str!("../shaders/terrain.wgsl");
+        for (n, c) in [("ROCK_GRANITE", ROCK_GRANITE), ("ROCK_LIME", ROCK_LIME), ("ROCK_SAND_BUFF", ROCK_SAND_BUFF), ("ROCK_SAND_RED", ROCK_SAND_RED), ("ROCK_BASALT", ROCK_BASALT)] {
+            let s = format!("const {n}: vec3f = vec3f({:.2}, {:.2}, {:.2});", c.x, c.y, c.z);
+            assert!(wgsl.contains(&s), "terrain.wgsl no longer has {s}");
+        }
+        assert!(wgsl.contains("smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x)"));
+    }
+
     #[test]
     #[ignore]
     fn find_rock_sites() {

@@ -106,24 +106,42 @@ a strong `erosion` or `ridged` layer multiplied by that mask, and small layers f
 
 ### Mountain types
 
-The `earthlike` preset has three kinds of mountain, chosen by region from the seed. One field per body
-(`rugged_region`, regions some 30 km across) says how rugged a region is: rugged regions have alpine ranges for
-mountains, the most rugged have crags on their hills as well, and the gentle ones keep rounded mountains and smooth hills.
+The `earthlike` preset has three kinds of mountain, chosen by place from the seed. One field per body
+(`rugged_region`) draws mountain belts: they follow the zero lines of a noise 65 km to the cell, so a belt is some
+15 km wide and runs for hundreds of kilometres, winding and forking. Inside a belt the mountains are alpine ranges
+and the hills have crags; outside, the mountains are the old rounded ones and the hills are smooth.
 
-- **Alpine ranges** (`alpine` layer, noise `alpine`): long ridged ranges with sharp crests, spurs, horns and smooth
-  valleys between, standing in place of most of the older domes (`target` 0.7). About three quarters of the mountain
-  country, and only well inside the mountains (its mask is 0 where the rivers end). Its valleys go down to the land
-  the mountains stand on and no lower, and it leaves the coasts alone: it comes in between `blend_lo` and `blend_hi`
-  metres above the sea and never lowers land under the sea.
-- **Old rounded mountains** (`mountains` layer): what is left in the gentle regions.
-- **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high in the most rugged
-  regions, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
+- **Alpine ranges** (`alpine` layer, noise `alpine`): ridged ranges with sharp crests, spurs, horns and smooth
+  valleys between, standing in place of most of the older domes (`target` 0.7). A range is highest along the axis of
+  its belt. Near the axis it needs less of its mask (`belt_core`, `ALPINE_JOIN`), so the massifs of one belt are joined
+  by a lower ridge across the country between them, and there it rises from 80 m above the sea instead of 320. Where
+  a river crosses a belt the range stays open (a water gap). Its valleys go down to the land the mountains stand on
+  and no lower; it comes in between `blend_lo` and `blend_hi` metres above the sea and never lowers land under the sea.
+- **Old rounded mountains** (`mountains` layer): everywhere outside the belts, which is most of the mountain country.
+- **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high near the axis of a
+  belt, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
 
-An `alpine` or `crag` layer is skipped where its mask is not above 0, and its mask counts as 1 at most. Both are left
-out of the broad shape of the land that the climate reads, so adding them does not move a planet's biomes. Steep
-faces of all three are bare rock of the local rock type. A slope cap (`max_slope`, or `cliffiness` below 1) lowers
-alpine ranges like other mountains and holds crags down to walls the cap allows (a wall is about 4 m wide, so a
-cap of 30 degrees leaves steps of about 2 m). The cap that counts for crags is the body's own, not a per-biome one.
+An `alpine` or `crag` layer's mask counts as 1 at most. Both are left out of the broad shape of the land that the
+climate reads, so adding them does not move a planet's biomes. Steep faces of all three are bare rock of the local
+rock type; far slopes of an alpine range show rock from gentler angles, and snow does not lie on faces steeper than
+about 40 to 55 degrees. A slope cap (`max_slope`, or `cliffiness` below 1) lowers alpine ranges like other
+mountains, keeps them to their mask (no joining ridge, no water gap) and holds crags down to walls the cap allows
+(a wall is about 4 m wide, so a cap of 30 degrees leaves steps of about 2 m). The cap that counts here is the
+body's own, not a per-biome one.
+
+Cost: a terrain node that no belt touches is flagged by the CPU (`BodyData::mountain_clear`, bit 13 of the node's
+info, like bit 14 for rivers) and its vertices skip both layers without reading the field.
+
+### Canyon country
+
+Biomes can ask for canyon country with `mesas` (0 to 1) in the biome table: `canyonlands` 1, `rocky_desert` 0.75,
+`semi_arid_shrubland` 0.5. It sets the cliffiness of the biome's land to 1 + 2 x `mesas` unless the shape rules
+give that biome a cliffiness of their own. At full strength (cliffiness 3) the land is a tableland 120 m above the
+country round it, with mesas and buttes on top (80 m, some with a second tier of 60 m), trunk canyons along the
+zero lines of an 8 km noise and side canyons that branch off them (a rim wall of 70 m, a bench, an inner gorge of
+70 m), and every wall stepped into beds 16 m apart. Rivers keep their level, so a river that crosses the tableland
+runs in a canyon of its own. The rock of canyon country is shaded as sandstone whatever the region's rock is
+(`query_terrain` still reports the region's rock). Under a slope cap there is no uplift and there are no canyons.
 
 ## Terrain shape
 
@@ -251,12 +269,12 @@ mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
 
 ## The biome library
 
-A body can instead carry a mix of biomes from a library of 26 Earth biomes. The library is one table
+A body can instead carry a mix of biomes from a library of 27 Earth biomes. The library is one table
 (`src/biomes.rs`); `list_biomes` returns it with every field.
 
 | Zonal (placed by climate) | Azonal (placed by the terrain) |
 | --- | --- |
-| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
+| `ice_sheet`, `tundra`, `taiga`, `montane_conifer_forest`, `temperate_broadleaf_forest`, `temperate_mixed_forest`, `temperate_rainforest`, `prairie`, `steppe`, `heath`, `mediterranean_scrub`, `savanna`, `tropical_dry_forest`, `tropical_rainforest`, `hot_desert`, `rocky_desert`, `semi_arid_shrubland`, `canyonlands` | `river_floodplain`, `marsh`, `bog`, `sandy_beach`, `mangrove`, `rocky_coast`, `salt_flat`, `alpine`, `lava_field` |
 
 Short names work too: `forest`, `desert`, `tropical`, `jungle`, `grassland` and others (see `aliases` in `list_biomes`).
 
@@ -300,12 +318,52 @@ level hollows where it rains nearly every day, alpine rock above 900 m, salt fla
 | `temperature` | 0 to 2, 1 = Earth-like. 0.8 is an ice-age world (ice from about 50 degrees), 1.3 a hothouse without ice. |
 | `contrast` | 0 to 2, 1 = Earth-like: how much colder the poles are than the equator. 0 = the same everywhere. |
 | `wetness` | 0 to 2, 1 = Earth-like: more or less rain everywhere. |
+| `showcase_km` | 0 (the default) or 0.5 to 50. Shrinks the climate to this scale: temperature and moisture come from warped noise a few times this many km across instead of from latitude, and every chosen biome gets a fair share of the climate, so every biome is a short flight from anywhere, in flowing regions of mixed sizes. See *Showcase layout* below. |
 
 In the console: `planet climate` shows the rules of the planet you are on and the latitudes of its bands,
 `planet climate tilt:35 temp:0.8 wet:1.2` changes them, and `planet new 42 all tilt:10 temp:1.2` makes a new
 planet with them. `get_body` returns the rules as `climate` and what follows from them as `climate_in_effect`
 (the latitude where the tropics end and where temperate, boreal, tundra and ice begin). `define_body` takes the
 same `climate` object (without `tilt`: use `axial_tilt`). Biomes do not move with the seasons.
+
+**Showcase layout: every biome in reach.** `climate.showcase_km` shrinks the climate so every biome is near, instead of
+latitude bands, for looking at all of them, testing, or a game that wants an even mix:
+
+    autbot call set_terrain '{"body":"Terra","seed":244,"biomes":"all","climate":{"showcase_km":2.5}}'
+    planet new 244 all showcase:2.5                      (console)
+
+Temperature and moisture are no longer set by latitude but by two warped noise fields, about 6 and 4.5 times
+`showcase_km` across, and temperature still falls with height (from the hottest to the coldest biome over 1.6 km of climb), so
+cold biomes climb the hills and wet ones gather in the lowlands. The climate table is then shared out so every
+chosen biome gets a fair part of the land (the test `showcase_gives_every_biome_a_fair_share` checks that none
+falls far below the mean). The result has no straight lines or repeats: regions are blobs and fingers of
+different sizes that follow the land, from a few hundred metres to several km. The azonal biomes (shores, marsh,
+lava fields...) keep their own terrain rules. With seed 244 all 27 biomes are within about 5.5 km of the spawn
+point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125); another seed needs its own spawn
+(the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
+
+**Variants inside a biome.** One biome is not one look. Inside every biome the seed lays out regions some 400 m
+to 1.5 km across with soft, irregular borders, and each is one of the biome's variants:
+
+| Variant | Forests | Grasslands | Hot desert | Tundra, heath, bog, marsh, alpine |
+| --- | --- | --- | --- | --- |
+| `lush` | closed young forest, thicket, more undergrowth | tall grass and flowers | cactus and shrub country with scattered acacias and palms | shrub tundra, tall heather, wooded bog, willow carr, alpine meadow |
+| `sparse` | open woodland, grass between the trees | short grass with bare soil and stones | stone pavement (reg) with a few cacti | fellfield, grass moor, pool complex, open water, scree |
+| `other` | meadow country with groves | groves and shrubs | the dune sea: bare sand, no plants at all | wet sedge with pools, wet peat, sphagnum lawn, mudflat, bare slabs |
+| `old` (plants only) | old growth: few big trees, little under them | | | |
+
+About a fifth of the land goes to each of `lush`, `sparse` and `other`; a quarter stays the plain biome. The
+ground agrees with the plants: the variants change the same values the terrain and the grass read (grass cover
+and height, tree cover, scrub, sand, stones, bare rock, pools, wetness), so a dune sea is bare sand on the ground
+too. Colours, snow and the conifer share stay the biome's own. Each variant is a `Pole` in the biome's row in
+`src/biomes.rs` (`lush`, `sparse`, `other`, `old`): numbers added to the row's ground values, multipliers for the
+closeness of the woods, the undergrowth, the loose stones and the tree size, lone plants added, and species
+favoured or held back. A row that names none gets mild ones derived from its own values (`auto_pole`), so a new
+biome has variants from the start. `list_biomes` shows them per biome under `variants`. The flora dial
+`variation` scales all of it: `set_terrain {body, flora: {variation: 0}}` gives one look per biome again,
+`{biomes: {hot_desert: {variation: 0}}}` does so for one biome (console: `planet flora variation:0`).
+Where the regions lie follows two slow fields the climate already works out (`Climate::variant`, twin
+`variant_weights` in `planet.wgsl`); the table the shaders read is the `BiomeVary` uniform block.
 
 **Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
 like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
@@ -322,6 +380,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `undergrowth_scale`, `undergrowth_density` | 0.2 to 6, 0 to 5 | ferns, bushes, saplings, herbs, flowers, tall grass tufts, heather, dwarf shrubs, sagebrush and bunch grass (`sagebrush`, `bunchgrass` in a biome list or `species`) |
 | `grass_height` | 0.2 to 3 | height of the grass blades |
 | `rock_scale`, `rock_density` | 0.2 to 6, 0 to 5 | loose stones (and the size of boulders) |
+| `variation` | 0 to 2 | how different the regions inside one biome are (see "Variants inside a biome" below): 0 = every biome looks the same all over, 1 = as the library says |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
 | `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
 | `fauna_scale` | 0.1 to 10 | reserved: the engine has no animals yet. Stored and returned, changes nothing. |

@@ -493,13 +493,18 @@ impl Shape {
             o += (q.cliff - 2.0).min(1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
             // canyons: trunk canyons run along the zero lines of an 8 km noise, side canyons along those of a 2 km
             // noise where a trunk is near, so they branch off it. Two cliffs with a bench between (a rim wall of
-            // 60 m, an inner gorge of 50 m), only where the tableland stands high enough to be cut, and not with a slope cap.
-            let deep = (q.cliff - 2.0).min(1.0) * smoothstep(60.0, 150.0, a0);
+            // 70 m, an inner gorge of 70 m), only where the tableland stands high enough to be cut, and not with a slope cap.
+            // The tableland itself stands 120 m above the country round it and above its rivers, whose valleys
+            // stay where they were and so become canyons with the river on the floor.
+            if q.tcap >= 15.9 {
+                o += (q.cliff - 2.0).min(1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+            }
+            let deep = (q.cliff - 2.0).min(1.0) * smoothstep(60.0, 150.0, o - zl);
             if deep > 0.0 && q.tcap >= 15.9 {
                 let c1 = fbm3(p, 1, 13, 3, seed ^ 0xca70).abs();
                 let c2 = fbm3(p, 1, 11, 2, seed ^ 0xca71).abs();
-                let d = (1.0 - c1 * (1.0 / 0.07)).max(0.8 * (1.0 - c2 * (1.0 / 0.10)) * (1.0 - smoothstep(0.06, 0.24, c1))).max(0.0);
-                o -= deep * (60.0 * smoothstep(0.12, 0.26, d) + 50.0 * smoothstep(0.55, 0.68, d));
+                let d = (1.0 - c1 * (1.0 / 0.13)).max(0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))).max(0.0);
+                o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
             }
             // beds: every wall of canyon country is stepped, a cliff for each hard bed and a ledge on the soft one
             // under it, 16 m apart and level (on gentle ground they are low benches)
@@ -574,7 +579,7 @@ impl BodyData {
         }
         // (buttes on the tablelands of a canyon biome)
         if sh.cliff <= 2.0 && sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[5] > quant(2.0))) {
-            self.max_height += 160.0;
+            self.max_height += 280.0;
         }
         if !sh.capped() {
             self.shape = Some(std::sync::Arc::new(sh));
@@ -874,12 +879,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0xd16c45a740118f41), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
+        ("earthlike", 0x875d5de9e1ab8d99), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x24bb52976a45eb14), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
+        ("biomes", 0x11f0f0779ee9b946), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]

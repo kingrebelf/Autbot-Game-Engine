@@ -39,7 +39,9 @@ fi
 FIRST=()
 [ -f autbot_settings.json ] || FIRST=(--preset auto --fullscreen)
 SCENE=()
+# the start world: every biome in equal patches, with a town of each style near the spawn
 [ -f scenes/vertical_slice.json ] && SCENE=(--scene scenes/vertical_slice.json)
+[ -f scenes/showcase.json ] && SCENE=(--scene scenes/showcase.json)
 
 echo "Starting Autbot Engine ($EXE)"
 echo "  F1 or H = controls    Esc = menu    \` or T = console"

@@ -319,22 +319,32 @@ pub fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
 }
 
 /// Where a planet's mountains are alpine ranges (1) and where they stay rounded (0), from how rugged the
-/// region is (`rugged_region`): about three quarters of the mountains. Twin of alpine_region in planet.wgsl.
+/// region is (`rugged_region`). Twin of alpine_region in planet.wgsl.
 pub fn alpine_region(r: f32) -> f32 {
     smoothstep(-0.24, 0.0, r)
 }
 
-/// How rugged a region of the planet is (-1..1; regions of some 30 km): one field for the body, read by `alpine_region`
-/// and `crag_region`. Rugged regions have alpine ranges for mountains and crags on their hills; the others
-/// have the old rounded mountains and smooth hills. Twin of rugged_region in planet.wgsl.
+/// How rugged a place on the planet is (0.34 on the axis of a mountain belt, falling away to its sides): one field for
+/// the body, read by `alpine_region` and `crag_region`. The belts follow the zero lines of a noise 65 km to the cell, so
+/// they are some 15 km wide and run for hundreds of kilometres, winding and forking. Inside a belt the mountains are
+/// alpine ranges, highest along the axis, and the hills have crags; outside, the old rounded mountains and smooth
+/// hills. Twin of rugged_region in planet.wgsl.
 pub fn rugged_region(p: WPos, seed: u32) -> f32 {
-    vnoise3(p, 1, 15, seed ^ 0x2da1fc).x
+    0.34 - 2.4 * vnoise3(p, 1, 16, seed ^ RUGGED_SEED).x.abs()
 }
+pub const RUGGED_SEED: u32 = 0x2dfc51;
 
 /// Where a planet has crags (see `crag3`): its most rugged regions. Twin of crag_region in planet.wgsl.
 pub fn crag_region(r: f32) -> f32 {
     smoothstep(0.10, 0.34, r)
 }
+/// The middle of a mountain belt (1 within some 2 km of its axis, 0 from about 8 km): where the alpine range
+/// is highest and runs on between the massifs. Twin of belt_core in planet.wgsl.
+pub fn belt_core(r: f32) -> f32 {
+    smoothstep(-0.10, 0.25, r)
+}
+/// How much of an alpine layer's mask the axis of a belt makes up for (see the layer loop).
+pub const ALPINE_JOIN: f32 = 2.6;
 
 /// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
 /// others have none (`crag_region`, applied by the layer loop); inside a region they come in groups
@@ -627,7 +637,7 @@ impl BodyData {
     pub fn with_flora(mut self, rules: &crate::biomes::FloraRules) -> Result<BodyData, String> {
         let f = crate::biomes::Flora::build(rules)?;
         if let Some(c) = &self.climate {
-            if f.per.iter().flatten().any(|p| p.grass_height != f.base.grass_height) {
+            if f.per.iter().flatten().any(|p| p.grass_height != f.base.grass_height) || std::iter::once(&f.base).chain(f.per.iter().flatten()).any(|p| p.variation != 1.0) {
                 let mut c2 = (**c).clone();
                 c2.scale_grass(&f);
                 self.climate = Some(std::sync::Arc::new(c2));
@@ -821,6 +831,8 @@ impl BodyData {
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
         let mut rugged = None;
+        // the largest share any river has cut here so far
+        let mut rcut = 0.0f32;
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
@@ -838,27 +850,40 @@ impl BodyData {
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
                 river.mf = river.mf.max(mf);
             }
-            if mf == 0.0 || noise >= 4 && mf <= 0.0 {
+            if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
-            }
-            if noise >= 4 && l.x[1] > l.x[0] {
-                // crags stand on dry land: none on the sea bed, and they come in over the first metres above the shore
-                // (blend_lo, blend_hi: metres above the sea); alpine ranges leave the coasts as they are in the same way
-                mf *= smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h);
             }
             if noise >= 4 {
                 // (the broad shape of the land, cap 2, has neither: the climate reads the old mountains)
-                if mf <= 0.0 || cap < 3 {
+                if cap < 3 {
+                    continue;
+                }
+                // crags stand on dry land: none on the sea bed, and they come in over the first metres above the shore
+                // (blend_lo, blend_hi: metres above the sea); alpine ranges leave the coasts as they are in the same way
+                let bl = if l.x[1] > l.x[0] { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h) } else { 1.0 };
+                if bl <= 0.0 {
                     continue;
                 }
                 // (one field for both, asked once)
                 let r = *rugged.get_or_insert_with(|| rugged_region(p, self.seed));
-                mf = mf.min(1.0) * if noise == 5 { crag_region(r) } else { alpine_region(r) };
+                let core = crag_region(r);
                 if noise == 5 {
+                    mf = mf.min(1.0) * bl * core;
                     // a slope cap (max_slope, or cliffiness under 1) holds the crags down: a wall is about 4 m wide
                     if let Some(sh) = self.shape.as_ref().filter(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
                         mf = mf.min(sh.tcap * 4.0 / l.v[0].abs().max(0.001));
                     }
+                } else {
+                    // along the axis of a belt the range needs less of the mask, so the massifs of one belt join
+                    // into a range; it is highest there; and a river valley stays open through it (a water gap)
+                    // (and there it rises from lower ground too, so it crosses the lowlands between them: 80 m above
+                    // the sea instead of 320, unless a slope cap is on)
+                    let capped = self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF);
+                    let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1] - 0.8 * (l.x[1] - l.x[0]) * belt_core(r), h) } else { bl };
+                    let core = belt_core(r);
+                    // (under a slope cap the range keeps to its mask, where no river runs: the cap's estimate knows neither)
+                    let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut) };
+                    mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);
                 }
                 if mf <= 0.0 {
                     continue;
@@ -879,6 +904,7 @@ impl BodyData {
                     continue;
                 }
                 h = mix(h, tgt, t);
+                rcut = rcut.max(t);
                 let keep = 1.0 - t;
                 s.mtn *= keep;
                 s.rug *= keep;
@@ -975,6 +1001,13 @@ impl BodyData {
     /// node's width in metres. Errs on the side of "not clear": the river's line must be further from
     /// every point than its reach there (`river_reach` at the node's highest ground, three times over as
     /// in `river_line`, and the bends), the node's own width and half as much again.
+    /// No alpine range and no crag anywhere on a terrain node: its shaders skip those layers (bit 13 of the node's
+    /// info). `dirs` = the node's nine points, `arc` = its width in metres. `rugged_region` changes by less than
+    /// 2.4e-4 a metre and no place of the node is further than 0.36 widths from one of the points.
+    pub fn mountain_clear(&self, dirs: &[DVec3], arc: f32) -> bool {
+        !self.layers.iter().any(|l| l.u[0] & 0xff >= 4) || dirs.iter().all(|d| rugged_region(WPos::from_d(*d * self.radius), self.seed) + arc * 1.0e-4 < -0.24)
+    }
+
     pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
         // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
@@ -1557,6 +1590,34 @@ mod tests {
         }
         println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
         assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
+    }
+
+    /// A terrain node flagged "no mountain kinds here" (`mountain_clear`) has no alpine range and no crag
+    /// anywhere on it, and a fair share of nodes get the flag.
+    #[test]
+    fn mountain_clear_nodes_have_no_alpine_or_crag() {
+        let (t, b) = preset("earthlike", 320_000.0).unwrap();
+        let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
+        let (mut clear, nodes) = (0, 3000);
+        for k in 1..=nodes {
+            let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
+            let arc = 32.0 * (1u32 << (k % 9)) as f32;
+            let (t1, t2) = tangent_basis(d.as_vec3());
+            let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
+            let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
+            if !body.mountain_clear(&dirs, arc) {
+                continue;
+            }
+            clear += 1;
+            for j in 0..80 {
+                // (a little past the edges too: border vertices reach into the neighbour)
+                let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
+                let r = rugged_region(WPos::from_d(e * body.radius), body.seed);
+                assert!(alpine_region(r) == 0.0 && crag_region(r) == 0.0, "ruggedness {r} on a node of {arc} m that was flagged clear");
+            }
+        }
+        println!("{clear} of {nodes} nodes are clear of alpine ranges and crags");
+        assert!(clear * 3 > nodes, "too few nodes are clear of mountain kinds to be worth the flag ({clear} of {nodes})");
     }
 
     #[test]
