@@ -39,6 +39,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - New flora dial `variation` (0 to 2, default 1): `set_terrain {body, flora: {variation: 0}}` or
   `planet flora variation:0` gives every biome one look again, exactly as before. It can be set per biome.
 - `list_biomes` lists each biome's `variants`. See "Variants inside a biome" in docs/PROCGEN.md.
+- The regions show from the air by colour as well as by plants: lush country is greener and darker, sparse country
+  paler and drier, old stands darker, stone pavement darker than the sand around it.
+- A dune sea has no boulders either, and stone pavement has many: the large rocks follow the variant like the
+  loose stones do.
+- Inside a region the plants stand in groves and clusters with gaps of tens of metres between them, and they
+  follow the lie of the land: more grows in hollows, along rivers and on lake shores, less on ridges and steep
+  ground. In deserts the trees and shrubs gather in the washes.
+- Lava fields no longer sit in old-growth regions: every variant has its share of the land around them.
+- The terrain pass pays about half as much for the variants as before (0.55 ms at 2560x1440 in the showcase
+  scene, was 1.1): the shader reads one table cell for them, so they fade out in the middle of the band where
+  two biomes blend.
 
 ### Tropical seas
 - On planets with climates, warm seas are clear with turquoise shallows that shade to deep blue, so tropical coasts show from the air and from orbit. Cool seas and the forest-only planet are unchanged.

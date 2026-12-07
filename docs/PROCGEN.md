@@ -355,7 +355,8 @@ to 1.5 km across with soft, irregular borders, and each is one of the biome's va
 About a fifth of the land goes to each of `lush`, `sparse` and `other`; a quarter stays the plain biome. The
 ground agrees with the plants: the variants change the same values the terrain and the grass read (grass cover
 and height, tree cover, scrub, sand, stones, bare rock, pools, wetness), so a dune sea is bare sand on the ground
-too. Colours, snow and the conifer share stay the biome's own. Each variant is a `Pole` in the biome's row in
+too. Snow and the conifer share stay the biome's own; the colours shift a little so the regions read from
+the air (lush greener and darker, sparse paler, old stands darker, stone pavement darker gravel). Each variant is a `Pole` in the biome's row in
 `src/biomes.rs` (`lush`, `sparse`, `other`, `old`): numbers added to the row's ground values, multipliers for the
 closeness of the woods, the undergrowth, the loose stones and the tree size, lone plants added, and species
 favoured or held back. A row that names none gets mild ones derived from its own values (`auto_pole`), so a new
@@ -363,7 +364,16 @@ biome has variants from the start. `list_biomes` shows them per biome under `var
 `variation` scales all of it: `set_terrain {body, flora: {variation: 0}}` gives one look per biome again,
 `{biomes: {hot_desert: {variation: 0}}}` does so for one biome (console: `planet flora variation:0`).
 Where the regions lie follows two slow fields the climate already works out (`Climate::variant`, twin
-`variant_weights` in `planet.wgsl`); the table the shaders read is the `BiomeVary` uniform block.
+`variant_weights` in `planet.wgsl`); the table the shaders read is the `BiomeVary` uniform block. The shader
+takes the variants of the nearest table cell only (reading four cost the terrain pass 0.6 ms), so they fade out
+in the middle of the band where two biomes blend.
+
+Inside a region the plants are not even either (`src/forest.rs`, `grain_at` and `lie_of_land`, both scaled by the
+same dial): a field with features 50 to 100 m across makes groves, clearings and clusters, and the ground decides
+the rest. Hollows (ground lower than its surroundings 40 m away, `hollow_at`), river banks and lake shores carry
+more trees, shrubs and undergrowth, ridges and steep slopes fewer; in dry biomes the effect is three times as
+strong, so a desert's trees and shrubs stand in its washes. Large boulders (`big_prop_at`) follow the variant's
+`rocks` multiplier like the loose stones: none in a dune sea, many on stone pavement.
 
 **Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
 like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything

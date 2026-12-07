@@ -18,7 +18,7 @@
 //! stone pine as scots_pine, alder and poplar as birch and willow).
 
 use crate::procgen::{self, fbm3, smoothstep, wavelength_to_kn, BodyData, WPos};
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec3, Vec2, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -191,7 +191,7 @@ pub const VARY_VEC4: usize = 7;
 
 /// The ground part of a biome's variants as the shaders read it, scaled by the `variation` dial `k`:
 /// per variant (lush, sparse, other) two rows (grass cover, grass height, forest, scrub) and
-/// (sand, stones, bare rock, pools), then one row with the wetness of the three.
+/// (sand, stones, bare rock, pools), then one row with the wetness of the three and the dial itself.
 fn vary_rows(d: &BiomeDef, k: f32) -> [Vec4; VARY_VEC4] {
     let p = poles_of(d);
     let mut o = [Vec4::ZERO; VARY_VEC4];
@@ -199,7 +199,7 @@ fn vary_rows(d: &BiomeDef, k: f32) -> [Vec4; VARY_VEC4] {
         o[i * 2] = Vec4::new(p[i].grass_cover, p[i].grass_height, p[i].forest, p[i].scrub) * k;
         o[i * 2 + 1] = Vec4::new(p[i].sand, p[i].stones, p[i].bare_rock, p[i].pools) * k;
     }
-    o[6] = Vec4::new(p[0].wet, p[1].wet, p[2].wet, 0.0) * k;
+    o[6] = Vec4::new(p[0].wet * k, p[1].wet * k, p[2].wet * k, k);
     o
 }
 
@@ -649,6 +649,14 @@ pub struct Climate {
     pub vary: Vec<Vec4>,
 }
 
+/// A sine drawn with two parabolas (the shader pays for the variant fields at every pixel). Twin of vary_wave
+/// in planet.wgsl.
+fn vary_wave(x: f32) -> f32 {
+    let t = x * 0.15915494;
+    let u = 2.0 * (t - t.floor()) - 1.0;
+    -4.0 * u * (1.0 - u.abs())
+}
+
 impl Climate {
     /// Compile a selection for `body` (whose terrain must already be compiled: the placement is
     /// balanced against the land this planet really has).
@@ -801,8 +809,10 @@ impl Climate {
     /// About a fifth of the land goes to each of lush, sparse and other, a quarter stays the plain biome.
     /// Twin of `variant_weights` in planet.wgsl (which has no use for the fourth).
     pub fn variant(cp: ClimatePoint) -> [f32; 4] {
-        let s1 = (cp.local * 4.0 + 0.6).sin() * (cp.lava * 3.0 - 0.4).cos();
-        let s2 = (cp.lava * 3.6 + 2.0).sin() * (cp.local * 3.2 + 1.1).sin();
+        // (the lava noise also places the lava fields, where it is high: it is folded often enough here that every
+        // variant has its share of the land around a lava field and inside it. The numbers were searched for that.)
+        let s1 = vary_wave(cp.local * 4.0 + 1.4) * vary_wave(cp.lava * 7.0 + 7.07);
+        let s2 = vary_wave(cp.lava * 7.0 + 0.9) * vary_wave(cp.local * 3.2 + 3.0);
         let other = smoothstep(0.30, 0.50, s2);
         let lush = smoothstep(0.12, 0.32, s1) * (1.0 - other);
         let sparse = smoothstep(0.22, 0.42, -s1) * (1.0 - other);
@@ -817,10 +827,10 @@ impl Climate {
 
     /// What the variants add to the ground of table cell `j` for the weights `vw`: (grass cover, grass
     /// height, forest, scrub), (sand, stones, bare rock, pools) and the wetness.
-    fn vary_add(&self, j: usize, vw: [f32; 4]) -> (Vec4, Vec4, f32) {
+    fn vary_add(&self, j: usize, vw: [f32; 4]) -> (Vec4, Vec4, Vec2) {
         let r = self.vary_cell(j);
         let (side, ws) = if vw[1] > 0.0 { (2, vw[1]) } else { (0, vw[0]) };
-        (r[side] * ws + r[4] * vw[2], r[side + 1] * ws + r[5] * vw[2], r[6].x * vw[0] + r[6].y * vw[1] + r[6].z * vw[2])
+        (r[side] * ws + r[4] * vw[2], r[side + 1] * ws + r[5] * vw[2], Vec2::new(r[6].x * vw[0] + r[6].y * vw[1] + r[6].z * vw[2], r[6].w))
     }
 
     /// The plants of the variants at a place: `zonal` and `w` as for `stand`, `vw` from `variant`,
@@ -987,14 +997,16 @@ impl Climate {
         for k in 0..LUT_VEC4 {
             v[k] = c00[k].lerp(c10[k], fx).lerp(c01[k].lerp(c11[k], fx), fy);
         }
-        // the variants of the biomes here: what they add is blended exactly as the rows are
+        // the variants of the biome here: of the nearest cell alone (four cells cost the terrain pass 0.6 ms),
+        // so they fade out towards the middle of an ecotone, where the nearest cell changes
         let vw = Self::variant(cp);
-        let varied = vw[0] + vw[1] + vw[2] > 0.0;
-        let mut add = (Vec4::ZERO, Vec4::ZERO, 0.0);
+        let varied = vw[0] + vw[1] + vw[2] + vw[3] > 0.0;
+        let mut add = (Vec4::ZERO, Vec4::ZERO, Vec2::ZERO);
         if varied {
-            let (j, q) = (y0 * GRID + x0, |j: usize| self.vary_add(j, vw));
-            let (a, b, c, d) = (q(j), q(j + 1), q(j + GRID), q(j + GRID + 1));
-            add = (a.0.lerp(b.0, fx).lerp(c.0.lerp(d.0, fx), fy), a.1.lerp(b.1, fx).lerp(c.1.lerp(d.1, fx), fy), (a.2 + (b.2 - a.2) * fx) + ((c.2 + (d.2 - c.2) * fx) - (a.2 + (b.2 - a.2) * fx)) * fy);
+            let near = y0 * GRID + x0 + if fx > 0.5 { 1 } else { 0 } + if fy > 0.5 { GRID } else { 0 };
+            let m = smoothstep(0.0, 0.25, (fx - 0.5).abs()) * smoothstep(0.0, 0.25, (fy - 0.5).abs());
+            let q = self.vary_add(near, vw);
+            add = (q.0 * m, q.1 * m, q.2 * m);
         }
         // inside one biome the forest still follows the temperature: more conifers towards the cold
         v[3].y = (v[3].y + ((0.36 - cp.temp) * 1.5).clamp(-0.15, 0.6)).clamp(0.0, 1.0);
@@ -1007,7 +1019,7 @@ impl Climate {
                 }
                 if varied {
                     let a = self.vary_add(GRID * GRID + k, vw);
-                    add = (add.0.lerp(a.0, *wk), add.1.lerp(a.1, *wk), add.2 + (a.2 - add.2) * *wk);
+                    add = (add.0.lerp(a.0, *wk), add.1.lerp(a.1, *wk), add.2.lerp(a.2, *wk));
                 }
             }
         }
@@ -1020,7 +1032,18 @@ impl Climate {
             v[4].x = (v[4].x + add.1.y).clamp(0.0, 1.0);
             v[4].y = (v[4].y + add.1.z).clamp(0.0, 1.0);
             v[4].z = (v[4].z + add.1.w).clamp(0.0, 1.0);
-            v[3].w = (v[3].w + add.2).clamp(0.0, 1.0);
+            v[3].w = (v[3].w + add.2.x).clamp(0.0, 1.0);
+            // colour, so that the regions read from the air: lush country greener and darker, sparse paler
+            // and drier, old stands darker, gravel pavement darker than the sand or soil it lies on
+            // (old stands are darker where there are woods to be old)
+            let (tl, ts, to, td) = (vw[0] * add.2.y, vw[1] * add.2.y, vw[2] * add.2.y, vw[3] * v[3].x * add.2.y);
+            let grass = Vec3::splat(1.0) + tl * Vec3::new(-0.24, -0.10, -0.28) + ts * Vec3::new(0.16, 0.07, -0.12) + to * Vec3::new(0.06, 0.05, -0.08) + td * Vec3::new(-0.28, -0.20, -0.28);
+            let g = v[0].truncate() * grass;
+            v[0] = g.extend(v[0].w);
+            let s = v[5].truncate() * (1.0 - 0.18 * tl + 0.14 * ts - 0.15 * td);
+            v[5] = s.extend(v[5].w);
+            let e = v[1].truncate() * ((1.0 + 0.10 * ts - 0.08 * tl) * (1.0 - 0.45 * add.1.y.max(0.0)));
+            v[1] = e.extend(v[1].w);
         }
         BiomeSample::from_rows(&v)
     }
@@ -1902,8 +1925,7 @@ mod tests {
         // the variants inside a biome: the same fields, thresholds and limits on both sides
         assert!(src.contains(&format!("const VARY_VEC4: i32 = {VARY_VEC4};")));
         assert!(src.contains(&format!("rows: array<vec4f, {}>", 8 * LUT_CELLS * VARY_VEC4)));
-        // (the fourth variant, old stands, changes plants only: the shader has no use for it)
-        assert_eq!(body_of(cpu, "pub fn variant(cp", "\n    }\n")[..16], body_of(src, "fn variant_weights", "\n}\n")[..], "variant fields differ between biomes.rs and planet.wgsl");
+        assert_eq!(body_of(cpu, "pub fn variant(cp", "\n    }\n")[..], body_of(src, "fn variant_weights", "\n}\n")[..], "variant fields differ between biomes.rs and planet.wgsl");
         let clamps = |s: &str, a: &str, e: &str| body_of(s, a, e);
         assert_eq!(clamps(cpu, "v[0].w = (v[0].w + add.0.x)", "BiomeSample::from_rows"), clamps(src, "v[0].w = clamp(v[0].w + add.a.x", "return BiomeSample"), "variant limits differ between biomes.rs and planet.wgsl");
     }
@@ -1930,20 +1952,21 @@ mod tests {
             assert_eq!(a, b0);
             let vw = Climate::variant(cp);
             assert!(vw.iter().all(|x| (0.0..=1.0).contains(x)) && vw[0] * vw[1] == 0.0 && vw[2] * vw[3] == 0.0);
-            if vw[0] + vw[1] + vw[2] == 0.0 {
+            if vw[0] + vw[1] + vw[2] + vw[3] == 0.0 {
                 assert_eq!(a, b1);
             }
             for v in [b1.grass_cover, b1.forest, b1.scrub, b1.sand, b1.stones, b1.bare_rock, b1.pools, b1.wet] {
                 assert!((0.0..=1.0).contains(&v));
             }
             // colours, snow and the conifer share are the biome's own everywhere
-            assert!(a.grass_tint == b1.grass_tint && a.bare == b1.bare && a.rock_tint == b1.rock_tint && a.snow == b1.snow && a.conifer == b1.conifer && a.arid == b1.arid);
+            assert!(a.rock_tint == b1.rock_tint && a.snow == b1.snow && a.conifer == b1.conifer && a.arid == b1.arid);
             n += 1;
             differ += (a != b1) as i32;
         }
         assert!(differ * 3 > n, "only {differ} of {n} places differ from the plain biome");
         // the fields as the planet really has them: every variant holds a fair share of the land
         let mut land = 0.0;
+        let mut rim = [0.0f32; 5];
         for _ in 0..6000 {
             let z = rng.next() * 2.0 - 1.0;
             let a = rng.next() * std::f64::consts::TAU;
@@ -1952,8 +1975,16 @@ mod tests {
             if h < body.sea_level {
                 continue;
             }
-            let vw = Climate::variant(c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h));
+            let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+            let vw = Climate::variant(cp);
             land += 1.0;
+            // (the land around the lava fields and in them: they follow the same noise)
+            if cp.lava > 0.12 {
+                rim[4] += 1.0;
+                for k in 0..4 {
+                    rim[k] += (vw[k] > 0.5) as i32 as f32;
+                }
+            }
             for k in 0..4 {
                 share[k] += (vw[k] > 0.5) as i32 as f32;
             }
@@ -1962,6 +1993,10 @@ mod tests {
         let share = share.map(|x| x / land);
         println!("land where a variant rules: lush {:.2} sparse {:.2} other {:.2} old {:.2}, plain {:.2}", share[0], share[1], share[2], share[3], share[4]);
         assert!(share.iter().all(|x| *x > 0.08 && *x < 0.5), "{share:?}");
+        // no variant keeps to the lava fields or away from them
+        let rim: Vec<f32> = (0..4).map(|k| rim[k] / rim[4]).collect();
+        println!("around and in the lava fields: {rim:.2?}");
+        assert!((0..4).all(|k| rim[k] > share[k] * 0.6 && rim[k] < share[k] * 1.5), "{rim:?} against {share:?}");
         // the desert's variants are what they are meant to be: a dune sea without plants, stone pavement, cactus country
         let d = find("hot_desert").unwrap();
         let one = planet(11, &BiomeSel::Name("hot_desert".into()));
@@ -1972,7 +2007,7 @@ mod tests {
             loop {
                 let (lava, local) = ((r.next() * 2.0 - 1.0) as f32, (r.next() * 2.0 - 1.0) as f32);
                 let vw = Climate::variant(ClimatePoint { temp: 0.5, moist: 0.5, lava, local });
-                if (0..4).all(|i| vw[i] == if i == k { 1.0 } else { 0.0 }) {
+                if lava < 0.2 && (0..4).all(|i| vw[i] == if i == k { 1.0 } else { 0.0 }) {
                     return (lava, local);
                 }
             }
@@ -1984,7 +2019,7 @@ mod tests {
         };
         let (dune, reg, cactus, plain) = (at(2), at(1), at(0), at(4));
         assert!(dune.0.sand == 1.0 && dune.0.grass_cover == 0.0 && dune.0.scrub == 0.0 && BIOMES[d].open + dune.1.open <= 0.0 && dune.1.under == 0.0 && dune.1.rocks == 0.0);
-        assert!(reg.0.stones > 0.7 && reg.0.sand < 0.3 && cactus.0.scrub > 0.15 && cactus.1.open > 0.03 && cactus.1.sp("acacia") > 2.0);
+        assert!(reg.0.bare.x < plain.0.bare.x * 0.8 && reg.0.stones > 0.7 && reg.0.sand < 0.3 && cactus.0.scrub > 0.15 && cactus.1.open > 0.03 && cactus.1.sp("acacia") > 2.0);
         assert!(plain.0 == BiomeSample::from_rows(&rows_of(&BIOMES[d])) && plain.1.open == 0.0 && plain.1.stand == 1.0 && plain.1.sp("acacia") == 1.0);
         // a forest: closed, open, meadow, old growth
         let f = find("temperate_broadleaf_forest").unwrap();
@@ -1992,11 +2027,12 @@ mod tests {
         let cw = w.climate.as_ref().unwrap();
         let at = |k: usize| {
             let (lava, local) = field(k);
-            let cp = ClimatePoint { temp: 0.5, moist: 0.62, lava, local };
+            // (the middle of a table cell: between two the variants fade)
+            let cp = ClimatePoint { temp: 0.5625, moist: 0.6875, lava, local };
             (cw.sample(cp, 50.0, 0.0), cw.vary_at(f, &[0.0; AZONAL.len()], Climate::variant(cp), 1.0))
         };
         let (dense, open, meadow, old) = (at(0), at(1), at(2), at(3));
-        assert!(dense.0.forest > 0.9 && open.0.forest < 0.4 && meadow.0.forest < 0.2 && old.0.forest == BIOMES[f].forest);
+        assert!(dense.0.forest > 0.9 && open.0.forest < 0.4 && meadow.0.forest < 0.2 && old.0.forest == BIOMES[f].forest && old.0.grass_tint.y < BIOMES[f].grass_tint[1] && dense.0.grass_tint.x < open.0.grass_tint.x);
         assert!(dense.1.stand > 1.3 && dense.1.size < 0.9 && open.1.stand < 0.7 && old.1.size > 1.3 && old.1.sp("beech") > 1.5);
         // the catalogue names them
         assert_eq!(catalogue()[0]["variants"].as_array().unwrap().len(), 4);
