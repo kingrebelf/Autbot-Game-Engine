@@ -536,6 +536,28 @@ impl Forest {
         }
         out
     }
+
+    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents).
+    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; 8] {
+        let mut out = [0u32; 8];
+        for layer in &self.layers {
+            let reach = radius as f64 + layer.tile_arc;
+            for (key, (_, geo)) in layer.resident.iter() {
+                if geo.origin.distance(p) > reach + (p.length() - self.radius).abs() {
+                    continue;
+                }
+                let Some(tile) = self.data.get(key) else { continue };
+                let lp = (geo.frame.transpose() * (p - geo.origin)).as_vec3();
+                for inst in tile.iter() {
+                    let ip = Vec3::from(inst.pos);
+                    if let Some(sp) = crate::fauna::species_of(inst).filter(|_| Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius) {
+                        out[sp as usize] += 1;
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Apply a tile's edits to freshly generated instances.
@@ -590,6 +612,8 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
 /// correction keeps the density per square metre the same all over the globe.
 pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
     let mut out = Vec::with_capacity(TILE_CAP / 2);
+    // (the animals first: a crowded tile must not push them out)
+    crate::fauna::place(key, depth, body, stamps, &mut out);
     let face = key.face as usize;
     let radius = body.radius;
     let geo = tile_geo(face, depth, key.x, key.y, radius);
@@ -1219,8 +1243,6 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     let (dry_stones, frost, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), b.snow > 0.2 && b.arid <= 0.4, b.sand)).unwrap_or(((false, 0.0), false, 0.0));
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
-                    // rock faces (steeper than about 40 degrees) break into ledges every few metres
-                    let cliff = procgen::smoothstep(0.22, 0.30, slope);
                     // (variants inside a biome: no boulder stands in a dune sea, many lie on stone pavement)
                     let rocks_k = body.climate.as_ref().map(|c| {
                         let cp = c.point(body, p, up, h);
@@ -1228,8 +1250,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                         let k = body.flora.as_ref().map(|f| f.at(Some(&zw)).variation).unwrap_or(1.0);
                         c.vary_at(zw.0, &zw.1, crate::biomes::Climate::variant(cp), k).rocks
                     }).unwrap_or(1.0);
-                    let big: [(u32, f32); 6] = [
-                        (ARCH_OUTCROP, if extra { 1.0 } else { 0.0 * cliff }),
+                    let big: [(u32, f32); 5] = [
                         (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1) * rests * rocks_k / BIG_SLICE).min(0.5)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
@@ -1296,29 +1317,6 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                         // nothing grazes right up to a stone: a collar of rank, taller grass
                                         out.push(Instance::tilted(g, ARCH_TURF, yaw, 1.7 + 1.1 * pick, tilt_n));
                                     }
-                                }
-                            }
-                        }
-                        ARCH_OUTCROP => {
-                            // upright (level beds) and sunk until only the steps stand out of the slope;
-                            // sizes from knee-high ledges to faces taller than a person
-                            let scale = Instance::quantize_scale(0.45 + 2.3 * r2 * r2);
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 1.2 * scale) {
-                                break 'prop;
-                            }
-                            out.push(Instance::new(here - Vec3::Y * 0.30 * scale, arch, rot, scale));
-                            keep_clear.push((to_body(here), to_body(here), 1.6 * scale));
-                            // the contact is never a clean line: broken pieces of the same beds lie
-                            // around the foot, and turf or moss takes the soil caught between them
-                            let n = (4.0 * scale) as usize + 3;
-                            for k in 0..n {
-                                let ang = (k as f32 + rnd(0x210 + k as u32)) / n as f32 * std::f32::consts::TAU;
-                                let rr = (2.6 + 1.5 * rnd(0x230 + k as u32)) * scale;
-                                let g = ground(ang.cos() * rr, ang.sin() * rr);
-                                let pick = rnd(0x250 + k as u32);
-                                let yaw = rnd(0x270 + k as u32);
-                                if pick >= 0.45 && !barren {
-                                    out.push(Instance::tilted(g, if forest > 0.5 || moist > 0.6 { ARCH_MOSSPAD } else { ARCH_TURF }, yaw, 1.0 + 0.8 * pick, tilt_n));
                                 }
                             }
                         }
@@ -1763,6 +1761,92 @@ mod site_tests {
         println!("per archetype on 9 tree tiles (384 m square): {:?}", n);
     }
 
+    /// Where the animals are, for pointing cameras and for tuning their numbers: counts per square kilometre
+    /// around a site and the best places of each kind, in site coordinates.
+    /// `SITE=-5.221,-142.5125 SHOWCASE=2.5 SEED=244 SPAN=3000 cargo test --release fauna_map -- --ignored --nocapture`
+    /// (BACK=0.3 brings the cameras closer)
+    #[test]
+    #[ignore]
+    fn fauna_map() {
+        use crate::terrain::dir_to_face_uv;
+        use crate::universe::{Cosmos, Universe};
+        let (lat, lon): (f64, f64) = match std::env::var("SITE") { Ok(v) => { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) } _ => (-19.633115117618505, 32.19240803698064) };
+        let span: f64 = std::env::var("SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(1500.0);
+        let seed: u32 = std::env::var("SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
+        let mut u = Universe::default_system(seed, 320_000.0);
+        let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+        if let Some(km) = std::env::var("SHOWCASE").ok().and_then(|v| v.parse().ok()) {
+            terra.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+            terra.climate = Some(crate::biomes::ClimateRules { showcase_km: km, ..Default::default() });
+        }
+        let cosmos = Cosmos::build(u, seed, 40.0).unwrap();
+        let site = cosmos.site(cosmos.home, lat, lon);
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        // (layer, tile size, every n-th tile looked at)
+        for (layer, tile, skip) in [(0u8, TREE_TILE, 1i32), (1, GROUND_TILE, 1), (2, LITTER_TILE, 6)] {
+            let (depth, _) = lattice_of(body.radius, tile, 1.0);
+            let mut seen = std::collections::HashSet::new();
+            let mut total = [0usize; 8];
+            // (members, x, z) of the tiles that hold most of each kind
+            let mut best: Vec<Vec<(usize, i32, i32)>> = vec![vec![]; 8];
+            // a camera `back` metres south of a place, looking north at it from eye height above ground or water
+            let cam = |x: i32, z: i32, back: f64| {
+                let d = site.dir(x as f64, z as f64 + back);
+                let (h, r) = body.height_river(crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+                format!("{},{},{:.1},0,-6", x, z + back as i32, (r.wl - h).max(0.0) + 1.6)
+            };
+            let n = (span / tile / skip as f64) as i32;
+            let mut tiles = 0;
+            for j in -n..=n {
+                for i in -n..=n {
+                    let (x0, z0) = (i as f64 * tile * skip as f64, j as f64 * tile * skip as f64);
+                    let d0 = site.dir(x0, z0);
+                    let (face, uu, vv) = dir_to_face_uv(d0);
+                    let s = 2.0 / (1u64 << depth) as f64;
+                    let key = TileKey { layer, face: face as u8, x: ((uu + 1.0) / s) as u32, y: ((vv + 1.0) / s) as u32 };
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    tiles += 1;
+                    let mut out = vec![];
+                    crate::fauna::place(key, depth, &body, &[], &mut out);
+                    let geo = tile_geo(face, depth, key.x, key.y, body.radius);
+                    let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
+                    let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
+                    let mut per = [(0usize, Vec3::ZERO); 8];
+                    for inst in &out {
+                        let sp = crate::fauna::species_of(inst).unwrap() as usize;
+                        per[sp].0 += 1;
+                        if per[sp].0 == 1 {
+                            per[sp].1 = Vec3::from(inst.pos);
+                        }
+                        total[sp] += 1;
+                    }
+                    for sp in 0..8 {
+                        if per[sp].0 > 0 {
+                            let p = geo.origin + geo.frame * per[sp].1.as_dvec3();
+                            let rel = p - d0 * body.radius;
+                            best[sp].push((per[sp].0, (x0 + rel.dot(east)) as i32, (z0 + rel.dot(south)) as i32));
+                        }
+                    }
+                }
+            }
+            let km2 = tiles as f64 * tile * tile / 1.0e6;
+            for (sp, name) in crate::fauna::SPECIES {
+                let b = &mut best[sp as usize];
+                if b.is_empty() {
+                    continue;
+                }
+                b.sort_by_key(|e| (std::cmp::Reverse(e.0), e.1.abs() + e.2.abs()));
+                let back = [3.0, 3.0, 3.0, 8.0, 30.0, 15.0, 80.0, 0.0][sp as usize] * std::env::var("BACK").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+                println!("layer {layer} {name}: {} on {:.2} km2 looked at = {:.0} per km2, in {} tiles; most in a tile (count, --cam from {back} m south of the first):", total[sp as usize], km2, total[sp as usize] as f64 / km2, b.len());
+                for e in &b[..b.len().min(10)] {
+                    println!("    {:3}  {}", e.0, cam(e.1, e.2, back));
+                }
+            }
+        }
+    }
+
     /// Prints where the streamed deadwood and boulders lie around the review sites, in
     /// site coordinates, so cameras can be pointed at them:
     /// `cargo test --release find_deadwood -- --ignored --nocapture`
@@ -1800,7 +1884,6 @@ mod site_tests {
                             ARCH_LOG => "log",
                             ARCH_FALLEN => "fallen",
                             ARCH_WINDTHROW => "windthrow",
-                            ARCH_OUTCROP if inst.scale() > 0.9 => "outcrop",
                             _ => continue,
                         };
                         let p = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();

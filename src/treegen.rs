@@ -35,6 +35,7 @@ pub const MAT_IMPOSTOR_TOP: u32 = 3; // horizontal cap from the impostor atlas
 pub const MAT_TRIPLANAR: u32 = 4; // surface array, triplanar (rocks)
 pub const MAT_CAP: u32 = 5; // plain vertex colour (mushrooms)
 pub const MAT_SOLID: u32 = 6; // entity primitives
+pub const MAT_FAUNA: u32 = 7; // animals (fauna.rs): plain vertex colour, posed and moved in the vertex shader; the layer byte says which animal and part
 
 pub(crate) fn pack_snorm(v: Vec3) -> u32 {
     let f = |x: f32| ((x.clamp(-1.0, 1.0) * 127.0).round() as i8) as u8 as u32;
@@ -148,6 +149,8 @@ pub enum Form {
     Windthrow,
     /// small ground litter and cover, built in `litter.rs`
     Litter,
+    /// every small animal in one mesh, built in `fauna.rs`
+    Fauna,
     /// conifers that grow a whorl of branches a year: fir, larch, pine
     Whorled,
     /// a broadleaf crown pressed flat under the sky (savanna acacias)
@@ -263,7 +266,7 @@ pub const ARCH_PEBBLES: u32 = 28;
 pub const ARCH_MOSSPAD: u32 = 29;
 pub const ARCH_TURF: u32 = 30;
 pub const ARCH_MOUND: u32 = 31;
-pub const ARCH_OUTCROP: u32 = 32; // (ground agent) rock ledges on steep faces
+pub const ARCH_FAUNA: u32 = 32; // all animals share this one archetype (fauna.rs); it took the slot of the unused rock ledges
 pub const ARCH_DRIFT: u32 = 33; // (ground agent) heap of drifted leaves against logs and stones
 // Species of the Earth biome library (names as in the biome table).
 #[allow(dead_code)]
@@ -431,7 +434,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.15, ..b("mosspad", Litter) },
         Species { height: 0.30, ..b("turf", Litter) },
         Species { height: 0.35, ..b("mound", Litter) },
-        Species { height: 3.4, ..b("outcrop", Litter) },
+        Species { height: 1.6, ..b("fauna", Fauna) },
         Species { height: 0.11, ..b("drift", Litter) },
         // ---- Earth biome library
         Species {
@@ -3059,6 +3062,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                 Form::Windthrow => (vec![windthrow_mesh(&sp, 0).lies(), windthrow_mesh(&sp, 1).lies()], 1.0, true),
                 Form::Twigs => (vec![twigs_mesh(&sp, 0).lies(), twigs_mesh(&sp, 1).lies()], 0.3, false),
                 Form::Litter => crate::litter::build(&sp),
+                Form::Fauna => (crate::fauna::meshes(), crate::fauna::DRAW_DIST, true),
                 _ => unreachable!(),
             };
             let (lo, hi) = lods[0].bounds();
@@ -3071,7 +3075,9 @@ pub fn build_archetypes() -> Vec<Archetype> {
                 f if f.is_tree() => sp.trunk_radius * 1.1,
                 _ => 0.0,
             };
-            let lowpoly = lowpoly::build(&sp, skel.as_ref(), &lods, if tree { 4 } else { lods.len() });
+            // (animals move about their place, and are low-poly as they are: the same meshes serve the low-poly style)
+            let (c, r) = if sp.form == Form::Fauna { (Vec3::Y * crate::fauna::BOUND_CENTER_Y, crate::fauna::BOUND_RADIUS) } else { (c, r) };
+            let lowpoly = if sp.form == Form::Fauna { lods.clone() } else { lowpoly::build(&sp, skel.as_ref(), &lods, if tree { 4 } else { lods.len() }) };
             Archetype { bound_center_y: c.y, bound_radius: r, collision_radius, species: sp, class: if tree { Class::Tree } else { Class::Ground }, lods, lowpoly, impostor, draw_dist, casts_shadow: shadow }
         })
         .collect();
@@ -3124,7 +3130,7 @@ mod tests {
             let lp: Vec<usize> = a.lowpoly.iter().map(|m| m.triangles()).collect();
             println!("{:14} low-poly {:?}", a.species.name, lp);
             let (lo, hi) = a.lods[0].bounds();
-            for (l, m) in a.lowpoly.iter().enumerate() {
+            for (l, m) in a.lowpoly.iter().enumerate().filter(|_| a.species.form != Form::Fauna) {
                 assert!(m.vertices.iter().all(|v| v.pos.iter().all(|c| c.is_finite())), "{}: bad low-poly vertex", a.species.name);
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
                 assert!(m.vertices.iter().all(|v| v.flags & 0xff == MAT_CAP && (v.flags >> 16) & 15 == l as u32), "{}: low-poly meshes are plain-coloured and carry their LOD", a.species.name);

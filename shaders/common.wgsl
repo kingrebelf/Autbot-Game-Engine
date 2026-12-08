@@ -303,6 +303,18 @@ fn veg_lod_ds(dist: f32, scale: f32, id: u32, lodp: vec2f) -> f32 {
 const VEG_LOD_DEBUG: f32 = 1.0;
 const VEG_SHADOW_DEBUG: f32 = 1.0; // the same for the shadow: below 1 mesh shadows reach further, above 1 card shadows come closer
 
+// Animals (fauna.rs, archetype 32): how far off each kind is drawn, metres. `maxd` is the archetype's own
+// draw distance (three times the ground-cover radius): insects come with the litter tiles and ground birds with
+// the ground-cover tiles, which reach less far on lower presets. Used by the culler and by veg.wgsl.
+const ARCH_FAUNA: u32 = 32u;
+fn fauna_far(species: u32, maxd: f32) -> f32 {
+    if (species <= 2u) { return min(select(28.0, 32.0, species == 1u), maxd * 0.042); }
+    if (species == 3u) { return min(110.0, maxd * 0.3); }
+    if (species == 4u) { return min(320.0, maxd); }
+    if (species == 5u) { return min(380.0, maxd); }
+    return maxd;
+}
+
 fn veg_seed(pos: vec3f, packed: u32) -> u32 {
     var h = bitcast<u32>(pos.x) * 2654435761u ^ (bitcast<u32>(pos.z) * 2246822519u + 374761393u) ^ (packed * 3266489917u);
     h = (h ^ (h >> 15u)) * 2246822519u;

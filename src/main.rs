@@ -5,6 +5,7 @@ mod architect;
 mod api;
 mod culling;
 mod engine;
+mod fauna;
 mod forest;
 mod hiz;
 mod mcp;

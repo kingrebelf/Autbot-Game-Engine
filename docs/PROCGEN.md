@@ -393,7 +393,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `variation` | 0 to 2 | how different the regions inside one biome are (see "Variants inside a biome" below): 0 = every biome looks the same all over, 1 = as the library says |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
 | `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
-| `fauna_scale` | 0.1 to 10 | reserved: the engine has no animals yet. Stored and returned, changes nothing. |
+| `fauna_scale` | 0 to 10 | how many small animals there are (butterflies, dragonflies, ground birds, ducks, herons, deer): 0 = none. For the body only, not per biome. See "Animals" below. |
 
 Presets (one table, `FLORA_PRESETS` in `src/biomes.rs`): `earth`, `jurassic` (trees and ferns twice the size; tree
 ferns, conifers and palms favoured; no flowers), `carboniferous` (giant ferns, tree ferns and cane thickets),
@@ -417,6 +417,26 @@ a list of plants by name with weights. That list also covers the undergrowth and
 `sapling`, `tallgrass`, `flower`, `herb`, `mushroom`, `leaflitter`, `twigs`, `cones`, `mosspad`, `pebbles`): a
 biome that does not list a kind has none of it. A name the engine does not have is skipped. `query_terrain` and
 the script function `biome(x, z)` return the biome's name.
+
+### Animals
+
+Small animals are placed by rule like plants and streamed with the vegetation tiles (`src/fauna.rs`); they are
+decoration only. `flora.fauna_scale` multiplies their numbers (0 = none).
+
+| Animal | Where | When | Seen to (preset `high`) |
+|---|---|---|---|
+| butterflies | warm, green, open ground and glades, most in flower patches; more in the lush variant of a biome, fewer in the sparse one | by day, not in rain, not from late autumn to the end of winter, not on snow | 28 m |
+| dragonflies | the water's edge in warm country | as butterflies | 32 m |
+| ground birds (flocks of 4 to 9) | level open ground with thin grass or scrub, not too cold | by day; fewer in rain, gone on snow | 110 m |
+| ducks (groups of 2 to 8) | calm water 0.3 to 5 m deep near the level of the sea | most leave in winter, all when the land is snowed in | 320 m |
+| herons and egrets | the shore line and ankle-deep water in warm country | most leave in winter | 380 m |
+| deer (groups of 2 to 6) | level, green, open woods and grassland, not wetland | always | 660 m |
+
+None live above the tree line, on bodies without vegetation or inside the cleared ground of a settlement. All
+motion (flight paths, wing beats, pecking, drifting, grazing) is computed in the vertex shader from the time and
+the animal's own seed, so nothing is simulated and animals cost nothing where none are in view. `census` counts
+them by kind. To find them for a picture: `cargo test --release fauna_map -- --ignored --nocapture` prints places
+and ready camera positions (see the test in `src/forest.rs`).
 
 ## The built-in presets
 
