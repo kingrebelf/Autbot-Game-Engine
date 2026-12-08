@@ -145,6 +145,8 @@ groups of fields (terrain `clear` edits, keeping 32 of the 128 free for you), an
 outlying sites are felled and removed (the destruction change layer, so they stay gone when you leave and come back).
 `built.clearings` and `built.trees_removed` say how much. `clear_settlement` takes the clearings out and puts the
 trees back. Pass `clear_vegetation: false` to build into the forest as it stands.
+Fields are left as that open, cleared ground; `field_planes: true` also lays each one as a flat coloured plane
+(a diagram look that does not follow rolling ground).
 
 Every household gets a home. When the streets do not give enough plots, the planner lays out back lanes and side
 streets, cuts plots short behind them (as back lanes cut medieval burgage plots), lets the place spread up to half

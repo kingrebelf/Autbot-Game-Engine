@@ -343,6 +343,12 @@ pub fn crag_region(r: f32) -> f32 {
 pub fn belt_core(r: f32) -> f32 {
     smoothstep(-0.10, 0.25, r)
 }
+/// Rivers rise in the ranges: towards the axis of a belt a river's cut no longer holds the range down, so the
+/// range stands over the valley and the river comes out of it (its water is under the rock there). 1 outside a
+/// belt, 0 on its axis. Costs nothing: the region is asked for the range anyway. Twin of belt_source in planet.wgsl.
+pub fn belt_source(r: f32) -> f32 {
+    1.0 - smoothstep(-0.05, 0.24, r)
+}
 /// The main crest of a belt: 0 some 5 km from its axis, 1 on the axis itself, rounded at both ends (the peaks
 /// and cols along it come from the layer's own ridges). Twin of belt_crest in planet.wgsl.
 pub fn belt_crest(r: f32) -> f32 {
@@ -903,7 +909,8 @@ impl BodyData {
                     // and the range's nine octaves would be worked out for all of it)
                     let bq = if l.x[1] > l.x[0] && !capped { smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h + 0.9 * (l.x[1] - l.x[0]) * core * smoothstep(self.sea_level - 0.2 * (l.x[1] - l.x[0]), self.sea_level, s.hr - s.mtn_r - s.rug_r - s.carve_r)) } else { bl };
                     // (under a slope cap the range keeps to its mask, where no river runs: the cap's estimate knows neither)
-                    let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut) };
+                    // (rivers rise in the ranges: towards the axis a river's cut no longer holds the range down, see belt_source)
+                    let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut * belt_source(r)) };
                     mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);
                 }
                 if mf <= 0.0 {

@@ -426,7 +426,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 let sc = PL.bodies[b].shape0;
                 let bc = belt_core(rugged);
                 var jn2 = ALPINE_JOIN;
-                var rc = rcut;
+                var rc = rcut * belt_source(rugged);
                 crest = belt_crest(rugged);
                 if (sc.x != 0.0 && sc.w < 15.9) { jn2 = 0.0; rc = vec3f(0.0); crest = 0.0; }
                 else if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h + 0.9 * (l.x.y - l.x.x) * bc * smoothstep(vec3f(sea - 0.2 * (l.x.y - l.x.x)), vec3f(sea), s_hr - s_mtn_r - s_rug_r - s_carve_r)); }

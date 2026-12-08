@@ -897,6 +897,7 @@ fn build() -> Vec<Tool> {
             .param(string("name", "Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it."))
             .param(boolean("build", "Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields)."))
             .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
+            .param(boolean("field_planes", "When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground)."))
             .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
             .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
             .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
