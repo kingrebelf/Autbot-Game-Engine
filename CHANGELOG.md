@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rivers come out of the mountains
+- A river that meets a mountain range no longer cuts a slot through it: towards the range's axis the range stands over
+  the valley, so the river starts at the foot of the mountains. No extra frame time (the earlier version cost about
+  0.9 ms and was taken out). Heights of the earthlike and biomes planets change near ranges.
+
 ### Fields without the yellow sheets
 - Settlement fields are no longer drawn as flat, untextured coloured planes, which showed as large yellow sheets with a
   floating edge on rolling ground (for example north-east of the showcase spawn). They are open cleared ground now.

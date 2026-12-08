@@ -287,6 +287,9 @@ const ALPINE_JOIN: f32 = 2.6;
 fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
 fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
 fn belt_core(r: f32) -> f32 { return smoothstep(-0.10, 0.25, r); }
+// Rivers rise in the ranges: towards the axis of a belt a river's cut no longer holds the range down, so the range
+// stands over the valley and the river comes out of it. 1 outside a belt, 0 on its axis. Twin of belt_source in procgen.rs.
+fn belt_source(r: f32) -> f32 { return 1.0 - smoothstep(-0.05, 0.24, r); }
 fn belt_crest(r: f32) -> f32 { let t = clamp((r + 0.10) / 0.44, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
 // Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
@@ -505,7 +508,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 let sc = PL.bodies[b].shape0;
                 let bc = belt_core(rugged);
                 var jn = ALPINE_JOIN;
-                var rc = rcut;
+                var rc = rcut * belt_source(rugged);
                 crest = belt_crest(rugged);
                 if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; crest = 0.0; }
                 else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h + 0.9 * (l.x.y - l.x.x) * bc * smoothstep(sea - 0.2 * (l.x.y - l.x.x), sea, s.hr - s.mtn_r - s.rug_r - s.carve_r)); }

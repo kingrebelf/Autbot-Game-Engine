@@ -101,6 +101,10 @@ steep stretch. From more than about 6 km away a river's water is not drawn (the 
 for a channel), only its bed. `valley_depth` 0 removes rivers, and `relief` scales their depth with the land. Physics bodies, the
 agent's ray casts and the nav map still take the sea level as the only water surface.
 
+Where a river meets an alpine belt, the river's cut stops holding the range down towards the belt's axis
+(`belt_source`), so the range stands over the valley and the river comes out of the mountains instead of cutting a
+slot through them. It costs nothing per frame: the region is worked out for the range anyway.
+
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
 
