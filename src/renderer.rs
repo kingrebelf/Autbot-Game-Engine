@@ -722,6 +722,7 @@ impl Renderer {
         let mut args_template = vec![0u32; NUM_SLOTS * 5];
         let mut args_template_lp = vec![0u32; NUM_SLOTS * 5];
         let mut offset = 0u32;
+        let vis_cap_div: u32 = std::env::var("AUTBOT_VIS_CAP_DIV").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
         for v in 0..NUM_VIEWS {
             for a in 0..MAX_ARCH {
                 for l in 0..4 {
@@ -749,6 +750,8 @@ impl Renderer {
                         (1 | 2, false, _) => 12_000,
                         _ => 0,
                     };
+                    // software renderers (lavapipe) cap a storage binding at 128 MB: AUTBOT_VIS_CAP_DIV shrinks the lists
+                    let cap = cap / vis_cap_div;
                     slots[slot] = [offset, cap];
                     if cap > 0 {
                         let r = lod_ranges[a][l];
@@ -1412,6 +1415,66 @@ impl Renderer {
         self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
         self.ent_meshes.insert(name.to_string(), r);
         r
+    }
+
+    /// Add many meshes with one upload (the building kit makes hundreds at once). Names already present are skipped.
+    pub fn add_entity_meshes(&mut self, list: &[(String, Mesh)]) {
+        let mut any = false;
+        for (name, mesh) in list {
+            if self.ent_meshes.contains_key(name) || mesh.indices.is_empty() {
+                continue;
+            }
+            let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
+            self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
+            self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
+            self.ent_meshes.insert(name.clone(), r);
+            any = true;
+        }
+        if any {
+            self.upload_entity_meshes();
+        }
+    }
+
+    fn upload_entity_meshes(&mut self) {
+        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
+        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+    }
+
+    /// Drop the named meshes and close the gaps they leave. Returns how every surviving range moved
+    /// (old first index -> new range), so callers holding ranges (animations) can follow.
+    pub fn remove_entity_meshes(&mut self, gone: &std::collections::HashSet<String>) -> HashMap<u32, MeshRange> {
+        let mut moved = HashMap::new();
+        if gone.is_empty() || !gone.iter().any(|g| self.ent_meshes.contains_key(g)) {
+            return moved;
+        }
+        // ranges in buffer order (animated entities share one range under several names)
+        let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
+        ranges.sort_by_key(|r| r.first_index);
+        ranges.dedup_by_key(|r| r.first_index);
+        let old = std::mem::take(&mut self.ent_mesh_cpu);
+        // a range owns the vertices up to the next range's first vertex (every range, kept or not)
+        let mut bases: Vec<usize> = self.ent_meshes.values().map(|r| r.base_vertex.max(0) as usize).collect();
+        bases.push(old.vertices.len());
+        bases.sort_unstable();
+        bases.dedup();
+        for r in ranges {
+            let idx = &old.indices[r.first_index as usize..(r.first_index + r.index_count) as usize];
+            let b = r.base_vertex.max(0) as usize;
+            let end = bases.iter().copied().find(|x| *x > b).unwrap_or(old.vertices.len());
+            let nv = end - b;
+            let nr = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: r.index_count, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
+            self.ent_mesh_cpu.vertices.extend_from_slice(&old.vertices[b..(b + nv).min(old.vertices.len())]);
+            self.ent_mesh_cpu.indices.extend_from_slice(idx);
+            moved.insert(r.first_index, nr);
+        }
+        self.ent_meshes.retain(|n, _| !gone.contains(n));
+        for r in self.ent_meshes.values_mut() {
+            if let Some(nr) = moved.get(&r.first_index) {
+                *r = *nr;
+            }
+        }
+        self.upload_entity_meshes();
+        moved
     }
 
     /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame).

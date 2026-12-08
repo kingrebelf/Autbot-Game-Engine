@@ -14,6 +14,7 @@
 pub mod agent;
 pub mod floorplan;
 pub mod geom;
+pub mod kit;
 pub mod roads;
 pub mod rules;
 pub mod settlement;

@@ -245,6 +245,7 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
 /// Take a built plan out of the world: its entities, clearings and felled trees.
 fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     let n = remove_ids(e, &st.entities);
+    e.gc_generated_meshes();
     let before = e.stamps.len();
     let same = |a: &crate::engine::StampDef, b: &crate::engine::StampDef| a.x == b.x && a.z == b.z && a.radius == b.radius && a.kind == b.kind && a.body == b.body;
     e.stamps.retain(|s| !st.stamps.iter().any(|m| same(s, m)));
@@ -397,6 +398,9 @@ struct Painter<'a> {
     left: usize,
     ids: Vec<u32>,
     skipped: BTreeMap<String, u32>,
+    /// building-kit meshes made for this build, uploaded together at the end
+    meshes: Vec<(String, crate::treegen::Mesh)>,
+    region: String,
 }
 
 impl Painter<'_> {
@@ -414,6 +418,35 @@ impl Painter<'_> {
         let id = self.e.spawn_entity(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), ..Default::default() });
         self.ids.push(id);
         true
+    }
+
+    /// Make (once) and place a kit mesh. `pos` is the entity position, `scale` its size.
+    #[allow(clippy::too_many_arguments)]
+    fn put_kit(&mut self, what: &str, name: String, make: impl FnOnce() -> crate::treegen::Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], collider: bool, data: Value) -> bool {
+        if self.left == 0 {
+            *self.skipped.entry(what.into()).or_default() += 1;
+            return false;
+        }
+        if !self.e.renderer.ent_meshes.contains_key(&name) && !self.meshes.iter().any(|(n, _)| *n == name) {
+            let m = make();
+            if m.indices.is_empty() {
+                return false;
+            }
+            self.meshes.push((name.clone(), m));
+        }
+        self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
+    }
+
+    /// Exact local coordinates of site points in the frame of an entity standing at `origin`: the site
+    /// frame curves with the planet, an entity's frame is flat, so long meshes (roads) need this.
+    fn local_frame(&self, origin: Vec3) -> impl Fn(Vec3) -> Vec3 + use<> {
+        let site = self.e.sites[self.e.frame_body];
+        let o = site.to_body(origin.as_dvec3());
+        let (ex, eu, ez) = site.axes_at(o);
+        move |p: Vec3| {
+            let d = site.to_body(p.as_dvec3()) - o;
+            Vec3::new(d.dot(ex) as f32, d.dot(eu) as f32, d.dot(ez) as f32)
+        }
     }
 
     /// A box from a to b (centreline), width w and thickness t, its top following the line.
@@ -441,49 +474,25 @@ fn budget(e: &Engine, want: usize) -> usize {
 fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usize, field_planes: bool) -> (Vec<u32>, BTreeMap<String, u32>) {
     let left = budget(e, max);
     let body = body_name(e);
-    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new() };
-    // roads, simplified to keep the entity count down
+    let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_default();
+    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region };
     for r in &plan.roads {
-        let xz = r.xz();
-        let keep = geom::simplify(&xz, 0.6);
-        let mut idx = vec![];
-        let mut k = 0;
-        for q in &keep {
-            while k < xz.len() && xz[k].distance(*q) > 1e-3 {
-                k += 1;
-            }
-            idx.push(k.min(xz.len() - 1));
-        }
-        // keep a point every 40 m at most so the profile is followed
-        let mut pts: Vec<usize> = vec![];
-        for w in idx.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            pts.push(a);
-            let step = (40.0 / super::roads::SAMPLE_M) as usize;
-            let mut m = a + step;
-            while m + step / 2 < b {
-                pts.push(m);
-                m += step;
-            }
-        }
-        if let Some(l) = idx.last() {
-            pts.push(*l);
-        }
-        for w in pts.windows(2) {
-            let (a, b) = (r.points[w[0]], r.points[w[1]]);
-            let s0 = w[0] as f32 * super::roads::SAMPLE_M;
-            let bridge = r.structures.iter().any(|s| s.kind == "bridge" && s0 >= s.from_m - 4.0 && s0 <= s.to_m);
-            pt.beam("road", Vec3::from(a) + Vec3::Y * 0.12, Vec3::from(b) + Vec3::Y * 0.12, r.width_m, if bridge { 0.8 } else { 0.3 }, r.color, bridge);
-        }
+        draw_road(&mut pt, r);
     }
-    // squares
+    // squares: paving draped on the ground
     for s in &plan.squares {
-        let c = Vec2::from(s.centre);
-        let y = pt.e.ground(c.x, c.y);
-        pt.put("square", "cube", Vec3::new(c.x, y - 0.1, c.y), [s.angle_deg, 0.0, 0.0], Vec3::new(s.size[0], 0.4, s.size[1]), [0.62, 0.6, 0.56], 0.0, false, Value::Null);
+        let surface = plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.clone()).unwrap_or_else(|| "stone_paving".into());
+        let surface = if surface == "asphalt" { "stone_paving".to_string() } else { surface };
+        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, &surface);
     }
     // walls and towers
     for w in &plan.walls {
+        let wall_stuff = match w.kind.as_str() {
+            k if k.contains("palisade") || k.contains("timber") => "timber".to_string(),
+            k if k.contains("mud") || k.contains("earth") => "mud".to_string(),
+            k if k.contains("brick") => "brick".to_string(),
+            _ => "stone".to_string(),
+        };
         let pts: Vec<Vec2> = w.points.iter().map(|q| Vec2::from(*q)).collect();
         let closed: Vec<Vec2> = pts.iter().copied().chain(pts.first().copied()).collect();
         let gates: Vec<Vec2> = w.gates.iter().map(|g| Vec2::from(*g)).collect();
@@ -497,15 +506,24 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
                 if gates.iter().any(|g| g.distance(mid) < 8.0) {
                     continue;
                 }
-                let ya = pt.e.ground(a.x, a.y).min(pt.e.ground(b.x, b.y)) - 1.0;
-                let h = w.height_m + 1.0;
-                pt.beam("wall", Vec3::new(a.x, ya + h, a.y), Vec3::new(b.x, ya + h, b.y), w.thickness_m, h, [0.55, 0.52, 0.47], true);
+                // the foot at the lower end, the top level; pieces overlap a little at the joints
+                let ya = pt.e.ground(a.x, a.y).min(pt.e.ground(b.x, b.y)).min(pt.e.ground(mid.x, mid.y));
+                let yb = pt.e.ground(a.x, a.y).max(pt.e.ground(b.x, b.y)).max(pt.e.ground(mid.x, mid.y));
+                let spec = super::kit::WallSpec { kind: "wall".into(), len: ((a.distance(b) + w.thickness_m) * 2.0).round() / 2.0, height: ((w.height_m + yb - ya) * 2.0).round() / 2.0, thick: w.thickness_m, material: wall_stuff.clone(), roof: false, seed: 0 };
+                let size = spec.size();
+                let yaw = geom::seg_angle(b - a).to_degrees();
+                let data = json!({"kit": {"w": spec}});
+                let sp = spec.clone();
+                pt.put_kit("wall", spec.key(), move || super::kit::wall_piece(&sp), Vec3::new(mid.x, ya + size.y * 0.5 - 1.0, mid.y), [yaw, 0.0, 0.0], size, [1.0; 3], true, data);
             }
         }
         for t in &w.towers {
             let y = pt.e.ground(t[0], t[1]);
-            let h = w.height_m + 4.0;
-            pt.put("tower", "cylinder", Vec3::new(t[0], y + h * 0.5 - 1.0, t[1]), [0.0; 3], Vec3::new(w.thickness_m * 3.0, h + 2.0, w.thickness_m * 3.0), [0.5, 0.48, 0.44], 0.0, true, Value::Null);
+            let spec = super::kit::WallSpec { kind: "tower".into(), len: (w.thickness_m * 3.0).max(5.0), height: w.height_m + 4.0, thick: w.thickness_m, material: wall_stuff.clone(), roof: true, seed: 0 };
+            let size = spec.size();
+            let data = json!({"kit": {"w": spec}});
+            let sp = spec.clone();
+            pt.put_kit("tower", spec.key(), move || super::kit::wall_piece(&sp), Vec3::new(t[0], y + size.y * 0.5 - 1.5, t[1]), [0.0; 3], size, [1.0; 3], true, data);
         }
     }
     // buildings: landmarks first so they survive a tight budget
@@ -517,6 +535,8 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     for f in &plan.features {
         draw_feature(&mut pt, f);
     }
+    let meshes = std::mem::take(&mut pt.meshes);
+    pt.e.add_generated_meshes(&meshes);
     for f in plan.fields.iter().filter(|_| field_planes) {
         let c = Vec2::from(f.centre);
         let col = match f.kind.as_str() {
@@ -540,7 +560,53 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     (pt.ids, pt.skipped)
 }
 
+/// The kit description of a planned building.
+pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
+    let body_top = b.floor_y + b.floors as f32 * b.floor_height_m;
+    let roof_h = (b.floor_y + b.height_m - body_top).max(0.0);
+    let q = |x: f32, s: f32| (x / s).ceil() * s;
+    super::kit::KitSpec {
+        form: b.form.clone(),
+        category: b.category.clone(),
+        building: b.building.clone(),
+        era: b.era.clone(),
+        region: b.region.clone(),
+        tier: b.tier.clone(),
+        wall: b.wall_material.clone(),
+        roof_mat: b.roof_material.clone(),
+        roof: b.roof.clone(),
+        w: b.size[0],
+        d: b.size[1],
+        floors: b.floors.max(1),
+        floor_h: b.floor_height_m,
+        roof_h: (roof_h * 10.0).round() / 10.0,
+        // from the ground floor down to below the lowest ground under the footprint
+        plinth: q(b.floor_y - b.ground_min + 0.6, 0.25),
+        roof_color: b.roof_color,
+        landmark: b.landmark,
+        party_wall: b.party_wall,
+        stilts: b.stilts,
+        seed: b.seed,
+        params: b.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+        door_drop: 0.0,
+    }
+}
+
 fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
+    if !matches!(b.form.as_str(), "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell") {
+        let mut spec = kit_spec(b);
+        // ground in front of the door (stairs lead down to it), to 0.1 m so similar houses share meshes
+        let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
+        spec.door_drop = ((b.floor_y - pt.e.ground(out.x, out.y)) * 10.0).round() / 10.0;
+        let (size, cy) = super::kit::building_box(&spec);
+        let what = if b.landmark { "landmark" } else { "building" };
+        let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
+        let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
+        let name = spec.key();
+        let sp = spec.clone();
+        pt.put_kit(what, name, move || super::kit::building_unit(&sp), pos, [b.angle_deg, 0.0, 0.0], size, b.color, true, data);
+        return;
+    }
     let o: Obb = b.obb;
     let c = o.c;
     let (w, d) = (b.size[0], b.size[1]);
@@ -701,6 +767,179 @@ fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d
     }
 }
 
+/// A road as draped ribbons that follow the ground (no more boxes sinking into hillsides), cut into
+/// pieces of about 160 m. Bridges keep the planned deck level.
+fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
+    use super::kit;
+    let xz = r.xz();
+    let len = geom::poly_len(&xz);
+    if xz.len() < 2 || len < 1.0 {
+        return;
+    }
+    let sidewalk = if r.sidewalk_m > 0.2 && r.width_m > 2.0 * r.sidewalk_m + 2.5 { r.sidewalk_m } else { 0.0 };
+    let offs = kit::road_offsets(r.width_m, sidewalk);
+    let hw = r.width_m * 0.5;
+    let inner = hw - sidewalk;
+    // planned surface height along the road (bridges)
+    let planned = |s: f32| -> f32 {
+        let i = (s / super::roads::SAMPLE_M).floor().max(0.0) as usize;
+        let i = i.min(r.points.len() - 1);
+        let j = (i + 1).min(r.points.len() - 1);
+        let f = (s / super::roads::SAMPLE_M - i as f32).clamp(0.0, 1.0);
+        r.points[i][1] * (1.0 - f) + r.points[j][1] * f
+    };
+    let on_bridge = |s: f32| r.structures.iter().any(|st| st.kind == "bridge" && s >= st.from_m - 2.0 && s <= st.to_m + 2.0);
+    let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
+    let n = (len / step).ceil().max(1.0) as usize;
+    let piece = (160.0 / step) as usize;
+    // The road bed: real roads are smooth and are cut or filled to it, so the surface is level across, never
+    // below the highest ground under the carriageway (the drawn terrain is only an approximation of the true
+    // ground, so a surface that hugs every bump would be swallowed by it in places), and evened out along
+    // the road. Banks (the verges) run down from its edges to below the grass.
+    let gmax: Vec<f32> = (0..=n)
+        .map(|i| {
+            let mut m = f32::MIN;
+            for ds in [-0.5f32, 0.0, 0.5] {
+                let s = ((i as f32 + ds) * len / n as f32).clamp(0.0, len);
+                let (p, tan) = geom::poly_at(&xz, s);
+                let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
+                for k in 0..=4 {
+                    let o = -hw + r.width_m * k as f32 / 4.0;
+                    let q = p + side * o;
+                    m = m.max(pt.e.ground(q.x, q.y));
+                }
+            }
+            m
+        })
+        .collect();
+    let bed: Vec<f32> = (0..=n)
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
+            let mean = gmax[a..=b].iter().sum::<f32>() / (b - a + 1) as f32;
+            gmax[i].max(mean)
+        })
+        .collect();
+    let mut i0 = 0;
+    while i0 < n {
+        let i1 = (i0 + piece).min(n);
+        let s0 = i0 as f32 * len / n as f32;
+        let (p0, _) = geom::poly_at(&xz, s0);
+        let origin = Vec3::new(p0.x, pt.e.ground(p0.x, p0.y), p0.y);
+        let to_local = pt.local_frame(origin);
+        let mut rows = vec![];
+        let mut dist = vec![];
+        let mut bridge_rows = vec![];
+        for i in i0..=i1 {
+            let s = i as f32 * len / n as f32;
+            let (p, tan) = geom::poly_at(&xz, s);
+            let tan = tan.normalize_or(Vec2::X);
+            let side = Vec2::new(-tan.y, tan.x);
+            let bridge = on_bridge(s);
+            let deck = planned(s);
+            let mut row = vec![];
+            for &o in &offs {
+                let q = p + side * o;
+                let a = o.abs();
+                // verges bank down below the grass, sidewalks stand a kerb above the carriageway
+                let y = if a > hw + 0.01 {
+                    if bridge { deck - 0.2 } else { pt.e.ground(q.x, q.y) - 0.3 }
+                } else {
+                    let top = if bridge { deck + 0.12 } else { bed[i] + 0.06 };
+                    top + if sidewalk > 0.0 && a > inner + 0.01 { 0.15 } else { 0.0 }
+                };
+                row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
+            }
+            rows.push(row);
+            dist.push(s);
+            bridge_rows.push(bridge);
+        }
+        let spec = kit::RoadSpec { surface: r.surface.clone(), width: r.width_m, lanes: r.lanes, sidewalk, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs.clone(), dist, seed: r.id as u64 };
+        let name = format!("arch:r{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
+        let region = pt.region.clone();
+        let data = json!({"road": r.label, "class": r.class, "surface": r.surface, "kit": {"r": spec, "region": region}});
+        let sp = spec.clone();
+        let rg = region.clone();
+        pt.put_kit("road", name, move || kit::road(&sp, &rg), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
+        // bridge parapets and piers
+        if bridge_rows.iter().any(|b| *b) {
+            let stone = [0.6, 0.58, 0.54];
+            for i in i0..i1 {
+                if !bridge_rows[i - i0] {
+                    continue;
+                }
+                let s = i as f32 * len / n as f32;
+                let (p, tan) = geom::poly_at(&xz, s);
+                let tan = tan.normalize_or(Vec2::X);
+                let side = Vec2::new(-tan.y, tan.x);
+                let deck = planned(s);
+                if i % 6 == 0 {
+                    let g = pt.e.ground(p.x, p.y).min(pt.e.water_level());
+                    let h = (deck - g + 1.0).max(0.5);
+                    pt.put("bridge", "cube", Vec3::new(p.x, deck - h * 0.5, p.y), [geom::seg_angle(tan).to_degrees(), 0.0, 0.0], Vec3::new(r.width_m * 0.8, h, 1.6), stone, 0.0, true, Value::Null);
+                }
+                if i % 2 == 0 {
+                    for sd in [-1.0f32, 1.0] {
+                        let q = p + side * sd * (hw - 0.15);
+                        pt.put("bridge", "cube", Vec3::new(q.x, deck + 0.6, q.y), [geom::seg_angle(tan).to_degrees(), 0.0, 0.0], Vec3::new(0.3, 0.9, step * 2.0 + 0.05), stone, 0.0, true, Value::Null);
+                    }
+                }
+            }
+        }
+        i0 = i1;
+    }
+}
+
+/// A paved rectangle (square, yard, car park) draped on the ground.
+fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str) {
+    use super::kit;
+    let a = angle_deg.to_radians();
+    let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+    let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
+    let to_local = pt.local_frame(origin);
+    let nx = (size.x / 2.0).ceil().max(1.0) as usize;
+    let nz = (size.y / 2.0).ceil().max(1.0) as usize;
+    let mut rows = vec![];
+    let mut dist = vec![];
+    let offs: Vec<f32> = (0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32).collect();
+    for j in 0..=nz {
+        let lz = -size.y * 0.5 + size.y * j as f32 / nz as f32;
+        let mut row = vec![];
+        for &lx in &offs {
+            let q = c + ax * lx + az * lz;
+            let edge = j == 0 || j == nz || lx.abs() > size.x * 0.5 - 0.01;
+            // above the highest ground around the vertex; the rim tucks under
+            let mut g = pt.e.ground(q.x, q.y);
+            if !edge {
+                for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                    let r = q + d * 1.0;
+                    g = g.max(pt.e.ground(r.x, r.y));
+                }
+            }
+            let y = g + if edge { -0.25 } else { 0.08 };
+            row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
+        }
+        rows.push(row);
+        dist.push(lz + size.y * 0.5);
+    }
+    // a patch is a "road" with no verges or markings: width covers every column
+    let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: 0 };
+    let name = format!("arch:p{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
+    let region = pt.region.clone();
+    let data = json!({"kind": what, "kit": {"r": spec, "region": region}});
+    let sp = spec.clone();
+    let rg = region.clone();
+    pt.put_kit(what, name, move || kit::road(&sp, &rg), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
+}
+
+fn fxhash(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
     let p = Vec3::from(f.pos);
     let s = Vec3::from(f.size);
@@ -773,7 +1012,7 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
         let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
         let body = body_name(e);
-        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new() };
+        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: String::new() };
         draw_interior(&mut pt, &plan, o, floor, p.get("roof").and_then(|v| v.as_bool()).unwrap_or(false));
         let ids = pt.ids.len();
         let skipped = pt.skipped.clone();

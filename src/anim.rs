@@ -354,6 +354,22 @@ impl Anims {
         self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false });
     }
 
+    /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.
+    pub fn remap(&mut self, moved: &HashMap<u32, crate::renderer::MeshRange>) {
+        for i in self.inst.values_mut() {
+            if let Some(r) = moved.get(&i.range.first_index) {
+                i.range = *r;
+            }
+        }
+        for v in self.free.values_mut() {
+            for r in v.iter_mut() {
+                if let Some(n) = moved.get(&r.first_index) {
+                    *r = *n;
+                }
+            }
+        }
+    }
+
     pub fn remove(&mut self, id: u32) {
         if let Some(i) = self.inst.remove(&id) {
             self.free.entry(i.mesh).or_default().push(i.range);

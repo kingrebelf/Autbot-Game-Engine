@@ -79,6 +79,11 @@ pub struct Site {
     pub stilts: bool,
     pub form_params: BTreeMap<String, f32>,
     pub seed: u64,
+    /// What the walls and roof are made of (rules: the building's wall_material, else the era/region's).
+    pub wall_material: String,
+    pub roof_material: String,
+    pub era: String,
+    pub region: String,
     #[serde(skip)]
     pub obb: Obb,
 }
@@ -991,6 +996,15 @@ impl Gen<'_> {
         }
         let occupants = if bt.m2_per_occupant > 0.0 { (o.area() * floors as f32 / bt.m2_per_occupant) as u32 } else { (households as f32 * self.rs.population.household_size).round() as u32 };
         let roof = if bt.category == "residential" && bt.roof == "gable" && !self.rs.materials.roof.is_empty() { self.rs.materials.roof.clone() } else { bt.roof.clone() };
+        // materials: houses and shops follow the place (era, region); other buildings their own type
+        let walls = &self.rs.materials.walls;
+        let wall_material = if (bt.category == "residential" || bt.category == "commercial" || bt.wall_material.is_empty()) && !walls.is_empty() {
+            walls[self.rng.int(0, walls.len() as i64 - 1) as usize].clone()
+        } else {
+            bt.wall_material.clone()
+        };
+        let roofs = &self.rs.materials.roofs;
+        let roof_material = if roof == "thatch" { "thatch".to_string() } else if roofs.is_empty() { String::new() } else { roofs[self.rng.int(0, roofs.len() as i64 - 1) as usize].clone() };
         let mut form_params = bt.form_params.clone();
         if let Some(v) = form_params.get_mut("variants") {
             *v = self.rng.int(0, (*v as i64 - 1).max(0)) as f32;
@@ -1029,6 +1043,10 @@ impl Gen<'_> {
             stilts,
             form_params,
             seed: self.rng.next_u64() >> 12,
+            wall_material,
+            roof_material,
+            era: self.rs.era.clone(),
+            region: self.rs.region.clone(),
             obb: o,
         })
     }

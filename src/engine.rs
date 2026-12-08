@@ -1239,6 +1239,7 @@ impl Engine {
         // (taken out for the loop and put back after it, instead of copying thousands of entities every frame)
         let list: Vec<Entity> = std::mem::take(&mut self.scripts.ctx.borrow_mut().entities);
         let mut extra = vec![];
+        let mut regen: Vec<(String, crate::treegen::Mesh)> = vec![];
         for e in &list {
             let bi = self.body_or_home(&e.body);
             let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
@@ -1275,7 +1276,14 @@ impl Engine {
             let mesh = match self.anims.inst.get(&e.id) {
                 Some(i) if i.mesh == e.mesh => i.range,
                 _ => {
-                    let Some(m) = self.mesh_for(&e.mesh) else { continue };
+                    let Some(m) = self.mesh_for(&e.mesh) else {
+                        if e.mesh.starts_with("arch:") && !regen.iter().any(|(n, _)| *n == e.mesh) && regen.len() < 256 {
+                            if let Some(m) = crate::architect::kit::from_data(&e.data) {
+                                regen.push((e.mesh.clone(), m));
+                            }
+                        }
+                        continue;
+                    };
                     m
                 }
             };
@@ -1287,6 +1295,10 @@ impl Engine {
             let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+        }
+        if !regen.is_empty() {
+            // drawn from the next frame on
+            self.renderer.add_entity_meshes(&regen);
         }
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
@@ -1446,6 +1458,10 @@ impl Engine {
         if let Some(m) = self.renderer.ent_meshes.get(name) {
             return Some(*m);
         }
+        if name.starts_with("arch:") {
+            // building-kit meshes are made by the architect (or rebuilt from the entity's data.kit)
+            return None;
+        }
         if self.mesh_failures.contains_key(name) {
             return None;
         }
@@ -1470,6 +1486,22 @@ impl Engine {
                 None
             }
         }
+    }
+
+    /// Upload generated meshes (building kit) in one go.
+    pub fn add_generated_meshes(&mut self, list: &[(String, crate::treegen::Mesh)]) {
+        self.renderer.add_entity_meshes(list);
+    }
+
+    /// Free building-kit meshes that no entity uses any more.
+    pub fn gc_generated_meshes(&mut self) {
+        let used: std::collections::HashSet<String> = self.scripts.ctx.borrow().entities.iter().filter(|e| e.mesh.starts_with("arch:")).map(|e| e.mesh.clone()).collect();
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| k.starts_with("arch:") && !used.contains(*k)).cloned().collect();
+        if gone.is_empty() {
+            return;
+        }
+        let moved = self.renderer.remove_entity_meshes(&gone);
+        self.anims.remap(&moved);
     }
 
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails

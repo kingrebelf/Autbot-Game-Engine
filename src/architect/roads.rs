@@ -45,6 +45,9 @@ pub struct Road {
     pub class: String,
     pub label: String,
     pub width_m: f32,
+    /// traffic lanes (0 = an unmarked lane or path) and the sidewalk on each side
+    pub lanes: u32,
+    pub sidewalk_m: f32,
     pub surface: String,
     pub design_speed_kmh: f32,
     pub max_grade_pct: f32,
@@ -388,6 +391,8 @@ impl Router<'_> {
             class: class.to_string(),
             label: cls.label.clone(),
             width_m: cls.total_width(),
+            lanes: cls.lanes,
+            sidewalk_m: cls.sidewalk_m,
             surface: cls.surface.clone(),
             design_speed_kmh: cls.design_speed_kmh,
             max_grade_pct: cls.max_grade_pct,

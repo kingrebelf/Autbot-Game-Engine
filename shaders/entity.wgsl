@@ -1,4 +1,6 @@
-// Scene entities (primitives and imported glTF meshes).
+// Scene entities (primitives and imported glTF meshes), and the building kit's procedural materials
+// (src/architect/kit.rs): brick, stone, plaster, timber, tiles, slate, thatch, glass with rooms behind it,
+// asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
 struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive
@@ -18,32 +20,867 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
     @location(3) @interpolate(flat) ent: u32,
+    @location(4) uv: vec2f,
+    @location(5) @interpolate(flat) flags: u32,
+    @location(6) tint: f32,
+    @location(7) ao: f32,
 };
+
+const M_PLASTER: u32 = 32u;
+const M_BRICK: u32 = 33u;
+const M_STONE: u32 = 34u;
+const M_SIDING: u32 = 35u;
+const M_WOOD: u32 = 36u;
+const M_TILE: u32 = 37u;
+const M_SLATE: u32 = 38u;
+const M_THATCH: u32 = 39u;
+const M_METAL: u32 = 40u;
+const M_GLASS: u32 = 41u;
+const M_CONCRETE: u32 = 42u;
+const M_ASPHALT: u32 = 43u;
+const M_COBBLE: u32 = 44u;
+const M_DIRT: u32 = 45u;
+const M_PAVING: u32 = 46u;
+const M_PAINT: u32 = 47u;
+const M_MUD: u32 = 48u;
+const M_ROOFING: u32 = 49u;
+const M_GREEN: u32 = 50u;
+const M_SOLAR: u32 = 51u;
+const M_DOOR: u32 = 52u;
+const M_RUBBLE: u32 = 53u;
+const M_TIMBER: u32 = 54u;
+const M_CURB: u32 = 55u;
+const M_GRASS: u32 = 56u;
+const M_CROP: u32 = 57u;
+
+fn is_decal(m: u32) -> bool {
+    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP;
+}
 
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let e = ents[ii];
     // model matrix translation is camera-relative (set on the CPU)
-    let wp = e.model * vec4f(v.pos, 1.0);
+    var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
+    let m = v.flags & 255u;
+    // ground-hugging surfaces (roads, paving) move a little towards the camera along the view ray: the
+    // picture does not change, but they win the depth test against the terrain under them at any distance
+    if (is_decal(m)) {
+        if (P.params.y == 0u) {
+            // the drawn terrain is a level of detail of the true ground: allow 0.25 m plus 0.6 % of the distance
+            let d = length(wp);
+            wp *= 1.0 - min(0.25 / max(d, 1.0) + 0.006, 0.5);
+        } else {
+            wp -= normalize(G.sun_dir.xyz) * 0.15;
+        }
+    }
     var o: VOut;
-    o.clip = P.view_proj * vec4f(wp.xyz, 1.0);
-    o.rel = wp.xyz;
-    o.normal = normalize((e.model * vec4f(v.normal.xyz, 0.0)).xyz);
-    o.color = v.color.rgb * e.color.rgb;
+    o.clip = P.view_proj * vec4f(wp, 1.0);
+    o.rel = wp;
+    // normals go through the cofactor matrix, so non-uniform scale (kit buildings are unit meshes scaled to
+    // their size) keeps them right
+    let m3 = mat3x3f(e.model[0].xyz, e.model[1].xyz, e.model[2].xyz);
+    let cof = mat3x3f(cross(m3[1], m3[2]), cross(m3[2], m3[0]), cross(m3[0], m3[1]));
+    o.normal = normalize(cof * v.normal.xyz);
+    o.tint = v.color.a;
+    o.color = select(v.color.rgb * e.color.rgb, mix(v.color.rgb, v.color.rgb * e.color.rgb, v.color.a), m >= 32u);
     o.ent = ii;
+    o.uv = v.uv;
+    o.flags = v.flags;
+    o.ao = f32((v.flags >> 8u) & 255u) / 255.0;
     return o;
 }
+
+// ------------------------------------------------------------------ helpers
+
+fn h1(c: vec2f, s: u32) -> f32 {
+    return hashf(i32(floor(c.x)), i32(floor(c.y)), s);
+}
+
+fn vn(p: vec2f, s: u32) -> f32 {
+    return vnoise_d(p, s).x;
+}
+
+// fbm that stops adding octaves once they are smaller than a pixel (fw = metres per pixel)
+fn fbm_aa(p_in: vec2f, octaves: u32, s: u32, scale: f32, fw: f32) -> f32 {
+    var p = p_in;
+    var a = 0.0;
+    var b = 0.5;
+    var f = scale;
+    for (var o = 0u; o < octaves; o++) {
+        let fade = 1.0 - smoothstep(0.25, 0.5, fw * f);
+        a += b * vnoise_d(p, s + o).x * fade;
+        b *= 0.5;
+        f *= 2.0;
+        p = rot2(p);
+    }
+    return a * 1.6;
+}
+
+// 1 inside a cell, falling to 0 over `j` at the cell's edges; `fw` widens the edge so thin joints fade
+// out instead of shimmering far away
+fn joint(d: f32, j: f32, fw: f32) -> f32 {
+    let w = max(j, fw * 0.75);
+    let a = smoothstep(0.0, w, d);
+    // a joint narrower than a pixel only darkens the average a little
+    return mix(a, 1.0 - j / max(fw * 2.0, j) * 0.6, smoothstep(j * 1.2, j * 3.0, fw));
+}
+
+fn lum(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.3, 0.59, 0.11));
+}
+
+fn sat(c: vec3f, k: f32) -> vec3f {
+    return mix(vec3f(lum(c)), c, k);
+}
+
+// what a material gives back
+struct Mt {
+    alb: vec3f,
+    h: f32,       // height for bump (metres-ish)
+    rough: f32,
+    f0: f32,
+    ao: f32,
+    emit: vec3f,
+};
+
+fn mt(alb: vec3f, h: f32, rough: f32) -> Mt {
+    var m: Mt;
+    m.alb = alb;
+    m.h = h;
+    m.rough = rough;
+    m.f0 = 0.04;
+    m.ao = 1.0;
+    m.emit = vec3f(0.0);
+    return m;
+}
+
+// ------------------------------------------------------------------ walls
+
+// weathering of a wall: rising damp at the foot, rain streaks under ledges, a general dirty mottle
+fn weather(c: vec3f, uv: vec2f, fw: f32, seed: u32) -> vec3f {
+    let y = uv.y;
+    let n = vn(uv * vec2f(1.3, 0.9), seed + 31u);
+    let damp = (1.0 - smoothstep(0.1, 0.75 + 0.35 * n, y)) * step(-2.0, y);
+    var o = mix(c, sat(c, 0.7) * vec3f(0.62, 0.6, 0.55), damp * 0.55);
+    // streaks run down: stretched noise, stronger under openings
+    let st = vn(vec2f(uv.x * 6.0, uv.y * 0.35), seed + 33u) * 0.5 + 0.5;
+    let st2 = vn(vec2f(uv.x * 1.1, uv.y * 0.2), seed + 34u) * 0.5 + 0.5;
+    o *= 1.0 - 0.16 * smoothstep(0.55, 0.95, st * st2 * 1.6) * (1.0 - smoothstep(0.5, 2.0, fw * 20.0));
+    // large soft discolouration
+    o *= 0.93 + 0.1 * vn(uv * 0.35, seed + 35u);
+    return o;
+}
+
+fn brick(uv_in: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    var uv = uv_in;
+    var bw = 0.225;
+    var bh = 0.075;
+    if ((layer & 3u) == 3u) {
+        // soldier course over an opening: bricks on end
+        bw = 0.075;
+        bh = 0.225;
+    }
+    let row = floor(uv.y / bh);
+    let off = select(0.0, bw * 0.5, (i32(row) & 1) == 1);
+    let cu = (uv.x + off) / bw;
+    let cell = vec2f(floor(cu), row);
+    let f = vec2f(fract(cu) * bw, fract(uv.y / bh) * bh);
+    let d = min(min(f.x, bw - f.x), min(f.y, bh - f.y));
+    let m = joint(d, 0.006, fw);
+    let r = h1(cell, 11u);
+    let r2 = h1(cell, 12u);
+    var b = base;
+    if ((layer & 1u) == 1u && (layer & 3u) != 3u) {
+        b = vec3f(lum(base)) * vec3f(0.95, 0.96, 1.0);
+    }
+    // each brick its own firing: lighter, darker, a few burnt headers
+    b *= 0.78 + 0.42 * r;
+    b = mix(b, b * vec3f(0.72, 0.6, 0.55), step(0.9, r2) * 0.8);
+    b = mix(b, b * vec3f(1.08, 1.0, 0.85), step(r2, 0.12) * 0.6);
+    let grain = fbm_aa(uv * 22.0, 3u, 13u, 22.0, fw);
+    b *= 1.0 + 0.12 * grain;
+    let mortar = vec3f(0.56, 0.54, 0.5) * (0.9 + 0.15 * vn(uv * 9.0, 14u));
+    var o = mt(mix(mortar, b, m), m * 0.012 + grain * 0.0015, mix(0.95, 0.82, m));
+    o.ao = mix(0.6, 1.0, m);
+    return o;
+}
+
+// rows of dressed stone blocks with varying course height and length
+fn ashlar(uv: vec2f, base: vec3f, fw: f32, smooth_: bool) -> Mt {
+    if (smooth_) {
+        let n = fbm_aa(uv * 6.0, 4u, 21u, 6.0, fw);
+        var o = mt(base * (0.92 + 0.12 * n), n * 0.002, 0.75);
+        return o;
+    }
+    // course: height from a hash of the course index
+    let ch = 0.38;
+    let row = floor(uv.y / ch);
+    let rh = h1(vec2f(row, 3.0), 22u);
+    let len = mix(0.55, 1.15, rh);
+    let off = h1(vec2f(row, 7.0), 23u) * len;
+    let cu = (uv.x + off) / len;
+    let cell = vec2f(floor(cu), row);
+    let f = vec2f(fract(cu) * len, fract(uv.y / ch) * ch);
+    let d = min(min(f.x, len - f.x), min(f.y, ch - f.y));
+    let m = joint(d, 0.008, fw);
+    let r = h1(cell, 24u);
+    var b = base * (0.84 + 0.3 * r);
+    b = mix(b, b * vec3f(1.05, 1.0, 0.9), h1(cell, 25u) * 0.5);
+    let n = fbm_aa(uv * 5.0 + cell * 3.1, 5u, 26u, 5.0, fw);
+    b *= 1.0 + 0.16 * n;
+    // weathered, slightly pillowed faces
+    let pillow = smoothstep(0.0, 0.05, d) * 0.006;
+    var o = mt(mix(base * 0.62, b, m), pillow + n * 0.004, mix(0.95, 0.8, m));
+    o.ao = mix(0.55, 1.0, m);
+    return o;
+}
+
+// random rubble: irregular stones in mortar (cellular pattern)
+fn rubble(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let p = uv * vec2f(2.4, 3.6);
+    let i = floor(p);
+    let f = p - i;
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var id = vec2f(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = vec2f(f32(x), f32(y));
+            let o = vec2f(h1(i + c, 41u), h1(i + c, 42u)) * 0.8 + 0.1;
+            let d = length((c + o - f) * vec2f(1.0, 0.8));
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                id = i + c;
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    let edge = (d2 - d1) * 0.3;
+    let m = joint(edge, 0.03, fw * 3.0);
+    let r = h1(id, 43u);
+    var b = base * (0.7 + 0.5 * r);
+    b = mix(b, b * vec3f(1.1, 0.98, 0.85), h1(id, 44u) * 0.6);
+    let n = fbm_aa(uv * 7.0, 4u, 45u, 7.0, fw);
+    b *= 1.0 + 0.18 * n;
+    var o = mt(mix(vec3f(0.5, 0.48, 0.44) * 0.8, b, m), m * 0.03 * (1.0 - d1 * 0.5) + n * 0.004, 0.9);
+    o.ao = mix(0.45, 1.0, m);
+    return o;
+}
+
+fn plaster(uv: vec2f, base: vec3f, fw: f32, rough_wall: bool) -> Mt {
+    let n1 = fbm_aa(uv * 0.8, 3u, 51u, 0.8, fw);
+    let n2 = fbm_aa(uv * 9.0, 4u, 52u, 9.0, fw);
+    var b = base * (0.95 + 0.07 * n1);
+    // sun-faded and patched areas
+    b = mix(b, b * vec3f(0.92, 0.9, 0.86), smoothstep(0.35, 0.8, vn(uv * 0.45, 53u)) * 0.5);
+    var h = n2 * 0.0025;
+    if (rough_wall) {
+        h += fbm_aa(uv * 3.0, 3u, 54u, 3.0, fw) * 0.006;
+        b *= 0.97 + 0.06 * n2;
+    }
+    // here and there the render has fallen away and shows stone under it
+    let bare = smoothstep(0.62, 0.66, vn(uv * vec2f(0.7, 1.1) + 7.0, 55u) * 0.5 + 0.5 + 0.15 * n2) * select(0.0, 1.0, rough_wall);
+    b = mix(b, vec3f(0.5, 0.46, 0.4) * (0.9 + 0.2 * n2), bare);
+    return mt(b, h - bare * 0.004, 0.92);
+}
+
+fn siding(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let bh = 0.17;
+    let f = fract(uv.y / bh);
+    let row = floor(uv.y / bh);
+    // each board thicker at its foot; a shadow line where it laps over the one below
+    let lap = smoothstep(0.0, max(0.06, fw / bh), f);
+    let h = (1.0 - f) * 0.012;
+    let r = h1(vec2f(row, floor((uv.x + row * 1.7) / 3.6)), 61u);
+    var b = base * (0.95 + 0.08 * r);
+    let n = fbm_aa(uv * vec2f(4.0, 30.0), 3u, 62u, 30.0, fw);
+    b *= 1.0 + 0.04 * n;
+    var o = mt(b * mix(0.55, 1.0, lap), h, 0.55);
+    o.ao = mix(0.55, 1.0, lap);
+    return o;
+}
+
+fn timber_boards(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let bw = 0.2;
+    let cu = uv.x / bw;
+    let cell = floor(cu);
+    let f = fract(cu) * bw;
+    let d = min(f, bw - f);
+    let m = joint(d, 0.008, fw);
+    let r = h1(vec2f(cell, 1.0), 71u);
+    var b = base * (0.8 + 0.35 * r);
+    let grain = fbm_aa(vec2f(uv.x * 40.0 + cell * 13.0, uv.y * 2.0), 4u, 72u, 40.0, fw);
+    b *= 1.0 + 0.18 * grain;
+    // silvered weathering towards the foot
+    b = mix(b, vec3f(lum(b)) * vec3f(0.9, 0.9, 0.92), 0.25);
+    var o = mt(b * mix(0.3, 1.0, m), m * 0.01 + grain * 0.002, 0.85);
+    o.ao = mix(0.4, 1.0, m);
+    return o;
+}
+
+fn wood(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let g = fbm_aa(vec2f(uv.x * 3.0, uv.y * 45.0), 4u, 81u, 45.0, fw) + fbm_aa(vec2f(uv.x * 45.0, uv.y * 3.0), 3u, 82u, 45.0, fw) * 0.5;
+    var b = base * (0.9 + 0.2 * g);
+    return mt(b, g * 0.002, 0.8);
+}
+
+fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    var b = base * (0.97 + 0.05 * fbm_aa(uv * 8.0, 3u, 91u, 8.0, fw));
+    var h = 0.0;
+    var ao = 1.0;
+    if ((layer & 1u) == 1u) {
+        // louvred shutter: slats
+        let f = fract(uv.y / 0.07);
+        h = f * 0.01;
+        ao = mix(0.55, 1.0, smoothstep(0.0, 0.25, f));
+    }
+    var o = mt(b, h, 0.45);
+    o.ao = ao;
+    return o;
+}
+
+fn door(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let w = max(f32(layer) * 0.1, 0.6);
+    let hgt = 2.1;
+    // stiles, rails and sunk panels: two columns, three rows
+    let x = uv.x;
+    let y = uv.y;
+    let cols = select(2.0, 4.0, w > 1.3);
+    let pw = (w - 0.12 * (cols + 1.0)) / cols;
+    let cx = (x - 0.12) / (pw + 0.12);
+    let fx = fract(cx) * (pw + 0.12);
+    let rowsy = array<f32, 4>(0.15, 0.85, 1.05, 1.95);
+    var inpanel = 0.0;
+    if (cx >= 0.0 && cx < cols && fx < pw) {
+        if ((y > 0.15 && y < 0.85) || (y > 1.05 && y < hgt - 0.15)) {
+            let dx = min(fx, pw - fx);
+            let dy = min(min(abs(y - 0.15), abs(y - 0.85)), min(abs(y - 1.05), abs(y - (hgt - 0.15))));
+            inpanel = smoothstep(0.0, 0.03, min(dx, dy));
+        }
+    }
+    let g = fbm_aa(vec2f(uv.x * 4.0, uv.y * 40.0), 3u, 101u, 40.0, fw);
+    var b = base * (0.95 + 0.1 * g);
+    var o = mt(b, -inpanel * 0.012 + g * 0.001, 0.45);
+    // a brass knob
+    let kd = length(vec2f(x - (w - 0.11), y - 1.0));
+    if (kd < 0.035) {
+        o.alb = vec3f(0.6, 0.45, 0.2);
+        o.rough = 0.3;
+        o.f0 = 0.6;
+        o.h = 0.02;
+    }
+    return o;
+}
+
+fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let n = fbm_aa(uv * 2.0, 5u, 111u, 2.0, fw);
+    var b = base * (0.92 + 0.12 * n);
+    var h = fbm_aa(uv * 20.0, 3u, 112u, 20.0, fw) * 0.0015;
+    var ao = 1.0;
+    if ((layer & 1u) == 1u) {
+        // block work 0.4 x 0.2
+        let row = floor(uv.y / 0.2);
+        let off = select(0.0, 0.2, (i32(row) & 1) == 1);
+        let f = vec2f(fract((uv.x + off) / 0.4) * 0.4, fract(uv.y / 0.2) * 0.2);
+        let d = min(min(f.x, 0.4 - f.x), min(f.y, 0.2 - f.y));
+        let m = joint(d, 0.006, fw);
+        b *= mix(0.75, 1.0, m) * (0.95 + 0.08 * h1(vec2f(floor((uv.x + off) / 0.4), row), 113u));
+        ao = mix(0.6, 1.0, m);
+        h += m * 0.006;
+    } else {
+        // formwork panel lines and tie holes
+        let f = vec2f(fract(uv.x / 1.2) * 1.2, fract(uv.y / 0.6) * 0.6);
+        let d = min(min(f.x, 1.2 - f.x), min(f.y, 0.6 - f.y));
+        b *= mix(0.9, 1.0, joint(d, 0.004, fw));
+    }
+    var o = mt(b, h, 0.85);
+    o.ao = ao;
+    return o;
+}
+
+fn mud(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let n = fbm_aa(uv * 1.5, 5u, 121u, 1.5, fw);
+    let fine = fbm_aa(uv * 18.0, 3u, 122u, 18.0, fw);
+    var b = base * (0.9 + 0.14 * n) * (1.0 + 0.06 * fine);
+    // straw flecks
+    let s = smoothstep(0.82, 0.9, vn(uv * vec2f(60.0, 9.0), 123u)) * (1.0 - smoothstep(0.003, 0.01, fw));
+    b = mix(b, vec3f(0.7, 0.6, 0.38), s * 0.5);
+    return mt(b, n * 0.01 + fine * 0.002, 0.95);
+}
+
+// ------------------------------------------------------------------ roofs
+
+fn tiles(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if ((layer & 8u) != 0u) {
+        // ridge tiles: half round, along the ridge
+        let n = fbm_aa(uv * 5.0, 3u, 131u, 5.0, fw);
+        return mt(base * (0.85 + 0.15 * n) * mix(0.75, 1.0, smoothstep(0.0, 0.08, fract(uv.x / 0.42) * 0.42)), n * 0.003, 0.75);
+    }
+    let tw = 0.21;
+    let course = 0.28;
+    let row = floor(uv.y / course);
+    let off = select(0.0, tw * 0.5, (i32(row) & 1) == 1);
+    let cu = (uv.x + off) / tw;
+    let cell = vec2f(floor(cu), row);
+    let fu = fract(cu);
+    let fv = fract(uv.y / course);
+    // barrel profile across, each course overlapping the one below: thickest at its lower edge
+    let barrel = sqrt(max(sin(fu * 3.14159), 0.0));
+    let lap = smoothstep(0.0, max(0.08, fw / course * 1.5), fv);
+    let r = h1(cell, 132u);
+    var b = base * (0.75 + 0.45 * r);
+    b = mix(b, b * vec3f(0.8, 0.72, 0.65), step(0.85, h1(cell, 133u)));
+    let n = fbm_aa(uv * 9.0, 3u, 134u, 9.0, fw);
+    b *= 1.0 + 0.1 * n;
+    // lichen and moss in patches
+    let li = smoothstep(0.62, 0.9, vn(uv * 2.3, 135u) * 0.5 + 0.5 + 0.25 * n) * smoothstep(0.3, 0.7, vn(uv * 0.3, 136u) * 0.5 + 0.5);
+    b = mix(b, vec3f(0.36, 0.36, 0.22), li * 0.3);
+    let bar = mix(1.0, barrel, 1.0 - smoothstep(0.02, 0.06, fw));
+    var o = mt(b * mix(0.45, 1.0, lap) * mix(0.7, 1.0, bar), bar * 0.025 + (1.0 - fv) * 0.02, 0.8);
+    o.ao = mix(0.5, 1.0, lap) * mix(0.75, 1.0, bar);
+    return o;
+}
+
+fn slate(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if ((layer & 8u) != 0u) {
+        let n = fbm_aa(uv * 5.0, 3u, 141u, 5.0, fw);
+        return mt(base * 0.8 * (0.9 + 0.15 * n), 0.0, 0.6);
+    }
+    let shingle = (layer & 1u) == 1u;
+    let sw = select(0.3, 0.33, shingle);
+    let course = select(0.2, 0.143, shingle);
+    let row = floor(uv.y / course);
+    let off = select(0.0, sw * 0.5, (i32(row) & 1) == 1) + h1(vec2f(row, 0.0), 142u) * select(0.05, 0.0, shingle);
+    let cu = (uv.x + off) / sw;
+    let cell = vec2f(floor(cu), row);
+    let f = vec2f(fract(cu) * sw, fract(uv.y / course) * course);
+    let dx = min(f.x, sw - f.x);
+    let side = joint(dx, select(0.003, 0.005, shingle), fw);
+    let lap = smoothstep(0.0, max(0.012, fw * 1.5), f.y);
+    let r = h1(cell, 143u);
+    var b = base * (0.8 + 0.35 * r);
+    if (!shingle) {
+        b = mix(b, b * vec3f(0.88, 0.92, 1.1), h1(cell, 144u) * 0.6);
+    }
+    let n = fbm_aa(uv * select(12.0, 40.0, shingle), 3u, 145u, 40.0, fw);
+    b *= 1.0 + select(0.08, 0.2, shingle) * n;
+    let li = smoothstep(0.65, 0.9, vn(uv * 2.0, 146u) * 0.5 + 0.5) * smoothstep(0.3, 0.7, vn(uv * 0.25, 147u) * 0.5 + 0.5) * select(0.3, 0.1, shingle);
+    b = mix(b, vec3f(0.42, 0.42, 0.3), li);
+    var o = mt(b * mix(0.45, 1.0, lap) * mix(0.6, 1.0, side), (1.0 - f.y / course) * 0.008 + n * 0.0015, select(0.6, 0.9, shingle));
+    o.ao = mix(0.45, 1.0, lap * side);
+    return o;
+}
+
+fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let course = 0.32;
+    let fv = fract(uv.y / course);
+    let strands = fbm_aa(vec2f(uv.x * 55.0, uv.y * 3.0), 4u, 151u, 55.0, fw);
+    let clump = fbm_aa(vec2f(uv.x * 6.0, uv.y * 1.2), 3u, 152u, 6.0, fw);
+    let lap = smoothstep(0.0, max(0.15, fw / course * 2.0), fv);
+    var b = vec3f(0.5, 0.42, 0.28) * (0.85 + 0.2 * clump) * (0.85 + 0.3 * strands);
+    b = mix(b, base, 0.35);
+    // old thatch greys and grows moss in the shade of the courses
+    b = mix(b, vec3f(0.3, 0.3, 0.27), smoothstep(0.2, 0.9, vn(uv * 0.4, 153u) * 0.5 + 0.5) * 0.35);
+    var o = mt(b * mix(0.55, 1.0, lap), strands * 0.02 + clump * 0.03 + (1.0 - fv) * 0.04, 0.97);
+    o.ao = mix(0.5, 1.0, lap) * (0.85 + 0.15 * strands);
+    return o;
+}
+
+fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    var h = 0.0;
+    var ao = 1.0;
+    if ((layer & 1u) == 1u) {
+        let s = sin(uv.x / 0.076 * 6.2832);
+        h = s * 0.009 * (1.0 - smoothstep(0.02, 0.05, fw));
+        ao = 0.8 + 0.2 * (s * 0.5 + 0.5);
+    } else {
+        let f = fract(uv.x / 0.5) * 0.5;
+        let d = min(f, 0.5 - f);
+        h = (1.0 - smoothstep(0.0, 0.02, d)) * 0.02;
+    }
+    let n = fbm_aa(uv * 3.0, 4u, 161u, 3.0, fw);
+    var b = base * (0.9 + 0.12 * n);
+    // a little rust and grime
+    b = mix(b, vec3f(0.35, 0.2, 0.12), smoothstep(0.6, 0.9, vn(uv * vec2f(4.0, 0.7), 162u) * 0.5 + 0.5) * 0.3);
+    var o = mt(b, h, 0.45);
+    o.f0 = 0.35;
+    o.ao = ao;
+    return o;
+}
+
+fn roofing(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let n = fbm_aa(uv * 1.0, 4u, 171u, 1.0, fw);
+    let g = fbm_aa(uv * 40.0, 2u, 172u, 40.0, fw);
+    var b = base * (0.85 + 0.15 * n) * (0.9 + 0.2 * g);
+    // ponding stains
+    b *= 1.0 - 0.15 * smoothstep(0.5, 0.8, vn(uv * 0.2, 173u) * 0.5 + 0.5);
+    return mt(b, g * 0.002, 0.95);
+}
+
+fn green_roof(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let n = fbm_aa(uv * 2.0, 5u, 181u, 2.0, fw);
+    var b = mix(vec3f(0.2, 0.3, 0.1), vec3f(0.45, 0.42, 0.18), smoothstep(-0.4, 0.6, n));
+    b = mix(b, vec3f(0.5, 0.25, 0.25), smoothstep(0.7, 0.9, vn(uv * 3.0, 182u)) * 0.5);
+    return mt(b, n * 0.02, 0.95);
+}
+
+fn solar(uv: vec2f, fw: f32) -> Mt {
+    let cell = vec2f(fract(uv.x / 0.165), fract(uv.y / 0.165));
+    let d = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y)) * 0.165;
+    let m = joint(d, 0.003, fw);
+    let fr = vec2f(fract(uv.x / 1.0), fract(uv.y / 1.7));
+    let fd = min(min(fr.x, 1.0 - fr.x) * 1.0, min(fr.y, 1.0 - fr.y) * 1.7);
+    let frame = 1.0 - joint(fd, 0.025, fw);
+    var b = mix(vec3f(0.5, 0.52, 0.55), vec3f(0.03, 0.05, 0.1), m);
+    b = mix(b, vec3f(0.65, 0.66, 0.68), frame);
+    var o = mt(b, 0.0, mix(0.15, 0.4, frame));
+    o.f0 = 0.08;
+    return o;
+}
+
+// ------------------------------------------------------------------ ground
+
+fn asphalt(uv: vec2f, base: vec3f, fw: f32, layer: u32, yellow: bool) -> Mt {
+    let x = uv.x; // along
+    let y = uv.y; // across, from the centre
+    let n = fbm_aa(uv * 0.5, 4u, 191u, 0.5, fw);
+    let grit = fbm_aa(uv * 60.0, 2u, 192u, 60.0, fw);
+    var b = base * (0.92 + 0.12 * n) * (1.0 + 0.18 * grit);
+    // repairs: darker rectangles where the surface was patched
+    let pc = floor(vec2f(x / 7.0, y / 2.5 + 0.5));
+    if (h1(pc, 193u) > 0.86) {
+        let f = fract(vec2f(x / 7.0, y / 2.5 + 0.5));
+        let inside = step(0.1, f.x) * step(f.x, 0.75) * step(0.15, f.y) * step(f.y, 0.85);
+        b = mix(b, base * 0.72, inside);
+    }
+    let lanes = layer & 15u;
+    let half = f32(layer >> 4u) * 0.5;
+    // the wheels polish and darken two tracks in each lane
+    if (lanes >= 1u) {
+        let lw = max(half * 2.0 / f32(max(lanes, 2u)), 2.5);
+        let ly = fract((y + half) / lw) * lw;
+        let track = 1.0 - smoothstep(0.25, 0.55, min(abs(ly - lw * 0.28), abs(ly - lw * 0.72)));
+        b *= 1.0 - 0.12 * track;
+    }
+    // cracks: thin dark lines along cell borders of a stretched noise
+    let c = abs(vn(uv * vec2f(0.6, 1.4), 194u));
+    let crack = (1.0 - smoothstep(0.0, max(0.02, fw * 0.6), c)) * smoothstep(0.3, 0.6, vn(uv * 0.13, 195u));
+    b *= 1.0 - 0.5 * crack;
+    var rough = 0.88;
+    // markings
+    var mark = 0.0;
+    var mcol = vec3f(0.85, 0.85, 0.82);
+    let wear = smoothstep(-0.6, 0.3, vn(uv * vec2f(0.8, 4.0), 196u) + 0.3);
+    let lw = 0.12;
+    let aa = max(fw, 0.01);
+    if (lanes >= 2u && half > 2.4) {
+        // edge lines
+        let e = abs(abs(y) - (half - 0.35));
+        mark = max(mark, 1.0 - smoothstep(lw * 0.5 - aa, lw * 0.5 + aa, e));
+        // centre: dashed white in most places, a double yellow line in North America
+        if (lanes == 2u || lanes == 3u) {
+            if (yellow) {
+                let cy = abs(abs(y) - 0.1);
+                let m2 = 1.0 - smoothstep(0.05 - aa, 0.05 + aa, cy);
+                if (m2 > mark) {
+                    mcol = vec3f(0.85, 0.65, 0.12);
+                }
+                mark = max(mark, m2);
+            } else {
+                let dash = step(fract(x / 12.0), 0.25);
+                mark = max(mark, (1.0 - smoothstep(lw * 0.5 - aa, lw * 0.5 + aa, abs(y))) * dash);
+            }
+        } else {
+            let lwid = half * 2.0 / f32(lanes);
+            let dash = step(fract(x / 12.0), 0.3);
+            for (var i = 1u; i < lanes; i++) {
+                let ly = -half + lwid * f32(i);
+                let center = i == lanes / 2u;
+                let m2 = (1.0 - smoothstep(lw * 0.5 - aa, lw * 0.5 + aa, abs(y - ly))) * select(dash, 1.0, center);
+                mark = max(mark, m2);
+            }
+        }
+    }
+    mark *= wear;
+    b = mix(b, mcol, mark * 0.9);
+    rough = mix(rough, 0.6, mark);
+    return mt(b, grit * 0.002 - crack * 0.003, rough);
+}
+
+fn cobbles(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    // setts in rows across the street
+    let sl = 0.12;
+    let sw = 0.2;
+    let row = floor(uv.x / sl);
+    let off = h1(vec2f(row, 0.0), 201u) * sw;
+    let cv = (uv.y + off) / sw;
+    let cell = vec2f(row, floor(cv));
+    let f = vec2f(fract(uv.x / sl) * sl, fract(cv) * sw);
+    let d = min(min(f.x, sl - f.x), min(f.y, sw - f.y));
+    let m = joint(d, 0.012, fw);
+    let dome = smoothstep(0.0, 0.05, d);
+    let r = h1(cell, 202u);
+    var b = base * (0.7 + 0.5 * r);
+    b = mix(b, b * vec3f(1.1, 0.98, 0.85), h1(cell, 203u) * 0.6);
+    let n = fbm_aa(uv * 12.0, 3u, 204u, 12.0, fw);
+    b *= 1.0 + 0.15 * n;
+    let dirt = vec3f(0.24, 0.21, 0.17);
+    var o = mt(mix(dirt, b, m), dome * 0.02 + n * 0.002, mix(0.95, 0.65, m));
+    o.ao = mix(0.5, 1.0, m);
+    return o;
+}
+
+fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let n = fbm_aa(uv * 0.7, 5u, 211u, 0.7, fw);
+    let fine = fbm_aa(uv * 14.0, 3u, 212u, 14.0, fw);
+    var b = base * (0.85 + 0.2 * n) * (0.95 + 0.12 * fine);
+    var h = n * 0.02 + fine * 0.004;
+    if ((layer & 1u) == 1u) {
+        // gravel: small stones
+        let s = smoothstep(0.35, 0.6, vn(uv * 35.0, 213u)) * (1.0 - smoothstep(0.004, 0.012, fw));
+        b = mix(b, b * (0.7 + 0.6 * vn(uv * 35.0 + 3.0, 214u)), s);
+        h += s * 0.006;
+    }
+    if ((layer & 2u) == 2u) {
+        // the verge: dirt giving way to grass
+        let g = smoothstep(-0.2, 0.5, n + fine * 0.3);
+        b = mix(b, vec3f(0.16, 0.2, 0.08) * (0.9 + 0.3 * fine), g * 0.7);
+    } else {
+        // ruts where wheels run
+        let rut = 1.0 - smoothstep(0.2, 0.45, abs(abs(uv.y) - 0.8));
+        b *= 1.0 - 0.12 * rut;
+        h -= rut * 0.03;
+        // grass on the crown of a lane
+        let crown = (1.0 - smoothstep(0.2, 0.45, abs(uv.y))) * smoothstep(-0.1, 0.4, n);
+        b = mix(b, vec3f(0.17, 0.2, 0.09), crown * 0.4 * select(0.0, 1.0, (layer & 1u) == 0u));
+    }
+    return mt(b, h, 0.95);
+}
+
+fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    var sw = 0.9;
+    var sh = 0.6;
+    var off = 0.0;
+    var row = 0.0;
+    var cell = vec2f(0.0);
+    var f = vec2f(0.0);
+    if ((layer & 1u) == 1u) {
+        // sidewalk: square concrete slabs
+        sw = 0.9;
+        sh = 0.9;
+        cell = floor(uv / vec2f(sw, sh));
+        f = fract(uv / vec2f(sw, sh)) * vec2f(sw, sh);
+    } else {
+        // flagstones in courses of random length
+        row = floor(uv.y / sh);
+        let len = mix(0.5, 1.1, h1(vec2f(row, 1.0), 221u));
+        off = h1(vec2f(row, 2.0), 222u) * len;
+        sw = len;
+        let cu = (uv.x + off) / sw;
+        cell = vec2f(floor(cu), row);
+        f = vec2f(fract(cu) * sw, fract(uv.y / sh) * sh);
+    }
+    let d = min(min(f.x, sw - f.x), min(f.y, sh - f.y));
+    let m = joint(d, 0.006, fw);
+    let r = h1(cell, 223u);
+    var b = base * (0.85 + 0.25 * r);
+    let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);
+    b *= 1.0 + 0.12 * n;
+    // stains
+    b *= 1.0 - 0.18 * smoothstep(0.55, 0.85, vn(uv * 0.5, 225u) * 0.5 + 0.5);
+    var o = mt(mix(b * 0.55, b, m), m * 0.004 + n * 0.0015, mix(0.95, 0.8, m));
+    o.ao = mix(0.6, 1.0, m);
+    return o;
+}
+
+fn curb(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let n = fbm_aa(uv * 30.0, 2u, 231u, 30.0, fw);
+    let f = fract(uv.x / 1.0);
+    let d = min(f, 1.0 - f);
+    let m = joint(d, 0.004, fw);
+    return mt(base * (0.9 + 0.2 * n) * mix(0.6, 1.0, m), n * 0.001, 0.7);
+}
+
+// A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
+// u across, v up, w into the room). The reflection comes from lit() with a glassy surface.
+fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
+    let id = floor(i.uv.x);
+    let fx = fract(i.uv.x) / 0.98;
+    let hu = floor(i.uv.y);
+    let fy = fract(i.uv.y) / 0.98;
+    let dist = length(i.rel);
+    let v = -i.rel / max(dist, 1e-4);
+    let nov = clamp(dot(n, v), 0.0, 1.0);
+    let F = 0.05 + 0.95 * pow(1.0 - nov, 5.0);
+    if (layer == 255u) {
+        return i.color * 0.04 * sky_ambient(vec3f(0.0, 1.0, 0.0));
+    }
+    let ww = max(f32(layer) * 0.1, 0.4);
+    let wh = max(hu * 0.1, 0.4);
+    let T = normalize(Tin - n * dot(Tin, n));
+    var Bu = normalize(cross(T, n));
+    if (Bu.y < 0.0) {
+        Bu = -Bu;
+    }
+    let Tu = normalize(cross(Bu, n));
+    let rd = normalize(i.rel);
+    var d = vec3f(dot(rd, Tu), dot(rd, Bu), -dot(rd, n));
+    let shop = i.color.b < 0.01;
+    let rw = max(ww + 1.6, 3.2);
+    let rh = select(2.6, max(wh + 0.6, 3.0), shop);
+    let rdp = select(4.0, 6.0, shop);
+    let sill = select(0.9, 0.45, shop);
+    // which side of the window is u = 0 depends on the facade: mirror so the room is consistent
+    let ox = select(fx - 0.5, 0.5 - fx, dot(Tu, Tin) < 0.0) * ww;
+    let o = vec3f(ox, fy * wh + sill, 0.0); // floor at y = 0
+    d.z = max(d.z, 1e-3);
+    let tx = select((-rw * 0.5 - o.x) / d.x, (rw * 0.5 - o.x) / d.x, d.x > 0.0);
+    let ty = select((0.0 - o.y) / d.y, (rh - o.y) / d.y, d.y > 0.0);
+    let tz = (rdp - o.z) / d.z;
+    let t = min(min(abs(tx), abs(ty)), tz);
+    let p = o + d * t;
+    let rid = hash2(i32(id), i32(hu), 251u);
+    let r0 = f32(rid & 255u) / 255.0;
+    let r1 = f32((rid >> 8u) & 255u) / 255.0;
+    let r2 = f32((rid >> 16u) & 255u) / 255.0;
+    // walls: a soft colour per room; floor: boards; ceiling: white
+    var c = mix(vec3f(0.75, 0.7, 0.62), vec3f(0.6, 0.66, 0.7), r1) * (0.85 + 0.15 * r2);
+    var lightk = 1.0;
+    if (t == abs(ty) && d.y < 0.0) {
+        c = vec3f(0.35, 0.24, 0.15) * (0.8 + 0.2 * fract(p.x * 5.0 + floor(p.z * 1.5) * 0.37));
+        lightk = 0.8;
+    } else if (t == abs(ty)) {
+        c = vec3f(0.85, 0.84, 0.8);
+        lightk = 0.9;
+    } else if (t == tz) {
+        // furniture against the back wall
+        if (p.y < 0.85 && abs(p.x - (r0 - 0.5) * rw * 0.5) < 0.8) {
+            c = vec3f(0.18, 0.13, 0.1);
+        }
+        if (shop && fract(p.y / 0.45) < 0.12) {
+            c = vec3f(0.3, 0.3, 0.32);
+        }
+    }
+    // daylight from the window, falling off into the room; after dark some rooms have the lamps on
+    let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
+    let amb = sky_ambient(n) * 0.35 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.7);
+    var inner = c * amb * lightk;
+    let night = 1.0 - smoothstep(0.0, 0.25, day);
+    let lit_room = select(step(0.55, r0), 1.0, shop);
+    let lamp = vec3f(1.0, 0.72, 0.42) * select(1.4, 2.5, shop) * lit_room * select(night, 0.15 + night, shop);
+    inner += c * lamp * (0.6 + 0.4 * smoothstep(rh, 0.0, p.y));
+    // curtains or a blind on some windows
+    var cover = 0.0;
+    let ccol = mix(vec3f(0.78, 0.74, 0.66), vec3f(0.55, 0.3, 0.25), step(0.8, r1));
+    if (r2 > 0.45 && !shop) {
+        let cw = 0.12 + 0.12 * r1;
+        cover = max(step(fx, cw), step(1.0 - cw, fx));
+        cover = max(cover, step(1.0 - (r0 * 0.35), fy) * step(0.7, r2));
+    }
+    inner = mix(inner, ccol * (amb * 1.3 + lamp * 0.6), cover);
+    let dirt = fbm_aa(vec2f(fx * ww, fy * wh) * 3.0, 3u, 252u, 3.0, fw) * 0.5 + 0.5;
+    inner *= 1.0 - 0.15 * dirt;
+    return inner * i.color * (1.0 - F);
+}
+
+// ------------------------------------------------------------------ fragment
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
-    let n = normalize(i.normal);
+    var n = normalize(i.normal);
+    let uv = i.uv;
+    // everything that needs screen derivatives first, while control flow is still uniform
+    let fw = max(length(fwidth(uv)), 1e-5);
+    let dpx = dpdx(i.rel);
+    let dpy = dpdy(i.rel);
+    let dux = dpdx(uv);
+    let duy = dpdy(uv);
+    let mid = i.flags & 255u;
+    let layer = (i.flags >> 20u) & 255u;
+    let base = i.color;
+    var m = mt(base, 0.0, 0.65);
+    var wall = false;
+    switch mid {
+        case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }
+        case 34u: { m = ashlar(uv, base, fw, (layer & 2u) == 2u); wall = (layer & 2u) == 0u; }
+        case 53u: { m = rubble(uv, base, fw); wall = true; }
+        case 32u: { m = plaster(uv, base, fw, false); wall = true; }
+        case 35u: { m = siding(uv, base, fw); wall = true; }
+        case 54u: { m = timber_boards(uv, base, fw); wall = true; }
+        case 36u: { m = wood(uv, base, fw); }
+        case 47u: { m = paint(uv, base, fw, layer); }
+        case 52u: { m = door(uv, base, fw, layer); }
+        case 42u: { m = concrete(uv, base, fw, layer); wall = true; }
+        case 48u: { m = mud(uv, base, fw); wall = true; }
+        case 37u: { m = tiles(uv, base, fw, layer); }
+        case 38u: { m = slate(uv, base, fw, layer); }
+        case 39u: { m = thatch(uv, base, fw); }
+        case 40u: { m = metal(uv, base, fw, layer); }
+        case 49u: { m = roofing(uv, base, fw); }
+        case 50u: { m = green_roof(uv, base, fw); }
+        case 51u: { m = solar(uv, fw); }
+        case 43u: { m = asphalt(uv, base, fw, layer, i.tint > 0.5); }
+        case 44u: { m = cobbles(uv, base, fw); }
+        case 45u: { m = dirt(uv, base, fw, layer); }
+        case 46u: { m = paving(uv, base, fw, layer); }
+        case 55u: { m = curb(uv, base, fw); }
+        case 56u: { m = green_roof(uv, base * 0.7, fw); }
+        default: {}
+    }
+    if (wall) {
+        m.alb = weather(m.alb, uv, fw, mid);
+    }
+    let dhx = dpdx(m.h);
+    let dhy = dpdy(m.h);
     var s = surface_default();
-    s.albedo = i.color;
-    s.n = n;
-    s.rough = 0.65;
+    var add = vec3f(0.0);
+    if (mid < 32u) {
+        s.albedo = i.color;
+        s.n = n;
+        s.rough = 0.65;
+    } else if (mid == M_GLASS) {
+        // glass: lit() gives the sky's reflection and the sun's glint; the room behind is added
+        s.albedo = vec3f(0.0);
+        s.rough = 0.04;
+        s.f0 = 0.05;
+        s.n = n;
+        if (i.tint < 0.5 && layer != 255u) {
+            // old panes are not quite flat
+            let w = vnoise_d(vec2f(uv.x * 7.0, fract(uv.y) * 3.0), 241u);
+            s.n = normalize(n + (normalize(dpx) * w.y + normalize(dpy) * w.z) * 0.01);
+        }
+        // the window's u direction on the surface: the gradient of u
+        let r1 = cross(dpy, n);
+        let r2 = cross(n, dpx);
+        let det = dot(dpx, r1);
+        var T = cross(vec3f(0.0, 1.0, 0.0), n);
+        if (abs(det) > 1e-14) {
+            T = (r1 * dux.x + r2 * duy.x) / det;
+        }
+        add = glass_room(i, n, fw, layer, normalize(T + n * 1e-6));
+    } else {
+        // bump: the world-space gradient of the material height from its screen derivatives
+        let r1 = cross(dpy, n);
+        let r2 = cross(n, dpx);
+        let det = dot(dpx, r1);
+        if (abs(det) > 1e-14) {
+            let grad = (r1 * dhx + r2 * dhy) / det;
+            let k = 1.0 - smoothstep(30.0, 120.0, length(i.rel));
+            n = normalize(n - grad * k * 1.5);
+        }
+        s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
+        s.n = n;
+        s.rough = m.rough;
+        s.f0 = m.f0;
+        s.ao = m.ao * mix(1.0, i.ao, 0.85);
+        add = m.emit;
+    }
     var col = lit(s, i.rel, i.clip.xy);
-    col += i.color * e.params.x;
+    col += add + i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 
