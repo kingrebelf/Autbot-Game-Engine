@@ -714,6 +714,9 @@ struct WinState {
     port: Option<u16>,
     /// The "Made with Autbot" splash, until it has finished.
     splash: Option<splash::Splash>,
+    /// Until the world has fully loaded (towns built, vegetation streamed in, frames steady), the splash
+    /// holds its logo and shows a progress bar.
+    loading: Option<splash::LoadProgress>,
 }
 
 struct App {
@@ -1050,7 +1053,9 @@ impl App {
                 Err(e) => engine.console.print(format!("Agent API is off: {e}")),
             }
         }
-        splash.world_loaded();
+        // the splash now holds until the world is ready (see `frame`), rather than lifting onto a
+        // world that is still building its towns and streaming in its forests
+        let loading = splash::LoadProgress::new(engine.pending_builds.len());
         engine.ui.windowed = true;
         if !o.no_audio {
             engine.audio.start(true);
@@ -1090,6 +1095,7 @@ impl App {
             save_at: None,
             port,
             splash: Some(splash),
+            loading: Some(loading),
         };
         // the controls screen needs the cursor free; otherwise start playing right away
         let play = !st.engine.ui.help_open;
@@ -1233,6 +1239,32 @@ impl App {
             st.engine.player.turn(yaw, pitch);
         }
         st.engine.update(dt);
+        if let Some(load) = st.loading.as_mut() {
+            // nobody sees the world yet: stream it in faster than during play
+            st.engine.stream(256);
+            let status = splash::LoadStatus {
+                builds_left: st.engine.pending_builds.len(),
+                tiles_resident: st.engine.forest.resident_tiles(),
+                tiles_pending: st.engine.forest.pending_count(),
+            };
+            let done = load.tick(status, dt);
+            if let Some(s) = st.splash.as_mut() {
+                s.set_progress(load.shown());
+                if done {
+                    s.world_loaded();
+                }
+            }
+            if done {
+                let secs = load.elapsed();
+                if load.timed_out() {
+                    log::warn!("world still loading after {secs:.0}s; showing it anyway ({status:?})");
+                    st.engine.console.print(format!("note: the world was still loading after {secs:.0}s and is shown as it is"));
+                } else {
+                    log::info!("world loaded and steady {secs:.1}s after the engine started");
+                }
+                st.loading = None;
+            }
+        }
         st.run_ui_actions();
         if st.engine.quit {
             el.exit();
