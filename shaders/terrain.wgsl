@@ -59,7 +59,7 @@ struct VOut {
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
     @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
     @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
-    @location(12) mesa: vec2f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp)
+    @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
 };
 
@@ -312,7 +312,7 @@ fn crag3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, s: u32) -> vec3f {
     let a2 = noise_octave3(p0, p1, p2, k, n, 2u, s);
     let b = vec3f(a0.p.x, a0.q.x, a0.r.x) + 0.45 * vec3f(a1.p.x, a1.q.x, a1.r.x) + 0.22 * vec3f(a2.p.x, a2.q.x, a2.r.x);
     let th = 0.50 - 0.22 * m;
-    let t1 = smoothstep(th, th + 0.07, b);
+    let t1 = 0.72 * smoothstep(th, th + 0.07, b) + 0.28 * smoothstep(th - 0.11, th + 0.01, b);
     if (!any(t1 > vec3f(0.0))) { return vec3f(0.0); }
     let t2 = smoothstep(th + 0.24, th + 0.30, b);
     let a3 = noise_octave3(p0, p1, p2, k, n, 3u, s);
@@ -390,6 +390,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var reg: array<vec3f, 12>;
     var rugged = -9.0;
     var rcut = vec3f(0.0);
+    var crest = 0.0;
+    var spur = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     for (var i = 0u; i < count; i++) {
@@ -410,7 +412,9 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h); }
             var jn = 0.0;
             if (noise == 4u) { jn = ALPINE_JOIN; }
-            if (!any(and3(mf > vec3f(-jn), bl > vec3f(0.0)))) { continue; }
+            var dry = bl > vec3f(0.0);
+            if (noise == 4u) { dry = h > vec3f(sea + l.x.x - 0.9 * (l.x.y - l.x.x)); }
+            if (!any(and3(mf > vec3f(-jn), dry))) { continue; }
             // (the region is the same at the three points to one part in a million: asked once)
             if (rugged < -8.0) { rugged = rugged_region3(p0, body_seed(b)); }
             let core = crag_region(rugged);
@@ -423,8 +427,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 let bc = belt_core(rugged);
                 var jn2 = ALPINE_JOIN;
                 var rc = rcut;
-                if (sc.x != 0.0 && sc.w < 15.9) { jn2 = 0.0; rc = vec3f(0.0); }
-                else if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc), h); }
+                crest = belt_crest(rugged);
+                if (sc.x != 0.0 && sc.w < 15.9) { jn2 = 0.0; rc = vec3f(0.0); crest = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(vec3f(sea + l.x.x), vec3f(sea + l.x.y), h + 0.9 * (l.x.y - l.x.x) * bc * smoothstep(vec3f(sea - 0.2 * (l.x.y - l.x.x)), vec3f(sea), s_hr - s_mtn_r - s_rug_r - s_carve_r)); }
+                spur = bc * sign(crest);
                 mf = clamp(mf + jn2 * bc, vec3f(0.0), vec3f(1.0)) * bl * (alpine_region(rugged) * (0.62 + 0.38 * bc)) * (1.0 - rc);
                 g_alp = mf.x;
             }
@@ -488,7 +494,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
-        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
         if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
@@ -517,7 +523,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             var dd = l.v.x * (v + l.w.x) * mf;
             if (noise == 4u) {
                 dd = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s_mtn, vec3f(0.0))) - l.w.w * max(s_mtn, vec3f(0.0))) * mf;
-                if (l.x.y > l.x.x) { dd = max(dd, sea + 0.6 * l.x.x - h); }
+                if (l.x.y > l.x.x) { dd = max(dd, min(sea + 0.6 * l.x.x - h, vec3f(0.0))); }
             }
             let d = select(vec3f(0.0), dd, live);
             h = select(h, h + dd, live);
@@ -548,7 +554,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
             shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
         if (q.cliff > 2.0 || q.dune > 0.0) {
-            h = vec3f(shape_extra(b, p0, q, cut.x, h.x), shape_extra(b, p1, q, cut.y, h.y), shape_extra(b, p2, q, cut.z, h.z));
+            // (p0 last: g_cany and g_wall are then those of the vertex itself)
+            let e1 = shape_extra(b, p1, q, cut.y, h.y);
+            let e2 = shape_extra(b, p2, q, cut.z, h.z);
+            h = vec3f(shape_extra(b, p0, q, cut.x, h.x), e1, e2);
         }
     }
     return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
@@ -658,7 +667,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     }
     var o: VOut;
     o.wl = g_wl;
-    o.mesa = vec2f(g_mesa, g_alp);
+    o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
     let dist = length(rel);
@@ -1151,7 +1160,9 @@ fn terrain_material(i: VOut) -> GroundMat {
     // field is read at a point pushed along the fall line to the foot of the slope (for a cone:
     // every point of one fall line reads the same place), which draws it out into lines running
     // downhill: -1 in the bed of a gully, +1 on the rib between two.
-    let gul_w = smoothstep(300.0, 1300.0, dist) * smoothstep(0.045, 0.15, slope) * select(0.0, 1.0, (flags & 2u) != 0u);
+    // (not on an alpine range: its mesh carries its own ribs and gullies, and on so uneven a face the fall line
+    // turns from pixel to pixel, which drew the field out into swirls like the grain of wood)
+    let gul_w = smoothstep(300.0, 1300.0, dist) * smoothstep(0.045, 0.15, slope) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - smoothstep(0.0, 0.4, i.mesa.y));
     var gv = 0.0;
     var gul_g = vec3f(0.0);   // its gradient along the contour (body space)
     if (gul_w > 0.0) {
@@ -1180,7 +1191,7 @@ fn terrain_material(i: VOut) -> GroundMat {
     let bare_far = clamp(alp * 0.9 + gul_w * smoothstep(0.0, 0.8, -gv) * 0.5, 0.0, 1.0);
     // far slopes are smoother in the mesh than they are: bedrock shows a little sooner there, in
     // gully beds first, and sooner still above the trees
-    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.15 + 0.08 * (patch_n - 0.5));
+    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.22 + 0.08 * (patch_n - 0.5)) + i.mesa.z * 0.36;
 
     // The weights of the layers that are laid further down, needed here already: the relief is
     // traced through whichever of them covers this spot.
@@ -1197,6 +1208,8 @@ fn terrain_material(i: VOut) -> GroundMat {
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
+    // a canyon's walls are rock, with talus at the foot and debris on the ledges: no turf on every bed
+    peb_w = max(peb_w, i.mesa.z * 0.55 * smoothstep(0.10, 0.22, slope) * (1.0 - smoothstep(0.34, 0.52, slope)));
     if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
@@ -1495,6 +1508,10 @@ fn terrain_material(i: VOut) -> GroundMat {
         {
             let dipn = vnoise3(wp, 1, 6u, 45u);
             var yb = h + dipn.x * 6.0;
+            // (the beds of an alpine range are folded: they dip this way and that over a kilometre or so (the slow
+            // field that places the woods, already at hand), so their outcrops cross a face at an angle instead of
+            // following its contours)
+            yb += i.slow.x * 110.0 * i.mesa.y;
             var broken = 0.0;
             // ledges wander and break off along the face
             {
@@ -1575,8 +1592,11 @@ fn terrain_material(i: VOut) -> GroundMat {
             let t2 = yb * (1.0 / 14.0) + 0.30 * sin(yb * 0.09 + 0.4) + 5.1;
             var s2 = rock_strata(t2, bed_px * (1.0 / 14.0), 73u, sa, ca, sa, ca, sh, su);
             var s1 = rock_strata(t1, bed_px * (1.0 / 3.2), 72u, sa, ca, sa, ca, sh, su);
-            s2.y *= far_w * rk_bed;
-            s1.y *= far_w * rk_bed;
+            // (painted beds come in stretches, not on every face from top to bottom, and fainter on the massive
+            // rock of an alpine range: unbroken, they read as the grain of wood)
+            let bed_far = far_w * rk_bed * (0.35 + 0.65 * smoothstep(-0.30, 0.15, dipn.x)) * (1.0 - 0.5 * i.mesa.y);
+            s2.y *= bed_far;
+            s1.y *= bed_far;
             bed_y = yb;
             var sn = geo_n;
             sn = mix(sn, mix(riser_n, bedn, s2.x), s2.y * 0.9);
@@ -1782,9 +1802,12 @@ fn terrain_material(i: VOut) -> GroundMat {
                 let rf = 1.0 - smoothstep(0.8, 3.0, fpx);
                 if (rf > 0.0) {
                     let jw = vnoise3(wp, 1, 3u, 66u);
-                    let c = cells3n(wpos_add(wp, jw.yzw * 1.5), 1, 3u, 67u);
-                    // (a joint runs for a while and dies out: half the net is closed)
-                    let open = smoothstep(-0.30, 0.10, vnoise3(wp, 1, 4u, 68u).x + 0.3 * jw.x);
+                    // (the slabs are pulled out of shape over 16 m, so no two are alike and none is a neat polygon;
+                    // a joint runs for a while and dies out: two thirds of the net are closed. An even net of
+                    // open joints read as cracked mud.)
+                    let ow = vnoise3(wp, 1, 4u, 68u);
+                    let c = cells3n(wpos_add(wp, jw.yzw * 1.5 + ow.yzw * 2.2), 1, 3u, 67u);
+                    let open = smoothstep(-0.02, 0.30, ow.x + 0.3 * jw.x);
                     kg *= mix(1.0, (0.95 + 0.10 * c.id) * (1.0 - 0.28 * open * (1.0 - smoothstep(0.0, max(0.006, fpx * 0.25), c.d))), jf);
                     // Rounded slabs: towards an open joint the rock falls away in a curve, so each slab is a
                     // low dome that takes the light on one flank and loses it on the other (this is shading
@@ -1989,6 +2012,13 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (gul_w > 0.0) {
         n = normalize(n - (rot * gul_g) * (0.50 * gul_w * (1.0 - 0.5 * snow_amt)));
         m.albedo *= 1.0 + gul_w * (0.12 * smoothstep(0.0, 0.8, gv) - 0.36 * smoothstep(0.1, 0.9, -gv)) * (1.0 - snow_amt);
+    }
+    // canyon country from far off: the floors lie in the shade of their walls, the walls are darker than the
+    // tableland and banded bed by bed
+    if (i.mesa.w > 0.0) {
+        let cf = smoothstep(150.0, 1500.0, dist) * (1.0 - snow_amt);
+        m.albedo *= 1.0 - cf * (0.30 * smoothstep(0.2, 1.0, i.mesa.w) + 0.12 * i.mesa.z);
+        m.albedo *= 1.0 + i.mesa.z * smoothstep(60.0, 400.0, dist) * (1.0 - snow_amt) * 0.16 * sin(h * 0.39 + 1.5 * sin(h * 0.083));
     }
     // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
     let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - bare_w);

@@ -500,16 +500,31 @@ impl Shape {
                 o += (q.cliff - 2.0).min(1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
             }
             let deep = (q.cliff - 2.0).min(1.0) * smoothstep(60.0, 150.0, o - zl);
+            let mut wv = 0.0;
             if deep > 0.0 && q.tcap >= 15.9 {
                 let c1 = fbm3(p, 1, 13, 3, seed ^ 0xca70).abs();
                 let c2 = fbm3(p, 1, 11, 2, seed ^ 0xca71).abs();
-                let d = (1.0 - c1 * (1.0 / 0.13)).max(0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))).max(0.0);
-                o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
+                // The walls are not clean ribbons. Alcoves a hundred metres across move the line of a wall (w1),
+                // gullies cut back into it along the zero lines of a 30 m noise (w2), and the lower two fifths of
+                // each cliff is a talus slope at its foot, which reaches out in cones where that noise is high.
+                let w1 = vnoise3(p, 1, 7, seed ^ 0xca72).x;
+                let w2 = vnoise3(p, 1, 5, seed ^ 0xca73).x;
+                let d = ((1.0 - c1 * (1.0 / 0.13)).max(0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))) + 0.05 * w1 + 0.06 * (1.0 - w2.abs() * (1.0 / 0.10)).max(0.0)).max(0.0);
+                let tl = 0.03 + 0.09 * smoothstep(-0.3, 0.5, w2);
+                let k1 = smoothstep(0.12, 0.20, d);
+                let k2 = smoothstep(0.19, 0.26 + tl, d);
+                let k3 = smoothstep(0.50, 0.57, d);
+                let k4 = smoothstep(0.56, 0.62 + tl, d);
+                o -= deep * (42.0 * k1 + 28.0 * k2 + 42.0 * k3 + 28.0 * k4);
+                wv = w1;
             }
-            // beds: every wall of canyon country is stepped, a cliff for each hard bed and a ledge on the soft one
-            // under it, 16 m apart and level (on gentle ground they are low benches)
-            let u = o * (1.0 / 16.0);
-            o += (q.cliff - 2.0).min(1.0) * 0.7 * ((u.floor() + smoothstep(0.30, 0.70, u - u.floor())) * 16.0 - o);
+            // beds: the walls of canyon country are stepped. The beds are 10 to 24 m thick and level, but their
+            // ledges rise and fall a few metres along a wall; two in three are hard and stand as a cliff with a
+            // ledge on top, the others weather back to a plain slope (on gentle ground the hard ones are low benches)
+            let ub = o + 7.0 * (o * 0.031).sin() + 4.0 * (o * 0.083 + 1.7).sin() + 3.0 * wv;
+            let u = ub * (1.0 / 16.0);
+            let hard = smoothstep(-0.5, 0.1, (u.floor() * 2.399 + 0.5).sin());
+            o += (q.cliff - 2.0).min(1.0) * 0.7 * hard * ((u.floor() + smoothstep(0.30, 0.70, u - u.floor())) * 16.0 - ub);
         }
         if q.dune > 0.0 {
             // transverse dunes about 256 m apart, crests across the wind (which blows along the meridian): a long
@@ -879,12 +894,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x875d5de9e1ab8d99), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
+        ("earthlike", 0x93703a3aefd333bd), // (changed when the rivers became carved channels: op river; and with the mountain types: alpine ranges and crags)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x11f0f0779ee9b946), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
+        ("biomes", 0x278712b3847f4e44), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; and with the mountain types)
     ];
 
     #[test]

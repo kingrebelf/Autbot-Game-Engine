@@ -287,6 +287,7 @@ const ALPINE_JOIN: f32 = 2.6;
 fn alpine_region(r: f32) -> f32 { return smoothstep(-0.24, 0.0, r); }
 fn crag_region(r: f32) -> f32 { return smoothstep(0.10, 0.34, r); }
 fn belt_core(r: f32) -> f32 { return smoothstep(-0.10, 0.25, r); }
+fn belt_crest(r: f32) -> f32 { let t = clamp((r + 0.10) / 0.44, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
 // Crags, 0..1: outcrops, tors and cliff bands (the layer loop applies crag_region). Twin of crag3 in procgen.rs.
 fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
@@ -296,7 +297,7 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
     if (m <= 0.0) { return 0.0; }
     let b = noise_octave(p, k, n, 0u, s).x + 0.45 * noise_octave(p, k, n, 1u, s).x + 0.22 * noise_octave(p, k, n, 2u, s).x;
     let th = 0.50 - 0.22 * m;
-    let t1 = smoothstep(th, th + 0.07, b);
+    let t1 = 0.72 * smoothstep(th, th + 0.07, b) + 0.28 * smoothstep(th - 0.11, th + 0.01, b);
     if (t1 <= 0.0) { return 0.0; }
     let t2 = smoothstep(th + 0.24, th + 0.30, b);
     let top = 0.10 * noise_octave(p, k, n, 3u, s).x * octave_weight(k, n, 3u);
@@ -368,6 +369,10 @@ fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
 var<private> g_wl: f32 = 0.0;
 // how much the place is canyon country (cliffiness from 2 to 3), set with the shape field (shape_wl)
 var<private> g_mesa: f32 = 0.0;
+// in canyon country: how far down into a canyon the point is (0 on the tableland, 1 on the floor) and whether it
+// is on one of the walls (set by shape_extra)
+var<private> g_cany: f32 = 0.0;
+var<private> g_wall: f32 = 0.0;
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -467,6 +472,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var reg: array<f32, 12>;
     var rugged = -9.0;
     var rcut = 0.0;
+    var crest = 0.0;
+    var spur = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     g_rflow = vec3f(0.0);
@@ -484,7 +491,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             if (g_octcap < 3u || g_mtn_off) { continue; }
             var bl = 1.0;
             if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
-            if (bl <= 0.0) { continue; }
+            // (a belt's range crosses lakes and shallow seas: see height_layers_reg)
+            if (bl <= 0.0 && (noise == 5u || h <= sea + l.x.x - 0.9 * (l.x.y - l.x.x))) { continue; }
             if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
             let core = crag_region(rugged);
             if (noise == 5u) {
@@ -498,8 +506,10 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 let bc = belt_core(rugged);
                 var jn = ALPINE_JOIN;
                 var rc = rcut;
-                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; }
-                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y - 0.8 * (l.x.y - l.x.x) * bc, h); }
+                crest = belt_crest(rugged);
+                if (sc.x != 0.0 && sc.w < 15.9) { jn = 0.0; rc = 0.0; crest = 0.0; }
+                else if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h + 0.9 * (l.x.y - l.x.x) * bc * smoothstep(sea - 0.2 * (l.x.y - l.x.x), sea, s.hr - s.mtn_r - s.rug_r - s.carve_r)); }
+                spur = bc * sign(crest);
                 mf = clamp(mf + jn * bc, 0.0, 1.0) * bl * alpine_region(rugged) * (0.62 + 0.38 * bc) * (1.0 - rc);
                 g_alp = mf;
             }
@@ -552,7 +562,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
-        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); }
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
@@ -585,7 +595,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             if (noise == 4u) {
                 d = (max(l.v.x * (v + l.w.x), (l.w.w - 1.0) * max(s.mtn, 0.0)) - l.w.w * max(s.mtn, 0.0)) * mf;
                 // (and never under the sea: land stays land)
-                if (l.x.y > l.x.x) { d = max(d, sea + 0.6 * l.x.x - h); }
+                if (l.x.y > l.x.x) { d = max(d, min(sea + 0.6 * l.x.x - h, 0.0)); }
             }
             h += d;
             s.hr += d;
@@ -745,6 +755,8 @@ fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
 // sums), h = the height from shape_apply. Twin of Shape::field_extra (see there).
 fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     var o = h;
+    g_cany = f32(0);
+    g_wall = f32(0);
     let a0 = h - zero_level(b);
     let seed = body_seed(b);
     if (q.cliff > 2.0) {
@@ -756,14 +768,29 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
             o += min(q.cliff - 2.0, 1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         }
         let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, o - zero_level(b));
+        var wv = 0.0;
         if (deep > 0.0 && q.tcap >= 15.9) {
             let c1 = abs(fbm3(p, 1, 13u, 3u, seed ^ 0xca70u));
             let c2 = abs(fbm3(p, 1, 11u, 2u, seed ^ 0xca71u));
-            let d = max(max(1.0 - c1 * (1.0 / 0.13), 0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))), 0.0);
-            o -= deep * (70.0 * smoothstep(0.12, 0.26, d) + 70.0 * smoothstep(0.50, 0.62, d));
+            // (alcoves, gullies and talus: see field_extra)
+            let w1 = vnoise3(p, 1, 7u, seed ^ 0xca72u).x;
+            let w2 = vnoise3(p, 1, 5u, seed ^ 0xca73u).x;
+            let d = max(max(1.0 - c1 * (1.0 / 0.13), 0.8 * (1.0 - c2 * (1.0 / 0.16)) * (1.0 - smoothstep(0.12, 0.36, c1))) + 0.05 * w1 + 0.06 * max(1.0 - abs(w2) * (1.0 / 0.10), 0.0), 0.0);
+            let tl = 0.03 + 0.09 * smoothstep(-0.3, 0.5, w2);
+            let k1 = smoothstep(0.12, 0.20, d);
+            let k2 = smoothstep(0.19, 0.26 + tl, d);
+            let k3 = smoothstep(0.50, 0.57, d);
+            let k4 = smoothstep(0.56, 0.62 + tl, d);
+            o -= deep * (42.0 * k1 + 28.0 * k2 + 42.0 * k3 + 28.0 * k4);
+            wv = w1;
+            // (for the ground's colour: how far down into a canyon, and whether on one of its walls)
+            g_cany = deep * (k1 + k2 + k3 + k4) / f32(4);
+            g_wall = deep * f32(4) * max(max(k1 * (f32(1) - k1), k2 * (f32(1) - k2)), max(k3 * (f32(1) - k3), k4 * (f32(1) - k4)));
         }
-        let u = o * (1.0 / 16.0);
-        o += min(q.cliff - 2.0, 1.0) * 0.7 * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - o);
+        let ub = o + 7.0 * sin(o * 0.031) + 4.0 * sin(o * 0.083 + 1.7) + 3.0 * wv;
+        let u = ub * (1.0 / 16.0);
+        let hard = smoothstep(-0.5, 0.1, sin(floor(u) * 2.399 + 0.5));
+        o += min(q.cliff - 2.0, 1.0) * 0.7 * hard * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - ub);
     }
     if (q.dune > 0.0) {
         let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, abs(f32(p.i.y)));
