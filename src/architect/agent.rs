@@ -148,7 +148,8 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         if p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true) {
             (stamps, trees) = clear_ground(e, &plan);
         }
-        let (built, skipped) = build_settlement(e, &plan, &name, budget);
+        let planes = p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false);
+        let (built, skipped) = build_settlement(e, &plan, &name, budget, planes);
         ids = built;
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "clearings": stamps.len(), "trees_removed": trees.len(), "note": "Entities are ordinary entities tagged 'architect' and 'settlement:<name>'; edit them like any other, or clear_settlement to remove them (and put the forest back)."});
     }
@@ -435,7 +436,9 @@ fn budget(e: &Engine, want: usize) -> usize {
     want.min(ENTITY_LIMIT.saturating_sub(n + 32))
 }
 
-fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usize) -> (Vec<u32>, BTreeMap<String, u32>) {
+/// `field_planes`: draw each field as a flat coloured plane (a diagram look). Off by default: a flat untextured
+/// card over rolling ground read as a yellow sheet with a floating edge, so fields are open cleared ground instead.
+fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usize, field_planes: bool) -> (Vec<u32>, BTreeMap<String, u32>) {
     let left = budget(e, max);
     let body = body_name(e);
     let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new() };
@@ -514,7 +517,7 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     for f in &plan.features {
         draw_feature(&mut pt, f);
     }
-    for f in &plan.fields {
+    for f in plan.fields.iter().filter(|_| field_planes) {
         let c = Vec2::from(f.centre);
         let col = match f.kind.as_str() {
             "paddy" | "rice" => [0.42, 0.6, 0.35],
@@ -1013,7 +1016,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
         let plan = SettlementPlan { roads: vec![road], ..empty_plan() };
-        let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize);
+        let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}")});
     }
     Ok(out)
