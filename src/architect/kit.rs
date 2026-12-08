@@ -45,6 +45,7 @@ pub const M_TIMBER: u32 = 54; // vertical boards (barns, east Asian walls)
 pub const M_CURB: u32 = 55; // granite / concrete kerb
 pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
+pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 
 /// Materials that lie on the ground: the vertex shader pulls them towards the camera a little so they
 /// win the depth test against the terrain under them at every distance.
@@ -1425,6 +1426,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         "composite" => Mat::new(M_CONCRETE, [0.7, 0.71, 0.72]),
         "concrete" => Mat::new(M_CONCRETE, [0.6, 0.6, 0.58]),
         "gravel" => Mat::new(M_DIRT, [0.58, 0.55, 0.5]).layer(1),
+        "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
+        c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),
     }
 }
@@ -1454,7 +1457,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let origin = Vec3::from(s.origin);
     // markings: lanes in the layer (0 none, 1 centre line, 2+ lanes), plus half the carriageway width
     let lanes = if main.id == M_ASPHALT { s.lanes.min(15) } else { 0 };
-    let mm = Mat { layer: lanes | (((inner.clamp(0.0, 15.0) * 2.0).round() as u32) << 4), ..main };
+    let mm = if main.id == M_ASPHALT { Mat { layer: lanes | (((inner.clamp(0.0, 15.0) * 2.0).round() as u32) << 4), ..main } } else { main };
     let nrow = s.rows.len();
     if nrow < 2 {
         return k.m;
@@ -1468,9 +1471,9 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             let mid = (oa + ob) * 0.5;
             let m = if mid.abs() > hw { verge } else if s.sidewalk > 0.2 && mid.abs() > inner + 0.15 { walk } else if s.sidewalk > 0.2 && mid.abs() > inner { curb } else { mm };
             let p = [Vec3::from(ra[j]) - origin, Vec3::from(ra[j + 1]) - origin, Vec3::from(rb[j + 1]) - origin, Vec3::from(rb[j]) - origin];
-            let n = ((p[1] - p[0]).cross(p[3] - p[0]) + (p[2] - p[1]).cross(p[2] - p[3])).normalize_or(Vec3::Y);
+            // the cross product of the diagonals: robust for quads that are not quite flat
+            let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };
-            let n = if m.id == M_CURB && (ob.abs() - oa.abs()).abs() < 0.2 { n } else { n };
             let uv = [[da, oa], [da, ob], [db, ob], [db, oa]];
             k.quad_uv(p, uv, n, &m, [1.0; 4]);
         }
@@ -1585,11 +1588,268 @@ pub fn wall_piece(s: &WallSpec) -> Mesh {
     unitize(k.m, size, size.y * 0.5 - 1.0)
 }
 
+/// Street furniture and small structures.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct PropSpec {
+    pub kind: String,
+    pub era: String,
+    pub seed: u64,
+}
+
+impl PropSpec {
+    pub fn key(&self) -> String {
+        format!("arch:x{}", serde_json::to_string(self).unwrap_or_default().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)))
+    }
+}
+
+/// A prop in metres, foot at y = 0, front towards -z. Returns the mesh, its box size and box centre height.
+pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
+    let mut k = Kb::default();
+    let mut r = R(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let old = matches!(s.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern");
+    let iron = Mat::new(M_METAL, [0.12, 0.12, 0.13]);
+    let stone = Mat::new(M_STONE, [0.7, 0.68, 0.62]).layer(2);
+    let rough_stone = Mat::new(M_RUBBLE, [0.62, 0.6, 0.55]);
+    let wood = Mat::new(M_WOOD, [0.38, 0.28, 0.19]);
+    match s.kind.as_str() {
+        "street_light" | "lamp" | "lantern" | "torch" => {
+            if old || s.era == "industrial" {
+                // a lantern on a cast-iron (or timber) post
+                let post = if s.era == "medieval" || s.era == "ancient" || s.era == "prehistoric" { wood } else { iron };
+                k.prism(Vec3::ZERO, 0.16, 0.0, 0.5, 8, &post, false);
+                k.prism(Vec3::ZERO, 0.07, 0.5, 3.2, 8, &post, false);
+                k.prism(Vec3::ZERO, 0.12, 3.2, 3.3, 8, &post, true);
+                let mut gl = Mat::new(M_PAINT, [1.0, 0.85, 0.6]);
+                gl.layer = 0;
+                k.aabb(Vec3::new(-0.16, 3.3, -0.16), Vec3::new(0.16, 3.75, 0.16), &gl);
+                for (x, z) in [(-0.17, -0.17), (0.17, -0.17), (0.17, 0.17), (-0.17, 0.17)] {
+                    k.aabb(Vec3::new(x - 0.02, 3.3, z - 0.02), Vec3::new(x + 0.02, 3.75, z + 0.02), &iron);
+                }
+                k.cone(Vec3::ZERO, 0.28, 3.75, 4.0, 4, &iron, std::f32::consts::FRAC_PI_4);
+                return (k.m, Vec3::new(0.6, 4.0, 0.6), 2.0);
+            }
+            // a modern column with an arm over the road (+z is the road side after the yaw)
+            let grey = Mat::new(M_METAL, [0.55, 0.56, 0.57]);
+            k.prism(Vec3::ZERO, 0.11, 0.0, 7.6, 10, &grey, false);
+            k.prism(Vec3::ZERO, 0.16, 0.0, 0.9, 10, &grey, true);
+            k.beam(Vec3::new(0.0, 7.5, 0.0), Vec3::new(0.0, 7.75, 1.6), Vec3::X, 0.08, 0.08, &grey);
+            k.aabb(Vec3::new(-0.16, 7.62, 1.3), Vec3::new(0.16, 7.8, 2.1), &grey);
+            let mut lens = Mat::new(M_PAINT, [1.0, 0.95, 0.85]);
+            lens.layer = 0;
+            k.aabb(Vec3::new(-0.13, 7.6, 1.35), Vec3::new(0.13, 7.62, 2.05), &lens);
+            (k.m, Vec3::new(0.5, 7.8, 4.2), 3.9)
+        }
+        "well" => {
+            // a round stone parapet with a timber frame, a little roof and a bucket
+            k.prism(Vec3::ZERO, 0.9, -0.2, 0.75, 14, &rough_stone, false);
+            k.prism(Vec3::ZERO, 0.7, -0.2, 0.75, 14, &Mat::new(M_PAINT, [0.05, 0.05, 0.06]), true);
+            k.prism(Vec3::ZERO, 0.95, 0.75, 0.85, 14, &stone, false);
+            for x in [-0.8f32, 0.8] {
+                k.aabb(Vec3::new(x - 0.07, 0.7, -0.07), Vec3::new(x + 0.07, 2.2, 0.07), &wood);
+            }
+            k.beam(Vec3::new(-0.9, 1.8, 0.0), Vec3::new(0.9, 1.8, 0.0), Vec3::Z, 0.1, 0.1, &wood);
+            let rm = if s.era == "medieval" || s.era == "prehistoric" { Mat::new(M_THATCH, [0.6, 0.52, 0.32]) } else { Mat::new(M_TILE, [0.6, 0.32, 0.22]) };
+            let wd = Mat::new(M_WOOD, [0.32, 0.25, 0.18]);
+            roof_plane(&mut k, Vec3::new(-1.0, 2.0, -0.75), Vec3::new(1.0, 2.0, -0.75), Vec3::new(1.0, 2.55, 0.0), Vec3::new(-1.0, 2.55, 0.0), 0.06, &rm, &wd, &wd);
+            roof_plane(&mut k, Vec3::new(1.0, 2.0, 0.75), Vec3::new(-1.0, 2.0, 0.75), Vec3::new(-1.0, 2.55, 0.0), Vec3::new(1.0, 2.55, 0.0), 0.06, &rm, &wd, &wd);
+            k.prism(Vec3::new(0.0, 0.0, 0.0), 0.15, 1.2, 1.45, 8, &wd, true);
+            (k.m, Vec3::new(2.0, 2.8, 2.0), 1.3)
+        }
+        "pump" | "standpipe" => {
+            k.aabb(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 0.12, 0.5), &stone);
+            k.prism(Vec3::ZERO, 0.12, 0.12, 1.3, 10, &iron, true);
+            k.beam(Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.0, 0.95, -0.35), Vec3::X, 0.05, 0.05, &iron);
+            k.beam(Vec3::new(0.0, 1.25, 0.0), Vec3::new(0.0, 1.45, 0.6), Vec3::X, 0.04, 0.04, &iron);
+            k.aabb(Vec3::new(-0.35, 0.12, -0.75), Vec3::new(0.35, 0.35, -0.35), &stone);
+            (k.m, Vec3::new(1.0, 1.5, 1.6), 0.75)
+        }
+        "hydrant" => {
+            let red = Mat::new(M_PAINT, [0.7, 0.08, 0.05]);
+            k.prism(Vec3::ZERO, 0.12, 0.0, 0.62, 10, &red, false);
+            k.prism(Vec3::ZERO, 0.14, 0.62, 0.68, 10, &red, false);
+            k.cone(Vec3::ZERO, 0.14, 0.68, 0.82, 10, &red, 0.0);
+            k.beam(Vec3::new(-0.2, 0.45, 0.0), Vec3::new(0.2, 0.45, 0.0), Vec3::Z, 0.09, 0.09, &red);
+            (k.m, Vec3::new(0.45, 0.85, 0.3), 0.42)
+        }
+        "bus_stop" => {
+            let frame = Mat::new(M_METAL, [0.3, 0.32, 0.34]);
+            let mut glass = Mat::new(M_GLASS, [0.85, 0.9, 0.9]);
+            glass.layer = 255;
+            for x in [-1.45f32, 1.45] {
+                for z in [-0.65f32, 0.65] {
+                    k.aabb(Vec3::new(x - 0.04, 0.0, z - 0.04), Vec3::new(x + 0.04, 2.5, z + 0.04), &frame);
+                }
+            }
+            k.aabb(Vec3::new(-1.6, 2.5, -0.85), Vec3::new(1.6, 2.6, 0.85), &frame);
+            k.quad_uv([Vec3::new(-1.45, 0.15, 0.65), Vec3::new(1.45, 0.15, 0.65), Vec3::new(1.45, 2.4, 0.65), Vec3::new(-1.45, 2.4, 0.65)], [[0.0, 20.0], [0.98, 20.0], [0.98, 20.98], [0.0, 20.98]], Vec3::Z, &glass, [1.0; 4]);
+            k.quad_uv([Vec3::new(-1.45, 0.15, 0.65), Vec3::new(-1.45, 2.4, 0.65), Vec3::new(-1.45, 2.4, -0.65), Vec3::new(-1.45, 0.15, -0.65)], [[0.0, 20.0], [0.98, 20.0], [0.98, 20.98], [0.0, 20.98]], -Vec3::X, &glass, [1.0; 4]);
+            k.aabb(Vec3::new(-1.2, 0.45, 0.25), Vec3::new(1.2, 0.5, 0.6), &wood);
+            (k.m, Vec3::new(3.2, 2.6, 1.7), 1.3)
+        }
+        "market_cross" | "statue" => {
+            for (i, rr) in [1.6f32, 1.25, 0.9].iter().enumerate() {
+                k.aabb(Vec3::new(-rr, i as f32 * 0.3, -rr), Vec3::new(*rr, (i + 1) as f32 * 0.3, *rr), &stone);
+            }
+            if s.kind == "market_cross" {
+                k.prism(Vec3::ZERO, 0.22, 0.9, 4.2, 8, &stone, true);
+                k.aabb(Vec3::new(-0.45, 3.7, -0.1), Vec3::new(0.45, 3.9, 0.1), &stone);
+            } else {
+                k.aabb(Vec3::new(-0.55, 0.9, -0.55), Vec3::new(0.55, 2.4, 0.55), &stone);
+                let bronze = Mat::new(M_METAL, [0.25, 0.32, 0.26]);
+                k.prism(Vec3::ZERO, 0.28, 2.4, 3.6, 8, &bronze, false);
+                k.prism(Vec3::new(0.0, 0.0, 0.0), 0.15, 3.6, 3.95, 8, &bronze, true);
+                k.beam(Vec3::new(0.0, 3.4, 0.0), Vec3::new(0.45, 3.9, -0.1), Vec3::Z, 0.1, 0.1, &bronze);
+            }
+            (k.m, Vec3::new(3.2, 4.2, 3.2), 2.1)
+        }
+        "fountain" => {
+            k.prism(Vec3::ZERO, 2.6, 0.0, 0.55, 20, &stone, false);
+            k.prism(Vec3::ZERO, 2.35, 0.0, 0.45, 20, &Mat::new(M_GLASS, [0.35, 0.45, 0.45]).layer(255), true);
+            k.prism(Vec3::ZERO, 0.3, 0.0, 1.6, 10, &stone, false);
+            k.prism(Vec3::ZERO, 0.9, 1.6, 1.75, 14, &stone, true);
+            k.prism(Vec3::ZERO, 0.15, 1.75, 2.3, 8, &stone, true);
+            (k.m, Vec3::new(5.2, 2.3, 5.2), 1.15)
+        }
+        "fire_pit" => {
+            for i in 0..10 {
+                let a = i as f32 / 10.0 * std::f32::consts::TAU;
+                let c = Vec3::new(a.cos(), 0.12, a.sin()) * 0.75;
+                k.obox(c, [Vec3::new(-a.sin(), 0.0, a.cos()), Vec3::Y, Vec3::new(a.cos(), 0.0, a.sin())], Vec3::new(0.2, 0.14, 0.15), &rough_stone);
+            }
+            k.prism(Vec3::ZERO, 0.6, -0.05, 0.03, 10, &Mat::new(M_DIRT, [0.12, 0.1, 0.09]), true);
+            (k.m, Vec3::new(1.8, 0.3, 1.8), 0.15)
+        }
+        "market_stall" => {
+            // a timber stall with a striped awning and goods on the counter
+            for x in [-1.2f32, 1.2] {
+                for z in [-0.7f32, 0.7] {
+                    k.aabb(Vec3::new(x - 0.05, 0.0, z - 0.05), Vec3::new(x + 0.05, if z < 0.0 { 2.2 } else { 2.0 }, z + 0.05), &wood);
+                }
+            }
+            k.aabb(Vec3::new(-1.25, 0.85, -0.75), Vec3::new(1.25, 0.95, 0.1), &wood);
+            k.aabb(Vec3::new(-1.2, 0.0, -0.7), Vec3::new(1.2, 0.85, -0.65), &Mat::new(M_TIMBER, [0.4, 0.3, 0.2]));
+            let cloth = Mat::new(M_PAINT, r.pick(&[[0.75, 0.2, 0.15], [0.2, 0.35, 0.6], [0.8, 0.65, 0.3], [0.3, 0.5, 0.3]]));
+            let white = Mat::new(M_PAINT, [0.9, 0.88, 0.82]);
+            for i in 0..6 {
+                let x0 = -1.35 + i as f32 * 0.45;
+                let m = if i % 2 == 0 { cloth } else { white };
+                roof_plane(&mut k, Vec3::new(x0, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.05, 0.8), Vec3::new(x0, 2.05, 0.8), 0.02, &m, &m, &m);
+            }
+            let goods = [[0.75, 0.3, 0.1], [0.55, 0.6, 0.2], [0.7, 0.55, 0.3], [0.6, 0.15, 0.15]];
+            for i in 0..5 {
+                let x = -1.0 + i as f32 * 0.5;
+                let c = r.pick(&goods);
+                k.aabb(Vec3::new(x - 0.2, 0.95, -0.6), Vec3::new(x + 0.2, 1.1 + r.range(0.0, 0.1), -0.2), &Mat::new(M_WOOD, c));
+            }
+            (k.m, Vec3::new(2.8, 2.3, 2.0), 1.15)
+        }
+        "bench" => {
+            k.aabb(Vec3::new(-0.9, 0.42, -0.2), Vec3::new(0.9, 0.47, 0.2), &wood);
+            k.aabb(Vec3::new(-0.9, 0.5, 0.18), Vec3::new(0.9, 0.85, 0.22), &wood);
+            for x in [-0.8f32, 0.8] {
+                k.aabb(Vec3::new(x - 0.04, 0.0, -0.2), Vec3::new(x + 0.04, 0.42, 0.2), &iron);
+            }
+            (k.m, Vec3::new(1.8, 0.9, 0.45), 0.45)
+        }
+        _ => {
+            // a crate stack
+            k.aabb(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5), &Mat::new(M_TIMBER, [0.5, 0.38, 0.25]));
+            (k.m, Vec3::ONE, 0.5)
+        }
+    }
+}
+
+pub fn prop_unit(s: &PropSpec) -> Mesh {
+    let (m, size, cy) = prop_m(s);
+    unitize(m, size, cy)
+}
+
+/// A field boundary through posts on the ground (local coordinates, y = ground at each post).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FenceSpec {
+    /// rail | stone | hedge | bund | wattle
+    pub kind: String,
+    pub posts: Vec<[f32; 3]>,
+    pub seed: u64,
+}
+
+pub fn fence(s: &FenceSpec) -> Mesh {
+    let mut k = Kb::default();
+    let wood = Mat::new(M_WOOD, [0.4, 0.33, 0.25]);
+    let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
+    let mut r = R(s.seed | 1);
+    for (i, w) in pts.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let d = b - a;
+        let len = Vec2::new(d.x, d.z).length();
+        if len < 0.05 {
+            continue;
+        }
+        let t = Vec3::new(d.x, 0.0, d.z) / len;
+        let side = Vec3::Y.cross(t);
+        match s.kind.as_str() {
+            "stone" => {
+                let h = 0.85 + r.range(-0.1, 0.1);
+                let m = Mat::new(M_RUBBLE, [0.6, 0.58, 0.53]);
+                let c = (a + b) * 0.5;
+                let up = Vec3::new(0.0, 1.0, 0.0);
+                let along = (b - a).normalize();
+                let nn = along.cross(up).normalize();
+                let upn = nn.cross(along).normalize();
+                k.obox(c + upn * (h * 0.5 - 0.25), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, h * 0.5 + 0.25, 0.3), &m);
+                k.obox(c + upn * (h + 0.05), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, 0.1, 0.33), &Mat::new(M_RUBBLE, [0.52, 0.5, 0.46]));
+            }
+            "hedge" => {
+                let h = 1.5 + r.range(-0.15, 0.2);
+                let m = Mat::new(M_HEDGE, [0.2, 0.3, 0.12]);
+                let along = (b - a).normalize();
+                let nn = along.cross(Vec3::Y).normalize();
+                let upn = nn.cross(along).normalize();
+                k.obox((a + b) * 0.5 + upn * (h * 0.5 - 0.3), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.4, h * 0.5 + 0.3, 0.55 + r.range(0.0, 0.15)), &m);
+            }
+            "bund" => {
+                let m = Mat::new(M_MUD, [0.45, 0.38, 0.28]);
+                let along = (b - a).normalize();
+                let nn = along.cross(Vec3::Y).normalize();
+                let upn = nn.cross(along).normalize();
+                k.obox((a + b) * 0.5 + upn * 0.05, [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.3, 0.3, 0.35), &m);
+            }
+            _ => {
+                // post and rail (wattle: woven hurdles, lower)
+                let wattle = s.kind == "wattle";
+                if i == 0 {
+                    k.aabb(a - Vec3::new(0.06, 0.3, 0.06), a + Vec3::new(0.06, 1.25, 0.06), &wood);
+                }
+                k.aabb(b - Vec3::new(0.06, 0.3, 0.06), b + Vec3::new(0.06, 1.25, 0.06), &wood);
+                if wattle {
+                    let along = (b - a).normalize();
+                    let nn = along.cross(Vec3::Y).normalize();
+                    let upn = nn.cross(along).normalize();
+                    k.obox((a + b) * 0.5 + upn * 0.55, [along, upn, nn], Vec3::new((b - a).length() * 0.5, 0.45, 0.04), &Mat::new(M_TIMBER, [0.42, 0.34, 0.22]));
+                } else {
+                    for y in [0.45f32, 1.05] {
+                        k.beam(a + Vec3::Y * y + side * 0.07, b + Vec3::Y * y + side * 0.07, side, 0.12, 0.05, &wood);
+                    }
+                }
+            }
+        }
+    }
+    k.m
+}
+
 /// Rebuild a kit mesh from an entity's `data` (`data.kit.b` a building, `data.kit.r` a road).
 pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     let k = d.get("kit")?;
     if let Some(b) = k.get("b") {
         return serde_json::from_value::<KitSpec>(b.clone()).ok().map(|s| building_unit(&s));
+    }
+    if let Some(x) = k.get("x") {
+        return serde_json::from_value::<PropSpec>(x.clone()).ok().map(|s| prop_unit(&s));
+    }
+    if let Some(f) = k.get("f") {
+        return serde_json::from_value::<FenceSpec>(f.clone()).ok().map(|s| fence(&s));
     }
     if let Some(w) = k.get("w") {
         return serde_json::from_value::<WallSpec>(w.clone()).ok().map(|s| wall_piece(&s));

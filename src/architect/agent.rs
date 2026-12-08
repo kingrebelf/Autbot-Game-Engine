@@ -401,6 +401,7 @@ struct Painter<'a> {
     /// building-kit meshes made for this build, uploaded together at the end
     meshes: Vec<(String, crate::treegen::Mesh)>,
     region: String,
+    era: String,
 }
 
 impl Painter<'_> {
@@ -475,7 +476,8 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     let left = budget(e, max);
     let body = body_name(e);
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_default();
-    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region };
+    let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_default();
+    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era };
     for r in &plan.roads {
         draw_road(&mut pt, r);
     }
@@ -537,6 +539,11 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     }
     let meshes = std::mem::take(&mut pt.meshes);
     pt.e.add_generated_meshes(&meshes);
+    if !field_planes {
+        for (i, f) in plan.fields.iter().enumerate() {
+            draw_field(&mut pt, f, i);
+        }
+    }
     for f in plan.fields.iter().filter(|_| field_planes) {
         let c = Vec2::from(f.centre);
         let col = match f.kind.as_str() {
@@ -891,31 +898,47 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
 
 /// A paved rectangle (square, yard, car park) draped on the ground.
 fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str) {
+    draw_patch_ex(pt, what, c, size, angle_deg, surface, 1.5, 2.0);
+}
+
+/// `reach`: the surface stays above the highest ground within this many metres (0 = follow the ground);
+/// `cell`: grid spacing.
+#[allow(clippy::too_many_arguments)]
+fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str, reach: f32, cell: f32) {
     use super::kit;
     let a = angle_deg.to_radians();
     let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
     let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
     let to_local = pt.local_frame(origin);
-    let nx = (size.x / 2.0).ceil().max(1.0) as usize;
-    let nz = (size.y / 2.0).ceil().max(1.0) as usize;
+    let nx = (size.x / cell).ceil().max(1.0) as usize;
+    let nz = (size.y / cell).ceil().max(1.0) as usize;
+    let skirt = 0.6;
     let mut rows = vec![];
     let mut dist = vec![];
-    let offs: Vec<f32> = (0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32).collect();
-    for j in 0..=nz {
-        let lz = -size.y * 0.5 + size.y * j as f32 / nz as f32;
-        let mut row = vec![];
-        for &lx in &offs {
-            let q = c + ax * lx + az * lz;
-            let edge = j == 0 || j == nz || lx.abs() > size.x * 0.5 - 0.01;
-            // above the highest ground around the vertex; the rim tucks under
-            let mut g = pt.e.ground(q.x, q.y);
-            if !edge {
-                for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
-                    let r = q + d * 1.0;
-                    g = g.max(pt.e.ground(r.x, r.y));
-                }
+    // a grid over the patch plus a skirt all round that runs down under the grass
+    let mut offs: Vec<f32> = vec![-size.x * 0.5 - skirt];
+    offs.extend((0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32));
+    offs.push(size.x * 0.5 + skirt);
+    let mut zs: Vec<f32> = vec![-size.y * 0.5 - skirt];
+    zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
+    zs.push(size.y * 0.5 + skirt);
+    // the paving level at each grid point: above the highest ground within 1.5 m
+    let level = |q: Vec2| -> f32 {
+        let mut g = pt.e.ground(q.x, q.y);
+        if reach > 0.0 {
+            for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(-0.7, 0.7), Vec2::new(0.7, -0.7), Vec2::new(-0.7, -0.7)] {
+                let r = q + d * reach;
+                g = g.max(pt.e.ground(r.x, r.y));
             }
-            let y = g + if edge { -0.25 } else { 0.08 };
+        }
+        g + if reach > 0.0 { 0.08 } else { 0.12 }
+    };
+    for (j, &lz) in zs.iter().enumerate() {
+        let mut row = vec![];
+        for (i, &lx) in offs.iter().enumerate() {
+            let q = c + ax * lx + az * lz;
+            let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len();
+            let y = if rim { pt.e.ground(q.x, q.y) - 0.3 } else { level(q) };
             row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
         }
         rows.push(row);
@@ -929,6 +952,51 @@ fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32,
     let sp = spec.clone();
     let rg = region.clone();
     pt.put_kit(what, name, move || kit::road(&sp, &rg), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
+}
+
+/// A field: crops in rows draped on the ground, and a boundary that suits the place (hedges, dry stone
+/// walls, post and rail, paddy bunds; open-field strips have none).
+fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
+    let h = fxhash(&format!("{:?}{}", f.centre, i));
+    let pick = |n: u64| (h >> 8) % n;
+    let (crop, boundary) = match f.kind.as_str() {
+        "cemetery" => (4, "stone"),
+        "paddies" => (5, "bund"),
+        "strips" => ([0, 1, 3, 7, 4, 2][pick(6) as usize], ""),
+        "open_field" => ([0, 0, 1, 3, 7, 4][pick(6) as usize], if pick(5) == 0 { "hedge" } else { "" }),
+        "gardens" => ([2, 2, 1, 3, 6][pick(5) as usize], if matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval") { "wattle" } else { "hedge" }),
+        "terraces" => ([1, 6, 2][pick(3) as usize], "stone"),
+        _ => ([0, 1, 7, 3, 4, 0][pick(6) as usize], if pt.region == "western_europe" { ["hedge", "stone"][pick(2) as usize] } else { "rail" }),
+    };
+    let c = Vec2::from(f.centre);
+    let size = Vec2::from(f.size);
+    if f.kind != "cemetery" {
+        draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 4.0);
+    }
+    if boundary.is_empty() {
+        return;
+    }
+    // posts every ~3 m round the edge, a gap for a gate
+    let corners = f.obb.corners();
+    let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
+    let to_local = pt.local_frame(origin);
+    let mut posts = vec![];
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        let n = (a.distance(b) / 3.0).ceil().max(1.0) as usize;
+        for j in 0..n {
+            let q = a.lerp(b, j as f32 / n as f32);
+            posts.push(to_local(Vec3::new(q.x, pt.e.ground(q.x, q.y), q.y)).to_array());
+        }
+    }
+    if let Some(p0) = posts.first().copied() {
+        posts.push(p0);
+    }
+    let spec = super::kit::FenceSpec { kind: boundary.into(), posts, seed: h };
+    let name = format!("arch:f{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
+    let data = json!({"kind": "field_boundary", "boundary": boundary, "kit": {"f": spec}});
+    let sp = spec.clone();
+    pt.put_kit("fence", name, move || super::kit::fence(&sp), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
 }
 
 fn fxhash(s: &str) -> u64 {
@@ -945,6 +1013,41 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
     let s = Vec3::from(f.size);
     let d = json!({"feature": f.kind});
     let yaw = [f.yaw_deg, 0.0, 0.0];
+    // props from the kit
+    if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") {
+        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if f.kind == "market_stall" { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
+        let (_, size, cy) = super::kit::prop_m(&spec);
+        let g = pt.e.ground(p.x, p.z);
+        let data = json!({"feature": f.kind, "kit": {"x": spec}});
+        let sp = spec.clone();
+        let n_before = pt.ids.len();
+        pt.put_kit(&f.kind, spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(p.x, g + cy, p.z), yaw, size, [1.0; 3], !matches!(f.kind.as_str(), "fire_pit"), d);
+        // lamps light up
+        if pt.ids.len() > n_before && matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
+            let id = *pt.ids.last().unwrap();
+            let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
+            let light = if modern {
+                crate::lights::EntityLight { color: "#ffe2b8".into(), brightness: 5.0, range: 22.0, spot: 120.0, offset: [0.0, 7.5 - cy, 1.7], direction: [0.0, -1.0, 0.0], ..Default::default() }
+            } else {
+                crate::lights::EntityLight { color: "#ffc27a".into(), brightness: 1.2, range: 12.0, offset: [0.0, 3.5 - cy, 0.0], flicker: if pt.era == "industrial" { 0.0 } else { 0.25 }, ..Default::default() }
+            };
+            let mut c = pt.e.scripts.ctx.borrow_mut();
+            if let Some(ent) = c.entities.iter_mut().find(|x| x.id == id) {
+                ent.light = Some(light);
+            }
+        }
+        return;
+    }
+    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
+        let surface = match f.kind.as_str() {
+            "runway" | "apron" | "parking" | "turning_circle" => "asphalt",
+            "helipad" | "pad" => "concrete",
+            "cemetery" => "grass",
+            _ => "gravel",
+        };
+        draw_patch(pt, &f.kind, Vec2::new(p.x, p.z), Vec2::new(s.x.max(2.0), s.z.max(2.0)), f.yaw_deg, surface);
+        return;
+    }
     match f.kind.as_str() {
         "street_light" | "lamp" | "lantern" | "torch" => {
             let h = s.y.max(4.0);
@@ -1012,7 +1115,7 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
         let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
         let body = body_name(e);
-        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: String::new() };
+        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: String::new(), era: String::new() };
         draw_interior(&mut pt, &plan, o, floor, p.get("roof").and_then(|v| v.as_bool()).unwrap_or(false));
         let ids = pt.ids.len();
         let skipped = pt.skipped.clone();

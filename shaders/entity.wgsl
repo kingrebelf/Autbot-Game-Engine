@@ -52,6 +52,7 @@ const M_TIMBER: u32 = 54u;
 const M_CURB: u32 = 55u;
 const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
+const M_HEDGE: u32 = 58u;
 
 fn is_decal(m: u32) -> bool {
     return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP;
@@ -69,7 +70,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (P.params.y == 0u) {
             // the drawn terrain is a level of detail of the true ground: allow 0.25 m plus 0.6 % of the distance
             let d = length(wp);
-            wp *= 1.0 - min(0.25 / max(d, 1.0) + 0.006, 0.5);
+            wp *= 1.0 - min(0.3 / max(d, 1.0) + 0.006, 0.5);
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
         }
@@ -475,17 +476,22 @@ fn slate(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
 }
 
 fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
-    let course = 0.32;
-    let fv = fract(uv.y / course);
-    let strands = fbm_aa(vec2f(uv.x * 55.0, uv.y * 3.0), 4u, 151u, 55.0, fw);
-    let clump = fbm_aa(vec2f(uv.x * 6.0, uv.y * 1.2), 3u, 152u, 6.0, fw);
-    let lap = smoothstep(0.0, max(0.15, fw / course * 2.0), fv);
-    var b = vec3f(0.5, 0.42, 0.28) * (0.85 + 0.2 * clump) * (0.85 + 0.3 * strands);
-    b = mix(b, base, 0.35);
-    // old thatch greys and grows moss in the shade of the courses
-    b = mix(b, vec3f(0.3, 0.3, 0.27), smoothstep(0.2, 0.9, vn(uv * 0.4, 153u) * 0.5 + 0.5) * 0.35);
-    var o = mt(b * mix(0.55, 1.0, lap), strands * 0.02 + clump * 0.03 + (1.0 - fv) * 0.04, 0.97);
-    o.ao = mix(0.5, 1.0, lap) * (0.85 + 0.15 * strands);
+    // reed / straw laid in courses running down the slope: fine strands, soft lumpy courses, weathered grey
+    // on top of the golden straw, moss in the hollows
+    let warp = vn(uv * vec2f(0.6, 0.3), 154u) * 0.6;
+    let strands = fbm_aa(vec2f(uv.x * 70.0 + warp * 8.0, uv.y * 4.0), 4u, 151u, 70.0, fw);
+    let fine = fbm_aa(vec2f(uv.x * 160.0, uv.y * 9.0), 2u, 155u, 160.0, fw);
+    let clump = fbm_aa(vec2f(uv.x * 2.5, uv.y * 1.6), 4u, 152u, 2.5, fw);
+    let fv = fract(uv.y / 0.42 + warp * 0.3);
+    let course = smoothstep(0.0, 0.35, fv) * 0.25 + 0.75;
+    let golden = vec3f(0.55, 0.45, 0.28);
+    let grey = vec3f(0.38, 0.35, 0.3);
+    let age = smoothstep(-0.5, 0.6, clump + vn(uv * 0.25, 153u) * 0.8);
+    var b = mix(golden, grey, age * 0.8) * mix(vec3f(1.0), base * 1.6, 0.25);
+    b *= (0.8 + 0.3 * strands) * (0.92 + 0.12 * fine);
+    b = mix(b, vec3f(0.24, 0.27, 0.16), smoothstep(0.35, 0.8, -clump) * 0.4);
+    var o = mt(b * course, strands * 0.012 + fine * 0.004 + clump * 0.05 + fv * 0.015, 0.97);
+    o.ao = (0.8 + 0.2 * course) * (0.8 + 0.2 * strands);
     return o;
 }
 
@@ -608,6 +614,91 @@ fn asphalt(uv: vec2f, base: vec3f, fw: f32, layer: u32, yellow: bool) -> Mt {
     b = mix(b, mcol, mark * 0.9);
     rough = mix(rough, 0.6, mark);
     return mt(b, grit * 0.002 - crack * 0.003, rough);
+}
+
+// fields: u along the rows, v across them (metres). layer = crop.
+fn crop(uv: vec2f, fw: f32, layer: u32) -> Mt {
+    let n = fbm_aa(uv * 0.08, 4u, 261u, 0.08, fw);
+    let n2 = fbm_aa(uv * 0.9, 3u, 262u, 0.9, fw);
+    let soil = vec3f(0.13, 0.095, 0.065) * (0.8 + 0.35 * n2);
+    let detail = 1.0 - smoothstep(0.08, 0.3, fw);
+    switch layer {
+        case 0u, 7u: {
+            // ripe cereal (0) or stubble with windrows (7): golden, rows faint, tramlines every 12 m
+            let stalk = fbm_aa(vec2f(uv.x * 9.0, uv.y * 60.0), 3u, 263u, 60.0, fw);
+            var b = vec3f(0.3, 0.2, 0.065) * (0.8 + 0.25 * n) * (0.9 + 0.2 * stalk);
+            if (layer == 7u) {
+                b = mix(b, vec3f(0.3, 0.25, 0.15), 0.5);
+                let row = smoothstep(0.6, 0.95, abs(fract(uv.y / 6.0) * 2.0 - 1.0));
+                b = mix(b, vec3f(0.24, 0.18, 0.08), row * 0.6);
+            }
+            let tram = 1.0 - smoothstep(0.12, 0.25, min(abs(fract(uv.y / 12.0) * 12.0 - 5.0), abs(fract(uv.y / 12.0) * 12.0 - 6.9)));
+            b = mix(b, soil * 1.2, tram * 0.7);
+            return mt(b, stalk * 0.03 * detail - tram * 0.05, 0.9);
+        }
+        case 1u: {
+            // young cereal: green rows over soil
+            let r = abs(fract(uv.y / 0.17) * 2.0 - 1.0);
+            let cover = mix(0.55, 0.95, smoothstep(-0.4, 0.5, n));
+            let leaf = smoothstep(1.0 - cover, 1.0 - cover + 0.3, 1.0 - r) * detail + cover * (1.0 - detail);
+            let g = vec3f(0.06, 0.11, 0.025) * (0.8 + 0.4 * n2);
+            return mt(mix(soil, g, leaf), leaf * 0.03, 0.85);
+        }
+        case 2u: {
+            // vegetables: clumps in rows 0.75 m apart
+            let ry = fract(uv.y / 0.75) - 0.5;
+            let rx = fract(uv.x / 0.4) - 0.5;
+            let clump = 1.0 - smoothstep(0.18, 0.32, length(vec2f(rx * 0.4 / 0.75, ry)) + 0.05 * n2);
+            let g = mix(vec3f(0.04, 0.09, 0.03), vec3f(0.09, 0.13, 0.05), h1(vec2f(floor(uv.x / 0.4), floor(uv.y / 0.75)), 264u));
+            let c = mix(0.3, clump, detail);
+            var o = mt(mix(soil, g, c), c * 0.12, 0.85);
+            o.ao = mix(0.7, 1.0, c);
+            return o;
+        }
+        case 3u: {
+            // ploughed: furrows
+            let f = abs(fract(uv.y / 0.32) * 2.0 - 1.0);
+            let clod = fbm_aa(uv * 6.0, 3u, 265u, 6.0, fw);
+            var b = soil * (0.75 + 0.3 * f) * (0.9 + 0.2 * clod);
+            var o = mt(b, (f * 0.07 + clod * 0.02) * detail, 0.95);
+            o.ao = mix(0.75, 1.0, f);
+            return o;
+        }
+        case 5u: {
+            // paddy: still water with rows of rice
+            let r = abs(fract(uv.y / 0.3) * 2.0 - 1.0);
+            let plant = smoothstep(0.6, 0.9, r) * smoothstep(-0.2, 0.4, n + 0.2);
+            var o = mt(mix(vec3f(0.03, 0.04, 0.035), vec3f(0.08, 0.14, 0.035), plant), plant * 0.04, mix(0.08, 0.8, plant));
+            o.f0 = mix(0.06, 0.04, plant);
+            return o;
+        }
+        case 6u: {
+            // vineyard / orchard rows: dark green rows 2.2 m apart, grassy alleys
+            let r = abs(fract(uv.y / 2.2) * 2.0 - 1.0);
+            let row = smoothstep(0.55, 0.8, r + 0.1 * n2);
+            let g = vec3f(0.035, 0.065, 0.02) * (0.8 + 0.3 * fbm_aa(uv * 3.0, 3u, 266u, 3.0, fw));
+            let alley = mix(vec3f(0.09, 0.1, 0.045), soil, 0.4);
+            var o = mt(mix(alley, g, row), row * 0.4 * detail, 0.9);
+            o.ao = mix(0.75, 1.0, row);
+            return o;
+        }
+        default: {
+            // pasture
+            let g = mix(vec3f(0.06, 0.1, 0.03), vec3f(0.11, 0.12, 0.045), smoothstep(-0.5, 0.6, n)) * (0.9 + 0.2 * n2);
+            return mt(g, n2 * 0.01, 0.92);
+        }
+    }
+}
+
+fn hedge(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+    let n = fbm_aa(uv * 6.0, 4u, 271u, 6.0, fw);
+    let big = fbm_aa(uv * 0.8, 3u, 272u, 0.8, fw);
+    let leaf = smoothstep(-0.3, 0.5, n);
+    var b = base * (0.6 + 0.6 * leaf) * (0.9 + 0.2 * big);
+    b = mix(b, b * vec3f(1.2, 1.1, 0.7), smoothstep(0.4, 0.8, big) * 0.4);
+    var o = mt(b, n * 0.06 + big * 0.08, 0.85);
+    o.ao = 0.55 + 0.45 * leaf;
+    return o;
 }
 
 fn cobbles(uv: vec2f, base: vec3f, fw: f32) -> Mt {
@@ -829,6 +920,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
         case 46u: { m = paving(uv, base, fw, layer); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = green_roof(uv, base * 0.7, fw); }
+        case 57u: { m = crop(uv, fw, layer); }
+        case 58u: { m = hedge(uv, base, fw); }
         default: {}
     }
     if (wall) {
