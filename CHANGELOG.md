@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The splash waits for the world
+- The "Made with Autbot" splash no longer lifts onto a world that is still loading (which looked glitchy and slow for
+  up to half a minute). It holds its logo, with a green progress bar under it, until the start scene's towns are
+  built, every vegetation tile in view distance has streamed in and 30 frames in a row come out steady (judged
+  against the machine's own frame time). It streams faster while hidden. After two minutes it shows the world anyway
+  and says so in the console.
+
 ### Rivers come out of the mountains
 - A river that meets a mountain range no longer cuts a slot through it: towards the range's axis the range stands over
   the valley, so the river starts at the foot of the mountains. No extra frame time (the earlier version cost about
