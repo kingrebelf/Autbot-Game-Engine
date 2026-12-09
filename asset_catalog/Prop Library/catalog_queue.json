@@ -404,7 +404,7 @@
   "wave": 1,
   "queue": 24,
   "folder": "08.02 Ranged – pre-gunpowder & early/Bow",
-  "status": "in progress (medieval: yew longbow)",
+  "status": "in review (medieval: yew longbow + arrow v1.1)",
   "first_style": "medieval"
  },
  {
@@ -540,7 +540,7 @@
   "wave": 1,
   "queue": 32,
   "folder": "03.01 Containers & storage/Shipping Container, Cargo Pod",
-  "status": "queued",
+  "status": "in progress (modern: 20ft ISO shipping container)",
   "first_style": "modern"
  },
  {
