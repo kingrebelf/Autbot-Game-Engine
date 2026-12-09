@@ -97,6 +97,13 @@ The path is simplified and its corners are rounded at the design radius R = V² 
 speed. Bends tighter than that carry an advisory speed, as on real roads. The vertical profile keeps within the
 class's maximum grade, bridges water with clearance and records cuts, fills, bridges, tunnels and fords.
 
+Streets form one network. After the streets are laid out (and again once the infill lanes are in), every road end
+that stops short of another road (within 12 m of its edge, ahead of the end or right beside it) is carried on to
+that road's centreline; a street that overshot a junction by less than 30 m is cut back to the crossing; a turning
+circle is kept only where a street really ends. When drawn, a street that ends on another stops half a metre inside
+its carriageway, its last 12 m come level with that road's surface, and the other road's kerb is dropped across the
+mouth. Two pieces of one street that meet end to end meet level.
+
 ## Interiors
 
 `plan_building` lays out rooms by plan type (single, row, corridor, hall, courtyard; flats and hotel rooms get their

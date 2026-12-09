@@ -28,6 +28,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone bridges have segmental arches with dressed arch rings, and piers with cutwaters. Every bridge meets the land
   on an abutment with wing walls; the deck end is never below the bank, and the road ramps onto it at 6% on an
   embankment with 1:1.5 side slopes.
+- Streets join up: a side street runs onto the road it leaves, a branch that ran out a few metres short of the street
+  ahead is carried on to it, and a stub that overshot a junction is cut back. At each junction the side street comes
+  level with the other road's surface and the kerb is dropped across its mouth. Turning circles are round, and only
+  at dead ends.
+- Houses on a slope whose front falls a storey or more get a garden level with its own front door and windows, and a
+  balcony at the door above, instead of a long stair that read as a post from a distance.
+- North American and Oceanian houses get front porches with posts, railings and steps; Japanese roofs are grey tile;
+  near-future car parks become shaded plazas with trees and benches; fields vary in tone and show headlands.
 - Near- and far-future towns: tall glazing, flats with slab balconies, glass towers with vertical fins, planted roofs.
 
 ### Rivers come out of the mountains
