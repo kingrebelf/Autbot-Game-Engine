@@ -336,6 +336,8 @@ struct Style {
     arched: bool,
     glass_tint: Vec3,
     door_drop: f32,
+    /// East Asian timber frame: posts and rails, no braces, paper screens instead of glass
+    asian: bool,
 }
 
 fn wall_kind(name: &str) -> WallKind {
@@ -413,14 +415,53 @@ fn style(s: &KitSpec) -> Style {
     };
     let shutter = if (matches!(s.region.as_str(), "mediterranean" | "latin_america" | "western_europe") && matches!(wall, WallKind::Plaster | WallKind::Stone) && r.chance(0.55))
         || (s.region == "north_america" && wall == WallKind::Siding && r.chance(0.5))
+        || (matches!(s.region.as_str(), "middle_east" | "north_africa" | "south_asia") && !modern && r.chance(0.6))
     {
         Some(Mat::new(M_PAINT, r.pick(&[[0.15, 0.32, 0.22], [0.2, 0.32, 0.45], [0.42, 0.3, 0.2], [0.1, 0.12, 0.14], [0.6, 0.62, 0.55]])).layer(1))
     } else {
         None
     };
+    // hot dry lands: small, deep-set windows without glazing bars, plain walls
+    let hot = matches!(s.region.as_str(), "middle_east" | "north_africa" | "south_asia") && !modern;
+    let asian = s.region == "east_asia" && !modern && !matches!(wall, WallKind::Concrete | WallKind::Curtain | WallKind::Metal);
+    if hot && s.roof == "flat" {
+        // packed earth and lime on the roof terrace
+        roof_mat = Mat::new(M_MUD, [0.7, 0.6, 0.47]);
+    }
     let commercial = matches!(s.category.as_str(), "commercial" | "retail") || s.building.contains("shop") || s.building.contains("store");
     let office = s.category == "commercial" && s.floors >= 3 && modern;
     let curtain = wall == WallKind::Curtain || office;
+    let shop = commercial && !curtain;
+    if asian {
+        return Style {
+            wall: WallKind::HalfTimber,
+            wall_mat: Mat::new(M_PLASTER, r.pick(&[[0.86, 0.84, 0.78], [0.8, 0.76, 0.68], [0.9, 0.88, 0.83]])),
+            roof_mat,
+            trim: Mat::new(M_WOOD, [0.2, 0.14, 0.1]),
+            frame: Mat::new(M_WOOD, [0.24, 0.17, 0.11]),
+            door: Mat::new(M_DOOR, [0.3, 0.22, 0.15]),
+            sill: Mat::new(M_WOOD, [0.24, 0.17, 0.11]),
+            plinth: Mat::new(M_STONE, [0.52, 0.5, 0.47]),
+            shutter: None,
+            bay: r.range(1.8, 2.2),
+            win_w: r.range(1.0, 1.4),
+            win_h: (s.floor_h - 1.0).clamp(1.2, 1.7),
+            sill_h: 0.75,
+            reveal: 0.06,
+            panes: 3,
+            bands: false,
+            cornice: false,
+            quoins: false,
+            lintels: false,
+            overhang: 0.9,
+            chimney: false,
+            shop,
+            arched: false,
+            glass_tint: Vec3::new(0.95, 0.92, 0.84),
+            door_drop: s.door_drop.clamp(0.0, 4.0),
+            asian: true,
+        };
+    }
     Style {
         wall: if curtain && wall != WallKind::Curtain && office { WallKind::Curtain } else { wall },
         wall_mat,
@@ -432,8 +473,8 @@ fn style(s: &KitSpec) -> Style {
         plinth,
         shutter,
         bay: if curtain { 1.5 } else if old { r.range(2.6, 3.4) } else { r.range(2.8, 3.6) },
-        win_w: if curtain { 1.45 } else if matches!(era, "prehistoric" | "ancient") { 0.6 } else if old { r.range(0.75, 1.0) } else if modern { r.range(1.1, 1.6) } else { r.range(0.95, 1.15) },
-        win_h: if curtain { (s.floor_h - 0.9).max(1.8) } else if matches!(era, "prehistoric" | "ancient") { 0.8 } else if old { r.range(1.1, 1.4) } else if modern { r.range(1.3, 1.6) } else { r.range(1.5, 1.8).min(s.floor_h - 1.1) },
+        win_w: if curtain { 1.45 } else if hot { r.range(0.6, 0.8) } else if matches!(era, "prehistoric" | "ancient") { 0.6 } else if old { r.range(0.75, 1.0) } else if modern { r.range(1.1, 1.6) } else { r.range(0.95, 1.15) },
+        win_h: if curtain { (s.floor_h - 0.9).max(1.8) } else if hot { r.range(0.9, 1.2) } else if matches!(era, "prehistoric" | "ancient") { 0.8 } else if old { r.range(1.1, 1.4) } else if modern { r.range(1.3, 1.6) } else { r.range(1.5, 1.8).min(s.floor_h - 1.1) },
         sill_h: if curtain { 0.1 } else if modern { 0.9 } else { 0.85 },
         reveal: match wall {
             WallKind::Stone | WallKind::Rubble | WallKind::Mud => 0.28,
@@ -441,8 +482,8 @@ fn style(s: &KitSpec) -> Style {
             WallKind::Curtain => 0.04,
             _ => 0.08,
         },
-        panes: if curtain || modern { 0 } else if matches!(era, "early_modern" | "industrial") { 2 } else if old { 2 } else { 1 },
-        bands: matches!(wall, WallKind::Stone | WallKind::Brick | WallKind::Plaster) && s.floors >= 2 && !modern && era != "prehistoric",
+        panes: if curtain || modern || hot { 0 } else if matches!(era, "early_modern" | "industrial") { 2 } else if old { 2 } else { 1 },
+        bands: matches!(wall, WallKind::Stone | WallKind::Brick | WallKind::Plaster) && s.floors >= 2 && !modern && era != "prehistoric" && !hot,
         cornice: (s.roof == "flat" || s.floors >= 3) && !matches!(era, "prehistoric") && !curtain,
         quoins: matches!(wall, WallKind::Plaster | WallKind::Brick) && matches!(era, "early_modern" | "industrial") && r.chance(0.5),
         lintels: matches!(wall, WallKind::Brick | WallKind::Plaster | WallKind::Stone) && !modern,
@@ -453,10 +494,11 @@ fn style(s: &KitSpec) -> Style {
             _ => 0.35,
         },
         chimney: s.category == "residential" && !matches!(era, "prehistoric" | "far_future" | "near_future") && s.roof != "flat" && r.chance(0.75),
-        shop: commercial && !curtain,
+        shop,
         arched: matches!(s.region.as_str(), "middle_east" | "south_asia") || (era == "ancient" && r.chance(0.5)),
         glass_tint: if curtain { Vec3::new(0.55, 0.62, 0.66) } else { Vec3::new(0.9, 0.93, 0.92) },
         door_drop: s.door_drop.clamp(0.0, 4.0),
+        asian: false,
     }
 }
 
@@ -575,6 +617,20 @@ fn opening(k: &mut Kb, st: &Style, f: &Face, n: Vec3, u0: f32, u1: f32, y0: f32,
     let (w, h) = (u1 - u0, y1 - y0);
     // reveals: jambs, head and the bottom (sill board inside)
     let rm = st.wall_mat;
+    if st.wall == WallKind::Curtain && kind == Opening::Window {
+        // curtain wall: glass with a mullion on one side and a transom on top; the neighbours give the rest
+        let id = k.next_window();
+        let mut gm = Mat::new(M_GLASS, [1.0; 3]);
+        gm.col = st.glass_tint;
+        gm.layer = ((w * 10.0).round() as u32).min(255);
+        let hu = ((h * 10.0).round()).min(255.0);
+        let fx = |x: f32| id as f32 + x * 0.98;
+        let gd = rev;
+        k.quad_uv([at(u0, y0, gd), at(u1, y0, gd), at(u1, y1, gd), at(u0, y1, gd)], [[fx(0.0), hu], [fx(1.0), hu], [fx(1.0), hu + 0.98], [fx(0.0), hu + 0.98]], n, &gm, [1.0; 4]);
+        k.beam(at(u0, y0 - 0.45, 0.0), at(u0, y1 + 0.45, 0.0), n, 0.08, 0.1, &st.frame);
+        k.beam(at(u0, y1 + 0.02, 0.0), at(u1, y1 + 0.02, 0.0), n, 0.06, 0.08, &st.frame);
+        return;
+    }
     k.quad_uv([at(u0, y0, 0.0), at(u0, y0, rev), at(u0, y1, rev), at(u0, y1, 0.0)], [[0.0, y0], [rev, y0], [rev, y1], [0.0, y1]], t, &rm, [0.8, 0.6, 0.6, 0.8]);
     k.quad_uv([at(u1, y0, 0.0), at(u1, y0, rev), at(u1, y1, rev), at(u1, y1, 0.0)], [[0.0, y0], [rev, y0], [rev, y1], [0.0, y1]], -t, &rm, [0.8, 0.6, 0.6, 0.8]);
     k.quad_uv([at(u0, y1, 0.0), at(u1, y1, 0.0), at(u1, y1, rev), at(u0, y1, rev)], [[u0, 0.0], [u1, 0.0], [u1, rev], [u0, rev]], -Vec3::Y, &rm, [0.7, 0.7, 0.5, 0.5]);
@@ -629,11 +685,15 @@ fn opening(k: &mut Kb, st: &Style, f: &Face, n: Vec3, u0: f32, u1: f32, y0: f32,
             let id = k.next_window();
             let mut gm = Mat::new(M_GLASS, [1.0; 3]);
             gm.col = st.glass_tint;
+            if st.asian && kind == Opening::Window {
+                // shoji: translucent paper, not glass
+                gm = Mat::new(M_PLASTER, [0.93, 0.91, 0.85]);
+            }
             // the interior kind rides in the colour: blue = 1 for a shop
             if kind == Opening::Shop {
                 gm.col.z = 0.0;
             }
-            gm.layer = ((w * 10.0).round() as u32).min(255);
+            if !(st.asian && kind == Opening::Window) { gm.layer = ((w * 10.0).round() as u32).min(255); }
             let hu = ((h * 10.0).round()).min(255.0);
             let fx = |x: f32| id as f32 + x * 0.98;
             k.quad_uv([at(u0, y0, gd), at(u1, y0, gd), at(u1, y1, gd), at(u0, y1, gd)], [[fx(0.0), hu], [fx(1.0), hu], [fx(1.0), hu + 0.98], [fx(0.0), hu + 0.98]], n, &gm, [1.0; 4]);
@@ -649,6 +709,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Face, n: Vec3, u0: f32, u1: f32, y0: f32,
             let (cols, rows) = match (kind, st.panes) {
                 (Opening::Shop, _) => (((w / 1.6).round() as i32).max(1), 1),
                 (_, 2) => (((w / 0.35).round() as i32).clamp(2, 4), ((h / 0.4).round() as i32).clamp(2, 5)),
+                (_, 3) => (((w / 0.3).round() as i32).max(2), ((h / 0.3).round() as i32).max(2)),
                 (_, 1) => (if w > 0.9 { 2 } else { 1 }, if h > 1.2 { 2 } else { 1 }),
                 _ => (if w > 1.8 { 2 } else { 1 }, 1),
             };
@@ -767,7 +828,7 @@ fn block(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, r: &mut R) {
                     k.beam(p(u, y0 + 0.2), p(u, y1 - 0.2), n, 0.18, 0.08, &oak);
                 }
                 // braces from the corner posts
-                if f.len > 3.0 {
+                if f.len > 3.0 && !st.asian {
                     k.beam(p(0.15, y0 + 0.25), p(1.2, y1 - 0.25), n, 0.15, 0.07, &oak);
                     k.beam(p(f.len - 0.15, y0 + 0.25), p(f.len - 1.2, y1 - 0.25), n, 0.15, 0.07, &oak);
                 }

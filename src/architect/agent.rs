@@ -863,11 +863,14 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
             let deck = planned(s);
             let mut row = vec![];
             for &o in &offs {
-                let q = p + side * o;
+                // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
+                // deck they would still show through it, as decals are drawn pulled towards the camera
+                let o2 = if bridge && o.abs() > hw + 0.01 { o.signum() * hw } else { o };
+                let q = p + side * o2;
                 let a = o.abs();
                 // verges bank down below the grass, sidewalks stand a kerb above the carriageway
                 let y = if a > hw + 0.01 {
-                    if bridge { deck - 0.2 } else { pt.e.ground(q.x, q.y) - 0.3 }
+                    if bridge { deck + 0.12 } else { pt.e.ground(q.x, q.y) - 0.3 }
                 } else {
                     let top = if bridge { deck + 0.12 } else { bed(i, o) + 0.06 };
                     top + if sidewalk > 0.0 && a > inner + 0.01 { 0.15 } else { 0.0 }
@@ -995,6 +998,8 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
         "terraces" => ([1, 6, 2][pick(3) as usize], "stone"),
         _ => ([0, 1, 7, 3, 4, 0][pick(6) as usize], if pt.region == "western_europe" { ["hedge", "stone"][pick(2) as usize] } else { "rail" }),
     };
+    // rice country: cereal fields are paddies
+    let (crop, boundary) = if matches!(pt.region.as_str(), "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) };
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
     if f.kind != "cemetery" {
