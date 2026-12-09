@@ -71,6 +71,9 @@ struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index),
 // Variants inside the biomes (biomes.rs `Pole`, `vary_rows`): per body and table cell 7 values, see biome_sample.
 struct BiomeVary { rows: array<vec4f, 4088> };
 @group(0) @binding(12) var<uniform> BV: BiomeVary;
+// The Earth map (src/earth.rs): per pixel of a 4096 x 2048 latitude/longitude grid, elevation + 11000 m,
+// temperature, moisture and relief (0..65535). Read only on bodies with flag 8 (their recipe has earth layers).
+@group(0) @binding(13) var earth_map: texture_2d<u32>;
 
 // ----------------------------------------------------------------- positions
 
@@ -363,6 +366,45 @@ fn cellular3(p: WPos, k: i32, n: u32, s: u32) -> vec2f {
 fn body_sea(b: u32) -> f32 { return PL.bodies[b].rot0.w; }
 fn body_seed(b: u32) -> u32 { return bitcast<u32>(PL.bodies[b].rot1.w); }
 fn body_flags(b: u32) -> u32 { return u32(PL.bodies[b].cam_i.w); }
+fn earth_on(b: u32) -> bool { return (body_flags(b) & 8u) != 0u; }
+
+// ----------------------------------------------------------------- the Earth map (twin of src/earth.rs)
+
+fn earth_texel(x: i32, y: i32) -> vec4f {
+    let t = textureLoad(earth_map, vec2i(x, y), 0);
+    return vec4f(f32(t.x) - 11000.0, vec3f(t.yzw) / 65535.0);
+}
+
+// (elevation m, temperature, moisture, relief) at a direction of body space, bilinear. Twin of earth::sample.
+fn earth_sample(up: vec3f) -> vec4f {
+    let lat = asin(clamp(up.y, -1.0, 1.0));
+    let lon = atan2(-up.z, up.x);
+    let x = (lon * (1.0 / 6.2831855) + 0.5) * 4096.0 - 0.5;
+    let y = (0.5 - lat * 0.31830987) * 2048.0 - 0.5;
+    let x0 = floor(x);
+    let y0 = floor(y);
+    let fx = x - x0;
+    let fy = y - y0;
+    let xi0 = ((i32(x0) % 4096) + 4096) % 4096;
+    let xi1 = (xi0 + 1) % 4096;
+    let yi0 = clamp(i32(y0), 0, 2047);
+    let yi1 = clamp(i32(y0) + 1, 0, 2047);
+    let top = mix(earth_texel(xi0, yi0), earth_texel(xi1, yi0), fx);
+    let bot = mix(earth_texel(xi0, yi1), earth_texel(xi1, yi1), fx);
+    return mix(top, bot, fy);
+}
+
+// Keeps the map's coasts (see earth::coast): the change to the height.
+fn earth_coast(e: f32, h: f32, sea: f32, band: f32) -> f32 {
+    let up = smoothstep(band, band * 2.0, e);
+    let down = smoothstep(band, band * 2.0, -e);
+    return max((sea + 2.0) - h, 0.0) * up - max(h - (sea - 2.0), 0.0) * down;
+}
+
+// Temperature and moisture of an Earth body (see earth::earth_tm).
+fn earth_tm(e: vec4f, alt: f32, d1: f32, d2: f32, d3: f32) -> vec2f {
+    return vec2f(e.y - (alt - max(e.x, 0.0)) * (1.0 / 8500.0) + 0.018 * d3 + 0.012 * d1, e.z + 0.018 * d2 - 0.012 * d3);
+}
 
 // ----------------------------------------------------------------- rivers
 // Twin of the river code in procgen.rs (see there): keep the numbers the same.
@@ -477,6 +519,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var rcut = 0.0;
     var crest = 0.0;
     var spur = 0.0;
+    var em = vec4f(0.0);
+    var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
     g_rflow = vec3f(0.0);
@@ -490,7 +534,15 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         var mf = 1.0;
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
         if (mf == 0.0 || (noise == 5u && mf <= 0.0) || (noise == 4u && mf <= -ALPINE_JOIN)) { continue; }
-        if (noise >= 4u) {
+        if (noise >= 6u && !em_set) { em = earth_sample(up); em_set = true; }
+        if (noise == 8u) {
+            // the Earth's coasts (see height_layers_reg)
+            let d = earth_coast(em.x, h, sea, l.v.y) * mf;
+            h += d;
+            s.hr += d;
+            continue;
+        }
+        if (noise == 4u || noise == 5u) {
             if (g_octcap < 3u || g_mtn_off) { continue; }
             var bl = 1.0;
             if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
@@ -567,6 +619,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
         else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); }
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
+        else if (noise == 6u) { v = em.x; }
+        else if (noise == 7u) { v = em.w; }
         else { v = fbm3(p, k, n, oct, sd); }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, 0.0); }
@@ -983,6 +1037,8 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * nm + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
     var tm = vec2f(temp, moist);
     if (PL.bodies[b].tint_b.w > 0.0) { tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y); }
+    // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
+    if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); }
     return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
 }
 

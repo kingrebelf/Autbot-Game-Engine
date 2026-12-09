@@ -643,6 +643,12 @@ pub fn make_map(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let show_npcs = p.get("npcs").and_then(|x| x.as_bool()).unwrap_or(true);
     let show_player = p.get("player").and_then(|x| x.as_bool()).unwrap_or(true);
     let mut ov = Overlay { markers: markers(p)?, ..Default::default() };
+    // the major cities of an Earth body (earth.rs) on its world maps
+    if kind == "world" && e.cosmos.bodies[e.frame_body].data.earth && p.get("cities").and_then(|x| x.as_bool()).unwrap_or(true) {
+        for c in &crate::earth::CITIES {
+            ov.markers.push(maps::Marker { lat: Some(c.lat), lon: Some(c.lon), label: c.name.to_string(), icon: "dot".into(), size: 9.0, ..Default::default() });
+        }
+    }
     if show_player {
         ov.player = Some(([pl[0], pl[2]], yaw));
         let (lat, lon) = crate::universe::latlon_from_dir(e.player.pos);
@@ -1373,6 +1379,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("scale", "System maps: log (default; everything fits) or linear distances.").choices(&["log", "linear"]))
             .param(string("building", "Interior maps: building id or name (see nav_info)."))
             .param(int("floor", "Interior maps: floor level (default 0)."))
+            .param(boolean("cities", "World maps of an Earth body: mark its major cities (default true)."))
             .param(arr("markers", "Pins: [{pos: [x,z] (or lat, lon on world maps), label, icon: pin|dot|star|flag|x|house|castle|skull|tree|ring|<path.png>, color, size}]."))
             .param(arr("routes", "Routes to draw: [{to, from? (default the player), profile?, color?, label?}] are planned with find_path; or [{points: [[x,z],...]}]."))
             .param(boolean("labels", "Draw place and road names (default true)."))

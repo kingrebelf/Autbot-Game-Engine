@@ -441,6 +441,22 @@ pub enum NoiseKind {
     Alpine,
     /// rock outcrops and cliff bands at human scale in regions of their own, 0..1 (see `crag3`); skipped where its mask is not above 0, and under water
     Crag,
+    /// the Earth map's elevation in metres above the sea (earth.rs): amplitude 1 is the real Earth
+    Earth,
+    /// the Earth map's relief, 0 (plains) .. 1 (high mountains): a mask for mountain layers
+    #[serde(rename = "earth_relief")]
+    EarthRelief,
+    /// keeps the Earth map's coasts: land the map calls land stays above the sea, sea stays below it, except within
+    /// `lo` metres (height in the map) of the shore, where the layers before draw the coast. No amplitude.
+    #[serde(rename = "earth_coast")]
+    EarthCoast,
+}
+
+impl NoiseKind {
+    /// a layer kind that reads the Earth map
+    pub fn is_earth(self) -> bool {
+        matches!(self, NoiseKind::Earth | NoiseKind::EarthRelief | NoiseKind::EarthCoast)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -630,6 +646,8 @@ pub struct BodyData {
     pub shape: Option<std::sync::Arc<crate::shape::Shape>>,
     /// share of the land under 30 degrees, measured when first asked for
     pub walk30: std::sync::OnceLock<f32>,
+    /// the recipe reads the Earth map (earth.rs)
+    pub earth: bool,
 }
 
 impl BodyData {
@@ -734,7 +752,7 @@ impl BodyData {
                 NoiseKind::Ridged | NoiseKind::Craters => 2.0,
                 NoiseKind::Alpine => 4.0,
                 // (a crag is a wall whatever its wavelength: it is held to a slope cap in the layer loop itself)
-                NoiseKind::Crag => 0.0,
+                NoiseKind::Crag | NoiseKind::EarthRelief | NoiseKind::EarthCoast => 0.0,
                 _ => 1.0,
             };
             let steep = l.power.max(1.0) * sharp * k as f32 / (1u64 << n) as f32
@@ -757,7 +775,10 @@ impl BodyData {
                     NoiseKind::Erosion => (-1.6, 1.6),
                     // (the main crest of a belt takes it up to 1.93: see the layer loop)
                     NoiseKind::Alpine => (0.0, 1.93),
-                    NoiseKind::Crag => (0.0, 1.0),
+                    NoiseKind::Crag | NoiseKind::EarthRelief => (0.0, 1.0),
+                    // (the deepest sea and the highest ground of the map, with room)
+                    NoiseKind::Earth => (-11000.0, 9000.0),
+                    NoiseKind::EarthCoast => (0.0, 0.0),
                     _ => (-1.0, 1.0),
                 },
                 _ => (0.0, 1.0),
@@ -804,6 +825,7 @@ impl BodyData {
             flora: None,
             shape: shape.map(std::sync::Arc::new),
             walk30: std::sync::OnceLock::new(),
+            earth: recipe.layers.iter().any(|l| l.noise.is_earth()),
         })
     }
 
@@ -853,6 +875,8 @@ impl BodyData {
         let mut crest = 0.0f32;
         // and how far inside the belt (its spurs stand higher there)
         let mut spur = 0.0f32;
+        // the Earth map here, read once (layers of the earth kinds)
+        let mut em: Option<[f32; 4]> = None;
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
@@ -873,7 +897,7 @@ impl BodyData {
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
             }
-            if noise >= 4 {
+            if noise == 4 || noise == 5 {
                 // (the broad shape of the land, cap 2, has neither: the climate reads the old mountains)
                 if cap < 3 {
                     continue;
@@ -942,6 +966,14 @@ impl BodyData {
                 s.pbt += l.x[3] * tgt;
                 continue;
             }
+            if noise == 8 {
+                // the Earth's coasts (see earth::coast): the band is the layer's `lo`
+                let e = *em.get_or_insert_with(|| crate::earth::sample(up));
+                let d = crate::earth::coast(e[0], h, self.sea_level, l.v[1]) * mf;
+                h += d;
+                s.hr += d;
+                continue;
+            }
             let mut v = match noise {
                 1 => erosion3(p, k, n, oct, seed, up),
                 2 => ridged3(p, k, n, oct, seed),
@@ -954,6 +986,8 @@ impl BodyData {
                     (v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest).min(1.93)
                 }
                 5 => crag3(p, k, n, seed),
+                6 => em.get_or_insert_with(|| crate::earth::sample(up))[0],
+                7 => em.get_or_insert_with(|| crate::earth::sample(up))[3],
                 _ => fbm3(p, k, n, oct, seed),
             };
             v = match remap {
@@ -1257,7 +1291,7 @@ fn layer(name: &str, noise: NoiseKind, wavelength: f32, octaves: u32, seed: u32,
     Layer { name: name.into(), noise, wavelength, octaves, seed, amplitude, ..Default::default() }
 }
 
-pub const PRESETS: &[&str] = &["earthlike", "moon", "desert", "archipelago", "ice"];
+pub const PRESETS: &[&str] = &["earthlike", "earth", "moon", "desert", "archipelago", "ice"];
 
 /// Built-in recipes. `radius` scales the continent-sized features.
 pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
@@ -1287,6 +1321,34 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
                     // old domes there. Elsewhere the mountains stay the old rounded ones.
                     Layer { bias: -0.22, target: 0.7, blend_lo: 20.0, blend_hi: 320.0, mask: "mountain_mask".into(), mask_bias: -1.8, mask_scale: 4.0, ..layer("alpine", NoiseKind::Alpine, 5000.0, 9, 0x78, 1700.0) },
                     // Crags: outcrops, tors and cliff bands in regions of their own (see crag3), not in a river's valley.
+                    Layer { blend_lo: 3.0, blend_hi: 15.0, mask: "rivers".into(), mask_bias: 1.0, mask_scale: -8.0, ..layer("crags", NoiseKind::Crag, 256.0, 4, 0x7b, 46.0) },
+                ],
+            },
+            Biome::default(),
+        )),
+        // The real Earth (earth.rs): continents, mountain ranges and the sea floor from the Earth map, about 10 km a
+        // pixel; the engine's own mountains, hills, rivers and crags draw the detail where the map says the land is
+        // rugged, and the coasts stay where the map has them. Meant for an Earth-sized body (6371 km), where the
+        // heights are true; on a smaller one the map shrinks with it and the mountains stand as tall as ever.
+        "earth" => Some((
+            TerrainRecipe {
+                base: 40.0,
+                sea_level: Some(40.0),
+                layers: vec![
+                    Layer { amplitude: 1.0, ..layer("map", NoiseKind::Earth, 40000.0, 1, 0, 1.0) },
+                    Layer { op: Op::Mask, ..layer("relief", NoiseKind::EarthRelief, 40000.0, 1, 0, 0.0) },
+                    Layer { remap: Remap::Unit, power: 1.7, mask: "relief".into(), ..layer("mountains", NoiseKind::Erosion, 2600.0, 9, 0x33, 1100.0) },
+                    Layer { mask: "relief".into(), mask_bias: 1.0, mask_scale: 1.5, ..layer("hills", NoiseKind::Erosion, 420.0, 5, 0x44, 35.0) },
+                    layer("mid", NoiseKind::Erosion, 1500.0, 4, 0x4a, 45.0),
+                    layer("detail", NoiseKind::Fbm, 38.0, 3, 0x55, 1.2),
+                    // (land the map calls land stays land 25 m above the map's shore, sea stays sea 25 m below it)
+                    Layer { lo: 25.0, amplitude: 0.0, ..layer("coast", NoiseKind::EarthCoast, 40000.0, 1, 0, 0.0) },
+                    // (rivers end where the mountains begin, as on earthlike)
+                    Layer { op: Op::River, lo: 11.0, hi: 110.0, target: -32.0, bias: 2.6, mask: "relief".into(), mask_bias: 2.25, mask_scale: -5.0, ..layer("rivers", NoiseKind::Fbm, 7000.0, 2, 0x66, 0.0) },
+                    // (alpine ranges only where the map has mountains: along the axis of a belt the range needs 2.6 less of
+                    // its mask (ALPINE_JOIN), so the mask starts well below zero or ranges would rise on the plains:
+                    // full along a belt from relief 0.41, elsewhere from 0.79, none under 0.27)
+                    Layer { bias: -0.22, target: 0.7, blend_lo: 20.0, blend_hi: 320.0, mask: "relief".into(), mask_bias: -4.5, mask_scale: 7.0, ..layer("alpine", NoiseKind::Alpine, 5000.0, 9, 0x78, 1700.0) },
                     Layer { blend_lo: 3.0, blend_hi: 15.0, mask: "rivers".into(), mask_bias: 1.0, mask_scale: -8.0, ..layer("crags", NoiseKind::Crag, 256.0, 4, 0x7b, 46.0) },
                 ],
             },

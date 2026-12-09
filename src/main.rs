@@ -41,6 +41,7 @@ mod nav;
 mod maps;
 mod navmap_api;
 mod destruction;
+mod earth;
 mod savegame;
 mod input;
 mod audio;

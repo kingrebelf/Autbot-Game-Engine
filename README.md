@@ -282,6 +282,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Project layout
 
     Play Autbot.bat     start the game (builds it first if needed)
+    Play Earth.bat      the real Earth with ten major cities (docs/EARTH.md)
     setup.bat           check your PC for the build tools (install.ps1 does the work)
     bench.bat           run the benchmark
     src/main.rs         command line, window, input, launch modes

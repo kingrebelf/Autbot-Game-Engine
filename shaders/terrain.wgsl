@@ -392,6 +392,11 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var rcut = vec3f(0.0);
     var crest = 0.0;
     var spur = 0.0;
+    // the Earth map at the three points (layers of the earth kinds, see terrain_layers)
+    var e0 = vec4f(0.0);
+    var e1 = vec4f(0.0);
+    var e2 = vec4f(0.0);
+    var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
     for (var i = 0u; i < count; i++) {
@@ -405,7 +410,19 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (mask > 0u) { mf = l.w.y + l.w.z * reg[mask - 1u]; }
         // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
         var live = mf != vec3f(0.0);
-        if (noise >= 4u) {
+        if (noise >= 6u && !em_set) {
+            e0 = earth_sample(up);
+            e1 = earth_sample(normalize(vec3f(p1.i) + p1.f));
+            e2 = earth_sample(normalize(vec3f(p2.i) + p2.f));
+            em_set = true;
+        }
+        if (noise == 8u) {
+            let d = vec3f(earth_coast(e0.x, h.x, sea, l.v.y), earth_coast(e1.x, h.y, sea, l.v.y), earth_coast(e2.x, h.z, sea, l.v.y)) * mf;
+            h += d;
+            s_hr += d;
+            continue;
+        }
+        if (noise == 4u || noise == 5u) {
             // (alpine ranges and crags, see terrain_layers: off for the whole node, or by the mask, the shore and the region)
             if (g_mtn_off) { continue; }
             var bl = vec3f(1.0);
@@ -496,6 +513,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
         else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
+        else if (noise == 6u) { v = vec3f(e0.x, e1.x, e2.x); }
+        else if (noise == 7u) { v = vec3f(e0.w, e1.w, e2.w); }
         else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
         if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, vec3f(0.0)); }

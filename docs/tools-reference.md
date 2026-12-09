@@ -990,6 +990,7 @@ Draw a map and save it as a PNG: an area map (town, forest, region), a world map
 | `scale` | string | no | System maps: log (default; everything fits) or linear distances. One of: log, linear. |
 | `building` | string | no | Interior maps: building id or name (see nav_info). |
 | `floor` | integer | no | Interior maps: floor level (default 0). |
+| `cities` | boolean | no | World maps of an Earth body: mark its major cities (default true). |
 | `markers` | array | no | Pins: [{pos: [x,z] (or lat, lon on world maps), label, icon: pin\|dot\|star\|flag\|x\|house\|castle\|skull\|tree\|ring\|<path.png>, color, size}]. |
 | `routes` | array | no | Routes to draw: [{to, from? (default the player), profile?, color?, label?}] are planned with find_path; or [{points: [[x,z],...]}]. |
 | `labels` | boolean | no | Draw place and road names (default true). |

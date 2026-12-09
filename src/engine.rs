@@ -494,6 +494,9 @@ impl Engine {
         let yaw = self.yaw_deg();
         self.player.pos = p;
         self.player.vel = DVec3::ZERO;
+        // (a jump lands at once: "up" is the new place's, not one eased over from where the player was in space;
+        // the next update lets go of the body again if this is high above it)
+        self.player.free = 0.0;
         self.player.reorient();
         self.set_yaw_deg(yaw);
     }
@@ -568,6 +571,33 @@ impl Engine {
     }
 
     /// Put the player on dry, forested ground at the home planet's spawn site.
+    /// Go to a major city of the Earth body the player is on and build it: the body's site moves to the city (so
+    /// the city is laid out without the stretch of a site frame thousands of km away), the city built before is
+    /// cleared (one at a time: a big city takes thousands of entities), and the player lands in its centre.
+    pub fn goto_city(&mut self, c: &crate::earth::City) -> Result<String, String> {
+        let t0 = Instant::now();
+        let fb = self.frame_body;
+        let name = self.cosmos.bodies[fb].def.name.clone();
+        for o in &crate::earth::CITIES {
+            // (a city that was never built has no plan: nothing to clear)
+            let _ = crate::tools::call(self, "clear_settlement", &json!({"name": o.key})).map_err(|er| er.message);
+        }
+        crate::tools::call(self, "define_body", &json!({"name": name, "spawn": [c.lat, c.lon]})).map_err(|er| er.message)?;
+        if self.cosmos.home == fb {
+            self.spawn_player_default();
+        } else {
+            self.place_latlon(c.lat, c.lon, Some(2.0));
+        }
+        let plan = crate::tools::call(self, "plan_settlement", &crate::earth::city_plan(c)).map_err(|er| er.message)?;
+        let ctr = plan.get("centre").and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()).unwrap_or([0.0, 0.0]);
+        let h = self.ground(ctr[0], ctr[1]);
+        self.player.pos = self.sites[fb].to_body(DVec3::new(ctr[0] as f64, h as f64 + 1.0, ctr[1] as f64));
+        self.player.vel = DVec3::ZERO;
+        self.player.reorient();
+        let built = plan.get("built").and_then(|b| b.get("entities")).and_then(|n| n.as_u64()).unwrap_or(0);
+        Ok(format!("{}, {}: {:.2}, {:.2}. Built {} entities in {:.1} s", c.name, c.country, c.lat, c.lon, built, t0.elapsed().as_secs_f32()))
+    }
+
     pub fn spawn_player_default(&mut self) {
         let home = self.cosmos.home;
         if self.frame_body != home {
@@ -1039,6 +1069,7 @@ impl Engine {
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
+        let mut earth = false; // a body is drawn from the Earth map
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
         let mut gpu_stamps: Vec<GpuStamp> = vec![];
         let mut nodes: Vec<Node> = vec![];
@@ -1061,7 +1092,8 @@ impl Engine {
                 let c = b2r.col(k);
                 [c.x as f32, c.y as f32, c.z as f32, w]
             };
-            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2;
+            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3;
+            earth |= d.earth;
             let bi = &d.biome;
             planets.extend_from_slice(bytemuck::bytes_of(&BodyGpu {
                 center: [center.x as f32, center.y as f32, center.z as f32, d.radius as f32],
@@ -1425,6 +1457,7 @@ impl Engine {
             planets,
             biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
+            earth,
             tile_xf,
             tile_aux,
             entities: renderer::order_entities(ents),
@@ -1883,6 +1916,20 @@ impl Engine {
                     self.place_latlon(lat as f64, lon as f64, Some(f(3).unwrap_or(1.0) as f64));
                 }
                 Ok(format!("now on {}", self.cosmos.bodies[b].def.name))
+            }
+            "city" | "cities" => {
+                // the major cities of an Earth body (earth.rs): move the site there and build the city
+                let fb = self.frame_body;
+                if !self.cosmos.bodies[fb].data.earth {
+                    return Err("cities are on Earth bodies only: load scenes/earth.json, or 'planet preset earth'".into());
+                }
+                if args.is_empty() || cmd == "cities" {
+                    let list: Vec<String> = crate::earth::CITIES.iter().map(|c| format!("{} ({}, {:.2} {:.2})", c.name, c.country, c.lat, c.lon)).collect();
+                    return Ok(format!("cities: {}. 'city <name>' takes you there and builds it", list.join(", ")));
+                }
+                self.need_admin()?;
+                let c = crate::earth::find_city(&args.join(" ")).ok_or_else(|| format!("no city '{}' (type 'cities' for the list)", args.join(" ")))?;
+                self.goto_city(c)
             }
             "orbit" => {
                 self.need_admin()?;
@@ -3423,6 +3470,7 @@ pub struct FrameOwned {
     pub planets: Vec<u8>,
     pub biome_vary: Vec<u8>,
     pub shaped: bool,
+    pub earth: bool,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
     pub entities: Vec<EntityDraw>,
@@ -3453,6 +3501,7 @@ impl FrameOwned {
             planets: &self.planets,
             biome_vary: &self.biome_vary,
             shaped: self.shaped,
+            earth: self.earth,
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
@@ -3489,6 +3538,7 @@ speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
 tp ll <lat> <lon> [alt]        teleport to latitude/longitude in degrees, alt metres above the ground
 goto <body> [lat lon [alt]]    travel to a planet or moon (its spawn site by default)
+city <name> | cities          on Earth: go to one of ten major cities and build it there (the last one is cleared)
 orbit [alt]                    free-fall in a circular orbit alt metres up (default a quarter radius)
 bodies                         list the bodies of the star system
 up [metres] | pos | look <yaw> <pitch> | respawn

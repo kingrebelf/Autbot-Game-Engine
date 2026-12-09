@@ -689,6 +689,10 @@ impl Climate {
             c.moist_kn = wavelength_to_kn(km * 4.5);
             c.lapse = SHOWCASE_LAPSE;
         }
+        if body.earth {
+            // the Earth map's biomes already know the mountains: only the height above the map's own is colder
+            c.lapse = crate::earth::LAPSE;
+        }
         for (k, name) in AZONAL.iter().enumerate() {
             let i = find(name).expect("azonal biome in the table");
             c.azonal[k] = if weights[i] > 0.0 { 1.0 } else { 0.0 };
@@ -935,6 +939,8 @@ impl Climate {
         let temp = 1.0 + self.t0 - lat.powf(1.4) * 1.02 * self.grad - alt * self.lapse + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
         let moist = 0.5 + self.wet0 + 0.36 * nm + 0.26 * (lat * 8.6).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
         let (temp, moist) = if self.showcase > 0.0 { showcase_tm(nt, nm, d1, d2, d3, alt, self.lapse) } else { (temp, moist) };
+        // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
+        let (temp, moist) = if body.earth { crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
         ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5), local: d2 }
     }
 

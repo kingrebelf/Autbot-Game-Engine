@@ -97,7 +97,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
-  noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `archipelago`, `desert`, `ice`, `moon`).
+  noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `earth`, `archipelago`, `desert`, `ice`, `moon`).
 - `set_terrain {body, preset | terrain | biome | seed | biomes | climate | flora | shape}` changes how a body is generated.
 - **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
   (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 27 Earth biomes
@@ -119,6 +119,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `gentle`, `flat`, `dramatic`, `plateau`, `playable` (console: `planet shape gentle`, `planet shape relief:0.5
   taiga.ruggedness:2`, `planet new 42 all shape:gentle`). `get_body` shows `shape_in_effect` and `walkability`
   (share of the land under 30 degrees). The slope cap holds for at least 99% of the land and lowers mountains to do it.
+- **The real Earth:** `scenes/earth.json` is the Earth at its real size (6,371 km) with real coasts, mountains, sea
+  floor and biomes from data (preset `earth`, layer kinds `earth`, `earth_relief`, `earth_coast`), the Sun and the Moon.
+  Console `cities` / `city tokyo` builds one of ten major cities at its real place (it moves the spawn site there
+  first: far from the site the frame stretches layouts, so do the same with `define_body {spawn}` before building far
+  away). World maps mark the cities. See [docs/EARTH.md](docs/EARTH.md).
 - `sample_noise` evaluates one noise function at points, to preview a layer.
 - Details and a worked example: [docs/PROCGEN.md](docs/PROCGEN.md), [docs/UNIVERSE.md](docs/UNIVERSE.md).
 

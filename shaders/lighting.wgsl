@@ -407,10 +407,13 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
         }
     }
     if (wide > 0.0) {
-        let warp = vec3f(fbm3(pw, 4, 18u, 2u, 111u), fbm3(pw, 4, 18u, 2u, 112u), fbm3(pw, 4, 18u, 2u, 113u)) * 32000.0;
+        // (weather systems grow with the planet: on Terra (320 km) they are about 130 km across, on an Earth-sized
+        // body (6371 km) 16 times that, like the real ones, instead of a speckle of country-sized ones)
+        let sz = u32(clamp(round(log2(G.planet.w / 320000.0)), 0.0, 5.0));
+        let warp = vec3f(fbm3(pw, 4, 18u + sz, 2u, 111u), fbm3(pw, 4, 18u + sz, 2u, 112u), fbm3(pw, 4, 18u + sz, 2u, 113u)) * (32000.0 * f32(1u << sz));
         let pq = wpos_add(pw, warp);
-        let sys = fbm3(pq, 4, 19u, 4u, 110u);
-        let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u, 4u, 114u);
+        let sys = fbm3(pq, 4, 19u + sz, 4u + sz, 110u);
+        let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u + sz, 4u + sz, 114u);
         tex += wide * tx;
         let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
         // broken cumulus fields between the systems read as a faint speckle

@@ -210,6 +210,8 @@ pub struct FrameData<'a> {
     pub biome_vary: &'a [u8],
     /// (ground agent) a body in `planets` has a terrain shape field: draw with the pipelines that have it compiled in
     pub shaped: bool,
+    /// a body in `planets` is drawn from the Earth map (earth.rs): its texture must be uploaded
+    pub earth: bool,
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
     /// per vegetation tile slot: climate the plants read (see TileAux in veg.wgsl); empty = unchanged
@@ -251,6 +253,10 @@ pub struct Renderer {
     stamps_buf: wgpu::Buffer,
     planets_buf: wgpu::Buffer,
     vary_buf: wgpu::Buffer,
+    /// the Earth map (earth.rs), uploaded the first time a body uses it
+    earth_tex: wgpu::Texture,
+    earth_view: wgpu::TextureView,
+    earth_uploaded: std::cell::Cell<bool>,
     pass_buf: wgpu::Buffer,
     shadow_tex: wgpu::Texture,
     shadow_layers: Vec<wgpu::TextureView>,
@@ -524,6 +530,17 @@ impl Renderer {
         let stamps_buf = buf(&device, "stamps", (MAX_STAMPS * 48) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let planets_buf = buf(&device, "planets", PLANETS_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let vary_buf = buf(&device, "biome variants", VARY_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let earth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("earth map"),
+            size: wgpu::Extent3d { width: crate::earth::W as u32, height: crate::earth::H as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let earth_view = earth_tex.create_view(&Default::default());
         let pass_buf = buf(&device, "pass", PASS_STRIDE * 8, wgpu::BufferUsages::UNIFORM | copy_dst);
         let (shadow_tex, shadow_layers) = Self::make_shadow(&device, shadow_res);
         let sky_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -613,6 +630,13 @@ impl Renderer {
                     count: None,
                 },
                 uniform_entry(9, false, ALL),
+                // the Earth map (earth.rs)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 13,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
                 // variants inside the biomes (biomes.rs `vary_rows`)
                 uniform_entry(12, false, ALL),
                 // local lights (lights.rs)
@@ -647,7 +671,7 @@ impl Renderer {
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
         let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf)
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view)
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1051,6 +1075,9 @@ impl Renderer {
             stamps_buf,
             planets_buf,
             vary_buf,
+            earth_tex,
+            earth_view,
+            earth_uploaded: std::cell::Cell::new(false),
             pass_buf,
             shadow_tex,
             shadow_layers,
@@ -1250,6 +1277,7 @@ impl Renderer {
         planets: &wgpu::Buffer,
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
+        earth: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals bg"),
@@ -1268,6 +1296,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(feedback.2) },
                 wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
             ],
         })
     }
@@ -1299,7 +1328,7 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf);
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view);
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
@@ -1685,6 +1714,16 @@ impl Renderer {
         }
         if f.biome_vary.len() as u64 == VARY_SIZE {
             q.write_buffer(&self.vary_buf, 0, f.biome_vary);
+        }
+        if f.earth && !self.earth_uploaded.get() {
+            self.earth_uploaded.set(true);
+            let (w, h) = (crate::earth::W as u32, crate::earth::H as u32);
+            q.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.earth_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(&crate::earth::gpu_texels()),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
         }
         let n_xf = f.tile_xf.len().min(self.total_slots as usize);
         if n_xf > 0 {

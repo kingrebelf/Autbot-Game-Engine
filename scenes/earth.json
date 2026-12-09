@@ -1,0 +1,153 @@
+{
+ "_about": "The Earth at its real size (6,371 km): continents, coasts, mountains, sea floor and biomes from real data (src/earth.rs), the engine's own detail on top, the Sun and the Moon. You start in New York, which is built when the scene loads. Console: 'cities' lists ten major cities, 'city tokyo' flies you there and builds it (the city before is cleared). 'make_map {kind: \"world\"}' draws the planet with the cities marked.",
+ "engine": "autbot",
+ "version": "0.1.0",
+ "settings": {
+  "seed": 1,
+  "time_of_day": 10.0,
+  "cloud_cover": 0.3
+ },
+ "universe": {
+  "active": [
+   0,
+   0
+  ],
+  "home": "Earth",
+  "name": "Earth Universe",
+  "galaxies": [
+   {
+    "name": "Milky Way",
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "systems": [
+     {
+      "name": "Solar System",
+      "position": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "bodies": [
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "star",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 0.0,
+         "period": 0.0,
+         "semi_major_axis": 0.0
+        },
+        "parent": "",
+        "preset": "",
+        "rotation_period": 0.0,
+        "seed": 1,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "terrain": null,
+        "tilt_azimuth": 0.0,
+        "name": "Sun",
+        "radius": 695700000.0,
+        "mass": 1.989e+30,
+        "surface_gravity": 0.0
+       },
+       {
+        "atmosphere": 1.0,
+        "axial_tilt": 23.44,
+        "biome": null,
+        "kind": "planet",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0167,
+         "inclination": 0.0,
+         "mean_anomaly": 40.0,
+         "period": 0.0,
+         "semi_major_axis": 149600000000.0
+        },
+        "parent": "Sun",
+        "preset": "earth",
+        "rotation_period": 86164.1,
+        "seed": 1,
+        "spawn": [
+         40.7128,
+         -74.006
+        ],
+        "spin_phase": 0.0,
+        "terrain": null,
+        "tilt_azimuth": 0.0,
+        "name": "Earth",
+        "radius": 6371000.0,
+        "mass": 5.972e+24,
+        "surface_gravity": 0.0,
+        "biomes": "all"
+       },
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "moon",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0549,
+         "inclination": 5.14,
+         "mean_anomaly": 205.0,
+         "period": 0.0,
+         "semi_major_axis": 384400000.0
+        },
+        "parent": "Earth",
+        "preset": "moon",
+        "rotation_period": 0.0,
+        "seed": 23335,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "terrain": null,
+        "tilt_azimuth": 0.0,
+        "name": "Moon",
+        "radius": 1737400.0,
+        "mass": 7.342e+22,
+        "surface_gravity": 0.0
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "build": [
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "new_york",
+    "x": 0.0,
+    "z": 0.0,
+    "find_site": true,
+    "seed": 7,
+    "build": true,
+    "nav": true,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "city",
+    "wealth": "middle",
+    "population": 120000,
+    "max_buildings": 900,
+    "max_entities": 9000
+   },
+   "_what": "New York's modern core (the spawn site is Manhattan; the city is moved to the best ground nearby)"
+  }
+ ]
+}
