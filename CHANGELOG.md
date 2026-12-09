@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Animals notice you, and more of them
+- Ground birds fly off when you come within a few metres, ducks paddle away or take off, deer and antelope look
+  up and then bound away with their tails raised, bison move off only when you are very close, and fish dart away.
+  Butterflies, dragonflies and fireflies do not mind you.
+- Herds of 10 to 40 antelope and gazelle graze the savanna, and bison the prairie and steppe; deer keep to woods
+  and their edges. Grazers walk slowly between grazing spots, and ground birds turn smoothly between hops.
+- Fireflies blink over warm, humid meadows and wood edges at dusk and at night in summer, and small shoals of
+  fish hang and dart in clear shallow water near shores.
+- Ducks keep to lakes, rivers and sheltered bays and lagoons, no longer the open sea. Duck hens and deer have
+  truer colours.
+
 ### Ground patches blend into the grass
 - Seen from further off (past about 20 to 30 m, and from the air), the patches in the ground no longer show as
   flat, hard-edged blots: bare soil and sand in grassland, stony patches (orange where the rock is red sandstone),

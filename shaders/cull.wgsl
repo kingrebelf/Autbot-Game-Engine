@@ -73,6 +73,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     if (dist - base_r > a.lod_d.w) { return; }
     // animals: each kind ends at its own distance (a butterfly long before a heron)
     if (arch_i == ARCH_FAUNA && dist > fauna_far((inst.packed >> 12u) & 7u, a.lod_d.w)) { return; }
+    // (fireflies only fly in the dark: by day they cost nothing; must match fauna_pose in veg.wgsl)
+    if (arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 2u && dot(G.sun_true.xyz, trot[1]) > 0.05) { return; }
     // Far thinning: drop a stable random subset, the survivors are drawn larger (see veg_thin).
     let boost = veg_thin(length(rel), base_r, a.thin.xy, veg_seed(inst.pos, inst.packed));
     if (boost <= 0.0) { return; }

@@ -19,12 +19,23 @@ use glam::{Mat3, Vec2, Vec3};
 
 pub const BUTTERFLY: u32 = 0;
 pub const DRAGONFLY: u32 = 1;
+pub const FIREFLY: u32 = 2;
 pub const BIRD: u32 = 3;
 pub const DUCK: u32 = 4;
 pub const HERON: u32 = 5;
 pub const DEER: u32 = 6;
-/// (species code, name) of every animal there is
-pub const SPECIES: [(u32, &str); 6] = [(BUTTERFLY, "butterfly"), (DRAGONFLY, "dragonfly"), (BIRD, "ground_bird"), (DUCK, "duck"), (HERON, "heron"), (DEER, "deer")];
+pub const FISH: u32 = 7;
+/// Grazers are all the deer rig (species `DEER`); which kind is in two more instance bits, and the census counts
+/// them under these codes (8 + kind).
+pub const ANTELOPE: u32 = 9;
+pub const BISON: u32 = 10;
+/// (census code, name) of every animal there is
+pub const SPECIES: [(u32, &str); 10] = [(BUTTERFLY, "butterfly"), (DRAGONFLY, "dragonfly"), (FIREFLY, "firefly"), (FISH, "fish"), (BIRD, "ground_bird"), (DUCK, "duck"), (HERON, "heron"), (DEER, "deer"), (ANTELOPE, "antelope"), (BISON, "bison")];
+/// The species (mesh) a census code is drawn with.
+#[cfg(test)]
+pub fn mesh_species(code: u32) -> u32 {
+    if code >= 8 { DEER } else { code }
+}
 
 /// How far the culler must reach around an instance (metres at scale 1): the animals move about their place.
 pub const BOUND_RADIUS: f32 = 4.0;
@@ -41,9 +52,23 @@ pub fn instance(pos: Vec3, species: u32, yaw01: f32, scale: f32) -> Instance {
     i
 }
 
-/// Which animal an instance is, if it is one.
+/// A grazer of census code `code` (`DEER`, `ANTELOPE`, `BISON`): the deer rig with the kind in bits 15-16.
+pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
+    let mut i = instance(pos, DEER, yaw01, scale);
+    i.packed |= (code.saturating_sub(8) & 3) << 15;
+    i
+}
+
+/// Which animal an instance is, if it is one (the species, which says the mesh).
 pub fn species_of(i: &Instance) -> Option<u32> {
     (i.arch() == ARCH_FAUNA).then_some((i.packed >> 12) & 7)
+}
+
+/// The census code of an instance: its species, or for a grazer other than a deer 8 + its kind.
+pub fn kind_of(i: &Instance) -> Option<u32> {
+    let sp = species_of(i)?;
+    let k = (i.packed >> 15) & 3;
+    Some(if sp == DEER && k > 0 { 8 + k } else { sp })
 }
 
 // ---------------------------------------------------------------- meshes
@@ -155,6 +180,33 @@ fn dragonfly(m: &mut Mesh, lod: u32) {
     }
 }
 
+/// A firefly: a dark beetle whose tail end (part 1) the shader lights.
+fn firefly(m: &mut Mesh, lod: u32) {
+    if lod > 0 {
+        return;
+    }
+    let mut b = Build { m, lod, layer: code(FIREFLY, false, 0), uv: [0.0; 2] };
+    b.ellipsoid(Vec3::new(0.0, 0.0, 0.004), Vec3::new(0.0035, 0.003, 0.008), 0.0, 4, 3, &|_| Vec3::new(0.12, 0.10, 0.06));
+    // (the lantern is drawn larger than the insect's own: a lit point blooms past its edge in the eye too)
+    b.layer = code(FIREFLY, false, 1);
+    b.ellipsoid(Vec3::new(0.0, -0.002, -0.006), Vec3::new(0.007, 0.006, 0.009), 0.0, 5, 3, &|_| Vec3::new(0.80, 1.0, 0.35));
+}
+
+/// A small fish of a shoal (roach, minnow): dark back, silver flank, the tail (part 1) beats.
+fn fish(m: &mut Mesh, lod: u32) {
+    if lod > 0 {
+        return;
+    }
+    let back = Vec3::new(0.05, 0.06, 0.05);
+    let side = Vec3::new(0.30, 0.31, 0.29);
+    let mut b = Build { m, lod, layer: code(FISH, true, 0), uv: [0.0; 2] };
+    b.ellipsoid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.011, 0.020, 0.062), 0.0, 6, 5, &|u| side.lerp(back, smoothstep(-0.1, 0.5, u.y)));
+    b.fan(&[(Vec3::new(0.0, 0.016, 0.004), back), (Vec3::new(0.0, 0.020, 0.018), back), (Vec3::new(0.0, 0.034, -0.012), back), (Vec3::new(0.0, 0.017, -0.020), back)], Vec3::X);
+    b.layer = code(FISH, true, 1);
+    b.uv = [0.0, -0.045];
+    b.fan(&[(Vec3::new(0.0, 0.0, -0.052), back), (Vec3::new(0.0, 0.020, -0.085), back), (Vec3::new(0.0, 0.002, -0.074), back), (Vec3::new(0.0, -0.016, -0.085), back)], Vec3::X);
+}
+
 fn bird(m: &mut Mesh, lod: u32) {
     let (nu, nv) = if lod == 0 { (8, 6) } else { (5, 3) };
     let back = Vec3::new(0.30, 0.23, 0.15);
@@ -165,6 +217,12 @@ fn bird(m: &mut Mesh, lod: u32) {
     b.ellipsoid(Vec3::new(0.0, 0.122, 0.052), Vec3::splat(0.026), 0.0, nu.min(6), nv.min(4), &|u| belly.lerp(back * 0.8, smoothstep(-0.5, 0.1, u.y)));
     // tail
     b.fan(&[(Vec3::new(0.0, 0.068, -0.045), back * 0.7), (Vec3::new(-0.016, 0.066, -0.05), back * 0.7), (Vec3::new(-0.022, 0.060, -0.125), back * 0.5), (Vec3::new(0.022, 0.060, -0.125), back * 0.5), (Vec3::new(0.016, 0.066, -0.05), back * 0.7)], Vec3::Y);
+    // wings, folded away into the body until the bird flies (the shader opens and beats them)
+    for (side, part) in [(-1.0f32, 2), (1.0, 3)] {
+        b.layer = code(BIRD, true, part);
+        let w = |x: f32, z: f32| Vec3::new(x * side, 0.095, z);
+        b.fan(&[(w(0.02, 0.0), back), (w(0.02, 0.03), back), (w(0.10, 0.025), back * 0.8), (w(0.15, -0.015), back * 0.45), (w(0.10, -0.05), back * 0.6), (w(0.02, -0.04), back)], Vec3::Y);
+    }
     if lod == 0 {
         b.layer = code(BIRD, false, 1);
         b.tube(&[(Vec3::new(0.0, 0.120, 0.074), 0.008), (Vec3::new(0.0, 0.116, 0.102), 0.001)], 4, Vec3::new(0.70, 0.56, 0.18));
@@ -191,15 +249,23 @@ fn duck(m: &mut Mesh, lod: u32) {
     b.layer = code(DUCK, true, 1);
     b.uv = [0.08, 0.13];
     let sides = if lod == 0 { 6 } else { 4 };
-    b.tube(&[(Vec3::new(0.0, 0.070, 0.125), 0.040), (Vec3::new(0.0, 0.118, 0.145), 0.031)], sides, Vec3::new(0.27, 0.14, 0.08));
+    b.tube(&[(Vec3::new(0.0, 0.065, 0.120), 0.050), (Vec3::new(0.0, 0.104, 0.142), 0.038)], sides, Vec3::new(0.27, 0.14, 0.08));
     if lod == 0 {
         // the white collar
-        b.tube(&[(Vec3::new(0.0, 0.116, 0.144), 0.0315), (Vec3::new(0.0, 0.130, 0.149), 0.030)], sides, Vec3::splat(0.85));
+        b.tube(&[(Vec3::new(0.0, 0.102, 0.141), 0.0385), (Vec3::new(0.0, 0.114, 0.146), 0.036)], sides, Vec3::splat(0.85));
     }
-    b.tube(&[(Vec3::new(0.0, 0.128, 0.148), 0.029), (Vec3::new(0.0, 0.165, 0.160), 0.027), (Vec3::new(0.0, 0.205, 0.168), 0.027)], sides, green);
-    b.ellipsoid(Vec3::new(0.0, 0.228, 0.182), Vec3::new(0.034, 0.034, 0.047), 0.0, nu.min(8), nv.min(6), &|_| green);
-    b.layer = code(DUCK, false, 1);
-    b.ellipsoid(Vec3::new(0.0, 0.214, 0.242), Vec3::new(0.021, 0.009, 0.034), 0.12, if lod == 0 { 6 } else { 4 }, if lod == 0 { 4 } else { 2 }, &|_| Vec3::new(0.74, 0.60, 0.12));
+    b.tube(&[(Vec3::new(0.0, 0.112, 0.145), 0.035), (Vec3::new(0.0, 0.140, 0.156), 0.031), (Vec3::new(0.0, 0.168, 0.166), 0.030)], sides, green);
+    b.ellipsoid(Vec3::new(0.0, 0.190, 0.182), Vec3::new(0.037, 0.037, 0.051), 0.0, nu.min(8), nv.min(6), &|_| green);
+    // (the bill is recoloured on a hen too)
+    b.ellipsoid(Vec3::new(0.0, 0.176, 0.246), Vec3::new(0.021, 0.009, 0.034), 0.12, if lod == 0 { 6 } else { 4 }, if lod == 0 { 4 } else { 2 }, &|_| Vec3::new(0.74, 0.60, 0.12));
+    // wings, folded away until a duck flushes: grey-brown with the blue speculum and white bars
+    let wing = Vec3::new(0.42, 0.39, 0.35);
+    let spec = Vec3::new(0.12, 0.18, 0.55);
+    for (side, part) in [(-1.0f32, 2), (1.0, 3)] {
+        b.layer = code(DUCK, false, part);
+        let w = |x: f32, z: f32| Vec3::new(x * side, 0.10, z);
+        b.fan(&[(w(0.07, 0.0), wing), (w(0.07, 0.06), wing), (w(0.22, 0.07), wing), (w(0.40, 0.0), wing * 0.7), (w(0.30, -0.08), spec), (w(0.16, -0.09), spec), (w(0.07, -0.06), wing)], Vec3::Y);
+    }
 }
 
 fn heron(m: &mut Mesh, lod: u32) {
@@ -225,37 +291,48 @@ fn heron(m: &mut Mesh, lod: u32) {
     b.tube(&[(Vec3::new(0.0, 0.942, 0.19), 0.012), (Vec3::new(0.0, 0.925, 0.33), 0.001)], sides.min(4), Vec3::new(0.80, 0.60, 0.14));
 }
 
-/// A deer, grazing or with its head up (the shader moves neck, head, ears and tail).
+/// A deer, grazing or with its head up (the shader moves neck, head, ears, tail and legs). The same rig is every
+/// grazer: the shader stretches it into an antelope or a bison and paints the coat. The vertex colour is not a
+/// colour here but a pattern: r = the pale underside, g = the white of rump and tail, b = the dark of muzzle,
+/// hooves and lower legs; the coat itself comes from the kind (`fauna_pose`, sp 6).
 fn deer(m: &mut Mesh, lod: u32) {
     let (nu, nv) = if lod == 0 { (10, 8) } else { (6, 4) };
     let sides = if lod == 0 { 6 } else { 4 };
-    let coat = Vec3::new(0.36, 0.29, 0.21);
-    let pale = Vec3::new(0.66, 0.58, 0.46);
-    let dark = Vec3::new(0.16, 0.11, 0.07);
-    let mut b = Build { m, lod, layer: code(DEER, false, 0), uv: [0.0; 2] };
+    let coat = Vec3::ZERO;
+    let pale = Vec3::X;
+    let white = Vec3::Y;
+    let dark = Vec3::Z;
+    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [0.0; 2] };
     // trunk: ribcage and haunch
-    b.ellipsoid(Vec3::new(0.0, 0.84, 0.20), Vec3::new(0.17, 0.21, 0.36), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.35, -0.85, u.y)));
-    b.ellipsoid(Vec3::new(0.0, 0.86, -0.28), Vec3::new(0.175, 0.215, 0.30), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.35, -0.85, u.y)).lerp(Vec3::splat(0.80), smoothstep(-0.80, -0.95, u.z)));
-    // legs: upper limb, cannon, hoof
-    for (x, z, hind) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)] {
+    b.ellipsoid(Vec3::new(0.0, 0.84, 0.20), Vec3::new(0.17, 0.21, 0.36), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)));
+    b.ellipsoid(Vec3::new(0.0, 0.86, -0.28), Vec3::new(0.175, 0.215, 0.30), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)).lerp(white, smoothstep(-0.86, -0.97, u.z) * smoothstep(0.6, -0.2, u.y)));
+    // legs (one part each, swung at the hip): upper limb, cannon, hoof
+    for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
         let knee = if hind { Vec3::new(x, 0.42, z - 0.10) } else { Vec3::new(x, 0.42, z + 0.01) };
         let top = if hind { Vec3::new(x, 0.78, z + 0.04) } else { Vec3::new(x, 0.74, z) };
-        b.tube(&[(top, if hind { 0.085 } else { 0.065 }), ((top + knee) * 0.5 + Vec3::new(0.0, 0.0, if hind { 0.02 } else { 0.0 }), if hind { 0.050 } else { 0.042 }), (knee, 0.028), (Vec3::new(x, 0.07, z - if hind { 0.03 } else { 0.0 }), 0.020), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.024)], sides.min(5), coat * 0.85);
+        b.layer = code(DEER, true, 4 + k as u32);
+        b.uv = [top.y, top.z];
+        let lower = dark * 0.35;
+        b.tube(&[(top, if hind { 0.085 } else { 0.065 }), ((top + knee) * 0.5 + Vec3::new(0.0, 0.0, if hind { 0.02 } else { 0.0 }), if hind { 0.050 } else { 0.042 }), (knee, 0.028)], sides.min(5), Vec3::ZERO);
+        b.tube(&[(knee, 0.028), (Vec3::new(x, 0.07, z - if hind { 0.03 } else { 0.0 }), 0.020), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.024)], sides.min(5), lower);
+        if lod == 0 {
+            b.tube(&[(Vec3::new(x, 0.075, z - if hind { 0.03 } else { 0.0 }), 0.022), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.025)], 4, dark);
+        }
     }
-    // tail
-    b.layer = code(DEER, false, 3);
+    // tail: brown above, white below
+    b.layer = code(DEER, true, 3);
     b.uv = [0.95, -0.56];
-    b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.028), (Vec3::new(0.0, 0.86, -0.61), 0.022), (Vec3::new(0.0, 0.78, -0.62), 0.006)], 4, Vec3::splat(0.78));
+    b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.030), (Vec3::new(0.0, 0.88, -0.60), 0.024), (Vec3::new(0.0, 0.81, -0.61), 0.008)], 4, white * 0.5);
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
-    b.layer = code(DEER, false, 1);
+    b.layer = code(DEER, true, 1);
     b.uv = [0.93, 0.44];
-    b.tube(&[(Vec3::new(0.0, 0.90, 0.42), 0.135), (Vec3::new(0.0, 1.08, 0.55), 0.090), (Vec3::new(0.0, 1.26, 0.63), 0.068), (Vec3::new(0.0, 1.36, 0.66), 0.062)], sides, coat);
+    b.tube(&[(Vec3::new(0.0, 0.88, 0.40), 0.145), (Vec3::new(0.0, 1.02, 0.54), 0.105), (Vec3::new(0.0, 1.15, 0.63), 0.080), (Vec3::new(0.0, 1.24, 0.67), 0.070)], sides, coat);
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
-    b.layer = code(DEER, false, 2);
-    b.ellipsoid(Vec3::new(0.0, 1.39, 0.72), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
-    b.ellipsoid(Vec3::new(0.0, 1.345, 0.84), Vec3::new(0.040, 0.045, 0.085), 0.30, nu.min(6), nv.min(4), &|u| coat.lerp(dark, smoothstep(0.55, 0.9, u.z)));
+    b.layer = code(DEER, true, 2);
+    b.ellipsoid(Vec3::new(0.0, 1.28, 0.73), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
+    b.ellipsoid(Vec3::new(0.0, 1.235, 0.85), Vec3::new(0.040, 0.045, 0.085), 0.30, nu.min(6), nv.min(4), &|u| coat.lerp(dark, smoothstep(0.55, 0.9, u.z)));
     for side in [-1.0f32, 1.0] {
-        b.fan(&[(Vec3::new(0.05 * side, 1.44, 0.67), coat * 0.8), (Vec3::new(0.075 * side, 1.47, 0.63), coat * 0.8), (Vec3::new(0.135 * side, 1.56, 0.62), coat * 0.6), (Vec3::new(0.085 * side, 1.49, 0.68), pale)], Vec3::new(0.0, 0.3, 1.0));
+        b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
     }
 }
 
@@ -266,6 +343,8 @@ pub fn meshes() -> Vec<Mesh> {
             let mut m = Mesh::default();
             butterfly(&mut m, lod);
             dragonfly(&mut m, lod);
+            firefly(&mut m, lod);
+            fish(&mut m, lod);
             bird(&mut m, lod);
             duck(&mut m, lod);
             heron(&mut m, lod);
@@ -289,14 +368,22 @@ pub struct Habitat {
     pub insects: f32,
     /// dragonflies: warm water margins
     pub dragonflies: f32,
+    /// fireflies: warm, humid meadows and the edges of woods
+    pub fireflies: f32,
+    /// shoals of small fish in shallow clear water
+    pub fish: f32,
     /// flocks of small birds on open ground
     pub ground_birds: f32,
     /// ducks on calm water
     pub waterfowl: f32,
     /// herons and egrets on the shore
     pub waders: f32,
-    /// deer in open woods and at the forest edge, herds on grassland
+    /// deer: open woods and the forest edge
     pub herds: f32,
+    /// herds of 10 to 40 on open grassland: antelope on savanna, bison on prairie and steppe
+    pub grassland: f32,
+    /// which grazer those herds are (`ANTELOPE`, `BISON`; 0 = none here)
+    pub grazer: u32,
 }
 
 /// The habitat at a land or water point. `dens` is the forest density there.
@@ -309,7 +396,7 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     let open = 1.0 - smoothstep(0.25, 0.6, dens);
     let Some(c) = body.climate.as_ref() else {
         // a body without biomes: temperate forest and meadow everywhere below the tree line
-        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * (0.25 + 0.75 * open) * (1.0 - smoothstep(0.7, 0.95, dens)) };
+        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), ..Default::default() };
     };
     let cp = c.point(body, p, up, h);
     let alt = (h - body.zero_level()).max(0.0);
@@ -327,12 +414,55 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     Habitat {
         insects: low * warm * green * (0.2 + 0.8 * open) * lush,
         dragonflies: low * warm * (1.0 - 0.6 * smoothstep(0.5, 0.9, bs.arid)),
+        fireflies: low * warm * smoothstep(0.45, 0.7, cp.moist) * (1.0 - smoothstep(0.3, 0.6, bs.arid)) * smoothstep(0.2, 0.5, bs.grass_cover) * (1.0 - smoothstep(0.55, 0.85, dens)) * lush.min(1.2),
+        // (not in the brown water of bogs and marsh pools)
+        fish: low * thaw * (1.0 - 0.85 * smoothstep(0.2, 0.6, bs.pools)) * (1.0 - 0.5 * smoothstep(0.4, 0.8, bs.wet)),
         // (they are seen where the sward is thin: a flock in deep grass is not there for the eye)
         ground_birds: low * mild * open * (0.35 + 0.65 * smoothstep(0.1, 0.4, bs.grass_cover + bs.scrub)) * (1.0 - 0.75 * smoothstep(0.55, 0.9, bs.grass_cover)) * (1.0 - 0.7 * smoothstep(0.7, 1.0, bs.sand)),
         waterfowl: low * mild * (1.0 - 0.6 * smoothstep(0.6, 0.9, bs.arid)),
         waders: low * warm * (0.6 + 0.4 * smoothstep(0.2, 0.6, wet)),
-        herds: low * mild * green * (0.25 + 0.75 * open) * (1.0 - smoothstep(0.7, 0.95, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)),
+        // (deer keep to the woods: open stands, glades and the edge, not the bare plain nor the dark of a dense wood)
+        herds: low * mild * green * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)),
+        // (savanna grass may be cured straw: these herds want cover of grass, green or not)
+        grassland: low * mild * smoothstep(0.3, 0.6, bs.grass_cover) * (1.0 - smoothstep(0.08, 0.25, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)) * (1.0 - smoothstep(0.8, 1.0, bs.arid)),
+        grazer: match crate::biomes::BIOMES[zw.0].name {
+            // (the open dry woodland of the tropics is the impala's country as much as the grass savanna)
+            "savanna" | "semi_arid_shrubland" | "tropical_dry_forest" => ANTELOPE,
+            "prairie" | "steppe" => BISON,
+            _ => 0,
+        },
     }
+}
+
+/// Share of the tree-layer cells that may hold a group of deer (times the woods there).
+const DEER_CHANCE: f32 = 0.1;
+/// Share of the tree-layer cells that may hold a herd of grazers (times the grassland there).
+const HERD_CHANCE: f32 = 0.01;
+
+/// Whether water at `w` (body frame) is sheltered: land within 200 m in at least six of eight directions, as
+/// round a lake, a lagoon or a narrow bay; a straight open coast has it in four or five.
+fn sheltered(body: &BodyData, w: glam::DVec3, frame: &glam::DMat3, stamps: &[Stamp]) -> bool {
+    let (ex, ez) = (*frame * glam::DVec3::X, *frame * glam::DVec3::Z);
+    let mut land = 0;
+    for k in 0..8 {
+        let a = k as f64 * std::f64::consts::TAU / 8.0;
+        let o = ex * a.cos() + ez * a.sin();
+        if [50.0, 110.0, 200.0].iter().any(|r| {
+            let d = (w + o * *r).normalize();
+            let (h, rv) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), stamps);
+            h > rv.wl
+        }) {
+            land += 1;
+        }
+        // (stop as soon as the answer is known)
+        if land >= 6 {
+            return true;
+        }
+        if land + (7 - k) < 6 {
+            return false;
+        }
+    }
+    false
 }
 
 /// Lattice of a tile layer for the animals: (cells per tile edge, chance that a cell is looked at, at scale 1).
@@ -393,7 +523,18 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
             };
             match key.layer {
                 2 => {
-                    if body.has_water && depth_m > -0.6 && depth_m < 0.5 {
+                    if water && depth_m > 0.4 && depth_m < 2.5 {
+                        // a shoal of small fish in the shallows (deeper than wading depth, clear of the weed)
+                        let hab = habitat(body, p, up, h, 0.0, 0.0);
+                        if r0 < gate * 0.45 * hab.fish * smoothstep(0.4, 0.8, depth_m) {
+                            let c = local(wl - (depth_m * 0.3).clamp(0.15, 0.35));
+                            let count = 4 + (rnd(6) * 9.0) as u32;
+                            for b in 0..count {
+                                let (a, d) = (rnd(16 + b) * std::f32::consts::TAU, 0.15 + 0.7 * rnd(40 + b).sqrt());
+                                push(instance(c + Vec3::new(a.cos() * d, -0.06 * rnd(90 + b), a.sin() * d), FISH, rnd(8), 1.1 + 0.7 * rnd(64 + b)), out);
+                            }
+                        }
+                    } else if body.has_water && depth_m > -0.6 && depth_m < 0.5 {
                         // the water's edge: a dragonfly patrols it
                         let hab = habitat(body, p, up, h, 0.0, 0.0);
                         if r0 < gate * 0.6 * hab.dragonflies {
@@ -405,6 +546,12 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                         let flowers = smoothstep(0.50, 0.68, procgen::fbm3(p, 15, 8, 2, body.seed ^ 0xe2) * 0.5 + 0.5);
                         if r0 < gate * hab.insects * (0.22 + 0.78 * flowers) {
                             push(instance(local(h), BUTTERFLY, rnd(4), 1.0 + 0.4 * rnd(5)), out);
+                        }
+                        // fireflies, a few to a cell (they only light up at dusk and at night: see the shader)
+                        if rnd(9) < 0.9 * hab.fireflies {
+                            for b in 0..3 + (rnd(10) * 5.0) as u32 {
+                                push(instance(local(h) + Vec3::new(rnd(16 + b) * 3.0 - 1.5, 0.0, rnd(40 + b) * 3.0 - 1.5), FIREFLY, rnd(64 + b), 1.0), out);
+                            }
                         }
                     }
                 }
@@ -432,12 +579,17 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                 }
                 _ => {
                     if water && depth_m > 0.3 && depth_m < 5.0 {
-                        // calm water near a shore: the sea and lakes, and rivers only where they have reached the lowland
+                        // calm water: lakes, rivers where they have reached the lowland, and sheltered bays and
+                        // lagoons; not the open sea
                         if river.wl > body.sea_level + 6.0 {
                             continue;
                         }
                         let hab = habitat(body, p, up, h, 0.0, 0.0);
                         if r0 >= gate * 0.7 * hab.waterfowl {
+                            continue;
+                        }
+                        let on_river = river.d < 60.0 && river.wl > body.sea_level + 0.05;
+                        if !on_river && !sheltered(body, dir * radius, &geo.frame, stamps) {
                             continue;
                         }
                         let c = local(wl);
@@ -453,13 +605,39 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             push(instance(local(h), HERON, rnd(4), 0.9 + 0.25 * rnd(5)), out);
                         }
                     } else if !water && h > wl + 1.0 {
-                        // deer: a few together, where woods open or meet grass
-                        if r0 >= gate * 0.06 {
+                        if r0 >= gate * DEER_CHANCE && r0 < gate * (DEER_CHANCE + HERD_CHANCE) {
+                            // a herd on open grassland: antelope or bison, 10 to 40, each on the ground where it stands
+                            let nrm = body.normal_dir(dir, stamps, 2.0);
+                            let slope = 1.0 - nrm.dot(up);
+                            let hab = land(slope);
+                            if slope > 0.07 || hab.grazer == 0 || (r0 - gate * DEER_CHANCE) >= gate * HERD_CHANCE * hab.grassland {
+                                continue;
+                            }
+                            let count = 10 + (rnd(6) * rnd(7) * 31.0) as u32;
+                            let spread = 7.0 + 0.9 * count as f32;
+                            let facing = rnd(8);
+                            let c = local(h);
+                            for b in 0..count {
+                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, spread * rnd(300 + b).sqrt());
+                                let lp = c + Vec3::new(a.cos() * d, 0.0, a.sin() * d);
+                                let wd = (geo.origin + geo.frame * lp.as_dvec3()).normalize();
+                                let (hm, rm) = body.height_river(WPos::from_d(wd * radius), wd.as_vec3(), stamps);
+                                if hm < rm.wl + 0.3 || procgen::cleared(WPos::from_d(wd * radius), stamps) {
+                                    continue;
+                                }
+                                let lm = (inv * (wd * (radius + hm as f64) - geo.origin)).as_vec3();
+                                let size = if hab.grazer == BISON { 1.30 + 0.25 * rnd(400 + b) } else { 0.74 + 0.16 * rnd(400 + b) };
+                                push(grazer(lm, hab.grazer, facing + (rnd(500 + b) - 0.5) * 0.4, size), out);
+                            }
+                            continue;
+                        }
+                        // deer: a few together, in open woods and at the edge of the trees
+                        if r0 >= gate * DEER_CHANCE {
                             continue;
                         }
                         let nrm = body.normal_dir(dir, stamps, 2.0);
                         let slope = 1.0 - nrm.dot(up);
-                        if slope > 0.05 || r0 >= gate * 0.06 * land(slope).herds {
+                        if slope > 0.05 || r0 >= gate * DEER_CHANCE * land(slope).herds {
                             continue;
                         }
                         let nl = (inv * nrm.as_dvec3()).as_vec3();
@@ -485,9 +663,11 @@ mod tests {
 
     #[test]
     fn instances_carry_their_species() {
-        for (sp, _) in SPECIES {
-            let i = instance(Vec3::new(1.0, 2.0, 3.0), sp, 0.37, 1.1);
+        for (code, _) in SPECIES {
+            let sp = mesh_species(code);
+            let i = if sp == DEER { grazer(Vec3::new(1.0, 2.0, 3.0), code, 0.37, 1.1) } else { instance(Vec3::new(1.0, 2.0, 3.0), sp, 0.37, 1.1) };
             assert_eq!(species_of(&i), Some(sp));
+            assert_eq!(kind_of(&i), Some(code));
             assert_eq!(i.arch(), ARCH_FAUNA);
             assert!((i.scale() - 1.1).abs() < 0.06 && (i.yaw() - 0.37 * std::f32::consts::TAU).abs() < 0.11);
         }
@@ -509,8 +689,9 @@ mod tests {
                 seen[((v.flags >> 25) & 7) as usize] += 1;
             }
             assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
-            for (sp, name) in SPECIES {
-                let need = lod == 0 || !matches!(sp, BUTTERFLY | DRAGONFLY);
+            for (code, name) in SPECIES {
+                let sp = mesh_species(code);
+                let need = lod == 0 || !matches!(sp, BUTTERFLY | DRAGONFLY | FIREFLY | FISH);
                 assert_eq!(seen[sp as usize] > 0, need, "{name} in LOD {lod}");
             }
             println!("fauna LOD {lod}: {} vertices, {} triangles, per animal {:?}", mesh.vertices.len(), mesh.triangles(), seen);
