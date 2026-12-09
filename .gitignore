@@ -9,6 +9,7 @@ autbot_crash.log
 # Documentation images are part of the repository.
 !docs/images/
 !docs/images/*.png
+!assets/earth/*.png
 !docs/images/*.jpg
 
 # Engine branding (splash screen, logo, icon) is part of the repository.
