@@ -132,7 +132,7 @@
   "wave": 1,
   "queue": 8,
   "folder": "03.01 Containers & storage/Crate",
-  "status": "in review",
+  "status": "in review (modern)",
   "first_style": "modern"
  },
  {
@@ -149,7 +149,7 @@
   "wave": 1,
   "queue": 9,
   "folder": "03.01 Containers & storage/Crate - Breakable",
-  "status": "in review",
+  "status": "in review (modern)",
   "first_style": "modern"
  },
  {
@@ -234,7 +234,7 @@
   "wave": 1,
   "queue": 14,
   "folder": "08.01 Melee – by era/Sword",
-  "status": "queued",
+  "status": "in review (medieval)",
   "first_style": "medieval"
  },
  {
@@ -268,7 +268,7 @@
   "wave": 1,
   "queue": 16,
   "folder": "08.01 Melee – by era/Axe",
-  "status": "queued",
+  "status": "in progress (medieval)",
   "first_style": "medieval"
  },
  {

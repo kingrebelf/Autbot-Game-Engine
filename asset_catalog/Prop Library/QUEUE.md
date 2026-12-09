@@ -20,9 +20,9 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 11 | Barrel | P1 |  | 03.01 Containers & storage/Barrel - Explosive | built (modern) |
 | 12 | Chest, Loot Box | P1 | yes | 03.01 Containers & storage/Chest, Loot Box | built (modern) |
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | queued |
-| 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | queued |
+| 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | in review (medieval) |
 | 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | queued |
-| 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | queued |
+| 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | in progress (medieval) |
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | queued |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | queued |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | queued |
