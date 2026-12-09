@@ -40,7 +40,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | BUILT (modern: steel floor safe v1.1; damaged state placeholder) |
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | PARKED (modern: 20ft ISO container v1.2 placeholder + fix list) |
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | BUILT (modern: EUR pallet with wrapped cartons v1.2; damaged state placeholder) |
-| 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in progress (modern: hand saw) |
+| 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in review (modern: panel hand saw v1.1) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in review (modern: 25 mm bevel-edge chisel v1.0) |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in progress (modern: combination wrench) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | in progress (modern: slotted/Phillips screwdriver) |
