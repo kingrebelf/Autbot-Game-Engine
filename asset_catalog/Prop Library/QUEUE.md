@@ -5,6 +5,8 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 
 ## Wave 1
 
+> **Scheduling rule (2026-12-09):** while the Moon-Pie/V100 pause holds, free slots go to hard-surface items (metal, simple machined or turned parts, boxes, containers). Items whose look depends on a sculpted or organic plastic handle or grip wait until Moon-Pie is back, and then get an image-to-3D (part-forge) handle from the start instead of three script-modelling rounds. Lesson from the saw and screwdriver, both parked after 3 rounds: their metal parts landed, their sculpted handles did not.
+
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
 | 1 | Hammer | P1 |  | 06.01 By function (build per era)/Hammer | built (modern) |
