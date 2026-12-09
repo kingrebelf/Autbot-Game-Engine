@@ -4,7 +4,9 @@
 //! the executable, so a game needs no files to show it. It is part of the engine's branding: the
 //! licence asks that games keep it (see BRANDING.md). It plays like `assets/branding/autbot_splash_animated.mp4`:
 //! the planet rises out of black, the logo fades in, holds, then everything fades to black and the
-//! game fades in. The world loads while the logo is held, so the splash costs little or no extra time.
+//! game fades in. The world loads while the logo is held, and the logo stays up (with a progress bar under
+//! it) until the world has really finished loading: every start-scene town is built, every vegetation tile
+//! in view distance has streamed in and frame times have settled. See [`LoadProgress`].
 
 use std::time::Instant;
 
@@ -25,10 +27,17 @@ pub const INTRO_END: f32 = 1.3;
 /// Shortest hold of the full logo after the world has loaded.
 const MIN_HOLD_AFTER_LOAD: f32 = 0.8;
 const FADE_OUT: (f32, f32) = (3.55, 4.27);
+/// Where the timeline waits while the world is still loading.
+const HOLD_UNTIL_LOADED: f32 = FADE_OUT.0 - MIN_HOLD_AFTER_LOAD;
 /// Black lifts off the game.
 const REVEAL_END: f32 = 4.65;
 /// Pixels (on the 1080-high image) that the planet rises by.
 const RISE_PX: f32 = 140.0;
+/// The progress bar on the 1920x1080 image: centre x, centre y, width, height. It sits centred under the
+/// logo, above the planet's glow, so it stays on screen when ultrawide screens crop the image.
+const BAR: [f32; 4] = [942.0, 612.0, 320.0, 4.0];
+/// The bar fades in once the logo is up.
+const BAR_IN: (f32, f32) = (1.1, 1.6);
 
 const SHADER: &str = r#"
 struct U {
@@ -37,6 +46,10 @@ struct U {
     logo_rect: vec4<f32>,
     // x: brightness, y: logo opacity, z: rise offset (image px), w: opacity of the whole splash
     p: vec4<f32>,
+    // centre x, centre y, width, height of the progress bar (image px)
+    bar: vec4<f32>,
+    // x: progress 0..1, y: bar opacity, z: seconds (for the moving sheen)
+    q: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var bg: texture_2d<f32>;
@@ -61,6 +74,27 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let l = textureSampleLevel(logo, smp, luv, 0.0);
     let inside = f32(all(luv >= vec2<f32>(0.0)) && all(luv <= vec2<f32>(1.0)));
     c = mix(c, l.rgb, l.a * inside * u.p.y);
+    // progress bar: a faint rounded track, a green fill and a soft sheen that keeps moving, so a long
+    // load never looks frozen
+    if (u.q.y > 0.0) {
+        let half = u.bar.zw * 0.5;
+        let d = px - u.bar.xy;
+        let rad = half.y;
+        let e = abs(d) - (half - vec2<f32>(rad));
+        let sd = length(max(e, vec2<f32>(0.0))) + min(max(e.x, e.y), 0.0) - rad;
+        let aa = 0.8 / s;
+        let track = 1.0 - smoothstep(-aa, aa, sd);
+        let x = (d.x + half.x) / u.bar.z; // 0..1 along the bar
+        let filled = 1.0 - smoothstep(u.q.x - 0.004, u.q.x + 0.004, x);
+        let green = vec3<f32>(0.48, 0.87, 0.19); // #b8f07a in linear light
+        let sheen_x = fract(u.q.z * 0.45) * 1.6 - 0.3;
+        let sheen = exp(-pow((x - sheen_x) * 9.0, 2.0)) * 0.55;
+        let fill = mix(green, vec3<f32>(1.0), sheen);
+        let glow = exp(-max(sd, 0.0) * 0.35 * s) * filled * 0.25;
+        c = mix(c, vec3<f32>(1.0), track * (1.0 - filled) * 0.14 * u.q.y);
+        c = mix(c, fill, track * filled * u.q.y);
+        c = c + green * glow * (1.0 - track) * u.q.y;
+    }
     return vec4<f32>(c * u.p.x, u.p.w);
 }
 "#;
@@ -82,8 +116,10 @@ pub struct Splash {
     group: wgpu::BindGroup,
     uniforms: wgpu::Buffer,
     start: Instant,
-    /// The world has finished loading (skipping is allowed from then on).
+    /// The world has finished loading (skipping is allowed from then on). Until then the logo holds.
     loaded: bool,
+    /// How far loading has got, 0..1, shown by the bar.
+    progress: f32,
 }
 
 impl Splash {
@@ -120,7 +156,7 @@ impl Splash {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splash uniforms"),
-            size: 48,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -172,20 +208,30 @@ impl Splash {
             multiview_mask: None,
             cache: None,
         });
-        Splash { pipeline, group, uniforms, start: Instant::now(), loaded: false }
+        Splash { pipeline, group, uniforms, start: Instant::now(), loaded: false, progress: 0.0 }
     }
 
-    /// Seconds into the splash timeline.
+    /// Seconds into the splash timeline. Until the world has loaded the timeline stops while the logo
+    /// is fully shown, so the splash never fades out onto a half-loaded world.
     pub fn time(&self) -> f32 {
-        self.start.elapsed().as_secs_f32()
+        let t = self.start.elapsed().as_secs_f32();
+        if self.loaded { t } else { t.min(HOLD_UNTIL_LOADED) }
+    }
+
+    /// How far loading has got (0..1), for the progress bar.
+    pub fn set_progress(&mut self, p: f32) {
+        self.progress = p.clamp(0.0, 1.0);
     }
 
     /// The world has loaded: hold the logo a little longer if loading ran past the hold, then fade out.
     pub fn world_loaded(&mut self) {
+        self.progress = 1.0;
+        if self.loaded {
+            return;
+        }
         self.loaded = true;
-        let latest = FADE_OUT.0 - MIN_HOLD_AFTER_LOAD;
-        if self.time() > latest {
-            self.start = Instant::now() - std::time::Duration::from_secs_f32(latest);
+        if self.start.elapsed().as_secs_f32() > HOLD_UNTIL_LOADED {
+            self.start = Instant::now() - std::time::Duration::from_secs_f32(HOLD_UNTIL_LOADED);
         }
     }
 
@@ -203,19 +249,23 @@ impl Splash {
     /// Draw the splash for the current time onto `view`. With `over_game` the splash is blended over
     /// what is already there (the game fading in); otherwise the view is cleared to black first.
     pub fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, w: u32, h: u32, over_game: bool) {
-        self.draw_at(self.time(), device, queue, view, w, h, over_game);
+        let wall = self.start.elapsed().as_secs_f32();
+        self.draw_at(self.time(), wall, self.progress, device, queue, view, w, h, over_game);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_at(&self, t: f32, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, w: u32, h: u32, over_game: bool) {
+    fn draw_at(&self, t: f32, wall: f32, progress: f32, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, w: u32, h: u32, over_game: bool) {
         let brightness = smooth(0.0, 0.6, t) * (1.0 - smooth(FADE_OUT.0, FADE_OUT.1, t));
         let logo = smooth(LOGO_IN.0, LOGO_IN.1, t);
         let rise = RISE_PX * (1.0 - smooth(0.0, RISE_END, t));
         let opacity = 1.0 - smooth(FADE_OUT.1, REVEAL_END, t);
-        let data: [f32; 12] = [
+        let bar = smooth(BAR_IN.0, BAR_IN.1, t);
+        let data: [f32; 20] = [
             w as f32, h as f32, IMAGE_SIZE[0], IMAGE_SIZE[1],
             LOGO_RECT[0], LOGO_RECT[1], LOGO_RECT[2], LOGO_RECT[3],
             brightness, logo, rise, opacity,
+            BAR[0], BAR[1], BAR[2], BAR[3],
+            progress, bar, wall, 0.0,
         ];
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("splash") });
@@ -237,9 +287,182 @@ impl Splash {
     }
 }
 
+/// What is still loading, read from the engine each frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LoadStatus {
+    /// Start-scene `build` calls (towns, roads, buildings) not run yet.
+    pub builds_left: usize,
+    /// Vegetation tiles in view distance that are loaded, and those still being made.
+    pub tiles_resident: usize,
+    pub tiles_pending: usize,
+}
+
+/// Decides when the world under the splash is really ready, and how far along it is.
+///
+/// Ready means: every start-scene build has run, no vegetation tile is still pending, and then
+/// [`SETTLE_FRAMES`] frames in a row have come out steady (none much slower than the typical frame,
+/// so no hitches from uploads or building). Steady is judged against the machine's own frame time, so a
+/// slow PC is not held forever. After [`MAX_LOAD_SECS`] the world is shown whatever its state.
+pub struct LoadProgress {
+    total_builds: usize,
+    /// Frame times since streaming finished (cleared by a hitch or by new work).
+    steady: Vec<f32>,
+    elapsed: f32,
+    frames: u32,
+    shown: f32,
+    done: bool,
+    timed_out: bool,
+}
+
+/// Steady frames needed after everything has streamed in.
+pub const SETTLE_FRAMES: usize = 30;
+/// A frame counts as steady if it is under this, or under 1.6 times the typical frame.
+const STEADY_MS: f32 = 50.0;
+/// Show the world after this long, loaded or not.
+pub const MAX_LOAD_SECS: f32 = 120.0;
+
+impl LoadProgress {
+    pub fn new(total_builds: usize) -> Self {
+        LoadProgress { total_builds, steady: vec![], elapsed: 0.0, frames: 0, shown: 0.0, done: false, timed_out: false }
+    }
+
+    /// The progress to show, 0..1. It never goes backwards.
+    pub fn shown(&self) -> f32 {
+        self.shown
+    }
+
+    /// Loading gave up waiting after [`MAX_LOAD_SECS`].
+    pub fn timed_out(&self) -> bool {
+        self.timed_out
+    }
+
+    pub fn elapsed(&self) -> f32 {
+        self.elapsed
+    }
+
+    /// One frame: `dt` is the real time it took. Returns true once the world is ready.
+    pub fn tick(&mut self, s: LoadStatus, dt: f32) -> bool {
+        if self.done {
+            return true;
+        }
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        self.elapsed += dt;
+        self.frames += 1;
+        let streamed = s.builds_left == 0 && s.tiles_pending == 0 && self.frames > 3;
+        if streamed {
+            self.steady.push(dt);
+            if !self.is_steady() {
+                // a hitch: start counting again from this frame
+                self.steady.clear();
+            }
+        } else {
+            self.steady.clear();
+        }
+        let builds = if self.total_builds == 0 { 1.0 } else { 1.0 - s.builds_left.min(self.total_builds) as f32 / self.total_builds as f32 };
+        let all = s.tiles_resident + s.tiles_pending;
+        let tiles = if all == 0 { if streamed { 1.0 } else { 0.0 } } else { s.tiles_resident as f32 / all as f32 };
+        let settle = self.steady.len() as f32 / SETTLE_FRAMES as f32;
+        let target = if self.total_builds > 0 { 0.4 * builds + 0.45 * tiles + 0.15 * settle } else { 0.8 * tiles + 0.2 * settle };
+        // ease towards the target, never back, and leave the last bit for the finish
+        let next = self.shown + (target - self.shown) * (dt * 5.0).min(1.0);
+        self.shown = self.shown.max(next).min(0.98);
+        if self.steady.len() >= SETTLE_FRAMES {
+            self.done = true;
+        } else if self.elapsed >= MAX_LOAD_SECS {
+            self.done = true;
+            self.timed_out = true;
+        }
+        if self.done {
+            self.shown = 1.0;
+        }
+        self.done
+    }
+
+    /// The newest frame is no slower than STEADY_MS, or than 1.6 times the median of the others.
+    fn is_steady(&self) -> bool {
+        let Some(&last) = self.steady.last() else { return true };
+        if last * 1000.0 <= STEADY_MS {
+            return true;
+        }
+        let mut others: Vec<f32> = self.steady[..self.steady.len() - 1].to_vec();
+        if others.is_empty() {
+            return true;
+        }
+        others.sort_by(f32::total_cmp);
+        last <= others[others.len() / 2] * 1.6
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn status(builds_left: usize, resident: usize, pending: usize) -> LoadStatus {
+        LoadStatus { builds_left, tiles_resident: resident, tiles_pending: pending }
+    }
+
+    #[test]
+    fn waits_for_builds_tiles_and_steady_frames() {
+        let mut l = LoadProgress::new(3);
+        let mut last = 0.0;
+        // building towns, tiles streaming
+        for i in 0..60 {
+            assert!(!l.tick(status(3 - (i / 20).min(3), i * 10, 600 - i * 10), 0.016));
+            assert!(l.shown() >= last);
+            last = l.shown();
+        }
+        // everything is in, but the frames hitch
+        for _ in 0..100 {
+            assert!(!l.tick(status(0, 600, 0), 0.016));
+            assert!(!l.tick(status(0, 600, 0), 0.4));
+        }
+        assert!(l.shown() < 1.0);
+        // steady now
+        let mut n = 0;
+        while !l.tick(status(0, 600, 0), 0.016) {
+            n += 1;
+            assert!(l.shown() >= last);
+            last = l.shown();
+        }
+        assert_eq!(n + 1, SETTLE_FRAMES);
+        assert_eq!(l.shown(), 1.0);
+        assert!(!l.timed_out());
+    }
+
+    #[test]
+    fn new_work_starts_the_settle_again() {
+        let mut l = LoadProgress::new(0);
+        for _ in 0..SETTLE_FRAMES - 2 {
+            l.tick(status(0, 100, 0), 0.016);
+        }
+        // a terrain edit invalidated the tiles
+        assert!(!l.tick(status(0, 0, 80), 0.016));
+        for _ in 0..SETTLE_FRAMES - 1 {
+            assert!(!l.tick(status(0, 100, 0), 0.016));
+        }
+        assert!(l.tick(status(0, 100, 0), 0.016));
+    }
+
+    #[test]
+    fn slow_but_steady_machines_finish() {
+        let mut l = LoadProgress::new(0);
+        let mut frames = 0;
+        while !l.tick(status(0, 50, 0), 0.12) {
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert!(!l.timed_out());
+    }
+
+    #[test]
+    fn gives_up_after_the_limit() {
+        let mut l = LoadProgress::new(1);
+        let mut t = 0.0;
+        while !l.tick(status(1, 0, 10), 0.5) {
+            t += 0.5;
+        }
+        assert!(t >= MAX_LOAD_SECS - 1.0 && l.timed_out() && l.shown() == 1.0);
+    }
 
     #[test]
     fn branding_images_decode() {
@@ -273,8 +496,8 @@ mod tests {
         let view = tex.create_view(&Default::default());
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/splash_frames");
         std::fs::create_dir_all(&out).unwrap();
-        for t in [0.0f32, 0.3, 0.6, 1.0, 2.0, 3.8, 4.2, 4.5] {
-            splash.draw_at(t, &gpu.device, &gpu.queue, &view, w, h, false);
+        for (t, p) in [(0.0f32, 0.0f32), (0.3, 0.0), (0.6, 0.0), (1.0, 0.0), (2.0, 0.35), (2.7, 0.8), (3.8, 1.0), (4.2, 1.0), (4.5, 1.0)] {
+            splash.draw_at(t, t + 0.6, p, &gpu.device, &gpu.queue, &view, w, h, false);
             let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (w * h * 4) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.copy_texture_to_buffer(

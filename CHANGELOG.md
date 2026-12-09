@@ -4,13 +4,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The splash waits for the world
+- The "Made with Autbot" splash no longer lifts onto a world that is still loading (which looked glitchy and slow for
+  up to half a minute). It holds its logo, with a green progress bar under it, until the start scene's towns are
+  built, every vegetation tile in view distance has streamed in and 30 frames in a row come out steady (judged
+  against the machine's own frame time). It streams faster while hidden. After two minutes it shows the world anyway
+  and says so in the console.
+
 ### Towns that look built, roads that sit on the ground
 - Settlements are drawn with a modelled building kit instead of boxes: brick, stone, plaster, timber and concrete
   façades with real windows (reveals, frames, sills, shutters, glass with rooms behind it), doors with steps, cornices
   and roofs of tile, slate, thatch or metal with chimneys; landmarks, town walls, towers, lamps, wells and stalls by
   era and region. All procedural, no texture files. See docs/ARCHITECT.md, Drawing.
-- Roads, streets and paths no longer clip under the terrain: they lie on a road bed that follows the highest ground
-  across the road, with verges that bank down under the grass. Squares and yards are draped the same way.
+- Roads, streets and paths no longer clip under the terrain: they lie on a road bed that falls across with the land
+  and is lifted over every bump, with verges that bank down under the grass. Squares and yards are draped the same
+  way. Bridges are modelled in stone (old eras) or concrete, with parapets, coping and piers.
+- Regional looks: Japanese towns get timber frames with plaster panels and paper screens, and paddies; Middle Eastern
+  and South Asian towns small deep-set windows without glazing bars and earth roof terraces.
 - Fields show their crops (cereal, stubble, furrows, vegetables, vines, paddies, pasture) with hedges, dry stone walls
   or fences where the place has them.
 
