@@ -47,7 +47,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | BUILT (modern v1.2; damaged placeholder) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | PARKED (modern v1.2 placeholder + fix list) |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | PARKED (modern v1.0; waiting for Moon-Pie: image-to-3D grips) |
-| 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in progress (modern: steel wrecking bar) |
+| 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in review (modern: 600 mm hex wrecking bar v1.0) |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
 | 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | in progress (modern: forged garden hoe) |
 | 42 | Rake | P2 |  | 06.01 By function (build per era)/Rake | queued |
@@ -73,7 +73,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 57 | Table | P1 |  | 03.03 Furniture/Table | queued |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | queued |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
-| 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | queued |
+| 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | in progress (modern: wall-mounted bulkhead light) |
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
 | 63 | Portable Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Portable Light | queued |
