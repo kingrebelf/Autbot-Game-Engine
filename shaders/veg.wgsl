@@ -173,6 +173,35 @@ fn fa_dir(a: f32) -> vec2f { return vec2f(-sin(a), cos(a)); }
 // which way is away from the camera, flat (x, z)
 fn fa_away(ipos: vec3f, cam: vec3f) -> vec2f { return normalize(ipos.xz - cam.xz + vec2f(1e-3, 0.0)); }
 fn wrap_pi(a: f32) -> f32 { return a - 6.2831853 * floor((a + 3.14159265) / 6.2831853); }
+// The deer rig stretched into another grazer (q: a point of the rig at scale 1, part: which moving part).
+// Antelope: slimmer, on longer legs. Bison: a deep broad forehand with the hump over the shoulders, smaller
+// hindquarters, short thick legs, a massive head.
+fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
+    var r = q;
+    if (kind == 1u) {
+        r.x *= 0.82;
+        r.y = select(q.y + 0.07, q.y * 1.16, q.y < 0.45);
+    } else if (kind == 2u) {
+        if (part >= 4u) {
+            // legs: thicker about their own line, not spread apart
+            let cx = sign(q.x) * 0.105;
+            r.x = cx * 1.25 + (q.x - cx) * 1.8;
+            r.z = q.z * 1.1 + (q.z - select(0.36, -0.40, part >= 6u)) * 0.6;
+        } else if (part == 2u) {
+            // the head, half as big again about the poll
+            r = vec3f(0.0, 1.26, 0.69 * 1.1) + (q - vec3f(0.0, 1.26, 0.69)) * 1.5;
+        } else {
+            let fore = smoothstep(-0.30, 0.20, q.z);
+            r.x *= 1.15 + 0.55 * fore;
+            // (the hindquarters lower and narrower than the forehand)
+            r.y = mix(0.84 + (q.y - 0.84) * 0.78, q.y, fore);
+            r.y += 0.32 * smoothstep(0.80, 1.05, q.y) * smoothstep(-0.25, 0.30, q.z) * (1.0 - smoothstep(0.50, 0.66, q.z));
+            r.z *= 1.1;
+        }
+        r.y = select(r.y - 0.11, r.y * 0.75, r.y < 0.45);
+    }
+    return r;
+}
 // the k-th random place of an animal: x, z in -1..1, y in 0..1
 fn fa_pt(sid: u32, k: u32) -> vec3f {
     let h = sid * 2654435761u + k * 40503u;
@@ -369,60 +398,109 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         // a third are egrets
         if (tinted && rand_u(sid * 89u + 5u) < 0.35) { c = mix(col, vec3f(0.88, 0.88, 0.85), 0.9); }
     } else {
-        // deer: grazes with its head down for a while, then looks up; the tail flicks
+        // grazers, all on the deer rig: deer (kind 0), antelope (1), bison (2). They graze with the head down for
+        // a while, then look up; every so often they take a few slow steps to fresh grass; the tail flicks.
+        let kind = (packed >> 15u) & 3u;
+        let bison = kind == 2u;
+        let q0 = lp / scale;
+        p = gz_shape(q0, kind, part) * scale;
         var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
-        // the player: heads come up and turn to watch from about 40 m; nearer than about 20 m the deer bounds
-        // away, white tail raised, and is gone into the cover
+        if (bison) { graze = max(graze, 0.35); }
+        // the walk: a new spot a metre or two off every 15 to 30 s, reached in a few unhurried steps
+        let wq = t / (15.0 + 15.0 * r2) + ph;
+        let wk = u32(floor(wq));
+        let wf = fract(wq);
+        let wa = fa_pt(sid, wk).xz * 1.6;
+        let wb = fa_pt(sid, wk + 1u).xz * 1.6;
+        let wc = fa_pt(sid, wk + 2u).xz * 1.6;
+        let wm = smoothstep(0.0, 0.24, wf);
+        off = vec3f(mix(wa.x, wb.x, wm), 0.0, mix(wa.y, wb.y, wm));
+        let walk = smoothstep(0.0, 0.03, wf) * (1.0 - smoothstep(0.20, 0.25, wf));
+        a = fa_head(mix(normalize(wb - wa + vec2f(1e-4, 0.0)), normalize(wc - wb + vec2f(1e-4, 0.0)), smoothstep(0.80, 1.0, wf)));
+        // the player: heads come up and turn to watch; nearer, the animal bounds away (a deer with its white tail
+        // raised) and is gone into cover; antelope keep a wider distance in the open; bison only trot off a little
         let aw = fa_away(ipos, cam);
-        let al = smoothstep(40.0, 26.0, d);
-        let fl = smoothstep(22.0, 10.0, d);
-        let run = smoothstep(0.0, 0.08, fl);
+        var al = smoothstep(40.0, 26.0, d);
+        var fl = smoothstep(22.0, 10.0, d);
+        var run_d = 30.0;
+        if (kind == 1u) { al = smoothstep(50.0, 34.0, d); fl = smoothstep(28.0, 12.0, d); run_d = 40.0; }
+        if (bison) { al = smoothstep(30.0, 18.0, d); fl = smoothstep(14.0, 6.0, d); run_d = 10.0; }
+        var run = smoothstep(0.0, 0.08, fl);
+        if (bison) { run *= 1.0 - smoothstep(0.85, 1.0, fl); } else { gone = smoothstep(0.7, 1.0, fl); }
         graze *= 1.0 - al;
         a = fa_head(mix(fa_dir(a), aw, run));
-        off += vec3f(aw.x, 0.0, aw.y) * 30.0 * fl;
-        gone = smoothstep(0.7, 1.0, fl);
-        // the gait: a bound, forelegs together and hind legs together, the body rocking
-        let gp = t * 2.1 + ph;
-        off.y += 0.30 * scale * run * abs(sin(gp * 3.14159));
+        off += vec3f(aw.x, 0.0, aw.y) * run_d * fl;
+        // the gaits: a walk (each leg in turn) and a bound (forelegs together, hind legs together, the body rocking)
+        let gp = t * select(2.1, 1.5, bison) + ph;
+        let wp = t * 0.95 + ph;
+        let step_ = walk * (1.0 - run);
+        off.y += select(0.30, 0.10, bison) * scale * run * abs(sin(gp * 3.14159));
         var look = wrap_pi(fa_head(-aw) - a);
         look = clamp(look, -1.3, 1.3) * al * (1.0 - run);
         if (part == 1u || part == 2u) {
             if (part == 2u) {
                 // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
-                let poll = vec3f(0.0, 1.26, 0.69) * scale;
-                p = fa_rx(p - poll, -1.30 * graze) + poll;
-                n = fa_rx(n, -1.30 * graze);
+                let poll = gz_shape(vec3f(0.0, 1.26, 0.69), kind, 1u) * scale;
+                let pd = -1.30 * graze + select(0.0, -0.45, bison) * (1.0 - graze);
+                p = fa_rx(p - poll, pd) + poll;
+                n = fa_rx(n, pd);
             }
-            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
             let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0) * (1.0 - al) + look;
-            let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph) * (1.0 - al) - 0.25 * run;
+            let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph) * (1.0 - al) - 0.25 * run + select(0.0, 0.75, bison) * (1.0 - graze) - 0.3 * step_ * (1.0 - graze);
             p = fa_ry(fa_rx(p - piv, down), turn) + piv;
             n = fa_ry(fa_rx(n, down), turn);
         } else if (part == 3u) {
-            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
             let fk = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0)) * (1.0 - al);
-            p.x += (uv.x * scale - p.y) * 0.8 * fk;
+            p.x += (piv.y - p.y) * 0.8 * fk;
             // (raised when alarmed: the white flag)
-            p = fa_rx(p - piv, -1.9 * max(run, 0.5 * al)) + piv;
-            n = fa_rx(n, -1.9 * max(run, 0.5 * al));
+            let flag = select(-1.9 * max(run, 0.5 * al), 0.0, bison);
+            p = fa_rx(p - piv, flag) + piv;
+            n = fa_rx(n, flag);
         } else if (part >= 4u) {
             let hind = part >= 6u;
-            let lph = select(0.0, 0.5, hind) + select(0.0, 0.09, (part & 1u) == 1u);
-            let sw = run * 0.75 * sin((gp + lph) * 6.2831853);
-            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let right = (part & 1u) == 1u;
+            let bound = sin((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853);
+            // (walk: left hind, left fore, right hind, right fore, a quarter apart)
+            let walk_ph = select(0.25, 0.0, hind) + select(0.0, 0.5, right);
+            let sw = run * select(0.75, 0.45, bison) * bound + step_ * 0.32 * sin((wp + walk_ph) * 6.2831853);
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
             p = fa_rx(p - piv, sw) + piv;
             n = fa_rx(n, sw);
         }
         // the body rocks over the bound
-        let rock = 0.14 * run * sin(gp * 6.2831853);
+        let rock = select(0.14, 0.05, bison) * run * sin(gp * 6.2831853);
         let hip = vec3f(0.0, 0.8, 0.0) * scale;
         p = fa_rx(p - hip, rock) + hip;
         n = fa_rx(n, rock);
         if (tinted) {
             // the coat (the mesh colour is the pattern: r pale underside, g white, b dark)
-            let coat = vec3f(0.31, 0.22, 0.155);
-            let pale = vec3f(0.58, 0.52, 0.44);
-            c = mix(mix(mix(coat, pale, col.r), vec3f(0.84, 0.82, 0.78), col.g), vec3f(0.09, 0.07, 0.06), col.b);
+            var coat = vec3f(0.31, 0.22, 0.155);
+            var pale = vec3f(0.58, 0.52, 0.44);
+            var white = vec3f(0.84, 0.82, 0.78);
+            var dark = vec3f(0.09, 0.07, 0.06);
+            if (kind == 1u) {
+                // antelope: tawny back, a white belly with a sharp edge, half the herds with the dark flank band
+                // of a gazelle (one herd, one kind)
+                coat = vec3f(0.54, 0.38, 0.23);
+                pale = vec3f(0.86, 0.83, 0.78);
+                let gaz = rand_u(u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u) < 0.5;
+                if (gaz) { coat = vec3f(0.60, 0.44, 0.27); }
+                c = mix(coat, pale, smoothstep(0.35, 0.55, col.r));
+                if (gaz) { c = mix(c, vec3f(0.20, 0.13, 0.08), smoothstep(0.08, 0.2, col.r) * (1.0 - smoothstep(0.3, 0.45, col.r)) * step(-0.45, q0.z) * step(q0.z, 0.5)); }
+                c = mix(mix(c, white, col.g), dark, col.b);
+            } else if (bison) {
+                // bison: dark brown, the shaggy cape over the forequarters paler and warmer, the head near black
+                coat = vec3f(0.15, 0.11, 0.08);
+                let cape = smoothstep(-0.10, 0.20, q0.z) * smoothstep(0.62, 0.85, q0.y) * (1.0 - smoothstep(0.55, 0.65, q0.z));
+                c = mix(coat, vec3f(0.29, 0.21, 0.14), cape);
+                c = mix(c, vec3f(0.08, 0.065, 0.05), smoothstep(0.60, 0.70, q0.z) * smoothstep(1.0, 1.1, q0.y));
+                c = mix(c, coat * 0.8, col.r + col.g);
+                c = mix(c, dark, col.b);
+            } else {
+                c = mix(mix(mix(coat, pale, col.r), white, col.g), dark, col.b);
+            }
         }
     }
     o.p = fa_ry(p, a) + off;
