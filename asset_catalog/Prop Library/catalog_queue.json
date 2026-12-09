@@ -472,7 +472,7 @@
   "wave": 1,
   "queue": 28,
   "folder": "03.01 Containers & storage/Drawer Unit",
-  "status": "in progress (modern: steel tool chest / drawer cabinet)",
+  "status": "in review (modern: steel tool chest v1.1)",
   "first_style": "modern"
  },
  {
@@ -557,7 +557,7 @@
   "wave": 1,
   "queue": 33,
   "folder": "03.01 Containers & storage/Pallet, Skid with Stacked Goods",
-  "status": "queued",
+  "status": "in progress (modern: wooden pallet with stacked cartons)",
   "first_style": "modern"
  },
  {
