@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Towns that look built, roads that sit on the ground
+- Settlements are drawn with a modelled building kit instead of boxes: brick, stone, plaster, timber and concrete
+  façades with real windows (reveals, frames, sills, shutters, glass with rooms behind it), doors with steps, cornices
+  and roofs of tile, slate, thatch or metal with chimneys; landmarks, town walls, towers, lamps, wells and stalls by
+  era and region. All procedural, no texture files. See docs/ARCHITECT.md, Drawing.
+- Roads, streets and paths no longer clip under the terrain: they lie on a road bed that follows the highest ground
+  across the road, with verges that bank down under the grass. Squares and yards are draped the same way.
+- Fields show their crops (cereal, stubble, furrows, vegetables, vines, paddies, pasture) with hedges, dry stone walls
+  or fences where the place has them.
+
 ### Rivers come out of the mountains
 - A river that meets a mountain range no longer cuts a slot through it: towards the range's axis the range stands over
   the valley, so the river starts at the foot of the mountains. No extra frame time (the earlier version cost about

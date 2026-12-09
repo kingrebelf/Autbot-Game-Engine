@@ -955,7 +955,7 @@ fn solar_rows(k: &mut Kb, b: &Block, y: f32, w: f32, d: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn gable_roof(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, top: f32, o: f32, th: f32, rm: &Mat, soffit: &Mat, fascia: &Mat, r: &mut R) {
+fn gable_roof(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, top: f32, o: f32, th: f32, rm: &Mat, soffit: &Mat, fascia: &Mat, _r: &mut R) {
     let (w, d) = (b.x1 - b.x0, b.z1 - b.z0);
     // ridge along the long side; local frame (a = along ridge, c = across)
     let along_x = w >= d;
@@ -1421,11 +1421,11 @@ pub struct RoadSpec {
 pub fn road_material(surface: &str, region: &str) -> Mat {
     match surface {
         "asphalt" | "permeable" => Mat::new(M_ASPHALT, [0.2, 0.2, 0.21]),
-        "cobbles" | "setts" => Mat::new(M_COBBLE, [0.5, 0.48, 0.45]),
-        "stone_paving" | "paving" => Mat::new(M_PAVING, [0.66, 0.62, 0.55]),
-        "composite" => Mat::new(M_CONCRETE, [0.7, 0.71, 0.72]),
-        "concrete" => Mat::new(M_CONCRETE, [0.6, 0.6, 0.58]),
-        "gravel" => Mat::new(M_DIRT, [0.58, 0.55, 0.5]).layer(1),
+        "cobbles" | "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
+        "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
+        "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
+        "concrete" => Mat::new(M_CONCRETE, [0.52, 0.52, 0.5]),
+        "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),
@@ -1451,7 +1451,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let main = road_material(&s.surface, region);
     let hw = s.width * 0.5;
     let inner = hw - s.sidewalk;
-    let walk = Mat::new(M_PAVING, [0.68, 0.67, 0.64]).layer(1);
+    let walk = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
     let curb = Mat::new(M_CURB, [0.62, 0.62, 0.6]);
     let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(2) };
     let origin = Vec3::from(s.origin);
@@ -1839,6 +1839,95 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     k.m
 }
 
+/// A bridge's structure under and beside a draped road deck: deck edge, parapets with coping, the soffit and
+/// piers down to the ground or the river bed. The road surface itself is the road mesh.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct BridgeSpec {
+    /// stone (masonry, old eras) or concrete
+    pub kind: String,
+    /// left and right deck edges, local metres, one pair per station along the bridge
+    pub edges: Vec<[[f32; 3]; 2]>,
+    /// local height of the ground (or river bed) under each station
+    pub ground: Vec<f32>,
+    pub seed: u64,
+}
+
+pub fn bridge(s: &BridgeSpec) -> Mesh {
+    let mut k = Kb::default();
+    let stone = s.kind == "stone";
+    let body = if stone { Mat::new(M_STONE, [0.58, 0.55, 0.5]) } else { Mat::new(M_CONCRETE, [0.6, 0.6, 0.58]) };
+    let cope = if stone { Mat::new(M_STONE, [0.66, 0.63, 0.58]).layer(2) } else { Mat::new(M_CONCRETE, [0.68, 0.68, 0.66]) };
+    let (depth, ph, pw) = if stone { (0.9f32, 0.95f32, 0.4f32) } else { (0.8, 1.05, 0.3) };
+    let n = s.edges.len();
+    if n < 2 {
+        return k.m;
+    }
+    let pts = |i: usize| (Vec3::from(s.edges[i][0]), Vec3::from(s.edges[i][1]));
+    let mut dist = 0.0f32;
+    for i in 0..n - 1 {
+        let (la, ra) = pts(i);
+        let (lb, rb) = pts(i + 1);
+        let seg = ((la + ra) * 0.5).distance((lb + rb) * 0.5);
+        let (d0, d1) = (dist, dist + seg);
+        dist = d1;
+        for (a, b, other_a) in [(la, lb, ra), (ra, rb, la)] {
+            let out = Vec3::new(a.x - other_a.x, 0.0, a.z - other_a.z).normalize_or(Vec3::X);
+            let inn = -out;
+            // outer face: from the soffit to the top of the parapet
+            let q = [a - Vec3::Y * depth, b - Vec3::Y * depth, b + Vec3::Y * (ph + 0.08), a + Vec3::Y * (ph + 0.08)];
+            k.quad_uv(q, [[d0, -depth], [d1, -depth], [d1, ph + 0.08], [d0, ph + 0.08]], out, &body, [0.8, 0.8, 1.0, 1.0]);
+            // inner face of the parapet
+            let (ai, bi) = (a + inn * pw, b + inn * pw);
+            k.quad_uv([ai, bi, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, ph], [d0, ph]], inn, &body, [0.6, 0.6, 1.0, 1.0]);
+            // coping, a little proud of both faces
+            let (ao, bo) = (a + out * 0.05 + Vec3::Y * (ph + 0.08), b + out * 0.05 + Vec3::Y * (ph + 0.08));
+            let (aii, bii) = (ai - out * 0.05 + Vec3::Y * (ph + 0.08), bi - out * 0.05 + Vec3::Y * (ph + 0.08));
+            k.quad_uv([ao, bo, bii, aii], [[d0, 0.0], [d1, 0.0], [d1, pw], [d0, pw]], Vec3::Y, &cope, [1.0; 4]);
+            k.quad_uv([aii, bii, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, 0.08], [d0, 0.08]], inn, &cope, [1.0; 4]);
+        }
+        // soffit
+        let q = [la - Vec3::Y * depth, lb - Vec3::Y * depth, rb - Vec3::Y * depth, ra - Vec3::Y * depth];
+        k.quad_uv(q, [[d0, 0.0], [d1, 0.0], [d1, la.distance(ra)], [d0, la.distance(ra)]], -Vec3::Y, &body, [0.5; 4]);
+    }
+    // piers every ~14 m where the deck stands well clear of the ground, not at the ends (the abutments)
+    let mut acc = 0.0f32;
+    let mut last = 0.0f32;
+    for i in 1..n - 1 {
+        let (l, r) = pts(i);
+        let (lp, rp) = pts(i - 1);
+        acc += ((l + r) * 0.5).distance((lp + rp) * 0.5);
+        let c = (l + r) * 0.5;
+        let clear = c.y - depth - s.ground[i.min(s.ground.len() - 1)];
+        if acc - last < 14.0 || clear < 1.2 || acc < 5.0 {
+            continue;
+        }
+        last = acc;
+        let across = Vec3::new(r.x - l.x, 0.0, r.z - l.z);
+        let wid = across.length();
+        let ax = across / wid.max(1e-3);
+        let along = Vec3::Y.cross(ax).normalize_or(Vec3::Z);
+        let top = c.y - depth;
+        let bot = s.ground[i.min(s.ground.len() - 1)] - 1.0;
+        let th = if stone { 1.8 } else { 1.2 };
+        k.obox(Vec3::new(c.x, (top + bot) * 0.5, c.z), [ax, Vec3::Y, along], Vec3::new(wid * 0.5 - if stone { 0.0 } else { 0.8 }, (top - bot) * 0.5, th * 0.5), &body);
+        if stone {
+            // pointed cutwaters up- and downstream
+            for sd in [-1.0f32, 1.0] {
+                let tip = c + ax * sd * (wid * 0.5 + th * 0.9);
+                let (p0, p1) = (c + ax * sd * wid * 0.5 + along * th * 0.5, c + ax * sd * wid * 0.5 - along * th * 0.5);
+                for (u, v) in [(p0, tip), (tip, p1)] {
+                    let nn = (v - u).cross(Vec3::Y).normalize_or(ax) * if sd > 0.0 { 1.0 } else { -1.0 };
+                    let nn = if nn.dot(ax * sd) < 0.0 { -nn } else { nn };
+                    k.quad_uv([Vec3::new(u.x, bot, u.z), Vec3::new(v.x, bot, v.z), Vec3::new(v.x, top - 1.5, v.z), Vec3::new(u.x, top - 1.5, u.z)], [[0.0, bot], [th, bot], [th, top - 1.5], [0.0, top - 1.5]], nn, &body, [0.7, 0.7, 1.0, 1.0]);
+                }
+                k.tri_uv([Vec3::new(p0.x, top - 1.5, p0.z), Vec3::new(tip.x, top - 1.5, tip.z), Vec3::new(p1.x, top - 1.5, p1.z)], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], Vec3::Y, &cope);
+            }
+        }
+    }
+    k.m
+}
+
 /// Rebuild a kit mesh from an entity's `data` (`data.kit.b` a building, `data.kit.r` a road).
 pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     let k = d.get("kit")?;
@@ -1853,6 +1942,9 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     }
     if let Some(w) = k.get("w") {
         return serde_json::from_value::<WallSpec>(w.clone()).ok().map(|s| wall_piece(&s));
+    }
+    if let Some(g) = k.get("g") {
+        return serde_json::from_value::<BridgeSpec>(g.clone()).ok().map(|s| bridge(&s));
     }
     if let Some(r) = k.get("r") {
         let region = k.get("region").and_then(|v| v.as_str()).unwrap_or("");

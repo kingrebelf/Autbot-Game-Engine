@@ -803,29 +803,47 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
     // below the highest ground under the carriageway (the drawn terrain is only an approximation of the true
     // ground, so a surface that hugs every bump would be swallowed by it in places), and evened out along
     // the road. Banks (the verges) run down from its edges to below the grass.
-    let gmax: Vec<f32> = (0..=n)
+    // Each row of the bed is a plane across the road through its two edges (so a street on a hillside falls
+    // across with the land instead of standing on a wall), the edges evened out along the road, the cross
+    // fall held to 8%, then lifted wherever the ground pokes above it.
+    let sample = |i: usize, ds: f32, o: f32| -> f32 {
+        let s = ((i as f32 + ds) * len / n as f32).clamp(0.0, len);
+        let (p, tan) = geom::poly_at(&xz, s);
+        let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
+        let q = p + side * o;
+        pt.e.ground(q.x, q.y)
+    };
+    let edge = |o: f32| -> Vec<f32> { (0..=n).map(|i| [-0.5f32, 0.0, 0.5].iter().map(|&ds| sample(i, ds, o)).sum::<f32>() / 3.0).collect() };
+    let smooth = |v: &[f32]| -> Vec<f32> {
+        (0..=n)
+            .map(|i| {
+                let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
+                v[a..=b].iter().sum::<f32>() / (b - a + 1) as f32
+            })
+            .collect()
+    };
+    let (mut el, mut er) = (smooth(&edge(-hw)), smooth(&edge(hw)));
+    let max_fall = 0.08 * r.width_m;
+    for i in 0..=n {
+        let (m, d) = ((el[i] + er[i]) * 0.5, (er[i] - el[i]).clamp(-max_fall, max_fall));
+        el[i] = m - d * 0.5;
+        er[i] = m + d * 0.5;
+    }
+    let plane = |i: usize, o: f32| el[i] + (er[i] - el[i]) * ((o + hw) / r.width_m.max(0.1));
+    let lift: Vec<f32> = (0..=n)
         .map(|i| {
-            let mut m = f32::MIN;
+            let mut m = 0.0f32;
             for ds in [-0.5f32, 0.0, 0.5] {
-                let s = ((i as f32 + ds) * len / n as f32).clamp(0.0, len);
-                let (p, tan) = geom::poly_at(&xz, s);
-                let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
                 for k in 0..=4 {
                     let o = -hw + r.width_m * k as f32 / 4.0;
-                    let q = p + side * o;
-                    m = m.max(pt.e.ground(q.x, q.y));
+                    m = m.max(sample(i, ds, o) - plane(i, o));
                 }
             }
             m
         })
         .collect();
-    let bed: Vec<f32> = (0..=n)
-        .map(|i| {
-            let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
-            let mean = gmax[a..=b].iter().sum::<f32>() / (b - a + 1) as f32;
-            gmax[i].max(mean)
-        })
-        .collect();
+    let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
+    let bed = |i: usize, o: f32| plane(i, o.clamp(-hw, hw)) + lift[i];
     let mut i0 = 0;
     while i0 < n {
         let i1 = (i0 + piece).min(n);
@@ -851,7 +869,7 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
                 let y = if a > hw + 0.01 {
                     if bridge { deck - 0.2 } else { pt.e.ground(q.x, q.y) - 0.3 }
                 } else {
-                    let top = if bridge { deck + 0.12 } else { bed[i] + 0.06 };
+                    let top = if bridge { deck + 0.12 } else { bed(i, o) + 0.06 };
                     top + if sidewalk > 0.0 && a > inner + 0.01 { 0.15 } else { 0.0 }
                 };
                 row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
@@ -867,29 +885,38 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
         let sp = spec.clone();
         let rg = region.clone();
         pt.put_kit("road", name, move || kit::road(&sp, &rg), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
-        // bridge parapets and piers
+        // the bridge's structure: deck edges, parapets, soffit and piers, from the kit
         if bridge_rows.iter().any(|b| *b) {
-            let stone = [0.6, 0.58, 0.54];
-            for i in i0..i1 {
+            let old = matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
+            let mut spans: Vec<(Vec<[[f32; 3]; 2]>, Vec<f32>)> = vec![];
+            let mut cur: (Vec<[[f32; 3]; 2]>, Vec<f32>) = (vec![], vec![]);
+            for i in i0..=i1 {
                 if !bridge_rows[i - i0] {
+                    if cur.0.len() >= 2 {
+                        spans.push(std::mem::take(&mut cur));
+                    }
+                    cur = (vec![], vec![]);
                     continue;
                 }
                 let s = i as f32 * len / n as f32;
                 let (p, tan) = geom::poly_at(&xz, s);
                 let tan = tan.normalize_or(Vec2::X);
                 let side = Vec2::new(-tan.y, tan.x);
-                let deck = planned(s);
-                if i % 6 == 0 {
-                    let g = pt.e.ground(p.x, p.y).min(pt.e.water_level());
-                    let h = (deck - g + 1.0).max(0.5);
-                    pt.put("bridge", "cube", Vec3::new(p.x, deck - h * 0.5, p.y), [geom::seg_angle(tan).to_degrees(), 0.0, 0.0], Vec3::new(r.width_m * 0.8, h, 1.6), stone, 0.0, true, Value::Null);
-                }
-                if i % 2 == 0 {
-                    for sd in [-1.0f32, 1.0] {
-                        let q = p + side * sd * (hw - 0.15);
-                        pt.put("bridge", "cube", Vec3::new(q.x, deck + 0.6, q.y), [geom::seg_angle(tan).to_degrees(), 0.0, 0.0], Vec3::new(0.3, 0.9, step * 2.0 + 0.05), stone, 0.0, true, Value::Null);
-                    }
-                }
+                let deck = planned(s) + 0.12;
+                let (l, rr) = (p - side * hw, p + side * hw);
+                let g = pt.e.ground(p.x, p.y);
+                cur.0.push([to_local(Vec3::new(l.x, deck, l.y)).to_array(), to_local(Vec3::new(rr.x, deck, rr.y)).to_array()]);
+                cur.1.push(to_local(Vec3::new(p.x, g, p.y)).y);
+            }
+            if cur.0.len() >= 2 {
+                spans.push(cur);
+            }
+            for (edges, ground) in spans {
+                let spec = kit::BridgeSpec { kind: if old { "stone".into() } else { "concrete".into() }, edges, ground, seed: r.id as u64 };
+                let name = format!("arch:g{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
+                let data = json!({"road": r.label, "kind": "bridge", "kit": {"g": spec}});
+                let sp = spec.clone();
+                pt.put_kit("bridge", name, move || kit::bridge(&sp), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
             }
         }
         i0 = i1;
@@ -1021,7 +1048,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
         let data = json!({"feature": f.kind, "kit": {"x": spec}});
         let sp = spec.clone();
         let n_before = pt.ids.len();
-        pt.put_kit(&f.kind, spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(p.x, g + cy, p.z), yaw, size, [1.0; 3], !matches!(f.kind.as_str(), "fire_pit"), d);
+        pt.put_kit(&f.kind, spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(p.x, g + cy, p.z), yaw, size, [1.0; 3], !matches!(f.kind.as_str(), "fire_pit"), data);
         // lamps light up
         if pt.ids.len() > n_before && matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let id = *pt.ids.last().unwrap();

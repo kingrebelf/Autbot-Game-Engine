@@ -133,20 +133,41 @@ not errors. Stairs, access and structure are always errors.
 
 ## Drawing
 
-`build: true` draws plans with primitives: roads as segments following the profile (bridges get colliders), buildings
-as bodies with roofs shaped by their roof type, landmarks by form (stadium bowls, domes and minarets, church towers
-and spires, stepped pyramids and pagodas, skyscrapers with setbacks, stone circles, windmills), walls and towers,
-wells, lights, runways, fields. Interiors are drawn as floors, walls with door and window openings, stairs tread by
-tread, railings, furniture and lights. The engine draws the nearest 16384 entities and builds at most that many; landmarks are drawn first and
-anything left out is listed under `built.skipped`.
+`build: true` draws plans with the building kit (`src/architect/kit.rs`): modelled meshes built in code from the
+plan, with procedural materials in the entity shader, no texture files.
+
+- **Buildings** are real façades: walls of brick, ashlar, rubble, plaster, siding, half-timbering, mud brick or
+  concrete by era, region and wealth; windows set in reveals with frames, glazing bars, sills, lintels and shutters;
+  glass with rooms behind it (interior mapping, some lit at night); panelled doors with steps down to the ground;
+  floor bands, cornices, quoins and corner boards; shop fronts on the ground floor of shops; gable, hip, shed,
+  sawtooth, cone, pagoda and flat roofs (parapets, rooftop plant, solar rows) in tile, slate, shingle, thatch,
+  metal or green roofing, with ridge caps and chimneys. Landmarks are drawn by form: churches and cathedrals with
+  towers and spires, castles and palaces with crenels, domes and minarets, curtain-wall towers and skyscrapers,
+  pyramids, pagodas, stadiums, stone circles, windmills with sails.
+- **Roads** are draped on a road bed: the highest ground across the width, smoothed along the road, so a street never
+  dips under a bump and never floats; verges bank down under the grass. Surfaces by era and region (asphalt with
+  lane markings and repairs, setts, flagstones, concrete, gravel, dirt with ruts), with kerbs and pavements where the
+  rules give them. Bridges get piers and parapets. Squares and yards are paved patches draped the same way.
+- **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
+  orchard rows, paddies, pasture), with a boundary that suits the place: hedges, dry stone walls, post and rail,
+  wattle, paddy bunds; medieval open-field strips have none.
+- **Walls, towers and props**: crenellated town walls, round towers with arrow slits and slate cones, lamp posts
+  (lanterns in old eras; modern lamps cast light at night), wells, pumps, hydrants, bus stops, market crosses,
+  fountains, stalls and benches.
+
+Kit buildings are unit meshes scaled to the building's box, so colliders, navigation and mass read the entity's scale
+as before. Each kit entity keeps its recipe in `data.kit`; a saved scene rebuilds the meshes from it when it loads.
+Interiors (`plan_building`) are drawn as floors, walls with door and window openings, stairs tread by tread,
+railings, furniture and lights. The engine draws the nearest 16384 entities and builds at most that many; landmarks
+are drawn first and anything left out is listed under `built.skipped`.
 
 Building a settlement also makes room for it, as builders do: the forest is cleared over the built-up area and over
 groups of fields (terrain `clear` edits, keeping 32 of the 128 free for you), and the trees along roads and on
 outlying sites are felled and removed (the destruction change layer, so they stay gone when you leave and come back).
 `built.clearings` and `built.trees_removed` say how much. `clear_settlement` takes the clearings out and puts the
 trees back. Pass `clear_vegetation: false` to build into the forest as it stands.
-Fields are left as that open, cleared ground; `field_planes: true` also lays each one as a flat coloured plane
-(a diagram look that does not follow rolling ground).
+`field_planes: true` draws fields as flat coloured planes instead of crops (a diagram look that does not follow
+rolling ground).
 
 Every household gets a home. When the streets do not give enough plots, the planner lays out back lanes and side
 streets, cuts plots short behind them (as back lanes cut medieval burgage plots), lets the place spread up to half
