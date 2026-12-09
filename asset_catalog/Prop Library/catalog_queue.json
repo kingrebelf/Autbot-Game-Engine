@@ -472,7 +472,7 @@
   "wave": 1,
   "queue": 28,
   "folder": "03.01 Containers & storage/Drawer Unit",
-  "status": "in review (modern: steel tool chest v1.1)",
+  "status": "BUILT (modern: steel tool chest v1.2; damaged state placeholder)",
   "first_style": "modern"
  },
  {
@@ -574,7 +574,7 @@
   "wave": 1,
   "queue": 34,
   "folder": "06.01 By function (build per era)/Saw",
-  "status": "queued",
+  "status": "in progress (modern: hand saw)",
   "first_style": "modern"
  },
  {

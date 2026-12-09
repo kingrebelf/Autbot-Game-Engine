@@ -34,13 +34,13 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | BUILT (modern: galvanized bucket v1.2) |
 | 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | BUILT (modern: glazed planter pot v1.2) |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | BUILT (modern: oak wardrobe v1.3; damaged state placeholder) |
-| 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | in review (modern: steel tool chest v1.1) |
+| 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | BUILT (modern: steel tool chest v1.2; damaged state placeholder) |
 | 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | BUILT (modern: steel boltless shelving rack v1.2) |
 | 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | parked (modern: steel locker v1.2 placeholder) |
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | BUILT (modern: steel floor safe v1.1; damaged state placeholder) |
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | in progress (modern: 20ft ISO shipping container) |
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | in progress (modern: wooden pallet with stacked cartons) |
-| 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | queued |
+| 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in progress (modern: hand saw) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | queued |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | queued |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | queued |
