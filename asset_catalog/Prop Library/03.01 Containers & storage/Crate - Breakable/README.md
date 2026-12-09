@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: IN REVIEW (style modern, v1.0, 2026-12-09)
+- Status: IN REVIEW (style modern, v2.0, 2026-12-09)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
@@ -14,3 +14,4 @@
 
 ## Built
 `modern/` (v1.0): the medium crate pre-fractured into 89 pieces: intact `Crate_breakable_modern.glb` (22.6k tris) plus `Crate_breakable_modern_fractured.glb` (one node and hull per fragment) and a debris manifest JSON with masses. Review images: `asset_reviews/crate_breakable/`.
+v2.0 (round 2): new pine material (desaturated, board-to-board variation, knots, end grain), tight joinery, worn edges, irregular sunk/angled oxidised nails with stains, sprayed stencils; breakable rebaked with long splinter tears and darker fresh wood. Review images `*_v2.jpg`. v1.0 is kept on the server in `modern_v1.0_2026-12-09/`.
