@@ -44,7 +44,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | BUILT (modern: EUR pallet with wrapped cartons v1.2; damaged state placeholder) |
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | PARKED (modern v1.2 placeholder + fix list) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | BUILT (modern v1.0b; damaged placeholder) |
-| 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in review (modern: 19 mm combination wrench v1.1) |
+| 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in review (modern: 19 mm combination wrench v1.2) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | PARKED (modern v1.2 placeholder + fix list) |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | in progress (modern: combination pliers) |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in progress (modern: steel wrecking bar) |
@@ -54,7 +54,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 43 | Scythe | P2 |  | 06.01 By function (build per era)/Scythe | queued |
 | 44 | Sickle | P2 |  | 06.01 By function (build per era)/Sickle | queued |
 | 45 | Pitchfork | P2 |  | 06.01 By function (build per era)/Pitchfork | queued |
-| 46 | Light Source Handheld | P2 |  | 06.01 By function (build per era)/Light Source Handheld | queued |
+| 46 | Light Source Handheld | P2 |  | 06.01 By function (build per era)/Light Source Handheld | in progress (modern: aluminium LED flashlight) |
 | 47 | Spear | P2 |  | 08.01 Melee – by era/Spear | queued |
 | 48 | Halberd | P2 |  | 08.01 Melee – by era/Halberd | queued |
 | 49 | Polearm | P2 |  | 08.01 Melee – by era/Polearm | queued |

@@ -608,7 +608,7 @@
   "wave": 1,
   "queue": 36,
   "folder": "06.01 By function (build per era)/Wrench",
-  "status": "in review (modern: 19 mm combination wrench v1.1)",
+  "status": "in review (modern: 19 mm combination wrench v1.2)",
   "first_style": "modern"
  },
  {
@@ -778,7 +778,7 @@
   "wave": 1,
   "queue": 46,
   "folder": "06.01 By function (build per era)/Light Source Handheld",
-  "status": "queued",
+  "status": "in progress (modern: aluminium LED flashlight)",
   "first_style": "modern"
  },
  {
