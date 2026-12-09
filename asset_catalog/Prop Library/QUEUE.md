@@ -38,7 +38,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | BUILT (modern: steel boltless shelving rack v1.2) |
 | 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | parked (modern: steel locker v1.2 placeholder) |
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | BUILT (modern: steel floor safe v1.1; damaged state placeholder) |
-| 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | in review (modern: 20ft ISO container v1.2) |
+| 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | PARKED (modern: 20ft ISO container v1.2 placeholder + fix list) |
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | BUILT (modern: EUR pallet with wrapped cartons v1.2; damaged state placeholder) |
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in progress (modern: hand saw) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in progress (modern: wood chisel) |
