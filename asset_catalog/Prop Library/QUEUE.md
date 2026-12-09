@@ -24,7 +24,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | parked (medieval v1.1 placeholder: peened satin discs, faceted pommel button, black stitched grip, straight damaged blade, LOD0 <80k) |
 | 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | parked (medieval v1.2 placeholder: warm aged iron, beard shape, scanned oak, laced wrap) |
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in progress (medieval) |
-| 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | in progress (medieval) |
+| 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | in review (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | in progress (medieval) |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | queued |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | queued |
