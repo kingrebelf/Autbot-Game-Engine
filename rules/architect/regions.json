@@ -47,7 +47,7 @@
         "early_modern": {"roads": {"pattern": "grid"}, "housing": {"poor": {"minka": 1}, "working": {"machiya": 1}, "middle": {"machiya": 1}, "affluent": {"siheyuan": 1}, "elite": {"siheyuan": 1}}},
         "modern": {"housing": {"poor": {"apartment_block": 1}, "working": {"apartment_block": 1.5, "highrise_residential": 0.6}, "middle": {"apartment_block": 1, "highrise_residential": 0.8, "suburban_house": 0.3}}, "layout": {"frontage_m": [9, 15], "setback_front_m": [1, 3]}, "population": {"density_per_ha": 70}}
       },
-      "materials": {"walls": ["timber", "grey_brick", "plaster"], "roofs": ["ceramic_tile"], "wall_colors": [[0.4, 0.3, 0.22], [0.55, 0.55, 0.55], [0.9, 0.88, 0.84]], "roof_colors": [[0.25, 0.25, 0.28], [0.3, 0.35, 0.3]], "roof": "hip"}
+      "materials": {"walls": ["timber", "grey_brick", "plaster"], "roofs": ["ceramic_tile"], "wall_colors": [[0.4, 0.3, 0.22], [0.55, 0.55, 0.55], [0.9, 0.88, 0.84]], "roof_colors": [[0.24, 0.25, 0.27], [0.31, 0.31, 0.33], [0.2, 0.21, 0.24]], "roof": "hip"}
     },
     "south_asia": {
       "label": "South Asia", "keywords": ["india", "indian", "pakistan", "bangladesh", "nepal", "sri lanka", "rajasthan", "mughal", "south asia", "hindu"],

@@ -275,6 +275,9 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     gn.water_field(centre, half);
     gn.square(centre, radius);
     gn.road_network(centre, radius);
+    for id in gn.plan.roads.iter().map(|r| r.id).collect::<Vec<_>>() {
+        gn.join_ends(id);
+    }
     gn.walls(centre, radius);
     gn.big_buildings(centre, radius, pop);
     gn.plots(centre, radius, households, mean_hh);
@@ -316,6 +319,24 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
             gn.plan.radius_m = r2(radius);
             gn.plan.notes.push(format!("The place spread from {grown:.0} m to {radius:.0} m to house everyone."));
         }
+    }
+    // streets laid out later can pass close to the end of an earlier one: join those up too
+    for id in gn.plan.roads.iter().map(|r| r.id).collect::<Vec<_>>() {
+        gn.join_ends(id);
+    }
+    // a turning circle belongs at a dead end: where its street now meets another, it goes
+    {
+        let roads: Vec<Vec<Vec2>> = gn.plan.roads.iter().map(|r| r.xz()).collect();
+        gn.plan.features.retain(|f| {
+            if f.kind != "turning_circle" {
+                return true;
+            }
+            let p = Vec2::new(f.pos[0], f.pos[2]);
+            !roads.iter().any(|r| {
+                let own = r.first().map(|a| a.distance(p) < 2.0).unwrap_or(false) || r.last().map(|a| a.distance(p) < 2.0).unwrap_or(false);
+                !own && geom::dist_point_poly(p, r).0 < 14.0
+            })
+        });
     }
     if !housed {
         gn.housing(households);
@@ -524,10 +545,113 @@ impl Gen<'_> {
         self.add_road(class, &raw, role)
     }
 
+    /// A road end that stops short of another road (a side street started beside its parent, a branch
+    /// that ran out a few metres before the street it was heading for) is carried on to that road's
+    /// centreline, so streets meet at junctions instead of ending in the grass.
+    fn join_ends(&mut self, id: usize) {
+        for at_end in [false, true] {
+            let Some(r) = self.plan.roads.iter().find(|r| r.id == id) else { return };
+            let pts = r.xz();
+            if pts.len() < 2 || geom::poly_len(&pts) < 4.0 {
+                return;
+            }
+            let (e, prev) = if at_end { (pts[pts.len() - 1], pts[pts.len() - 2]) } else { (pts[0], pts[1]) };
+            let out = (e - prev).normalize_or_zero();
+            let hw = r.width_m * 0.5;
+            let (class, role) = (r.class.clone(), r.role.clone());
+            let mut best: Option<(f32, Vec2)> = None;
+            let mut stubs: Vec<(bool, f32, Vec2)> = vec![];
+            let mut inside = false;
+            for o in self.plan.roads.iter().filter(|o| o.id != id) {
+                let op = o.xz();
+                let (d, s) = geom::dist_point_poly(e, &op);
+                let ohw = o.width_m * 0.5;
+                if d <= ohw * 0.6 {
+                    inside = true;
+                    break;
+                }
+                if d > hw + ohw + 12.0 {
+                    continue;
+                }
+                let (q, _) = geom::poly_at(&op, s);
+                // ahead of the end, or right beside it (a side street started next to its parent)
+                let dot = (q - e).normalize_or_zero().dot(out);
+                if dot < -0.3 && d < 30.0 {
+                    // the street already crossed this road and runs on a little way into nothing: cut it
+                    // back to the crossing (a stub past a junction reads as a road that missed)
+                    let (dc, sc) = geom::dist_point_poly(q, &pts);
+                    let len = geom::poly_len(&pts);
+                    let stub = if at_end { len - sc } else { sc };
+                    if dc < ohw * 0.6 && stub < 30.0 && len - stub > 20.0 {
+                        stubs.push((at_end, sc, q));
+                        continue;
+                    }
+                }
+                if dot < 0.2 && d > hw + ohw + 1.5 {
+                    if std::env::var("ARCH_DEBUG").is_ok() {
+                        eprintln!("join_ends: road {id} end at {e:?}: road {} {:.1} m away is not ahead (dot {:.2})", o.id, d - hw - ohw, (q - e).normalize_or_zero().dot(out));
+                    }
+                    continue;
+                }
+                if best.map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, q));
+                }
+            }
+            if !inside && best.is_none() {
+                // the stub nearest its own end is cut
+                let pick = stubs.iter().copied().max_by(|a, b| if at_end { a.1.partial_cmp(&b.1).unwrap() } else { b.1.partial_cmp(&a.1).unwrap() });
+                if let Some((_, sc, q)) = pick {
+                    let len = geom::poly_len(&pts);
+                    let keep: Vec<Vec2> = if at_end {
+                        let mut v: Vec<Vec2> = geom::resample(&pts, 2.0).into_iter().take_while(|p| geom::dist_point_poly(*p, &pts).1 < sc - 0.5).collect();
+                        v.push(q);
+                        v
+                    } else {
+                        let mut v = vec![q];
+                        v.extend(geom::resample(&pts, 2.0).into_iter().filter(|p| geom::dist_point_poly(*p, &pts).1 > sc + 0.5));
+                        v
+                    };
+                    let _ = len;
+                    if keep.len() >= 2 {
+                        if let Ok(nr) = self.router().build(id, &class, &keep, &role) {
+                            if let Some(slot) = self.plan.roads.iter_mut().find(|r| r.id == id) {
+                                *slot = nr;
+                            }
+                            self.plan.features.retain(|f| !(f.kind == "turning_circle" && Vec2::new(f.pos[0], f.pos[2]).distance(e) < 3.0));
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some((_, q)) = best.filter(|_| !inside) else { continue };
+            if self.plan.buildings.iter().any(|b| b.obb.hits_segment(e, q, hw)) {
+                if std::env::var("ARCH_DEBUG").is_ok() {
+                    eprintln!("join_ends: road {id} end at {e:?}: a building is in the way");
+                }
+                continue;
+            }
+            let mut raw = pts.clone();
+            if at_end {
+                raw.push(q);
+            } else {
+                raw.insert(0, q);
+            }
+            if let Ok(nr) = self.router().build(id, &class, &raw, &role) {
+                if let Some(slot) = self.plan.roads.iter_mut().find(|r| r.id == id) {
+                    *slot = nr;
+                }
+                // a dead end that now runs through needs no turning circle
+                self.plan.features.retain(|f| !(f.kind == "turning_circle" && Vec2::new(f.pos[0], f.pos[2]).distance(e) < 3.0));
+            } else if std::env::var("ARCH_DEBUG").is_ok() {
+                eprintln!("join_ends: road {id} ({role}) could not be carried {:.1} m to the road ahead", e.distance(q));
+            }
+        }
+    }
+
     /// Edge of the central square in a direction (roads start there).
     fn square_edge(&self, centre: Vec2, dir: Vec2) -> Vec2 {
         match self.plan.squares.first() {
-            Some(s) => centre + dir * (s.size[0].max(s.size[1]) * 0.5 + 2.0),
+            Some(s) => centre + dir * (s.size[0].min(s.size[1]) * 0.5 - 1.0).max(0.0),
             None => centre,
         }
     }
@@ -788,6 +912,7 @@ impl Gen<'_> {
                         self.plan.roads.retain(|r| r.id != id);
                         continue;
                     }
+                    self.join_ends(id);
                     made += 1;
                 }
             }

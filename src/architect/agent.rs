@@ -494,8 +494,9 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
     let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era };
-    for r in &plan.roads {
-        draw_road(&mut pt, r);
+    let beds = road_beds(pt.e, &plan.roads);
+    for (k, r) in plan.roads.iter().enumerate() {
+        draw_road(&mut pt, r, &beds, k);
     }
     // squares: paving draped on the ground
     for s in &plan.squares {
@@ -550,8 +551,9 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     for b in order {
         draw_site(&mut pt, b);
     }
+    let footprints: Vec<Obb> = plan.buildings.iter().map(|b| b.obb).collect();
     for f in &plan.features {
-        draw_feature(&mut pt, f);
+        draw_feature(&mut pt, f, &footprints);
     }
     let meshes = std::mem::take(&mut pt.meshes);
     pt.e.add_generated_meshes(&meshes);
@@ -792,129 +794,296 @@ fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d
 
 /// A road as draped ribbons that follow the ground (no more boxes sinking into hillsides), cut into
 /// pieces of about 160 m. Bridges keep the planned deck level.
-fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
-    use super::kit;
-    let xz = r.xz();
-    let len = geom::poly_len(&xz);
-    if xz.len() < 2 || len < 1.0 {
-        return;
-    }
-    let sidewalk = if r.sidewalk_m > 0.2 && r.width_m > 2.0 * r.sidewalk_m + 2.5 { r.sidewalk_m } else { 0.0 };
-    let offs = kit::road_offsets(r.width_m, sidewalk);
-    let hw = r.width_m * 0.5;
-    let inner = hw - sidewalk;
-    // planned surface height along the road (bridges)
-    let planned = |s: f32| -> f32 {
-        let i = (s / super::roads::SAMPLE_M).floor().max(0.0) as usize;
-        let i = i.min(r.points.len() - 1);
-        let j = (i + 1).min(r.points.len() - 1);
-        let f = (s / super::roads::SAMPLE_M - i as f32).clamp(0.0, 1.0);
-        r.points[i][1] * (1.0 - f) + r.points[j][1] * f
-    };
-    let on_bridge = |s: f32| r.structures.iter().any(|st| st.kind == "bridge" && s >= st.from_m - 2.0 && s <= st.to_m + 2.0);
-    let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
-    let n = (len / step).ceil().max(1.0) as usize;
-    let piece = (160.0 / step) as usize;
-    // The road bed: real roads are smooth and are cut or filled to it, so the surface is level across, never
-    // below the highest ground under the carriageway (the drawn terrain is only an approximation of the true
-    // ground, so a surface that hugs every bump would be swallowed by it in places), and evened out along
-    // the road. Banks (the verges) run down from its edges to below the grass.
-    // Each row of the bed is a plane across the road through its two edges (so a street on a hillside falls
-    // across with the land instead of standing on a wall), the edges evened out along the road, the cross
-    // fall held to 8%, then lifted wherever the ground pokes above it.
-    let sample = |i: usize, ds: f32, o: f32| -> f32 {
-        let s = ((i as f32 + ds) * len / n as f32).clamp(0.0, len);
-        let (p, tan) = geom::poly_at(&xz, s);
-        let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
-        let q = p + side * o;
-        pt.e.ground(q.x, q.y)
-    };
-    let edge = |o: f32| -> Vec<f32> { (0..=n).map(|i| [-0.5f32, 0.0, 0.5].iter().map(|&ds| sample(i, ds, o)).sum::<f32>() / 3.0).collect() };
-    let smooth = |v: &[f32]| -> Vec<f32> {
-        (0..=n)
+/// Where one end of a road meets another road: on its surface (a junction), or end to end with it
+/// (a street drawn in two pieces).
+struct Join {
+    other: usize,
+    at_end: bool,
+    cont: bool,
+}
+
+/// The drawn bed of a road, worked out for every road before any is drawn, so that a street meeting
+/// another can come down (or up) to that road's own surface at the junction.
+struct Bed {
+    xz: Vec<Vec2>,
+    /// the stretch that is drawn: a side street stops just inside the carriageway it joins
+    sa: f32,
+    sb: f32,
+    n: usize,
+    hw: f32,
+    width: f32,
+    sidewalk: f32,
+    el: Vec<f32>,
+    er: Vec<f32>,
+    lift: Vec<f32>,
+    /// planned surface every SAMPLE_M (bridges)
+    planned: Vec<f32>,
+    bridges: Vec<(f32, f32)>,
+    spans: Vec<(f32, f32, f32, f32)>,
+    joins: Vec<Join>,
+    /// (s, side, half width) where another road comes in: the kerb is dropped across its mouth
+    mouths: Vec<(f32, f32, f32)>,
+}
+
+fn drawn_sidewalk(r: &super::roads::Road) -> f32 {
+    if r.sidewalk_m > 0.2 && r.width_m > 2.0 * r.sidewalk_m + 2.5 { r.sidewalk_m } else { 0.0 }
+}
+
+impl Bed {
+    fn new(e: &Engine, r: &super::roads::Road, sa: f32, sb: f32) -> Bed {
+        let xz = r.xz();
+        let len = (sb - sa).max(0.1);
+        let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
+        let n = (len / step).ceil().max(1.0) as usize;
+        let hw = r.width_m * 0.5;
+        // The road bed: real roads are smooth and are cut or filled to it, so the surface is level across, never
+        // below the highest ground under the carriageway (the drawn terrain is only an approximation of the true
+        // ground, so a surface that hugs every bump would be swallowed by it in places), and evened out along
+        // the road. Banks (the verges) run down from its edges to below the grass.
+        // Each row of the bed is a plane across the road through its two edges (so a street on a hillside falls
+        // across with the land instead of standing on a wall), the edges evened out along the road, the cross
+        // fall held to 8%, then lifted wherever the ground pokes above it.
+        let sample = |i: usize, ds: f32, o: f32| -> f32 {
+            let s = (sa + (i as f32 + ds) * len / n as f32).clamp(sa, sb);
+            let (p, tan) = geom::poly_at(&xz, s);
+            let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
+            let q = p + side * o;
+            e.ground(q.x, q.y)
+        };
+        let edge = |o: f32| -> Vec<f32> { (0..=n).map(|i| [-0.5f32, 0.0, 0.5].iter().map(|&ds| sample(i, ds, o)).sum::<f32>() / 3.0).collect() };
+        let smooth = |v: &[f32]| -> Vec<f32> {
+            (0..=n)
+                .map(|i| {
+                    let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
+                    v[a..=b].iter().sum::<f32>() / (b - a + 1) as f32
+                })
+                .collect()
+        };
+        let (mut el, mut er) = (smooth(&edge(-hw)), smooth(&edge(hw)));
+        let max_fall = 0.08 * r.width_m;
+        for i in 0..=n {
+            let (m, d) = ((el[i] + er[i]) * 0.5, (er[i] - el[i]).clamp(-max_fall, max_fall));
+            el[i] = m - d * 0.5;
+            er[i] = m + d * 0.5;
+        }
+        let plane = |i: usize, o: f32| el[i] + (er[i] - el[i]) * ((o + hw) / r.width_m.max(0.1));
+        let lift: Vec<f32> = (0..=n)
             .map(|i| {
-                let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
-                v[a..=b].iter().sum::<f32>() / (b - a + 1) as f32
-            })
-            .collect()
-    };
-    let (mut el, mut er) = (smooth(&edge(-hw)), smooth(&edge(hw)));
-    let max_fall = 0.08 * r.width_m;
-    for i in 0..=n {
-        let (m, d) = ((el[i] + er[i]) * 0.5, (er[i] - el[i]).clamp(-max_fall, max_fall));
-        el[i] = m - d * 0.5;
-        er[i] = m + d * 0.5;
-    }
-    let plane = |i: usize, o: f32| el[i] + (er[i] - el[i]) * ((o + hw) / r.width_m.max(0.1));
-    let lift: Vec<f32> = (0..=n)
-        .map(|i| {
-            let mut m = 0.0f32;
-            for ds in [-0.5f32, 0.0, 0.5] {
-                for k in 0..=4 {
-                    let o = -hw + r.width_m * k as f32 / 4.0;
-                    m = m.max(sample(i, ds, o) - plane(i, o));
+                let mut m = 0.0f32;
+                for ds in [-0.5f32, 0.0, 0.5] {
+                    for k in 0..=4 {
+                        let o = -hw + r.width_m * k as f32 / 4.0;
+                        m = m.max(sample(i, ds, o) - plane(i, o));
+                    }
                 }
-            }
-            m
-        })
-        .collect();
-    let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
-    let bed = |i: usize, o: f32| plane(i, o.clamp(-hw, hw)) + lift[i];
-    // Bridge decks meet the banks: each end is at least as high as the road bed on the bank, the deck
-    // falls no steeper than 6% from there, and the road climbs onto a deck that stands above the bank
-    // on a ramp of the same grade.
-    let ramp_g = 0.06f32;
-    let row_of = |s: f32| ((s / len.max(0.1)) * n as f32).round().clamp(0.0, n as f32) as usize;
-    let spans: Vec<(f32, f32, f32, f32)> = r
-        .structures
-        .iter()
-        .filter(|st| st.kind == "bridge")
-        .map(|st| (st.from_m - 2.0, st.to_m + 2.0, bed(row_of(st.from_m - 2.0), 0.0), bed(row_of(st.to_m + 2.0), 0.0)))
-        .collect();
-    let deck_at = |s: f32| -> f32 {
-        let mut d = planned(s);
-        for &(a, b, ba, bb) in &spans {
+                m
+            })
+            .collect();
+        let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
+        let mut bed = Bed {
+            xz,
+            sa,
+            sb,
+            n,
+            hw,
+            width: r.width_m,
+            sidewalk: drawn_sidewalk(r),
+            el,
+            er,
+            lift,
+            planned: r.points.iter().map(|p| p[1]).collect(),
+            bridges: r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect(),
+            spans: vec![],
+            joins: vec![],
+            mouths: vec![],
+        };
+        // Bridge decks meet the banks: each end is at least as high as the road bed on the bank, the deck
+        // falls no steeper than 6% from there, and the road climbs onto a deck that stands above the bank
+        // on a ramp of the same grade.
+        bed.spans = bed.bridges.iter().map(|&(a, b)| (a, b, bed.bed(bed.row_of(a), 0.0), bed.bed(bed.row_of(b), 0.0))).collect();
+        bed
+    }
+    fn s_of(&self, i: usize) -> f32 {
+        self.sa + (self.sb - self.sa) * i as f32 / self.n as f32
+    }
+    fn row_of(&self, s: f32) -> usize {
+        (((s - self.sa) / (self.sb - self.sa).max(0.1)) * self.n as f32).round().clamp(0.0, self.n as f32) as usize
+    }
+    fn planned(&self, s: f32) -> f32 {
+        let p = &self.planned;
+        let i = ((s / super::roads::SAMPLE_M).floor().max(0.0) as usize).min(p.len() - 1);
+        let j = (i + 1).min(p.len() - 1);
+        let f = (s / super::roads::SAMPLE_M - i as f32).clamp(0.0, 1.0);
+        p[i] * (1.0 - f) + p[j] * f
+    }
+    fn bed(&self, i: usize, o: f32) -> f32 {
+        let o = o.clamp(-self.hw, self.hw);
+        self.el[i] + (self.er[i] - self.el[i]) * ((o + self.hw) / self.width.max(0.1)) + self.lift[i]
+    }
+    fn on_bridge(&self, s: f32) -> bool {
+        self.bridges.iter().any(|&(a, b)| s >= a && s <= b)
+    }
+    fn deck_at(&self, s: f32) -> f32 {
+        let mut d = self.planned(s);
+        for &(a, b, ba, bb) in &self.spans {
             if s >= a && s <= b {
-                d = d.max(ba - ramp_g * (s - a)).max(bb - ramp_g * (b - s));
+                d = d.max(ba - RAMP_G * (s - a)).max(bb - RAMP_G * (b - s));
             }
         }
         d
-    };
-    let approach = |s: f32| -> f32 {
+    }
+    fn approach(&self, s: f32) -> f32 {
         let mut m = f32::MIN;
-        for &(a, b, _, _) in &spans {
+        for &(a, b, _, _) in &self.spans {
             if s < a {
-                m = m.max(deck_at(a) - ramp_g * (a - s));
+                m = m.max(self.deck_at(a) - RAMP_G * (a - s));
             } else if s > b {
-                m = m.max(deck_at(b) - ramp_g * (s - b));
+                m = m.max(self.deck_at(b) - RAMP_G * (s - b));
             }
         }
         m
+    }
+    /// Top of the carriageway in row i at offset o.
+    fn top(&self, i: usize, o: f32) -> f32 {
+        let s = self.s_of(i);
+        if self.on_bridge(s) { self.deck_at(s) + 0.12 } else { (self.bed(i, o) + 0.06).max(self.approach(s) + 0.12) }
+    }
+    /// Top of the carriageway nearest a point (at the road's edge for a point beside it).
+    fn top_at(&self, q: Vec2) -> f32 {
+        let (_, s) = geom::dist_point_poly(q, &self.xz);
+        let (p, t) = geom::poly_at(&self.xz, s);
+        let o = (q - p).dot(Vec2::new(-t.y, t.x)).clamp(-self.hw, self.hw);
+        self.top(self.row_of(s), o)
+    }
+}
+
+const RAMP_G: f32 = 0.06;
+
+/// Beds for all the roads of a plan, with their junctions: a road whose end lies on another road's
+/// surface stops half a metre inside that road's carriageway and its surface meets that road's; the
+/// other road's kerb is dropped across the mouth. Two roads that end at the same point meet level.
+fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
+    let xzs: Vec<Vec<Vec2>> = roads.iter().map(|r| r.xz()).collect();
+    let lens: Vec<f32> = xzs.iter().map(|p| geom::poly_len(p)).collect();
+    let mut cuts = vec![];
+    let mut mouths: Vec<Vec<(f32, f32, f32)>> = vec![vec![]; roads.len()];
+    for (k, r) in roads.iter().enumerate() {
+        let (xz, len) = (&xzs[k], lens[k]);
+        let (mut sa, mut sb) = (0.0, len);
+        let mut joins = vec![];
+        if xz.len() >= 2 && len >= 1.0 {
+            for at_end in [false, true] {
+                let e_pt = if at_end { xz[xz.len() - 1] } else { xz[0] };
+                let mut best: Option<(usize, f32, f32)> = None;
+                for (o, ro) in roads.iter().enumerate() {
+                    if o == k || xzs[o].len() < 2 {
+                        continue;
+                    }
+                    let (d, so) = geom::dist_point_poly(e_pt, &xzs[o]);
+                    if d < ro.width_m * 0.5 && best.map(|b| d < b.1).unwrap_or(true) {
+                        best = Some((o, d, so));
+                    }
+                }
+                let Some((o, _, so)) = best else { continue };
+                let ox = &xzs[o];
+                let cont = (ox[0].distance(e_pt) < 1.5 || ox[ox.len() - 1].distance(e_pt) < 1.5) && (so < 1.5 || so > lens[o] - 1.5);
+                if !cont {
+                    let ro = &roads[o];
+                    let lim = (ro.width_m * 0.5 - drawn_sidewalk(ro) - 0.5).max(0.4);
+                    let mut t = 0.0;
+                    while t < len * 0.4 {
+                        let (p, _) = geom::poly_at(xz, if at_end { len - t } else { t });
+                        if geom::dist_point_poly(p, ox).0 >= lim {
+                            break;
+                        }
+                        t += 0.25;
+                    }
+                    if at_end {
+                        sb = len - t;
+                    } else {
+                        sa = t;
+                    }
+                    let (q, _) = geom::poly_at(xz, if at_end { (len - 6.0).max(0.0) } else { 6.0f32.min(len) });
+                    let (p, tan) = geom::poly_at(ox, so);
+                    let side = (q - p).dot(Vec2::new(-tan.y, tan.x)).signum();
+                    mouths[o].push((so, side, r.width_m * 0.5));
+                }
+                joins.push(Join { other: o, at_end, cont });
+            }
+        }
+        if sb - sa < 1.0 {
+            (sa, sb) = (0.0, len);
+        }
+        cuts.push((sa, sb, joins));
+    }
+    roads
+        .iter()
+        .zip(cuts)
+        .zip(mouths)
+        .map(|((r, (sa, sb, joins)), m)| {
+            let mut b = Bed::new(e, r, sa, sb);
+            b.joins = joins;
+            b.mouths = m;
+            b
+        })
+        .collect()
+}
+
+fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
+    use super::kit;
+    let bd = &beds[k];
+    let xz = &bd.xz;
+    if xz.len() < 2 || bd.sb - bd.sa < 1.0 {
+        return;
+    }
+    let sidewalk = bd.sidewalk;
+    let offs = kit::road_offsets(r.width_m, sidewalk);
+    let hw = bd.hw;
+    let inner = hw - sidewalk;
+    let n = bd.n;
+    let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
+    let piece = (160.0 / step) as usize;
+    let spans = &bd.spans;
+    let bed = |i: usize, o: f32| bd.bed(i, o);
+    let deck_at = |s: f32| bd.deck_at(s);
+    let approach = |s: f32| bd.approach(s);
+    let on_bridge = |s: f32| bd.on_bridge(s);
+    // how far into a junction this row is: 1 at the end that meets another road, 0 from 12 m back
+    let join_w = |s: f32, j: &Join| -> f32 {
+        let de = if j.at_end { bd.sb - s } else { s - bd.sa };
+        let x = (1.0 - de / 12.0).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
     };
     let mut i0 = 0;
     while i0 < n {
         let i1 = (i0 + piece).min(n);
-        let s0 = i0 as f32 * len / n as f32;
-        let (p0, _) = geom::poly_at(&xz, s0);
+        let s0 = bd.s_of(i0);
+        let (p0, _) = geom::poly_at(xz, s0);
         let origin = Vec3::new(p0.x, pt.e.ground(p0.x, p0.y), p0.y);
         let to_local = pt.local_frame(origin);
         let mut rows = vec![];
         let mut dist = vec![];
         let mut bridge_rows = vec![];
         for i in i0..=i1 {
-            let s = i as f32 * len / n as f32;
-            let (p, tan) = geom::poly_at(&xz, s);
+            let s = bd.s_of(i);
+            let (p, tan) = geom::poly_at(xz, s);
             let tan = tan.normalize_or(Vec2::X);
             let side = Vec2::new(-tan.y, tan.x);
             let bridge = on_bridge(s);
             let deck = deck_at(s);
+            // junctions this row is part of, and whether it lies on the other road's surface (there the
+            // street is carriageway only: its sidewalks and banks stop at the other road's edge)
+            let js: Vec<(&Join, f32)> = bd.joins.iter().map(|j| (j, join_w(s, j))).filter(|(_, w)| *w > 0.0).collect();
+            let in_mouth = js.iter().any(|(j, _)| !j.cont && geom::dist_point_poly(p, &beds[j.other].xz).0 < beds[j.other].hw + 0.3);
             let mut row = vec![];
             for &o in &offs {
                 // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
                 // deck they would still show through it, as decals are drawn pulled towards the camera
                 // the abutment (5 m back from each bridge end) is walled in stone; the bank starts behind it
                 let at_abutment = spans.iter().any(|&(a, b, _, _)| (s < a && a - s < 4.7) || (s > b && s - b < 4.7));
-                let o2 = if (bridge || at_abutment) && o.abs() > hw + 0.01 {
+                let o2 = if in_mouth && o.abs() > inner + 0.01 {
+                    o.signum() * inner
+                } else if (bridge || at_abutment) && o.abs() > hw + 0.01 {
                     o.signum() * hw
                 } else if o.abs() > hw + 0.01 {
                     // where the road stands on fill (bridge approaches), the bank runs out at 1:1.5
@@ -928,11 +1097,26 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
                 let q = p + side * o2;
                 let a = o.abs();
                 // verges bank down below the grass, sidewalks stand a kerb above the carriageway
-                let y = if a > hw + 0.01 {
+                let a2 = o2.abs();
+                let y = if a2 > hw + 0.01 {
                     if bridge { deck + 0.12 } else if at_abutment { (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12) } else { pt.e.ground(q.x, q.y) - 0.3 }
                 } else {
-                    let top = if bridge { deck + 0.12 } else { (bed(i, o) + 0.06).max(approach(s) + 0.12) };
-                    top + if sidewalk > 0.0 && a > inner + 0.01 { 0.15 } else { 0.0 }
+                    let mut top = if bridge { deck + 0.12 } else { (bed(i, o2) + 0.06).max(approach(s) + 0.12) };
+                    // at a junction the surface comes to the other road's own: just above it where it runs onto
+                    // that road (so it is not lost under it), level with it where two pieces meet end to end
+                    for (j, w) in &js {
+                        let ob = &beds[j.other];
+                        let target = if j.cont {
+                            let end = if j.at_end { n } else { 0 };
+                            0.5 * (bd.top(end, o2) + ob.top_at(q))
+                        } else {
+                            ob.top_at(q) + 0.03
+                        };
+                        top += (target - top) * w;
+                    }
+                    // the kerb is dropped across the mouth of a street coming in
+                    let dropped = bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw + 1.0 && side * o > 0.0);
+                    top + if sidewalk > 0.0 && a > inner + 0.01 && !in_mouth && !dropped { 0.15 } else { 0.0 }
                 };
                 row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
             }
@@ -960,8 +1144,8 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
                     cur = (vec![], vec![]);
                     continue;
                 }
-                let s = i as f32 * len / n as f32;
-                let (p, tan) = geom::poly_at(&xz, s);
+                let s = bd.s_of(i);
+                let (p, tan) = geom::poly_at(xz, s);
                 let tan = tan.normalize_or(Vec2::X);
                 let side = Vec2::new(-tan.y, tan.x);
                 let deck = deck_at(s) + 0.12;
@@ -995,6 +1179,7 @@ fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32,
 #[allow(clippy::too_many_arguments)]
 fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str, reach: f32, cell: f32) {
     use super::kit;
+    let round = what == "turning_circle";
     let a = angle_deg.to_radians();
     let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
     let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
@@ -1026,7 +1211,9 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
         let mut row = vec![];
         for (i, &lx) in offs.iter().enumerate() {
             let q = c + ax * lx + az * lz;
-            let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len();
+            // a round patch (turning circle): grid points outside the circle go under the grass
+            let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
+            let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
             let y = if rim { pt.e.ground(q.x, q.y) - 0.3 } else { level(q) };
             row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
         }
@@ -1034,7 +1221,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
         dist.push(lz + size.y * 0.5);
     }
     // a patch is a "road" with no verges or markings: width covers every column
-    let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: 0 };
+    let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: fxhash(&format!("{:.1}{:.1}", c.x, c.y)) };
     let name = format!("arch:p{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
     let region = pt.region.clone();
     let data = json!({"kind": what, "kit": {"r": spec, "region": region}});
@@ -1099,7 +1286,7 @@ fn fxhash(s: &str) -> u64 {
     h
 }
 
-fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
+fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb]) {
     let p = Vec3::from(f.pos);
     let s = Vec3::from(f.size);
     let d = json!({"feature": f.kind});
@@ -1136,6 +1323,37 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature) {
             "cemetery" => "grass",
             _ => "gravel",
         };
+        let future = matches!(pt.era.as_str(), "near_future" | "far_future");
+        if future && matches!(f.kind.as_str(), "parking" | "yard") && s.x.min(s.z) > 12.0 {
+            // the future has fewer cars: lots become shaded plazas with trees in a grid and benches
+            draw_patch(pt, "plaza", Vec2::new(p.x, p.z), Vec2::new(s.x, s.z), f.yaw_deg, "stone_paving");
+            let a = f.yaw_deg.to_radians();
+            let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+            let step = 9.0f32;
+            let (nx, nz) = (((s.x - 6.0) / step).floor().max(0.0) as i32, ((s.z - 6.0) / step).floor().max(0.0) as i32);
+            for i in 0..=nx {
+                for j in 0..=nz {
+                    let q = Vec2::new(p.x, p.z) + ax * ((i as f32 - nx as f32 * 0.5) * step) + az * ((j as f32 - nz as f32 * 0.5) * step);
+                    // the lot wraps its building: no trees or benches in or against it
+                    if footprints.iter().any(|o| o.grow(3.0).contains(q)) {
+                        continue;
+                    }
+                    let g = pt.e.ground(q.x, q.y);
+                    let sp = ["tree:maple", "tree:beech", "tree:oak"][((i * 7 + j * 3) as usize) % 3];
+                    pt.put("tree", sp, Vec3::new(q.x, g, q.y), [((i * 37 + j * 91) % 360) as f32, 0.0, 0.0], Vec3::splat(0.8), [1.0; 3], 0.0, false, d.clone());
+                    if (i + j) % 2 == 0 {
+                        let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
+                        let (_, size, cy) = super::kit::prop_m(&spec);
+                        let bq = q + ax * 2.2;
+                        let gb = pt.e.ground(bq.x, bq.y);
+                        let data = json!({"feature": "bench", "kit": {"x": spec}});
+                        let sp2 = spec.clone();
+                        pt.put_kit("bench", spec.key(), move || super::kit::prop_unit(&sp2), Vec3::new(bq.x, gb + cy, bq.y), [f.yaw_deg + 90.0, 0.0, 0.0], size, [1.0; 3], true, data);
+                    }
+                }
+            }
+            return;
+        }
         draw_patch(pt, &f.kind, Vec2::new(p.x, p.z), Vec2::new(s.x.max(2.0), s.z.max(2.0)), f.yaw_deg, surface);
         return;
     }

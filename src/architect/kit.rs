@@ -112,6 +112,20 @@ impl Kb {
         }
     }
 
+    /// `quad_uv` with a colour per corner (raw, not converted from sRGB).
+    pub fn quad_uv_cols(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: Vec3, m: &Mat, cols: [Vec3; 4]) {
+        let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
+        if face.length_squared() < 1e-10 {
+            return;
+        }
+        let i: Vec<u32> = (0..4).map(|q| self.v(p[q], n, uv[q], &Mat { col: cols[q], ..*m }, 1.0)).collect();
+        if face.dot(n) >= 0.0 {
+            self.m.quad(i[0], i[1], i[2], i[3]);
+        } else {
+            self.m.quad(i[0], i[3], i[2], i[1]);
+        }
+    }
+
     pub fn tri_uv(&mut self, p: [Vec3; 3], uv: [[f32; 2]; 3], n: Vec3, m: &Mat) {
         let face = (p[1] - p[0]).cross(p[2] - p[0]);
         if face.length_squared() < 1e-10 {
@@ -340,6 +354,11 @@ struct Style {
     asian: bool,
     /// near and far future: tall glazing, balconies with glass rails, fins, planted roofs
     future: bool,
+    /// a covered front porch with posts and railings (North American houses)
+    porch: bool,
+    /// the ground falls away a storey or more in front: the base is a lived-in garden level with its
+    /// own front door, and the door above opens onto a balcony instead of a long flight of steps
+    garden: bool,
 }
 
 fn wall_kind(name: &str) -> WallKind {
@@ -436,6 +455,16 @@ fn style(s: &KitSpec) -> Style {
     let curtain = wall == WallKind::Curtain || office;
     let shop = commercial && !curtain;
     let future = matches!(era, "near_future" | "far_future");
+    let porch = matches!(s.region.as_str(), "north_america" | "oceania")
+        && s.category == "residential"
+        && matches!(era, "early_modern" | "industrial" | "modern")
+        && s.floors <= 3
+        && !s.party_wall
+        && s.w >= 6.0
+        && matches!(wall, WallKind::Siding | WallKind::Brick | WallKind::Plaster | WallKind::Timber | WallKind::Stone)
+        && r.chance(0.75);
+    let garden = !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4 && !matches!(s.form.as_str(), "round" | "lighthouse" | "windmill" | "mill" | "capsule" | "cylinder_frame" | "tower_round");
+    let porch = porch && !garden;
     if asian {
         return Style {
             wall: WallKind::HalfTimber,
@@ -464,7 +493,9 @@ fn style(s: &KitSpec) -> Style {
             glass_tint: Vec3::new(0.95, 0.92, 0.84),
             door_drop: s.door_drop.clamp(0.0, 4.0),
             asian: true,
+            garden,
             future: false,
+            porch: false,
         };
     }
     Style {
@@ -502,9 +533,11 @@ fn style(s: &KitSpec) -> Style {
         shop,
         arched: matches!(s.region.as_str(), "middle_east" | "south_asia") || (era == "ancient" && r.chance(0.5)),
         glass_tint: if curtain { Vec3::new(0.55, 0.62, 0.66) } else { Vec3::new(0.9, 0.93, 0.92) },
-        door_drop: s.door_drop.clamp(0.0, 4.0),
+        door_drop: if porch { 0.0 } else { s.door_drop.clamp(0.0, 4.0) },
         asian: false,
         future,
+        porch,
+        garden,
     }
 }
 
@@ -656,6 +689,22 @@ fn opening(k: &mut Kb, st: &Style, f: &Face, n: Vec3, u0: f32, u1: f32, y0: f32,
             k.beam(at(u0 + 0.03, y0, leaf_d - 0.02), at(u0 + 0.03, y1, leaf_d - 0.02), n, 0.06, 0.05, &st.frame);
             k.beam(at(u1 - 0.03, y0, leaf_d - 0.02), at(u1 - 0.03, y1, leaf_d - 0.02), n, 0.06, 0.05, &st.frame);
             k.beam(at(u0, y1 - 0.03, leaf_d - 0.02), at(u1, y1 - 0.03, leaf_d - 0.02), n, 0.06, 0.05, &st.frame);
+            if st.garden {
+                // a balcony with a railing: the way in is on the garden level below
+                let bd = 1.1;
+                let bw = w * 0.5 + 0.7;
+                let c = (u0 + u1) * 0.5;
+                k.obox(at(c, y0 - 0.08, -bd * 0.5), [t, Vec3::Y, n], Vec3::new(bw, 0.08, bd * 0.5), &st.sill);
+                let rail = st.trim;
+                for (a, b) in [(at(c - bw, y0 + 1.0, -bd + 0.04), at(c + bw, y0 + 1.0, -bd + 0.04)), (at(c - bw, y0 + 1.0, -bd + 0.04), at(c - bw, y0 + 1.0, -0.05)), (at(c + bw, y0 + 1.0, -bd + 0.04), at(c + bw, y0 + 1.0, -0.05))] {
+                    k.beam(a, b, Vec3::Y, 0.06, 0.05, &rail);
+                }
+                let nb = ((bw * 2.0) / 0.12).floor() as usize;
+                for i in 0..=nb {
+                    let u = c - bw + i as f32 * bw * 2.0 / nb as f32;
+                    k.beam(at(u, y0, -bd + 0.04), at(u, y0 + 1.0, -bd + 0.04), -n, 0.025, 0.025, &rail);
+                }
+            } else {
             // steps down to the ground in front (at least one)
             let rise = 0.17;
             let nsteps = ((st.door_drop + 0.05) / rise).ceil().max(1.0) as usize;
@@ -666,6 +715,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Face, n: Vec3, u0: f32, u1: f32, y0: f32,
                 let sc = at((u0 + u1) * 0.5, (top + y0 - drop - 0.3) * 0.5, -(d0 + 0.15) - 0.15 * (i == 0) as u32 as f32 * 0.0);
                 let sm = if i == 0 { st.sill } else { Mat { layer: st.sill.layer, ..st.plinth } };
                 k.obox(sc, [t, Vec3::Y, n], Vec3::new(w * 0.5 + 0.25, (top - (y0 - drop - 0.3)) * 0.5, 0.15), &sm);
+            }
             }
             // a fanlight / canopy over front doors of better houses
             if st.lintels {
@@ -785,6 +835,119 @@ fn rail_ring(k: &mut Kb, b: &Block, y0: f32, y1: f32, out: f32, m: &Mat) {
     k.obox(Vec3::new(x1, cy, (z0 + z1) * 0.5), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(0.012, hy, (z1 - z0) * 0.5), m);
 }
 
+/// A covered front porch: board deck on a lattice skirt, turned posts, a railing with balusters, a shed roof
+/// and steps down to the ground in front of the door.
+fn porch(k: &mut Kb, st: &Style, s: &KitSpec, f: &Face, b: &Block) {
+    let n = f.n();
+    let t = f.t;
+    let len = f.len;
+    // the door is in the middle bay of the front (see facade)
+    let margin = (st.bay * 0.35).min(len * 0.2);
+    let nb = (((len - 2.0 * margin) / st.bay).round() as i32).max(1) as usize;
+    let bw = (len - 2.0 * margin) / nb as f32;
+    let door_u = margin + ((nb / 2) as f32 + 0.5) * bw;
+    let (u0, u1) = if len < 13.0 { (0.15, len - 0.15) } else { ((door_u - 3.2).max(0.15), (door_u + 3.2).min(len - 0.15)) };
+    let depth = 2.4f32;
+    let at = |u: f32, d: f32, y: f32| f.o + t * u + n * d + Vec3::Y * (y + b.y0);
+    let ground = -s.door_drop.max(0.2);
+    let deck_y = -0.03;
+    let boards = Mat::new(M_WOOD, [0.46, 0.44, 0.41]);
+    let trim = st.trim;
+    let post_col = Mat::new(M_PAINT, [0.92, 0.91, 0.88]);
+    // deck and its fascia
+    let c = at((u0 + u1) * 0.5, depth * 0.5, deck_y - 0.1);
+    k.obox(c, [t, Vec3::Y, n], Vec3::new((u1 - u0) * 0.5, 0.1, depth * 0.5), &boards);
+    // lattice skirt under the deck, down to the ground
+    if deck_y - 0.2 - ground > 0.05 {
+        let sk = Mat::new(M_PAINT, [0.85, 0.84, 0.8]).layer(1);
+        let hy = (deck_y - 0.2 - ground + 0.1) * 0.5;
+        let cy = deck_y - 0.2 - hy;
+        k.obox(at((u0 + u1) * 0.5, depth - 0.05, cy), [t, Vec3::Y, n], Vec3::new((u1 - u0) * 0.5, hy, 0.03), &sk);
+        for u in [u0 + 0.03, u1 - 0.03] {
+            k.obox(at(u, depth * 0.5, cy), [t, Vec3::Y, n], Vec3::new(0.03, hy, depth * 0.5), &sk);
+        }
+    }
+    // posts
+    let ph = 2.55f32;
+    let np = (((u1 - u0) / 2.6).ceil() as usize).max(1);
+    let posts: Vec<f32> = (0..=np).map(|i| u0 + 0.1 + (u1 - u0 - 0.2) * i as f32 / np as f32).collect();
+    for &u in &posts {
+        k.obox(at(u, depth - 0.15, ph * 0.5), [t, Vec3::Y, n], Vec3::new(0.075, ph * 0.5, 0.075), &post_col);
+        k.obox(at(u, depth - 0.15, 0.08), [t, Vec3::Y, n], Vec3::new(0.11, 0.08, 0.11), &post_col);
+    }
+    // beam and the shed roof
+    k.obox(at((u0 + u1) * 0.5, depth - 0.15, ph + 0.1), [t, Vec3::Y, n], Vec3::new((u1 - u0) * 0.5, 0.1, 0.1), &trim);
+    let (ry0, ry1) = (ph + 0.55, ph + 0.22);
+    let (ra, rb) = (at(u0 - 0.2, 0.0, ry0), at(u1 + 0.2, 0.0, ry0));
+    let (rc, rd) = (at(u1 + 0.2, depth + 0.3, ry1), at(u0 - 0.2, depth + 0.3, ry1));
+    roof_plane(k, ra, rb, rc, rd, 0.1, &st.roof_mat, &Mat::new(M_WOOD, [0.75, 0.74, 0.7]), &trim);
+    // railing between the posts, open in front of the door
+    let rail = post_col;
+    for w in posts.windows(2) {
+        let (a, bb) = (w[0], w[1]);
+        if door_u > a && door_u < bb {
+            continue;
+        }
+        k.obox(at((a + bb) * 0.5, depth - 0.15, 0.92), [t, Vec3::Y, n], Vec3::new((bb - a) * 0.5 - 0.075, 0.035, 0.05), &rail);
+        k.obox(at((a + bb) * 0.5, depth - 0.15, 0.14), [t, Vec3::Y, n], Vec3::new((bb - a) * 0.5 - 0.075, 0.03, 0.045), &rail);
+        let nbal = ((bb - a) / 0.14).floor() as usize;
+        for j in 1..nbal {
+            let u = a + (bb - a) * j as f32 / nbal as f32;
+            k.obox(at(u, depth - 0.15, 0.53), [t, Vec3::Y, n], Vec3::new(0.018, 0.37, 0.018), &rail);
+        }
+    }
+    // steps down to the ground in front of the door
+    let rise = 0.17f32;
+    let nsteps = ((deck_y - ground) / rise).ceil().max(1.0) as usize;
+    for i in 0..nsteps {
+        let top = deck_y - (i + 1) as f32 * (deck_y - ground) / nsteps as f32 + 0.0;
+        let d0 = depth + i as f32 * 0.28;
+        let hy = (top - ground + 0.3) * 0.5;
+        k.obox(at(door_u, d0 + 0.14, top - hy), [t, Vec3::Y, n], Vec3::new(0.75, hy, 0.14), &boards);
+    }
+}
+
+/// The front of a garden level: where the ground falls a storey or more in front of the house, the base is
+/// faced like the walls above, with its own front door at the ground and windows either side, as hillside
+/// houses are built (a bare concrete base with a long stair up to the door reads as a house on a post).
+fn garden_level(k: &mut Kb, st: &Style, s: &KitSpec, f: &Face) {
+    let n = f.n();
+    let drop = s.door_drop.min(s.plinth);
+    let y0 = -drop;
+    let out = 0.08;
+    let at = |u: f32, y: f32, d: f32| f.o + f.t * u + Vec3::Y * y - n * d;
+    // the wall, over the plinth
+    k.rect_n(f.o + n * out, f.t, Vec3::Y, 0.0, f.len, y0 - 0.3, 0.0, Vec2::ZERO, &st.wall_mat, [0.6, 1.0], n);
+    let c = f.len * 0.5;
+    // door: leaf, frame, step
+    let (dw, dh) = (1.0f32, 2.1f32.min(drop - 0.15));
+    let dm = Mat { layer: ((dw * 10.0).round() as u32).min(255), ..st.door };
+    k.quad_uv([at(c - dw * 0.5, y0, -out - 0.01), at(c + dw * 0.5, y0, -out - 0.01), at(c + dw * 0.5, y0 + dh, -out - 0.01), at(c - dw * 0.5, y0 + dh, -out - 0.01)], [[0.0, 0.0], [dw, 0.0], [dw, dh], [0.0, dh]], n, &dm, [0.85, 0.85, 1.0, 1.0]);
+    for (a, b) in [(at(c - dw * 0.5 - 0.04, y0, -out - 0.03), at(c - dw * 0.5 - 0.04, y0 + dh + 0.04, -out - 0.03)), (at(c + dw * 0.5 + 0.04, y0, -out - 0.03), at(c + dw * 0.5 + 0.04, y0 + dh + 0.04, -out - 0.03)), (at(c - dw * 0.5 - 0.08, y0 + dh + 0.04, -out - 0.03), at(c + dw * 0.5 + 0.08, y0 + dh + 0.04, -out - 0.03))] {
+        k.beam(a, b, n, 0.08, 0.05, &st.frame);
+    }
+    k.obox(at(c, y0 - 0.12, -out - 0.3), [f.t, Vec3::Y, n], Vec3::new(dw * 0.5 + 0.3, 0.15, 0.3), &st.sill);
+    // windows either side
+    let (wh, sill) = (1.5f32.min(drop - 1.4), 0.9f32);
+    if wh > 0.5 && f.len > 6.0 {
+        let mut gm = Mat::new(M_GLASS, [1.0; 3]);
+        gm.col = st.glass_tint;
+        let ww = st.win_w.min(1.4);
+        gm.layer = ((ww * 10.0).round() as u32).min(255);
+        for u in [f.len * 0.2, f.len * 0.8] {
+            if (u - c).abs() < dw * 0.5 + ww * 0.5 + 0.5 {
+                continue;
+            }
+            let (a0, a1, b0, b1) = (u - ww * 0.5, u + ww * 0.5, y0 + sill, y0 + sill + wh);
+            k.quad_uv([at(a0, b0, -out - 0.01), at(a1, b0, -out - 0.01), at(a1, b1, -out - 0.01), at(a0, b1, -out - 0.01)], [[0.0, 0.0], [ww, 0.0], [ww, wh], [0.0, wh]], n, &gm, [1.0; 4]);
+            for (p, q) in [(at(a0, b0, -out - 0.03), at(a0, b1, -out - 0.03)), (at(a1, b0, -out - 0.03), at(a1, b1, -out - 0.03)), (at(a0, b1, -out - 0.03), at(a1, b1, -out - 0.03))] {
+                k.beam(p, q, n, 0.07, 0.05, &st.frame);
+            }
+            k.obox(at(u, b0 - 0.04, -out - 0.06), [f.t, Vec3::Y, n], Vec3::new(ww * 0.5 + 0.06, 0.04, 0.06), &st.sill);
+        }
+    }
+}
+
 fn block(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, r: &mut R) {
     let top = b.y0 + b.floors as f32 * b.fh;
     let (w, d) = (b.x1 - b.x0, b.z1 - b.z0);
@@ -833,6 +996,12 @@ fn block(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, r: &mut R) {
                 k.obox(c, [f.t, Vec3::Y, n], Vec3::new(0.06, (top - b.y0) * 0.5, 0.25), &fin);
             }
         }
+    }
+    if st.porch && b.front && b.y0.abs() < 0.01 {
+        porch(k, st, s, &faces[0], b);
+    }
+    if st.garden && b.front && b.y0.abs() < 0.01 {
+        garden_level(k, st, s, &faces[0]);
     }
     // quoins: alternating stones up each corner
     if st.quoins {
@@ -1588,7 +1757,15 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 ((oa, ob), (oa, ob))
             };
             let uv = [[da, va0.0], [da, va0.1], [db, vb0.1], [db, vb0.0]];
-            k.quad_uv(p, uv, n, &m, [1.0; 4]);
+            if m.id == M_CROP {
+                // fields: the vertex colour carries nearness to the edge (r) and the field's seed (g)
+                let edge = |ri: usize, cj: usize| if ri <= 1 || ri + 2 >= nrow || cj <= 1 || cj + 2 >= cols { 1.0 } else { 0.0 };
+                let g = ((s.seed >> 3) % 251) as f32 / 250.0;
+                let e = [edge(i, j), edge(i, j + 1), edge(i + 1, j + 1), edge(i + 1, j)];
+                k.quad_uv_cols(p, uv, n, &m, e.map(|r| Vec3::new(r, g, 0.0)));
+            } else {
+                k.quad_uv(p, uv, n, &m, [1.0; 4]);
+            }
         }
     }
     k.m

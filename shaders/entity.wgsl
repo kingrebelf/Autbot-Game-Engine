@@ -438,7 +438,8 @@ fn tiles(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     b *= 1.0 + 0.1 * n;
     // lichen and moss in patches
     let li = smoothstep(0.62, 0.9, vn(uv * 2.3, 135u) * 0.5 + 0.5 + 0.25 * n) * smoothstep(0.3, 0.7, vn(uv * 0.3, 136u) * 0.5 + 0.5);
-    b = mix(b, vec3f(0.36, 0.36, 0.22), li * 0.3);
+    // lichen relative to the tile's own tone, so dark glazed tiles do not turn green
+    b = mix(b, b * vec3f(1.1, 1.12, 0.72) + vec3f(0.012, 0.012, 0.004), li * 0.35);
     let bar = mix(1.0, barrel, 1.0 - smoothstep(0.02, 0.06, fw));
     var o = mt(b * mix(0.45, 1.0, lap) * mix(0.7, 1.0, bar), bar * 0.025 + (1.0 - fv) * 0.02, 0.8);
     o.ao = mix(0.5, 1.0, lap) * mix(0.75, 1.0, bar);
@@ -616,8 +617,32 @@ fn asphalt(uv: vec2f, base: vec3f, fw: f32, layer: u32, yellow: bool) -> Mt {
     return mt(b, grit * 0.002 - crack * 0.003, rough);
 }
 
-// fields: u along the rows, v across them (metres). layer = crop.
-fn crop(uv: vec2f, fw: f32, layer: u32) -> Mt {
+// fields: u along the rows, v across them (metres). layer = crop. info.r = nearness to the field edge
+// (1 on the boundary, fading over the first grid cell), info.g = the field's own random number.
+fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
+    let seed = info.g;
+    let uv = uv_in + vec2f(seed * 517.0, seed * 311.0);
+    var o = crop_rows(uv, fw, layer);
+    // each field its own tone, and broad patches (soil, moisture, lodging) that read from far away
+    let ft = seed - 0.5;
+    o.alb *= vec3f(1.0 + ft * 0.3, 1.0 + ft * 0.16, 1.0 - ft * 0.12);
+    let big = fbm_aa(uv * 0.025, 3u, 267u, 0.025, fw);
+    o.alb *= 0.9 + 0.2 * big;
+    // sprayer passes every 24 m: faint bands that survive distance
+    let spray = abs(fract(uv.y / 24.0) * 2.0 - 1.0);
+    o.alb *= 0.96 + 0.07 * smoothstep(0.75, 1.0, spray);
+    // the headland round the edge: trampled grass and bare soil where the machines turn
+    if (layer != 5u) {
+        let hn = vn(uv * 0.45, 268u) * 0.5 + 0.5;
+        let hl = smoothstep(0.5, 0.95, info.r + (hn - 0.5) * 0.35);
+        let head = mix(vec3f(0.065, 0.085, 0.03), vec3f(0.11, 0.085, 0.055), smoothstep(0.35, 0.75, hn));
+        o.alb = mix(o.alb, head, hl);
+        o.h *= 1.0 - hl;
+    }
+    return o;
+}
+
+fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     let n = fbm_aa(uv * 0.08, 4u, 261u, 0.08, fw);
     let n2 = fbm_aa(uv * 0.9, 3u, 262u, 0.9, fw);
     let soil = vec3f(0.13, 0.095, 0.065) * (0.8 + 0.35 * n2);
@@ -920,7 +945,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         case 46u: { m = paving(uv, base, fw, layer); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = green_roof(uv, base * 0.7, fw); }
-        case 57u: { m = crop(uv, fw, layer); }
+        case 57u: { m = crop(uv, fw, layer, base); }
         case 58u: { m = hedge(uv, base, fw); }
         default: {}
     }
