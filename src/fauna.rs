@@ -165,6 +165,12 @@ fn bird(m: &mut Mesh, lod: u32) {
     b.ellipsoid(Vec3::new(0.0, 0.122, 0.052), Vec3::splat(0.026), 0.0, nu.min(6), nv.min(4), &|u| belly.lerp(back * 0.8, smoothstep(-0.5, 0.1, u.y)));
     // tail
     b.fan(&[(Vec3::new(0.0, 0.068, -0.045), back * 0.7), (Vec3::new(-0.016, 0.066, -0.05), back * 0.7), (Vec3::new(-0.022, 0.060, -0.125), back * 0.5), (Vec3::new(0.022, 0.060, -0.125), back * 0.5), (Vec3::new(0.016, 0.066, -0.05), back * 0.7)], Vec3::Y);
+    // wings, folded away into the body until the bird flies (the shader opens and beats them)
+    for (side, part) in [(-1.0f32, 2), (1.0, 3)] {
+        b.layer = code(BIRD, true, part);
+        let w = |x: f32, z: f32| Vec3::new(x * side, 0.095, z);
+        b.fan(&[(w(0.02, 0.0), back), (w(0.02, 0.03), back), (w(0.10, 0.025), back * 0.8), (w(0.15, -0.015), back * 0.45), (w(0.10, -0.05), back * 0.6), (w(0.02, -0.04), back)], Vec3::Y);
+    }
     if lod == 0 {
         b.layer = code(BIRD, false, 1);
         b.tube(&[(Vec3::new(0.0, 0.120, 0.074), 0.008), (Vec3::new(0.0, 0.116, 0.102), 0.001)], 4, Vec3::new(0.70, 0.56, 0.18));
@@ -200,6 +206,14 @@ fn duck(m: &mut Mesh, lod: u32) {
     b.ellipsoid(Vec3::new(0.0, 0.190, 0.182), Vec3::new(0.037, 0.037, 0.051), 0.0, nu.min(8), nv.min(6), &|_| green);
     // (the bill is recoloured on a hen too)
     b.ellipsoid(Vec3::new(0.0, 0.176, 0.246), Vec3::new(0.021, 0.009, 0.034), 0.12, if lod == 0 { 6 } else { 4 }, if lod == 0 { 4 } else { 2 }, &|_| Vec3::new(0.74, 0.60, 0.12));
+    // wings, folded away until a duck flushes: grey-brown with the blue speculum and white bars
+    let wing = Vec3::new(0.42, 0.39, 0.35);
+    let spec = Vec3::new(0.12, 0.18, 0.55);
+    for (side, part) in [(-1.0f32, 2), (1.0, 3)] {
+        b.layer = code(DUCK, false, part);
+        let w = |x: f32, z: f32| Vec3::new(x * side, 0.10, z);
+        b.fan(&[(w(0.07, 0.0), wing), (w(0.07, 0.06), wing), (w(0.22, 0.07), wing), (w(0.40, 0.0), wing * 0.7), (w(0.30, -0.08), spec), (w(0.16, -0.09), spec), (w(0.07, -0.06), wing)], Vec3::Y);
+    }
 }
 
 fn heron(m: &mut Mesh, lod: u32) {

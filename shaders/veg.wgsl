@@ -168,6 +168,11 @@ fn fa_ry(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec
 fn fa_rz(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
 // the yaw that turns the model's forward (+Z) to the direction d (x, z)
 fn fa_head(d: vec2f) -> f32 { return atan2(-d.x, d.y + 1e-6); }
+// the unit heading (x, z) of a yaw, the inverse of fa_head
+fn fa_dir(a: f32) -> vec2f { return vec2f(-sin(a), cos(a)); }
+// which way is away from the camera, flat (x, z)
+fn fa_away(ipos: vec3f, cam: vec3f) -> vec2f { return normalize(ipos.xz - cam.xz + vec2f(1e-3, 0.0)); }
+fn wrap_pi(a: f32) -> f32 { return a - 6.2831853 * floor((a + 3.14159265) / 6.2831853); }
 // the k-th random place of an animal: x, z in -1..1, y in 0..1
 fn fa_pt(sid: u32, k: u32) -> vec3f {
     let h = sid * 2654435761u + k * 40503u;
@@ -176,7 +181,7 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f) -> FaunaPose {
     var o: FaunaPose;
     o.p = lp; o.n = nn; o.color = col; o.fade = 0.0;
     let sp = code >> 5u;
@@ -202,6 +207,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     var a = ang;
     var off = vec3f(0.0);
     var c = col;
+    var gone = 0.0;   // 0..1: fled out of sight
     let lum = dot(col, vec3f(0.3, 0.5, 0.2));
     if (sp == 0u) {
         // butterfly: wanders over a few metres of meadow, never straight, wings beating about nine times a second
@@ -263,37 +269,81 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let f = fract(q);
         let pa = fa_pt(sid, k).xz * 0.45;
         let pb = fa_pt(sid, k + 1u).xz * 0.45;
+        let pc = fa_pt(sid, k + 2u).xz * 0.45;
         let m = smoothstep(0.0, 0.22, f);
         off = vec3f(mix(pa.x, pb.x, m), 0.03 * scale * abs(sin(m * 9.42478)), mix(pa.y, pb.y, m));
         let pecks = rand_u(sid * 83u + k) < 0.65;
-        let stay = smoothstep(0.25, 0.35, f);
-        a = fa_head(pb - pa) + select(0.7 * sin(t * 1.9 + ph) * stay, 0.0, pecks);
+        let stay = smoothstep(0.25, 0.35, f) * (1.0 - smoothstep(0.78, 0.88, f));
+        // (it turns to the next hop before it makes it, not in one frame)
+        let hd = mix(normalize(pb - pa + vec2f(1e-4, 0.0)), normalize(pc - pb + vec2f(1e-4, 0.0)), smoothstep(0.86, 1.0, f));
+        a = fa_head(hd) + select(0.7 * sin(t * 1.9 + ph) * stay, 0.0, pecks);
+        // the player: from a few metres off the bird flies up and away, and is gone by the time one is there
+        let fl = smoothstep(6.5, 2.8, d);
+        let aw = fa_away(ipos, cam);
+        if (fl > 0.0) {
+            let side = vec2f(-aw.y, aw.x) * (r2 - 0.5) * 6.0;
+            off += vec3f((aw * 13.0 + side).x * fl, smoothstep(0.0, 0.12, fl) * (0.4 + 4.5 * fl) + 0.06 * sin(t * 9.0 + ph) * fl, (aw * 13.0 + side).y * fl);
+            a = fa_head(mix(fa_dir(a), aw, smoothstep(0.0, 0.1, fl)));
+            gone = smoothstep(0.72, 1.0, fl);
+        }
+        let wing = smoothstep(0.0, 0.08, fl);
         if (part == 1u && pecks) {
             let x = clamp((f - 0.30) / 0.62, 0.0, 1.0);
             let s = sin(x * 9.42478);
             let piv = vec3f(0.0, uv.x, uv.y) * scale;
-            p = fa_rx(p - piv, 0.95 * s * s) + piv;
-            n = fa_rx(n, 0.95 * s * s);
+            let pk = 0.95 * s * s * (1.0 - wing);
+            p = fa_rx(p - piv, pk) + piv;
+            n = fa_rx(n, pk);
+        }
+        if (part >= 2u) {
+            // folded into the body on the ground; spread and beating about fifteen times a second in the air
+            let root = vec3f(sign(lp.x) * 0.02, 0.095, 0.0) * scale;
+            let th = sign(lp.x) * (0.25 + 0.85 * sin(t * 95.0 + ph * 7.0));
+            p = root + fa_rz((p - root) * wing, th);
+            n = fa_rz(n, th);
         }
         if (tinted) {
             // a flock is of one kind: sparrow-brown as built, dove grey, or dark as a starling
-            let fl = rand_u(u32(i32(floor(ipos.x / 24.0)) + 4096) * 73u + u32(i32(floor(ipos.z / 24.0)) + 4096) * 9176u);
-            if (fl > 0.45) { c = mix(col, vec3f(lum) * vec3f(1.05, 1.12, 1.25), 0.85); }
-            if (fl > 0.72) { c = col * vec3f(0.30, 0.32, 0.38); }
+            let fk = rand_u(u32(i32(floor(ipos.x / 24.0)) + 4096) * 73u + u32(i32(floor(ipos.z / 24.0)) + 4096) * 9176u);
+            if (fk > 0.45) { c = mix(col, vec3f(lum) * vec3f(1.05, 1.12, 1.25), 0.85); }
+            if (fk > 0.72) { c = col * vec3f(0.30, 0.32, 0.38); }
         }
     } else if (sp == 4u) {
         // duck: rides the water head to wind, drifts, turns its head, now and then dips it
         here = (1.0 - smoothstep(0.35, 0.8, snow)) * (1.0 - 0.6 * winter);
         off = vec3f(1.3 * sin(t * 0.06 + ph), 0.012 * sin(t * 1.4 + ph * 4.0), 1.3 * sin(t * 0.045 + ph * 2.3));
         a = 1.9075 + (r2 - 0.5) * 0.9 + 0.3 * sin(t * 0.13 + ph * 3.0);
+        // the player: ducks paddle off from a dozen metres, and about a third take wing and leave
+        let fl = smoothstep(13.0, 5.0, d);
+        let aw = fa_away(ipos, cam);
+        let flush = rand_u(sid * 97u + 1u) < 0.35;
+        let wary = smoothstep(0.0, 0.15, fl);
+        var up = 0.0;
+        if (fl > 0.0) {
+            a = fa_head(mix(fa_dir(a), aw, wary));
+            if (flush) {
+                up = smoothstep(0.15, 1.0, fl);
+                off += vec3f(aw.x * (3.0 * fl + 16.0 * up), 6.0 * up * up + 0.25 * smoothstep(0.15, 0.3, fl), aw.y * (3.0 * fl + 16.0 * up));
+                gone = smoothstep(0.75, 1.0, fl);
+            } else {
+                off += vec3f(aw.x * 9.0 * fl, 0.0, aw.y * 9.0 * fl);
+            }
+        }
         if (part == 1u) {
             let piv = vec3f(0.0, uv.x, uv.y) * scale;
-            let dab = smoothstep(0.86, 0.95, sin(t * 0.21 + ph * 5.0));
-            let turn = 0.7 * sin(t * 0.37 + ph * 7.0) * (1.0 - dab);
+            let dab = smoothstep(0.86, 0.95, sin(t * 0.21 + ph * 5.0)) * (1.0 - wary);
+            let turn = 0.7 * sin(t * 0.37 + ph * 7.0) * (1.0 - dab) * (1.0 - wary);
             p = fa_rx(fa_ry(p - piv, turn), dab * 1.2) + piv;
             n = fa_rx(fa_ry(n, turn), dab * 1.2);
         }
-        let roll = 0.045 * sin(t * 1.15 + ph * 2.0);
+        if (part >= 2u) {
+            let wing = select(0.0, smoothstep(0.1, 0.2, fl), flush);
+            let root = vec3f(sign(lp.x) * 0.07, 0.10, 0.0) * scale;
+            let th = sign(lp.x) * (0.2 + 0.9 * sin(t * 50.0 + ph * 7.0));
+            p = root + fa_rz((p - root) * wing, th);
+            n = fa_rz(n, th);
+        }
+        let roll = 0.045 * sin(t * 1.15 + ph * 2.0) * (1.0 - step(0.01, up));
         p = fa_rz(p, roll);
         n = fa_rz(n, roll);
         // half of them are hens: buff brown, every feather dark-centred (a mottle per vertex), a darker crown and
@@ -320,7 +370,22 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         if (tinted && rand_u(sid * 89u + 5u) < 0.35) { c = mix(col, vec3f(0.88, 0.88, 0.85), 0.9); }
     } else {
         // deer: grazes with its head down for a while, then looks up; the tail flicks
-        let graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
+        var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
+        // the player: heads come up and turn to watch from about 40 m; nearer than about 20 m the deer bounds
+        // away, white tail raised, and is gone into the cover
+        let aw = fa_away(ipos, cam);
+        let al = smoothstep(40.0, 26.0, d);
+        let fl = smoothstep(22.0, 10.0, d);
+        let run = smoothstep(0.0, 0.08, fl);
+        graze *= 1.0 - al;
+        a = fa_head(mix(fa_dir(a), aw, run));
+        off += vec3f(aw.x, 0.0, aw.y) * 30.0 * fl;
+        gone = smoothstep(0.7, 1.0, fl);
+        // the gait: a bound, forelegs together and hind legs together, the body rocking
+        let gp = t * 2.1 + ph;
+        off.y += 0.30 * scale * run * abs(sin(gp * 3.14159));
+        var look = wrap_pi(fa_head(-aw) - a);
+        look = clamp(look, -1.3, 1.3) * al * (1.0 - run);
         if (part == 1u || part == 2u) {
             if (part == 2u) {
                 // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
@@ -329,14 +394,30 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
                 n = fa_rx(n, -1.30 * graze);
             }
             let piv = vec3f(0.0, uv.x, uv.y) * scale;
-            let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0);
-            let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph);
+            let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0) * (1.0 - al) + look;
+            let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph) * (1.0 - al) - 0.25 * run;
             p = fa_ry(fa_rx(p - piv, down), turn) + piv;
             n = fa_ry(fa_rx(n, down), turn);
         } else if (part == 3u) {
-            let fl = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0));
-            p.x += (uv.x * scale - p.y) * 0.8 * fl;
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            let fk = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0)) * (1.0 - al);
+            p.x += (uv.x * scale - p.y) * 0.8 * fk;
+            // (raised when alarmed: the white flag)
+            p = fa_rx(p - piv, -1.9 * max(run, 0.5 * al)) + piv;
+            n = fa_rx(n, -1.9 * max(run, 0.5 * al));
+        } else if (part >= 4u) {
+            let hind = part >= 6u;
+            let lph = select(0.0, 0.5, hind) + select(0.0, 0.09, (part & 1u) == 1u);
+            let sw = run * 0.75 * sin((gp + lph) * 6.2831853);
+            let piv = vec3f(0.0, uv.x, uv.y) * scale;
+            p = fa_rx(p - piv, sw) + piv;
+            n = fa_rx(n, sw);
         }
+        // the body rocks over the bound
+        let rock = 0.14 * run * sin(gp * 6.2831853);
+        let hip = vec3f(0.0, 0.8, 0.0) * scale;
+        p = fa_rx(p - hip, rock) + hip;
+        n = fa_rx(n, rock);
         if (tinted) {
             // the coat (the mesh colour is the pattern: r pale underside, g white, b dark)
             let coat = vec3f(0.31, 0.22, 0.155);
@@ -347,7 +428,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     o.p = fa_ry(p, a) + off;
     o.n = fa_ry(n, a);
     o.color = c;
-    o.fade = clamp((here * 1.2 - r3) * 6.0, 0.0, 1.0) * (1.0 - smoothstep(far * 0.8, far, d));
+    o.fade = clamp((here * 1.2 - r3) * 6.0, 0.0, 1.0) * (1.0 - smoothstep(far * 0.8, far, d)) * (1.0 - gone);
     return o;
 }
 
@@ -370,7 +451,7 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.imp_r = 0.0;
     o.sea = vec4f(0.0);
     let sun_h = dot(G.sun_true.xyz, trot * vec3f(0.0, 1.0, 0.0));
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w);
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
