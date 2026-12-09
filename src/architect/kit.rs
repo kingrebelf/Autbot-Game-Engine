@@ -2052,3 +2052,25 @@ mod tests {
         assert_ne!(a.key(), b.key());
     }
 }
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    #[test]
+    fn bridge_faces_point_out() {
+        let edges: Vec<[[f32; 3]; 2]> = (0..6).map(|i| [[i as f32 * 3.0, 5.0, -3.0], [i as f32 * 3.0, 5.0, 3.0]]).collect();
+        let s = BridgeSpec { kind: "stone".into(), edges, ground: vec![0.0; 6], seed: 1 };
+        let m = bridge(&s);
+        // side faces of the deck and parapets face away from the road
+        let (mut neg, mut pos) = (0, 0);
+        for t in m.indices.chunks(3) {
+            let p: Vec<Vec3> = t.iter().map(|&i| Vec3::from(m.vertices[i as usize].pos)).collect();
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+            let c = (p[0] + p[1] + p[2]) / 3.0;
+            if n.z.abs() > 0.9 && c.z.abs() > 2.9 {
+                if c.z * n.z > 0.0 { neg += 1 } else { pos += 1 }
+            }
+        }
+        assert!(neg > 0 && pos == 0, "side faces: {neg} outward, {pos} inward");
+    }
+}
