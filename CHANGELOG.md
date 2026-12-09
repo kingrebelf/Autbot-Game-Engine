@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Bison, gazelles and stags that look the part
+- Bison have their own build: a deep, woolly, near-black forehand with the hump over the shoulders, a massive
+  low-carried head with short curved horns and a beard, short thick legs with shaggy chaps, and smaller brown
+  hindquarters. Seen across the prairie they no longer read as tall brown horses.
+- Antelope are slender gazelles: sandy fawn with a white belly, a dark band along the lower flank and ringed lyre
+  horns. About four deer in ten are stags with antlers, and deer show a pale rump patch.
+- Animals no longer swing round you when you circle them: each runs along a line of its own (its herd's), and
+  turns only where a new line points further from you. They also run only while you come on; stop, and they stop
+  and stand watching you instead of running on the spot.
+- Shoals of fish cast shadows on the bed again, which is how they show in clear, bright shallows.
+
 ### Animals notice you, and more of them
 - Ground birds fly off when you come within a few metres, ducks paddle away or take off, deer and antelope look
   up and then bound away with their tails raised, bison move off only when you are very close, and fish dart away.

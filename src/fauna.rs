@@ -304,8 +304,8 @@ fn deer(m: &mut Mesh, lod: u32) {
     let dark = Vec3::Z;
     let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [0.0; 2] };
     // trunk: ribcage and haunch
-    b.ellipsoid(Vec3::new(0.0, 0.84, 0.20), Vec3::new(0.17, 0.21, 0.36), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)));
-    b.ellipsoid(Vec3::new(0.0, 0.86, -0.28), Vec3::new(0.175, 0.215, 0.30), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)).lerp(white, smoothstep(-0.86, -0.97, u.z) * smoothstep(0.6, -0.2, u.y)));
+    b.ellipsoid(Vec3::new(0.0, 0.84, 0.17), Vec3::new(0.17, 0.21, 0.37), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)));
+    b.ellipsoid(Vec3::new(0.0, 0.86, -0.25), Vec3::new(0.175, 0.215, 0.31), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)).lerp(white, smoothstep(-0.62, -0.86, u.z) * smoothstep(0.75, 0.1, u.y.abs())));
     // legs (one part each, swung at the hip): upper limb, cannon, hoof
     for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
         let knee = if hind { Vec3::new(x, 0.42, z - 0.10) } else { Vec3::new(x, 0.42, z + 0.01) };
@@ -334,6 +334,37 @@ fn deer(m: &mut Mesh, lod: u32) {
     for side in [-1.0f32, 1.0] {
         b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
     }
+    // What only some grazers wear, all riding on the head (the shader shows each on its own kind):
+    // a stag's antlers, a bison's short curved horns and beard, a gazelle's ringed lyre horns.
+    for side in [-1.0f32, 1.0] {
+        let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);
+        b.layer = code(DEER, true, 8);
+        if lod == 0 {
+            b.tube(&[(v(0.035, 1.345, 0.685), 0.014), (v(0.09, 1.44, 0.64), 0.012), (v(0.15, 1.54, 0.66), 0.010), (v(0.16, 1.63, 0.72), 0.008), (v(0.13, 1.70, 0.78), 0.004)], 3, Vec3::ZERO);
+            b.tube(&[(v(0.075, 1.41, 0.648), 0.008), (v(0.08, 1.45, 0.76), 0.003)], 3, Vec3::ZERO);
+            b.tube(&[(v(0.15, 1.55, 0.665), 0.007), (v(0.155, 1.67, 0.625), 0.003)], 3, Vec3::ZERO);
+        } else {
+            b.tube(&[(v(0.035, 1.345, 0.685), 0.016), (v(0.15, 1.54, 0.66), 0.012), (v(0.13, 1.70, 0.78), 0.005)], 3, Vec3::ZERO);
+        }
+        b.layer = code(DEER, true, 9);
+        b.tube(&[(v(0.05, 1.32, 0.70), 0.018), (v(0.11, 1.32, 0.70), 0.014), (v(0.15, 1.36, 0.71), 0.009), (v(0.14, 1.41, 0.73), 0.003)], if lod == 0 { 4 } else { 3 }, Vec3::ZERO);
+        b.layer = code(DEER, true, 10);
+        if lod == 0 {
+            b.tube(&[(v(0.025, 1.345, 0.69), 0.014), (v(0.04, 1.42, 0.655), 0.012), (v(0.05, 1.50, 0.64), 0.009), (v(0.04, 1.57, 0.65), 0.006), (v(0.03, 1.61, 0.675), 0.002)], 3, Vec3::ZERO);
+        } else {
+            b.tube(&[(v(0.025, 1.345, 0.69), 0.016), (v(0.05, 1.50, 0.64), 0.011), (v(0.03, 1.61, 0.675), 0.003)], 3, Vec3::ZERO);
+        }
+    }
+    b.layer = code(DEER, true, 11);
+    b.ellipsoid(Vec3::new(0.0, 1.17, 0.75), Vec3::new(0.035, 0.07, 0.04), 0.0, nu.min(6), nv.min(4), &|_| dark);
+    // A bison's own trunk (in place of the deer's two ellipsoids, which no stretching makes into one): deepening
+    // from a small rump to a deep chest, the back rising in one line to the hump over the shoulders.
+    b.layer = code(DEER, true, 12);
+    b.uv = [0.0; 2];
+    let ring: [(f32, f32, f32); 10] = [(-0.90, 0.86, 0.03), (-0.86, 0.85, 0.17), (-0.74, 0.83, 0.25), (-0.50, 0.81, 0.29), (-0.20, 0.80, 0.33), (0.12, 0.80, 0.38), (0.42, 0.79, 0.39), (0.66, 0.77, 0.33), (0.80, 0.76, 0.20), (0.86, 0.76, 0.03)];
+    let pts: Vec<(Vec3, f32)> = ring.iter().map(|&(z, y, r)| (Vec3::new(0.0, y, z), r)).collect();
+    b.tube(&pts, if lod == 0 { 9 } else { 6 }, Vec3::ZERO);
+    b.ellipsoid(Vec3::new(0.0, 0.95, 0.30), Vec3::new(0.23, 0.41, 0.55), 0.0, nu.min(8), nv.min(6), &|_| Vec3::ZERO);
 }
 
 /// The two meshes of the archetype (near, far): every animal in one, told apart by the vertex layer.
@@ -626,7 +657,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                                     continue;
                                 }
                                 let lm = (inv * (wd * (radius + hm as f64) - geo.origin)).as_vec3();
-                                let size = if hab.grazer == BISON { 1.30 + 0.25 * rnd(400 + b) } else { 0.74 + 0.16 * rnd(400 + b) };
+                                let size = if hab.grazer == BISON { 1.12 + 0.22 * rnd(400 + b) } else { 0.74 + 0.16 * rnd(400 + b) };
                                 push(grazer(lm, hab.grazer, facing + (rnd(500 + b) - 0.5) * 0.4, size), out);
                             }
                             continue;

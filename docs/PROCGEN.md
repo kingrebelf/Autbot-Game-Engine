@@ -453,9 +453,13 @@ motion (flight paths, wing beats, pecking, drifting, grazing, walking, darting) 
 from the time, the camera position and the animal's own seed, so nothing is simulated and animals cost nothing
 where none are in view. Animals react to the player: ground birds fly off within a few metres; ducks paddle away
 or flush; deer and antelope look up, then bound off with the tail raised; bison only move off when very close;
-fish dart away. Butterflies, dragonflies and fireflies do not mind. Antelope and bison use the deer rig with
-their own proportions and coats; grazers walk slowly between grazing spots. A fled animal comes back when the
-player has gone. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
+fish dart away. Butterflies, dragonflies and fireflies do not mind. Each animal flees along one of four fixed
+directions of its own (a herd shares them), the one pointing most away from the player, so circling it does not
+swing it round; and it only runs while the player comes on (its motion is worked out from where the camera was
+the frame before): a player who stops finds it standing at a distance, watching. A fled animal comes back when the
+player has gone. Antelope (gazelles, with ringed horns, a white belly and a dark flank band) use the deer rig with
+their own proportions; bison have their own deep trunk with the hump, a beard, horns and short legs; four deer in
+ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
 --ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
 positions (see the test in `src/forest.rs`).
 

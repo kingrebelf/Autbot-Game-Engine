@@ -162,7 +162,9 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
 // species << 5 | recolour << 4 | part). Everything they do is worked out here from the time and the animal's
 // own seed: nothing is simulated. A vertex of another kind collapses.
 const MAT_FAUNA: u32 = 7u;
-struct FaunaPose { p: vec3f, n: vec3f, color: vec3f, fade: f32, glow: f32 };
+// pat: a coat pattern finer than the mesh, drawn per pixel (veg_shaded): x the height on the rig, y how much of
+// it applies here, z which pattern (0 none, 1 a gazelle's flank)
+struct FaunaPose { p: vec3f, n: vec3f, color: vec3f, fade: f32, glow: f32, pat: vec3f };
 fn fa_rx(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
 fn fa_ry(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c); }
 fn fa_rz(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
@@ -173,32 +175,76 @@ fn fa_dir(a: f32) -> vec2f { return vec2f(-sin(a), cos(a)); }
 // which way is away from the camera, flat (x, z)
 fn fa_away(ipos: vec3f, cam: vec3f) -> vec2f { return normalize(ipos.xz - cam.xz + vec2f(1e-3, 0.0)); }
 fn wrap_pi(a: f32) -> f32 { return a - 6.2831853 * floor((a + 3.14159265) / 6.2831853); }
-// The deer rig stretched into another grazer (q: a point of the rig at scale 1, part: which moving part).
-// Antelope: slimmer, on longer legs. Bison: a deep broad forehand with the hump over the shoulders, smaller
-// hindquarters, short thick legs, a massive head.
+fn fa_rot2(v: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(v.x * c - v.y * s, v.x * s + v.y * c); }
+// Which way an animal runs from the camera: of four fixed directions of its own (s: its seed, or its herd's), the
+// one that points most away. Circling it does not swing it round after you: it holds its line, and only where two
+// of the directions meet does it change course, sideways to you, never back towards you.
+fn fa_flee(ipos: vec3f, cam: vec3f, s: u32) -> vec2f {
+    let aw = fa_away(ipos, cam);
+    let a0 = rand_u(s * 13u + 5u) * 1.5707963;
+    var acc = vec2f(0.0);
+    for (var k = 0u; k < 4u; k++) {
+        let dk = fa_dir(a0 + f32(k) * 1.5707963);
+        let w = max(dot(aw, dk), 0.0);
+        let w2 = w * w;
+        acc += dk * (w2 * w2) * (w2 * w2);
+    }
+    return normalize(acc + aw * 1e-3);
+}
+// A bison's own trunk (part 12 of the rig) made woolly: over the forehand each vertex stands out a little by
+// its own amount, so the outline is lumpy rather than smooth.
+fn gz_bison_wool(q: vec3f) -> vec3f {
+    let h = rand_u(u32(i32(floor(q.x * 400.0)) + 4096) * 73u + u32(i32(floor(q.y * 400.0)) + 4096) * 151u + u32(i32(floor(q.z * 400.0)) + 4096) * 997u);
+    let rd = normalize(vec2f(q.x, q.y - 0.8) + vec2f(0.0, 1e-4));
+    return vec3f(vec2f(q.x * 0.88, q.y) + rd * (h - 0.3) * 0.10 * smoothstep(-0.3, 0.2, q.z), q.z);
+}
+// The deer rig stretched into another grazer (q: a point of the rig at scale 1, part: which moving part; 1 for the
+// neck and the pivots of the head). Antelope: slimmer, on longer, thinner legs. Bison: a deep broad forehand with
+// the hump over the shoulders, smaller hindquarters, short thick legs with shaggy chaps in front, a short neck and
+// a massive head with small ears.
 fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
     var r = q;
+    let leg = part >= 4u && part <= 7u;
+    let head = part == 2u || (part >= 8u && part <= 11u);
     if (kind == 1u) {
-        r.x *= 0.82;
-        r.y = select(q.y + 0.07, q.y * 1.16, q.y < 0.45);
-    } else if (kind == 2u) {
-        if (part >= 4u) {
-            // legs: thicker about their own line, not spread apart
-            let cx = sign(q.x) * 0.105;
-            r.x = cx * 1.25 + (q.x - cx) * 1.8;
-            r.z = q.z * 1.1 + (q.z - select(0.36, -0.40, part >= 6u)) * 0.6;
-        } else if (part == 2u) {
-            // the head, half as big again about the poll
-            r = vec3f(0.0, 1.26, 0.69 * 1.1) + (q - vec3f(0.0, 1.26, 0.69)) * 1.5;
-        } else {
-            let fore = smoothstep(-0.30, 0.20, q.z);
-            r.x *= 1.15 + 0.55 * fore;
-            // (the hindquarters lower and narrower than the forehand)
-            r.y = mix(0.84 + (q.y - 0.84) * 0.78, q.y, fore);
-            r.y += 0.32 * smoothstep(0.80, 1.05, q.y) * smoothstep(-0.25, 0.30, q.z) * (1.0 - smoothstep(0.50, 0.66, q.z));
-            r.z *= 1.1;
+        if (leg) {
+            let cx = sign(q.x) * 0.10;
+            let lz = select(0.36, -0.40, part >= 6u);
+            r.x = cx + (q.x - cx) * 0.72;
+            r.z = lz + (q.z - lz) * 0.8;
+        } else if (part == 0u || part == 3u) {
+            r.y = 0.85 + (q.y - 0.85) * 0.88;
         }
-        r.y = select(r.y - 0.11, r.y * 0.75, r.y < 0.45);
+        r.x *= 0.82;
+        r.y = select(r.y + 0.03, r.y * 1.066, r.y < 0.45);
+    } else if (kind == 2u) {
+        let base = vec3f(0.0, 0.88, 0.40);
+        let nb = vec3f(0.0, 0.84, 0.66);
+        let nk = vec3f(1.9, 1.0, 0.75);
+        if (leg) {
+            // short thick legs, the forelegs in shaggy chaps above the knee
+            let cx = sign(q.x) * 0.105;
+            let lz = select(0.36, -0.40, part >= 6u);
+            let chaps = select(0.0, smoothstep(0.38, 0.5, q.y), part <= 5u);
+            r.x = cx * 1.35 + (q.x - cx) * mix(select(1.8, 2.2, part >= 6u), 2.7, chaps);
+            r.z = lz * 1.45 + (q.z - lz) * mix(select(1.2, 1.7, part >= 6u), 2.3, chaps);
+            r.y = q.y * 0.70;
+        } else if (head) {
+            var h = q;
+            if (part == 2u && abs(q.x) > 0.045 && q.y > 1.32 && q.z < 0.71) {
+                let eb = vec3f(sign(q.x) * 0.06, 1.34, 0.67);
+                h = eb + (q - eb) * 0.45;
+            }
+            let poll = vec3f(0.0, 1.26, 0.69);
+            r = nb + (poll - base) * nk + (h - poll) * vec3f(1.6, 1.75, 1.4);
+        } else if (part == 1u) {
+            r = nb + (q - base) * nk;
+        } else if (part == 12u) {
+            r = gz_bison_wool(q);
+        } else {
+            // (the tail, at the end of the longer trunk)
+            r = vec3f(q.x * 1.2, q.y, q.z * 1.45);
+        }
     }
     return r;
 }
@@ -210,9 +256,9 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f) -> FaunaPose {
     var o: FaunaPose;
-    o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0;
+    o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0; o.pat = vec3f(0.0);
     let sp = code >> 5u;
     if (sp != ((packed >> 12u) & 7u)) { return o; }
     let far = fauna_far(sp, maxd);
@@ -325,7 +371,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let hd = mix(normalize(pb - pa + vec2f(1e-4, 0.0)), normalize(pc - pb + vec2f(1e-4, 0.0)), smoothstep(0.75, 1.0, f));
         a = fa_head(hd) + 0.15 * sin(t * 0.9 + ph * 3.0);
         let fl = smoothstep(5.0, 2.0, d);
-        let aw = fa_away(ipos, cam);
+        let aw = fa_rot2(fa_flee(ipos, cam, sh), (r2 - 0.5) * 0.5);
         off += vec3f(aw.x, -0.1, aw.y) * 3.5 * fl;
         a = fa_head(mix(fa_dir(a), aw, smoothstep(0.0, 0.2, fl)));
         let dart = (1.0 - smoothstep(0.0, 0.18, abs(f - 0.09) * 2.0)) + fl;
@@ -358,7 +404,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         a = fa_head(hd) + select(0.7 * sin(t * 1.9 + ph) * stay, 0.0, pecks);
         // the player: from a few metres off the bird flies up and away, and is gone by the time one is there
         let fl = smoothstep(6.5, 2.8, d);
-        let aw = fa_away(ipos, cam);
+        let aw = fa_flee(ipos, cam, sid);
         if (fl > 0.0) {
             let side = vec2f(-aw.y, aw.x) * (r2 - 0.5) * 6.0;
             off += vec3f((aw * 13.0 + side).x * fl, smoothstep(0.0, 0.12, fl) * (0.4 + 4.5 * fl) + 0.06 * sin(t * 9.0 + ph) * fl, (aw * 13.0 + side).y * fl);
@@ -394,7 +440,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         a = 1.9075 + (r2 - 0.5) * 0.9 + 0.3 * sin(t * 0.13 + ph * 3.0);
         // the player: ducks paddle off from a dozen metres, and about a third take wing and leave
         let fl = smoothstep(13.0, 5.0, d);
-        let aw = fa_away(ipos, cam);
+        let aw = fa_flee(ipos, cam, sid);
         let flush = rand_u(sid * 97u + 1u) < 0.35;
         let wary = smoothstep(0.0, 0.15, fl);
         var up = 0.0;
@@ -453,6 +499,9 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let kind = (packed >> 15u) & 3u;
         let bison = kind == 2u;
         let q0 = lp / scale;
+        // what only some wear: antlers on four stags in ten, horns on bison and on most gazelles, a bison's beard
+        let horned = rand_u(sid * 97u + 1u);
+        if ((part == 8u && !(kind == 0u && horned < 0.4)) || ((part == 9u || part == 11u) && !bison) || (part == 10u && !(kind == 1u && horned < 0.85)) || ((part == 12u) != bison && (part == 0u || part == 12u))) { return o; }
         p = gz_shape(q0, kind, part) * scale;
         var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
         if (bison) { graze = max(graze, 0.35); }
@@ -469,17 +518,29 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         a = fa_head(mix(normalize(wb - wa + vec2f(1e-4, 0.0)), normalize(wc - wb + vec2f(1e-4, 0.0)), smoothstep(0.80, 1.0, wf)));
         // the player: heads come up and turn to watch; nearer, the animal bounds away (a deer with its white tail
         // raised) and is gone into cover; antelope keep a wider distance in the open; bison only trot off a little
+        // It runs along a line of its own (its herd's, a little off), and only while you come on: if you stop, it stops
+        // too and stands watching; if you circle it, it holds its line. How it moves this frame comes from where the
+        // camera was the frame before, so the legs only go when the animal does.
         let aw = fa_away(ipos, cam);
         var al = smoothstep(40.0, 26.0, d);
-        var fl = smoothstep(22.0, 10.0, d);
+        var fr = vec2f(22.0, 10.0);
         var run_d = 30.0;
-        if (kind == 1u) { al = smoothstep(50.0, 34.0, d); fl = smoothstep(28.0, 12.0, d); run_d = 40.0; }
-        if (bison) { al = smoothstep(30.0, 18.0, d); fl = smoothstep(14.0, 6.0, d); run_d = 10.0; }
-        var run = smoothstep(0.0, 0.08, fl);
-        if (bison) { run *= 1.0 - smoothstep(0.85, 1.0, fl); } else { gone = smoothstep(0.7, 1.0, fl); }
-        graze *= 1.0 - al;
-        a = fa_head(mix(fa_dir(a), aw, run));
-        off += vec3f(aw.x, 0.0, aw.y) * run_d * fl;
+        if (kind == 1u) { al = smoothstep(50.0, 34.0, d); fr = vec2f(28.0, 12.0); run_d = 40.0; }
+        if (bison) { al = smoothstep(30.0, 18.0, d); fr = vec2f(14.0, 6.0); run_d = 10.0; }
+        let fl = smoothstep(fr.x, fr.y, d);
+        let flp = smoothstep(fr.x, fr.y, length(ipos - camp));
+        let hc = u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u;
+        let jit = (r2 - 0.5) * 0.7;
+        let fd = fa_rot2(fa_flee(ipos, cam, hc), jit);
+        let mv = fd * (run_d * fl) - fa_rot2(fa_flee(ipos, camp, hc), jit) * (run_d * flp);
+        let spd = length(mv);
+        let fled = smoothstep(0.0, 0.05, fl);
+        let run = smoothstep(0.004, 0.02, spd) * fled;
+        if (!bison) { gone = smoothstep(0.7, 1.0, fl); }
+        graze *= 1.0 - max(al, fled);
+        let face = select(fd, mv / max(spd, 1e-5), run > 0.5);
+        a = fa_head(normalize(mix(fa_dir(a), face, fled) + face * 1e-3));
+        off += vec3f(fd.x, 0.0, fd.y) * run_d * fl;
         // the gaits: a walk (each leg in turn) and a bound (forelegs together, hind legs together, the body rocking)
         let gp = t * select(2.1, 1.5, bison) + ph;
         let wp = t * 0.95 + ph;
@@ -487,35 +548,35 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         off.y += select(0.30, 0.10, bison) * scale * run * abs(sin(gp * 3.14159));
         var look = wrap_pi(fa_head(-aw) - a);
         look = clamp(look, -1.3, 1.3) * al * (1.0 - run);
-        if (part == 1u || part == 2u) {
-            if (part == 2u) {
+        if (part == 1u || part == 2u || (part >= 8u && part <= 11u)) {
+            if (part != 1u) {
                 // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
                 let poll = gz_shape(vec3f(0.0, 1.26, 0.69), kind, 1u) * scale;
                 let pd = -1.30 * graze + select(0.0, -0.45, bison) * (1.0 - graze);
                 p = fa_rx(p - poll, pd) + poll;
                 n = fa_rx(n, pd);
             }
-            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, 1u) * scale;
             let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0) * (1.0 - al) + look;
             let down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph) * (1.0 - al) - 0.25 * run + select(0.0, 0.75, bison) * (1.0 - graze) - 0.3 * step_ * (1.0 - graze);
             p = fa_ry(fa_rx(p - piv, down), turn) + piv;
             n = fa_ry(fa_rx(n, down), turn);
         } else if (part == 3u) {
-            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, 3u) * scale;
             let fk = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0)) * (1.0 - al);
             p.x += (piv.y - p.y) * 0.8 * fk;
             // (raised when alarmed: the white flag)
             let flag = select(-1.9 * max(run, 0.5 * al), 0.0, bison);
             p = fa_rx(p - piv, flag) + piv;
             n = fa_rx(n, flag);
-        } else if (part >= 4u) {
+        } else if (part >= 4u && part <= 7u) {
             let hind = part >= 6u;
             let right = (part & 1u) == 1u;
             let bound = sin((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853);
             // (walk: left hind, left fore, right hind, right fore, a quarter apart)
             let walk_ph = select(0.25, 0.0, hind) + select(0.0, 0.5, right);
             let sw = run * select(0.75, 0.45, bison) * bound + step_ * 0.32 * sin((wp + walk_ph) * 6.2831853);
-            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, select(1u, part, part >= 4u)) * scale;
+            let piv = gz_shape(vec3f(0.0, uv.x, uv.y), kind, part) * scale;
             p = fa_rx(p - piv, sw) + piv;
             n = fa_rx(n, sw);
         }
@@ -531,25 +592,33 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             var white = vec3f(0.84, 0.82, 0.78);
             var dark = vec3f(0.09, 0.07, 0.06);
             if (kind == 1u) {
-                // antelope: tawny back, a white belly with a sharp edge, half the herds with the dark flank band
-                // of a gazelle (one herd, one kind)
-                coat = vec3f(0.54, 0.38, 0.23);
-                pale = vec3f(0.86, 0.83, 0.78);
-                let gaz = rand_u(u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u) < 0.5;
-                if (gaz) { coat = vec3f(0.60, 0.44, 0.27); }
-                c = mix(coat, pale, smoothstep(0.35, 0.55, col.r));
-                if (gaz) { c = mix(c, vec3f(0.20, 0.13, 0.08), smoothstep(0.08, 0.2, col.r) * (1.0 - smoothstep(0.3, 0.45, col.r)) * step(-0.45, q0.z) * step(q0.z, 0.5)); }
+                // gazelle: a sandy fawn back, a white belly with a sharp edge and the dark band along the flank
+                // between them
+                coat = vec3f(0.50, 0.38, 0.26);
+                pale = vec3f(0.87, 0.85, 0.81);
+                c = mix(coat, pale, smoothstep(0.40, 0.55, col.r));
+                // (the white belly's edge and the band above it are narrower than the body's facets: drawn per pixel)
+                if (part == 0u) { o.pat = vec3f(q0.y, smoothstep(-0.5, -0.35, q0.z) * (1.0 - smoothstep(0.42, 0.55, q0.z)), 1.0); }
                 c = mix(mix(c, white, col.g), dark, col.b);
             } else if (bison) {
-                // bison: dark brown, the shaggy cape over the forequarters paler and warmer, the head near black
-                coat = vec3f(0.15, 0.11, 0.08);
-                let cape = smoothstep(-0.10, 0.20, q0.z) * smoothstep(0.62, 0.85, q0.y) * (1.0 - smoothstep(0.55, 0.65, q0.z));
-                c = mix(coat, vec3f(0.29, 0.21, 0.14), cape);
-                c = mix(c, vec3f(0.08, 0.065, 0.05), smoothstep(0.60, 0.70, q0.z) * smoothstep(1.0, 1.1, q0.y));
-                c = mix(c, coat * 0.8, col.r + col.g);
+                // bison: brown hindquarters, the woolly forehand, neck, chaps and head near black, a warmer crest of
+                // wool along the hump
+                c = mix(vec3f(0.30, 0.21, 0.135), vec3f(0.10, 0.075, 0.055), smoothstep(-0.35, 0.10, q0.z));
+                if (part == 1u || part == 4u || part == 5u) { c = vec3f(0.10, 0.075, 0.055); }
+                if (part == 2u) { c = vec3f(0.07, 0.055, 0.045); }
+                c = mix(c, c * 0.75, min(col.r + col.g, 1.0));
                 c = mix(c, dark, col.b);
             } else {
                 c = mix(mix(mix(coat, pale, col.r), white, col.g), dark, col.b);
+            }
+            if (part == 8u) {
+                // antler: brown bone, paler to the tips
+                c = mix(vec3f(0.33, 0.27, 0.20), vec3f(0.80, 0.75, 0.66), smoothstep(1.50, 1.70, q0.y));
+            } else if (part == 9u || part == 11u) {
+                c = vec3f(0.065, 0.055, 0.045);
+            } else if (part == 10u) {
+                // a gazelle's horn: dark, ringed for most of its length, the tip smooth
+                c = vec3f(0.11, 0.09, 0.07) * mix(0.65 + 0.7 * step(0.5, fract(q0.y * 55.0)), 1.0, smoothstep(1.54, 1.58, q0.y));
             }
         }
     }
@@ -579,11 +648,10 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.basis = vec3f(1.0, 0.0, 0.0);
     o.imp_r = 0.0;
     o.sea = vec4f(0.0);
-    // (fish and fireflies cast no shadow: a fish's on the bed is a speckle the shadow map cannot resolve)
-    let spc = (packed >> 12u) & 7u;
-    if (is_shadow && (spc == 2u || spc == 7u)) { return o; }
+    // (fireflies cast no shadow; a shoal's shadow on the bed is much of what shows it in clear water)
+    if (is_shadow && ((packed >> 12u) & 7u) == 2u) { return o; }
     let sun_h = dot(G.sun_true.xyz, trot * vec3f(0.0, 1.0, 0.0));
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l);
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -593,6 +661,9 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.color = pow(f.color, vec3f(2.2)) * (0.88 + 0.22 * rand_u(sid * 3u + 1u));
     o.fade = f.fade;
     o.imp.x = f.glow; // (fauna: emitted light, see veg_shaded)
+    o.imp.y = f.pat.x;
+    o.imp.z = f.pat.y;
+    o.imp.w = f.pat.z;
     o.opos = f.p;
     if (is_shadow) { o.opos = trot * f.p; }
     o.onormal = v.normal.xyz;
@@ -1540,9 +1611,16 @@ fn veg_alpha(i: VOut) -> f32 {
 }
 
 fn veg_shaded(i: VOut, front: bool) -> vec3f {
-    let m = veg_material(i, front, dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos));
+    var m = veg_material(i, front, dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos));
+    let fauna = (i.mat & 0xffu) == MAT_FAUNA;
+    if (fauna && i.imp.w > 0.5) {
+        // a gazelle's flank: white below, the dark band above it, the fawn back above that
+        let y = i.imp.y;
+        m.albedo = mix(m.albedo, vec3f(0.70, 0.67, 0.61), smoothstep(0.700, 0.690, y));
+        m.albedo = mix(m.albedo, vec3f(0.013, 0.008, 0.005), i.imp.z * smoothstep(0.695, 0.705, y) * (1.0 - smoothstep(0.755, 0.765, y)));
+    }
     // an animal's own light (a firefly): added to what it reflects
-    let glow = select(0.0, i.imp.x, (i.mat & 0xffu) == MAT_FAUNA);
+    let glow = select(0.0, i.imp.x, fauna);
     return shade(m, i) + i.color * glow;
 }
 
