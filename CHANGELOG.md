@@ -25,7 +25,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   or fences where the place has them.
 - Town streets and lanes (60 km/h or less) bridge water only, rivers included; over a dry dip they follow the ground
   instead of standing on a viaduct between the houses. Houses keep off river beds.
-- Stone bridges have segmental arches with dressed arch rings, and piers with cutwaters.
+- Stone bridges have segmental arches with dressed arch rings, and piers with cutwaters. Every bridge meets the land
+  on an abutment with wing walls; the deck end is never below the bank, and the road ramps onto it at 6% on an
+  embankment with 1:1.5 side slopes.
 - Near- and far-future towns: tall glazing, flats with slab balconies, glass towers with vertical fins, planted roofs.
 
 ### Rivers come out of the mountains

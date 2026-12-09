@@ -1577,7 +1577,17 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             // the cross product of the diagonals: robust for quads that are not quite flat
             let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };
-            let uv = [[da, oa], [da, ob], [db, ob], [db, oa]];
+            // verges: uvs by the true distance across (banks on fill are wider than their column)
+            let (va0, vb0) = if mid.abs() > hw {
+                let inner_is_a = oa.abs() < ob.abs();
+                let sg = mid.signum();
+                let wa = Vec2::new(p[1].x - p[0].x, p[1].z - p[0].z).length();
+                let wb = Vec2::new(p[2].x - p[3].x, p[2].z - p[3].z).length();
+                if inner_is_a { ((oa, oa + sg * wa), (oa, oa + sg * wb)) } else { ((ob - sg * wa, ob), (ob - sg * wb, ob)) }
+            } else {
+                ((oa, ob), (oa, ob))
+            };
+            let uv = [[da, va0.0], [da, va0.1], [db, vb0.1], [db, vb0.0]];
             k.quad_uv(p, uv, n, &m, [1.0; 4]);
         }
     }
@@ -1956,6 +1966,10 @@ pub struct BridgeSpec {
     pub seed: u64,
 }
 
+fn wid_of(l: Vec3, r: Vec3) -> f32 {
+    Vec3::new(r.x - l.x, 0.0, r.z - l.z).length()
+}
+
 pub fn bridge(s: &BridgeSpec) -> Mesh {
     let mut k = Kb::default();
     let stone = s.kind == "stone";
@@ -2095,6 +2109,59 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
                 k.tri_uv([Vec3::new(p0.x, ct, p0.z), Vec3::new(tip.x, ct, tip.z), Vec3::new(p1.x, ct, p1.z)], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], Vec3::Y, &cope);
             }
         }
+    }
+    // abutments: a solid block under each end, running back into the bank, with the parapets carried over
+    // it and wing walls splayed out and stepping down to the ground
+    for end in [0usize, n - 1] {
+        let (l, r) = pts(end);
+        let (lo, ro) = pts(if end == 0 { 1 } else { n - 2 });
+        let c = (l + r) * 0.5;
+        let co = (lo + ro) * 0.5;
+        let back = Vec3::new(c.x - co.x, 0.0, c.z - co.z).normalize_or(Vec3::X);
+        let across = Vec3::new(r.x - l.x, 0.0, r.z - l.z);
+        let wid = across.length();
+        let ax = across / wid.max(1e-3);
+        let g = ground(end);
+        let len = 5.0f32;
+        let top = c.y - 0.06;
+        let bot = g - 2.0;
+        if top - bot > 0.4 {
+            k.obox(c + back * (len * 0.5 - 0.3) + Vec3::Y * ((top + bot) * 0.5 - c.y), [ax, Vec3::Y, back], Vec3::new(wid * 0.5, (top - bot) * 0.5, len * 0.5), &body);
+        }
+        for sd in [-1.0f32, 1.0] {
+            let e = c + ax * sd * (wid * 0.5 - pw * 0.5);
+            // parapet over the abutment
+            k.obox(e + back * (len * 0.5 - 0.3) + Vec3::Y * (ph * 0.5), [ax, Vec3::Y, back], Vec3::new(pw * 0.5, ph * 0.5, len * 0.5), &body);
+            k.obox(e + back * (len * 0.5 - 0.3) + Vec3::Y * (ph + 0.04), [ax, Vec3::Y, back], Vec3::new(pw * 0.5 + 0.05, 0.04, len * 0.5), &cope);
+            // wing wall: splayed 30 degrees outward, stepping down towards the bank
+            let dir = (back * 0.87 + ax * sd * 0.5).normalize();
+            let start = e + back * (len - 0.3);
+            let steps = 4;
+            let wl = 6.0f32;
+            for i in 0..steps {
+                let f0 = i as f32 / steps as f32;
+                let f1 = (i + 1) as f32 / steps as f32;
+                let p = start + dir * (wl * (f0 + f1) * 0.5);
+                let wtop = c.y + ph - (c.y + ph - (g + 0.4)) * f1;
+                let wbot = g - 1.5;
+                if wtop - wbot < 0.2 {
+                    break;
+                }
+                let side = Vec3::Y.cross(dir).normalize_or(ax);
+                k.obox(Vec3::new(p.x, (wtop + wbot) * 0.5, p.z), [dir, Vec3::Y, side], Vec3::new(wl / steps as f32 * 0.5 + 0.05, (wtop - wbot) * 0.5, pw * 0.5 + 0.05), &body);
+                k.obox(Vec3::new(p.x, wtop + 0.04, p.z), [dir, Vec3::Y, side], Vec3::new(wl / steps as f32 * 0.5 + 0.08, 0.04, pw * 0.5 + 0.1), &cope);
+            }
+        }
+    }
+    // close the end arches: a spandrel face down to the ground at each end (the abutment face)
+    for end in [0usize, n - 1] {
+        let (l, r) = pts(end);
+        let (lo, ro) = pts(if end == 0 { 1 } else { n - 2 });
+        let c = (l + r) * 0.5;
+        let into = Vec3::new((lo + ro).x * 0.5 - c.x, 0.0, (lo + ro).z * 0.5 - c.z).normalize_or(Vec3::X);
+        let g = ground(end) - 2.0;
+        let q = [Vec3::new(l.x, g, l.z), Vec3::new(r.x, g, r.z), Vec3::new(r.x, r.y - 0.05, r.z), Vec3::new(l.x, l.y - 0.05, l.z)];
+        k.quad_uv(q, [[0.0, g], [wid_of(l, r), g], [wid_of(l, r), r.y], [0.0, l.y]], into, &body, [0.7, 0.7, 1.0, 1.0]);
     }
     k.m
 }

@@ -860,6 +860,37 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
         .collect();
     let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
     let bed = |i: usize, o: f32| plane(i, o.clamp(-hw, hw)) + lift[i];
+    // Bridge decks meet the banks: each end is at least as high as the road bed on the bank, the deck
+    // falls no steeper than 6% from there, and the road climbs onto a deck that stands above the bank
+    // on a ramp of the same grade.
+    let ramp_g = 0.06f32;
+    let row_of = |s: f32| ((s / len.max(0.1)) * n as f32).round().clamp(0.0, n as f32) as usize;
+    let spans: Vec<(f32, f32, f32, f32)> = r
+        .structures
+        .iter()
+        .filter(|st| st.kind == "bridge")
+        .map(|st| (st.from_m - 2.0, st.to_m + 2.0, bed(row_of(st.from_m - 2.0), 0.0), bed(row_of(st.to_m + 2.0), 0.0)))
+        .collect();
+    let deck_at = |s: f32| -> f32 {
+        let mut d = planned(s);
+        for &(a, b, ba, bb) in &spans {
+            if s >= a && s <= b {
+                d = d.max(ba - ramp_g * (s - a)).max(bb - ramp_g * (b - s));
+            }
+        }
+        d
+    };
+    let approach = |s: f32| -> f32 {
+        let mut m = f32::MIN;
+        for &(a, b, _, _) in &spans {
+            if s < a {
+                m = m.max(deck_at(a) - ramp_g * (a - s));
+            } else if s > b {
+                m = m.max(deck_at(b) - ramp_g * (s - b));
+            }
+        }
+        m
+    };
     let mut i0 = 0;
     while i0 < n {
         let i1 = (i0 + piece).min(n);
@@ -876,19 +907,31 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
             let tan = tan.normalize_or(Vec2::X);
             let side = Vec2::new(-tan.y, tan.x);
             let bridge = on_bridge(s);
-            let deck = planned(s);
+            let deck = deck_at(s);
             let mut row = vec![];
             for &o in &offs {
                 // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
                 // deck they would still show through it, as decals are drawn pulled towards the camera
-                let o2 = if bridge && o.abs() > hw + 0.01 { o.signum() * hw } else { o };
+                // the abutment (5 m back from each bridge end) is walled in stone; the bank starts behind it
+                let at_abutment = spans.iter().any(|&(a, b, _, _)| (s < a && a - s < 4.7) || (s > b && s - b < 4.7));
+                let o2 = if (bridge || at_abutment) && o.abs() > hw + 0.01 {
+                    o.signum() * hw
+                } else if o.abs() > hw + 0.01 {
+                    // where the road stands on fill (bridge approaches), the bank runs out at 1:1.5
+                    let e = p + side * o.signum() * hw;
+                    let top = (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12);
+                    let fill = top - pt.e.ground(e.x, e.y);
+                    o.signum() * (hw + (o.abs() - hw).max(fill * 1.5 + 0.3))
+                } else {
+                    o
+                };
                 let q = p + side * o2;
                 let a = o.abs();
                 // verges bank down below the grass, sidewalks stand a kerb above the carriageway
                 let y = if a > hw + 0.01 {
-                    if bridge { deck + 0.12 } else { pt.e.ground(q.x, q.y) - 0.3 }
+                    if bridge { deck + 0.12 } else if at_abutment { (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12) } else { pt.e.ground(q.x, q.y) - 0.3 }
                 } else {
-                    let top = if bridge { deck + 0.12 } else { bed(i, o) + 0.06 };
+                    let top = if bridge { deck + 0.12 } else { (bed(i, o) + 0.06).max(approach(s) + 0.12) };
                     top + if sidewalk > 0.0 && a > inner + 0.01 { 0.15 } else { 0.0 }
                 };
                 row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
@@ -921,7 +964,7 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
                 let (p, tan) = geom::poly_at(&xz, s);
                 let tan = tan.normalize_or(Vec2::X);
                 let side = Vec2::new(-tan.y, tan.x);
-                let deck = planned(s) + 0.12;
+                let deck = deck_at(s) + 0.12;
                 let (l, rr) = (p - side * hw, p + side * hw);
                 let g = pt.e.ground(p.x, p.y);
                 cur.0.push([to_local(Vec3::new(l.x, deck, l.y)).to_array(), to_local(Vec3::new(rr.x, deck, rr.y)).to_array()]);
