@@ -23,7 +23,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | built (medieval) |
 | 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | parked (medieval v1.1 placeholder: peened satin discs, faceted pommel button, black stitched grip, straight damaged blade, LOD0 <80k) |
 | 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | parked (medieval v1.2 placeholder: warm aged iron, beard shape, scanned oak, laced wrap) |
-| 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in review (medieval) |
+| 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | parked (medieval v1.2 placeholder: crisp planishing facets, sculptural fleur flanges, brighter satin, shared maps) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | on hold (modern v1.0 not good enough; rebuild with gun-forge once Moon-Pie is free) |
@@ -32,7 +32,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | queued |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | queued |
 | 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | in progress (modern: galvanized bucket) |
-| 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | queued |
+| 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | in progress (modern: glazed ceramic planter pot) |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | queued |
 | 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | queued |
 | 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | queued |
