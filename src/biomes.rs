@@ -59,8 +59,9 @@ pub const FAR_LAPSE: f32 = 1.0 / 3500.0;
 /// Twin of `far_tm` in planet.wgsl.
 #[allow(clippy::too_many_arguments)]
 pub fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> (f32, f32) {
-    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
-    let m = 0.45 + wet0 + 0.36 * nm + 0.30 * (phi * 11.31).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    let m = 0.45 + wet0 + 0.36 * nm + 0.38 * (phi * 11.31).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    // (dry land heats most: the desert belts are hot sand seas more than cooler stony ground)
+    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     // (where it is coldest the land lies under ice whatever falls: the moisture of the ice sheet's cells)
     (t, m + (0.5 - m) * (1.0 - smoothstep(0.02, 0.12, t)))
 }
@@ -69,13 +70,17 @@ pub fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, l
 /// of the site (measured after the border warp, `SHOWCASE_WARP`; so at least 25 km everywhere) and gives way to
 /// the planet's own climate (latitude bands, rain belts, rain shadows) over the next `SHOWCASE_SPAN` metres.
 pub const SHOWCASE_KEEP: f32 = 33_000.0;
-pub const SHOWCASE_SPAN: f32 = 32_000.0;
+pub const SHOWCASE_SPAN: f32 = 20_000.0;
 /// Most the border of the showcase region is pushed in or out by the showcase's own climate noises.
 pub const SHOWCASE_WARP: f32 = 8_000.0;
 /// Most cells moved beyond the showcase (`Climate::far_remap`; they fit in four spare words of the GPU body block).
 pub const FAR_REMAP: usize = 8;
-/// Lava fields are rare beyond the showcase: the lava noise is lowered by this much there.
-pub const FAR_LAVA: f32 = 0.55;
+/// Lava fields are rare beyond the showcase: the lava noise is lowered by this much there (none at all once the
+/// planet's climate has fully taken over).
+pub const FAR_LAVA: f32 = 1.2;
+/// Beyond the showcase the local noise (`ClimatePoint::local`) is lowered by this much: salt pans, which it places
+/// in dry basins, are rare on Earth, not the white crust of every flat desert.
+pub const FAR_LOCAL: f32 = 0.5;
 
 /// Move a climate of the planet's own (temperature, moisture) out of a showcase cell that holds another biome
 /// (`Climate::far_remap`), keeping its place inside the cell. Twin of `far_remap` in planet.wgsl.
@@ -1065,7 +1070,8 @@ impl Climate {
                     let ntf = fbm3(p, self.far_temp_kn.0, self.far_temp_kn.1, 3, seed ^ 0xc1);
                     let nmf = fbm3(p, self.far_moist_kn.0, self.far_moist_kn.1, 4, seed ^ 0xc2);
                     let f = far_remap(far_tm(lat.min(1.0).asin() * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, self.t0, self.grad, self.wet0), &self.far_remap);
-                    tm = (tm.0 + (f.0 - tm.0) * w, tm.1 + (f.1 - tm.1) * w);
+                    // (the temperature turns first: no ice and snow from a cold showcase region left in a hot land)
+                    tm = (tm.0 + (f.0 - tm.0) * w.sqrt(), tm.1 + (f.1 - tm.1) * w);
                     far = w;
                 }
             }
@@ -1073,7 +1079,7 @@ impl Climate {
         } else {
             self.planet_tm(lat, alt, nt, nm, [d1, d2, d3], lee, lift)
         };
-        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far, local: d2 }
+        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far, local: d2 - FAR_LOCAL * far }
     }
 
     /// The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see `point`).
@@ -2125,6 +2131,11 @@ mod tests {
         };
         assert_eq!(body_of(cpu, "pub fn azonal_weights", "\n    }\n"), body_of(src, "fn azonal_weights", "\n}\n"), "azonal rules differ between biomes.rs and planet.wgsl");
         assert_eq!(body_of(cpu, "pub fn point(&self", "\n    }\n"), body_of(src, "fn climate_point", "\n}\n"), "climate model differs between biomes.rs and planet.wgsl");
+        assert_eq!(body_of(cpu, "fn planet_tm(&self", "\n    }\n"), body_of(src, "fn planet_tm", "\n}\n"), "planet climate differs between biomes.rs and planet.wgsl");
+        assert_eq!(body_of(cpu, "pub fn far_tm(", "\n}\n"), body_of(src, "fn far_tm", "\n}\n"), "far climate differs between biomes.rs and planet.wgsl");
+        assert!(src.contains(&format!("smoothstep({:.1}, {:.1}, e)", SHOWCASE_KEEP, SHOWCASE_KEEP + SHOWCASE_SPAN)) && src.contains(&format!("-{SHOWCASE_WARP:.1}, {SHOWCASE_WARP:.1})")), "showcase border differs");
+        assert!(src.contains(&format!("const FAR_LAVA: f32 = {FAR_LAVA:?};")) && src.contains(&format!("const FAR_LOCAL: f32 = {FAR_LOCAL:?};")) && src.contains("const FAR_LAPSE: f32 = 1.0 / 3500.0;"));
+        assert!(src.contains(&format!("e < {FAR_REMAP}u")));
         // the variants inside a biome: the same fields, thresholds and limits on both sides
         assert!(src.contains(&format!("const VARY_VEC4: i32 = {VARY_VEC4};")));
         assert!(src.contains(&format!("rows: array<vec4f, {}>", 8 * LUT_CELLS * VARY_VEC4)));
@@ -2325,6 +2336,73 @@ mod showcase_probe {
         best.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
         for b in best.iter().take(10) {
             println!("{:2} biomes within 8 km, farthest {:6} m: lat {:.4} lon {:.4}  spawn {} at {:.0} m", b.0, -b.1, b.2, b.3, b.4, b.5);
+        }
+    }
+
+    /// (a map of the showcase world's biomes round the spawn, 2 x `MAP_KM` across: `cargo test --release biome_map -- --ignored`)
+    #[test]
+    #[ignore]
+    fn biome_map() {
+        let km: f64 = std::env::var("MAP_KM").ok().and_then(|v| v.parse().ok()).unwrap_or(80.0);
+        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let rules = ClimateRules { showcase_km: 2.5, ..Default::default() };
+        let body = BodyData::compile("t", 320_000.0, 244, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
+        let c = body.climate.as_ref().unwrap();
+        let site = crate::universe::Site::new(0, 320_000.0, SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
+        let n = 400u32;
+        let mut img = image::RgbImage::new(n, n);
+        let mut count: BTreeMap<&str, [u32; 3]> = BTreeMap::new();
+        for j in 0..n {
+            for i in 0..n {
+                let x = (i as f64 / n as f64 * 2.0 - 1.0) * km * 1000.0;
+                let z = (j as f64 / n as f64 * 2.0 - 1.0) * km * 1000.0;
+                let dir = site.dir(x, z);
+                let h = body.height_dir(dir, &[]);
+                let col = if h < body.sea_level {
+                    [30u8, 60, 120]
+                } else {
+                    let up = dir.as_vec3();
+                    let nrm = body.normal_dir(dir, &[], 30.0);
+                    let slope = 1.0 - nrm.dot(up);
+                    let cp = c.point(&body, WPos::from_d(dir * body.radius), up, h);
+                    let alt = (h - body.sea_level).max(0.0);
+                    let name = c.name(cp, alt, slope);
+                    let r = (x * x + z * z).sqrt();
+                    count.entry(name).or_default()[if r < 25_000.0 { 0 } else if r < 60_000.0 { 1 } else { 2 }] += 1;
+                    let hsh = name.bytes().fold(2166136261u32, |a, b| (a ^ b as u32).wrapping_mul(16777619));
+                    [(hsh & 255) as u8, (hsh >> 8 & 255) as u8, (hsh >> 16 & 255) as u8]
+                };
+                img.put_pixel(i, j, image::Rgb(col));
+            }
+        }
+        img.save("target/biome_map.png").unwrap();
+        for y in (0..GRID).rev() {
+            println!("m{y}: {}", (0..GRID).map(|x| format!("{:>14}", &BIOMES[c.cell_biome[y * GRID + x] as usize].name[..BIOMES[c.cell_biome[y * GRID + x] as usize].name.len().min(14)])).collect::<Vec<_>>().join(""));
+        }
+        println!("far remap {:?}", c.far_remap);
+        // the far desert belt: which cells its land falls in
+        let mut hist = [[0u32; GRID]; GRID];
+        let mut names: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut rng = procgen::Rng::new(5);
+        for _ in 0..40000 {
+            let z = rng.next() * 2.0 - 1.0;
+            let lat = z.asin().to_degrees().abs();
+            if !(12.0..34.0).contains(&lat) { continue; }
+            let a = rng.next() * std::f64::consts::TAU;
+            let r = (1.0 - z * z).sqrt();
+            let dir = DVec3::new(r * a.cos(), z, r * a.sin());
+            if dir.dot(site.up) > (90_000.0f64 / 320_000.0).cos() { continue; }
+            let h = body.height_dir(dir, &[]);
+            if h < body.sea_level { continue; }
+            let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
+            hist[((cp.moist * 8.0) as usize).min(7)][((cp.temp * 8.0) as usize).min(7)] += 1;
+            *names.entry(c.name(cp, (h - body.sea_level).max(0.0), 0.0)).or_default() += 1;
+        }
+        for y in (0..GRID).rev() { println!("h{y}: {:?}", hist[y]); }
+        println!("{names:?}");
+        for (k, v) in &count {
+            let hsh = k.bytes().fold(2166136261u32, |a, b| (a ^ b as u32).wrapping_mul(16777619));
+            println!("{k:28} #{:02x}{:02x}{:02x}  <25km {:6}  25-60 {:6}  >60 {:6}", hsh & 255, hsh >> 8 & 255, hsh >> 16 & 255, v[0], v[1], v[2]);
         }
     }
 }

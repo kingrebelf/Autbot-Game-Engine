@@ -1042,6 +1042,25 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
     return CellN(f2 - f1, id, id2, dv / max(length(dv), 1e-4));
 }
 
+// Far off the climate and the woods are values at the vertices of a coarse grid, and borders drawn from them would
+// run along the grid's straight edges. Noise per pixel bends them into the ragged lines of real ones (see fs): four
+// fields from one fbm (the value and its slopes), 65 km down to 2 km; octaves finer than a few pixels fade, so it
+// does not shimmer.
+fn clim_warp(b: u32, wp: WPos, dist: f32) -> vec4f {
+    let keep = g_lmin;
+    g_lmin = dist * (1.0 / 400.0);
+    var a = vec4f(0.0);
+    var amp = 0.5;
+    for (var o = 0u; o < 6u; o++) {
+        let w = octave_weight(1, 16u, o);
+        if (w <= 0.0) { break; }
+        a += amp * w * noise_octave(wp, 1, 16u, o, body_seed(b) ^ 0x5b1u);
+        amp *= 0.5;
+    }
+    g_lmin = keep;
+    return a * vec4f(2.0, 0.6, 0.6, 0.6);
+}
+
 fn terrain_material(i: VOut) -> GroundMat {
     let dist = length(i.rel);
     let b = i.body;
@@ -1064,8 +1083,10 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (bio) {
         // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
         g_eco = 0.25 * smoothstep(25000.0, 150000.0, dist);
+        g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
         g_eco = 0.0;
+        g_eco_lava = 0.0;
     }
 
     // Texture coordinates are built from the camera-relative position so they
@@ -2136,11 +2157,23 @@ fn terrain_material(i: VOut) -> GroundMat {
 fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
     var mat: GroundMat;
+    var j = i;
     if (LOWPOLY_CODE) {
         // low-poly art style: the facet's flat colour (see lowpoly_ground), nothing else
         mat = GroundMat(i.lp.rgb, normalize(i.normal), 0.9, 1.0, 0.0, 1.0);
     } else {
-        mat = terrain_material(i);
+        let fw = smoothstep(8000.0, 20000.0, dist);
+        if (fw > 0.0 && biome_mode(i.body)) {
+            let n = clim_warp(i.body, wpos_from_rel(i.body, i.rel), dist) * fw;
+            // (moisture borders run with the noises of the land and are bent most; temperature, which runs with the
+            // latitude over thousands of km, hardly at all)
+            j.clim += n * vec4f(0.05, 0.12 + 0.10 * smoothstep(100000.0, 800000.0, dist), 0.16, 0.16);
+            // the edge of the woods with it: wetter, more trees
+            let fd = n.y * 0.8 * smoothstep(15000.0, 60000.0, dist);
+            j.density = clamp(i.density + fd, 0.0, 1.0);
+            j.canopy = clamp(i.canopy + fd * canopy_fade(dist), 0.0, 1.0);
+        }
+        mat = terrain_material(j);
     }
     let albedo = mat.albedo;
     let n = mat.normal;
@@ -2155,8 +2188,11 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.ao = ao;
     s.up = normalize(i.up);
     s.sun_occ = mix(mat.sun, 1.0, is_canopy);
+    // (a triangle of a far node is flat and dips below the round planet between its corners: on low land the
+    // dip would put the ground under the sea for the lighting, a dark dot in every triangle seen from orbit)
+    s.lift = clamp(i.height - altitude(i.rel), 0.0, 3000.0);
     // Under trees the ground sees the sky only through gaps in the canopy.
-    var under = i.density * (1.0 - is_canopy);
+    var under = j.density * (1.0 - is_canopy);
     if (LOWPOLY_CODE) { under = i.lp.w - 1.0; }
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
     if (is_canopy > 0.0) {

@@ -19,6 +19,7 @@ struct Surface {
     leak: f32,         // fraction of sunlight that still arrives in shadow (light filtering through a crown)
     up: vec3f,         // local up at the surface, render frame (+Y near the camera; terrain far away sets its own)
     sun_occ: f32,      // sunlight left after the surface's own relief has shadowed it (1 = none hidden)
+    lift: f32,         // metres the surface really lies above its drawn position (a far terrain triangle's sag)
 };
 
 fn surface_default() -> Surface {
@@ -34,6 +35,7 @@ fn surface_default() -> Surface {
     s.leak = 0.0;
     s.up = vec3f(0.0, 1.0, 0.0);
     s.sun_occ = 1.0;
+    s.lift = 0.0;
     return s;
 }
 
@@ -239,7 +241,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var sun = G.sun_color.rgb * G.sun_dir.w;
     // Under a lake or sea: sunlight loses its red on the way down, and the ripples focus it into
     // moving caustic lines in the shallows.
-    let wdepth = G.world.y - altitude(rel);
+    let wdepth = G.world.y - altitude(rel) - s.lift;
     if (wdepth > 0.0 && (body_flags(0u) & 1u) != 0u) {
         let wp = wpos_from_rel(0u, rel);
         let t = G.cam_pos.w;

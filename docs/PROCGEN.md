@@ -357,7 +357,8 @@ point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125)
 **The showcase keeps to the land round the spawn.** A body with a spawn (every body once the engine has picked
 one, and `scenes/showcase.json`) holds the showcase climate only near it: within at least 25 km of the spawn
 everything is exactly as above. From there the border runs in lobes and bays that follow the showcase's own
-regions (between about 25 and 41 km out), and over the next 32 km the planet's own climate takes over, so from
+regions (between about 25 and 41 km out), and over the next 20 km the planet's own climate takes over (the
+temperature first, so no ice or snow of a cold showcase region is left in a hot land), so from
 the air and from orbit the planet looks like Earth and not like a patchwork:
 
 | Latitude (sea level) | Climate beyond the showcase |
@@ -376,8 +377,17 @@ coldest the land lies under ice. The noises behind it are continent-sized (128 a
 are hundreds of km across with frayed borders. It reads the showcase's own biome table (the table is the same
 everywhere, so nothing near the spawn moves); where that table gives a cell another biome than the planet's own
 table would (alpine rock in the boreal cells, for example), the climate is moved to the nearest cell of the right
-biome (`Climate::far_remap`, at most 8 cells, the ones with the most land first). Lava fields are rare there.
-A body without a spawn (built directly, as in tests) keeps the showcase everywhere.
+biome (`Climate::far_remap`, at most 8 cells, the ones with the most land first). Dry land is hotter, so the desert
+belts are mostly sand seas, beige from orbit, with red rocky desert in parts. There are no lava fields out there,
+and salt pans only in a few dry basins (the local noise is lowered, `FAR_LOCAL`). A body without a spawn (built
+directly, as in tests) keeps the showcase everywhere.
+
+**From far off.** Far terrain is a coarse grid, and the climate and the woods are worked out at its corners. Read
+straight from those, every border between biomes would run along the grid's straight edges. The terrain's pixel
+shader bends them: one fbm (65 km down to 2 km, finer octaves fading with distance) nudges the climate and the
+tree cover of every pixel beyond 8 km, the blend between neighbouring biomes widens with distance, and regional
+variants fade out, so borders seen from the air and from orbit are ragged and soft. The ground's own data
+(`query_terrain`, plants) is unchanged by this.
 
 **Variants inside a biome.** One biome is not one look. Inside every biome the seed lays out regions some 400 m
 to 1.5 km across with soft, irregular borders, and each is one of the biome's variants:

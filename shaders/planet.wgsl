@@ -991,14 +991,15 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
                 let f = mode >> 2u;
                 let ntf = fbm3(p, i32(f & 3u) * 2 + 1, (f >> 2u) & 31u, 3u, seed ^ 0xc1u);
                 let nmf = fbm3(p, i32((f >> 7u) & 3u) * 2 + 1, (f >> 9u) & 31u, 4u, seed ^ 0xc2u);
-                tm = mix(tm, far_remap(b, far_tm(asin(min(lat, 1.0)) * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, PL.bodies[b].az2.z, climate_gradient(b), PL.bodies[b].az2.w)), w);
+                let fr = far_remap(b, far_tm(asin(min(lat, 1.0)) * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, PL.bodies[b].az2.z, climate_gradient(b), PL.bodies[b].az2.w));
+                tm = mix(tm, fr, vec2f(sqrt(w), w));
                 far = w;
             }
         }
     } else {
         tm = planet_tm(b, lat, alt, nt, nm, d1, d2, d3, lee, lift, cl4.y);
     }
-    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far, d2);
+    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far, d2 - FAR_LOCAL * far);
 }
 
 // The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see Climate::point).
@@ -1013,11 +1014,12 @@ const FAR_LAPSE: f32 = 1.0 / 3500.0;
 
 // The climate beyond the showcase, drawn after Earth's. Twin of biomes::far_tm (see there).
 fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> vec2f {
-    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
-    let m = 0.45 + wet0 + 0.36 * nm + 0.30 * cos(phi * 11.31) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    let m = 0.45 + wet0 + 0.36 * nm + 0.38 * cos(phi * 11.31) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
 }
-const FAR_LAVA: f32 = 0.55;
+const FAR_LAVA: f32 = 1.2;
+const FAR_LOCAL: f32 = 0.5;
 
 // Beyond the showcase, a climate in a showcase cell that holds another biome than the planet's own table moves
 // to the nearest cell of that biome (Climate::far_remap: two moves of 12 bits per word, in tint_a.xyz and shape1.w).
@@ -1039,7 +1041,7 @@ fn far_remap(b: u32, tm: vec2f) -> vec2f {
 }
 fn showcase_far(chord: f32, nt: f32, d1: f32) -> f32 {
     let e = chord + clamp(9000.0 * nt + 3000.0 * d1, -8000.0, 8000.0);
-    return smoothstep(33000.0, 65000.0, e);
+    return smoothstep(33000.0, 53000.0, e);
 }
 
 // The showcase climate (tint_b.w > 0): the planet-wide bands are set aside and temperature and moisture
@@ -1077,7 +1079,7 @@ fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> array<f32, 9> {
         (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0),
         (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
         smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)),
-        smoothstep(0.30, 0.38, cp.z));
+        smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z));
     var w: array<f32, 9>;
     for (var k = 0; k < BIOME_AZONAL; k++) {
         if (f[k] > 1.5) { w[k] = 1.0; } else { w[k] = f[k] * r[k]; }
@@ -1125,6 +1127,8 @@ fn vary_mix(p: VaryAdd, q: VaryAdd, t: f32) -> VaryAdd {
 // whole way from cell to cell); the variants inside a biome fade out as it widens. The terrain's colour pass widens it far away, where the climate is a vertex value
 // of a coarse grid: a narrow ecotone there follows the grid's lines; a wide one is a soft blend, as Earth from orbit.
 var<private> g_eco: f32 = 0.0;
+// (and the edge of the lava fields, which the lava noise draws sharp)
+var<private> g_eco_lava: f32 = 0.0;
 
 // The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
 fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
