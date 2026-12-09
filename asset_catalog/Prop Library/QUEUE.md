@@ -22,9 +22,9 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | parked (modern v1.2 placeholder: poly gloss/print, jute crown lobes) |
 | 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | in review (medieval) |
 | 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | in progress (medieval) |
-| 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | in review (medieval) |
+| 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | parked (medieval v1.2 placeholder: warm aged iron, beard shape, scanned oak, laced wrap) |
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in progress (medieval) |
-| 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | queued |
+| 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | in progress (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | queued |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | queued |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | queued |
