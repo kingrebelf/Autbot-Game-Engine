@@ -23,3 +23,7 @@
   - `DIMENSIONS.md`, `asset.json`, `README.md`
 - **Sockets:** `grip_main`, `grip_off`, `blade_tip`, `tread_l` and `tread_r`.
 - **Review images:** `asset_reviews/shovel/` (`*_v3.jpg` is the latest).
+
+## Polish later (not blocking)
+- **D-grip yoke:** where the arms meet the Y-yoke, the edge between orange and black is slightly ragged.
+- **Rib and tread curl:** next to the socket, a faint dark crease shows where the rib meets the tread curl. It is visible only in extreme close-up.
