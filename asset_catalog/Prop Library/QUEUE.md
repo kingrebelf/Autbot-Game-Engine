@@ -16,7 +16,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 7 | Knife, Utility Blade | P1 |  | 06.01 By function (build per era)/Knife, Utility Blade | queued |
 | 8 | Crate | P1 |  | 03.01 Containers & storage/Crate | queued |
 | 9 | Crate | P1 |  | 03.01 Containers & storage/Crate - Breakable | queued |
-| 10 | Barrel | P1 |  | 03.01 Containers & storage/Barrel | queued |
+| 10 | Barrel | P1 |  | 03.01 Containers & storage/Barrel | in review (modern) |
 | 11 | Barrel | P1 |  | 03.01 Containers & storage/Barrel - Explosive | queued |
 | 12 | Chest, Loot Box | P1 | yes | 03.01 Containers & storage/Chest, Loot Box | queued |
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | queued |
