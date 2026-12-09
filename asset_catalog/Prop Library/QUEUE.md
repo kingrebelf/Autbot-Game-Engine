@@ -27,7 +27,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | in progress (medieval) |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern) |
-| 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | queued |
+| 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | queued |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | queued |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | queued |
