@@ -7,16 +7,16 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
-| 1 | Hammer | P1 |  | 06.01 By function (build per era)/Hammer | in review (modern) |
-| 2 | Mallet | P1 |  | 06.01 By function (build per era)/Mallet | in review (modern) |
+| 1 | Hammer | P1 |  | 06.01 By function (build per era)/Hammer | built (modern) |
+| 2 | Mallet | P1 |  | 06.01 By function (build per era)/Mallet | built (modern) |
 | 3 | Sledge | P1 |  | 06.01 By function (build per era)/Sledge | parked (modern v3 placeholder: rescale to 4 lb, crisper forging) |
 | 4 | Axe | P1 |  | 06.01 By function (build per era)/Axe | built |
 | 5 | Pickaxe | P1 |  | 06.01 By function (build per era)/Pickaxe | built |
-| 6 | Shovel | P1 |  | 06.01 By function (build per era)/Shovel | in review (modern) |
+| 6 | Shovel | P1 |  | 06.01 By function (build per era)/Shovel | built (modern) |
 | 7 | Knife, Utility Blade | P1 |  | 06.01 By function (build per era)/Knife, Utility Blade | queued |
 | 8 | Crate | P1 |  | 03.01 Containers & storage/Crate | queued |
 | 9 | Crate | P1 |  | 03.01 Containers & storage/Crate - Breakable | queued |
-| 10 | Barrel | P1 |  | 03.01 Containers & storage/Barrel | in review (modern) |
+| 10 | Barrel | P1 |  | 03.01 Containers & storage/Barrel | built (modern) |
 | 11 | Barrel | P1 |  | 03.01 Containers & storage/Barrel - Explosive | queued |
 | 12 | Chest, Loot Box | P1 | yes | 03.01 Containers & storage/Chest, Loot Box | queued |
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | queued |

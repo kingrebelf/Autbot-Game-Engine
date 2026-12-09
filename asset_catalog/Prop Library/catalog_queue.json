@@ -13,7 +13,7 @@
   "wave": 1,
   "queue": 1,
   "folder": "06.01 By function (build per era)/Hammer",
-  "status": "in_review",
+  "status": "built",
   "first_style": "modern"
  },
  {
@@ -30,7 +30,7 @@
   "wave": 1,
   "queue": 2,
   "folder": "06.01 By function (build per era)/Mallet",
-  "status": "in_review",
+  "status": "built",
   "first_style": "modern"
  },
  {
@@ -98,7 +98,7 @@
   "wave": 1,
   "queue": 6,
   "folder": "06.01 By function (build per era)/Shovel",
-  "status": "in_review",
+  "status": "built",
   "first_style": "modern"
  },
  {
@@ -166,7 +166,7 @@
   "wave": 1,
   "queue": 10,
   "folder": "03.01 Containers & storage/Barrel",
-  "status": "in_review",
+  "status": "built",
   "first_style": "modern"
  },
  {
