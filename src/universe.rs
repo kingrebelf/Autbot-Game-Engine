@@ -569,6 +569,9 @@ impl Cosmos {
             let mut data = BodyData::compile_shaped(&def.name, def.radius, def.seed, &recipe, &biome, shape).map_err(|e| format!("body '{}': {e}", def.name))?;
             if let (Some(sel), false) = (&def.biomes, def.kind == BodyKind::Star) {
                 data = data.with_biomes(sel, &def.climate.unwrap_or_default(), def.axial_tilt as f32).map_err(|e| format!("body '{}': biomes: {e}", def.name))?;
+                if let Some([lat, lon]) = def.spawn {
+                    data = data.with_climate_home(lat, lon);
+                }
             }
             if let (Some(f), false) = (&def.flora, def.kind == BodyKind::Star) {
                 data = data.with_flora(f).map_err(|e| format!("body '{}': {e}", def.name))?;
