@@ -54,7 +54,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 43 | Scythe | P2 |  | 06.01 By function (build per era)/Scythe | queued |
 | 44 | Sickle | P2 |  | 06.01 By function (build per era)/Sickle | queued |
 | 45 | Pitchfork | P2 |  | 06.01 By function (build per era)/Pitchfork | queued |
-| 46 | Light Source Handheld | P2 |  | 06.01 By function (build per era)/Light Source Handheld | in review (modern: aluminium LED flashlight v1.1) |
+| 46 | Light Source Handheld | P2 |  | 06.01 By function (build per era)/Light Source Handheld | in review (modern: aluminium LED flashlight v1.2) |
 | 47 | Spear | P2 |  | 08.01 Melee – by era/Spear | queued |
 | 48 | Halberd | P2 |  | 08.01 Melee – by era/Halberd | queued |
 | 49 | Polearm | P2 |  | 08.01 Melee – by era/Polearm | queued |
