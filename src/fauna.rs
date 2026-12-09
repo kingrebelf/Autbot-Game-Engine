@@ -439,6 +439,32 @@ const DEER_CHANCE: f32 = 0.1;
 /// Share of the tree-layer cells that may hold a herd of grazers (times the grassland there).
 const HERD_CHANCE: f32 = 0.01;
 
+/// Whether water at `w` (body frame) is sheltered: land within 200 m in at least six of eight directions, as
+/// round a lake, a lagoon or a narrow bay; a straight open coast has it in four or five.
+fn sheltered(body: &BodyData, w: glam::DVec3, frame: &glam::DMat3, stamps: &[Stamp]) -> bool {
+    let (ex, ez) = (*frame * glam::DVec3::X, *frame * glam::DVec3::Z);
+    let mut land = 0;
+    for k in 0..8 {
+        let a = k as f64 * std::f64::consts::TAU / 8.0;
+        let o = ex * a.cos() + ez * a.sin();
+        if [50.0, 110.0, 200.0].iter().any(|r| {
+            let d = (w + o * *r).normalize();
+            let (h, rv) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), stamps);
+            h > rv.wl
+        }) {
+            land += 1;
+        }
+        // (stop as soon as the answer is known)
+        if land >= 6 {
+            return true;
+        }
+        if land + (7 - k) < 6 {
+            return false;
+        }
+    }
+    false
+}
+
 /// Lattice of a tile layer for the animals: (cells per tile edge, chance that a cell is looked at, at scale 1).
 fn lattice(layer: u8) -> (i32, f32) {
     match layer {
@@ -553,12 +579,17 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                 }
                 _ => {
                     if water && depth_m > 0.3 && depth_m < 5.0 {
-                        // calm water near a shore: the sea and lakes, and rivers only where they have reached the lowland
+                        // calm water: lakes, rivers where they have reached the lowland, and sheltered bays and
+                        // lagoons; not the open sea
                         if river.wl > body.sea_level + 6.0 {
                             continue;
                         }
                         let hab = habitat(body, p, up, h, 0.0, 0.0);
                         if r0 >= gate * 0.7 * hab.waterfowl {
+                            continue;
+                        }
+                        let on_river = river.d < 60.0 && river.wl > body.sea_level + 0.05;
+                        if !on_river && !sheltered(body, dir * radius, &geo.frame, stamps) {
                             continue;
                         }
                         let c = local(wl);

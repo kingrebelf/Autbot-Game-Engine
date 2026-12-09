@@ -431,7 +431,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             let q = lp / scale;
             // (a per-vertex mottle: too coarse to read as feathers, it only breaks up the flat brown)
             let mot = rand_u(u32(i32(floor(q.x * 70.0)) + 512) * 73u + u32(i32(floor(q.y * 70.0)) + 512) * 151u + u32(i32(floor(q.z * 70.0)) + 512) * 997u);
-            c = mix(vec3f(0.44, 0.36, 0.27), vec3f(0.27, 0.21, 0.15), smoothstep(0.02, 0.11, q.y)) * (0.80 + 0.35 * mot);
+            c = mix(vec3f(0.40, 0.34, 0.27), vec3f(0.24, 0.195, 0.145), smoothstep(0.02, 0.11, q.y)) * (0.80 + 0.35 * mot);
             c = mix(c, vec3f(0.17, 0.13, 0.09), smoothstep(0.200, 0.215, q.y) * step(q.z, 0.215));
             if (q.z > 0.215 && q.y < 0.185) { c = vec3f(0.50, 0.36, 0.16); } // the bill: dull orange, dark saddle
         }
