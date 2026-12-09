@@ -296,8 +296,16 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let roll = 0.045 * sin(t * 1.15 + ph * 2.0);
         p = fa_rz(p, roll);
         n = fa_rz(n, roll);
-        // half of them are hens: mottled brown all over
-        if (tinted && rand_u(sid * 89u + 5u) < 0.5) { c = vec3f(0.40, 0.33, 0.25) * (0.55 + 1.1 * lum); }
+        // half of them are hens: buff brown, every feather dark-centred (a mottle per vertex), a darker crown and
+        // back, no collar
+        if (tinted && rand_u(sid * 89u + 5u) < 0.5) {
+            let q = lp / scale;
+            // (a per-vertex mottle: too coarse to read as feathers, it only breaks up the flat brown)
+            let mot = rand_u(u32(i32(floor(q.x * 70.0)) + 512) * 73u + u32(i32(floor(q.y * 70.0)) + 512) * 151u + u32(i32(floor(q.z * 70.0)) + 512) * 997u);
+            c = mix(vec3f(0.44, 0.36, 0.27), vec3f(0.27, 0.21, 0.15), smoothstep(0.02, 0.11, q.y)) * (0.80 + 0.35 * mot);
+            c = mix(c, vec3f(0.17, 0.13, 0.09), smoothstep(0.200, 0.215, q.y) * step(q.z, 0.215));
+            if (q.z > 0.215 && q.y < 0.185) { c = vec3f(0.50, 0.36, 0.16); } // the bill: dull orange, dark saddle
+        }
     } else if (sp == 5u) {
         // heron: stands and waits; only the neck moves
         here = (1.0 - smoothstep(0.15, 0.5, snow)) * (1.0 - 0.8 * winter);
@@ -316,7 +324,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         if (part == 1u || part == 2u) {
             if (part == 2u) {
                 // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
-                let poll = vec3f(0.0, 1.37, 0.67) * scale;
+                let poll = vec3f(0.0, 1.26, 0.69) * scale;
                 p = fa_rx(p - poll, -1.30 * graze) + poll;
                 n = fa_rx(n, -1.30 * graze);
             }
@@ -328,6 +336,12 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         } else if (part == 3u) {
             let fl = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0));
             p.x += (uv.x * scale - p.y) * 0.8 * fl;
+        }
+        if (tinted) {
+            // the coat (the mesh colour is the pattern: r pale underside, g white, b dark)
+            let coat = vec3f(0.31, 0.22, 0.155);
+            let pale = vec3f(0.58, 0.52, 0.44);
+            c = mix(mix(mix(coat, pale, col.r), vec3f(0.84, 0.82, 0.78), col.g), vec3f(0.09, 0.07, 0.06), col.b);
         }
     }
     o.p = fa_ry(p, a) + off;

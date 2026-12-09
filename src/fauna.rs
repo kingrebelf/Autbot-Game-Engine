@@ -191,15 +191,15 @@ fn duck(m: &mut Mesh, lod: u32) {
     b.layer = code(DUCK, true, 1);
     b.uv = [0.08, 0.13];
     let sides = if lod == 0 { 6 } else { 4 };
-    b.tube(&[(Vec3::new(0.0, 0.070, 0.125), 0.040), (Vec3::new(0.0, 0.118, 0.145), 0.031)], sides, Vec3::new(0.27, 0.14, 0.08));
+    b.tube(&[(Vec3::new(0.0, 0.065, 0.120), 0.050), (Vec3::new(0.0, 0.104, 0.142), 0.038)], sides, Vec3::new(0.27, 0.14, 0.08));
     if lod == 0 {
         // the white collar
-        b.tube(&[(Vec3::new(0.0, 0.116, 0.144), 0.0315), (Vec3::new(0.0, 0.130, 0.149), 0.030)], sides, Vec3::splat(0.85));
+        b.tube(&[(Vec3::new(0.0, 0.102, 0.141), 0.0385), (Vec3::new(0.0, 0.114, 0.146), 0.036)], sides, Vec3::splat(0.85));
     }
-    b.tube(&[(Vec3::new(0.0, 0.128, 0.148), 0.029), (Vec3::new(0.0, 0.165, 0.160), 0.027), (Vec3::new(0.0, 0.205, 0.168), 0.027)], sides, green);
-    b.ellipsoid(Vec3::new(0.0, 0.228, 0.182), Vec3::new(0.034, 0.034, 0.047), 0.0, nu.min(8), nv.min(6), &|_| green);
-    b.layer = code(DUCK, false, 1);
-    b.ellipsoid(Vec3::new(0.0, 0.214, 0.242), Vec3::new(0.021, 0.009, 0.034), 0.12, if lod == 0 { 6 } else { 4 }, if lod == 0 { 4 } else { 2 }, &|_| Vec3::new(0.74, 0.60, 0.12));
+    b.tube(&[(Vec3::new(0.0, 0.112, 0.145), 0.035), (Vec3::new(0.0, 0.140, 0.156), 0.031), (Vec3::new(0.0, 0.168, 0.166), 0.030)], sides, green);
+    b.ellipsoid(Vec3::new(0.0, 0.190, 0.182), Vec3::new(0.037, 0.037, 0.051), 0.0, nu.min(8), nv.min(6), &|_| green);
+    // (the bill is recoloured on a hen too)
+    b.ellipsoid(Vec3::new(0.0, 0.176, 0.246), Vec3::new(0.021, 0.009, 0.034), 0.12, if lod == 0 { 6 } else { 4 }, if lod == 0 { 4 } else { 2 }, &|_| Vec3::new(0.74, 0.60, 0.12));
 }
 
 fn heron(m: &mut Mesh, lod: u32) {
@@ -225,37 +225,48 @@ fn heron(m: &mut Mesh, lod: u32) {
     b.tube(&[(Vec3::new(0.0, 0.942, 0.19), 0.012), (Vec3::new(0.0, 0.925, 0.33), 0.001)], sides.min(4), Vec3::new(0.80, 0.60, 0.14));
 }
 
-/// A deer, grazing or with its head up (the shader moves neck, head, ears and tail).
+/// A deer, grazing or with its head up (the shader moves neck, head, ears, tail and legs). The same rig is every
+/// grazer: the shader stretches it into an antelope or a bison and paints the coat. The vertex colour is not a
+/// colour here but a pattern: r = the pale underside, g = the white of rump and tail, b = the dark of muzzle,
+/// hooves and lower legs; the coat itself comes from the kind (`fauna_pose`, sp 6).
 fn deer(m: &mut Mesh, lod: u32) {
     let (nu, nv) = if lod == 0 { (10, 8) } else { (6, 4) };
     let sides = if lod == 0 { 6 } else { 4 };
-    let coat = Vec3::new(0.36, 0.29, 0.21);
-    let pale = Vec3::new(0.66, 0.58, 0.46);
-    let dark = Vec3::new(0.16, 0.11, 0.07);
-    let mut b = Build { m, lod, layer: code(DEER, false, 0), uv: [0.0; 2] };
+    let coat = Vec3::ZERO;
+    let pale = Vec3::X;
+    let white = Vec3::Y;
+    let dark = Vec3::Z;
+    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [0.0; 2] };
     // trunk: ribcage and haunch
-    b.ellipsoid(Vec3::new(0.0, 0.84, 0.20), Vec3::new(0.17, 0.21, 0.36), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.35, -0.85, u.y)));
-    b.ellipsoid(Vec3::new(0.0, 0.86, -0.28), Vec3::new(0.175, 0.215, 0.30), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.35, -0.85, u.y)).lerp(Vec3::splat(0.80), smoothstep(-0.80, -0.95, u.z)));
-    // legs: upper limb, cannon, hoof
-    for (x, z, hind) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)] {
+    b.ellipsoid(Vec3::new(0.0, 0.84, 0.20), Vec3::new(0.17, 0.21, 0.36), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)));
+    b.ellipsoid(Vec3::new(0.0, 0.86, -0.28), Vec3::new(0.175, 0.215, 0.30), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)).lerp(white, smoothstep(-0.86, -0.97, u.z) * smoothstep(0.6, -0.2, u.y)));
+    // legs (one part each, swung at the hip): upper limb, cannon, hoof
+    for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
         let knee = if hind { Vec3::new(x, 0.42, z - 0.10) } else { Vec3::new(x, 0.42, z + 0.01) };
         let top = if hind { Vec3::new(x, 0.78, z + 0.04) } else { Vec3::new(x, 0.74, z) };
-        b.tube(&[(top, if hind { 0.085 } else { 0.065 }), ((top + knee) * 0.5 + Vec3::new(0.0, 0.0, if hind { 0.02 } else { 0.0 }), if hind { 0.050 } else { 0.042 }), (knee, 0.028), (Vec3::new(x, 0.07, z - if hind { 0.03 } else { 0.0 }), 0.020), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.024)], sides.min(5), coat * 0.85);
+        b.layer = code(DEER, true, 4 + k as u32);
+        b.uv = [top.y, top.z];
+        let lower = dark * 0.35;
+        b.tube(&[(top, if hind { 0.085 } else { 0.065 }), ((top + knee) * 0.5 + Vec3::new(0.0, 0.0, if hind { 0.02 } else { 0.0 }), if hind { 0.050 } else { 0.042 }), (knee, 0.028)], sides.min(5), Vec3::ZERO);
+        b.tube(&[(knee, 0.028), (Vec3::new(x, 0.07, z - if hind { 0.03 } else { 0.0 }), 0.020), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.024)], sides.min(5), lower);
+        if lod == 0 {
+            b.tube(&[(Vec3::new(x, 0.075, z - if hind { 0.03 } else { 0.0 }), 0.022), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.025)], 4, dark);
+        }
     }
-    // tail
-    b.layer = code(DEER, false, 3);
+    // tail: brown above, white below
+    b.layer = code(DEER, true, 3);
     b.uv = [0.95, -0.56];
-    b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.028), (Vec3::new(0.0, 0.86, -0.61), 0.022), (Vec3::new(0.0, 0.78, -0.62), 0.006)], 4, Vec3::splat(0.78));
+    b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.030), (Vec3::new(0.0, 0.88, -0.60), 0.024), (Vec3::new(0.0, 0.81, -0.61), 0.008)], 4, white * 0.5);
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
-    b.layer = code(DEER, false, 1);
+    b.layer = code(DEER, true, 1);
     b.uv = [0.93, 0.44];
-    b.tube(&[(Vec3::new(0.0, 0.90, 0.42), 0.135), (Vec3::new(0.0, 1.08, 0.55), 0.090), (Vec3::new(0.0, 1.26, 0.63), 0.068), (Vec3::new(0.0, 1.36, 0.66), 0.062)], sides, coat);
+    b.tube(&[(Vec3::new(0.0, 0.88, 0.40), 0.145), (Vec3::new(0.0, 1.02, 0.54), 0.105), (Vec3::new(0.0, 1.15, 0.63), 0.080), (Vec3::new(0.0, 1.24, 0.67), 0.070)], sides, coat);
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
-    b.layer = code(DEER, false, 2);
-    b.ellipsoid(Vec3::new(0.0, 1.39, 0.72), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
-    b.ellipsoid(Vec3::new(0.0, 1.345, 0.84), Vec3::new(0.040, 0.045, 0.085), 0.30, nu.min(6), nv.min(4), &|u| coat.lerp(dark, smoothstep(0.55, 0.9, u.z)));
+    b.layer = code(DEER, true, 2);
+    b.ellipsoid(Vec3::new(0.0, 1.28, 0.73), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
+    b.ellipsoid(Vec3::new(0.0, 1.235, 0.85), Vec3::new(0.040, 0.045, 0.085), 0.30, nu.min(6), nv.min(4), &|u| coat.lerp(dark, smoothstep(0.55, 0.9, u.z)));
     for side in [-1.0f32, 1.0] {
-        b.fan(&[(Vec3::new(0.05 * side, 1.44, 0.67), coat * 0.8), (Vec3::new(0.075 * side, 1.47, 0.63), coat * 0.8), (Vec3::new(0.135 * side, 1.56, 0.62), coat * 0.6), (Vec3::new(0.085 * side, 1.49, 0.68), pale)], Vec3::new(0.0, 0.3, 1.0));
+        b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
     }
 }
 
