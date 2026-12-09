@@ -32,7 +32,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | queued |
 | 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | in review (modern: galvanized bucket) |
-| 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | in progress (modern: glazed ceramic planter pot) |
+| 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | in review (modern: glazed planter pot) |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | in progress (modern: oak wardrobe) |
 | 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | queued |
 | 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | in progress (modern: steel boltless shelving rack) |
