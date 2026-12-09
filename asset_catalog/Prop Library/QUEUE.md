@@ -42,7 +42,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | BUILT (modern: EUR pallet with wrapped cartons v1.2; damaged state placeholder) |
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in review (modern: panel hand saw v1.1) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in review (modern: 25 mm bevel-edge chisel v1.0) |
-| 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in progress (modern: combination wrench) |
+| 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in review (modern: 19 mm combination wrench v1.0) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | in review (modern: PH2 screwdriver v1.0) |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | queued |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | queued |
