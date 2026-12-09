@@ -664,6 +664,20 @@ impl BodyData {
         Ok(self)
     }
 
+    /// Hold a showcase climate (`ClimateRules::showcase_km`) to the land round the body's spawn at `lat`, `lon`
+    /// (degrees); beyond it the planet's own climate takes over. Nothing changes on a body without one.
+    pub fn with_climate_home(mut self, lat: f64, lon: f64) -> BodyData {
+        if let Some(c) = &self.climate
+            && c.showcase > 0.0
+        {
+            let mut c2 = (**c).clone();
+            c2.home = Some(crate::universe::dir_from_latlon(lat, lon).as_vec3());
+            c2.far_remap = c2.plan_far_remap(&self);
+            self.climate = Some(std::sync::Arc::new(c2));
+        }
+        self
+    }
+
     /// Apply a `flora` block (see biomes.rs). Call after `with_biomes`: per-biome grass heights go into the biome table.
     pub fn with_flora(mut self, rules: &crate::biomes::FloraRules) -> Result<BodyData, String> {
         let f = crate::biomes::Flora::build(rules)?;

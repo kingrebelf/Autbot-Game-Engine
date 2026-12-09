@@ -14,6 +14,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fish hang and dart in clear shallow water near shores.
 - Ducks keep to lakes, rivers and sheltered bays and lagoons, no longer the open sea. Duck hens and deer have
   truer colours.
+### The showcase world looks like Earth from the air
+- The showcase world (`scenes/showcase.json`, every biome near the spawn) keeps its patchwork of all 27 biomes to
+  the land round the spawn: within 25 km nothing changes (towns, biomes, plants). Beyond, along a border of lobes
+  and bays that follows the land, the planet's own climate takes over: rainforest at the equator, desert belts
+  near 25 degrees, temperate forest, prairie and steppe in the middle latitudes, taiga and tundra in the north and
+  ice caps at the poles, in regions hundreds of km across. From high up and from orbit it no longer averages to a
+  speckled ball. Rare lava fields out there. From far off (past about 25 km) the borders between biomes on any
+  planet with biomes are drawn as soft blends, and regional variants fade out, so they no longer follow the lines
+  of the coarse far terrain grid. See docs/PROCGEN.md, Showcase layout.
+- From the air and from orbit, borders between biomes and the edges of woods are ragged and soft instead of the
+  straight lines of the far terrain grid: noise in the terrain's pixels bends them beyond 8 km.
+- The dark dotted grid over the land on views of the whole planet is gone. Far terrain triangles sag below the
+  round planet between their corners, and on low land the lighting took the sag for being under the sea.
+- Beyond the showcase: the desert belts are mostly beige sand with some red rocky desert, no lava fields, few
+  salt pans, and the cold showcase regions near its edge no longer leave ice and snow in hot lowland.
 
 ### Ground patches blend into the grass
 - Seen from further off (past about 20 to 30 m, and from the air), the patches in the ground no longer show as
