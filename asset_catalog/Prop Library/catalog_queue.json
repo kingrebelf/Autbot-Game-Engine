@@ -642,7 +642,7 @@
   "wave": 1,
   "queue": 38,
   "folder": "06.01 By function (build per era)/Pliers",
-  "status": "in progress (modern: combination pliers)",
+  "status": "in review (modern: 200 mm combination pliers v1.0)",
   "first_style": "modern"
  },
  {
@@ -693,7 +693,7 @@
   "wave": 1,
   "queue": 41,
   "folder": "06.01 By function (build per era)/Hoe",
-  "status": "queued",
+  "status": "in progress (modern: forged garden hoe)",
   "first_style": "modern"
  },
  {

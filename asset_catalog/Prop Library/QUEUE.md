@@ -46,10 +46,10 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | BUILT (modern v1.0b; damaged placeholder) |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | BUILT (modern v1.2; damaged placeholder) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | PARKED (modern v1.2 placeholder + fix list) |
-| 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | in progress (modern: combination pliers) |
+| 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | in review (modern: 200 mm combination pliers v1.0) |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in progress (modern: steel wrecking bar) |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
-| 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | queued |
+| 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | in progress (modern: forged garden hoe) |
 | 42 | Rake | P2 |  | 06.01 By function (build per era)/Rake | queued |
 | 43 | Scythe | P2 |  | 06.01 By function (build per era)/Scythe | queued |
 | 44 | Sickle | P2 |  | 06.01 By function (build per era)/Sickle | queued |
