@@ -39,9 +39,9 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | parked (modern: steel locker v1.2 placeholder) |
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | BUILT (modern: steel floor safe v1.1; damaged state placeholder) |
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | in progress (modern: 20ft ISO shipping container) |
-| 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | in progress (modern: wooden pallet with stacked cartons) |
+| 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | in review (modern: EUR pallet with wrapped cartons v1.1) |
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in progress (modern: hand saw) |
-| 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | queued |
+| 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in progress (modern: wood chisel) |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | queued |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | queued |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | queued |
