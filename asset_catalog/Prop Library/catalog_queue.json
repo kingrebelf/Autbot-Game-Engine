@@ -540,7 +540,7 @@
   "wave": 1,
   "queue": 32,
   "folder": "03.01 Containers & storage/Shipping Container, Cargo Pod",
-  "status": "in review (modern: 20ft ISO container v1.1)",
+  "status": "in review (modern: 20ft ISO container v1.2)",
   "first_style": "modern"
  },
  {
@@ -608,7 +608,7 @@
   "wave": 1,
   "queue": 36,
   "folder": "06.01 By function (build per era)/Wrench",
-  "status": "queued",
+  "status": "in progress (modern: combination wrench)",
   "first_style": "modern"
  },
  {
