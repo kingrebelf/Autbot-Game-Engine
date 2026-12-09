@@ -14,16 +14,16 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 5 | Pickaxe | P1 |  | 06.01 By function (build per era)/Pickaxe | built |
 | 6 | Shovel | P1 |  | 06.01 By function (build per era)/Shovel | built (modern) |
 | 7 | Knife, Utility Blade | P1 |  | 06.01 By function (build per era)/Knife, Utility Blade | built (modern) |
-| 8 | Crate | P1 |  | 03.01 Containers & storage/Crate | in review (modern) |
-| 9 | Crate | P1 |  | 03.01 Containers & storage/Crate - Breakable | in review (modern) |
+| 8 | Crate | P1 |  | 03.01 Containers & storage/Crate | built (modern) |
+| 9 | Crate | P1 |  | 03.01 Containers & storage/Crate - Breakable | built (modern) |
 | 10 | Barrel | P1 |  | 03.01 Containers & storage/Barrel | built (modern) |
 | 11 | Barrel | P1 |  | 03.01 Containers & storage/Barrel - Explosive | built (modern) |
 | 12 | Chest, Loot Box | P1 | yes | 03.01 Containers & storage/Chest, Loot Box | built (modern) |
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | parked (modern v1.2 placeholder: poly gloss/print, jute crown lobes) |
 | 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | in review (medieval) |
-| 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | queued |
+| 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | in progress (medieval) |
 | 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | in progress (medieval) |
-| 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | queued |
+| 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in progress (medieval) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | queued |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | queued |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | queued |
