@@ -353,7 +353,7 @@
   "wave": 1,
   "queue": 21,
   "folder": "08.03 Firearms – 1860 to modern/Pistol",
-  "status": "in progress (modern)",
+  "status": "on hold (modern v1.0 too blocky; rebuild with gun-forge once Moon-Pie is free)",
   "first_style": "modern"
  },
  {
@@ -370,7 +370,7 @@
   "wave": 1,
   "queue": 22,
   "folder": "08.03 Firearms – 1860 to modern/Rifle",
-  "status": "queued",
+  "status": "on hold (build with gun-forge once Moon-Pie is free)",
   "first_style": "modern"
  },
  {
@@ -387,7 +387,7 @@
   "wave": 1,
   "queue": 23,
   "folder": "08.03 Firearms – 1860 to modern/Shotgun",
-  "status": "queued",
+  "status": "on hold (build with gun-forge once Moon-Pie is free)",
   "first_style": "modern"
  },
  {
@@ -455,7 +455,7 @@
   "wave": 1,
   "queue": 27,
   "folder": "03.01 Containers & storage/Cabinet, Wardrobe",
-  "status": "queued",
+  "status": "in progress (modern: oak wardrobe)",
   "first_style": "modern"
  },
  {
