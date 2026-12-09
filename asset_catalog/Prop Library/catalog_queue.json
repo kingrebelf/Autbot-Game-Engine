@@ -421,7 +421,7 @@
   "wave": 1,
   "queue": 25,
   "folder": "03.01 Containers & storage/Basket, Bucket, Pail",
-  "status": "in review (modern: galvanized bucket)",
+  "status": "in review (modern: galvanized bucket v1.1)",
   "first_style": "modern"
  },
  {
@@ -455,7 +455,7 @@
   "wave": 1,
   "queue": 27,
   "folder": "03.01 Containers & storage/Cabinet, Wardrobe",
-  "status": "in progress (modern: oak wardrobe)",
+  "status": "in review (modern: oak wardrobe)",
   "first_style": "modern"
  },
  {
@@ -506,7 +506,7 @@
   "wave": 1,
   "queue": 30,
   "folder": "03.01 Containers & storage/Locker",
-  "status": "queued",
+  "status": "in progress (modern: steel locker)",
   "first_style": "modern"
  },
  {
