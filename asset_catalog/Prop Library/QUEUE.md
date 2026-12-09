@@ -21,7 +21,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 12 | Chest, Loot Box | P1 | yes | 03.01 Containers & storage/Chest, Loot Box | built (modern) |
 | 13 | Sack, Bag | P1 |  | 03.01 Containers & storage/Sack, Bag | parked (modern v1.2 placeholder: poly gloss/print, jute crown lobes) |
 | 14 | Sword | P1 |  | 08.01 Melee – by era/Sword | built (medieval) |
-| 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | in progress (medieval) |
+| 15 | Dagger | P1 |  | 08.01 Melee – by era/Dagger | in review (medieval) |
 | 16 | Axe | P1 |  | 08.01 Melee – by era/Axe | parked (medieval v1.2 placeholder: warm aged iron, beard shape, scanned oak, laced wrap) |
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in progress (medieval) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | in progress (medieval) |
