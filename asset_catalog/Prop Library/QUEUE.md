@@ -9,7 +9,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 |---|---|---|---|---|---|
 | 1 | Hammer | P1 |  | 06.01 By function (build per era)/Hammer | in review (modern) |
 | 2 | Mallet | P1 |  | 06.01 By function (build per era)/Mallet | in review (modern) |
-| 3 | Sledge | P1 |  | 06.01 By function (build per era)/Sledge | in review (modern) |
+| 3 | Sledge | P1 |  | 06.01 By function (build per era)/Sledge | parked (modern v3 placeholder: rescale to 4 lb, crisper forging) |
 | 4 | Axe | P1 |  | 06.01 By function (build per era)/Axe | built |
 | 5 | Pickaxe | P1 |  | 06.01 By function (build per era)/Pickaxe | built |
 | 6 | Shovel | P1 |  | 06.01 By function (build per era)/Shovel | queued |
