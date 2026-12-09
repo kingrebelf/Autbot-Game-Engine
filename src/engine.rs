@@ -106,7 +106,7 @@ pub struct Engine {
     /// the local site frame of every body (at its spawn latitude/longitude)
     pub sites: Vec<Site>,
     pub stamps: Vec<StampDef>,
-    body_stamps: Vec<Arc<Vec<Stamp>>>,
+    pub(crate) body_stamps: Vec<Arc<Vec<Stamp>>>,
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,

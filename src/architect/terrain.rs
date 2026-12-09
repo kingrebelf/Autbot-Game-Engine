@@ -7,8 +7,16 @@ use glam::Vec2;
 pub trait Ground {
     fn height(&self, x: f32, z: f32) -> f32;
     fn water_level(&self) -> f32;
+    /// Level of the water surface at a point: the sea, or a river running above it.
+    fn water_at(&self, _x: f32, _z: f32) -> f32 {
+        self.water_level()
+    }
+    /// Height and water level together (one terrain evaluation where the ground can do both).
+    fn height_water(&self, x: f32, z: f32) -> (f32, f32) {
+        (self.height(x, z), self.water_at(x, z))
+    }
     fn is_water(&self, x: f32, z: f32) -> bool {
-        self.height(x, z) < self.water_level()
+        self.height(x, z) < self.water_at(x, z)
     }
     fn slope_deg(&self, x: f32, z: f32) -> f32 {
         let e = 1.0;
@@ -63,6 +71,8 @@ pub struct HeightCache {
     pub nz: usize,
     pub h: Vec<f32>,
     pub water: f32,
+    /// water surface per grid point (rivers above the sea), same layout as `h`
+    pub w: Vec<f32>,
 }
 
 impl HeightCache {
@@ -71,12 +81,14 @@ impl HeightCache {
         let cell = 2.0 * half / (n - 1) as f32;
         let origin = centre - Vec2::splat(half);
         let mut h = vec![0.0; n * n];
+        let mut w = vec![0.0; n * n];
         for j in 0..n {
             for i in 0..n {
-                h[j * n + i] = g.height(origin.x + i as f32 * cell, origin.y + j as f32 * cell);
+                let (x, z) = (origin.x + i as f32 * cell, origin.y + j as f32 * cell);
+                (h[j * n + i], w[j * n + i]) = g.height_water(x, z);
             }
         }
-        HeightCache { origin, cell, nx: n, nz: n, h, water: g.water_level() }
+        HeightCache { origin, cell, nx: n, nz: n, h, water: g.water_level(), w }
     }
     pub fn contains(&self, p: Vec2) -> bool {
         let l = (p - self.origin) / self.cell;
@@ -98,5 +110,12 @@ impl Ground for HeightCache {
     }
     fn water_level(&self) -> f32 {
         self.water
+    }
+    fn water_at(&self, x: f32, z: f32) -> f32 {
+        // nearest grid point: rivers have sharp banks, an average would smear them
+        let l = ((Vec2::new(x, z) - self.origin) / self.cell).round();
+        let i = (l.x.max(0.0) as usize).min(self.nx - 1);
+        let j = (l.y.max(0.0) as usize).min(self.nz - 1);
+        self.w.get(j * self.nx + i).copied().unwrap_or(self.water)
     }
 }

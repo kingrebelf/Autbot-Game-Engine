@@ -164,14 +164,14 @@ impl Router<'_> {
         // per-cell terrain, water depth, wander and avoidance cost
         let n = (nx * nz) as usize;
         let mut h = vec![0.0f32; n];
+        let mut wv = vec![0.0f32; n];
         let mut extra = vec![1.0f32; n];
-        let wl = self.g.water_level();
         let wseed = self.seed ^ geom::hash_str(&cls.alignment);
         for j in 0..nz {
             for i in 0..nx {
                 let p = to_p(i, j);
                 let k = (j * nx + i) as usize;
-                h[k] = self.g.height(p.x, p.y);
+                (h[k], wv[k]) = self.g.height_water(p.x, p.y);
                 let mut m = 1.0;
                 if al.wander > 0.0 {
                     m += al.wander * 2.0 * geom::value_noise(p.x / al.wander_scale_m.max(10.0), p.y / al.wander_scale_m.max(10.0), wseed);
@@ -247,7 +247,7 @@ impl Router<'_> {
                         cost += len * 50.0;
                     }
                 }
-                let depth = wl - h1;
+                let depth = wv[k] - h1;
                 if depth > 0.0 {
                     if !al.bridges && depth > FORD_DEPTH_M {
                         continue;
@@ -300,15 +300,15 @@ impl Router<'_> {
     /// Can this polyline carry the road with cuts and fills inside the alignment's limits?
     fn feasible_line(&self, cls: &RoadClass, al: &Alignment, pts: &[Vec2]) -> bool {
         let s = geom::resample(pts, SAMPLE_M * 2.0);
-        let ground: Vec<f32> = s.iter().map(|p| self.g.height(p.x, p.y)).collect();
-        let wl = self.g.water_level();
-        if !al.bridges && ground.iter().any(|h| wl - h > FORD_DEPTH_M) {
+        let (ground, water): (Vec<f32>, Vec<f32>) = s.iter().map(|p| self.g.height_water(p.x, p.y)).unzip();
+        if !al.bridges && ground.iter().zip(&water).any(|(h, w)| w - h > FORD_DEPTH_M) {
             return false;
         }
-        let y = profile(&ground, SAMPLE_M * 2.0, cls.max_grade_pct / 100.0, wl, al.bridges);
+        let slow = cls.design_speed_kmh <= 60.0;
+        let y = profile(&ground, SAMPLE_M * 2.0, cls.max_grade_pct / 100.0, &water, al.bridges);
         y.iter().zip(&ground).all(|(y, h)| {
             let d = y - h;
-            (d <= al.max_fill_m || al.bridges) && (-d <= al.max_cut_m || al.tunnels)
+            (d <= al.max_fill_m || al.bridges || slow) && (-d <= al.max_cut_m || al.tunnels)
         })
     }
 
@@ -342,19 +342,25 @@ impl Router<'_> {
         let rmin = cls.min_radius_m();
         let (pts, bends) = fillet(&ctrl, rmin, &al, cls.design_speed_kmh);
         let pts = geom::resample(&pts, SAMPLE_M);
-        let ground: Vec<f32> = pts.iter().map(|p| self.g.height(p.x, p.y)).collect();
-        let wl = self.g.water_level();
-        let y = profile(&ground, SAMPLE_M, cls.max_grade_pct / 100.0, wl, al.bridges);
+        let (ground, water): (Vec<f32>, Vec<f32>) = pts.iter().map(|p| self.g.height_water(p.x, p.y)).unzip();
+        let y = profile(&ground, SAMPLE_M, cls.max_grade_pct / 100.0, &water, al.bridges);
+        // Town streets and lanes (60 km/h or less) bridge water only: over a dry dip they follow the
+        // ground, steep or not, as old streets do; a viaduct between the houses looks wrong.
+        let slow = cls.design_speed_kmh <= 60.0;
         // structures
         let mut kinds = vec![];
         for (k, (yy, h)) in y.iter().zip(&ground).enumerate() {
             let d = yy - h;
-            let kind = if *h < wl {
+            let wet = (k.saturating_sub(2)..=(k + 2).min(ground.len() - 1)).any(|i| ground[i] < water[i]);
+            let kind = if *h < water[k] {
                 if al.bridges { "bridge" } else { "ford" }
-            } else if d > al.max_fill_m {
+            } else if d > al.max_fill_m && (wet || !slow) {
                 if al.bridges { "bridge" } else { return Err(format!("needs a {:.0} m fill at {:.0} m and bridges are not allowed", d, k as f32 * SAMPLE_M)) }
             } else if -d > al.max_cut_m {
                 if al.tunnels { "tunnel" } else { return Err(format!("needs a {:.0} m cut at {:.0} m and tunnels are not allowed", -d, k as f32 * SAMPLE_M)) }
+            } else if d > al.max_fill_m {
+                // a slow road over a dry dip: drawn on the ground
+                "grade"
             } else if d > 0.3 {
                 "fill"
             } else if d < -0.3 {
@@ -482,7 +488,7 @@ fn fillet(ctrl: &[Vec2], rmin: f32, al: &Alignment, speed: f32) -> (Vec<Vec2>, V
 /// Vertical profile: the line closest to the ground whose grade never exceeds
 /// `g` (a Lipschitz fit), raised to clear water where bridges are allowed, and
 /// tied to the ground at both ends.
-pub fn profile(ground: &[f32], ds: f32, g: f32, water: f32, bridges: bool) -> Vec<f32> {
+pub fn profile(ground: &[f32], ds: f32, g: f32, water: &[f32], bridges: bool) -> Vec<f32> {
     let n = ground.len();
     if n == 0 {
         return vec![];
@@ -508,7 +514,7 @@ pub fn profile(ground: &[f32], ds: f32, g: f32, water: f32, bridges: bool) -> Ve
         y[i] = src[a..=b].iter().sum::<f32>() / (b - a + 1) as f32;
     }
     if bridges {
-        let mut req: Vec<f32> = ground.iter().map(|h| if *h < water { water + DECK_CLEARANCE_M } else { f32::MIN }).collect();
+        let mut req: Vec<f32> = ground.iter().zip(water).map(|(h, w)| if h < w { w + DECK_CLEARANCE_M } else { f32::MIN }).collect();
         for i in 1..n {
             req[i] = req[i].max(req[i - 1] - step);
         }

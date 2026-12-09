@@ -26,6 +26,20 @@ impl Ground for EngineGround<'_> {
     fn water_level(&self) -> f32 {
         self.0.water_level()
     }
+    fn water_at(&self, x: f32, z: f32) -> f32 {
+        self.0.water_level_at(x, z).max(self.0.water_level())
+    }
+    fn height_water(&self, x: f32, z: f32) -> (f32, f32) {
+        let e = self.0;
+        let b = e.frame_body;
+        let d = &e.cosmos.bodies[b].data;
+        let dir = e.sites[b].dir(x as f64, z as f64);
+        if !d.has_water {
+            return (e.ground(x, z), e.water_level());
+        }
+        let (h, wl) = d.height_water_dir(dir, &e.body_stamps[b]);
+        (h, wl.max(e.water_level()))
+    }
 }
 
 struct Stored {

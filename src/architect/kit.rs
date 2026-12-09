@@ -338,6 +338,8 @@ struct Style {
     door_drop: f32,
     /// East Asian timber frame: posts and rails, no braces, paper screens instead of glass
     asian: bool,
+    /// near and far future: tall glazing, balconies with glass rails, fins, planted roofs
+    future: bool,
 }
 
 fn wall_kind(name: &str) -> WallKind {
@@ -429,9 +431,11 @@ fn style(s: &KitSpec) -> Style {
         roof_mat = Mat::new(M_MUD, [0.7, 0.6, 0.47]);
     }
     let commercial = matches!(s.category.as_str(), "commercial" | "retail") || s.building.contains("shop") || s.building.contains("store");
-    let office = s.category == "commercial" && s.floors >= 3 && modern;
+    let office = (s.category == "commercial" && s.floors >= 3 && modern)
+        || (matches!(era, "near_future" | "far_future") && s.floors >= 4 && !matches!(s.category.as_str(), "residential" | "industrial" | "religious"));
     let curtain = wall == WallKind::Curtain || office;
     let shop = commercial && !curtain;
+    let future = matches!(era, "near_future" | "far_future");
     if asian {
         return Style {
             wall: WallKind::HalfTimber,
@@ -460,6 +464,7 @@ fn style(s: &KitSpec) -> Style {
             glass_tint: Vec3::new(0.95, 0.92, 0.84),
             door_drop: s.door_drop.clamp(0.0, 4.0),
             asian: true,
+            future: false,
         };
     }
     Style {
@@ -472,10 +477,10 @@ fn style(s: &KitSpec) -> Style {
         sill,
         plinth,
         shutter,
-        bay: if curtain { 1.5 } else if old { r.range(2.6, 3.4) } else { r.range(2.8, 3.6) },
-        win_w: if curtain { 1.45 } else if hot { r.range(0.6, 0.8) } else if matches!(era, "prehistoric" | "ancient") { 0.6 } else if old { r.range(0.75, 1.0) } else if modern { r.range(1.1, 1.6) } else { r.range(0.95, 1.15) },
-        win_h: if curtain { (s.floor_h - 0.9).max(1.8) } else if hot { r.range(0.9, 1.2) } else if matches!(era, "prehistoric" | "ancient") { 0.8 } else if old { r.range(1.1, 1.4) } else if modern { r.range(1.3, 1.6) } else { r.range(1.5, 1.8).min(s.floor_h - 1.1) },
-        sill_h: if curtain { 0.1 } else if modern { 0.9 } else { 0.85 },
+        bay: if curtain { 1.5 } else if future { r.range(2.3, 2.8) } else if old { r.range(2.6, 3.4) } else { r.range(2.8, 3.6) },
+        win_w: if curtain { 1.45 } else if future { r.range(1.6, 2.0) } else if hot { r.range(0.6, 0.8) } else if matches!(era, "prehistoric" | "ancient") { 0.6 } else if old { r.range(0.75, 1.0) } else if modern { r.range(1.1, 1.6) } else { r.range(0.95, 1.15) },
+        win_h: if curtain { (s.floor_h - 0.9).max(1.8) } else if future { (s.floor_h - 0.75).max(1.8) } else if hot { r.range(0.9, 1.2) } else if matches!(era, "prehistoric" | "ancient") { 0.8 } else if old { r.range(1.1, 1.4) } else if modern { r.range(1.3, 1.6) } else { r.range(1.5, 1.8).min(s.floor_h - 1.1) },
+        sill_h: if curtain { 0.1 } else if future { 0.35 } else if modern { 0.9 } else { 0.85 },
         reveal: match wall {
             WallKind::Stone | WallKind::Rubble | WallKind::Mud => 0.28,
             WallKind::Brick | WallKind::Plaster | WallKind::HalfTimber => 0.16,
@@ -499,6 +504,7 @@ fn style(s: &KitSpec) -> Style {
         glass_tint: if curtain { Vec3::new(0.55, 0.62, 0.66) } else { Vec3::new(0.9, 0.93, 0.92) },
         door_drop: s.door_drop.clamp(0.0, 4.0),
         asian: false,
+        future,
     }
 }
 
@@ -769,6 +775,16 @@ struct Block {
     front: bool,
 }
 
+/// Thin panels all round a block at distance `out` (glass balcony rails).
+fn rail_ring(k: &mut Kb, b: &Block, y0: f32, y1: f32, out: f32, m: &Mat) {
+    let (x0, x1, z0, z1) = (b.x0 - out, b.x1 + out, b.z0 - out, b.z1 + out);
+    let (cy, hy) = ((y0 + y1) * 0.5, (y1 - y0) * 0.5);
+    k.obox(Vec3::new((x0 + x1) * 0.5, cy, z0), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new((x1 - x0) * 0.5, hy, 0.012), m);
+    k.obox(Vec3::new((x0 + x1) * 0.5, cy, z1), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new((x1 - x0) * 0.5, hy, 0.012), m);
+    k.obox(Vec3::new(x0, cy, (z0 + z1) * 0.5), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(0.012, hy, (z1 - z0) * 0.5), m);
+    k.obox(Vec3::new(x1, cy, (z0 + z1) * 0.5), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(0.012, hy, (z1 - z0) * 0.5), m);
+}
+
 fn block(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, r: &mut R) {
     let top = b.y0 + b.floors as f32 * b.fh;
     let (w, d) = (b.x1 - b.x0, b.z1 - b.z0);
@@ -792,6 +808,31 @@ fn block(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, r: &mut R) {
     if st.cornice {
         band(k, b, top - 0.35, top - 0.1, 0.06, &st.sill);
         band(k, b, top - 0.1, top + 0.05, 0.14, &st.sill);
+    }
+    // the future: slab balconies with glass rails on flats, vertical fins on glass towers
+    if st.future && b.floors >= 3 && st.wall != WallKind::Curtain && s.category == "residential" {
+        let slab = Mat::new(M_CONCRETE, [0.86, 0.86, 0.84]);
+        // solid balcony fronts (the engine draws no see-through glass on entities)
+        let glass = Mat::new(M_CONCRETE, [0.9, 0.9, 0.88]);
+        let deep = 1.2;
+        for fl in 1..b.floors {
+            let y = b.y0 + fl as f32 * b.fh;
+            band(k, b, y - 0.1, y + 0.12, deep, &slab);
+            rail_ring(k, b, y + 0.12, y + 1.0, deep - 0.06, &glass);
+            band(k, b, y + 1.02, y + 1.08, deep - 0.02, &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
+        }
+    }
+    if st.future && st.wall == WallKind::Curtain {
+        let fin = Mat::new(M_METAL, [0.82, 0.83, 0.84]);
+        for f in &faces {
+            let n = f.n();
+            let cnt = (f.len / 3.0).floor() as usize;
+            for i in 1..cnt {
+                let u = f.len * i as f32 / cnt as f32;
+                let c = f.o + f.t * u + n * 0.25 + Vec3::Y * ((top - b.y0) * 0.5);
+                k.obox(c, [f.t, Vec3::Y, n], Vec3::new(0.06, (top - b.y0) * 0.5, 0.25), &fin);
+            }
+        }
     }
     // quoins: alternating stones up each corner
     if st.quoins {
@@ -894,7 +935,8 @@ fn roof(k: &mut Kb, st: &Style, s: &KitSpec, b: &Block, top: f32, r: &mut R) {
         "flat" | "none" | "pads" | "green" | "" => {
             // roof deck, parapet with coping
             let par = if s.category == "residential" && s.floors <= 2 { 0.35 } else { 0.9 };
-            let deck = if kind == "green" { Mat::new(M_GREEN, [0.3, 0.45, 0.22]) } else if rm.id == M_SOLAR { Mat::new(M_ROOFING, [0.55, 0.54, 0.52]) } else { Mat::new(M_ROOFING, [0.5, 0.49, 0.46]) };
+            let green = kind == "green" || (st.future && s.seed % 3 != 0 && rm.id != M_SOLAR);
+            let deck = if green { Mat::new(M_GREEN, [0.3, 0.45, 0.22]) } else if rm.id == M_SOLAR { Mat::new(M_ROOFING, [0.55, 0.54, 0.52]) } else { Mat::new(M_ROOFING, [0.5, 0.49, 0.46]) };
             k.rect(Vec3::new(b.x0, top + 0.02, b.z1), Vec3::X, Vec3::Z * -1.0, 0.0, w, 0.0, d, Vec2::ZERO, &deck, [0.8, 0.8]);
             let pt = 0.25;
             let wall = st.wall_mat;
@@ -1925,64 +1967,132 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
         return k.m;
     }
     let pts = |i: usize| (Vec3::from(s.edges[i][0]), Vec3::from(s.edges[i][1]));
-    let mut dist = 0.0f32;
-    for i in 0..n - 1 {
-        let (la, ra) = pts(i);
-        let (lb, rb) = pts(i + 1);
-        let seg = ((la + ra) * 0.5).distance((lb + rb) * 0.5);
-        let (d0, d1) = (dist, dist + seg);
-        dist = d1;
-        for (a, b, other_a) in [(la, lb, ra), (ra, rb, la)] {
-            let out = Vec3::new(a.x - other_a.x, 0.0, a.z - other_a.z).normalize_or(Vec3::X);
-            let inn = -out;
-            // outer face: from the soffit to the top of the parapet
-            let q = [a - Vec3::Y * depth, b - Vec3::Y * depth, b + Vec3::Y * (ph + 0.08), a + Vec3::Y * (ph + 0.08)];
-            k.quad_uv(q, [[d0, -depth], [d1, -depth], [d1, ph + 0.08], [d0, ph + 0.08]], out, &body, [0.8, 0.8, 1.0, 1.0]);
-            // inner face of the parapet
-            let (ai, bi) = (a + inn * pw, b + inn * pw);
-            k.quad_uv([ai, bi, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, ph], [d0, ph]], inn, &body, [0.6, 0.6, 1.0, 1.0]);
-            // coping, a little proud of both faces
-            let (ao, bo) = (a + out * 0.05 + Vec3::Y * (ph + 0.08), b + out * 0.05 + Vec3::Y * (ph + 0.08));
-            let (aii, bii) = (ai - out * 0.05 + Vec3::Y * (ph + 0.08), bi - out * 0.05 + Vec3::Y * (ph + 0.08));
-            k.quad_uv([ao, bo, bii, aii], [[d0, 0.0], [d1, 0.0], [d1, pw], [d0, pw]], Vec3::Y, &cope, [1.0; 4]);
-            k.quad_uv([aii, bii, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, 0.08], [d0, 0.08]], inn, &cope, [1.0; 4]);
-        }
-        // soffit
-        let q = [la - Vec3::Y * depth, lb - Vec3::Y * depth, rb - Vec3::Y * depth, ra - Vec3::Y * depth];
-        k.quad_uv(q, [[d0, 0.0], [d1, 0.0], [d1, la.distance(ra)], [d0, la.distance(ra)]], -Vec3::Y, &body, [0.5; 4]);
+    let ground = |i: usize| s.ground.get(i).copied().or(s.ground.last().copied()).unwrap_or(-1.0e3);
+    // distance along the bridge at each station
+    let mut dist = vec![0.0f32; n];
+    for i in 1..n {
+        let ((la, ra), (lb, rb)) = (pts(i - 1), pts(i));
+        dist[i] = dist[i - 1] + ((la + ra) * 0.5).distance((lb + rb) * 0.5);
     }
-    // piers every ~14 m where the deck stands well clear of the ground, not at the ends (the abutments)
-    let mut acc = 0.0f32;
-    let mut last = 0.0f32;
+    let total = dist[n - 1];
+    // supports: the two abutments and piers about every 14 m (stone arches: 9-13 m) where the deck is clear
+    let target = if stone { (11.0 + (s.seed % 3) as f32).min(total) } else { 14.0 };
+    let mut sup = vec![0usize];
     for i in 1..n - 1 {
         let (l, r) = pts(i);
-        let (lp, rp) = pts(i - 1);
-        acc += ((l + r) * 0.5).distance((lp + rp) * 0.5);
-        let c = (l + r) * 0.5;
-        let clear = c.y - depth - s.ground[i.min(s.ground.len() - 1)];
-        if acc - last < 14.0 || clear < 1.2 || acc < 5.0 {
+        let clear = (l.y + r.y) * 0.5 - depth - ground(i);
+        if dist[i] - dist[*sup.last().unwrap()] >= target && total - dist[i] >= target * 0.6 && clear > 1.2 {
+            sup.push(i);
+        }
+    }
+    sup.push(n - 1);
+    // the underside along the bridge: flat for concrete; for stone a segmental arch in each span
+    let span_of = |d: f32| -> (f32, f32) {
+        for w in sup.windows(2) {
+            if d <= dist[w[1]] + 1e-3 {
+                return (dist[w[0]], dist[w[1]]);
+            }
+        }
+        (dist[sup[sup.len() - 2]], total)
+    };
+    let mut rise_of = vec![0.0f32; sup.len()];
+    if stone {
+        for (si, w) in sup.windows(2).enumerate() {
+            let l = dist[w[1]] - dist[w[0]];
+            let mut clear = f32::MAX;
+            for i in w[0]..=w[1] {
+                let (a, b) = pts(i);
+                clear = clear.min((a.y + b.y) * 0.5 - depth - ground(i));
+            }
+            rise_of[si] = (l * 0.42).min((clear - 0.3).max(0.0));
+        }
+    }
+    let under = |d: f32, deck: f32| -> f32 {
+        if !stone {
+            return deck - depth;
+        }
+        let (d0, d1) = span_of(d);
+        let si = sup.windows(2).position(|w| (dist[w[0]] - d0).abs() < 1e-3).unwrap_or(0);
+        let rise = rise_of[si];
+        let t = ((d - d0) / (d1 - d0).max(0.1)).clamp(0.0, 1.0) * 2.0 - 1.0;
+        // a segment of a circle through the springings and the crown
+        let half = (d1 - d0) * 0.5;
+        if rise < 0.05 || half < 0.1 {
+            return deck - depth;
+        }
+        let rad = (half * half + rise * rise) / (2.0 * rise);
+        let x = t * half;
+        let y = (rad * rad - x * x).max(0.0).sqrt() - (rad - rise);
+        deck - depth - rise + y
+    };
+    const SUB: usize = 3;
+    for i in 0..n - 1 {
+        let ((la, ra), (lb, rb)) = (pts(i), pts(i + 1));
+        for q in 0..SUB {
+            let (f0, f1) = (q as f32 / SUB as f32, (q + 1) as f32 / SUB as f32);
+            let (l0, l1, r0, r1) = (la.lerp(lb, f0), la.lerp(lb, f1), ra.lerp(rb, f0), ra.lerp(rb, f1));
+            let (d0, d1) = (dist[i] + (dist[i + 1] - dist[i]) * f0, dist[i] + (dist[i + 1] - dist[i]) * f1);
+            let (u0, u1) = (under(d0, (l0.y + r0.y) * 0.5), under(d1, (l1.y + r1.y) * 0.5));
+            for (a, b, other) in [(l0, l1, r0), (r0, r1, l0)] {
+                let out = Vec3::new(a.x - other.x, 0.0, a.z - other.z).normalize_or(Vec3::X);
+                let inn = -out;
+                let (ya, yb) = (u0 - a.y, u1 - b.y);
+                // outer face: from the underside to the top of the parapet
+                let qd = [a + Vec3::Y * ya, b + Vec3::Y * yb, b + Vec3::Y * (ph + 0.08), a + Vec3::Y * (ph + 0.08)];
+                k.quad_uv(qd, [[d0, a.y + ya], [d1, b.y + yb], [d1, b.y + ph + 0.08], [d0, a.y + ph + 0.08]], out, &body, [0.8, 0.8, 1.0, 1.0]);
+                if stone && (ya < -depth - 0.05 || yb < -depth - 0.05) {
+                    // the arch ring of dressed voussoirs, a little proud of the spandrel
+                    let ring = 0.45;
+                    let o = out * 0.04;
+                    let qr = [a + o + Vec3::Y * ya, b + o + Vec3::Y * yb, b + o + Vec3::Y * (yb + ring), a + o + Vec3::Y * (ya + ring)];
+                    k.quad_uv(qr, [[d0 * 2.2, 0.0], [d1 * 2.2, 0.0], [d1 * 2.2, ring], [d0 * 2.2, ring]], out, &cope, [0.85, 0.85, 1.0, 1.0]);
+                    k.quad_uv([a + Vec3::Y * ya, b + Vec3::Y * yb, b + o + Vec3::Y * yb, a + o + Vec3::Y * ya], [[d0, 0.0], [d1, 0.0], [d1, 0.04], [d0, 0.04]], -Vec3::Y, &cope, [0.6; 4]);
+                }
+                // inner face of the parapet and the coping
+                let (ai, bi) = (a + inn * pw, b + inn * pw);
+                k.quad_uv([ai, bi, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, ph], [d0, ph]], inn, &body, [0.6, 0.6, 1.0, 1.0]);
+                let (ao, bo) = (a + out * 0.05 + Vec3::Y * (ph + 0.08), b + out * 0.05 + Vec3::Y * (ph + 0.08));
+                let (aii, bii) = (ai - out * 0.05 + Vec3::Y * (ph + 0.08), bi - out * 0.05 + Vec3::Y * (ph + 0.08));
+                k.quad_uv([ao, bo, bii, aii], [[d0, 0.0], [d1, 0.0], [d1, pw], [d0, pw]], Vec3::Y, &cope, [1.0; 4]);
+                k.quad_uv([aii, bii, bi + Vec3::Y * ph, ai + Vec3::Y * ph], [[d0, 0.0], [d1, 0.0], [d1, 0.08], [d0, 0.08]], inn, &cope, [1.0; 4]);
+            }
+            // soffit (the intrados under an arch)
+            let (yl0, yl1, yr0, yr1) = (u0 - l0.y, u1 - l1.y, u0 - r0.y, u1 - r1.y);
+            let w = l0.distance(r0);
+            k.quad_uv([l0 + Vec3::Y * yl0, l1 + Vec3::Y * yl1, r1 + Vec3::Y * yr1, r0 + Vec3::Y * yr0], [[d0, 0.0], [d1, 0.0], [d1, w], [d0, w]], -Vec3::Y, &body, [0.45; 4]);
+        }
+    }
+    // piers at the inner supports, up to the higher springing either side
+    for (si, &i) in sup.iter().enumerate() {
+        if si == 0 || si + 1 == sup.len() {
             continue;
         }
-        last = acc;
+        let (l, r) = pts(i);
+        let c = (l + r) * 0.5;
+        let spring = c.y - depth - rise_of[si - 1].min(rise_of[si]);
         let across = Vec3::new(r.x - l.x, 0.0, r.z - l.z);
         let wid = across.length();
         let ax = across / wid.max(1e-3);
         let along = Vec3::Y.cross(ax).normalize_or(Vec3::Z);
-        let top = c.y - depth;
-        let bot = s.ground[i.min(s.ground.len() - 1)] - 1.0;
+        let top = spring + 0.02;
+        let bot = ground(i) - 1.0;
+        if top - bot < 0.5 {
+            continue;
+        }
         let th = if stone { 1.8 } else { 1.2 };
         k.obox(Vec3::new(c.x, (top + bot) * 0.5, c.z), [ax, Vec3::Y, along], Vec3::new(wid * 0.5 - if stone { 0.0 } else { 0.8 }, (top - bot) * 0.5, th * 0.5), &body);
         if stone {
-            // pointed cutwaters up- and downstream
+            // pointed cutwaters up- and downstream, up to a little below the springing
+            let ct = (top - 0.6).max(bot + 0.5);
             for sd in [-1.0f32, 1.0] {
                 let tip = c + ax * sd * (wid * 0.5 + th * 0.9);
                 let (p0, p1) = (c + ax * sd * wid * 0.5 + along * th * 0.5, c + ax * sd * wid * 0.5 - along * th * 0.5);
                 for (u, v) in [(p0, tip), (tip, p1)] {
-                    let nn = (v - u).cross(Vec3::Y).normalize_or(ax) * if sd > 0.0 { 1.0 } else { -1.0 };
+                    let nn = (v - u).cross(Vec3::Y).normalize_or(ax);
                     let nn = if nn.dot(ax * sd) < 0.0 { -nn } else { nn };
-                    k.quad_uv([Vec3::new(u.x, bot, u.z), Vec3::new(v.x, bot, v.z), Vec3::new(v.x, top - 1.5, v.z), Vec3::new(u.x, top - 1.5, u.z)], [[0.0, bot], [th, bot], [th, top - 1.5], [0.0, top - 1.5]], nn, &body, [0.7, 0.7, 1.0, 1.0]);
+                    k.quad_uv([Vec3::new(u.x, bot, u.z), Vec3::new(v.x, bot, v.z), Vec3::new(v.x, ct, v.z), Vec3::new(u.x, ct, u.z)], [[0.0, bot], [th, bot], [th, ct], [0.0, ct]], nn, &body, [0.7, 0.7, 1.0, 1.0]);
                 }
-                k.tri_uv([Vec3::new(p0.x, top - 1.5, p0.z), Vec3::new(tip.x, top - 1.5, tip.z), Vec3::new(p1.x, top - 1.5, p1.z)], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], Vec3::Y, &cope);
+                k.tri_uv([Vec3::new(p0.x, ct, p0.z), Vec3::new(tip.x, ct, tip.z), Vec3::new(p1.x, ct, p1.z)], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], Vec3::Y, &cope);
             }
         }
     }
