@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: IN REVIEW (style modern, PH2 x 100 two-material screwdriver, v1.1, 2026-12-09)
+- Status: PARKED (style modern, PH2 screwdriver v1.2 placeholder, 2026-12-09; see modern/PARKED_FIXLIST.md)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
