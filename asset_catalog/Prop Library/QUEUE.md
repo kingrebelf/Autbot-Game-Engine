@@ -47,7 +47,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | BUILT (modern v1.2; damaged placeholder) |
 | 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | PARKED (modern v1.2 placeholder + fix list) |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | PARKED (modern v1.0; waiting for Moon-Pie: image-to-3D grips) |
-| 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in review (modern: 600 mm hex wrecking bar v1.0b) |
+| 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in review (modern: 600 mm hex wrecking bar v1.1, final round) |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
 | 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | PARKED (modern v1.2; head via part-forge after pause; best worn-chip/rust recipe so far) |
 | 42 | Rake | P2 |  | 06.01 By function (build per era)/Rake | queued |
