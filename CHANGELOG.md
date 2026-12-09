@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ground patches blend into the grass
+- Seen from further off (past about 20 to 30 m, and from the air), the patches in the ground no longer show as
+  flat, hard-edged blots: bare soil and sand in grassland, stony patches (orange where the rock is red sandstone),
+  drifts of low shrubs and small bog pools. Their edges widen into a ragged fringe and their colour moves towards
+  the grass around them, as stones, tufts and sedge between them would. Up close they are as before, and biomes
+  with little grass (deserts, dune seas) keep their open ground.
+
 ### The splash waits for the world
 - The "Made with Autbot" splash no longer lifts onto a world that is still loading (which looked glitchy and slow for
   up to half a minute). It holds its logo, with a green progress bar under it, until the start scene's towns are

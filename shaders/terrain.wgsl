@@ -1210,7 +1210,12 @@ fn terrain_material(i: VOut) -> GroundMat {
     peb_w = max(peb_w, scree_far);
     // a canyon's walls are rock, with talus at the foot and debris on the ledges: no turf on every bed
     peb_w = max(peb_w, i.mesa.z * 0.55 * smoothstep(0.10, 0.22, slope) * (1.0 - smoothstep(0.34, 0.52, slope)));
-    if (bio) { peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10, 0.10, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * 0.9); }
+    // (a stony patch of a biome: from further off it is stones with grass and soil between them, so its edge
+    // widens and it covers less, where the biome has grass to show between them)
+    if (bio) {
+        let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
+        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf));
+    }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
     var rk_red = 0.0;
@@ -1327,7 +1332,10 @@ fn terrain_material(i: VOut) -> GroundMat {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
         // open ground that the biome leaves bare, in patches: soil or sand in the biome's colour
         let tb = bs.a.w * 1.4 - 0.2;
-        bare_w = smoothstep(tb - 0.2, tb + 0.2, patch_n * 0.55 + var2 * 0.45);
+        // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
+        // (and wider still further off, where one pixel spans the whole fringe)
+        let bfar = smoothstep(25.0, 200.0, dist);
+        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10);
         if (bare_w > 0.0) {
             let bl = select(G_SOIL, G_SAND, bs.b.w > 0.5);
             var br = ground_layer(bl, uvf, dxf, dyf, near_w, FAR_SOFT);
@@ -1394,15 +1402,31 @@ fn terrain_material(i: VOut) -> GroundMat {
                 lump_g += vec3f(1.0, 7.0, 2.0) * (cos(ph) * 0.011 * rip_w);
             }
             br.a = vec4f(bs.b.rgb * clamp(br.a.rgb / max(avg, vec3f(0.01)), vec3f(0.5), vec3f(1.6)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
-            g = hblend(g, br, bare_w);
+            // Seen from further off a bare patch in grassland is not clean soil: tufts, moss and dead grass cover
+            // part of it and the soil shows through in between, so its colour sits between the two and its edge is
+            // soft. Up close the height blend keeps the soil and turf apart crisply; past about 30 m the patch fades
+            // into the grass (the open ground of biomes with little grass cover (bs.a.w), dune seas among them, keeps its colour; sandy
+            // patches in grassland fade like soil ones).
+            let veil = smoothstep(25.0, 160.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
+            br.a = vec4f(mix(br.a.rgb, mix(br.a.rgb, g.a.rgb, 0.6) * vec3f(0.93, 0.96, 1.0), veil), br.a.a);
+            let hb = hblend(g, br, bare_w);
+            let soft_w = bare_w * (1.0 - 0.45 * veil);
+            let lin = GroundTex(mix(g.a, br.a, soft_w), mix(g.b, br.b, soft_w), mix(g.w, br.w, soft_w));
+            let lin_k = smoothstep(18.0, 60.0, dist);
+            g = GroundTex(mix(hb.a, lin.a, lin_k), mix(hb.b, lin.b, lin_k), mix(hb.w, lin.w, lin_k));
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
         // or two across (the lumps of the ground are the clumps), gathered in drifts of 10 to 50 m.
         if (bs.f.w > 0.0) {
             let st = 0.5 + (0.5 - bs.f.w) * 0.6;
-            scrub_w = smoothstep(st - 0.05, st + 0.05, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08);
+            // Up close a clump is a clump with a sharp edge. Further off a drift is shrubs with grass between them,
+            // thinning out towards its edge: the edge widens and the drift covers about half the ground, so from
+            // the air it is a soft darker tone in the grass, not a blot cut out of it.
+            let sfar = smoothstep(20.0, 140.0, dist);
+            let sedge = 0.05 + 0.17 * sfar;
+            scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08);
             let sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
-            g.a = vec4f(mix(g.a.rgb, sc, scrub_w * 0.82), g.a.a);
+            g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, 0.50, sfar)), g.a.a);
             lump_g *= 1.0 + 1.4 * scrub_w;
         }
     }
@@ -1945,8 +1969,10 @@ fn terrain_material(i: VOut) -> GroundMat {
         let pf = patch_n * 0.55 + var2 * 0.45;
         let pt = 0.80 - 0.5 * bs.e.z;
         let lie = (1.0 - smoothstep(0.02, 0.07, slope)) * (1.0 - rock_w);
-        pool_w = smoothstep(pt, pt + 0.03, pf) * lie;
-        mud_rim = smoothstep(pt - 0.07, pt, pf) * lie;
+        // (from further off the edge is sedge and wet moss closing over the water, not a cut line)
+        let pfar = smoothstep(30.0, 200.0, dist);
+        pool_w = smoothstep(pt, pt + 0.03 + 0.09 * pfar, pf) * lie;
+        mud_rim = smoothstep(pt - 0.07 - 0.05 * pfar, pt, pf) * lie;
     }
     let wet_all = max(wet, mud_rim);
     m.albedo *= 1.0 - 0.35 * wet_all;
@@ -1974,7 +2000,10 @@ fn terrain_material(i: VOut) -> GroundMat {
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
-        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), 0.04 + 0.55 * fres);
+        // (seen from above at a distance a pool is a small mirror of the sky with weed and sedge in it, a muted
+        // grey-blue rather than a black hole in the grass)
+        let pfar = smoothstep(30.0, 200.0, dist);
+        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + 0.30 * pfar, 1.0));
         m.albedo = mix(m.albedo, water, pool_w);
         m.roughness = mix(m.roughness, 0.04, pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);
