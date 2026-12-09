@@ -49,7 +49,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | PARKED (modern v1.0; waiting for Moon-Pie: image-to-3D grips) |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | in review (modern: 600 mm hex wrecking bar v1.0) |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
-| 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | in review (modern: draw hoe v1.0) |
+| 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | in review (modern: draw hoe v1.1) |
 | 42 | Rake | P2 |  | 06.01 By function (build per era)/Rake | queued |
 | 43 | Scythe | P2 |  | 06.01 By function (build per era)/Scythe | queued |
 | 44 | Sickle | P2 |  | 06.01 By function (build per era)/Sickle | queued |
