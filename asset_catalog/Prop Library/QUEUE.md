@@ -26,12 +26,12 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | in review (medieval) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
-| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern) |
+| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | on hold (modern v1.0 not good enough; rebuild with gun-forge once Moon-Pie is free) |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | queued |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | queued |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | queued |
-| 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | queued |
+| 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | in progress (modern: galvanized bucket) |
 | 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | queued |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | queued |
 | 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | queued |
