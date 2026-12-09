@@ -625,7 +625,7 @@
   "wave": 1,
   "queue": 37,
   "folder": "06.01 By function (build per era)/Screwdriver",
-  "status": "in review (modern: PH2 screwdriver v1.0)",
+  "status": "in review (modern: PH2 screwdriver v1.1)",
   "first_style": "modern"
  },
  {
@@ -642,7 +642,7 @@
   "wave": 1,
   "queue": 38,
   "folder": "06.01 By function (build per era)/Pliers",
-  "status": "queued",
+  "status": "in progress (modern: combination pliers)",
   "first_style": "modern"
  },
  {

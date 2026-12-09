@@ -43,8 +43,8 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in review (modern: panel hand saw v1.1) |
 | 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | BUILT (modern v1.0b; damaged placeholder) |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in review (modern: 19 mm combination wrench v1.0) |
-| 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | in review (modern: PH2 screwdriver v1.0) |
-| 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | queued |
+| 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | in review (modern: PH2 screwdriver v1.1) |
+| 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | in progress (modern: combination pliers) |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | queued |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
 | 41 | Hoe | P2 |  | 06.01 By function (build per era)/Hoe | queued |
