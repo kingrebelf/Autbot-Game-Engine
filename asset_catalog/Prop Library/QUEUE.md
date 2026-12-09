@@ -35,7 +35,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | in progress (modern: glazed ceramic planter pot) |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | in progress (modern: oak wardrobe) |
 | 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | queued |
-| 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | queued |
+| 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | in progress (modern: steel boltless shelving rack) |
 | 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | queued |
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | queued |
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | queued |
