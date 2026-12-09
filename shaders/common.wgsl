@@ -308,7 +308,9 @@ const VEG_SHADOW_DEBUG: f32 = 1.0; // the same for the shadow: below 1 mesh shad
 // the ground-cover tiles, which reach less far on lower presets. Used by the culler and by veg.wgsl.
 const ARCH_FAUNA: u32 = 32u;
 fn fauna_far(species: u32, maxd: f32) -> f32 {
-    if (species <= 2u) { return min(select(28.0, 32.0, species == 1u), maxd * 0.042); }
+    if (species == 2u) { return min(45.0, maxd * 0.07); }
+    if (species == 7u) { return min(30.0, maxd * 0.045); }
+    if (species <= 1u) { return min(select(28.0, 32.0, species == 1u), maxd * 0.042); }
     if (species == 3u) { return min(110.0, maxd * 0.3); }
     if (species == 4u) { return min(320.0, maxd); }
     if (species == 5u) { return min(380.0, maxd); }

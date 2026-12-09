@@ -19,16 +19,18 @@ use glam::{Mat3, Vec2, Vec3};
 
 pub const BUTTERFLY: u32 = 0;
 pub const DRAGONFLY: u32 = 1;
+pub const FIREFLY: u32 = 2;
 pub const BIRD: u32 = 3;
 pub const DUCK: u32 = 4;
 pub const HERON: u32 = 5;
 pub const DEER: u32 = 6;
+pub const FISH: u32 = 7;
 /// Grazers are all the deer rig (species `DEER`); which kind is in two more instance bits, and the census counts
 /// them under these codes (8 + kind).
 pub const ANTELOPE: u32 = 9;
 pub const BISON: u32 = 10;
 /// (census code, name) of every animal there is
-pub const SPECIES: [(u32, &str); 8] = [(BUTTERFLY, "butterfly"), (DRAGONFLY, "dragonfly"), (BIRD, "ground_bird"), (DUCK, "duck"), (HERON, "heron"), (DEER, "deer"), (ANTELOPE, "antelope"), (BISON, "bison")];
+pub const SPECIES: [(u32, &str); 10] = [(BUTTERFLY, "butterfly"), (DRAGONFLY, "dragonfly"), (FIREFLY, "firefly"), (FISH, "fish"), (BIRD, "ground_bird"), (DUCK, "duck"), (HERON, "heron"), (DEER, "deer"), (ANTELOPE, "antelope"), (BISON, "bison")];
 /// The species (mesh) a census code is drawn with.
 #[cfg(test)]
 pub fn mesh_species(code: u32) -> u32 {
@@ -178,6 +180,33 @@ fn dragonfly(m: &mut Mesh, lod: u32) {
     }
 }
 
+/// A firefly: a dark beetle whose tail end (part 1) the shader lights.
+fn firefly(m: &mut Mesh, lod: u32) {
+    if lod > 0 {
+        return;
+    }
+    let mut b = Build { m, lod, layer: code(FIREFLY, false, 0), uv: [0.0; 2] };
+    b.ellipsoid(Vec3::new(0.0, 0.0, 0.004), Vec3::new(0.0035, 0.003, 0.008), 0.0, 4, 3, &|_| Vec3::new(0.12, 0.10, 0.06));
+    // (the lantern is drawn larger than the insect's own: a lit point blooms past its edge in the eye too)
+    b.layer = code(FIREFLY, false, 1);
+    b.ellipsoid(Vec3::new(0.0, -0.002, -0.006), Vec3::new(0.007, 0.006, 0.009), 0.0, 5, 3, &|_| Vec3::new(0.80, 1.0, 0.35));
+}
+
+/// A small fish of a shoal (roach, minnow): dark back, silver flank, the tail (part 1) beats.
+fn fish(m: &mut Mesh, lod: u32) {
+    if lod > 0 {
+        return;
+    }
+    let back = Vec3::new(0.05, 0.06, 0.05);
+    let side = Vec3::new(0.30, 0.31, 0.29);
+    let mut b = Build { m, lod, layer: code(FISH, true, 0), uv: [0.0; 2] };
+    b.ellipsoid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.011, 0.020, 0.062), 0.0, 6, 5, &|u| side.lerp(back, smoothstep(-0.1, 0.5, u.y)));
+    b.fan(&[(Vec3::new(0.0, 0.016, 0.004), back), (Vec3::new(0.0, 0.020, 0.018), back), (Vec3::new(0.0, 0.034, -0.012), back), (Vec3::new(0.0, 0.017, -0.020), back)], Vec3::X);
+    b.layer = code(FISH, true, 1);
+    b.uv = [0.0, -0.045];
+    b.fan(&[(Vec3::new(0.0, 0.0, -0.052), back), (Vec3::new(0.0, 0.020, -0.085), back), (Vec3::new(0.0, 0.002, -0.074), back), (Vec3::new(0.0, -0.016, -0.085), back)], Vec3::X);
+}
+
 fn bird(m: &mut Mesh, lod: u32) {
     let (nu, nv) = if lod == 0 { (8, 6) } else { (5, 3) };
     let back = Vec3::new(0.30, 0.23, 0.15);
@@ -314,6 +343,8 @@ pub fn meshes() -> Vec<Mesh> {
             let mut m = Mesh::default();
             butterfly(&mut m, lod);
             dragonfly(&mut m, lod);
+            firefly(&mut m, lod);
+            fish(&mut m, lod);
             bird(&mut m, lod);
             duck(&mut m, lod);
             heron(&mut m, lod);
@@ -337,6 +368,10 @@ pub struct Habitat {
     pub insects: f32,
     /// dragonflies: warm water margins
     pub dragonflies: f32,
+    /// fireflies: warm, humid meadows and the edges of woods
+    pub fireflies: f32,
+    /// shoals of small fish in shallow clear water
+    pub fish: f32,
     /// flocks of small birds on open ground
     pub ground_birds: f32,
     /// ducks on calm water
@@ -361,7 +396,7 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     let open = 1.0 - smoothstep(0.25, 0.6, dens);
     let Some(c) = body.climate.as_ref() else {
         // a body without biomes: temperate forest and meadow everywhere below the tree line
-        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), ..Default::default() };
+        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), ..Default::default() };
     };
     let cp = c.point(body, p, up, h);
     let alt = (h - body.zero_level()).max(0.0);
@@ -379,6 +414,9 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     Habitat {
         insects: low * warm * green * (0.2 + 0.8 * open) * lush,
         dragonflies: low * warm * (1.0 - 0.6 * smoothstep(0.5, 0.9, bs.arid)),
+        fireflies: low * warm * smoothstep(0.45, 0.7, cp.moist) * (1.0 - smoothstep(0.3, 0.6, bs.arid)) * smoothstep(0.2, 0.5, bs.grass_cover) * (1.0 - smoothstep(0.55, 0.85, dens)) * lush.min(1.2),
+        // (not in the brown water of bogs and marsh pools)
+        fish: low * thaw * (1.0 - 0.85 * smoothstep(0.2, 0.6, bs.pools)) * (1.0 - 0.5 * smoothstep(0.4, 0.8, bs.wet)),
         // (they are seen where the sward is thin: a flock in deep grass is not there for the eye)
         ground_birds: low * mild * open * (0.35 + 0.65 * smoothstep(0.1, 0.4, bs.grass_cover + bs.scrub)) * (1.0 - 0.75 * smoothstep(0.55, 0.9, bs.grass_cover)) * (1.0 - 0.7 * smoothstep(0.7, 1.0, bs.sand)),
         waterfowl: low * mild * (1.0 - 0.6 * smoothstep(0.6, 0.9, bs.arid)),
@@ -459,7 +497,18 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
             };
             match key.layer {
                 2 => {
-                    if body.has_water && depth_m > -0.6 && depth_m < 0.5 {
+                    if water && depth_m > 0.4 && depth_m < 2.5 {
+                        // a shoal of small fish in the shallows (deeper than wading depth, clear of the weed)
+                        let hab = habitat(body, p, up, h, 0.0, 0.0);
+                        if r0 < gate * 0.45 * hab.fish * smoothstep(0.4, 0.8, depth_m) {
+                            let c = local(wl - (depth_m * 0.3).clamp(0.15, 0.35));
+                            let count = 4 + (rnd(6) * 9.0) as u32;
+                            for b in 0..count {
+                                let (a, d) = (rnd(16 + b) * std::f32::consts::TAU, 0.15 + 0.7 * rnd(40 + b).sqrt());
+                                push(instance(c + Vec3::new(a.cos() * d, -0.06 * rnd(90 + b), a.sin() * d), FISH, rnd(8), 1.1 + 0.7 * rnd(64 + b)), out);
+                            }
+                        }
+                    } else if body.has_water && depth_m > -0.6 && depth_m < 0.5 {
                         // the water's edge: a dragonfly patrols it
                         let hab = habitat(body, p, up, h, 0.0, 0.0);
                         if r0 < gate * 0.6 * hab.dragonflies {
@@ -471,6 +520,12 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                         let flowers = smoothstep(0.50, 0.68, procgen::fbm3(p, 15, 8, 2, body.seed ^ 0xe2) * 0.5 + 0.5);
                         if r0 < gate * hab.insects * (0.22 + 0.78 * flowers) {
                             push(instance(local(h), BUTTERFLY, rnd(4), 1.0 + 0.4 * rnd(5)), out);
+                        }
+                        // fireflies, a few to a cell (they only light up at dusk and at night: see the shader)
+                        if rnd(9) < 0.9 * hab.fireflies {
+                            for b in 0..3 + (rnd(10) * 5.0) as u32 {
+                                push(instance(local(h) + Vec3::new(rnd(16 + b) * 3.0 - 1.5, 0.0, rnd(40 + b) * 3.0 - 1.5), FIREFLY, rnd(64 + b), 1.0), out);
+                            }
                         }
                     }
                 }
@@ -605,7 +660,7 @@ mod tests {
             assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
             for (code, name) in SPECIES {
                 let sp = mesh_species(code);
-                let need = lod == 0 || !matches!(sp, BUTTERFLY | DRAGONFLY);
+                let need = lod == 0 || !matches!(sp, BUTTERFLY | DRAGONFLY | FIREFLY | FISH);
                 assert_eq!(seen[sp as usize] > 0, need, "{name} in LOD {lod}");
             }
             println!("fauna LOD {lod}: {} vertices, {} triangles, per animal {:?}", mesh.vertices.len(), mesh.triangles(), seen);
