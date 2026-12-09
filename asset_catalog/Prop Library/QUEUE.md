@@ -30,13 +30,13 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | on hold (modern v1.0 too blocky; rebuild with gun-forge once Moon-Pie is free) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (build with gun-forge once Moon-Pie is free) |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
-| 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | queued |
+| 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | in progress (medieval: yew longbow) |
 | 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | BUILT (modern: galvanized bucket v1.2) |
 | 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | in review (modern: glazed planter pot v1.1) |
 | 27 | Cabinet, Wardrobe | P2 | yes | 03.01 Containers & storage/Cabinet, Wardrobe | in review (modern: oak wardrobe) |
 | 28 | Drawer Unit | P2 | yes | 03.01 Containers & storage/Drawer Unit | queued |
 | 29 | Shelf, Rack | P2 |  | 03.01 Containers & storage/Shelf, Rack | BUILT (modern: steel boltless shelving rack v1.2) |
-| 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | in progress (modern: steel locker) |
+| 30 | Locker | P2 | yes | 03.01 Containers & storage/Locker | in review (modern: steel locker v1.1) |
 | 31 | Safe, Strongbox | P2 | yes | 03.01 Containers & storage/Safe, Strongbox | queued |
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | queued |
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | queued |
