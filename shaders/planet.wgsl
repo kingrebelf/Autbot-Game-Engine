@@ -23,7 +23,7 @@ struct Body {
     biome0: vec4f,   // forest lo, forest hi, treeline lo, treeline hi
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
     tint_a: vec4f,   // surface colours of bodies without vegetation; w = grass height dial (flora, 1 by default)
-    tint_b: vec4f,   // w = 1: showcase climate (biomes.rs showcase_tm), 0: biomes by the planet's climate
+    tint_b: vec4f,   // bodies with a climate: xyz the showcase's home site; w = 0 the planet's climate, 1 showcase everywhere, 2 showcase round home (+ 4 x far noise kn, Climate::gpu_showcase)
     clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
     az1: vec4f,      // rows 4..7
@@ -979,11 +979,67 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let lift = smoothstep(100.0, 500.0, hh - hu) * min(abs(wind) * 2.0, 1.0);
     let nt = fbm3(p, i32(kt & 0xffffu), kt >> 16u, 3u, seed ^ 0xc1u);
     let nm = fbm3(p, i32(km & 0xffffu), km >> 16u, 4u, seed ^ 0xc2u);
-    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * cl4.y + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
+    var tm: vec2f;
+    var far = 0.0;
+    let sc = PL.bodies[b].tint_b;
+    if (sc.w > 0.0) {
+        tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y);
+        let mode = u32(sc.w);
+        if ((mode & 3u) == 2u) {
+            let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
+            if (w > 0.0) {
+                let f = mode >> 2u;
+                let ntf = fbm3(p, i32(f & 3u) * 2 + 1, (f >> 2u) & 31u, 3u, seed ^ 0xc1u);
+                let nmf = fbm3(p, i32((f >> 7u) & 3u) * 2 + 1, (f >> 9u) & 31u, 4u, seed ^ 0xc2u);
+                tm = mix(tm, far_remap(b, far_tm(asin(min(lat, 1.0)) * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, PL.bodies[b].az2.z, climate_gradient(b), PL.bodies[b].az2.w)), w);
+                far = w;
+            }
+        }
+    } else {
+        tm = planet_tm(b, lat, alt, nt, nm, d1, d2, d3, lee, lift, cl4.y);
+    }
+    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far, d2);
+}
+
+// The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see Climate::point).
+fn planet_tm(b: u32, lat: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, lapse: f32) -> vec2f {
+    let temp = 1.0 + PL.bodies[b].az2.z - pow(lat, 1.4) * 1.02 * climate_gradient(b) - alt * lapse + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
     let moist = 0.5 + PL.bodies[b].az2.w + 0.36 * nm + 0.26 * cos(lat * 8.6) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
-    var tm = vec2f(temp, moist);
-    if (PL.bodies[b].tint_b.w > 0.0) { tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y); }
-    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u), d2);
+    return vec2f(temp, moist);
+}
+
+// The showcase round a home site gives way to the planet's climate: 0 inside, 1 beyond. Twin of biomes::showcase_far.
+const FAR_LAPSE: f32 = 1.0 / 3500.0;
+
+// The climate beyond the showcase, drawn after Earth's. Twin of biomes::far_tm (see there).
+fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> vec2f {
+    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1;
+    let m = 0.45 + wet0 + 0.36 * nm + 0.30 * cos(phi * 11.31) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+    return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
+}
+const FAR_LAVA: f32 = 0.55;
+
+// Beyond the showcase, a climate in a showcase cell that holds another biome than the planet's own table moves
+// to the nearest cell of that biome (Climate::far_remap: two moves of 12 bits per word, in tint_a.xyz and shape1.w).
+fn far_remap(b: u32, tm: vec2f) -> vec2f {
+    let t = clamp(tm, vec2f(0.0), vec2f(0.99999));
+    let ix = floor(t.x * 8.0);
+    let iy = floor(t.y * 8.0);
+    let j = u32(iy * 8.0 + ix);
+    let words = vec4u(bitcast<vec3u>(PL.bodies[b].tint_a.xyz), bitcast<u32>(PL.bodies[b].shape1.w));
+    for (var e = 0u; e < 8u; e++) {
+        let v = (words[e >> 1u] >> (16u * (e & 1u))) & 0xfffu;
+        let a = v & 63u;
+        let c = v >> 6u;
+        if (a == j && a != c) {
+            return t + (vec2f(f32(c & 7u), f32(c >> 3u)) - vec2f(ix, iy)) / 8.0;
+        }
+    }
+    return t;
+}
+fn showcase_far(chord: f32, nt: f32, d1: f32) -> f32 {
+    let e = chord + clamp(9000.0 * nt + 3000.0 * d1, -8000.0, 8000.0);
+    return smoothstep(33000.0, 65000.0, e);
 }
 
 // The showcase climate (tint_b.w > 0): the planet-wide bands are set aside and temperature and moisture
@@ -1065,6 +1121,11 @@ fn vary_mix(p: VaryAdd, q: VaryAdd, t: f32) -> VaryAdd {
     return VaryAdd(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.w, q.w, t));
 }
 
+// How much wider the ecotone between two climate cells is drawn (0 = as Climate::sample has it, 0.25 = over the
+// whole way from cell to cell); the variants inside a biome fade out as it widens. The terrain's colour pass widens it far away, where the climate is a vertex value
+// of a coarse grid: a narrow ecotone there follows the grid's lines; a wide one is a soft blend, as Earth from orbit.
+var<private> g_eco: f32 = 0.0;
+
 // The blend of biome rows at a place; cp from climate_at, alt above zero_level. Twin of Climate::sample.
 fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let g = f32(BIOME_GRID);
@@ -1072,8 +1133,8 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let y = clamp(cp.y * g - 0.5, 0.0, g - 1.0);
     let x0 = min(i32(floor(x)), BIOME_GRID - 2);
     let y0 = min(i32(floor(y)), BIOME_GRID - 2);
-    let fx = smoothstep(0.25, 0.75, x - f32(x0));
-    let fy = smoothstep(0.25, 0.75, y - f32(y0));
+    let fx = smoothstep(0.25 - g_eco, 0.75 + g_eco, x - f32(x0));
+    let fy = smoothstep(0.25 - g_eco, 0.75 + g_eco, y - f32(y0));
     let c = y0 * BIOME_GRID + x0;
     var v: array<vec4f, 6>;
     for (var k = 0; k < BIOME_VEC4; k++) {
@@ -1102,6 +1163,10 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         }
     }
     if (varied) {
+        // (they fade out where the ecotone is widened: regions of a km are far below what the coarse grid there can
+        // draw, and sampled at its vertices they come out as a mosaic of its cells)
+        let vf = 1.0 - 4.0 * g_eco;
+        add = VaryAdd(add.a * vf, add.b * vf, add.w * vf);
         v[0].w = clamp(v[0].w + add.a.x, 0.0, 1.0);
         v[2].w = clamp(v[2].w + add.a.y, 0.1, 2.0);
         v[3].x = clamp(v[3].x + add.a.z, 0.0, 1.0);

@@ -1061,7 +1061,12 @@ fn terrain_material(i: VOut) -> GroundMat {
     // ground below into steppe, tundra, desert and the rest. bio is false on other bodies.
     var bs = BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0));
     let bio = biome_mode(b);
-    if (bio) { bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope); }
+    if (bio) {
+        // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
+        g_eco = 0.25 * smoothstep(25000.0, 150000.0, dist);
+        bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
+        g_eco = 0.0;
+    }
 
     // Texture coordinates are built from the camera-relative position so they
     // keep sub-millimetre precision anywhere on a planet (render frame: +Y is up near the camera).

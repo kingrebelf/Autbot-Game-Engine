@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The showcase world looks like Earth from the air
+- The showcase world (`scenes/showcase.json`, every biome near the spawn) keeps its patchwork of all 27 biomes to
+  the land round the spawn: within 25 km nothing changes (towns, biomes, plants). Beyond, along a border of lobes
+  and bays that follows the land, the planet's own climate takes over: rainforest at the equator, desert belts
+  near 25 degrees, temperate forest, prairie and steppe in the middle latitudes, taiga and tundra in the north and
+  ice caps at the poles, in regions hundreds of km across. From high up and from orbit it no longer averages to a
+  speckled ball. Rare lava fields out there. From far off (past about 25 km) the borders between biomes on any
+  planet with biomes are drawn as soft blends, and regional variants fade out, so they no longer follow the lines
+  of the coarse far terrain grid. See docs/PROCGEN.md, Showcase layout.
+
 ### Ground patches blend into the grass
 - Seen from further off (past about 20 to 30 m, and from the air), the patches in the ground no longer show as
   flat, hard-edged blots: bare soil and sand in grassland, stony patches (orange where the rock is red sandstone),

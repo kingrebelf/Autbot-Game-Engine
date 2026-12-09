@@ -202,6 +202,10 @@ fn build_cosmos(universe: Universe, s: &Settings) -> Result<(Cosmos, Vec<Site>),
                 if let Some(b) = cosmos.universe.system_mut().and_then(|sys| sys.bodies.get_mut(i)) {
                     b.spawn = Some(sp);
                 }
+                // (a showcase climate keeps to the land round the spawn: it is known only now)
+                if cosmos.bodies[i].data.climate.as_ref().is_some_and(|c| c.showcase > 0.0) {
+                    cosmos.bodies[i].data = std::sync::Arc::new((*cosmos.bodies[i].data).clone().with_climate_home(sp[0], sp[1]));
+                }
                 sp
             }
         };
@@ -1073,8 +1077,18 @@ impl Engine {
                 layers: [(gi * procgen::MAX_LAYERS) as u32, d.layers.len() as u32, d.forest_kn.0 as u32 | d.forest_kn.1 << 16, d.conifer_kn.0 as u32 | d.conifer_kn.1 << 16],
                 biome0: [bi.forest_lo, bi.forest_hi, bi.treeline[0], bi.treeline[1]],
                 biome1: [bi.conifer_line[0], bi.conifer_line[1], bi.snow_line[0], bi.snow_line[1]],
-                tint_a: [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)],
-                tint_b: [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], d.climate.as_ref().map(|c| c.showcase).unwrap_or(0.0)],
+                tint_a: match &d.climate {
+                    Some(c) if c.home.is_some() => {
+                        let r = c.gpu_far_remap();
+                        [f32::from_bits(r[0]), f32::from_bits(r[1]), f32::from_bits(r[2]), d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)]
+                    }
+                    _ => [bi.tint_a[0], bi.tint_a[1], bi.tint_a[2], d.flora.as_ref().map(|f| f.base.grass_height).unwrap_or(1.0)],
+                },
+                // (a body with a climate always has plants, so its own colours are free for the showcase's home site)
+                tint_b: match &d.climate {
+                    Some(c) if c.showcase > 0.0 => c.gpu_showcase(),
+                    _ => [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
+                },
                 clim: match &d.climate {
                     Some(c) => [1.0 + c.grad, c.lapse, f32::from_bits(c.temp_kn.0 as u32 | c.temp_kn.1 << 16), f32::from_bits(c.moist_kn.0 as u32 | c.moist_kn.1 << 16)],
                     None => [0.0; 4],
@@ -1091,7 +1105,14 @@ impl Engine {
                     a
                 },
                 // (ground agent) the per-biome shape table only fits once: the body the camera is on has it
-                shape: d.shape.as_ref().map(|s| s.gpu(gi == 0)).unwrap_or([0.0; 8]),
+                // (shape1.w carries the last word of the showcase's far_remap, see tint_a)
+                shape: {
+                    let mut s = d.shape.as_ref().map(|s| s.gpu(gi == 0)).unwrap_or([0.0; 8]);
+                    if let Some(c) = d.climate.as_ref().filter(|c| c.home.is_some()) {
+                        s[7] = f32::from_bits(c.gpu_far_remap()[3]);
+                    }
+                    s
+                },
             }));
             shaped |= d.shape.as_ref().is_some_and(|s| s.field);
             if let (0, Some(l)) = (gi, d.shape.as_ref().and_then(|s| s.lut_gpu())) {
