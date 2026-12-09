@@ -31,7 +31,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Fields without the yellow sheets
 - Settlement fields are no longer drawn as flat, untextured coloured planes, which showed as large yellow sheets with a
-  floating edge on rolling ground (for example north-east of the showcase spawn). They are open cleared ground now.
+  floating edge on rolling ground (for example north-east of the showcase spawn). They are drawn as crops on the ground now (see above).
   `plan_settlement {field_planes: true}` brings the planes back.
 
 ### The first animals
