@@ -8,7 +8,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
 | 1 | Hammer | P1 |  | 06.01 By function (build per era)/Hammer | in review (modern) |
-| 2 | Mallet | P1 |  | 06.01 By function (build per era)/Mallet | queued |
+| 2 | Mallet | P1 |  | 06.01 By function (build per era)/Mallet | in review (modern) |
 | 3 | Sledge | P1 |  | 06.01 By function (build per era)/Sledge | queued |
 | 4 | Axe | P1 |  | 06.01 By function (build per era)/Axe | built |
 | 5 | Pickaxe | P1 |  | 06.01 By function (build per era)/Pickaxe | built |
