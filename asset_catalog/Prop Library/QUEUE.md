@@ -41,9 +41,9 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 32 | Shipping Container, Cargo Pod | P2 |  | 03.01 Containers & storage/Shipping Container, Cargo Pod | PARKED (modern: 20ft ISO container v1.2 placeholder + fix list) |
 | 33 | Pallet, Skid with Stacked Goods | P2 |  | 03.01 Containers & storage/Pallet, Skid with Stacked Goods | BUILT (modern: EUR pallet with wrapped cartons v1.2; damaged state placeholder) |
 | 34 | Saw | P2 |  | 06.01 By function (build per era)/Saw | in progress (modern: hand saw) |
-| 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in progress (modern: wood chisel) |
+| 35 | Chisel | P2 |  | 06.01 By function (build per era)/Chisel | in review (modern: 25 mm bevel-edge chisel v1.0) |
 | 36 | Wrench | P2 |  | 06.01 By function (build per era)/Wrench | in progress (modern: combination wrench) |
-| 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | queued |
+| 37 | Screwdriver | P2 |  | 06.01 By function (build per era)/Screwdriver | in progress (modern: slotted/Phillips screwdriver) |
 | 38 | Pliers | P2 |  | 06.01 By function (build per era)/Pliers | queued |
 | 39 | Crowbar, Pry Bar | P2 |  | 06.01 By function (build per era)/Crowbar, Pry Bar | queued |
 | 40 | Fishing Rod | P2 |  | 06.01 By function (build per era)/Fishing Rod | queued |
