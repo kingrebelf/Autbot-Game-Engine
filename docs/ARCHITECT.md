@@ -147,7 +147,7 @@ plan, with procedural materials in the entity shader, no texture files.
 - **Roads** are draped on a road bed: the highest ground across the width, smoothed along the road, so a street never
   dips under a bump and never floats; verges bank down under the grass. Surfaces by era and region (asphalt with
   lane markings and repairs, setts, flagstones, concrete, gravel, dirt with ruts), with kerbs and pavements where the
-  rules give them. Bridges get piers and parapets. Squares and yards are paved patches draped the same way.
+  rules give them. Streets and lanes bridge water only (the sea or a river); faster roads also bridge deep dry valleys. Stone bridges are arched, with cutwaters on the piers; later eras build concrete beam bridges. Squares and yards are paved patches draped the same way.
 - **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
   orchard rows, paddies, pasture), with a boundary that suits the place: hedges, dry stone walls, post and rail,
   wattle, paddy bunds; medieval open-field strips have none.

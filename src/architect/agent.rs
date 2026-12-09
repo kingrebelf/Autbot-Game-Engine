@@ -489,8 +489,10 @@ fn budget(e: &Engine, want: usize) -> usize {
 fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usize, field_planes: bool) -> (Vec<u32>, BTreeMap<String, u32>) {
     let left = budget(e, max);
     let body = body_name(e);
-    let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_default();
-    let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_default();
+    // a plan without buildings (one road) carries its era and region in its stats
+    let from_stats = |k: &str| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
+    let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
     let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era };
     for r in &plan.roads {
         draw_road(&mut pt, r);
@@ -1403,7 +1405,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
-        let plan = SettlementPlan { roads: vec![road], ..empty_plan() };
+        let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..empty_plan() };
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}")});
     }

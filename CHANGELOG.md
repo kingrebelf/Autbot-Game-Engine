@@ -23,6 +23,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and South Asian towns small deep-set windows without glazing bars and earth roof terraces.
 - Fields show their crops (cereal, stubble, furrows, vegetables, vines, paddies, pasture) with hedges, dry stone walls
   or fences where the place has them.
+- Town streets and lanes (60 km/h or less) bridge water only, rivers included; over a dry dip they follow the ground
+  instead of standing on a viaduct between the houses. Houses keep off river beds.
+- Stone bridges have segmental arches with dressed arch rings, and piers with cutwaters.
+- Near- and far-future towns: tall glazing, flats with slab balconies, glass towers with vertical fins, planted roofs.
 
 ### Rivers come out of the mountains
 - A river that meets a mountain range no longer cuts a slot through it: towards the range's axis the range stands over
