@@ -405,7 +405,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `variation` | 0 to 2 | how different the regions inside one biome are (see "Variants inside a biome" below): 0 = every biome looks the same all over, 1 = as the library says |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
 | `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
-| `fauna_scale` | 0 to 10 | how many small animals there are (butterflies, dragonflies, ground birds, ducks, herons, deer): 0 = none. For the body only, not per biome. See "Animals" below. |
+| `fauna_scale` | 0 to 10 | how many small animals there are (butterflies, dragonflies, fireflies, fish, ground birds, ducks, herons, deer, antelope, bison): 0 = none. For the body only, not per biome. See "Animals" below. |
 
 Presets (one table, `FLORA_PRESETS` in `src/biomes.rs`): `earth`, `jurassic` (trees and ferns twice the size; tree
 ferns, conifers and palms favoured; no flowers), `carboniferous` (giant ferns, tree ferns and cane thickets),
@@ -440,15 +440,24 @@ decoration only. `flora.fauna_scale` multiplies their numbers (0 = none).
 | butterflies | warm, green, open ground and glades, most in flower patches; more in the lush variant of a biome, fewer in the sparse one | by day, not in rain, not from late autumn to the end of winter, not on snow | 28 m |
 | dragonflies | the water's edge in warm country | as butterflies | 32 m |
 | ground birds (flocks of 4 to 9) | level open ground with thin grass or scrub, not too cold | by day; fewer in rain, gone on snow | 110 m |
-| ducks (groups of 2 to 8) | calm water 0.3 to 5 m deep near the level of the sea | most leave in winter, all when the land is snowed in | 320 m |
+| fireflies (2 to 8 per spot) | warm, humid meadows and wood edges | at dusk and at night in summer; they drift low and blink | 45 m |
+| fish (shoals of 4 to 12) | clear water 0.4 to 2.5 m deep near shores, not pools or marsh | not under ice | 30 m |
+| ducks (groups of 2 to 8) | calm water 0.3 to 5 m deep near the level of the sea: lakes, lowland rivers, sheltered bays and lagoons (land in six of eight directions within 200 m); not the open sea | most leave in winter, all when the land is snowed in | 320 m |
 | herons and egrets | the shore line and ankle-deep water in warm country | most leave in winter | 380 m |
-| deer (groups of 2 to 6) | level, green, open woods and grassland, not wetland | always | 660 m |
+| deer (groups of 2 to 6) | in and at the edge of woods, not dense forest or wetland | always | 660 m |
+| antelope / gazelle (herds of 10 to 40) | open grassland in savanna, dry shrubland and tropical dry forest | always | 660 m |
+| bison (herds of 10 to 40) | open grassland in prairie and steppe | always | 660 m |
 
 None live above the tree line, on bodies without vegetation or inside the cleared ground of a settlement. All
-motion (flight paths, wing beats, pecking, drifting, grazing) is computed in the vertex shader from the time and
-the animal's own seed, so nothing is simulated and animals cost nothing where none are in view. `census` counts
-them by kind. To find them for a picture: `cargo test --release fauna_map -- --ignored --nocapture` prints places
-and ready camera positions (see the test in `src/forest.rs`).
+motion (flight paths, wing beats, pecking, drifting, grazing, walking, darting) is computed in the vertex shader
+from the time, the camera position and the animal's own seed, so nothing is simulated and animals cost nothing
+where none are in view. Animals react to the player: ground birds fly off within a few metres; ducks paddle away
+or flush; deer and antelope look up, then bound off with the tail raised; bison only move off when very close;
+fish dart away. Butterflies, dragonflies and fireflies do not mind. Antelope and bison use the deer rig with
+their own proportions and coats; grazers walk slowly between grazing spots. A fled animal comes back when the
+player has gone. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
+--ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
+positions (see the test in `src/forest.rs`).
 
 ## The built-in presets
 

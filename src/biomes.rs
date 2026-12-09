@@ -1503,7 +1503,7 @@ pub fn flora_help() -> serde_json::Value {
         "knobs": FLORA_KNOBS.iter().map(|(n, lo, hi, about)| serde_json::json!({"name": n, "min": lo, "max": hi, "default": 1.0, "about": about})).collect::<Vec<_>>(),
         "species": "weight per plant name: 0 removes it, 1 leaves it alone, more favours it; a tree weighted above 1 also turns up in woods whose biome does not list it",
         "presets": FLORA_PRESETS.iter().map(|p| serde_json::json!({"name": p.0, "aliases": p.1, "about": p.2})).collect::<Vec<_>>(),
-        "fauna_scale": "how many small animals there are (butterflies, dragonflies, ground birds, waterfowl, herons, deer): 0 = none, 1 = default, up to 10",
+        "fauna_scale": "how many small animals there are (butterflies, dragonflies, fireflies, fish, ground birds, waterfowl, herons, deer, antelope, bison): 0 = none, 1 = default, up to 10",
     })
 }
 
