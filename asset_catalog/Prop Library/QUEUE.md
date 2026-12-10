@@ -28,7 +28,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | parked (medieval v1.2 placeholder: crisp planishing facets, sculptural fleur flanges, brighter satin, shared maps) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
-| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern v2.0 gun-forge: concept + Moon-Pie guide done, fit clear; HD rebuild next) |
+| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern v2.x gun-forge: HD v2.0 held in-house, round 2 hybrid queued) |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern v2.0 gun-forge stage 1: concept + Moon-Pie guide, 1 GPU job at a time) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (build with gun-forge once Moon-Pie is free) |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
@@ -67,7 +67,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
 | 53 | Door | P1 | yes | 03.02 Doors, gates, entries/Door | BUILT (modern v1.2: pine shaker door, all 3 states) |
-| 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | round 2 queued (modern: clean good; worn/damaged redo + scan detail over projection) |
+| 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | in progress (modern round 2: worn/damaged redo + scan detail) |
 | 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | queued |
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | BUILT (modern v1.2: industrial pine dining table, all 3 states) |
