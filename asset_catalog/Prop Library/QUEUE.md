@@ -89,7 +89,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 73 | Cable, Wire Run, Conduit | P1 |  | 03.08 Utilities & infrastructure/Cable, Wire Run, Conduit | queued |
 | 74 | Spikes | P1 | yes | 03.09 Hazards/Spikes | queued |
 | 75 | Fire, Burning Debris Host | P1 |  | 03.09 Hazards/Fire, Burning Debris Host | queued |
-| 76 | Lever | P1 | yes | 04.01 Inputs - interactables/Lever | in progress (modern: industrial wall power lever) |
+| 76 | Lever | P1 | yes | 04.01 Inputs - interactables/Lever | in review (modern v1.1b: industrial wall power lever, pull/reset/jammed clips, drivable lamp) |
 | 77 | Button | P1 | yes | 04.01 Inputs - interactables/Button | queued |
 | 78 | Switch Panel, Toggle Bank | P1 | yes | 04.01 Inputs - interactables/Switch Panel, Toggle Bank | queued |
 | 79 | Elevator, Lift Platform | P1 | yes | 04.02 Transport & movement mechanisms/Elevator, Lift Platform | queued |

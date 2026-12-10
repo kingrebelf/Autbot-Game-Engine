@@ -1288,7 +1288,7 @@
   "wave": 2,
   "queue": 76,
   "folder": "04.01 Inputs - interactables/Lever",
-  "status": "in progress (modern: industrial wall power lever)",
+  "status": "in review (modern v1.1b: industrial wall power lever, pull/reset/jammed clips, drivable lamp)",
   "first_style": "modern"
  },
  {
