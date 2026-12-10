@@ -105,9 +105,16 @@ pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
 
 /// Ties a herd and the hunters that stalk it together: both carry where the hunters lie up from the middle of the
 /// herd, in bits 19-25 (`hunt_bits`; 0 = no hunt). The shader times the stalks and chases from these bits, so the
-/// herd bolts when its hunters charge.
-pub fn hunted(mut i: Instance, bits: u32) -> Instance {
+/// herd bolts when its hunters charge. `rise`: how far (m) the ground climbs along the way this one goes in the
+/// hunt (a hunter from where it lies up to the middle of the herd, one of the herd over its 45 m flight), which the
+/// shader follows in a straight line; it rides in the yaw bits (6-11, in quarter metres), which a large animal does
+/// not use (it faces the way it walks).
+pub fn hunted(mut i: Instance, bits: u32, rise: f32) -> Instance {
     i.packed |= (bits & 127) << 19;
+    if bits != 0 {
+        let r = ((rise * 4.0).round() + 32.0).clamp(0.0, 63.0) as u32;
+        i.packed = (i.packed & !(63 << 6)) | (r << 6);
+    }
     i
 }
 
@@ -964,6 +971,9 @@ const GOAT_CHANCE: f32 = 0.03;
 const PRIDE_CHANCE: f32 = 0.4;
 const PACK_CHANCE: f32 = 0.3;
 const WOODS_PACK_CHANCE: f32 = 0.08;
+/// How far (m) the ground along a hunt's line may stray from a straight climb before the hunters are left out (the
+/// shader moves them in a straight line; of eight ways round the herd the closest is taken)
+const HUNT_LINE_BUMP: f32 = 1.0;
 
 /// Whether water at `w` (body frame) is sheltered: land within 200 m in at least six of eight directions, as
 /// round a lake, a lagoon or a narrow bay; a straight open coast has it in four or five.
@@ -1147,19 +1157,48 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             Some((inv * (wd * (radius + hm as f64) - geo.origin)).as_vec3())
                         };
                         // hunters lying up near a herd of `spread` metres round `c`: (the hunt bits the herd carries too)
-                        let hunters = |c: Vec3, spread: f32, kind: u32, out: &mut Vec<Instance>| -> u32 {
-                            let (bits, off) = hunt_bits(rnd(700), spread + 25.0);
+                        let hunters = |c: Vec3, spread: f32, kind: u32, out: &mut Vec<Instance>| -> (u32, f32) {
+                            // the shader moves the hunters (and the herd's flight) in a straight line from the height
+                            // each stands at, climbing by the rise it is given: so of eight ways round the herd the
+                            // one whose ground keeps nearest such a line (a bump on it would bury them, a hollow
+                            // leave them in the air), and no hunt if none does
+                            let a0 = rnd(700);
+                            let (mut best, mut bits, mut off, mut rise, mut bolt) = (f32::MAX, 0, Vec2::ZERO, 0.0, 0.0);
+                            for k in 0..8 {
+                                let (b, o) = hunt_bits(a0 + k as f32 / 8.0, spread + 25.0);
+                                let at = |s: f32| ground(c + Vec3::new(o.x * (1.0 - s), 0.0, o.y * (1.0 - s))).map(|g| g.y);
+                                let (Some(g0), Some(g1)) = (at(0.0), at(1.0)) else { continue };
+                                let mut cost = 0.0f32;
+                                for s in [0.2f32, 0.4, 0.6, 0.8, 1.15, 1.3] {
+                                    let Some(g) = at(s) else { cost = f32::MAX; break };
+                                    cost = cost.max((g - g0 - (g1 - g0) * s).abs());
+                                }
+                                // (the herd bolts 45 m straight away from them)
+                                let fl = -o.normalize_or_zero() * 45.0;
+                                let away = |s: f32| ground(c + Vec3::new(fl.x * s, 0.0, fl.y * s)).map(|g| g.y);
+                                let (Some(h1), Some(h5)) = (away(1.0), away(0.5)) else { continue };
+                                cost = cost.max(0.5 * (h5 - (c.y + h1) * 0.5).abs());
+                                if (g1 - g0).abs() > 7.5 || (h1 - c.y).abs() > 7.5 {
+                                    continue;
+                                }
+                                if cost < best {
+                                    (best, bits, off, rise, bolt) = (cost, b, o, g1 - g0, h1 - c.y);
+                                }
+                            }
+                            if best > HUNT_LINE_BUMP {
+                                return (0, 0.0);
+                            }
                             let n = if kind == WOLF { 3 + (rnd(701) * 4.0) as u32 } else { 1 + (rnd(701) * 2.5) as u32 };
                             let mut placed = 0;
                             for b in 0..n {
                                 let (a, d) = (rnd(710 + b) * std::f32::consts::TAU, 1.0 + 5.0 * rnd(720 + b).sqrt());
                                 if let Some(lm) = ground(c + Vec3::new(off.x + a.cos() * d, 0.0, off.y + a.sin() * d)) {
                                     let size = if kind == WOLF { 0.95 + 0.15 * rnd(730 + b) } else { 1.25 + 0.2 * rnd(730 + b) };
-                                    push(hunted(grazer(lm, kind, rnd(740 + b), size), bits), out);
+                                    push(hunted(grazer(lm, kind, rnd(740 + b), size), bits, rise), out);
                                     placed += 1;
                                 }
                             }
-                            if placed > 0 { bits } else { 0 }
+                            if placed > 0 { (bits, bolt) } else { (0, 0.0) }
                         };
                         let (herd_lo, goat_lo) = (gate * DEER_CHANCE, gate * (DEER_CHANCE + HERD_CHANCE));
                         if r0 >= goat_lo && r0 < goat_lo + gate * GOAT_CHANCE {
@@ -1202,7 +1241,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             let spread = 7.0 + 0.9 * count as f32;
                             let facing = rnd(8);
                             let c = local(h);
-                            let hunt = if hab.hunter != 0 && rnd(10) < if hab.hunter == BIG_CAT { PRIDE_CHANCE } else { PACK_CHANCE } { hunters(c, spread, hab.hunter, out) } else { 0 };
+                            let (hunt, bolt) = if hab.hunter != 0 && rnd(10) < if hab.hunter == BIG_CAT { PRIDE_CHANCE } else { PACK_CHANCE } { hunters(c, spread, hab.hunter, out) } else { (0, 0.0) };
                             for b in 0..count {
                                 let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, spread * rnd(300 + b).sqrt());
                                 let Some(lm) = ground(c + Vec3::new(a.cos() * d, 0.0, a.sin() * d)) else { continue };
@@ -1214,7 +1253,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                                     CARIBOU => 0.95 + 0.2 * rnd(400 + b),
                                     _ => 0.74 + 0.16 * rnd(400 + b),
                                 };
-                                push(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt), out);
+                                push(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt), out);
                             }
                             continue;
                         }
@@ -1233,7 +1272,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                         let c = local(h);
                         let count = 2 + (rnd(6) * 5.0) as u32;
                         let facing = rnd(8);
-                        let hunt = if hab.hunter == WOLF && rnd(10) < WOODS_PACK_CHANCE { hunters(c, 12.0, WOLF, out) } else { 0 };
+                        let (hunt, bolt) = if hab.hunter == WOLF && rnd(10) < WOODS_PACK_CHANCE { hunters(c, 12.0, WOLF, out) } else { (0, 0.0) };
                         let (kind, size) = match hab.woods {
                             ELK => (ELK, 1.15),
                             TAIGA_MIX => if rnd(11) < 0.35 { (CARIBOU, 0.95) } else { (ELK, 1.15) },
@@ -1244,7 +1283,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             let (a, d) = (rnd(16 + b) * std::f32::consts::TAU, 1.5 + 7.0 * rnd(40 + b).sqrt());
                             let o = Vec2::new(a.cos(), a.sin()) * d;
                             // (a herd mostly faces one way; hinds and young are smaller)
-                            push(hunted(grazer(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), kind, facing + (rnd(64 + b) - 0.5) * 0.35, size * (1.0 + 0.38 * rnd(90 + b))), hunt), out);
+                            push(hunted(grazer(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), kind, facing + (rnd(64 + b) - 0.5) * 0.35, size * (1.0 + 0.38 * rnd(90 + b))), hunt, bolt), out);
                         }
                     }
                 }
@@ -1287,10 +1326,13 @@ mod tests {
             let shader = Vec2::new(ang.cos(), ang.sin()) * (40.0 + 20.0 * (bits & 3) as f32);
             assert!((shader - off).length() < 1e-3, "{bits}");
             assert!(off.length() >= d.min(100.0) - 1e-3 && off.length() <= 100.0 + 1e-3, "{d} {}", off.length());
-            let wolf = hunted(grazer(Vec3::ONE, WOLF, 0.2, 1.0), bits);
-            let elk = hunted(grazer(Vec3::ONE, ELK, 0.6, 1.2), bits);
+            let wolf = hunted(grazer(Vec3::ONE, WOLF, 0.2, 1.0), bits, 2.0);
+            let elk = hunted(grazer(Vec3::ONE, ELK, 0.6, 1.2), bits, -1.5);
             assert_eq!((wolf.packed >> 19) & 127, (elk.packed >> 19) & 127);
             assert_eq!((kind_of(&wolf), kind_of(&elk)), (Some(WOLF), Some(ELK)));
+            // (the rise along the hunt, as the shader reads it: gz_rise)
+            let rise = |i: &Instance| (((i.packed >> 6) & 63) as f32 - 32.0) * 0.25;
+            assert_eq!((rise(&wolf), rise(&elk)), (2.0, -1.5));
         }
         assert_eq!([build_of(DEER), build_of(MUSK_OX), build_of(BIG_CAT), build_of(ZEBRA)], [1, 2, 3, 1]);
     }
