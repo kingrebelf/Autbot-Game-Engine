@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Faces, tails and fur that read up close
+- Bison have eyes with a wet glint, nostrils in the black muzzle and grey-brown horn roots; the head is a dark
+  brown, not black. Animals' coats catch a little light past the edge of the sunlit side and scatter it through
+  the hair, so a bison's shadowed side is a deep brown instead of a black cut-out, and the shaggy lift of the wool
+  stays on the hump, so the flanks in shade are smooth. Bison have a thin tail with a long-haired tuft.
+- Gazelles have a Thomson's gazelle face: a white ring round a dark eye, the white stripe from it to the muzzle over
+  the dark one, a rufous blaze, a white chin and a dark nose, and fawn ears with dark tips (no more white blob).
+  Their flank band is a clean dark stripe, and their necks are slender again.
+- Deer have eyes, a dark nose with the pale band behind it, and dark-rimmed ears. Their necks are thicker and carried
+  leaning forward, so a deer watching you no longer looks like a small giraffe.
+- Coat markings are drawn on the animal's body at rest, so they move with it and keep sharp edges.
+
 ### Bison and gazelles that hold up close
 - Bison are built for themselves: one body from the small rump up to the hump and down to the chest, so the hump
   flows into the neck and back; the massive woolly head hangs low and reaches the grass when grazing; short black

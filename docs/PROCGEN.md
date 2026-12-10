@@ -509,7 +509,11 @@ the frame before): a player who stops finds it standing at a distance, watching.
 player has gone. Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
 build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of their own on the same moving parts
 (`bison` in fauna.rs: a lofted trunk with the hump, a low head that hinges at the poll, horns, beard, jointed
-legs; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel). Which grazer a
+legs, a tufted tail; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel).
+Faces (eyes, nostrils, a gazelle's eye stripes and blaze, noses) and the gazelle's flank band are drawn per pixel
+from the point on the animal at rest (`opos` is the rig's own coordinates for fauna; `pat.z` says which pattern:
+1 flank band, 2 bison wool, 10/20/30 the face of a gazelle, bison or deer). Coats are lit with a little wrap and
+scatter (`shade`, `MAT_FAUNA`), so dark animals are not black in shade. Which grazer a
 piece belongs to rides in its pivot (`uv.x` + 10 for deer and antelope only, + 20 for bison only). Legs fold at the
 knee and hock as they swing. Four deer in ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
 --ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
