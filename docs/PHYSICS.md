@@ -215,7 +215,7 @@ shore breakers run in along the lines of equal depth every 7.5 s, steepen and ti
 and send the swash up the beach and back. Rivers have no waves. The player, the camera (`camera.underwater`, the
 picture under water) and floating bodies all use the same moving surface that is drawn (src/swell.rs and its twin
 in shaders/water.wgsl). Within 450 m of the camera the water's mesh itself moves; further off the waves are in its
-shading only.
+shading only. A flyer over the sea rides it too: a crest never rises over the camera (flying down still dives).
 
 | Input | In water |
 | --- | --- |

@@ -17,6 +17,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   is steep (a sheet of white water, a churning plunge pool below and mist at its foot) and rapids where it is gentle.
 - Rivers in the hills have tributaries: narrower streams that come down from one side every few kilometres and join the river
   in a fork.
+- Foam is soft and irregular everywhere: whitecaps are streaks that ride the swell's crests, the shore foam is a
+  lace of bubbles and a plunge pool's foam runs off downstream in streaks (no more square cells of white).
+- Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
 - The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
 
 ### Seasons by place

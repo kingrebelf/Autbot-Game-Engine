@@ -373,6 +373,20 @@ impl Player {
                     if p.length() - r0 < floor {
                         p = p.normalize() * (r0 + floor);
                     }
+                    // Over the sea a flyer rides the swell as a swimmer does: a crest never rises over the
+                    // camera (it would look out from inside the wave). Flying down still dives.
+                    if body.has_water && wish.dot(up) >= 0.0 && p.length() - r0 + (self.eye_height as f64) < body.sea_level as f64 + 12.0 {
+                        let dir = p.normalize();
+                        let (gr, wl) = body.height_water_dir(dir, env.stamps);
+                        let eye = p.length() - r0 + self.eye_height as f64;
+                        if gr < wl && eye > wl as f64 - 0.05 {
+                            let lift = crate::swell::offset(dir * body.radius, wl - gr, wl - body.sea_level, env.time, env.wind) as f64;
+                            let min = wl as f64 + lift.max(0.0) + 0.4;
+                            if eye < min {
+                                p = dir * (r0 + min - self.eye_height as f64);
+                            }
+                        }
+                    }
                 }
                 // in space the flyer no longer turns with the body below
                 let wl = env.spin.length() * self.free as f64;

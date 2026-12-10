@@ -186,6 +186,18 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
 @vertex
 fn vs_depth(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, false); }
 
+// Foam's own texture, 0..1: a lace of bubbles with soft holes. Three value noises on lattices of
+// different sizes (3, 5 and 7 cells per 2^n m, so their cells never line up) and the finer two
+// warped by the coarse one's slope: one noise alone, thresholded, shows its square cells.
+// `drift` moves it (with the wind or the flow).
+fn foam_lace(wp: WPos, drift: vec3f) -> f32 {
+    let a = vnoise3(wpos_add(wp, drift), 3, 2u, 76u);
+    let w = a.yzw * 0.30;
+    let b = vnoise3(wpos_add(wp, drift * 1.15 + w), 5, 2u, 77u).x;
+    let c = vnoise3(wpos_add(wp, drift * 0.9 - w * 0.6), 7, 1u, 78u).x;
+    return smoothstep(-0.50, 0.40, 0.55 * a.x + 0.35 * b + 0.25 * c);
+}
+
 fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;
     let fade = 1.0 - smoothstep(200.0, 2500.0, dist);
@@ -257,6 +269,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let v = i.rel / max(dist, 1e-3);
     // low-poly art style: flat water, no ripples
     var n = up;
+    // how high the swell stands here (the whitecaps break on its crests)
+    var swh = i.wave.y;
     if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
         n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
         if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
@@ -265,6 +279,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let rot = body_rot(i.body);
             let sw = swell_at(wpos_from_rel(i.body, i.rel), up * rot, i.wave.x, dist * 0.004);
             n = normalize(n - rot * sw.yzw * (1.0 - smoothstep(2000.0, 4000.0, dist)));
+            swh = sw.x;
         }
     }
     if (G.misc.w > 0.0) {
@@ -302,7 +317,12 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sd = sky_day(up);
     var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
-    refl = mix(refl, hit.rgb, hit.a);
+    // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
+    // smeared into grey slabs with straight edges, so there the sky alone is reflected)
+    let tilt = length(n - up * dot(n, up));
+    // (nor for the open sea in a strong wind, whose faces are all steep)
+    let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.10, 0.25, tilt)) * (1.0 - rough));
     let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
@@ -345,7 +365,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // swells and thins with each small wave, with a faint wash of it reaching further out
         let gap = smoothstep(-0.35, 0.30, vnoise3(wp, 5, 3u, 73u).x);
         let pulse = 0.5 + 0.5 * sin(t * 0.8 + lump * 3.0);
-        let lace = smoothstep(-0.20, 0.30, fine);
+        let lace = foam_lace(wp, vec3f(t * 0.12, 0.0, t * 0.08)) * 0.8 + 0.2 * smoothstep(-0.3, 0.4, fine);
         let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
         let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
         // (a river has no swell running up its banks, and its depth is only known per vertex of a
@@ -370,12 +390,21 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // break at any moment (dashes a few metres long), and the foam itself is a lace of bubbles
         let q = G.cam_pos.xz + i.rel.xz;
         let along = dot(q, vec2f(0.9439, 0.3304)) - t * 1.8;
-        let bend = vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 5, 6u, 74u).x;
-        let line = pow(0.5 + 0.5 * sin(along * 0.9 + bend * 5.5), 12.0);
-        let brk = vnoise3(wpos_add(wp, vec3f(-t * 1.7, 0.0, -t * 0.6)), 5, 4u, 75u).x * 0.5 + 0.5;
-        let lace = smoothstep(-0.25, 0.25, vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 3, 0u, 76u).x);
-        let thr = 0.78 - 0.20 * wcap;
-        let cap = smoothstep(thr, thr + 0.10, brk) * line * (0.35 + 0.65 * lace)
+        let drift = vec3f(-t * 1.2, 0.0, -t * 0.4);
+        let bend = vnoise3(wpos_add(wp, drift), 5, 6u, 74u);
+        let bend2 = vnoise3(wpos_add(wp, drift * 1.1 + bend.yzw * 2.0), 3, 4u, 79u).x;
+        // (soft lines: a sharp sine power gave each dash straight sides)
+        let line = pow(0.5 + 0.5 * sin(along * 0.9 + bend.x * 5.5 + bend2 * 2.5), 5.0);
+        // which pieces of a crest break: two noises on unaligned lattices, warped, with a soft threshold
+        let b1 = vnoise3(wpos_add(wp, drift * 1.4 + bend.yzw * 1.5), 5, 4u, 75u).x;
+        let b2 = vnoise3(wpos_add(wp, drift * 1.6 - bend.yzw * 1.0), 7, 4u, 80u).x;
+        let brk = (0.6 * b1 + 0.4 * b2) * 0.6 + 0.5;
+        let lace = foam_lace(wp, drift);
+        let thr = 0.74 - 0.20 * wcap;
+        // on the swell, the foam rides the crests and not the troughs
+        let amp = 0.57 * pow(clamp(G.swell2.y, 0.0, 4.0), 1.3) + 0.05;
+        let ridge = mix(1.0, smoothstep(-0.1, 0.8, swh / amp), smoothstep(0.3, 1.0, G.swell2.y));
+        let cap = smoothstep(thr - 0.10, thr + 0.22, brk) * line * (0.25 + 0.75 * lace) * ridge
             * smoothstep(1.2, 4.0, i.depth) * (1.0 - smoothstep(1200.0, 4000.0, dist));
         if (cap > 0.0) {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
@@ -398,8 +427,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // (streaks down the face: across the flow they are thin, along it they run long)
         let stripes = 0.5 + 0.5 * sin(dot(q, across) * 3.0 + lump * 3.0 + fine * 1.5);
         let sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
-        let churn = vnoise3(wpos_add(wp, vec3f(t * 0.4, -t * 0.3, t * 0.35)), 3, 1u, 83u).x;
-        let boil = i.wave.w * smoothstep(-0.4, 0.5, churn + 0.25 * lump) * 0.75;
+        // the pool's foam runs off downstream in soft streaks along the flow (a churn noise alone
+        // came out as a checkerboard of its cells)
+        // (three taps along the flow draw each fleck of foam out into a streak)
+        let dr = fl * (-t * 3.0);
+        let lace = (foam_lace(wp, dr) + foam_lace(wpos_add(wp, fl * 1.6), dr) + foam_lace(wpos_add(wp, fl * -1.6), dr)) * (1.0 / 3.0);
+        let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
+        let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
         let wf = clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - smoothstep(1500.0, 3000.0, dist));
         if (wf > 0.0) {
             let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
