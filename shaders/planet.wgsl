@@ -632,6 +632,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             reg[i] = v;
             var t = v * mf * l.v.x;
             if (l.x.y > l.x.x) { t *= smoothstep(sea + l.x.x, sea + l.x.y, h); }
+            else if (l.x.y < l.x.x) { t *= 1.0 - smoothstep(sea + l.x.y, sea + l.x.x, h); }
             t = clamp(t, 0.0, 1.0);
             let reach = t / max(v, 0.000001) * l.x.w;
             let tgt = sea + l.w.w;
@@ -1070,12 +1071,12 @@ const FAR_LAPSE: f32 = 1.0 / 3500.0;
 
 // The climate beyond the showcase, drawn after Earth's. Twin of biomes::far_tm (see there).
 fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> vec2f {
-    let m = 0.45 + wet0 + 0.36 * nm + 0.38 * cos(phi * 11.31) + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
-    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
+    let m = 0.45 + wet0 + 0.40 * nm + 0.38 * cos(phi * 11.31) - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
+    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
 }
 const FAR_LAVA: f32 = 1.2;
-const FAR_LOCAL: f32 = 0.5;
+const FAR_LOCAL: f32 = 0.8;
 
 // Beyond the showcase, a climate in a showcase cell that holds another biome than the planet's own table moves
 // to the nearest cell of that biome (Climate::far_remap: two moves of 12 bits per word, in tint_a.xyz and shape1.w).
@@ -1096,8 +1097,8 @@ fn far_remap(b: u32, tm: vec2f) -> vec2f {
     return t;
 }
 fn showcase_far(chord: f32, nt: f32, d1: f32) -> f32 {
-    let e = chord + clamp(9000.0 * nt + 3000.0 * d1, -8000.0, 8000.0);
-    return smoothstep(33000.0, 53000.0, e);
+    let e = chord + clamp(9000.0 * nt + 3000.0 * d1, -5000.0, 5000.0);
+    return smoothstep(12000.0, 24000.0, e);
 }
 
 // The showcase climate (tint_b.w > 0): the planet-wide bands are set aside and temperature and moisture

@@ -3622,7 +3622,7 @@ layer = {name, noise: fbm|erosion|ridged|craters, wavelength (m), octaves, seed,
          op: add|mask|blend|river, target, blend_lo, blend_hi}
   add:   height += amplitude * (value + bias) * mask
   mask:  contributes no height; later layers use it through `mask` (factor = mask_bias + mask_scale * value)
-  blend: height = mix(height, sea_level + target, value * mask), faded in between sea_level+blend_lo and +blend_hi (valleys, shelves)
+  blend: height = mix(height, sea_level + target, value * mask), faded in between sea_level+blend_lo and +blend_hi (valleys, shelves; blend_hi below blend_lo fades it out upwards instead: basins filled)
   river: rivers with water along the zero lines of the noise; lo = half width of the water (m), hi = half width of the
          valley, target = level against the broad land (m), bias = depth (m). See docs/PROCGEN.md
   remap smoothstep(lo,hi) and valley (1 - smoothstep(lo,hi,|v|)) shape the raw noise; power sharpens it.
