@@ -85,7 +85,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 69 | Paper, Scroll, Document, Letter | P1 |  | 03.07 Clutter & small props (dense dressing)/Paper, Scroll, Document, Letter | queued |
 | 70 | Plate, Bowl, Cup, Mug, Bottle | P1 |  | 03.07 Clutter & small props (dense dressing)/Plate, Bowl, Cup, Mug, Bottle | queued |
 | 71 | Food Items | P1 |  | 03.07 Clutter & small props (dense dressing)/Food Items | queued |
-| 72 | Pipe | P1 |  | 03.08 Utilities & infrastructure/Pipe | queued |
+| 72 | Pipe | P1 |  | 03.08 Utilities & infrastructure/Pipe | in review (modern v1.1: DN100 flanged pipe kit, gate valve with turn clip; damaged placeholder) |
 | 73 | Cable, Wire Run, Conduit | P1 |  | 03.08 Utilities & infrastructure/Cable, Wire Run, Conduit | queued |
 | 74 | Spikes | P1 | yes | 03.09 Hazards/Spikes | queued |
 | 75 | Fire, Burning Debris Host | P1 |  | 03.09 Hazards/Fire, Burning Debris Host | queued |
