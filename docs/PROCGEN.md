@@ -512,7 +512,8 @@ build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of
 legs, a tufted tail; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel).
 Trunks, necks and heads are lofts and tubes with normals worked out from the surface, so they shade smoothly; a
 head is lofted down its own axis (the bison's from the poll, `gz_bison_head` in veg.wgsl; the deer's from the back
-of the skull), and the face markings are placed in that same head frame.
+of the skull), and the face markings are placed in that same head frame. A deer's neck bends when it turns its head
+(the turn grows from nothing at its foot to full at the poll) so its foot stays inside the shoulders.
 Faces (eyes, nostrils, a gazelle's eye stripes and blaze, noses) and the gazelle's flank band are drawn per pixel
 from the point on the animal at rest (`opos` is the rig's own coordinates for fauna; `pat.z` says which pattern:
 1 flank band, 2 bison wool, 10/20/30 the face of a gazelle, bison or deer). Coats are lit with a little wrap and

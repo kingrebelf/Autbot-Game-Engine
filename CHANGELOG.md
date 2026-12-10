@@ -9,8 +9,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   a broad, dark, curly mop over the forehead that runs on into the hump. Its eye sits in a darker socket under a
   slightly paler brow, with the glint, so it no longer melts into the fur. Its ears are lost in the wool, and the
   neck and the front of the trunk no longer stick out round the head in ragged plates.
-- Deer and gazelle heads and necks are smooth lofts and tubes too, with a slimmer muzzle and a rounder rump; the
-  gazelle's head is a little larger and longer and its pale eye ring smaller and subtler.
+- Deer and gazelle heads and necks are smooth lofts too, with a slimmer muzzle and a rounder rump; the gazelle's
+  head is a little larger and longer and its pale eye ring smaller and subtler. The neck is deep from throat to
+  mane and narrower across, rises out of a fuller chest, and bends rather than hinges when the animal looks round,
+  so its foot stays in the shoulders instead of swinging out of the chest in a hard edge.
+- Animal coats no longer wrap sunlight past the edge of the lit side (the shadow map cut that light off in a hard
+  line, so a round neck looked like two flat planes); they take in more sky and bounced light instead.
+- The bison's hump, forehead and the back of its neck have a ragged, shaggy outline, not only shaggy colour.
 - The bison's tail tuft is less flaky.
 
 ### Faces, tails and fur that read up close

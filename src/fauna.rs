@@ -420,10 +420,10 @@ fn deer(m: &mut Mesh, lod: u32) {
         [-0.30, 0.655, 1.075, 0.175],
         [-0.10, 0.65, 1.07, 0.172],
         [0.10, 0.635, 1.055, 0.17],
-        [0.30, 0.64, 1.05, 0.165],
-        [0.44, 0.67, 1.02, 0.14],
-        [0.52, 0.73, 0.97, 0.09],
-        [0.56, 0.80, 0.92, 0.03],
+        [0.30, 0.64, 1.06, 0.165],
+        [0.44, 0.67, 1.08, 0.14],
+        [0.52, 0.74, 1.05, 0.10],
+        [0.57, 0.83, 0.99, 0.04],
     ];
     b.loft(&prof, if lod == 0 { (16, 12) } else { (7, 6) }, 1.0, &|z, sn| coat.lerp(pale, smoothstep(-0.45, -0.9, sn)).lerp(white, smoothstep(-0.40, -0.52, z) * smoothstep(0.75, 0.1, sn.abs())));
     // legs (one part each, swung at the hip), jointed: the foreleg's elbow, knee and fetlock, the hind leg's stifle
@@ -448,13 +448,19 @@ fn deer(m: &mut Mesh, lod: u32) {
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
     b.layer = code(DEER, true, 1);
     b.uv = [0.93 + 10.0 * NOT_BISON, 0.44];
-    let neck = [Vec3::new(0.0, 0.87, 0.42), Vec3::new(0.0, 1.00, 0.54), Vec3::new(0.0, 1.13, 0.625), Vec3::new(0.0, 1.235, 0.67)];
-    let nr = [0.165f32, 0.125, 0.095, 0.075];
-    let nn = if lod == 0 { 6 } else { 4 };
-    let path = spline(&neck, nn);
-    let rad: Vec<Vec3> = spline(&nr.map(|r| Vec3::new(r, 0.0, 0.0)), nn);
-    let pts: Vec<(Vec3, f32)> = path.iter().zip(&rad).map(|(&p, r)| (p, r.x)).collect();
-    b.tube(&pts, if lod == 0 { 10 } else { 5 }, coat);
+    // A smooth loft up the neck's own axis: deep from throat to mane and narrower across, as a deer's neck is,
+    // its foot sunk into the shoulders and no wider than the chest there, so it grows out of them without a ledge.
+    // (z up the neck from its foot, heights across it: + the throat side, - the mane side)
+    let np: [[f32; 4]; 6] = [
+        [0.0, -0.13, 0.12, 0.13],
+        [0.105, -0.11, 0.16, 0.115],
+        [0.22, -0.09, 0.125, 0.088],
+        [0.335, -0.072, 0.083, 0.066],
+        [0.44, -0.06, 0.06, 0.055],
+        [0.52, -0.05, 0.05, 0.05],
+    ];
+    let along = Vec3::new(0.0, 0.764, 0.645);
+    b.loft_in(&np, if lod == 0 { (9, 12) } else { (4, 6) }, 1.0, &|_, _| coat, (Vec3::new(0.0, 0.86, 0.34), Vec3::new(0.0, -0.645, 0.764), along));
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
     b.layer = code(DEER, true, 2);
     // one smooth head down its own axis, from the back of the skull to the tip of the slim muzzle
