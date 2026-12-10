@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: IN REVIEW (style modern, wall-mounted bulkhead light, v1.1, 2026-12-10)
+- Status: IN REVIEW (style modern, oval bulkhead wall light, v1.2, 2026-12-10)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
