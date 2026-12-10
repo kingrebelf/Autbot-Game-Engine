@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: IN REVIEW (style modern, 600 mm hex wrecking bar, v1.2, 2026-12-10)
+- Status: BUILT (style modern, 600 mm hex wrecking bar, v1.2, 2026-12-10; clean and worn; damaged is placeholder quality, revisit)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
@@ -20,3 +20,10 @@ Keep: the V-claw (4 mm rounded root, 18 mm at the tips, tines tapered in thickne
 3) Ground steel: darker, less flat white.
 4) Lettering: readable at hero distance, as real geometry emboss (not normal only).
 5) Damaged: a placeholder (not reworked in round 3).
+
+
+## Polish later
+- Slightly duller claw steel.
+- Legible "600 mm" marking.
+- Worn chips a little less round/dotted (more irregular).
+- Damaged state: placeholder quality, revisit.
