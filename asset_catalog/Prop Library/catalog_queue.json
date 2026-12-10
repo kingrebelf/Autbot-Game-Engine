@@ -897,7 +897,7 @@
   "wave": 2,
   "queue": 53,
   "folder": "03.02 Doors, gates, entries/Door",
-  "status": "in progress (modern: solid-pine shaker interior door, pivot-ready)",
+  "status": "in review (modern: pine shaker door v1.1)",
   "first_style": "modern"
  },
  {
@@ -948,7 +948,7 @@
   "wave": 2,
   "queue": 56,
   "folder": "03.02 Doors, gates, entries/Door Frame, Doorway",
-  "status": "in progress (modern: pine lining + architrave, matched to Door)",
+  "status": "in review (modern: pine lining + architrave v1.1)",
   "first_style": "modern"
  },
  {
