@@ -68,7 +68,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 |---|---|---|---|---|---|
 | 53 | Door | P1 | yes | 03.02 Doors, gates, entries/Door | BUILT (modern v1.2: pine shaker door, all 3 states) |
 | 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | BUILT (modern v1.1b: pine shaker double door set, all 3 states) |
-| 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | in review (modern v1.1: BUILT single door + deadbolt, hasp and face-on padlock; Unlock clip; damaged placeholder) |
+| 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | in review (modern v1.2: stamped zinc hasp + laminated padlock; damaged placeholder) |
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | BUILT (modern v1.2: industrial pine dining table, all 3 states) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | BUILT (modern v1.2b: steel-and-pine dining chair; damaged placeholder, revisit) |
