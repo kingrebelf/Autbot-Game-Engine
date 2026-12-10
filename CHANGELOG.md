@@ -22,6 +22,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
 - The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
 
+### Light in the sky: rainbows, aurora, glowing clouds at dusk
+- A rainbow shows in falling rain or just after it (the air stays wet a few minutes and the bow fades as it dries),
+  opposite a sun under about 42 degrees: now with the fainter secondary bow at 51 degrees, its colours reversed, and
+  the darker band of sky between the two.
+- Aurora on clear dark nights at high latitudes (poleward of about 55 degrees): soft green curtains with a faint red
+  top, folded and rayed, slowly rippling; low over the pole further south, overhead further north. From orbit it
+  shows faintly as rings of green over the night side.
+- After sunset and before sunrise the clouds catch the light the ground no longer gets: orange undersides at first,
+  then pink, the tops holding it longest.
+
 ### Stones of their own rock, block fields, and animal polish
 - Loose stones and boulders take the colour and shape of the region's rock: rounded granite boulders, pale squared
   limestone blocks, flat red sandstone slabs, dark basalt columns lying on their side. Where two rocks meet, the
