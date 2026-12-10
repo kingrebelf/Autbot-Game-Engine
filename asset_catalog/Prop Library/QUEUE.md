@@ -29,7 +29,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
 | 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | PARKED (modern gun-forge: guide, clips, sights, material kept; HD not AAA after 3 tries; see PARKED_FIXLIST.md) |
-| 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern v2.0 gun-forge stage 1: concept + Moon-Pie guide, 1 GPU job at a time) |
+| 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | on hold (modern gun-forge: stage 1 guide done, fit clear; HD paused until a proven route) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (gun-forge paused until a proven HD route) |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (gun-forge paused until a proven HD route) |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | PARKED (medieval: yew longbow v1.1 placeholder + fix list) |
@@ -100,7 +100,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 84 | Swinging Blade, Pendulum Axe | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Swinging Blade, Pendulum Axe | queued |
 | 85 | Security Camera | P1 | yes | 04.06 Security & surveillance/Security Camera | queued |
 | 86 | Fan | P1 | yes | 04.08 Ambient motion props (bring scenes to life)/Fan | queued |
-| 87 | Workbench | P1 |  | 06.02 Crafting stations (survival-RPG)/Workbench | queued |
+| 87 | Workbench | P1 |  | 06.02 Crafting stations (survival-RPG)/Workbench | in progress (modern: pine top + black steel frame, vise, pegboard; table pipeline) |
 | 88 | Campfire, Cooking Station | P1 | yes | 06.02 Crafting stations (survival-RPG)/Campfire, Cooking Station | queued |
 | 89 | Coin, Currency | P1 |  | 09 Pickups, loot & world-UI props/Coin, Currency | queued |
 | 90 | Health Pickup | P1 |  | 09 Pickups, loot & world-UI props/Health Pickup | queued |

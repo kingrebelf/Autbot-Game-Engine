@@ -353,7 +353,7 @@
   "wave": 1,
   "queue": 21,
   "folder": "08.03 Firearms – 1860 to modern/Pistol",
-  "status": "in progress (modern v2.0 gun-forge stage 1: concept + Moon-Pie guide, 1 GPU job at a time)",
+  "status": "on hold (modern gun-forge: stage 1 guide done, fit clear; HD paused until a proven route)",
   "first_style": "modern"
  },
  {
@@ -1475,7 +1475,7 @@
   "wave": 2,
   "queue": 87,
   "folder": "06.02 Crafting stations (survival-RPG)/Workbench",
-  "status": "queued",
+  "status": "in progress (modern: pine top + black steel frame, vise, pegboard; table pipeline)",
   "first_style": "modern"
  },
  {
