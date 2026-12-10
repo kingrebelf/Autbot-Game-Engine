@@ -128,7 +128,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 107 | Street Lamp, Light Post | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Street Lamp, Light Post | queued |
 | 108 | Candle | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Candle | queued |
 | 109 | Campfire, Brazier, Fire Barrel | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Campfire, Brazier, Fire Barrel | queued |
-| 110 | Floodlight, Spotlight | P2 | yes | 03.04 Lighting (all with lit-unlit states + light socket)/Floodlight, Spotlight | in review (modern v1.2: LED floodlight on U-yoke, lit/unlit, aim/flicker clips) |
+| 110 | Floodlight, Spotlight | P2 | yes | 03.04 Lighting (all with lit-unlit states + light socket)/Floodlight, Spotlight | BUILT (modern v1.2b, all states) |
 | 111 | Barricade | P2 |  | 03.05 Barriers & cover/Barricade | queued |
 | 112 | Railing, Balustrade | P2 |  | 03.05 Barriers & cover/Railing, Balustrade | queued |
 | 113 | Traffic Cone, Bollard, Stanchion | P2 |  | 03.05 Barriers & cover/Traffic Cone, Bollard, Stanchion | queued |
