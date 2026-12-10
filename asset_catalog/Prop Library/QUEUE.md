@@ -70,7 +70,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | in progress (modern: pine shaker double door, based on the BUILT single door) |
 | 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | queued |
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
-| 57 | Table | P1 |  | 03.03 Furniture/Table | in review (modern: industrial dining table v1.1, round 2) |
+| 57 | Table | P1 |  | 03.03 Furniture/Table | round 3 queued, final (modern: concept trestles + one rail, scan-based top, stronger worn) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | in progress (modern: dining chair matching the Table) |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | PARKED (modern v1.2: clean approved base; worn/damaged fix list) |
