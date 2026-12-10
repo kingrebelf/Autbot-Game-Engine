@@ -100,7 +100,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 84 | Swinging Blade, Pendulum Axe | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Swinging Blade, Pendulum Axe | queued |
 | 85 | Security Camera | P1 | yes | 04.06 Security & surveillance/Security Camera | queued |
 | 86 | Fan | P1 | yes | 04.08 Ambient motion props (bring scenes to life)/Fan | queued |
-| 87 | Workbench | P1 |  | 06.02 Crafting stations (survival-RPG)/Workbench | in progress (modern: pine top + black steel frame, vise, pegboard; table pipeline) |
+| 87 | Workbench | P1 |  | 06.02 Crafting stations (survival-RPG)/Workbench | in review (modern v1.1: pine + black steel bench, cast vise, drawer; damaged placeholder) |
 | 88 | Campfire, Cooking Station | P1 | yes | 06.02 Crafting stations (survival-RPG)/Campfire, Cooking Station | queued |
 | 89 | Coin, Currency | P1 |  | 09 Pickups, loot & world-UI props/Coin, Currency | queued |
 | 90 | Health Pickup | P1 |  | 09 Pickups, loot & world-UI props/Health Pickup | queued |
