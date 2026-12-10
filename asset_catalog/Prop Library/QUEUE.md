@@ -66,11 +66,11 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
-| 53 | Door | P1 | yes | 03.02 Doors, gates, entries/Door | in review (modern: pine shaker door v1.2, final round) |
+| 53 | Door | P1 | yes | 03.02 Doors, gates, entries/Door | BUILT (modern v1.2: pine shaker door, all 3 states) |
 | 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | queued |
 | 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | queued |
-| 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | in review (modern: pine lining + architrave v1.2) |
-| 57 | Table | P1 |  | 03.03 Furniture/Table | in review (modern: industrial dining table v1.0) |
+| 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
+| 57 | Table | P1 |  | 03.03 Furniture/Table | round 2 queued (modern: low rail, top plates, projected wood, end grain, cup rings) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | in progress (modern: dining chair matching the Table) |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | in review (modern: wall-mounted bulkhead light v1.1) |
