@@ -1480,6 +1480,7 @@ impl Engine {
                 let so = crate::settings::season_hemisphere(crate::settings::season_uniform(s.season + 2.0)[0]);
                 [n.0, so.0, n.1, so.1]
             },
+            scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in

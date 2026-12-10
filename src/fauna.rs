@@ -25,12 +25,56 @@ pub const DUCK: u32 = 4;
 pub const HERON: u32 = 5;
 pub const DEER: u32 = 6;
 pub const FISH: u32 = 7;
-/// Grazers are all the deer rig (species `DEER`); which kind is in two more instance bits, and the census counts
-/// them under these codes (8 + kind).
+/// The large animals are all species `DEER` (one rig of moving parts, drawn with one of three builds: the deer's,
+/// the bison's or the hunter's); which kind is in four more instance bits, and the census counts them under these
+/// codes (8 + kind; kind 0 is the deer itself, counted as `DEER`).
 pub const ANTELOPE: u32 = 9;
 pub const BISON: u32 = 10;
+/// red deer and elk of the northern woods: big, dark-necked, with wide antlers
+pub const ELK: u32 = 11;
+/// small deer of tropical forest, with spike antlers
+pub const SMALL_DEER: u32 = 12;
+/// striped grazers of the savanna (the horse build)
+pub const ZEBRA: u32 = 13;
+/// the savanna's bearded, cow-horned herds (the bison build, slimmer and long-legged)
+pub const WILDEBEEST: u32 = 14;
+/// wild asses of the deserts (the horse build, dun)
+pub const WILD_ASS: u32 = 15;
+/// musk-oxen of the tundra (the bison build, low, all skirt of wool, horns hooked down)
+pub const MUSK_OX: u32 = 16;
+/// caribou of tundra and taiga: antlers on most, pale neck
+pub const CARIBOU: u32 = 17;
+/// mountain goats on steep alpine slopes: stocky, white, short black horns
+pub const MOUNTAIN_GOAT: u32 = 18;
+/// wolves: packs in temperate woods, taiga, tundra and on the steppe, near the herds they hunt
+pub const WOLF: u32 = 19;
+/// big cats of the savanna, near the herds they hunt
+pub const BIG_CAT: u32 = 20;
+/// How many census codes there are (the arrays a census counts into; 8 is not used).
+pub const CODES: usize = 21;
 /// (census code, name) of every animal there is
-pub const SPECIES: [(u32, &str); 10] = [(BUTTERFLY, "butterfly"), (DRAGONFLY, "dragonfly"), (FIREFLY, "firefly"), (FISH, "fish"), (BIRD, "ground_bird"), (DUCK, "duck"), (HERON, "heron"), (DEER, "deer"), (ANTELOPE, "antelope"), (BISON, "bison")];
+pub const SPECIES: [(u32, &str); 20] = [
+    (BUTTERFLY, "butterfly"),
+    (DRAGONFLY, "dragonfly"),
+    (FIREFLY, "firefly"),
+    (FISH, "fish"),
+    (BIRD, "ground_bird"),
+    (DUCK, "duck"),
+    (HERON, "heron"),
+    (DEER, "deer"),
+    (ANTELOPE, "antelope"),
+    (BISON, "bison"),
+    (ELK, "elk"),
+    (SMALL_DEER, "small_deer"),
+    (ZEBRA, "zebra"),
+    (WILDEBEEST, "wildebeest"),
+    (WILD_ASS, "wild_ass"),
+    (MUSK_OX, "musk_ox"),
+    (CARIBOU, "caribou"),
+    (MOUNTAIN_GOAT, "mountain_goat"),
+    (WOLF, "wolf"),
+    (BIG_CAT, "big_cat"),
+];
 /// The species (mesh) a census code is drawn with.
 #[cfg(test)]
 pub fn mesh_species(code: u32) -> u32 {
@@ -52,11 +96,41 @@ pub fn instance(pos: Vec3, species: u32, yaw01: f32, scale: f32) -> Instance {
     i
 }
 
-/// A grazer of census code `code` (`DEER`, `ANTELOPE`, `BISON`): the deer rig with the kind in bits 15-16.
+/// A large animal of census code `code` (`DEER`, `ANTELOPE` ... `BIG_CAT`): the deer rig with the kind in bits 15-18.
 pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
     let mut i = instance(pos, DEER, yaw01, scale);
-    i.packed |= (code.saturating_sub(8) & 3) << 15;
+    i.packed |= (code.saturating_sub(8) & 15) << 15;
     i
+}
+
+/// Ties a herd and the hunters that stalk it together: both carry where the hunters lie up from the middle of the
+/// herd, in bits 19-25 (`hunt_bits`; 0 = no hunt). The shader times the stalks and chases from these bits, so the
+/// herd bolts when its hunters charge.
+pub fn hunted(mut i: Instance, bits: u32) -> Instance {
+    i.packed |= (bits & 127) << 19;
+    i
+}
+
+/// The hunt bits for hunters lying up `dist` metres (40 to 100, in steps of 20) from a herd's middle, towards
+/// `angle01` (0..1 of a turn from +x towards +z, in 32 steps). Never 0.
+pub fn hunt_bits(angle01: f32, dist: f32) -> (u32, Vec2) {
+    let ai = ((angle01.rem_euclid(1.0) * 32.0) as u32).min(31);
+    let mut di = (((dist - 40.0) / 20.0).ceil().max(0.0) as u32).min(3);
+    // (0 means no hunt)
+    if ai == 0 && di == 0 {
+        di = 1;
+    }
+    let a = ai as f32 / 32.0 * std::f32::consts::TAU;
+    (ai << 2 | di, Vec2::new(a.cos(), a.sin()) * (40.0 + 20.0 * di as f32))
+}
+
+/// Which build a kind of large animal is drawn with: 1 the deer's, 2 the bison's, 3 the hunter's.
+pub fn build_of(code: u32) -> u32 {
+    match code {
+        BISON | WILDEBEEST | MUSK_OX => 2,
+        WOLF | BIG_CAT => 3,
+        _ => 1,
+    }
 }
 
 /// How many leaves one tree's `leaf` instance lets fall (the shader moves each on its own).
@@ -95,7 +169,7 @@ pub fn kind_of(i: &Instance) -> Option<u32> {
         return None;
     }
     let sp = species_of(i)?;
-    let k = (i.packed >> 15) & 3;
+    let k = (i.packed >> 15) & 15;
     Some(if sp == DEER && k > 0 { 8 + k } else { sp })
 }
 
@@ -428,6 +502,8 @@ fn heron(m: &mut Mesh, lod: u32) {
 /// 10 x this; 0 = all of them). Deer and antelope share the deer's build; a bison has its own.
 const NOT_BISON: f32 = 1.0;
 const BISON_ONLY: f32 = 2.0;
+/// (the hunters' build: wolf and big cat)
+const HUNTER_ONLY: f32 = 3.0;
 
 /// Catmull-Rom through `c` (at least two points), `n` samples from the first point to the last.
 fn spline(c: &[Vec3], n: usize) -> Vec<Vec3> {
@@ -553,6 +629,74 @@ fn deer(m: &mut Mesh, lod: u32) {
         b.tube_col(&pts, if lod == 0 { 4 } else { 3 });
     }
     bison(b.m, lod);
+    hunter(b.m, lod);
+}
+
+/// A wolf, on the deer's moving parts: a lean barrel deep at the chest and tucked up at the loin, a neck carried
+/// forward, the wedge of a head with its long muzzle and upright pointed ears, straight forelegs and hind legs with
+/// the hock well back, and the bushy tail hanging behind. The big cat is the same build drawn longer and lower,
+/// with a short round head and a long thin tail (`gz_shape` in veg.wgsl).
+fn hunter(m: &mut Mesh, lod: u32) {
+    let sides = if lod == 0 { 6 } else { 4 };
+    let (pale, white, dark) = (Vec3::X, Vec3::Y, Vec3::Z);
+    let km = 10.0 * HUNTER_ONLY;
+    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [km, 0.0] };
+    // the trunk: (z, belly, back, half width)
+    let prof: [[f32; 4]; 11] = [
+        [-0.56, 0.63, 0.70, 0.04],
+        [-0.53, 0.55, 0.76, 0.095],
+        [-0.44, 0.52, 0.775, 0.12],
+        [-0.28, 0.55, 0.765, 0.112],
+        [-0.08, 0.50, 0.775, 0.12],
+        [0.12, 0.42, 0.795, 0.135],
+        [0.28, 0.41, 0.815, 0.14],
+        [0.40, 0.46, 0.83, 0.125],
+        [0.48, 0.56, 0.82, 0.095],
+        [0.53, 0.66, 0.79, 0.05],
+        [0.55, 0.72, 0.76, 0.02],
+    ];
+    b.loft(&prof, if lod == 0 { (16, 12) } else { (7, 6) }, 0.9, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.35, -0.85, sn) * smoothstep(-0.45, -0.2, z)).lerp(dark * 0.6, smoothstep(0.55, 0.95, sn) * smoothstep(-0.45, -0.15, z) * smoothstep(0.35, 0.05, z)));
+    // legs: (y, z offset, radius, how dark), from the top down
+    for (k, (x, z, hind)) in [(-0.085f32, 0.33f32, false), (0.085, 0.33, false), (-0.09, -0.40, true), (0.09, -0.40, true)].into_iter().enumerate() {
+        let raw: &[[f32; 4]] = if hind {
+            &[[0.74, 0.02, 0.085, 0.0], [0.56, 0.08, 0.07, 0.0], [0.45, 0.02, 0.045, 0.0], [0.27, -0.08, 0.030, 0.1], [0.20, -0.07, 0.024, 0.2], [0.06, -0.02, 0.022, 0.3], [0.02, 0.02, 0.026, 0.6], [0.0, 0.05, 0.022, 0.8]]
+        } else {
+            &[[0.72, 0.0, 0.075, 0.0], [0.55, -0.02, 0.055, 0.0], [0.40, 0.0, 0.034, 0.0], [0.30, 0.005, 0.028, 0.1], [0.06, 0.0, 0.022, 0.3], [0.02, 0.025, 0.026, 0.6], [0.0, 0.055, 0.022, 0.8]]
+        };
+        let pts: Vec<(Vec3, f32, Vec3)> = raw.iter().map(|r| (Vec3::new(x, r[0], z + r[1]), r[2], pale * 0.5 + dark * r[3])).collect();
+        let pts = if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[pts.len() - 1]] };
+        b.layer = code(DEER, true, 4 + k as u32);
+        b.uv = [pts[0].0.y + km, pts[0].0.z];
+        b.tube_col(&pts, sides.min(5));
+    }
+    // the tail: thick with fur from the root, hanging, its tip dark
+    b.layer = code(DEER, true, 3);
+    b.uv = [0.72 + km, -0.53];
+    let tail = [(Vec3::new(0.0, 0.73, -0.53), 0.035, Vec3::ZERO), (Vec3::new(0.0, 0.66, -0.62), 0.055, Vec3::ZERO), (Vec3::new(0.0, 0.55, -0.71), 0.062, Vec3::ZERO), (Vec3::new(0.0, 0.44, -0.77), 0.052, dark * 0.5), (Vec3::new(0.0, 0.35, -0.80), 0.030, dark), (Vec3::new(0.0, 0.31, -0.81), 0.008, dark)];
+    b.tube_col(&if lod == 0 { tail.to_vec() } else { vec![tail[0], tail[2], tail[4], tail[5]] }, sides);
+    // the neck, carried forward and up from the shoulders, hinged there (and the head again at the poll)
+    b.layer = code(DEER, true, 1);
+    b.uv = [0.80 + km, 0.42];
+    let np: [[f32; 4]; 5] = [[0.0, -0.13, 0.11, 0.11], [0.08, -0.115, 0.115, 0.105], [0.17, -0.09, 0.095, 0.09], [0.25, -0.075, 0.075, 0.075], [0.31, -0.06, 0.06, 0.06]];
+    b.loft_in(&np, if lod == 0 { (7, 10) } else { (4, 6) }, 1.0, &|_, sn| Vec3::ZERO.lerp(pale, smoothstep(0.3, 0.9, sn)), (Vec3::new(0.0, 0.74, 0.40), Vec3::new(0.0, -0.6, 0.8), Vec3::new(0.0, 0.8, 0.6)));
+    b.layer = code(DEER, true, 2);
+    // the head down its own axis: the broad skull, the stop, the long narrowing muzzle to the dark nose
+    let hp: [[f32; 4]; 9] = [
+        [0.0, -0.03, 0.04, 0.03],
+        [0.025, -0.07, 0.075, 0.075],
+        [0.07, -0.08, 0.085, 0.085],
+        [0.12, -0.072, 0.07, 0.072],
+        [0.16, -0.06, 0.035, 0.05],
+        [0.22, -0.05, 0.022, 0.038],
+        [0.27, -0.042, 0.015, 0.030],
+        [0.295, -0.032, 0.010, 0.022],
+        [0.31, -0.012, 0.0, 0.008],
+    ];
+    b.loft_in(&hp, if lod == 0 { (11, 10) } else { (6, 6) }, 1.0, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.2, -0.8, sn) * smoothstep(0.08, 0.16, z)).lerp(dark, smoothstep(0.27, 0.30, z)), (Vec3::new(0.0, 0.93, 0.55), Vec3::new(0.0, 0.97, 0.24), Vec3::new(0.0, -0.24, 0.97)));
+    for side in [-1.0f32, 1.0] {
+        // the ears: upright, pointed, a little apart
+        b.fan(&[(Vec3::new(0.045 * side, 0.99, 0.58), Vec3::ZERO), (Vec3::new(0.085 * side, 0.985, 0.565), Vec3::ZERO), (Vec3::new(0.068 * side, 1.09, 0.55), dark * 0.6), (Vec3::new(0.032 * side, 1.0, 0.585), white * 0.3)], Vec3::new(0.0, 0.1, 1.0));
+    }
 }
 
 /// A bison, on the deer's moving parts (the same part numbers, so it moves the same way) but built for itself:
@@ -694,8 +838,13 @@ pub struct Habitat {
     pub herds: f32,
     /// herds of 10 to 40 on open grassland: antelope on savanna, bison on prairie and steppe
     pub grassland: f32,
-    /// which grazer those herds are (`ANTELOPE`, `BISON`; 0 = none here)
+    /// which grazer those herds are (`ANTELOPE`, `BISON`, `WILD_ASS`, or `SAVANNA_MIX`/`TUNDRA_MIX`: one kind per
+    /// herd picked from the country's; 0 = none here)
     pub grazer: u32,
+    /// which deer the woods hold (`DEER`, `ELK`, `SMALL_DEER`, `CARIBOU`, `TAIGA_MIX`)
+    pub woods: u32,
+    /// the hunters of this country (`WOLF`, `BIG_CAT`; 0 = none)
+    pub hunter: u32,
     /// motes in the air (pollen, seed fluff, dust): some everywhere plants grow, most over dry open grassland
     pub motes: f32,
 }
@@ -710,7 +859,7 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     let open = 1.0 - smoothstep(0.25, 0.6, dens);
     let Some(c) = body.climate.as_ref() else {
         // a body without biomes: temperate forest and meadow everywhere below the tree line
-        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), motes: low * 0.5, ..Default::default() };
+        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), motes: low * 0.5, woods: DEER, ..Default::default() };
     };
     let cp = c.point(body, p, up, h);
     let alt = (h - body.zero_level()).max(0.0);
@@ -725,6 +874,18 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     let mild = smoothstep(0.14, 0.28, cp.temp) * thaw;
     let green = smoothstep(0.2, 0.55, bs.grass_cover) * (1.0 - smoothstep(0.55, 0.85, bs.arid));
     let wet = bs.wet.max(bs.pools);
+    let name = crate::biomes::BIOMES[zw.0].name;
+    // (the open country of the cold and the dry: no grass to speak of, but herds all the same)
+    let bare_open = low * thaw * (1.0 - smoothstep(0.08, 0.25, dens)) * (1.0 - smoothstep(0.3, 0.6, wet));
+    let (grazer, plains) = match name {
+        // (the open dry woodland of the tropics is the impala's country as much as the grass savanna)
+        "savanna" | "tropical_dry_forest" => (SAVANNA_MIX, 1.0),
+        "semi_arid_shrubland" => (ANTELOPE, 1.0),
+        "prairie" | "steppe" => (BISON, 1.0),
+        "tundra" => (TUNDRA_MIX, 0.0),
+        "hot_desert" | "rocky_desert" | "canyonlands" => (WILD_ASS, 0.0),
+        _ => (0, 1.0),
+    };
     Habitat {
         insects: low * warm * green * (0.2 + 0.8 * open) * lush,
         dragonflies: low * warm * (1.0 - 0.6 * smoothstep(0.5, 0.9, bs.arid)),
@@ -736,23 +897,73 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
         waterfowl: low * mild * (1.0 - 0.6 * smoothstep(0.6, 0.9, bs.arid)),
         waders: low * warm * (0.6 + 0.4 * smoothstep(0.2, 0.6, wet)),
         // (deer keep to the woods: open stands, glades and the edge, not the bare plain nor the dark of a dense wood)
-        herds: low * mild * green * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)),
+        // (the deer of the northern woods stand the cold, and graze moss and shrubs as much as grass)
+        herds: low * if matches!(name, "taiga" | "montane_conifer_forest") { thaw * green.max(0.6) } else { mild * green } * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)),
         // (savanna grass may be cured straw: these herds want cover of grass, green or not)
-        grassland: low * mild * smoothstep(0.3, 0.6, bs.grass_cover) * (1.0 - smoothstep(0.08, 0.25, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)) * (1.0 - smoothstep(0.8, 1.0, bs.arid)),
+        // (tundra and desert herds go by the open land alone: a third as many to the desert, where they are few)
+        grassland: plains * low * mild * smoothstep(0.3, 0.6, bs.grass_cover) * (1.0 - smoothstep(0.08, 0.25, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)) * (1.0 - smoothstep(0.8, 1.0, bs.arid))
+            + (1.0 - plains) * bare_open * if grazer == WILD_ASS { 0.35 * (1.0 - 0.7 * smoothstep(0.6, 0.95, bs.sand)) } else { 2.0 },
         motes: low * thaw * (0.25 + 0.45 * smoothstep(0.2, 0.6, bs.grass_cover) * open + 0.5 * smoothstep(0.25, 0.7, bs.arid) * (0.3 + 0.7 * open)).min(1.0),
-        grazer: match crate::biomes::BIOMES[zw.0].name {
-            // (the open dry woodland of the tropics is the impala's country as much as the grass savanna)
-            "savanna" | "semi_arid_shrubland" | "tropical_dry_forest" => ANTELOPE,
-            "prairie" | "steppe" => BISON,
+        grazer,
+        woods: match name {
+                "taiga" => TAIGA_MIX,
+            "montane_conifer_forest" => ELK,
+            "tropical_rainforest" | "tropical_dry_forest" | "mangrove" => SMALL_DEER,
+            "tundra" => CARIBOU,
+            _ => DEER,
+        },
+        hunter: match name {
+            "savanna" | "tropical_dry_forest" | "semi_arid_shrubland" => BIG_CAT,
+            "temperate_broadleaf_forest" | "temperate_mixed_forest" | "taiga" | "montane_conifer_forest" | "tundra" | "steppe" | "prairie" => WOLF,
             _ => 0,
         },
     }
 }
 
+/// Where mountain goats are, 0..1: steep ground (20 to 60 degrees or so) about and above the tree line or in
+/// mountain and moor country, below the snow, in country with seasons.
+pub fn crags(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32) -> f32 {
+    if !body.biome.vegetation {
+        return 0.0;
+    }
+    let ch = body.climate_height(h, up);
+    let [t0, t1] = body.biome.treeline;
+    let band = smoothstep(t0 - 250.0, t0, ch) * (1.0 - smoothstep(t1 + 350.0, t1 + 700.0, ch));
+    let steep = smoothstep(0.06, 0.14, slope) * (1.0 - smoothstep(0.5, 0.7, slope));
+    let (thaw, mountain) = match body.climate.as_ref() {
+        Some(c) => {
+            let cp = c.point(body, p, up, h);
+            let alt = (h - body.zero_level()).max(0.0);
+            let bs = c.sample(cp, alt, slope);
+            // (in mountain country, by its biome, wherever the tree line is)
+            let name = crate::biomes::BIOMES[c.zonal_at(cp)].name;
+            let m = if matches!(name, "alpine" | "montane_conifer_forest" | "tundra" | "taiga" | "heath") { 1.0 } else { 0.0 };
+            // (not the hot mountains: these are goats of the cold)
+            ((1.0 - bs.snow).clamp(0.0, 1.0) * (1.0 - smoothstep(0.45, 0.6, cp.temp)), m)
+        }
+        None => (1.0, 0.0),
+    };
+    band.max(mountain) * steep * thaw
+}
+
+/// `Habitat::grazer` for country whose herds are of several kinds, one kind to a herd: antelope, zebra or
+/// wildebeest on the savanna; caribou or musk-oxen on the tundra.
+pub const SAVANNA_MIX: u32 = 100;
+pub const TUNDRA_MIX: u32 = 101;
+/// `Habitat::woods` of the taiga: elk, or now and then caribou
+pub const TAIGA_MIX: u32 = 102;
+
 /// Share of the tree-layer cells that may hold a group of deer (times the woods there).
 const DEER_CHANCE: f32 = 0.1;
 /// Share of the tree-layer cells that may hold a herd of grazers (times the grassland there).
 const HERD_CHANCE: f32 = 0.01;
+/// Share of the tree-layer cells that may hold a band of mountain goats (times the crags there).
+const GOAT_CHANCE: f32 = 0.03;
+/// How often a herd has hunters lying up near it: (big cats by a savanna herd, wolves by any other, wolves by a
+/// group of deer in the woods).
+const PRIDE_CHANCE: f32 = 0.4;
+const PACK_CHANCE: f32 = 0.3;
+const WOODS_PACK_CHANCE: f32 = 0.08;
 
 /// Whether water at `w` (body frame) is sheltered: land within 200 m in at least six of eight directions, as
 /// round a lake, a lagoon or a narrow bay; a straight open coast has it in four or five.
@@ -926,50 +1137,114 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             push(instance(local(h), HERON, rnd(4), 0.9 + 0.25 * rnd(5)), out);
                         }
                     } else if !water && h > wl + 1.0 {
-                        if r0 >= gate * DEER_CHANCE && r0 < gate * (DEER_CHANCE + HERD_CHANCE) {
-                            // a herd on open grassland: antelope or bison, 10 to 40, each on the ground where it stands
+                        // an animal at `lp` (tile frame, ground height taken there) unless that is under water or cleared
+                        let ground = |lp: Vec3| -> Option<Vec3> {
+                            let wd = (geo.origin + geo.frame * lp.as_dvec3()).normalize();
+                            let (hm, rm) = body.height_river(WPos::from_d(wd * radius), wd.as_vec3(), stamps);
+                            if hm < rm.wl + 0.3 || procgen::cleared(WPos::from_d(wd * radius), stamps) {
+                                return None;
+                            }
+                            Some((inv * (wd * (radius + hm as f64) - geo.origin)).as_vec3())
+                        };
+                        // hunters lying up near a herd of `spread` metres round `c`: (the hunt bits the herd carries too)
+                        let hunters = |c: Vec3, spread: f32, kind: u32, out: &mut Vec<Instance>| -> u32 {
+                            let (bits, off) = hunt_bits(rnd(700), spread + 25.0);
+                            let n = if kind == WOLF { 3 + (rnd(701) * 4.0) as u32 } else { 1 + (rnd(701) * 2.5) as u32 };
+                            let mut placed = 0;
+                            for b in 0..n {
+                                let (a, d) = (rnd(710 + b) * std::f32::consts::TAU, 1.0 + 5.0 * rnd(720 + b).sqrt());
+                                if let Some(lm) = ground(c + Vec3::new(off.x + a.cos() * d, 0.0, off.y + a.sin() * d)) {
+                                    let size = if kind == WOLF { 0.95 + 0.15 * rnd(730 + b) } else { 1.25 + 0.2 * rnd(730 + b) };
+                                    push(hunted(grazer(lm, kind, rnd(740 + b), size), bits), out);
+                                    placed += 1;
+                                }
+                            }
+                            if placed > 0 { bits } else { 0 }
+                        };
+                        let (herd_lo, goat_lo) = (gate * DEER_CHANCE, gate * (DEER_CHANCE + HERD_CHANCE));
+                        if r0 >= goat_lo && r0 < goat_lo + gate * GOAT_CHANCE {
+                            // a band of mountain goats on a steep slope, each where it stands on it
                             let nrm = body.normal_dir(dir, stamps, 2.0);
                             let slope = 1.0 - nrm.dot(up);
-                            let hab = land(slope);
-                            if slope > 0.07 || hab.grazer == 0 || (r0 - gate * DEER_CHANCE) >= gate * HERD_CHANCE * hab.grassland {
+                            if r0 - goat_lo >= gate * GOAT_CHANCE * crags(body, p, up, h, slope) {
                                 continue;
                             }
-                            let count = 10 + (rnd(6) * rnd(7) * 31.0) as u32;
-                            let spread = 7.0 + 0.9 * count as f32;
-                            let facing = rnd(8);
                             let c = local(h);
-                            for b in 0..count {
-                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, spread * rnd(300 + b).sqrt());
-                                let lp = c + Vec3::new(a.cos() * d, 0.0, a.sin() * d);
-                                let wd = (geo.origin + geo.frame * lp.as_dvec3()).normalize();
-                                let (hm, rm) = body.height_river(WPos::from_d(wd * radius), wd.as_vec3(), stamps);
-                                if hm < rm.wl + 0.3 || procgen::cleared(WPos::from_d(wd * radius), stamps) {
-                                    continue;
+                            let facing = rnd(8);
+                            for b in 0..2 + (rnd(6) * 5.0) as u32 {
+                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, 1.0 + 9.0 * rnd(300 + b).sqrt());
+                                if let Some(lm) = ground(c + Vec3::new(a.cos() * d, 0.0, a.sin() * d)) {
+                                    push(grazer(lm, MOUNTAIN_GOAT, facing + (rnd(500 + b) - 0.5) * 0.6, 0.78 + 0.18 * rnd(400 + b)), out);
                                 }
-                                let lm = (inv * (wd * (radius + hm as f64) - geo.origin)).as_vec3();
-                                let size = if hab.grazer == BISON { 1.12 + 0.22 * rnd(400 + b) } else { 0.74 + 0.16 * rnd(400 + b) };
-                                push(grazer(lm, hab.grazer, facing + (rnd(500 + b) - 0.5) * 0.4, size), out);
                             }
                             continue;
                         }
-                        // deer: a few together, in open woods and at the edge of the trees
-                        if r0 >= gate * DEER_CHANCE {
+                        if r0 >= herd_lo && r0 < goat_lo {
+                            // a herd on open country: antelope, zebra or wildebeest on the savanna, bison on prairie
+                            // and steppe, caribou or musk-oxen on the tundra (10 to 40), wild asses in the desert (a
+                            // few); each on the ground where it stands, and sometimes hunters lying up near it
+                            let nrm = body.normal_dir(dir, stamps, 2.0);
+                            let slope = 1.0 - nrm.dot(up);
+                            let hab = land(slope);
+                            if slope > 0.07 || hab.grazer == 0 || (r0 - herd_lo) >= gate * HERD_CHANCE * hab.grassland {
+                                continue;
+                            }
+                            let kind = match hab.grazer {
+                                SAVANNA_MIX => [ANTELOPE, ANTELOPE, ZEBRA, ZEBRA, WILDEBEEST][(rnd(9) * 5.0) as usize % 5],
+                                TUNDRA_MIX => if rnd(9) < 0.65 { CARIBOU } else { MUSK_OX },
+                                k => k,
+                            };
+                            let count = match kind {
+                                WILD_ASS => 3 + (rnd(6) * 6.0) as u32,
+                                MUSK_OX => 6 + (rnd(6) * 12.0) as u32,
+                                _ => 10 + (rnd(6) * rnd(7) * 31.0) as u32,
+                            };
+                            let spread = 7.0 + 0.9 * count as f32;
+                            let facing = rnd(8);
+                            let c = local(h);
+                            let hunt = if hab.hunter != 0 && rnd(10) < if hab.hunter == BIG_CAT { PRIDE_CHANCE } else { PACK_CHANCE } { hunters(c, spread, hab.hunter, out) } else { 0 };
+                            for b in 0..count {
+                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, spread * rnd(300 + b).sqrt());
+                                let Some(lm) = ground(c + Vec3::new(a.cos() * d, 0.0, a.sin() * d)) else { continue };
+                                let size = match kind {
+                                    BISON => 1.12 + 0.22 * rnd(400 + b),
+                                    WILDEBEEST => 0.86 + 0.12 * rnd(400 + b),
+                                    MUSK_OX => 0.80 + 0.12 * rnd(400 + b),
+                                    ZEBRA | WILD_ASS => 1.0 + 0.12 * rnd(400 + b),
+                                    CARIBOU => 0.95 + 0.2 * rnd(400 + b),
+                                    _ => 0.74 + 0.16 * rnd(400 + b),
+                                };
+                                push(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt), out);
+                            }
+                            continue;
+                        }
+                        // deer: a few together, in open woods and at the edge of the trees (red deer and elk in the
+                        // northern woods, small deer in the tropical forest)
+                        if r0 >= herd_lo {
                             continue;
                         }
                         let nrm = body.normal_dir(dir, stamps, 2.0);
                         let slope = 1.0 - nrm.dot(up);
-                        if slope > 0.05 || r0 >= gate * DEER_CHANCE * land(slope).herds {
+                        let hab = land(slope);
+                        if slope > 0.05 || r0 >= herd_lo * hab.herds {
                             continue;
                         }
                         let nl = (inv * nrm.as_dvec3()).as_vec3();
                         let c = local(h);
                         let count = 2 + (rnd(6) * 5.0) as u32;
                         let facing = rnd(8);
+                        let hunt = if hab.hunter == WOLF && rnd(10) < WOODS_PACK_CHANCE { hunters(c, 12.0, WOLF, out) } else { 0 };
+                        let (kind, size) = match hab.woods {
+                            ELK => (ELK, 1.15),
+                            TAIGA_MIX => if rnd(11) < 0.35 { (CARIBOU, 0.95) } else { (ELK, 1.15) },
+                            SMALL_DEER => (SMALL_DEER, 0.52),
+                            k => (k, 0.78),
+                        };
                         for b in 0..count {
                             let (a, d) = (rnd(16 + b) * std::f32::consts::TAU, 1.5 + 7.0 * rnd(40 + b).sqrt());
                             let o = Vec2::new(a.cos(), a.sin()) * d;
                             // (a herd mostly faces one way; hinds and young are smaller)
-                            push(instance(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), DEER, facing + (rnd(64 + b) - 0.5) * 0.35, 0.78 + 0.3 * rnd(90 + b)), out);
+                            push(hunted(grazer(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), kind, facing + (rnd(64 + b) - 0.5) * 0.35, size * (1.0 + 0.38 * rnd(90 + b))), hunt), out);
                         }
                     }
                 }
@@ -998,6 +1273,26 @@ mod tests {
         assert!(is_tiny(&l) && is_tiny(&mote(Vec3::ONE, 0.5)) && kind_of(&l).is_none());
         assert_eq!((l.packed >> 16) & 255, 178);
         assert!(SPECIES.iter().all(|(c, _)| !is_tiny(&if *c >= 8 { grazer(Vec3::ONE, *c, 0.0, 1.0) } else { instance(Vec3::ONE, *c, 0.0, 1.0) })));
+    }
+
+    /// A herd and its hunters carry the same hunt bits, which say where the hunters lie up (as the shader reads
+    /// them, gz_hunt_off), and a hunt is never 0.
+    #[test]
+    fn hunts_tie_herd_and_hunters() {
+        for k in 0..64 {
+            let (a, d) = (k as f32 / 64.0, 30.0 + k as f32 * 1.3);
+            let (bits, off) = hunt_bits(a, d);
+            assert!(bits > 0 && bits < 128);
+            let ang = (bits >> 2) as f32 / 32.0 * std::f32::consts::TAU;
+            let shader = Vec2::new(ang.cos(), ang.sin()) * (40.0 + 20.0 * (bits & 3) as f32);
+            assert!((shader - off).length() < 1e-3, "{bits}");
+            assert!(off.length() >= d.min(100.0) - 1e-3 && off.length() <= 100.0 + 1e-3, "{d} {}", off.length());
+            let wolf = hunted(grazer(Vec3::ONE, WOLF, 0.2, 1.0), bits);
+            let elk = hunted(grazer(Vec3::ONE, ELK, 0.6, 1.2), bits);
+            assert_eq!((wolf.packed >> 19) & 127, (elk.packed >> 19) & 127);
+            assert_eq!((kind_of(&wolf), kind_of(&elk)), (Some(WOLF), Some(ELK)));
+        }
+        assert_eq!([build_of(DEER), build_of(MUSK_OX), build_of(BIG_CAT), build_of(ZEBRA)], [1, 2, 3, 1]);
     }
 
     /// Every animal is in both meshes that need it, and every vertex says whose it is.

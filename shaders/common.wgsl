@@ -39,6 +39,9 @@ struct Globals {
     season_s: vec4f,           // and the southern
     season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
+    // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
+    // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
+    scare: array<vec4f, 16>,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

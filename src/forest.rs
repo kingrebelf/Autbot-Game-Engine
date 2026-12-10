@@ -538,8 +538,8 @@ impl Forest {
     }
 
     /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents).
-    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; 16] {
-        let mut out = [0u32; 16];
+    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; crate::fauna::CODES] {
+        let mut out = [0u32; crate::fauna::CODES];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -1823,10 +1823,10 @@ mod site_tests {
         for (layer, tile, skip) in [(0u8, TREE_TILE, 1i32), (1, GROUND_TILE, 1), (2, LITTER_TILE, 6)] {
             let (depth, _) = lattice_of(body.radius, tile, 1.0);
             let mut seen = std::collections::HashSet::new();
-            let mut total = [0usize; 16];
+            let mut total = [0usize; crate::fauna::CODES];
             let mut tiny = 0usize;
             // (members, x, z) of the tiles that hold most of each kind
-            let mut best: Vec<Vec<(usize, i32, i32)>> = vec![vec![]; 16];
+            let mut best: Vec<Vec<(usize, i32, i32)>> = vec![vec![]; crate::fauna::CODES];
             // a camera `back` metres south of a place, looking north at it from eye height above ground or water
             let cam = |x: i32, z: i32, back: f64| {
                 let d = site.dir(x as f64, z as f64 + back);
@@ -1851,7 +1851,7 @@ mod site_tests {
                     let geo = tile_geo(face, depth, key.x, key.y, body.radius);
                     let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
                     let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
-                    let mut per = [(0usize, Vec3::ZERO); 16];
+                    let mut per = [(0usize, Vec3::ZERO); crate::fauna::CODES];
                     for inst in &out {
                         // (falling leaves and motes are not animals)
                         let Some(sp) = crate::fauna::kind_of(inst) else {
@@ -1862,10 +1862,16 @@ mod site_tests {
                         per[sp].0 += 1;
                         if per[sp].0 == 1 {
                             per[sp].1 = Vec3::from(inst.pos);
+                            // (hunters: the hunt they are on, to time a picture of it: veg.wgsl gz_hunt)
+                            if crate::fauna::build_of(sp as u32) == 3 {
+                                let p = geo.origin + geo.frame * per[sp].1.as_dvec3();
+                                let rel = p - d0 * body.radius;
+                                println!("hunt {sp} at {},{} bits {}", (x0 + rel.dot(east)) as i32, (z0 + rel.dot(south)) as i32, (inst.packed >> 19) & 127);
+                            }
                         }
                         total[sp] += 1;
                     }
-                    for sp in 0..16 {
+                    for sp in 0..crate::fauna::CODES {
                         if per[sp].0 > 0 {
                             let p = geo.origin + geo.frame * per[sp].1.as_dvec3();
                             let rel = p - d0 * body.radius;
@@ -1882,7 +1888,7 @@ mod site_tests {
                     continue;
                 }
                 b.sort_by_key(|e| (std::cmp::Reverse(e.0), e.1.abs() + e.2.abs()));
-                let back = [3.0, 3.0, 3.0, 8.0, 30.0, 15.0, 80.0, 3.0, 0.0, 120.0, 120.0][sp as usize] * std::env::var("BACK").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+                let back = [3.0, 3.0, 3.0, 8.0, 30.0, 15.0, 80.0, 3.0, 0.0, 120.0, 120.0, 80.0, 40.0, 120.0, 120.0, 80.0, 80.0, 120.0, 60.0, 80.0, 80.0][sp as usize] * std::env::var("BACK").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
                 println!("layer {layer} {name}: {} on {:.2} km2 looked at = {:.0} per km2, in {} tiles; most in a tile (count, --cam from {back} m south of the first):", total[sp as usize], km2, total[sp as usize] as f64 / km2, b.len());
                 for e in &b[..b.len().min(10)] {
                     println!("    {:3}  {}", e.0, cam(e.1, e.2, back));
