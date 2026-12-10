@@ -90,7 +90,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 74 | Spikes | P1 | yes | 03.09 Hazards/Spikes | queued |
 | 75 | Fire, Burning Debris Host | P1 |  | 03.09 Hazards/Fire, Burning Debris Host | queued |
 | 76 | Lever | P1 | yes | 04.01 Inputs - interactables/Lever | BUILT (modern v1.1c: industrial wall power lever, pull/reset/jammed clips, drivable lamp; damaged placeholder, revisit) |
-| 77 | Button | P1 | yes | 04.01 Inputs - interactables/Button | queued |
+| 77 | Button | P1 | yes | 04.01 Inputs - interactables/Button | in review (modern v1.0: yellow cast wall station, green lit mushroom START + red STOP, gland + cable; press/hold/stuck/flicker clips) |
 | 78 | Switch Panel, Toggle Bank | P1 | yes | 04.01 Inputs - interactables/Switch Panel, Toggle Bank | in review (modern v1.1: wall control station, 6 toggles + guards, E-stop, selector, gauge, door; 21 clips) |
 | 79 | Elevator, Lift Platform | P1 | yes | 04.02 Transport & movement mechanisms/Elevator, Lift Platform | queued |
 | 80 | Moving Platform | P1 | yes | 04.02 Transport & movement mechanisms/Moving Platform | queued |
