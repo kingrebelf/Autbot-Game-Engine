@@ -26,7 +26,8 @@ struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
 @group(2) @binding(3) var<storage, read> tile_xf: array<TileXf>;
 // Per-tile climate (engine.rs tile_climate): a.x dryness at the tile origin (0 humid .. 1 desert),
 // a.yz its change per metre along the tile's x and z; b.rgb the hue loose stones take from the
-// country they lie in, as an offset from white. All zero where there is no climate: nothing changes.
+// country they lie in, as an offset from white; a.w, b.w the weights of the region's four rocks (rock_pick).
+// All zero where there is no climate: nothing changes.
 struct TileAux { a: vec4f, b: vec4f };
 @group(2) @binding(4) var<storage, read> tile_aux: array<TileAux>;
 const TILE_CAP: u32 = 1024u;
@@ -357,7 +358,28 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
         if (kind == 6u) {
             // wildebeest: the bison's build drawn slim, the hump let down, on long thin legs; a long narrow face, and
             // horns like a cow's: out to the sides, down, then up and in
-            if (part == 12u && q.y > 1.12) { r.y = 1.12 + (q.y - 1.12) * 0.45; }
+            if (part == 12u) {
+                // (deep in the chest and high at the withers, the back sloping down to slim, light hindquarters)
+                if (q.y > 1.12) { r.y = 1.12 + (q.y - 1.12) * 0.62; }
+                // (kept round at the very rump: the hindquarters lower and lighter, not drawn out to a point)
+                let rear = smoothstep(0.15, -0.55, q.z) * (1.0 - 0.6 * smoothstep(-0.7, -0.95, q.z));
+                r.y -= 0.08 * rear * smoothstep(0.75, 1.15, q.y);
+                r.y += 0.05 * rear * smoothstep(0.85, 0.6, q.y);
+                r.y -= 0.06 * smoothstep(-0.1, 0.4, q.z) * smoothstep(0.85, 0.55, q.y);
+                r.x *= 1.0 - 0.12 * rear;
+                // (the mane runs on over the withers)
+                r.y += 0.03 * smoothstep(0.06, 0.0, abs(q.x)) * smoothstep(1.2, 1.3, q.y) * smoothstep(0.3, 0.6, q.z);
+            }
+            if (part == 1u) {
+                // (the mane: black, upright, along the crest of the neck)
+                let a = vec3f(0.0, 0.93, 0.60);
+                let e = vec3f(0.0, -0.06, 0.35);
+                let c = a + e * clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
+                let dd = q - c;
+                r += vec3f(0.0, 0.045, -0.01) * smoothstep(0.75, 0.97, dd.y / max(length(dd), 1e-4));
+            }
+            // (the beard hangs from the throat, under the long face)
+            if (part == 11u) { r = vec3f(0.0, 0.62, 0.86) + (q - vec3f(0.0, 0.47, 1.05)) * vec3f(0.8, 1.0, 1.7); }
             if (leg) {
                 let lx = sign(q.x) * select(0.17, 0.15, part >= 6u);
                 let lz = select(0.52, -0.62, part >= 6u);
@@ -395,10 +417,19 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
                 r.z = lz * 1.15 + (q.z - lz) * select(1.25, 1.5, fore);
             } else if (part == 0u) {
                 r.z *= 1.15;
-                r.x *= 1.3;
+                // (round in section, not boxy: fullest at mid height; the chest filled out in front into the neck)
+                r.x *= 1.3 * (1.0 - 0.18 * smoothstep(0.66, 0.82, q.y)) * (1.0 + 0.55 * smoothstep(0.36, 0.56, q.z) * smoothstep(0.5, 0.7, q.y));
                 if (q.y < 0.62) { r.y -= (0.62 - q.y) * 0.55 * smoothstep(-0.15, 0.2, q.z); }
+                // (the shoulder blades stand a little above the back)
+                r.y += 0.035 * smoothstep(0.12, 0.40, q.z) * smoothstep(0.70, 0.80, q.y);
             } else if (part == 1u) {
-                r = gz_about(q, vec3f(0.0, 0.74, 0.40), vec3f(0.0, 0.988, 0.586), 1.6);
+                // (the neck thick where it leaves the shoulders and slimming to the head, lofting smoothly into both)
+                let a = vec3f(0.0, 0.74, 0.40);
+                let e = vec3f(0.0, 0.248, 0.186);
+                let tt = clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
+                r = gz_about(q, a, a + e, mix(1.4, 1.1, smoothstep(0.0, 1.0, tt)));
+                // (carried forward and low, the head no higher than the shoulders: not reared up like a horse's)
+                r = gz_cat_neck(r, a);
                 r.z += 0.06;
             } else if (part == 2u) {
                 let o = vec3f(0.0, 0.93, 0.55);
@@ -409,8 +440,13 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
                 let m = smoothstep(0.09, 0.14, al);
                 let al2 = select(al, 0.11 + (al - 0.11) * 0.4, al > 0.11);
                 r = o + ax * al2 * 0.95 + (d - ax * al) * vec3f(1.35, 1.2, 1.2) * (1.0 + 0.5 * m);
+                // (the skull round, not a box: drawn towards a ball behind the muzzle)
+                let sc = o + ax * 0.055 + vec3f(0.0, 0.012, 0.0);
+                let dv = r - sc;
+                r = sc + dv / max(length(dv), 1e-4) * mix(length(dv), 0.102, 0.6 * smoothstep(0.15, 0.07, al));
                 // (the ears: small and round, set wide)
                 if (q.y > 0.985) { let e = vec3f(sign(q.x) * 0.075, 0.985, 0.57); r = e + vec3f(sign(q.x) * 0.02, -0.01, 0.0) + (r - e) * vec3f(0.55, 0.42, 0.55); }
+                r = gz_cat_neck(r, vec3f(0.0, 0.74, 0.40));
                 r.z += 0.06;
             } else if (part == 3u) {
                 // (the tail: thin, as long again, hanging and then lifting at the tip)
@@ -424,6 +460,13 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
         }
     }
     return r;
+}
+// A big cat's neck and head pitched forward and down about the root of the neck (a, rest pose).
+fn gz_cat_neck(p: vec3f, a: vec3f) -> vec3f {
+    let d = p - a;
+    let c = 0.966;
+    let s = 0.259;
+    return a + vec3f(d.x, d.y * c - d.z * s, d.y * s + d.z * c);
 }
 // How wary each kind is of the player: (starts to flee, fully fled, metres it runs)
 fn gz_wary(kind: u32) -> vec3f {
@@ -910,6 +953,8 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             if (bison) { down = 0.9 * graze + (1.0 - graze) * (0.06 * sin(t * 0.4 + ph) * (1.0 - al) - 0.18 * al) - 0.15 * run; }
             // (a hunter carries its head level, lower on the stalk)
             if (hunter) { down = 0.10 * sin(t * 0.3 + ph) * (1.0 - al) + 0.35 * hunting + 0.1 * run; }
+            // (a big cat walks with its head low, nodding at each step)
+            if (kind == 12u) { down += step_ * (0.10 + 0.07 * sin(wp * 12.566371)); }
             // (a deer's neck bends rather than hinges: its foot, deep in the shoulders, keeps the chest's line and the
             // turn grows up the neck, so the foot never swings out of the chest in a hard edge; grazing it swings
             // down whole. The bison's short neck hinges.)
@@ -934,9 +979,11 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             let bound = sin((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853);
             // (walk: left hind, left fore, right hind, right fore, a quarter apart)
             let walk_ph = select(0.25, 0.0, hind) + select(0.0, 0.5, right);
-            let sw = run * select(0.75, 0.45, bison) * bound + step_ * 0.32 * sin((wp + walk_ph) * 6.2831853);
+            // (a big cat walks loose and long-striding, the paws lifted high)
+            let cat_w = select(1.0, 1.35, kind == 12u);
+            let sw = run * select(0.75, 0.45, bison) * bound + step_ * 0.32 * cat_w * sin((wp + walk_ph) * 6.2831853);
             // the knee (fore) or hock (hind) folds as the leg comes forward: the hoof back and up, or forward
-            let fold = run * max(0.0, cos((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853)) + step_ * 0.6 * max(0.0, cos((wp + walk_ph) * 6.2831853)) + 0.35 * hunting;
+            let fold = run * max(0.0, cos((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853)) + step_ * 0.6 * cat_w * cat_w * max(0.0, cos((wp + walk_ph) * 6.2831853)) + 0.35 * hunting;
             var kn = select(vec2f(0.38, 0.0), vec2f(0.44, -0.10), hind);
             var lz = select(0.36, -0.40, hind);
             if (bison) { kn = select(vec2f(0.34, 0.0), vec2f(0.36, -0.10), hind); lz = select(0.52, -0.62, hind); }
@@ -950,6 +997,12 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             let piv = gz_shape(vec3f(0.0, uvp.x, uvp.y), kind, part) * scale;
             p = fa_rx(p - piv, sw) + piv;
             n = fa_rx(n, sw);
+        }
+        // (a big cat's spine flexes as it walks: shoulders and hips swing to opposite sides)
+        if (kind == 12u) {
+            let fx = 0.07 * step_ * sin(wp * 6.2831853) * clamp(q0.z * 2.2, -1.0, 1.0);
+            p = fa_ry(p, fx);
+            n = fa_ry(n, fx);
         }
         // the body rocks over the bound
         let rock = select(0.14, 0.05, bison) * run * sin(gp * 6.2831853);
@@ -987,7 +1040,9 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
                     c = mix(vec3f(0.36, 0.35, 0.33), vec3f(0.25, 0.24, 0.23), smoothstep(-0.3, 0.3, q0.z));
                     if (part == 1u || part == 2u || part == 11u || part == 3u) { c = vec3f(0.09, 0.085, 0.08); }
                     if (part >= 4u && part <= 7u) { c = mix(c, vec3f(0.12, 0.11, 0.10), smoothstep(0.55, 0.35, q0.y)); }
-                    if (part == 12u) { o.pat = vec3f(12.0 + 0.9 * pf, 0.22, 3.0); }
+                    // (the bands, drawn per pixel: dark enough to read at 30 m, kept a little further than finer coats)
+                    if (part == 12u) { o.pat = vec3f(12.0 + 0.9 * (1.0 - smoothstep(32.0, 65.0, d)), 0.40, 3.0); }
+                    if (part == 12u) { c = mix(c, vec3f(0.09, 0.085, 0.08), smoothstep(1.22, 1.3, q0.y) * smoothstep(0.3, 0.6, q0.z) * smoothstep(0.08, 0.02, abs(q0.x))); }
                 } else {
                     // musk-ox: dark brown wool to the knees, browner at the ends of the skirt, a pale saddle, pale socks,
                     // the pale boss of the horns
@@ -1141,6 +1196,88 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     return o;
 }
 
+// The rock a loose stone is a piece of: 0 granite, 1 limestone, 2 sandstone, 3 basalt, drawn by the stone's own seed
+// from the weights of the region's rocks (engine.rs tile_climate: two to a float in 8-bit steps, TileAux a.w and b.w),
+// so where two rocks meet the stones are a mixture; 4 where the tile has no record.
+fn rock_pick(a: f32, b: f32, sid: u32) -> u32 {
+    let w = rock_weights(a, b);
+    let sum = w.x + w.y + w.z + w.w;
+    if (sum < 0.01) { return 4u; }
+    var r = rand_u(sid * 29u + 13u) * sum;
+    if (r < w.x) { return 0u; }
+    r -= w.x;
+    if (r < w.y) { return 1u; }
+    r -= w.y;
+    if (r < w.z) { return 2u; }
+    return 3u;
+}
+
+// The tone of a stone of rock weights w, as engine.rs tile_climate makes it (ROCK_* and STONE_TONE there; the red of
+// sandstone taken halfway): a stone of one rock is coloured by that rock's share of the tile's blended tint.
+fn stone_rk(w: vec4f) -> vec3f {
+    let rk = vec3f(1.20, 1.12, 1.12) * w.x + vec3f(1.42, 1.37, 1.22) * w.y + vec3f(1.32, 0.79, 0.48) * w.z + vec3f(0.17, 0.18, 0.21) * w.w;
+    let lum = max(dot(rk, vec3f(0.3, 0.6, 0.1)), 0.05);
+    return rk / lum * (1.0 + (lum - 1.0) * 0.6);
+}
+fn rock_weights(a: f32, b: f32) -> vec4f {
+    return vec4f(a - 256.0 * floor(a / 256.0), floor(a / 256.0), b - 256.0 * floor(b / 256.0), floor(b / 256.0)) / 255.0;
+}
+
+// A loose stone in the habit of its rock: the jointed boulder meshes (litter.rs block) pulled most of the way
+// towards granite's rounded woolsack, limestone's squared block, sandstone's flat slab or basalt's broken
+// hexagonal column lying on a face, keeping a little of their own lumps. c, r: the mesh's centre height and bounding
+// radius (Arch.bound); each stone has its own proportions, and the shapes keep inside the bound (the culler's).
+struct RockShape { p: vec3f, n: vec3f };
+fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockShape {
+    var o: RockShape;
+    o.p = q;
+    o.n = n;
+    if (kind > 3u) { return o; }
+    let j = vec3f(rand_u(sid * 31u + 1u), rand_u(sid * 37u + 2u), rand_u(sid * 41u + 3u));
+    let d = q - vec3f(0.0, c, 0.0);
+    let l = length(d);
+    if (l < 1e-5) { return o; }
+    let u = d / l;
+    var rr: f32;
+    var nt: vec3f;
+    var half_h: f32;
+    var k = 0.8;
+    if (kind == 3u) {
+        // basalt: a length of column, six-sided, one face down, broken off square at the ends
+        let a = r * (0.36 + 0.08 * j.y);
+        let hl = r * (0.75 + 0.15 * j.x);
+        rr = hl / max(abs(u.x), 1e-4);
+        nt = vec3f(sign(u.x), 0.0, 0.0);
+        for (var f = 0u; f < 3u; f++) {
+            let th = 1.5707963 + f32(f) * 1.0471976;
+            let m = vec2f(cos(th), sin(th));
+            let dd = dot(u.zy, m);
+            let t = a / max(abs(dd), 1e-4);
+            if (t < rr) { rr = t; nt = vec3f(0.0, m.y, m.x) * sign(dd); }
+        }
+        half_h = a;
+        k = 0.85;
+    } else {
+        // the others: superellipsoids, rounder (granite) or squarer (limestone, the sandstone slab)
+        var e = r * vec3f(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z);
+        var pw = 2.2;
+        if (kind == 1u) { e = r * vec3f(0.74 + 0.16 * j.x, 0.50 + 0.12 * j.y, 0.60 + 0.15 * j.z); pw = 5.0; }
+        if (kind == 2u) { e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; k = 0.85; }
+        let a = pow(abs(u) / e + vec3f(1e-6), vec3f(pw));
+        rr = 1.0 / pow(a.x + a.y + a.z, 1.0 / pw);
+        let pt = u * rr;
+        nt = normalize(sign(pt) * pow(abs(pt) / e + vec3f(1e-6), vec3f(pw - 1.0)) / e);
+        half_h = e.y;
+    }
+    // (its top kept where the stone's was, some 0.46 r above the centre: stones are set into the ground by up to
+    // half their height, and a flatter one lowered to the old foot sank out of sight with only its shadow left; a
+    // flatter stone reaches less deep instead, and every stone still shows as much above the ground as before)
+    let lift = k * (0.46 * r - half_h);
+    o.p = vec3f(0.0, c + lift, 0.0) + u * mix(l, rr, k);
+    o.n = normalize(mix(n, nt, k));
+    return o;
+}
+
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let id = visible[ii];
@@ -1176,9 +1313,21 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let wide = (0.96 + 0.22 * rand_u(sid * 13u + 9u)) * mix(1.20, 1.0, smoothstep(0.55, 1.0, base_scale));
         build = vec3f(wide, 0.92 + 0.16 * rand_u(sid * 17u + 4u), wide);
     }
-    let lp = v.pos * scale * build;
+    // (loose stones and boulders: the habit of the region's rock)
+    var vp = v.pos;
+    var vn = v.normal.xyz;
+    let ai = inst.packed & 0x3fu;
+    var stone_k = 4u;
+    if (mat == MAT_TRIPLANAR && (ai == 19u || ai == 20u || ai == 59u || ai == 60u)) {
+        let ax = tile_aux[id / TILE_CAP];
+        stone_k = rock_pick(ax.a.w, ax.b.w, sid);
+        let rs = rock_shape(vp, vn, stone_k, arch.bound.x, arch.bound.y, sid);
+        vp = rs.p;
+        vn = rs.n;
+    }
+    let lp = vp * scale * build;
     var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
-    var n = vec3f(v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs);
+    var n = vec3f(vn.x * cs - vn.z * sn, vn.y, vn.x * sn + vn.z * cs);
     if (mat != MAT_IMPOSTOR && mat != MAT_IMPOSTOR_TOP && (tilt.x != 0.0 || tilt.y != 0.0)) {
         if ((v.flags & FLAG_LIES) != 0u) {
             // Lying props (logs, rocks, twigs): rotate rigidly so local +Y becomes the ground normal.
@@ -1363,6 +1512,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // (basis is free on everything but impostors: it carries the hue to veg_material)
         o.color.g *= 1.0 - smoothstep(0.25, 0.5, AX.a.x);
         o.basis = vec3f(1.0) + AX.b.rgb;
+        // (a stone of one rock where two meet: its own rock's colour, not the blend; black basalt among pale limestone)
+        if (stone_k < 4u) {
+            var own = vec4f(0.0);
+            own[stone_k] = 1.0;
+            o.basis *= stone_rk(own) / max(stone_rk(rock_weights(AX.a.w, AX.b.w)), vec3f(0.05));
+        }
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
@@ -1373,7 +1528,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.opos = lp;
     // shadow passes: offset from the plant's foot instead, for a dither that stays put on the ground
     if (is_shadow) { o.opos = trot * (world - inst.pos); }
-    o.onormal = v.normal.xyz;
+    o.onormal = vn;
     // Far trees dissolve into the terrain canopy layer.
     // (not the stones' hue: turned with the tile's frame it came out as any colour, neon green in the tundra)
     if (mat != MAT_TRIPLANAR) { o.basis = trot * o.basis; }
@@ -2189,9 +2344,10 @@ fn veg_shaded(i: VOut, front: bool) -> vec3f {
         if (i.imp.z > 0.99) {
             m.albedo *= mix(1.0, mix(0.53, mix(1.0, 0.055, st), sharp), i.imp.z);
         } else {
-            // (a wildebeest's bands: faint, soft-edged, darker than the coat, only over the forehand)
-            let band = smoothstep(-0.7, 0.7, sin(u * 6.2831853)) * smoothstep(-0.35, 0.15, q.z);
-            m.albedo *= 1.0 - i.imp.z * mix(0.5, band, sharp) * smoothstep(-0.35, 0.15, q.z);
+            // (a wildebeest's bands: soft-edged, darker than the coat, strongest over the forehand and fading on the flank)
+            let fore = smoothstep(-0.7, 0.1, q.z);
+            let band = smoothstep(-0.6, 0.6, sin(u * 6.2831853));
+            m.albedo *= 1.0 - i.imp.z * mix(0.45, band, sharp) * fore;
         }
     } else if (fauna && i.imp.w > 1.5 && i.imp.w < 35.0) {
         // a bison's wool: clumps a few centimetres across (on the animal's own frame), dark between them

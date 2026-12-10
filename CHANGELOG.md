@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Stones of their own rock, block fields, and animal polish
+- Loose stones and boulders take the colour and shape of the region's rock: rounded granite boulders, pale squared
+  limestone blocks, flat red sandstone slabs, dark basalt columns lying on their side. Where two rocks meet, the
+  stones are a mix, each in its own rock's colour.
+- Below cliffs, block fields: more and bigger boulders, with smaller blocks lying round them where they broke off. A
+  fallen block with a tree too close for its size is an ordinary boulder instead of none.
+- A flat stone keeps its top where a round one's would be, so no slab sinks out of sight and leaves only its shadow.
+- Wildebeest: the dark bands over the forehand show again at 30 m, with a short black mane, a longer beard under the
+  face, and a deeper chest above lighter, lower hindquarters.
+- The big cat's head is rounder and its neck runs smoothly into the shoulders, slimmer and carried forward, the head
+  no higher than the back. It now walks with a looser, longer stride, its head low and nodding and its spine swinging
+  from side to side.
+- Kapok stems carry real thorns that stand out of the bark, date palms are clad in the stubs of old leaf bases, and
+  spruces have a cleaner, narrower cone up to a slim spire.
+
 ### Seasons by place
 - The seasons follow the hemisphere: the `season` setting is the north's, the southern hemisphere is half a year on,
   so from orbit one half of the planet is bare and snowy while the other is green.
