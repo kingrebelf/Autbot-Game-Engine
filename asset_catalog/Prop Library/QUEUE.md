@@ -77,7 +77,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
 | 63 | Portable Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Portable Light | queued |
-| 64 | Wall Cover | P1 |  | 03.05 Barriers & cover/Wall Cover | in review (modern v1.1: precast concrete cover kit - jersey, T-wall, low wall, end cap) |
+| 64 | Wall Cover | P1 |  | 03.05 Barriers & cover/Wall Cover | BUILT (modern v1.1: precast concrete cover kit; damaged placeholder, revisit) |
 | 65 | Fence | P1 |  | 03.05 Barriers & cover/Fence | BUILT (modern v1.1: woven chain-link kit, gate with open clip; damaged placeholder, revisit) |
 | 66 | Sandbags | P1 |  | 03.05 Barriers & cover/Sandbags | queued |
 | 67 | Sign | P1 | yes | 03.06 Signage & information/Sign | queued |
