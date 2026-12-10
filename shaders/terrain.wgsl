@@ -1093,7 +1093,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
     let flags = body_flags(b);
-    let wl = i.wl;
+    // (a river's water level is dropped beyond some 150 km, where the grid's cells are kilometres across: a corner on
+    // a river spread its level over the cells round it, drawn as squares and triangles of water or river bed on the land)
+    let wl = mix(i.wl, min(i.wl, body_sea(b)), smoothstep(150000.0, 300000.0, dist));
     let wet_world = (flags & 1u) != 0u;
     var m: GroundMat;
     // The biome of this spot (bodies with biomes): tints and covers that turn the temperate
@@ -1102,7 +1104,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let bio = biome_mode(b);
     if (bio) {
         // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
-        g_eco = 0.25 * smoothstep(25000.0, 150000.0, dist);
+        g_eco = 0.25 * smoothstep(12000.0, 80000.0, dist);
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
         g_eco = 0.0;
@@ -2021,10 +2023,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio && bs.e.z > 0.0) {
         let pf = patch_n * 0.55 + var2 * 0.45;
         let pt = 0.80 - 0.5 * bs.e.z;
-        let lie = (1.0 - smoothstep(0.02, 0.07, slope)) * (1.0 - rock_w);
+        // (far off the slope is a coarse triangle's: a flat one would be one pool from edge to edge, so there the
+        // pools are read as small and scattered, a fraction of each pixel, whatever the slope)
+        let pmid = smoothstep(3000.0, 15000.0, dist);
+        let lie = mix(1.0 - smoothstep(0.02, 0.07, slope), 1.0, pmid) * (1.0 - rock_w);
         // (from further off the edge is sedge and wet moss closing over the water, not a cut line)
         let pfar = smoothstep(30.0, 200.0, dist);
-        pool_w = smoothstep(pt, pt + 0.03 + 0.09 * pfar, pf) * lie;
+        pool_w = smoothstep(pt, pt + 0.03 + 0.09 * pfar, pf) * lie * (1.0 - 0.75 * pmid);
         mud_rim = smoothstep(pt - 0.07 - 0.05 * pfar, pt, pf) * lie;
     }
     let wet_all = max(wet, mud_rim);
@@ -2056,9 +2061,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (seen from above at a distance a pool is a small mirror of the sky with weed and sedge in it, a muted
         // grey-blue rather than a black hole in the grass)
         let pfar = smoothstep(30.0, 200.0, dist);
-        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + 0.30 * pfar, 1.0));
+        // (from kilometres up a marsh is dark green-brown with glints, not a blue-grey sheet of sky)
+        let pkm = smoothstep(3000.0, 15000.0, dist);
+        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + 0.30 * pfar * (1.0 - pkm), 1.0));
         m.albedo = mix(m.albedo, water, pool_w);
-        m.roughness = mix(m.roughness, 0.04, pool_w);
+        m.roughness = mix(m.roughness, mix(0.04, 0.30, pkm), pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);
     }
     // snow
@@ -2228,8 +2235,23 @@ fn fs(i: VOut) -> @location(0) vec4f {
             j.clim += n * vec4f(0.05, 0.12 + 0.22 * smoothstep(100000.0, 800000.0, dist), 0.16, 0.16);
             // the edge of the woods with it: wetter, more trees
             let fd = n.y * 0.8 * smoothstep(15000.0, 60000.0, dist);
-            j.density = clamp(i.density + fd, 0.0, 1.0);
-            j.canopy = clamp(i.canopy + fd * canopy_fade(dist), 0.0, 1.0);
+            j.density = clamp(j.density + fd, 0.0, 1.0);
+            j.canopy = clamp(j.canopy + fd * canopy_fade(dist), 0.0, 1.0);
+            // The field that places woods and open ground (forest_density_f) is read at the grid's corners, where its
+            // finer octaves are faded out: one or two octaves of value noise cut by a steep threshold, drawn as
+            // blocky patches with stepped, diagonal edges (the tropical patchwork at 50 to 100 km). Each pixel works
+            // the field out with the octaves its own size allows and moves the tree cover by the difference, where
+            // the cover is changing (not in the heart of a wood or out on open ground).
+            let ww = smoothstep(20000.0, 40000.0, dist) * clamp(4.0 * j.density * (1.0 - j.density), 0.0, 1.0);
+            if (ww > 0.0) {
+                let kn = PL.bodies[i.body].layers.z;
+                let keep = g_lmin; g_lmin = dist * (1.0 / 400.0);
+                let nr = fbm3(wpos_from_rel(i.body, i.rel), i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(i.body) ^ 0x77u);
+                g_lmin = keep;
+                let dd = (nr - i.slow.x) * 1.6 * ww;
+                j.density = clamp(j.density + dd, 0.0, 1.0);
+                j.canopy = clamp(j.canopy + dd * canopy_fade(dist), 0.0, 1.0);
+            }
         }
         mat = terrain_material(j);
     }
@@ -2239,8 +2261,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
         var warm = 0.0;
         let ub = normalize(i.up) * body_rot(i.body);
         if (biome_mode(i.body)) { warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[i.body].az2.z - pow(abs(ub.y), 1.4) * 1.02 * climate_gradient(i.body)); }
-        let sea_c = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.035, 0.170, 0.150), warm);
-        mat.albedo = mix(mat.albedo, mix(sea_c, mat.albedo, 0.3), sea_w);
+        // (a wet, dark green-brown edge, the same for sea and lake: the shelf's turquoise here drew a thin rim round
+        // every lake inland)
+        let sea_c = vec3f(0.030, 0.050, 0.036) + 0.012 * warm;
+        mat.albedo = mix(mat.albedo, mix(sea_c, mat.albedo, 0.25), sea_w);
         mat.normal = normalize(mix(mat.normal, normalize(i.up), sea_w));
         mat.roughness = mix(mat.roughness, 0.25, sea_w);
         mat.canopy = mat.canopy * (1.0 - sea_w);

@@ -998,7 +998,8 @@ fn coast_pull(b: u32, wp: WPos, dist: f32) -> f32 {
         amp *= 0.55;
     }
     g_lmin = keep;
-    return smoothstep(-0.30, 0.30, a) * dist * (1.0 / 300.0) * on;
+    // (never none: then the straight line itself would show where the noise is low)
+    return (0.3 + 0.7 * smoothstep(-0.30, 0.30, a)) * dist * (1.0 / 300.0) * on;
 }
 
 // How fast the water deepens (m per m) across a pixel, from the screen-space slopes of a depth that is

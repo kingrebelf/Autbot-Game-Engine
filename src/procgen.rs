@@ -1311,10 +1311,12 @@ fn layer(name: &str, noise: NoiseKind, wavelength: f32, octaves: u32, seed: u32,
 
 pub const PRESETS: &[&str] = &["earthlike", "showcase", "earth", "moon", "desert", "archipelago", "ice"];
 /// The showcase planet: how much later its continents come in than earthlike's (noise units), and its lake districts
-/// (the lakes layer's smoothstep lo, hi, wavelength, seed).
+/// (the lakes layer's smoothstep lo, hi, wavelength, seed). The band is narrow: a basin is filled all the way or
+/// not at all, as a half-filled one is a sheet of water a few metres deep, which from orbit was a shallow lake
+/// ringed with turquoise in the middle of the land.
 const SHOWCASE_SEA_SHIFT: f32 = 0.20;
 const SHOWCASE_SEA_DEPTH: f32 = 1100.0;
-const SHOWCASE_LAKES: (f32, f32, f32, u32) = (-0.44, -0.36, 40000.0, 0x8c);
+const SHOWCASE_LAKES: (f32, f32, f32, u32) = (-0.445, -0.435, 40000.0, 0x8c);
 
 /// Built-in recipes. `radius` scales the continent-sized features.
 pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
