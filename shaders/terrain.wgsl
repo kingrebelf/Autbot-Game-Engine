@@ -1119,6 +1119,25 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (fp > 0.0) {
             if (bs.d.y >= 0.0) { i.conif = mix(i.conif, clamp(bs.d.y, 0.0, 1.0), fp); }
         }
+        // The same for the woods themselves: the grid's corners lie kilometres apart out there, and the tree cover
+        // read at them (a coarse noise cut by a steep threshold) was drawn as green blocks and triangles with straight
+        // edges in the savanna and steppe. Each pixel works the cover out itself, from the biome's tree cover and the
+        // noise at the octaves its size allows, with a softer edge (a twin of forest_density_f without the glades,
+        // which are far finer than a pixel there).
+        let fw = smoothstep(100000.0, 250000.0, dist);
+        if (fw > 0.0 && bs.d.x >= 0.0 && (flags & 2u) != 0u) {
+            let wp = wpos_from_rel(b, i.rel);
+            let kn = PL.bodies[b].layers.z;
+            let bi = PL.bodies[b].biome0;
+            let keep = g_lmin; g_lmin = dist * (1.0 / 400.0);
+            let n = fbm3(wp, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u) * 0.5 + 0.5;
+            g_lmin = keep;
+            let sh = (0.5 - bs.d.x) * 0.8;
+            var d = smoothstep(bi.x + sh - 0.08, bi.y + sh + 0.08, n) * smoothstep(0.0, 0.12, bs.d.x);
+            d *= (1.0 - smoothstep(bi.z, bi.w, hc)) * smoothstep(wl + 1.5, wl + 5.0, h) * (1.0 - smoothstep(0.45, 0.75, slope));
+            d *= vegetation_mask(b, wp);
+            i.density = mix(i.density, d, fw);
+        }
     }
 
     // Texture coordinates are built from the camera-relative position so they

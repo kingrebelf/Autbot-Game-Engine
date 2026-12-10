@@ -225,8 +225,12 @@ fn round3(v: DVec3) -> [f64; 3] {
 }
 
 impl Engine {
-    pub fn new(renderer: Renderer, settings: Settings, archetypes: Vec<Archetype>, forest: Forest) -> Self {
-        let (cosmos, sites) = build_cosmos(Universe::new_world(settings.seed, settings.planet_radius as f64, settings.water_level), &settings).expect("default universe");
+    /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
+    /// anyway; otherwise the default world (`Universe::new_world`).
+    pub fn new(renderer: Renderer, settings: Settings, archetypes: Vec<Archetype>, forest: Forest, plain: bool) -> Self {
+        let (r, s) = (settings.planet_radius as f64, settings.seed);
+        let universe = if plain { Universe::default_system(s, r) } else { Universe::new_world(s, r, settings.water_level) };
+        let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
         let n = cosmos.bodies.len();
         let home = cosmos.home;
         let mut e = Engine {

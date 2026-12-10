@@ -15,6 +15,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The clouds seen from above cast shadows on the land, offset along the sun, fading in from about 8 km up.
 - No faint olive cells along the rivers from orbit (a corner of the coarse far grid that lay in a river took the
   woods off its whole cell).
+- No green blocks and straight-edged triangles of woodland in the savanna and steppe from orbit: beyond 100 to
+  250 km each pixel works the tree cover out from the biome and the noise itself, with a soft edge, instead of
+  taking the cover read at the far grid's corners (kilometres apart there).
+- Performance: the default world now draws biomes like the showcase world, so `autbot bench` (cruise, no scene)
+  has a new reference of about 58 ms on the V100 at 2560x1440 high, up from about 40 ms on the forest planet
+  (the showcase world measures about 75 ms). Builds before this change are not comparable on that number; the
+  walk bench (`scenes/vertical_slice.json`, still the forest planet) is unchanged.
 - Planets with biomes no longer have their hills lowered in odd patches where the "level country" noise ran past its
   usual range with the flatness knob at its neutral 1.
 
