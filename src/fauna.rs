@@ -157,27 +157,66 @@ impl Build<'_> {
 
     /// A body through cross-sections `prof` (z, underside, back, half width), smoothed into `rings` x `around`
     /// vertices; `pow` below 1 flattens the flanks. `col` gets (z, height around the section -1..1).
-    fn loft(&mut self, prof: &[[f32; 4]], (rings, around): (usize, u32), pow: f32, col: &dyn Fn(f32, f32) -> Vec3) {
+    fn loft(&mut self, prof: &[[f32; 4]], res: (usize, u32), pow: f32, col: &dyn Fn(f32, f32) -> Vec3) {
+        self.loft_in(prof, res, pow, col, (Vec3::ZERO, Vec3::Y, Vec3::Z));
+    }
+
+    /// `loft` in a frame of its own (origin, up, along): a section's heights are measured along `up` and its z along
+    /// `along`, so a head can be lofted down its own slanting axis. Normals come from the surface itself (across
+    /// the section and along the body), so the ends round off smoothly instead of showing flat facets.
+    fn loft_in(&mut self, prof: &[[f32; 4]], (rings, around): (usize, u32), pow: f32, col: &dyn Fn(f32, f32) -> Vec3, (o, up, along): (Vec3, Vec3, Vec3)) {
         let ctrl: Vec<Vec3> = prof.iter().map(|r| Vec3::new(r[0], r[1], r[2])).collect();
         let wid: Vec<Vec3> = prof.iter().map(|r| Vec3::new(r[3], 0.0, 0.0)).collect();
         let zs = spline(&ctrl, rings);
         let ws = spline(&wid, rings);
-        let base = self.m.vertices.len() as u32;
+        let side = up.cross(along).normalize();
+        let n_ring = zs.len();
+        let mut pts: Vec<(Vec3, Vec3, f32, f32)> = Vec::with_capacity(n_ring * around as usize);
         for (s, w) in zs.iter().zip(&ws) {
-            let (z, lo, hi, w) = (s.x, s.y, s.z, w.x.max(0.02));
-            let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+            let (z, lo, hi, w) = (s.x, s.y, s.z, w.x.max(0.005));
+            let (mid, half) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(0.005));
             for i in 0..around {
                 let ph = std::f32::consts::TAU * i as f32 / around as f32;
                 let (c, sn) = (ph.cos(), ph.sin());
                 let cx = c.signum() * c.abs().powf(pow);
-                let n = Vec3::new(c / w, sn / half, 0.0).normalize();
-                self.v(Vec3::new(w * cx, mid + half * sn, z), n, col(z, sn));
+                let l = Vec3::new(w * cx, mid + half * sn, z);
+                let ln = Vec3::new(c / w, sn / half, 0.0).normalize();
+                pts.push((o + side * l.x + up * l.y + along * l.z, side * ln.x + up * ln.y + along * ln.z, z, sn));
+            }
+        }
+        let at = |k: usize, i: u32| pts[k * around as usize + (i % around) as usize].0;
+        let base = self.m.vertices.len() as u32;
+        for k in 0..n_ring {
+            for i in 0..around {
+                let (p, guess, z, sn) = pts[k * around as usize + i as usize];
+                let dz = at((k + 1).min(n_ring - 1), i) - at(k.saturating_sub(1), i);
+                let di = at(k, i + 1) - at(k, i + around - 1);
+                let mut n = di.cross(dz).normalize_or_zero();
+                if n.dot(guess) < 0.0 {
+                    n = -n;
+                }
+                // (at a closed end the ring has no width left to measure across: lean on the section's own normal)
+                if n == Vec3::ZERO || di.length() < 1e-3 {
+                    n = guess;
+                }
+                self.v(p, n, col(z, sn));
             }
         }
         for k in 0..rings as u32 - 1 {
             for i in 0..around {
                 let (a, c) = (base + k * around + i, base + k * around + (i + 1) % around);
                 self.m.quad(a, c, c + around, a + around);
+            }
+        }
+        // close both ends (each a fan round its ring's centre, facing out along the axis)
+        for (k, out) in [(0usize, -along), (n_ring - 1, along)] {
+            let ring = &pts[k * around as usize..(k + 1) * around as usize];
+            let c = ring.iter().map(|p| p.0).sum::<Vec3>() / around as f32;
+            let hub = self.v(c, out, col(ring[0].2, 0.0));
+            let r0 = base + (k as u32) * around;
+            for i in 0..around {
+                let (a, b2) = (r0 + i, r0 + (i + 1) % around);
+                if k == 0 { self.m.tri(hub, b2, a) } else { self.m.tri(hub, a, b2) }
             }
         }
     }
@@ -366,7 +405,6 @@ fn spline(c: &[Vec3], n: usize) -> Vec<Vec3> {
 }
 
 fn deer(m: &mut Mesh, lod: u32) {
-    let (nu, nv) = if lod == 0 { (10, 8) } else { (6, 4) };
     let sides = if lod == 0 { 6 } else { 4 };
     let coat = Vec3::ZERO;
     let pale = Vec3::X;
@@ -374,10 +412,11 @@ fn deer(m: &mut Mesh, lod: u32) {
     let dark = Vec3::Z;
     let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [10.0 * NOT_BISON, 0.0] };
     // trunk, one smooth barrel from the haunch to the chest: pale beneath, the white rump patch behind
-    let prof: [[f32; 4]; 10] = [
-        [-0.58, 0.80, 0.92, 0.04],
-        [-0.54, 0.71, 1.00, 0.11],
-        [-0.45, 0.665, 1.05, 0.155],
+    let prof: [[f32; 4]; 11] = [
+        [-0.60, 0.79, 0.93, 0.05],
+        [-0.575, 0.70, 1.005, 0.125],
+        [-0.50, 0.665, 1.05, 0.162],
+        [-0.42, 0.66, 1.065, 0.172],
         [-0.30, 0.655, 1.075, 0.175],
         [-0.10, 0.65, 1.07, 0.172],
         [0.10, 0.635, 1.055, 0.17],
@@ -386,7 +425,7 @@ fn deer(m: &mut Mesh, lod: u32) {
         [0.52, 0.73, 0.97, 0.09],
         [0.56, 0.80, 0.92, 0.03],
     ];
-    b.loft(&prof, if lod == 0 { (14, 10) } else { (7, 6) }, 1.0, &|z, sn| coat.lerp(pale, smoothstep(-0.45, -0.9, sn)).lerp(white, smoothstep(-0.40, -0.52, z) * smoothstep(0.75, 0.1, sn.abs())));
+    b.loft(&prof, if lod == 0 { (16, 12) } else { (7, 6) }, 1.0, &|z, sn| coat.lerp(pale, smoothstep(-0.45, -0.9, sn)).lerp(white, smoothstep(-0.40, -0.52, z) * smoothstep(0.75, 0.1, sn.abs())));
     // legs (one part each, swung at the hip), jointed: the foreleg's elbow, knee and fetlock, the hind leg's stifle
     // forward and its hock back, slim cannons and small dark hooves
     for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
@@ -409,11 +448,31 @@ fn deer(m: &mut Mesh, lod: u32) {
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
     b.layer = code(DEER, true, 1);
     b.uv = [0.93 + 10.0 * NOT_BISON, 0.44];
-    b.tube(&[(Vec3::new(0.0, 0.87, 0.42), 0.165), (Vec3::new(0.0, 1.00, 0.54), 0.125), (Vec3::new(0.0, 1.13, 0.625), 0.095), (Vec3::new(0.0, 1.235, 0.67), 0.075)], sides, coat);
+    let neck = [Vec3::new(0.0, 0.87, 0.42), Vec3::new(0.0, 1.00, 0.54), Vec3::new(0.0, 1.13, 0.625), Vec3::new(0.0, 1.235, 0.67)];
+    let nr = [0.165f32, 0.125, 0.095, 0.075];
+    let nn = if lod == 0 { 6 } else { 4 };
+    let path = spline(&neck, nn);
+    let rad: Vec<Vec3> = spline(&nr.map(|r| Vec3::new(r, 0.0, 0.0)), nn);
+    let pts: Vec<(Vec3, f32)> = path.iter().zip(&rad).map(|(&p, r)| (p, r.x)).collect();
+    b.tube(&pts, if lod == 0 { 10 } else { 5 }, coat);
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
     b.layer = code(DEER, true, 2);
-    b.ellipsoid(Vec3::new(0.0, 1.28, 0.73), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
-    b.ellipsoid(Vec3::new(0.0, 1.235, 0.85), Vec3::new(0.040, 0.045, 0.085), 0.30, nu.min(6), nv.min(4), &|u| coat.lerp(dark, smoothstep(0.55, 0.9, u.z)));
+    // one smooth head down its own axis, from the back of the skull to the tip of the slim muzzle
+    // (z along the axis, heights across it: throat below, forehead and nose above)
+    let hp: [[f32; 4]; 9] = [
+        [0.0, -0.022, 0.028, 0.018],
+        [0.02, -0.055, 0.058, 0.048],
+        [0.06, -0.068, 0.072, 0.060],
+        [0.11, -0.066, 0.066, 0.058],
+        [0.16, -0.056, 0.046, 0.042],
+        [0.22, -0.046, 0.033, 0.032],
+        [0.27, -0.040, 0.026, 0.027],
+        [0.305, -0.028, 0.017, 0.019],
+        [0.325, -0.006, 0.003, 0.005],
+    ];
+    let along = Vec3::new(0.0, -0.293, 0.956);
+    let up = Vec3::new(0.0, 0.956, 0.293);
+    b.loft_in(&hp, if lod == 0 { (12, 10) } else { (6, 6) }, 1.0, &|z, _| coat.lerp(dark, smoothstep(0.27, 0.31, z)), (Vec3::new(0.0, 1.305, 0.63), up, along));
     for side in [-1.0f32, 1.0] {
         b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
     }
@@ -502,15 +561,31 @@ fn bison(m: &mut Mesh, lod: u32) {
     // neck, head, horns and beard hinge where the neck leaves the hump (and the head again at the poll, 0.90 / 1.00)
     b.uv = [0.85 + 10.0 * BISON_ONLY, 0.66];
     b.layer = code(DEER, true, 1);
-    b.tube(&[(Vec3::new(0.0, 0.93, 0.60), 0.27), (Vec3::new(0.0, 0.88, 0.82), 0.245), (Vec3::new(0.0, 0.86, 0.98), 0.17)], if lod == 0 { 9 } else { 6 }, Vec3::ZERO);
+    let neck = spline(&[Vec3::new(0.0, 0.93, 0.60), Vec3::new(0.0, 0.88, 0.82), Vec3::new(0.0, 0.87, 0.95)], if lod == 0 { 5 } else { 3 });
+    let nr = spline(&[Vec3::new(0.27, 0.0, 0.0), Vec3::new(0.24, 0.0, 0.0), Vec3::new(0.12, 0.0, 0.0)], neck.len());
+    let pts: Vec<(Vec3, f32)> = neck.iter().zip(&nr).map(|(&p, r)| (p, r.x)).collect();
+    b.tube(&pts, if lod == 0 { 12 } else { 6 }, Vec3::ZERO);
     b.layer = code(DEER, true, 2);
     let (nu, nv) = if lod == 0 { (10, 7) } else { (6, 4) };
-    // the woolly crown, the long face sloping down to the broad dark muzzle, small ears in the wool
-    b.ellipsoid(Vec3::new(0.0, 0.87, 1.02), Vec3::new(0.155, 0.15, 0.135), 0.0, nu, nv, &|_| Vec3::ZERO);
-    b.ellipsoid(Vec3::new(0.0, 0.665, 1.105), Vec3::new(0.10, 0.095, 0.235), 1.18, nu.min(8), nv.min(6), &|u| dark * (0.6 * smoothstep(0.5, 0.95, u.z)));
-    b.ellipsoid(Vec3::new(0.0, 0.50, 1.155), Vec3::new(0.078, 0.06, 0.07), 0.6, nu.min(8), nv.min(5), &|_| dark * 0.6);
+    // One smooth head lofted down its own axis (BISON_HEAD in veg.wgsl): from the poll, where the wool of the hump runs
+    // on into it, over the broad woolly forehead and the eyes, down the long face to the broad, bare, dark muzzle.
+    // (z along the axis, heights across it: the throat side below, the forehead above.) The ears are lost in the wool.
+    let hp: [[f32; 4]; 12] = [
+        [-0.13, -0.07, 0.0, 0.03],
+        [-0.09, -0.11, 0.05, 0.09],
+        [-0.03, -0.135, 0.085, 0.13],
+        [0.05, -0.155, 0.14, 0.185],
+        [0.13, -0.165, 0.165, 0.195],
+        [0.22, -0.145, 0.135, 0.155],
+        [0.31, -0.118, 0.100, 0.112],
+        [0.40, -0.095, 0.085, 0.092],
+        [0.48, -0.080, 0.080, 0.088],
+        [0.53, -0.068, 0.070, 0.082],
+        [0.56, -0.040, 0.045, 0.055],
+        [0.578, -0.008, 0.008, 0.012],
+    ];
+    b.loft_in(&hp, if lod == 0 { (14, 12) } else { (7, 6) }, 0.9, &|z, _| dark * (0.6 * smoothstep(0.42, 0.50, z)), (Vec3::new(0.0, 0.98, 1.0), Vec3::new(0.0, 0.359, 0.933), Vec3::new(0.0, -0.933, 0.359)));
     for side in [-1.0f32, 1.0] {
-        b.fan(&[(Vec3::new(0.13 * side, 0.86, 0.99), Vec3::ZERO), (Vec3::new(0.15 * side, 0.89, 0.97), Vec3::ZERO), (Vec3::new(0.22 * side, 0.84, 0.95), Vec3::ZERO), (Vec3::new(0.15 * side, 0.82, 0.99), Vec3::ZERO)], Vec3::new(side, 0.3, 0.3).normalize());
         // horns: out of the skull's sides, out, then up and a little in, black, thick at the root
         b.layer = code(DEER, true, 9);
         let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);

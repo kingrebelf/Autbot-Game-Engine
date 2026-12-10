@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Smooth heads for the grazers
+- The bison's head is one smoothly shaded loft from the poll to the broad muzzle instead of three egg shapes, with
+  a broad, dark, curly mop over the forehead that runs on into the hump. Its eye sits in a darker socket under a
+  slightly paler brow, with the glint, so it no longer melts into the fur. Its ears are lost in the wool, and the
+  neck and the front of the trunk no longer stick out round the head in ragged plates.
+- Deer and gazelle heads and necks are smooth lofts and tubes too, with a slimmer muzzle and a rounder rump; the
+  gazelle's head is a little larger and longer and its pale eye ring smaller and subtler.
+- The bison's tail tuft is less flaky.
+
 ### Faces, tails and fur that read up close
 - Bison have eyes with a wet glint, nostrils in the black muzzle and grey-brown horn roots; the head is a dark
   brown, not black. Animals' coats catch a little light past the edge of the sunlit side and scatter it through
