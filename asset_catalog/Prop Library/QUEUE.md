@@ -73,7 +73,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 57 | Table | P1 |  | 03.03 Furniture/Table | round 2 queued (modern: low rail, top plates, projected wood, end grain, cup rings) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | in progress (modern: dining chair matching the Table) |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
-| 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | in review (modern: bulkhead wall light v1.2, worn round 3 final) |
+| 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | PARKED (modern v1.2: clean approved base; worn/damaged fix list) |
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
 | 63 | Portable Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Portable Light | queued |
