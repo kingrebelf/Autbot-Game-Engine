@@ -134,6 +134,54 @@ impl Build<'_> {
         }
     }
 
+    /// A tube whose colour changes along it: (centre, radius, colour).
+    fn tube_col(&mut self, pts: &[(Vec3, f32, Vec3)], sides: u32) {
+        let base = self.m.vertices.len() as u32;
+        for (k, (p, r, c)) in pts.iter().enumerate() {
+            let t = (pts[(k + 1).min(pts.len() - 1)].0 - pts[k.saturating_sub(1)].0).normalize_or_zero();
+            let a = if t.x.abs() < 0.9 { t.cross(Vec3::X).normalize() } else { t.cross(Vec3::Z).normalize() };
+            let b = t.cross(a);
+            for i in 0..sides {
+                let ph = std::f32::consts::TAU * i as f32 / sides as f32;
+                let n = a * ph.cos() + b * ph.sin();
+                self.v(*p + n * *r, n, *c);
+            }
+        }
+        for k in 0..pts.len() as u32 - 1 {
+            for i in 0..sides {
+                let (a, b) = (base + k * sides + i, base + k * sides + (i + 1) % sides);
+                self.m.quad(a, b, b + sides, a + sides);
+            }
+        }
+    }
+
+    /// A body through cross-sections `prof` (z, underside, back, half width), smoothed into `rings` x `around`
+    /// vertices; `pow` below 1 flattens the flanks. `col` gets (z, height around the section -1..1).
+    fn loft(&mut self, prof: &[[f32; 4]], (rings, around): (usize, u32), pow: f32, col: &dyn Fn(f32, f32) -> Vec3) {
+        let ctrl: Vec<Vec3> = prof.iter().map(|r| Vec3::new(r[0], r[1], r[2])).collect();
+        let wid: Vec<Vec3> = prof.iter().map(|r| Vec3::new(r[3], 0.0, 0.0)).collect();
+        let zs = spline(&ctrl, rings);
+        let ws = spline(&wid, rings);
+        let base = self.m.vertices.len() as u32;
+        for (s, w) in zs.iter().zip(&ws) {
+            let (z, lo, hi, w) = (s.x, s.y, s.z, w.x.max(0.02));
+            let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+            for i in 0..around {
+                let ph = std::f32::consts::TAU * i as f32 / around as f32;
+                let (c, sn) = (ph.cos(), ph.sin());
+                let cx = c.signum() * c.abs().powf(pow);
+                let n = Vec3::new(c / w, sn / half, 0.0).normalize();
+                self.v(Vec3::new(w * cx, mid + half * sn, z), n, col(z, sn));
+            }
+        }
+        for k in 0..rings as u32 - 1 {
+            for i in 0..around {
+                let (a, c) = (base + k * around + i, base + k * around + (i + 1) % around);
+                self.m.quad(a, c, c + around, a + around);
+            }
+        }
+    }
+
     /// A flat fan: `pts[0]` is the hub. Seen from both sides (the vegetation pass does not cull).
     fn fan(&mut self, pts: &[(Vec3, Vec3)], n: Vec3) {
         let base = self.m.vertices.len() as u32;
@@ -295,6 +343,28 @@ fn heron(m: &mut Mesh, lod: u32) {
 /// grazer: the shader stretches it into an antelope or a bison and paints the coat. The vertex colour is not a
 /// colour here but a pattern: r = the pale underside, g = the white of rump and tail, b = the dark of muzzle,
 /// hooves and lower legs; the coat itself comes from the kind (`fauna_pose`, sp 6).
+/// Which grazers draw a piece of the rig (kept in the vertex's pivot: veg.wgsl reads `uv.x` as pivot height +
+/// 10 x this; 0 = all of them). Deer and antelope share the deer's build; a bison has its own.
+const NOT_BISON: f32 = 1.0;
+const BISON_ONLY: f32 = 2.0;
+
+/// Catmull-Rom through `c` (at least two points), `n` samples from the first point to the last.
+fn spline(c: &[Vec3], n: usize) -> Vec<Vec3> {
+    let m = c.len() - 1;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / (n - 1) as f32 * m as f32;
+            let k = (t.floor() as usize).min(m - 1);
+            let f = t - k as f32;
+            let p0 = c[k.saturating_sub(1)];
+            let (p1, p2) = (c[k], c[k + 1]);
+            let p3 = c[(k + 2).min(m)];
+            let (f2, f3) = (f * f, f * f * f);
+            0.5 * (2.0 * p1 + (p2 - p0) * f + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * f3)
+        })
+        .collect()
+}
+
 fn deer(m: &mut Mesh, lod: u32) {
     let (nu, nv) = if lod == 0 { (10, 8) } else { (6, 4) };
     let sides = if lod == 0 { 6 } else { 4 };
@@ -302,30 +372,43 @@ fn deer(m: &mut Mesh, lod: u32) {
     let pale = Vec3::X;
     let white = Vec3::Y;
     let dark = Vec3::Z;
-    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [0.0; 2] };
-    // trunk: ribcage and haunch
-    b.ellipsoid(Vec3::new(0.0, 0.84, 0.17), Vec3::new(0.17, 0.21, 0.37), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)));
-    b.ellipsoid(Vec3::new(0.0, 0.86, -0.25), Vec3::new(0.175, 0.215, 0.31), 0.0, nu, nv, &|u| coat.lerp(pale, smoothstep(-0.45, -0.9, u.y)).lerp(white, smoothstep(-0.62, -0.86, u.z) * smoothstep(0.75, 0.1, u.y.abs())));
-    // legs (one part each, swung at the hip): upper limb, cannon, hoof
+    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [10.0 * NOT_BISON, 0.0] };
+    // trunk, one smooth barrel from the haunch to the chest: pale beneath, the white rump patch behind
+    let prof: [[f32; 4]; 10] = [
+        [-0.58, 0.80, 0.92, 0.04],
+        [-0.54, 0.71, 1.00, 0.11],
+        [-0.45, 0.665, 1.05, 0.155],
+        [-0.30, 0.655, 1.075, 0.175],
+        [-0.10, 0.65, 1.07, 0.172],
+        [0.10, 0.635, 1.055, 0.17],
+        [0.30, 0.64, 1.05, 0.165],
+        [0.44, 0.67, 1.02, 0.14],
+        [0.52, 0.73, 0.97, 0.09],
+        [0.56, 0.80, 0.92, 0.03],
+    ];
+    b.loft(&prof, if lod == 0 { (14, 10) } else { (7, 6) }, 1.0, &|z, sn| coat.lerp(pale, smoothstep(-0.45, -0.9, sn)).lerp(white, smoothstep(-0.40, -0.52, z) * smoothstep(0.75, 0.1, sn.abs())));
+    // legs (one part each, swung at the hip), jointed: the foreleg's elbow, knee and fetlock, the hind leg's stifle
+    // forward and its hock back, slim cannons and small dark hooves
     for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
-        let knee = if hind { Vec3::new(x, 0.42, z - 0.10) } else { Vec3::new(x, 0.42, z + 0.01) };
-        let top = if hind { Vec3::new(x, 0.78, z + 0.04) } else { Vec3::new(x, 0.74, z) };
-        b.layer = code(DEER, true, 4 + k as u32);
-        b.uv = [top.y, top.z];
         let lower = dark * 0.35;
-        b.tube(&[(top, if hind { 0.085 } else { 0.065 }), ((top + knee) * 0.5 + Vec3::new(0.0, 0.0, if hind { 0.02 } else { 0.0 }), if hind { 0.050 } else { 0.042 }), (knee, 0.028)], sides.min(5), Vec3::ZERO);
-        b.tube(&[(knee, 0.028), (Vec3::new(x, 0.07, z - if hind { 0.03 } else { 0.0 }), 0.020), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.024)], sides.min(5), lower);
-        if lod == 0 {
-            b.tube(&[(Vec3::new(x, 0.075, z - if hind { 0.03 } else { 0.0 }), 0.022), (Vec3::new(x, 0.0, z - if hind { 0.02 } else { -0.01 }), 0.025)], 4, dark);
-        }
+        let p = |y: f32, dz: f32| Vec3::new(x, y, z + dz);
+        let pts: Vec<(Vec3, f32, Vec3)> = if hind {
+            vec![(p(0.80, 0.04), 0.090, coat), (p(0.64, 0.07), 0.066, coat), (p(0.53, -0.01), 0.040, coat), (p(0.445, -0.095), 0.027, coat), (p(0.40, -0.10), 0.022, lower), (p(0.26, -0.075), 0.018, lower), (p(0.09, -0.045), 0.018, lower), (p(0.065, -0.04), 0.022, lower), (p(0.025, -0.02), 0.018, dark), (p(0.0, 0.005), 0.022, dark)]
+        } else {
+            vec![(p(0.74, 0.0), 0.066, coat), (p(0.60, -0.03), 0.050, coat), (p(0.48, -0.005), 0.034, coat), (p(0.385, 0.005), 0.029, lower), (p(0.33, 0.006), 0.020, lower), (p(0.10, 0.0), 0.018, lower), (p(0.068, 0.005), 0.022, lower), (p(0.03, 0.02), 0.018, dark), (p(0.0, 0.035), 0.022, dark)]
+        };
+        let (top, keep) = (pts[0].0, if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[pts.len() - 3], pts[pts.len() - 1]] });
+        b.layer = code(DEER, true, 4 + k as u32);
+        b.uv = [top.y + 10.0 * NOT_BISON, top.z];
+        b.tube_col(&keep, sides.min(5));
     }
     // tail: brown above, white below
     b.layer = code(DEER, true, 3);
-    b.uv = [0.95, -0.56];
+    b.uv = [0.95 + 10.0 * NOT_BISON, -0.56];
     b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.030), (Vec3::new(0.0, 0.88, -0.60), 0.024), (Vec3::new(0.0, 0.81, -0.61), 0.008)], 4, white * 0.5);
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
     b.layer = code(DEER, true, 1);
-    b.uv = [0.93, 0.44];
+    b.uv = [0.93 + 10.0 * NOT_BISON, 0.44];
     b.tube(&[(Vec3::new(0.0, 0.88, 0.40), 0.145), (Vec3::new(0.0, 1.02, 0.54), 0.105), (Vec3::new(0.0, 1.15, 0.63), 0.080), (Vec3::new(0.0, 1.24, 0.67), 0.070)], sides, coat);
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
     b.layer = code(DEER, true, 2);
@@ -334,8 +417,8 @@ fn deer(m: &mut Mesh, lod: u32) {
     for side in [-1.0f32, 1.0] {
         b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
     }
-    // What only some grazers wear, all riding on the head (the shader shows each on its own kind):
-    // a stag's antlers, a bison's short curved horns and beard, a gazelle's ringed lyre horns.
+    // What only some wear, riding on the head (the shader shows each on its own kind): a stag's antlers and a
+    // gazelle's lyre horns, ringed for most of their length (col.r marks the ridges).
     for side in [-1.0f32, 1.0] {
         let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);
         b.layer = code(DEER, true, 8);
@@ -346,25 +429,93 @@ fn deer(m: &mut Mesh, lod: u32) {
         } else {
             b.tube(&[(v(0.035, 1.345, 0.685), 0.016), (v(0.15, 1.54, 0.66), 0.012), (v(0.13, 1.70, 0.78), 0.005)], 3, Vec3::ZERO);
         }
-        b.layer = code(DEER, true, 9);
-        b.tube(&[(v(0.05, 1.32, 0.70), 0.018), (v(0.11, 1.32, 0.70), 0.014), (v(0.15, 1.36, 0.71), 0.009), (v(0.14, 1.41, 0.73), 0.003)], if lod == 0 { 4 } else { 3 }, Vec3::ZERO);
         b.layer = code(DEER, true, 10);
-        if lod == 0 {
-            b.tube(&[(v(0.025, 1.345, 0.69), 0.014), (v(0.04, 1.42, 0.655), 0.012), (v(0.05, 1.50, 0.64), 0.009), (v(0.04, 1.57, 0.65), 0.006), (v(0.03, 1.61, 0.675), 0.002)], 3, Vec3::ZERO);
-        } else {
-            b.tube(&[(v(0.025, 1.345, 0.69), 0.016), (v(0.05, 1.50, 0.64), 0.011), (v(0.03, 1.61, 0.675), 0.003)], 3, Vec3::ZERO);
-        }
+        // from above the eye, up and back, out a little, the tips turning up and forward and in again: the lyre
+        let ctrl = [v(0.026, 1.335, 0.715), v(0.036, 1.42, 0.69), v(0.052, 1.50, 0.645), v(0.066, 1.57, 0.615), v(0.064, 1.635, 0.625), v(0.046, 1.675, 0.655)];
+        let n = if lod == 0 { 17 } else { 5 };
+        let path = spline(&ctrl, n);
+        let pts: Vec<(Vec3, f32, Vec3)> = path
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let t = i as f32 / (n - 1) as f32;
+                let ridge = if lod == 0 && i % 2 == 1 && t < 0.78 { 1.0 } else { 0.0 };
+                (p, (0.0155 * (1.0 - t) + 0.0025) * (1.0 + 0.22 * ridge), Vec3::X * ridge)
+            })
+            .collect();
+        b.tube_col(&pts, if lod == 0 { 4 } else { 3 });
     }
+    bison(b.m, lod);
+}
+
+/// A bison, on the deer's moving parts (the same part numbers, so it moves the same way) but built for itself:
+/// one trunk from a small rump to the deep chest with the hump over the shoulders in one line, the massive head
+/// carried low on a short thick neck, short black horns out from the sides of the broad skull and then up, the
+/// beard, heavy hind legs with the hock behind, and forelegs in woolly chaps to the knee. The wool's shag is the
+/// shader's: it lifts each vertex of the forehand by its own amount along the normal.
+fn bison(m: &mut Mesh, lod: u32) {
+    let sides = if lod == 0 { 6 } else { 4 };
+    let dark = Vec3::Z;
+    let mut b = Build { m, lod, layer: code(DEER, true, 12), uv: [10.0 * BISON_ONLY, 0.0] };
+    // the trunk: (z, belly, back, half width)
+    let prof: [[f32; 4]; 13] = [
+        [-0.97, 0.88, 0.97, 0.05],
+        [-0.92, 0.71, 1.035, 0.17],
+        [-0.82, 0.62, 1.09, 0.25],
+        [-0.62, 0.57, 1.11, 0.29],
+        [-0.38, 0.56, 1.12, 0.29],
+        [-0.12, 0.53, 1.17, 0.30],
+        [0.12, 0.50, 1.29, 0.32],
+        [0.32, 0.48, 1.39, 0.33],
+        [0.48, 0.48, 1.40, 0.32],
+        [0.62, 0.50, 1.31, 0.29],
+        [0.74, 0.55, 1.18, 0.25],
+        [0.84, 0.63, 1.06, 0.19],
+        [0.90, 0.72, 0.98, 0.10],
+    ];
+    b.loft(&prof, if lod == 0 { (20, 12) } else { (9, 7) }, 0.85, &|_, _| Vec3::ZERO);
+    // legs: top, joints down to the hoof (x, y, z, radius, how dark)
+    for (k, hind) in [false, false, true, true].into_iter().enumerate() {
+        let s = if k % 2 == 0 { -1.0 } else { 1.0 };
+        let raw: &[[f32; 5]] = if hind {
+            &[[0.13, 0.84, -0.58, 0.15, 0.0], [0.15, 0.64, -0.51, 0.125, 0.0], [0.15, 0.47, -0.61, 0.09, 0.2], [0.15, 0.34, -0.68, 0.06, 0.5], [0.15, 0.12, -0.66, 0.046, 0.7], [0.15, 0.06, -0.65, 0.048, 0.8], [0.15, 0.0, -0.62, 0.052, 1.0]]
+        } else {
+            &[[0.17, 0.78, 0.50, 0.14, 0.0], [0.17, 0.58, 0.51, 0.125, 0.0], [0.17, 0.43, 0.52, 0.09, 0.0], [0.17, 0.34, 0.52, 0.055, 0.5], [0.17, 0.12, 0.52, 0.045, 0.7], [0.17, 0.06, 0.53, 0.048, 0.8], [0.17, 0.0, 0.55, 0.052, 1.0]]
+        };
+        let pts: Vec<(Vec3, f32, Vec3)> = raw.iter().map(|r| (Vec3::new(r[0] * s, r[1], r[2]), r[3], dark * r[4])).collect();
+        let pts = if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[6]] };
+        b.layer = code(DEER, true, 4 + k as u32);
+        b.uv = [pts[0].0.y + 10.0 * BISON_ONLY, pts[0].0.z];
+        b.tube_col(&pts, sides);
+    }
+    // the tail, with its tuft
+    b.layer = code(DEER, true, 3);
+    b.uv = [1.04 + 10.0 * BISON_ONLY, -0.94];
+    b.tube(&[(Vec3::new(0.0, 1.04, -0.94), 0.035), (Vec3::new(0.0, 0.92, -1.0), 0.024), (Vec3::new(0.0, 0.74, -1.01), 0.018), (Vec3::new(0.0, 0.67, -1.0), 0.03), (Vec3::new(0.0, 0.61, -0.99), 0.008)], 4, Vec3::ZERO);
+    // neck, head, horns and beard hinge where the neck leaves the hump (and the head again at the poll, 0.90 / 1.00)
+    b.uv = [0.85 + 10.0 * BISON_ONLY, 0.66];
+    b.layer = code(DEER, true, 1);
+    b.tube(&[(Vec3::new(0.0, 0.93, 0.60), 0.27), (Vec3::new(0.0, 0.88, 0.82), 0.245), (Vec3::new(0.0, 0.86, 0.98), 0.17)], if lod == 0 { 9 } else { 6 }, Vec3::ZERO);
+    b.layer = code(DEER, true, 2);
+    let (nu, nv) = if lod == 0 { (10, 7) } else { (6, 4) };
+    // the woolly crown, the long face sloping down to the broad dark muzzle, small ears in the wool
+    b.ellipsoid(Vec3::new(0.0, 0.87, 1.02), Vec3::new(0.155, 0.15, 0.135), 0.0, nu, nv, &|_| Vec3::ZERO);
+    b.ellipsoid(Vec3::new(0.0, 0.665, 1.105), Vec3::new(0.10, 0.095, 0.235), 1.18, nu.min(8), nv.min(6), &|u| dark * (0.6 * smoothstep(0.5, 0.95, u.z)));
+    b.ellipsoid(Vec3::new(0.0, 0.50, 1.155), Vec3::new(0.078, 0.06, 0.07), 0.6, nu.min(8), nv.min(5), &|_| dark * 0.6);
+    for side in [-1.0f32, 1.0] {
+        b.fan(&[(Vec3::new(0.13 * side, 0.86, 0.99), Vec3::ZERO), (Vec3::new(0.15 * side, 0.89, 0.97), Vec3::ZERO), (Vec3::new(0.22 * side, 0.84, 0.95), Vec3::ZERO), (Vec3::new(0.15 * side, 0.82, 0.99), Vec3::ZERO)], Vec3::new(side, 0.3, 0.3).normalize());
+        // horns: out of the skull's sides, out, then up and a little in, black, thick at the root
+        b.layer = code(DEER, true, 9);
+        let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);
+        let path = spline(&[v(0.12, 0.925, 1.02), v(0.19, 0.935, 1.02), v(0.235, 0.975, 1.03), v(0.25, 1.04, 1.045), v(0.23, 1.10, 1.065)], if lod == 0 { 9 } else { 4 });
+        let n = path.len();
+        let pts: Vec<(Vec3, f32)> = path.iter().enumerate().map(|(i, &p)| (p, 0.036 * (1.0 - i as f32 / (n - 1) as f32).powf(0.8) + 0.004)).collect();
+        b.tube(&pts, if lod == 0 { 6 } else { 4 }, Vec3::ZERO);
+        b.layer = code(DEER, true, 2);
+    }
+    // the beard under the chin
     b.layer = code(DEER, true, 11);
-    b.ellipsoid(Vec3::new(0.0, 1.17, 0.75), Vec3::new(0.035, 0.07, 0.04), 0.0, nu.min(6), nv.min(4), &|_| dark);
-    // A bison's own trunk (in place of the deer's two ellipsoids, which no stretching makes into one): deepening
-    // from a small rump to a deep chest, the back rising in one line to the hump over the shoulders.
-    b.layer = code(DEER, true, 12);
-    b.uv = [0.0; 2];
-    let ring: [(f32, f32, f32); 10] = [(-0.90, 0.86, 0.03), (-0.86, 0.85, 0.17), (-0.74, 0.83, 0.25), (-0.50, 0.81, 0.29), (-0.20, 0.80, 0.33), (0.12, 0.80, 0.38), (0.42, 0.79, 0.39), (0.66, 0.77, 0.33), (0.80, 0.76, 0.20), (0.86, 0.76, 0.03)];
-    let pts: Vec<(Vec3, f32)> = ring.iter().map(|&(z, y, r)| (Vec3::new(0.0, y, z), r)).collect();
-    b.tube(&pts, if lod == 0 { 9 } else { 6 }, Vec3::ZERO);
-    b.ellipsoid(Vec3::new(0.0, 0.95, 0.30), Vec3::new(0.23, 0.41, 0.55), 0.0, nu.min(8), nv.min(6), &|_| Vec3::ZERO);
+    b.ellipsoid(Vec3::new(0.0, 0.47, 1.05), Vec3::new(0.045, 0.14, 0.05), 0.35, nu.min(7), nv.min(5), &|_| Vec3::ZERO);
 }
 
 /// The two meshes of the archetype (near, far): every animal in one, told apart by the vertex layer.

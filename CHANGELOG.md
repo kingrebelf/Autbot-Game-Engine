@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Bison and gazelles that hold up close
+- Bison are built for themselves: one body from the small rump up to the hump and down to the chest, so the hump
+  flows into the neck and back; the massive woolly head hangs low and reaches the grass when grazing; short black
+  horns grow out from the sides of the broad skull and then up; heavy hind legs bend at the hock, and the forelegs
+  wear woolly chaps to the knee. Their wool is ragged at the edge and curly to the eye over the forehand.
+- Gazelles' horns curve as a lyre from above the eyes, ringed along their length. Deer and gazelles have one smooth
+  barrel of a body and jointed legs (elbow, knee and fetlock in front, stifle and hock behind) on small dark
+  hooves, and the knees and hocks fold as they walk and bound. The gazelle's flank band is a narrower, browner line.
+
 ### Bison, gazelles and stags that look the part
 - Bison have their own build: a deep, woolly, near-black forehand with the hump over the shoulders, a massive
   low-carried head with short curved horns and a beard, short thick legs with shaggy chaps, and smaller brown
