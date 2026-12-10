@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: in review (style modern, galvanised woven chain-link kit: panel, line/corner posts, gate with open clip, barbed top; v1.1, 2026-12-10)
+- Status: BUILT (style modern, galvanised woven chain-link kit, v1.1, 2026-12-10; clean and worn BUILT, damaged placeholder quality, revisit; polish later: round wire loops, lower-mesh grime, damaged gate LOD card corners, hero hole shading, damaged Autbot under 250k)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
