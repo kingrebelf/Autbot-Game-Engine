@@ -15,6 +15,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   light up where the sun catches them (a shaft of light in a wood) and nearly vanish in shade.
 - `autbot shot --clock <seconds>` sets the animation clock (wind, animals, leaves), for frame sequences of things
   that move.
+
 ### The default world from orbit: climate bands, oceans and cloud shadows
 - The world a game starts in without a scene is no longer one forest from pole to pole. Terra has every biome in
   its climate: rainforest and savanna round the equator, beige desert belts, temperate land, taiga, tundra and ice
