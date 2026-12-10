@@ -28,6 +28,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of strolling straight back.
 - The bison's face is shorter under a bigger woolly mop and beard, so it no longer reads as a cow from the side;
   the gazelle's face and flank markings soften with distance instead of looking painted on.
+- The new animals look more like themselves: big cats are heavy and low (deep chest, thick neck, short broad muzzle,
+  small round ears, heavy forelegs, a long thin dark-tipped tail) instead of fox-like; wild asses have a long, deep
+  equine head with an upright dark mane, a dun-grey coat with the dark stripe down the back and a pale muzzle;
+  musk-oxen hang a long shaggy skirt to the knees under humped shoulders, their horns sweeping down from a pale boss
+  and hooking up; wildebeest have a long face, horns curved like a cow's, slim legs and only faint soft bands.
+- Wolves and big cats no longer vanish into the ground on a stalk or a charge: hunters and the herd they chase now
+  follow the rise of the land along their line, and the hunters lie up on the side of the herd where that line is even.
 
 ### Wind you can see
 - Gusts now run across the whole land, not only the grass at your feet: a travelling wave of paler, yellower sward
