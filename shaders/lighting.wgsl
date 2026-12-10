@@ -215,6 +215,9 @@ fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f
 
 // Full shading for an opaque or foliage surface. `rel` is camera-relative
 // position, `frag` the fragment's pixel position. Fog is not applied.
+// Winter snow lying at the place being lit, 0..1; below 0: the camera's (G.season_c.y). The terrain sets it.
+var<private> g_place_snow: f32 = -1.0;
+
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
@@ -267,7 +270,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     albedo *= mix(1.0, 0.62, wet);
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
-    let lying = snow_lying();
+    // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
+    let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
     let snowy = smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, dot(n, s.up)) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
     let rough = mix(mix(s.rough, min(s.rough, 0.38), wet * 0.6), 0.8, snowy);

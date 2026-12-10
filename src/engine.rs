@@ -1430,6 +1430,29 @@ impl Engine {
         };
         let ground_h = cam_anchor.y - (alt as f32 - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]));
         let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
+        // The season where the camera is (the plants, grass and animals near it follow it; the terrain works out
+        // every place's own from the two hemispheres'): only the home planet has seasons.
+        let (season_cam, season_c) = if fb == self.cosmos.home {
+            let d = &self.cosmos.bodies[fb].data;
+            let sin_lat = cam_dir.y as f32;
+            let (moist, ctemp) = match d.climate.as_ref() {
+                Some(c) => {
+                    let h = d.height_dir(cam_dir, &self.body_stamps[fb]);
+                    let cp = c.point(d, WPos::from_d(cam_dir * d.radius), cam_dir.as_vec3(), h);
+                    (cp.moist, Some(cp.temp))
+                }
+                // (a planet without climates: no dry season; terrain.wgsl does the same)
+                None => (1.0, None),
+            };
+            let temp = crate::settings::place_temp(ctemp, sin_lat);
+            let (mut u, temper, dry, winter) = crate::settings::season_place(s.season, sin_lat, temp);
+            let tdry = dry * crate::settings::tropical_dry_share(moist);
+            u[2] = u[2].max(0.85 * tdry);
+            u[3] = u[3].min(1.0 - 0.25 * tdry);
+            (u, [tdry, crate::settings::winter_snow(winter, temp), temper, 0.0])
+        } else {
+            (crate::settings::season_uniform(s.season), [0.0; 4])
+        };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
@@ -1448,7 +1471,15 @@ impl Engine {
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
             inertial: [row(0), row(1), row(2)],
             style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, s.rain * atmosphere],
-            season: crate::settings::season_uniform(s.season),
+            season: season_cam,
+            season_n: crate::settings::season_uniform(s.season),
+            season_s: crate::settings::season_uniform(s.season + 2.0),
+            season_c,
+            season_x: {
+                let n = crate::settings::season_hemisphere(crate::settings::season_uniform(s.season)[0]);
+                let so = crate::settings::season_hemisphere(crate::settings::season_uniform(s.season + 2.0)[0]);
+                [n.0, so.0, n.1, so.1]
+            },
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in

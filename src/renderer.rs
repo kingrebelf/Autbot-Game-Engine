@@ -73,6 +73,14 @@ pub struct Globals {
     /// x = season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y = spring freshness, z = grass gone to straw,
     /// w = grass height against summer (`settings::season_uniform`).
     pub season: [f32; 4],
+    /// `season_uniform` of the northern and of the southern hemisphere (the terrain works out its own place's
+    /// season from them, `settings::season_place`).
+    pub season_n: [f32; 4],
+    pub season_s: [f32; 4],
+    /// at the camera: x tropical dry season (times the climate's share), y winter snow lying, z temper, w 0
+    pub season_c: [f32; 4],
+    /// `settings::season_hemisphere` of the north and of the south: dry phase north, south, winter north, south
+    pub season_x: [f32; 4],
 }
 
 #[repr(C)]

@@ -115,7 +115,7 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     let dryk = max(smoothstep(0.05, 0.45, bs.e.w), clamp((gt.r / max(gt.g, 0.05) - 1.0) * 2.2, 0.0, 1.0));
     let straw = vec3f(0.250, 0.195, 0.080) * gt / max(gt.g, 0.05);
     var grass = mix(vec3f(0.085, 0.165, 0.040) * gt, straw, dryk);
-    if (G.season.y + G.season.z > 0.0) { grass = season_grass(grass, 0.5); }
+    if (g_sea.y + g_sea.z > 0.0) { grass = season_grass(grass, 0.5, g_sea); }
     var col = mix(bs.b.rgb, grass, smoothstep(0.10, 0.75, bs.a.w) * mix(1.0, 0.8, dryk));
     col = mix(col, bs.f.rgb * 1.6, bs.f.w * 0.6);
     var floor_c = mix(vec3f(0.070, 0.105, 0.035), vec3f(0.085, 0.060, 0.035), conif) * mix(bs.a.rgb, vec3f(1.0), 0.5);
@@ -135,7 +135,7 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
     col = mix(col, rock, max(smoothstep(0.24, 0.30, slope), step(0.6, bs.e.y)));
     col = mix(col, vec3f(0.80, 0.82, 0.86), snow * (1.0 - smoothstep(0.35, 0.60, slope)));
     var broadleaf = vec3f(0.070, 0.160, 0.036);
-    if (G.season.x != 1.0) { broadleaf = season_wood(broadleaf, 0.5, 0.0); }
+    if (g_sea.x != 1.0) { broadleaf = season_wood(broadleaf, 0.5, 0.0); }
     col = mix(col, mix(broadleaf, vec3f(0.035, 0.090, 0.042), conif), clamp(canopy * 1.4, 0.0, 1.0));
     return col;
 }
@@ -143,9 +143,9 @@ fn lowpoly_ground(b: u32, bs_in: BiomeSample, slope: f32, h: f32, dens: f32, con
 // Seasons on the far woods (the canopy layer and the wooded ground beyond the tree models): what
 // veg.wgsl does to each broadleaf crown, for a crown seen as a dot. `c` = its summer colour, `r` = the
 // crown's own 0..1, `stand` = the stand's -0.5..0.5 (a stand shares part of its calendar). Conifers are
-// not passed through here. Not called in summer (G.season.x == 1).
+// not passed through here. Not called in summer (g_sea.x == 1). (g_sea: the season of the place, season_set)
 fn season_wood(c: vec3f, r: f32, stand: f32) -> vec3f {
-    let sw = G.season.x;
+    let sw = g_sea.x;
     let off = (r - 0.5) * 0.5 + stand * 0.14;
     let tl = select(sw, sw + 4.0, sw < 1.0) + off * 0.6;
     var o = c;
@@ -736,6 +736,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         // every facet near the eye a slightly different tone (from its own height: stable from frame to
         // frame); none further out, where it would only make a mosaic of the big far cells
         let tone = 1.0 + (fract(h * 3.17 + slope * 91.0) - 0.5) * 0.07 * (1.0 - smoothstep(40.0, 140.0, dist));
+        season_set(gp.dir.y, place_temp(biome_mode(b), cp.x, gp.dir.y));
         o.lp = vec4f(lowpoly_ground(b, lbs, slope, h, dens, conif, canopy, rock_tint(rock_kind(b, gp.wp), 0.4)) * tone, 1.0 + dens * (1.0 - cf));
     }
     return o;
@@ -1092,6 +1093,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // World-anchored noise position (body space, exact at any distance from the origin).
     let wp = wpos_from_rel(b, i.rel);
     let geo_n = normalize(i.normal);
+    // the season of this place: the hemisphere's, fading out towards the tropics (common.wgsl)
+    let sin_lat = (up * rot).y;
+    season_set(sin_lat, place_temp(biome_mode(b), i.clim.x, sin_lat));
     let slope = 1.0 - dot(geo_n, up);
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
@@ -1119,6 +1123,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (fp > 0.0) {
             if (bs.d.y >= 0.0) { i.conif = mix(i.conif, clamp(bs.d.y, 0.0, 1.0), fp); }
         }
+        // the dry season of the tropics: the savanna's grass cures to straw and lies lower (settings::season_place)
+        let tdry = g_sea_dry * tropical_dry_share(i.clim.y);
+        g_sea.z = max(g_sea.z, 0.85 * tdry);
+        g_sea.w = min(g_sea.w, 1.0 - 0.25 * tdry);
         // The same for the woods themselves: the grid's corners lie kilometres apart out there, and the tree cover
         // read at them (a coarse noise cut by a steep threshold) was drawn as green blocks and triangles with straight
         // edges in the savanna and steppe. Each pixel works the cover out itself, from the biome's tree cover and the
@@ -1390,15 +1398,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
     if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
     // seasons: the thatch and the far sward go the way of the blades (common.wgsl), patch by patch
-    if (G.season.y + G.season.z > 0.0) {
+    if (g_sea.y + g_sea.z > 0.0) {
         let sr = clamp(0.5 + (var2 - 0.5) * 1.1 + (patch_n - 0.5) * 0.5, 0.0, 1.0);
         // (season_grass shades each blade by fract(r * 7.31): on a smooth field that would draw
         // contour rings, so blend two values of r that land on the same shade)
         let sq = sr * 7.31 - 0.5;
         let r0 = (floor(sq) + 0.5) / 7.31;
         let r1 = r0 + 1.0 / 7.31;
-        g.a = vec4f(mix(season_grass(g.a.rgb, r0), season_grass(g.a.rgb, r1), fract(sq)), g.a.a);
-        canopy_c = mix(season_grass(canopy_c, r0), season_grass(canopy_c, r1), fract(sq));
+        g.a = vec4f(mix(season_grass(g.a.rgb, r0, g_sea), season_grass(g.a.rgb, r1, g_sea), fract(sq)), g.a.a);
+        canopy_c = mix(season_grass(canopy_c, r0, g_sea), season_grass(canopy_c, r1, g_sea), fract(sq));
     }
     // Wind crossing the land: the gusts that bend the near blades (grass.wgsl) also run over the far sward, as a
     // paler, yellower sheen (the blades laid over show their undersides and catch the sky); and over the far
@@ -2031,7 +2039,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (at the forest's edge and in thin stands the floor is grass and herbs, not bare bright litter)
     let edge_w = smoothstep(0.02, 0.30, i.density) * (1.0 - rock_w);
     var wood_far = vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2);
-    if (G.season.x != 1.0) { wood_far = mix(season_wood(wood_far, var2, var1 - 0.5), wood_far, i.conif); }
+    if (g_sea.x != 1.0) { wood_far = mix(season_wood(wood_far, var2, var1 - 0.5), wood_far, i.conif); }
     // (a gust turns the broadleaf crowns' pale undersides up; needles barely change)
     wood_far *= 1.0 + gust_far * 0.30 * (1.0 - 0.7 * i.conif);
     m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
@@ -2106,7 +2114,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (from afar: it lies longer in gully beds and on the shaded side, and the line wanders)
     let snow_far = far_w * mac * 60.0 + gul_w * (-gv) * 70.0 + (shady - sunny) * 50.0;
     // (biomes: lying snow in patches that close up as the biome gets colder)
-    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
+    // (in winter the snow line comes down the mountains, and snow lies wherever the place is cold enough:
+    // lit() whitens what faces the sky, as it does for fallen snow)
+    // (only on a body with plants: the airless and barren ones have no seasons)
+    g_place_snow = winter_snow(g_sea_winter, place_temp(bio, i.clim.x, sin_lat)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u);
+    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
 
@@ -2193,7 +2205,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var clump = vec4f(0.0);
         if (clump_w > 0.0) { clump = vnoise3(wp, 1, 3u, 33u); }
         var leaf_s = leaf_b;
-        if (G.season.x != 1.0) { leaf_s = season_wood(leaf_b, crown.y, stand); }
+        if (g_sea.x != 1.0) { leaf_s = season_wood(leaf_b, crown.y, stand); }
         var leaf = mix(leaf_s, leaf_c, i.conif) * mix(0.80, mix(0.36, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
         // Stands (60 m): the roof of a forest is not level. Old stands stand above young ones, and
         // where a few trees have fallen there is a hole with the dark floor at the bottom of it.
@@ -2228,8 +2240,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sc.w > 0.0) { away = smoothstep(24000.0, 40000.0, length(ub - sc.xyz) * PL.bodies[b].center.w); }
         let seas = away * smoothstep(0.70, 0.80, i.clim.x) * smoothstep(0.14, 0.26, i.clim.y) * (1.0 - smoothstep(0.52, 0.70, i.clim.y));
         if (seas > 0.0) {
-            // northern summer at season 1, winter at 3; flipped south of the equator, mixed across it
-            let wet = sin(G.season.x * 1.5708) * clamp(ub.y * 12.0, -1.0, 1.0);
+            // the rains when the sun stands over this hemisphere (season_set), mixed across the equator
+            let wet = (1.0 - 2.0 * g_sea_dryph) * clamp(abs(ub.y) * 12.0, 0.0, 1.0);
             let dry = seas * (0.55 - 0.45 * wet) * (1.0 - snow_amt);
             let lum = dot(m.albedo, vec3f(0.3, 0.5, 0.2));
             m.albedo = mix(m.albedo, vec3f(1.45, 1.10, 0.62) * lum * 1.15, dry * 0.4);

@@ -40,7 +40,7 @@ pub struct Settings {
     pub rain: f32,
     /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
     pub weather_auto: bool,
-    /// Season of the plants: 0 spring, 1 summer, 2 autumn, 3 winter; fractions blend and the value wraps (4 = spring).
+    /// Season of the northern hemisphere (the south is half a year on, see `season_place`): 0 spring, 1 summer, 2 autumn, 3 winter; fractions blend and the value wraps (4 = spring).
     pub season: f32,
     /// The season follows the home planet round its orbit (see `season_at`): one cycle a year.
     pub season_auto: bool,
@@ -400,7 +400,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
-    info("season", 0.0, 4.0, "", Scope::World, "Season of the plants: 0 spring, 1 summer (default), 2 autumn, 3 winter. Fractions blend (2.6 = late autumn, leaves falling) and values outside wrap round (4 = spring). Broadleaf trees and shrubs leaf out, turn colour tree by tree and stand bare in winter; conifers, palms and desert plants stay green; grass goes from fresh green to straw. Snow is separate (snow, snow_cover)."),
+    info("season", 0.0, 4.0, "", Scope::World, "Season of the northern hemisphere: 0 spring, 1 summer (default), 2 autumn, 3 winter; the south is half a year on, and in warm country the seasons fade out (the tropics have a dry season instead, when the savanna goes to straw). Fractions blend (2.6 = late autumn, leaves falling) and values outside wrap round (4 = spring). Broadleaf trees and shrubs leaf out, turn colour tree by tree and stand bare in winter; conifers, palms and desert plants stay green; grass goes from fresh green to straw; in winter snow lies where it is cold enough and comes further down the mountains. Weather snow is separate (snow, snow_cover)."),
     info("season_auto", 0.0, 1.0, "", Scope::World, "The season follows the home planet round its orbit: one cycle of spring, summer, autumn, winter a year, midsummer on day 0 of the clock. It then sets season every frame; snow and snow_cover are left alone."),
     info("snow", 0.0, 1.0, "", Scope::World, "How hard it snows: 0 none, 1 heavy snowfall. Flakes drift with the wind and the air thickens. The weather presets snow and blizzard set it with cloud, fog, wind and snow_cover."),
     info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
@@ -484,6 +484,64 @@ pub fn season_uniform(season: f32) -> [f32; 4] {
     // height: full in summer, beaten down by winter, growing again through spring
     let height = if s < 1.0 { 0.72 + 0.28 * ss(0.0, 1.0, s) } else if s <= 3.0 { 1.0 - 0.12 * ss(1.3, 2.2, s) - 0.30 * ss(2.2, 3.0, s) } else { 0.58 + 0.14 * ss(3.4, 4.0, s) };
     [s, fresh, dry, height]
+}
+
+/// The season at a place on the home planet, from the `season` setting (which is the northern hemisphere's), the
+/// sine of the latitude and the climate's temperature there (`place_temp`). Twin of `season_set` in
+/// shaders/common.wgsl (which gets the two hemispheres' `season_uniform` from the engine and does the rest per
+/// pixel). Returns:
+/// - the place's `season_uniform`: south of the equator half a year on; in warm country the seasons fade out
+///   (`temper`: 1 where the climate is temperate or colder, 0 in the tropics, and 0 within a few degrees of the
+///   equator, where the hemispheres meet): the season runs back towards summer and the grass stays green and full;
+/// - `temper`;
+/// - the dry season of the tropics, 0..1: the months when the sun stands over the other hemisphere (none on the
+///   equator itself, which has rain all year; fades out with `temper`). Where it bites depends on the climate
+///   (`tropical_dry_share`);
+/// - winter, 0..1, from late autumn to the end of winter where the seasons are full: where it is cold enough
+///   (`winter_snow`) snow lies.
+pub fn season_place(season: f32, sin_lat: f32, temp: f32) -> ([f32; 4], f32, f32, f32) {
+    let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    let s = if season.is_finite() { season.rem_euclid(4.0) } else { 1.0 };
+    let a = sin_lat.abs();
+    let temper = (1.0 - ss(0.60, 0.74, temp)) * ss(0.02, 0.08, a);
+    let base = season_uniform(if sin_lat < 0.0 { s + 2.0 } else { s });
+    let sh = base[0];
+    // (towards the tropics the phase is pulled back to midsummer: late winter from the spring side, the rest from
+    // the autumn side)
+    let d = sh - 1.0;
+    let d = if d > 2.0 { d - 4.0 } else { d };
+    let x = (1.0 + d * temper).rem_euclid(4.0);
+    let u = [x, base[1] * temper, base[2] * temper, 1.0 + (base[3] - 1.0) * temper];
+    let (dryph, winter) = season_hemisphere(sh);
+    (u, temper, (1.0 - temper) * dryph * ss(0.05, 0.15, a), temper * winter)
+}
+
+/// What a hemisphere's season (`season_uniform(..)[0]`) means for the tropics and for snow: (how far into the dry
+/// season the tropics are, 0 at the height of the rains .. 1 at the height of the dry season; how much winter it
+/// is, 0..1, from late autumn to the end of winter). The same for every place in the hemisphere, so the engine
+/// works them out for the shaders (`Globals::season_x`).
+pub fn season_hemisphere(sh: f32) -> (f32, f32) {
+    let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    (0.5 - 0.5 * (sh * std::f32::consts::FRAC_PI_2).sin(), ss(2.4, 2.9, sh) * (1.0 - ss(3.6, 3.95, sh)))
+}
+
+/// The temperature `season_place` reads: the climate's (`ClimatePoint::temp`, 0 polar .. 1 equatorial, colder
+/// with height), or on a planet without climates (one biome everywhere) a temperate one, colder towards the poles.
+pub fn place_temp(climate_temp: Option<f32>, sin_lat: f32) -> f32 {
+    climate_temp.unwrap_or(0.6 - 0.5 * sin_lat.abs())
+}
+
+/// How much the tropical dry season browns a place of this moisture (0 arid .. 1 drenched): the savanna and
+/// the dry woods between the deserts, which are dry all year, and the rain forest, which never is.
+pub fn tropical_dry_share(moist: f32) -> f32 {
+    let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    ss(0.14, 0.26, moist) * (1.0 - ss(0.52, 0.70, moist))
+}
+
+/// Snow lying in winter at a place of this climate temperature (0 polar .. 1 equatorial, colder with height).
+pub fn winter_snow(winter: f32, temp: f32) -> f32 {
+    let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    winter * (1.0 - ss(0.40, 0.55, temp))
 }
 
 /// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,
@@ -958,6 +1016,38 @@ mod weather_tests {
         assert!(s.apply_weather_preset("changing") && s.weather_auto);
         s.apply_weather_clock(3.3, 7);
         assert!(s.apply_weather_preset("clear") && !s.weather_auto && s.cloud_cover < 0.1);
+    }
+
+    #[test]
+    fn seasons_by_hemisphere_and_none_in_the_tropics() {
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < 1e-5);
+        for i in 0..80 {
+            let s = i as f32 * 0.05;
+            // the north has the setting's season, the south the one half a year on
+            let (n, tn, _, _) = season_place(s, 0.8, 0.4);
+            let (so, ts, _, _) = season_place(s, -0.8, 0.4);
+            assert!(tn == 1.0 && ts == 1.0 && near(n, season_uniform(s)) && near(so, season_uniform(s + 2.0)), "{s}");
+            // in the tropics it is always midsummer, and on the equator there is no dry season (rain all year)
+            let (e, te, de, we) = season_place(s, 0.0, 0.8);
+            assert!(te == 0.0 && de == 0.0 && we == 0.0 && near(e, [1.0, 0.0, 0.0, 1.0]), "{s}: {e:?}");
+            assert!(near(season_place(s, 0.4, 0.8).0, [1.0, 0.0, 0.0, 1.0]));
+            // and the two hemispheres meet without a step, even in cold highlands on the equator
+            let (a, _, da, _) = season_place(s, 0.01, 0.3);
+            let (b, _, db, _) = season_place(s, -0.01, 0.3);
+            assert!(near(a, b) && (da - db).abs() < 1e-6);
+        }
+        // the dry season of the tropics comes in the local winter, the rains in summer
+        let (_, _, dry_n, _) = season_place(3.0, 0.3, 0.8);
+        let (_, _, dry_s, _) = season_place(3.0, -0.3, 0.8);
+        assert!(dry_n > 0.3 && dry_s < 0.01, "{dry_n} {dry_s}");
+        // winter snow at the height of winter where it is cold, none in the summer or in warm country
+        let (_, _, _, w) = season_place(3.0, 0.8, 0.3);
+        assert!(winter_snow(w, 0.3) > 0.9 && winter_snow(w, 0.7) == 0.0 && season_place(1.0, 0.8, 0.3).3 == 0.0);
+        // the spawn of the default world (temperate forest a few degrees north of the equator) has full seasons
+        assert!(season_place(3.0, 0.12, 0.59).1 == 1.0);
+        // a planet without climates is temperate, colder towards the poles
+        assert!(place_temp(None, 0.12) < 0.6 && place_temp(None, 0.9) < 0.2 && place_temp(Some(0.7), 0.9) == 0.7);
+        assert!(tropical_dry_share(0.4) == 1.0 && tropical_dry_share(0.05) == 0.0 && tropical_dry_share(0.9) == 0.0);
     }
 
     #[test]

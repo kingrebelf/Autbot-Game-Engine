@@ -5,6 +5,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ## Unreleased
 
 ### Seasons by place
+- The seasons follow the hemisphere: the `season` setting is the north's, the southern hemisphere is half a year on,
+  so from orbit one half of the planet is bare and snowy while the other is green.
+- No winter in the tropics: the seasons fade out with the climate's temperature, so palms, rain forest and the
+  warm-country woods keep their leaves and green grass all year. The tropics have a dry season instead: in the local
+  winter the savanna and the dry woods go to straw and tan (the equator itself and the rain forest stay green).
+- Winter brings snow where it is cold enough (boreal country and colder, and the mountains, whose snow line comes
+  some 800 m down), near and far: on the ground, the trees and the far land seen from orbit.
+- Plants, grass and animals near you follow the season where you are; the ground under the grass, the far woods and
+  the far canopy follow each place's own.
 - A floating thing that has come to rest (a log at the surface) now reports how deep it floats (`submerged` in
   `get_entity`); it read 0 once the body fell asleep.
 
