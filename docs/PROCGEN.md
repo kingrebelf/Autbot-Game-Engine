@@ -492,9 +492,12 @@ fish dart away. Butterflies, dragonflies and fireflies do not mind. Each animal 
 directions of its own (a herd shares them), the one pointing most away from the player, so circling it does not
 swing it round; and it only runs while the player comes on (its motion is worked out from where the camera was
 the frame before): a player who stops finds it standing at a distance, watching. A fled animal comes back when the
-player has gone. Antelope (gazelles, with ringed horns, a white belly and a dark flank band) use the deer rig with
-their own proportions; bison have their own deep trunk with the hump, a beard, horns and short legs; four deer in
-ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
+player has gone. Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
+build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of their own on the same moving parts
+(`bison` in fauna.rs: a lofted trunk with the hump, a low head that hinges at the poll, horns, beard, jointed
+legs; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel). Which grazer a
+piece belongs to rides in its pivot (`uv.x` + 10 for deer and antelope only, + 20 for bison only). Legs fold at the
+knee and hock as they swing. Four deer in ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
 --ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
 positions (see the test in `src/forest.rs`).
 
