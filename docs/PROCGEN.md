@@ -509,6 +509,8 @@ decoration only. `flora.fauna_scale` multiplies their numbers (0 = none).
 | deer (groups of 2 to 6) | in and at the edge of woods, not dense forest or wetland | always | 660 m |
 | antelope / gazelle (herds of 10 to 40) | open grassland in savanna, dry shrubland and tropical dry forest | always | 660 m |
 | bison (herds of 10 to 40) | open grassland in prairie and steppe | always | 660 m |
+| falling leaves (12 per tree, not animals) | under every deciduous broadleaf tree (oak, beech, maple, birch, willow, larch), never under conifers or evergreens; each in its own tree's autumn colour | a few yellowed ones in summer, many while the trees turn and shed, more in a gust and in strong wind; none from when the trees are bare until the next summer | 24 m |
+| motes: pollen, seed fluff, dust (not animals) | wherever plants grow, most over dry open grassland | by day, not in rain or on snow, more in wind and in a gust; bright where the sun catches them, barely there in shade | 12 m |
 
 None live above the tree line, on bodies without vegetation or inside the cleared ground of a settlement. All
 motion (flight paths, wing beats, pecking, drifting, grazing, walking, darting) is computed in the vertex shader

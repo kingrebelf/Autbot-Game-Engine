@@ -72,9 +72,20 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let base_r = a.bound.y * scale;
     if (dist - base_r > a.lod_d.w) { return; }
     // animals: each kind ends at its own distance (a butterfly long before a heron)
+    let tiny = arch_i == ARCH_FAUNA && fauna_tiny(inst.packed);
     if (arch_i == ARCH_FAUNA && dist > fauna_far((inst.packed >> 12u) & 7u, a.lod_d.w)) { return; }
+    if (tiny) {
+        // falling leaves and motes: only those in the air now (must match fauna_pose in veg.wgsl)
+        let sp = (inst.packed >> 12u) & 7u;
+        if (dist > tiny_far(sp, a.lod_d.w)) { return; }
+        let sid0 = veg_seed(inst.pos, inst.packed);
+        let gp = G.cam_pos.xz + rel.xz;
+        if (sp == 0u) {
+            // (a tree's leaves: none fall from late autumn to early summer; the shader says which are in the air)
+            if (leaf_rate(1.0) <= 0.0) { return; }
+        } else if (mote_rate(wind_gust(gp, G.cam_pos.w), dot(G.sun_true.xyz, trot[1])) * 1.2 < rand_u(sid0 * 71u + 9u)) { return; }
     // (fireflies only fly in the dark: by day they cost nothing; must match fauna_pose in veg.wgsl)
-    if (arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 2u && dot(G.sun_true.xyz, trot[1]) > 0.05) { return; }
+    } else if (arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 2u && dot(G.sun_true.xyz, trot[1]) > 0.05) { return; }
     // Far thinning: drop a stable random subset, the survivors are drawn larger (see veg_thin).
     let boost = veg_thin(length(rel), base_r, a.thin.xy, veg_seed(inst.pos, inst.packed));
     if (boost <= 0.0) { return; }
@@ -82,7 +93,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let r = base_r * boost * select(1.0, 1.12, a.bound.z >= 3.0);
     let nl = u32(a.bound.z);
     let ds = veg_lod_ds(dist, scale, veg_seed(inst.pos, inst.packed), a.thin.zw);
-    let main_lod = min(pick_lod(a, ds), nl - 1u);
+    // (the leaves and motes are in the small mesh only: the large one is the animals' near mesh)
+    let main_lod = select(min(pick_lod(a, ds), nl - 1u), min(1u, nl - 1u), tiny);
 
     for (var v = 0u; v < C.counts.y; v++) {
         let vi = C.view[v];
@@ -91,7 +103,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         var l = main_lod;
         var pair = false;
         if (v > 0u) {
-            if (a.bound.w < 0.5) { continue; }
+            if (a.bound.w < 0.5 || tiny) { continue; }
             // Shadows never need more detail than the camera sees, and less when texels are coarse.
             l = min(max(main_lod, pick_lod(a, mpp * C.lod.x / max(scale, 0.5))), nl - 1u);
             // trees (meshes with impostor LODs) cast their shadow from the reduced mesh: a shadow never shows

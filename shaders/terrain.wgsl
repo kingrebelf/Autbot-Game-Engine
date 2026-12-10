@@ -1376,6 +1376,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         g.a = vec4f(mix(season_grass(g.a.rgb, r0), season_grass(g.a.rgb, r1), fract(sq)), g.a.a);
         canopy_c = mix(season_grass(canopy_c, r0), season_grass(canopy_c, r1), fract(sq));
     }
+    // Wind crossing the land: the gusts that bend the near blades (grass.wgsl) also run over the far sward, as a
+    // paler, yellower sheen (the blades laid over show their undersides and catch the sky); and over the far
+    // crowns of the woods below (wood_far). The same gust field and the same speed, so the wave runs on unbroken
+    // from the blades at the feet to the far hillside.
+    var gust_far = 0.0;
+    if (dist > 18.0 && G.fog.w > 0.05) {
+        gust_far = wind_gust_far(G.cam_pos.xz + i.rel.xz, G.cam_pos.w) * min(G.fog.w, 1.5) * smoothstep(18.0, 60.0, dist);
+        canopy_c = mix(canopy_c, canopy_c * vec3f(1.42, 1.38, 1.18) + vec3f(0.010, 0.010, 0.004), gust_far);
+    }
     // (a far hillside too steep for the blades is still grass to the eye: the same sward, not the turf tile's green)
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
@@ -1999,6 +2008,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let edge_w = smoothstep(0.02, 0.30, i.density) * (1.0 - rock_w);
     var wood_far = vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2);
     if (G.season.x != 1.0) { wood_far = mix(season_wood(wood_far, var2, var1 - 0.5), wood_far, i.conif); }
+    // (a gust turns the broadleaf crowns' pale undersides up; needles barely change)
+    wood_far *= 1.0 + gust_far * 0.30 * (1.0 - 0.7 * i.conif);
     m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun

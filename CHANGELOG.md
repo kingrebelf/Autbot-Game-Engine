@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Wind you can see
+- Gusts now run across the whole land, not only the grass at your feet: a travelling wave of paler, yellower sward
+  crosses far meadows and hillsides, and the crowns of far woods lighten as the wind turns up their leaves. It is the
+  same gust field that bends the near grass, so the wave runs on unbroken into the distance.
+- Leaves fall from broadleaf trees: they let go a few metres up, tumble and swing on the way down and are carried
+  downwind, further in a gust. A few in summer, many in autumn while the trees turn, none once they are bare; each in
+  its own tree's colour, and never under conifers.
+- Pollen, seed fluff and dust drift in the air near you by day, sparse, more on dry grassland and on windy days. They
+  light up where the sun catches them (a shaft of light in a wood) and nearly vanish in shade.
+- `autbot shot --clock <seconds>` sets the animation clock (wind, animals, leaves), for frame sequences of things
+  that move.
+
 ### Smooth heads for the grazers
 - The bison's head is one smoothly shaded loft from the poll to the broad muzzle instead of three egg shapes, with
   a broad, dark, curly mop over the forehead that runs on into the hump. Its eye sits in a darker socket under a
