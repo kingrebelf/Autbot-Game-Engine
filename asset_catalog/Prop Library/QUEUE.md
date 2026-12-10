@@ -125,7 +125,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 104 | Bookshelf | P2 |  | 03.03 Furniture/Bookshelf | queued |
 | 105 | Rug, Carpet, Mat | P2 |  | 03.03 Furniture/Rug, Carpet, Mat | queued |
 | 106 | Curtain, Drape, Banner | P2 |  | 03.03 Furniture/Curtain, Drape, Banner | queued |
-| 107 | Street Lamp, Light Post | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Street Lamp, Light Post | BUILT (modern v1.2: 6 m galvanised cone pole on gusseted flange + plinth, finned LED head with photocell, lit/unlit, hatch/flicker/knocked clips; damaged placeholder) |
+| 107 | Street Lamp, Light Post | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Street Lamp, Light Post | BUILT (modern v1.2b: 6 m galvanised cone pole on gusseted flange + plinth, finned LED head with photocell, lit/unlit, hatch/flicker/knocked clips; damaged placeholder) |
 | 108 | Candle | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Candle | queued |
 | 109 | Campfire, Brazier, Fire Barrel | P2 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Campfire, Brazier, Fire Barrel | queued |
 | 110 | Floodlight, Spotlight | P2 | yes | 03.04 Lighting (all with lit-unlit states + light socket)/Floodlight, Spotlight | BUILT (modern v1.2b, all states) |
