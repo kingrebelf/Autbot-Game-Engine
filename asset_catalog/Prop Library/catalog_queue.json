@@ -914,7 +914,7 @@
   "wave": 2,
   "queue": 54,
   "folder": "03.02 Doors, gates, entries/Door - Double",
-  "status": "in review (modern: pine shaker double door v1.1, round 2)",
+  "status": "BUILT (modern v1.1b: pine shaker double door set, all 3 states)",
   "first_style": "modern"
  },
  {
@@ -931,7 +931,7 @@
   "wave": 2,
   "queue": 55,
   "folder": "03.02 Doors, gates, entries/Door - Locked",
-  "status": "queued",
+  "status": "in progress (modern: BUILT single door + deadbolt, hasp and padlock)",
   "first_style": "modern"
  },
  {
