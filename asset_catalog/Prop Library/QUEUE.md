@@ -28,7 +28,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | parked (medieval v1.2 placeholder: crisp planishing facets, sculptural fleur flanges, brighter satin, shared maps) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
-| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern v2.x gun-forge: HD v2.0 held in-house, round 2 hybrid queued) |
+| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern gun-forge: HD round 2 partial, hybrid retopo failed; awaiting decision) |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern v2.0 gun-forge stage 1: concept + Moon-Pie guide, 1 GPU job at a time) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (build with gun-forge once Moon-Pie is free) |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
@@ -72,7 +72,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | BUILT (modern v1.2: industrial pine dining table, all 3 states) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | BUILT (modern v1.2b: steel-and-pine dining chair; damaged placeholder, revisit) |
-| 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
+| 59 | Bed | P1 |  | 03.03 Furniture/Bed | in progress (modern: pine + black steel double bed, matches Table/Chair) |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | PARKED (modern v1.2: clean approved base; worn/damaged fix list) |
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
