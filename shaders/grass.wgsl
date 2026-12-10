@@ -236,7 +236,10 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint) * (1.0 + 0.12 * wind_gust(p, time) * t * min(G.fog.w, 1.5));
+    // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
+    // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
+    let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;

@@ -118,6 +118,15 @@ fn wind_gust(p: vec2f, t: f32) -> f32 {
     return smoothstep(-0.25, 0.65, n1 + 0.3 * n2);
 }
 
+// The same gusts seen from afar (the travelling sheen on far sward and crowns): only their broad patches, which is
+// all that shows past 20 m, at half the cost.
+fn wind_gust_far(p: vec2f, t: f32) -> f32 {
+    let wd = vec2f(0.9439, 0.3304);
+    let q = p - wd * (t * 9.0);
+    let a = vec2f(dot(q, wd), dot(q, vec2f(-wd.y, wd.x)));
+    return smoothstep(-0.25, 0.65, 1.1 * vnoise_d(a * vec2f(0.021, 0.009), 71u).x);
+}
+
 fn fbm(p_in: vec2f, octaves: u32, s: u32) -> f32 {
     var p = p_in;
     var a = 0.0;
@@ -315,6 +324,39 @@ fn fauna_far(species: u32, maxd: f32) -> f32 {
     if (species == 4u) { return min(320.0, maxd); }
     if (species == 5u) { return min(380.0, maxd); }
     return maxd;
+}
+
+// Things in the air near the camera that ride on the animals' archetype (fauna.rs LEAF, MOTE): a falling leaf is
+// a butterfly instance and a mote of pollen, seed fluff or dust a firefly instance with bit 15 set. Neither casts
+// a shadow and both are drawn from the small mesh (the culler); the culler and veg.wgsl must agree on all below.
+fn fauna_tiny(packed: u32) -> bool {
+    let sp = (packed >> 12u) & 7u;
+    return ((packed >> 15u) & 1u) == 1u && (sp == 0u || sp == 2u);
+}
+fn tiny_far(sp: u32, maxd: f32) -> f32 { return select(min(12.0, maxd * 0.03), min(24.0, maxd * 0.04), sp == 0u); }
+// How many of the leaves under broadleaf trees are falling, 0..1: a few in summer, many in autumn while the trees
+// shed, none from when they are bare until the next summer; more in a gust and in a strong wind.
+fn leaf_rate(gust: f32) -> f32 {
+    let sw = G.season.x;
+    let shed = smoothstep(1.55, 2.05, sw) * (1.0 - smoothstep(2.70, 2.95, sw));
+    let base = 0.06 * step(0.85, sw) * step(sw, 2.9) + 0.85 * shed;
+    return clamp(base * (0.25 + 0.75 * gust) * (0.4 + 0.6 * min(G.fog.w, 2.5)), 0.0, 1.0);
+}
+// One leaf's fall: it drops from the crown every T seconds (its own), if the leaf rate at the moment it lets go
+// says so. (on 0/1, phase 0..1 of the cycle, T). gp: where it is (tangent frame xz, for the gust there).
+fn leaf_cycle(sid: u32, gp: vec2f) -> vec3f {
+    let r = rand_u(sid * 97u + 13u);
+    let T = 7.0 + 6.0 * rand_u(sid * 101u + 7u);
+    let q = G.cam_pos.w / T + r;
+    let k = floor(q);
+    let rate = leaf_rate(wind_gust(gp, (k - r) * T));
+    let on = step(rand_u(sid * 103u + u32(i32(k) & 0xffff) * 7919u), rate);
+    return vec3f(on, fract(q), T);
+}
+// How many motes are about, 0..1: by day, not in rain or on snow, more in wind and in a gust.
+fn mote_rate(gust: f32, sun_h: f32) -> f32 {
+    let day = smoothstep(0.0, 0.12, sun_h);
+    return day * (1.0 - smoothstep(0.05, 0.3, G.style.w)) * (1.0 - smoothstep(0.02, 0.2, snow_lying())) * (0.35 + 0.45 * min(G.fog.w / 1.5, 1.0)) * (0.55 + 0.45 * gust);
 }
 
 fn veg_seed(pos: vec3f, packed: u32) -> u32 {

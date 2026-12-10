@@ -59,13 +59,41 @@ pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
     i
 }
 
+/// How many leaves one tree's `leaf` instance lets fall (the shader moves each on its own).
+pub const LEAVES: u32 = 12;
+
+/// The falling leaves of one broadleaf tree at `pos` (tile frame, the foot of its trunk) whose autumn colour is
+/// `hue` (`treegen::season_traits`: 0 yellow .. 1 russet). It rides on the butterfly's instance with bit 15 set and
+/// the hue in bits 16-23; the shader says when each of its `LEAVES` is in the air (`leaf_cycle` in common.wgsl).
+pub fn leaf(pos: Vec3, hue: f32, yaw01: f32) -> Instance {
+    let mut i = instance(pos, BUTTERFLY, yaw01, 1.0);
+    i.packed |= (1 << 15) | (((hue.clamp(0.0, 1.0) * 255.0) as u32) << 16);
+    i
+}
+
+/// A mote of pollen, seed fluff or dust drifting near `pos` (the firefly's instance with bit 15 set).
+pub fn mote(pos: Vec3, yaw01: f32) -> Instance {
+    let mut i = instance(pos, FIREFLY, yaw01, 1.0);
+    i.packed |= 1 << 15;
+    i
+}
+
+/// Whether an instance is a falling leaf or a mote rather than an animal.
+pub fn is_tiny(i: &Instance) -> bool {
+    i.arch() == ARCH_FAUNA && (i.packed >> 15) & 1 == 1 && matches!((i.packed >> 12) & 7, BUTTERFLY | FIREFLY)
+}
+
 /// Which animal an instance is, if it is one (the species, which says the mesh).
 pub fn species_of(i: &Instance) -> Option<u32> {
     (i.arch() == ARCH_FAUNA).then_some((i.packed >> 12) & 7)
 }
 
-/// The census code of an instance: its species, or for a grazer other than a deer 8 + its kind.
+/// The census code of an instance: its species, or for a grazer other than a deer 8 + its kind (leaves and motes
+/// are not animals: None).
 pub fn kind_of(i: &Instance) -> Option<u32> {
+    if is_tiny(i) {
+        return None;
+    }
     let sp = species_of(i)?;
     let k = (i.packed >> 15) & 3;
     Some(if sp == DEER && k > 0 { 8 + k } else { sp })
@@ -235,7 +263,18 @@ impl Build<'_> {
 
 fn butterfly(m: &mut Mesh, lod: u32) {
     if lod > 0 {
-        return; // (never seen that far off)
+        // the small mesh holds the falling leaves of one tree instead (part 15, see `leaf`): LEAVES oval blades,
+        // each told apart by its uv.x (the shader moves each on its own)
+        let c = Vec3::splat(1.0);
+        let pts: Vec<(Vec3, Vec3)> = [(0.0, -0.034), (0.013, -0.02), (0.019, 0.0), (0.015, 0.02), (0.006, 0.033), (0.0, 0.040), (-0.006, 0.033), (-0.015, 0.02), (-0.019, 0.0), (-0.013, -0.02)]
+            .iter()
+            .map(|&(x, z)| (Vec3::new(x, 0.004 * (z * 40.0f32).sin(), z), c * (0.85 + 4.0 * x.abs())))
+            .collect();
+        for k in 0..LEAVES {
+            let mut b = Build { m: &mut *m, lod, layer: code(BUTTERFLY, false, 15), uv: [k as f32, 0.0] };
+            b.fan(&pts, Vec3::Y);
+        }
+        return;
     }
     let mut b = Build { m, lod, layer: code(BUTTERFLY, false, 0), uv: [0.0; 2] };
     b.tube(&[(Vec3::new(0.0, 0.0, -0.018), 0.0015), (Vec3::new(0.0, 0.0, -0.006), 0.004), (Vec3::new(0.0, 0.0, 0.012), 0.0045), (Vec3::new(0.0, 0.0, 0.02), 0.002)], 4, Vec3::splat(0.05));
@@ -270,6 +309,9 @@ fn dragonfly(m: &mut Mesh, lod: u32) {
 /// A firefly: a dark beetle whose tail end (part 1) the shader lights.
 fn firefly(m: &mut Mesh, lod: u32) {
     if lod > 0 {
+        // the small mesh holds a mote of pollen, seed fluff or dust instead (part 15, see `mote`)
+        let mut b = Build { m, lod, layer: code(FIREFLY, false, 15), uv: [0.0; 2] };
+        b.ellipsoid(Vec3::ZERO, Vec3::splat(0.0025), 0.0, 4, 3, &|_| Vec3::ONE);
         return;
     }
     let mut b = Build { m, lod, layer: code(FIREFLY, false, 0), uv: [0.0; 2] };
@@ -654,6 +696,8 @@ pub struct Habitat {
     pub grassland: f32,
     /// which grazer those herds are (`ANTELOPE`, `BISON`; 0 = none here)
     pub grazer: u32,
+    /// motes in the air (pollen, seed fluff, dust): some everywhere plants grow, most over dry open grassland
+    pub motes: f32,
 }
 
 /// The habitat at a land or water point. `dens` is the forest density there.
@@ -666,7 +710,7 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
     let open = 1.0 - smoothstep(0.25, 0.6, dens);
     let Some(c) = body.climate.as_ref() else {
         // a body without biomes: temperate forest and meadow everywhere below the tree line
-        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), ..Default::default() };
+        return Habitat { insects: low * (0.2 + 0.8 * open), dragonflies: low, fish: low, ground_birds: low * open, waterfowl: low, waders: low, herds: low * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)), motes: low * 0.5, ..Default::default() };
     };
     let cp = c.point(body, p, up, h);
     let alt = (h - body.zero_level()).max(0.0);
@@ -695,6 +739,7 @@ pub fn habitat(body: &BodyData, p: WPos, up: Vec3, h: f32, slope: f32, dens: f32
         herds: low * mild * green * smoothstep(0.1, 0.3, dens) * (1.0 - smoothstep(0.7, 0.95, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)),
         // (savanna grass may be cured straw: these herds want cover of grass, green or not)
         grassland: low * mild * smoothstep(0.3, 0.6, bs.grass_cover) * (1.0 - smoothstep(0.08, 0.25, dens)) * (1.0 - smoothstep(0.3, 0.6, wet)) * (1.0 - smoothstep(0.8, 1.0, bs.arid)),
+        motes: low * thaw * (0.25 + 0.45 * smoothstep(0.2, 0.6, bs.grass_cover) * open + 0.5 * smoothstep(0.25, 0.7, bs.arid) * (0.3 + 0.7 * open)).min(1.0),
         grazer: match crate::biomes::BIOMES[zw.0].name {
             // (the open dry woodland of the tropics is the impala's country as much as the grass savanna)
             "savanna" | "semi_arid_shrubland" | "tropical_dry_forest" => ANTELOPE,
@@ -816,6 +861,12 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                         let flowers = smoothstep(0.50, 0.68, procgen::fbm3(p, 15, 8, 2, body.seed ^ 0xe2) * 0.5 + 0.5);
                         if r0 < gate * hab.insects * (0.22 + 0.78 * flowers) {
                             push(instance(local(h), BUTTERFLY, rnd(4), 1.0 + 0.4 * rnd(5)), out);
+                        }
+                        // motes, now and then (the shader says how many are about: by day, more in the wind)
+                        if rnd(11) < 0.9 * hab.motes {
+                            for b in 0..10 + (rnd(12) * 14.0) as u32 {
+                                push(mote(local(h) + Vec3::new(rnd(200 + b) * 4.0 - 2.0, 0.0, rnd(300 + b) * 4.0 - 2.0), rnd(400 + b)), out);
+                            }
                         }
                         // fireflies, a few to a cell (they only light up at dusk and at night: see the shader)
                         if rnd(9) < 0.9 * hab.fireflies {
@@ -942,6 +993,11 @@ mod tests {
             assert!((i.scale() - 1.1).abs() < 0.06 && (i.yaw() - 0.37 * std::f32::consts::TAU).abs() < 0.11);
         }
         assert_eq!(species_of(&Instance::new(Vec3::ZERO, 0, 0.0, 1.0)), None);
+        // leaves and motes are not animals, and a leaf keeps its tree's autumn hue
+        let l = leaf(Vec3::ONE, 0.7, 0.2);
+        assert!(is_tiny(&l) && is_tiny(&mote(Vec3::ONE, 0.5)) && kind_of(&l).is_none());
+        assert_eq!((l.packed >> 16) & 255, 178);
+        assert!(SPECIES.iter().all(|(c, _)| !is_tiny(&if *c >= 8 { grazer(Vec3::ONE, *c, 0.0, 1.0) } else { instance(Vec3::ONE, *c, 0.0, 1.0) })));
     }
 
     /// Every animal is in both meshes that need it, and every vertex says whose it is.
@@ -961,7 +1017,8 @@ mod tests {
             assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
             for (code, name) in SPECIES {
                 let sp = mesh_species(code);
-                let need = lod == 0 || !matches!(sp, BUTTERFLY | DRAGONFLY | FIREFLY | FISH);
+                // (the small mesh has a falling leaf and a mote in the butterfly's and firefly's places)
+                let need = lod == 0 || !matches!(sp, DRAGONFLY | FISH);
                 assert_eq!(seen[sp as usize] > 0, need, "{name} in LOD {lod}");
             }
             println!("fauna LOD {lod}: {} vertices, {} triangles, per animal {:?}", mesh.vertices.len(), mesh.triangles(), seen);

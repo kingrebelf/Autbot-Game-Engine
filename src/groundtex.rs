@@ -644,7 +644,9 @@ mod tests {
     fn ground_shaders_validate() {
         use wgpu::naga;
         let common = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
-        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("grass", include_str!("../shaders/grass.wgsl")), ("veg", include_str!("../shaders/veg.wgsl"))] {
+        let cull = format!("{}
+{}", include_str!("../shaders/cull_shared.wgsl"), include_str!("../shaders/cull.wgsl"));
+        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("grass", include_str!("../shaders/grass.wgsl")), ("veg", include_str!("../shaders/veg.wgsl")), ("cull", cull.as_str())] {
             let full = format!("{common}\n{src}");
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&full)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())

@@ -255,12 +255,15 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f, wnd: vec4f, gp: vec2f) -> FaunaPose {
     var o: FaunaPose;
     o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0; o.pat = vec3f(0.0);
     let sp = code >> 5u;
     if (sp != ((packed >> 12u) & 7u)) { return o; }
-    let far = fauna_far(sp, maxd);
+    // (a falling leaf or a mote is drawn from part 15 of the butterfly's or firefly's mesh, and nothing else)
+    let tiny = fauna_tiny(packed);
+    if (tiny != ((code & 15u) == 15u)) { return o; }
+    let far = select(fauna_far(sp, maxd), tiny_far(sp, maxd), tiny);
     if (d >= far) { return o; }
     let part = code & 15u;
     let tinted = (code & 16u) != 0u;
@@ -284,7 +287,59 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     var gone = 0.0;   // 0..1: fled out of sight
     var glow = 0.0;   // light of its own (a firefly's lantern), times the colour
     let lum = dot(col, vec3f(0.3, 0.5, 0.2));
-    if (sp == 0u) {
+    // the wind here: downwind in the tile's frame, times its strength, and the gust at this spot (0..1)
+    let wdir = wnd.xyz;
+    let wind_s = G.fog.w * (0.4 + 0.8 * wnd.w);
+    if (tiny && sp == 0u) {
+        // a falling leaf: lets go of the crown a few metres up, tumbles and swings from side to side on the way
+        // down, carried downwind (further in a gust), lands and is gone (leaf_cycle in common.wgsl says when)
+        // (the instance stands at the trunk and carries the tree's leaves: uv.x says which this one is)
+        let sl = sid * 16u + u32(uv.x + 0.5) + 1u;
+        let q1 = rand_u(sl * 61u + 7u);
+        let q2 = rand_u(sl * 67u + 3u);
+        let q3 = rand_u(sl * 71u + 9u);
+        let lph = q1 * 6.2831853;
+        let lc = leaf_cycle(sl, gp);
+        here = lc.x;
+        let f = lc.y;
+        let ff = clamp(f / 0.85, 0.0, 1.0);
+        let dur = 0.85 * lc.z;
+        let hgt = 2.5 + 6.5 * q2;
+        let tf = ff * dur;
+        let drift = min(wind_s * 0.45 * tf, 3.2);
+        // (where under the crown it lets go)
+        let ra = rand_u(sl * 89u + 1u) * 6.2831853;
+        let rd = 4.0 * sqrt(rand_u(sl * 91u + 5u));
+        off = wdir * drift + vec3f(rd * cos(ra) + 0.30 * sin(tf * 2.1 + lph), hgt * (1.0 - ff) + 0.03, rd * sin(ra) + 0.30 * cos(tf * 1.6 + lph * 2.0));
+        let tum = t * (2.2 + 2.5 * q3) + lph;
+        let sz = smoothstep(0.0, 0.03, f) * (1.0 - smoothstep(0.80, 0.86, f)) * (1.3 + 0.8 * q1) * step(0.5, here);
+        p = fa_rx(lp, tum) * sz;
+        n = fa_rx(nn, tum);
+        a = a + lph + 0.8 * sin(tf * 0.9 + lph);
+        // its tree's autumn colour (bits 16-23: the hue of season_leaf), as the crown above shows it; the first to
+        // fall in summer are yellowed green, and late in autumn more of them are brown
+        let h = f32((packed >> 16u) & 255u) / 255.0;
+        var pk = mix(vec3f(0.235, 0.165, 0.024), vec3f(0.220, 0.104, 0.024), smoothstep(0.0, 0.4, h));
+        pk = mix(pk, vec3f(0.160, 0.046, 0.022), smoothstep(0.4, 0.72, h));
+        pk = mix(pk, vec3f(0.150, 0.072, 0.024), smoothstep(0.72, 1.0, h));
+        let brown = step(q3, 0.15 + 0.6 * smoothstep(2.1, 2.7, G.season.x));
+        pk = mix(pk, vec3f(0.082, 0.052, 0.028), brown);
+        let lin = mix(mix(vec3f(0.060, 0.090, 0.018), vec3f(0.150, 0.140, 0.030), q2), pk, smoothstep(1.45, 1.9, G.season.x));
+        c = pow(lin * (0.85 + 0.3 * col.r), vec3f(1.0 / 2.2));
+        o.pat = vec3f(0.0, 0.0, 40.0);
+    } else if (tiny) {
+        // a mote: pollen, seed fluff or dust, drifting downwind over a few metres and wandering on the way;
+        // it is seen where the sun catches it (veg_shaded), so in a shaft of light under trees most of all
+        here = mote_rate(wnd.w, sun_h);
+        let s1 = t * (0.12 + 0.10 * r2) + ph;
+        let u = fract(t * (0.10 + 0.22 * wind_s) / 5.0 + r1);
+        off = wdir * (u - 0.5) * 5.0 + vec3f(0.7 * sin(s1) + 0.25 * sin(2.3 * s1 + ph), 0.25 + 1.9 * r3 + 0.25 * sin(1.3 * s1 + 2.0 * ph), 0.7 * cos(1.2 * s1 + ph) + 0.25 * sin(1.9 * s1));
+        // (never smaller than about two pixels across, or it would fall between them; it fades in and out at the
+        // ends of its drift)
+        p = lp * smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.88, 1.0, u)) * max(1.0, d * 0.0013 / 0.0025);
+        c = vec3f(0.92, 0.88, 0.76);
+        o.pat = vec3f(0.0, 0.0, 50.0);
+    } else if (sp == 0u) {
         // butterfly: wanders over a few metres of meadow, never straight, wings beating about nine times a second
         here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow));
         let w = 0.32 + 0.22 * r2;
@@ -689,7 +744,14 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     // (fireflies cast no shadow; a shoal's shadow on the bed is much of what shows it in clear water)
     if (is_shadow && ((packed >> 12u) & 7u) == 2u) { return o; }
     let sun_h = dot(G.sun_true.xyz, trot * vec3f(0.0, 1.0, 0.0));
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot);
+    // (leaves and motes ride the wind: which way it blows in the tile's frame, and the gust where they are)
+    var wnd = vec4f(0.0);
+    var gp = vec2f(0.0);
+    if (fauna_tiny(packed)) {
+        gp = G.cam_pos.xz + (trot * (ipos - cam_l)).xz;
+        wnd = vec4f(normalize(transpose(trot) * vec3f(0.9439, 0.0, 0.3304)), wind_gust(gp, G.cam_pos.w));
+    }
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot, wnd, gp);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -706,8 +768,9 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.opos = v.pos;
     if (is_shadow) { o.opos = trot * f.p; }
     o.onormal = v.normal.xyz;
-    if (!is_shadow) {
-        // the two LODs cross-fade as those of plants do (the culler emits both inside the band)
+    if (!is_shadow && !fauna_tiny(packed)) {
+        // the two LODs cross-fade as those of plants do (the culler emits both inside the band; a leaf or a mote
+        // has only the one mesh)
         let dc = length(ipos - cam_l + vec3f(0.0, arch.bound.x * scale, 0.0));
         let ds = veg_lod_ds(dc, scale, sid, arch.thin.zw);
         let x = smoothstep(arch.lod_d.x * LOD_BAND, arch.lod_d.x, ds);
@@ -1541,6 +1604,14 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         let lum_c = dot(m.albedo, vec3f(0.25, 0.60, 0.15));
         alb = mix(alb, vec3f(0.040, 0.092, 0.024) * clamp(lum_c / 0.035, 0.72, 1.28), m.canopy);
     }
+    // a gust running over a wood or a stand of tall grass (the same field as the ground's, terrain.wgsl gust_far):
+    // the leaves and blades it bends turn up their paler undersides, so the wave crossing a meadow or a hillside
+    // shows from afar (close by it shows by moving: wind_offset)
+    let dr = length(i.rel);
+    if (foliage && dr > 8.0 && G.fog.w > 0.05) {
+        let gf = wind_gust_far(G.cam_pos.xz + i.rel.xz, G.cam_pos.w) * min(G.fog.w, 1.5) * smoothstep(8.0, 30.0, dr);
+        alb = mix(alb, alb * vec3f(1.40, 1.36, 1.16), gf);
+    }
     let height01 = clamp(i.ao, 0.0, 1.0);
     var s = surface_default();
     s.albedo = alb;
@@ -1573,7 +1644,11 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // begins (light wrapped past that edge is cut off by the shadow map in a hard line, and a round neck reads
         // as two flat planes); instead the hair takes in more of the sky and of the light bounced off the ground,
         // so a dark animal's shadowed side is a deep, rounded brown, not a black cut-out
-        if ((i.mat & 0xffu) == MAT_FAUNA) { s.ao = s.ao * 1.45; }
+        if ((i.mat & 0xffu) == MAT_FAUNA) {
+            s.ao = s.ao * 1.45;
+            // a falling leaf lets the sun through; a mote scatters it forward and is barely there in the shade
+            if (i.imp.w > 45.0) { s.trans = alb * 5.0; s.ao = 0.15; } else if (i.imp.w > 35.0) { s.trans = alb * 0.7; }
+        }
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.
@@ -1657,7 +1732,7 @@ fn veg_alpha(i: VOut) -> f32 {
 fn veg_shaded(i: VOut, front: bool) -> vec3f {
     var m = veg_material(i, front, dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos));
     let fauna = (i.mat & 0xffu) == MAT_FAUNA;
-    if (fauna && i.imp.w > 5.0) {
+    if (fauna && i.imp.w > 5.0 && i.imp.w < 35.0) {
         // a grazer's face (the point on its head at rest, and whose head it is)
         let hk = round(i.imp.w / 10.0);
         let q = i.opos;
@@ -1729,7 +1804,7 @@ fn veg_shaded(i: VOut, front: bool) -> vec3f {
             m.albedo = pow(c, vec3f(2.2));
             m.roughness = mix(m.roughness, 0.15, max(eye, nose * 0.6));
         }
-    } else if (fauna && i.imp.w > 1.5) {
+    } else if (fauna && i.imp.w > 1.5 && i.imp.w < 35.0) {
         // a bison's wool: clumps a few centimetres across (on the animal's own frame), dark between them
         let q = i.opos * 32.0;
         let a = vnoise_d(q.zy, 11u);
@@ -1738,7 +1813,7 @@ fn veg_shaded(i: VOut, front: bool) -> vec3f {
         let w = (a.x + b.x + c.x * 0.6) * 0.45;
         m.albedo *= 1.0 + i.imp.z * (0.55 * w - 0.12) + (1.0 - i.imp.z) * 0.12 * w;
         m.normal = normalize(m.normal + i.imp.z * 0.10 * vec3f(b.y + c.y, a.z + b.z, a.y + c.z));
-    } else if (fauna && i.imp.w > 0.5) {
+    } else if (fauna && i.imp.w > 0.5 && i.imp.w < 35.0) {
         // a gazelle's flank: white below, the dark band above it, the fawn back above that
         let y = i.opos.y;
         m.albedo = mix(m.albedo, vec3f(0.70, 0.67, 0.61), smoothstep(0.708, 0.700, y));

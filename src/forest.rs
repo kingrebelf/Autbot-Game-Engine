@@ -611,6 +611,43 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
 /// (shared by neighbouring tiles, so there are no seams); a per-tile area
 /// correction keeps the density per square metre the same all over the globe.
 pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
+    let mut out = generate_plants(key, depth, cells, body, stamps);
+    if key.layer == 0 {
+        falling_leaves(&mut out, body.seed);
+    }
+    out
+}
+
+/// The leaves that fall from the broadleaf trees of a tile (`fauna::leaf`): one instance at the foot of each
+/// deciduous tree (none under conifers and evergreens) with the autumn colour of that tree, whose leaves the shader
+/// lets fall one by one (the season, the wind); the culler drops all but those near the camera. In a tile with
+/// too little room left an even share of the trees get them.
+fn falling_leaves(out: &mut Vec<Instance>, seed: u32) {
+    let n = out.len();
+    let trees: Vec<usize> = (0..n)
+        .filter(|&k| {
+            let name = tree_name(out[k].arch());
+            crate::treegen::season_traits_named(name)[0] >= 0.75 && !name.starts_with("dwarf")
+        })
+        .collect();
+    let share = ((TILE_CAP - n.min(TILE_CAP)) as f32 / trees.len().max(1) as f32).min(1.0);
+    for k in trees {
+        if out.len() >= TILE_CAP {
+            break;
+        }
+        let t = out[k];
+        let tr = crate::treegen::season_traits_named(tree_name(t.arch()));
+        let h = procgen::hash3(t.pos[0].to_bits() as i32, t.pos[2].to_bits() as i32, k as i32, seed ^ 0x1eaf);
+        let r = |q: u32| ((h.wrapping_mul(0x9e37_79b9).wrapping_add(q.wrapping_mul(0x85eb_ca6b)) ^ (h >> 13)).wrapping_mul(0xc2b2_ae35) >> 8) as f32 * (1.0 / 16_777_216.0);
+        if r(3) >= share {
+            continue;
+        }
+        let hue = (tr[1] + (r(1) - 0.5) * 2.0 * tr[2]).clamp(0.0, 1.0);
+        out.push(crate::fauna::leaf(Vec3::from(t.pos), hue, r(30)));
+    }
+}
+
+fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
     let mut out = Vec::with_capacity(TILE_CAP / 2);
     // (the animals first: a crowded tile must not push them out)
     crate::fauna::place(key, depth, body, stamps, &mut out);
@@ -1787,6 +1824,7 @@ mod site_tests {
             let (depth, _) = lattice_of(body.radius, tile, 1.0);
             let mut seen = std::collections::HashSet::new();
             let mut total = [0usize; 16];
+            let mut tiny = 0usize;
             // (members, x, z) of the tiles that hold most of each kind
             let mut best: Vec<Vec<(usize, i32, i32)>> = vec![vec![]; 16];
             // a camera `back` metres south of a place, looking north at it from eye height above ground or water
@@ -1815,7 +1853,12 @@ mod site_tests {
                     let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
                     let mut per = [(0usize, Vec3::ZERO); 16];
                     for inst in &out {
-                        let sp = crate::fauna::kind_of(inst).unwrap() as usize;
+                        // (falling leaves and motes are not animals)
+                        let Some(sp) = crate::fauna::kind_of(inst) else {
+                            tiny += 1;
+                            continue;
+                        };
+                        let sp = sp as usize;
                         per[sp].0 += 1;
                         if per[sp].0 == 1 {
                             per[sp].1 = Vec3::from(inst.pos);
@@ -1832,6 +1875,7 @@ mod site_tests {
                 }
             }
             let km2 = tiles as f64 * tile * tile / 1.0e6;
+            println!("layer {layer}: {tiny} motes on {km2:.2} km2 looked at = {:.0} per km2", tiny as f64 / km2);
             for (sp, name) in crate::fauna::SPECIES {
                 let b = &mut best[sp as usize];
                 if b.is_empty() {

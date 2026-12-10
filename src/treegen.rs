@@ -346,7 +346,12 @@ pub const FLAG_FAR: u32 = 1 << 30;
 /// dead brown leaves a deciduous tree keeps through winter (oak, beech), or the share of a herb's plants that
 /// die back to nothing in winter.
 pub fn season_traits(sp: &Species) -> [f32; 4] {
-    let base = sp.name.trim_end_matches(|c: char| c.is_ascii_digit());
+    season_traits_named(sp.name)
+}
+
+/// `season_traits` by the species' name.
+pub fn season_traits_named(name: &str) -> [f32; 4] {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
     match base {
         "oak" => [1.0, 0.88, 0.12, 0.03],
         "birch" => [1.0, 0.04, 0.06, 0.0],

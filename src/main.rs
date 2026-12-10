@@ -105,6 +105,8 @@ OPTIONS
   --no-api                 do not start the agent API
   --set <key>=<value>      change a setting, e.g. --set fov=90 (repeatable)
   --time <hours>           time of day, 0-24
+  --clock <seconds>        shot: the animation clock (wind, gusts, animals, falling leaves)
+                           at this second, for frame sequences of things that move
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
   --no-audio               no sound (headless engines compute sound without playing it)
@@ -156,6 +158,8 @@ pub struct Opts {
     /// so runs of scenes whose spawn moved still compare like for like
     pub at: Option<[f64; 2]>,
     pub time: Option<f32>,
+    /// shot: the engine's animation clock (`Engine::time`), seconds
+    pub clock: Option<f64>,
     pub hud: bool,
     pub markdown: bool,
     pub frames: u32,
@@ -170,7 +174,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -210,6 +214,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         cam: None,
         at: None,
         time: None,
+        clock: None,
         hud: false,
         markdown: false,
         frames: 600,
@@ -287,6 +292,11 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--time" => {
                 let v = value(args, &mut i, a)?;
                 o.time = Some(v.parse::<f32>().ok().filter(|t| t.is_finite()).ok_or(format!("--time expects hours from 0 to 24 (got '{v}')"))?.rem_euclid(24.0));
+            }
+            "--clock" => {
+                let v = value(args, &mut i, a)?;
+                o.clock = Some(v.parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.0).ok_or(format!("--clock expects seconds, 0 or more (got '{v}')"))?);
+                forward = false;
             }
             "--set" => {
                 let kv = value(args, &mut i, a)?;
@@ -552,6 +562,11 @@ fn run_shot(o: Opts) -> Result<(), String> {
     // let eye adaptation and scripts settle, without moving the sun
     for _ in 0..60 {
         e.update(0.05);
+    }
+    if let Some(c) = o.clock {
+        // (one more short step so everything that is worked out on the CPU from the clock follows it)
+        e.time = c - 0.001;
+        e.update(0.001);
     }
     e.settings.time_scale = scale;
     let t = Instant::now();
