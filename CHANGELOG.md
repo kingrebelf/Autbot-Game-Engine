@@ -18,6 +18,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The bison's hump, forehead and the back of its neck have a ragged, shaggy outline, not only shaggy colour.
 - The bison's tail tuft is less flaky.
 
+### The planet from orbit: no lake squares, no turquoise lake rims
+- No blue-grey squares on the land from 400 to 1,000 km. They were rivers: a corner of the coarse far grid that
+  lay on one spread the river's water level over the kilometres-wide cells round it, drawn as water. Beyond some
+  150 km rivers are no longer drawn from the grid's corners. Marsh pools far off are small and scattered, dark
+  green-brown, not one blue-grey sheet over every flat cell.
+- The showcase planet's basins are filled all the way or not at all (the `lakes` layer's band is narrower), so no
+  shallow, half-filled lakes ringed with turquoise are left on the land.
+- Far shores are drawn in by at least a third of their noisy strip everywhere, so no stretch of the grid's straight
+  waterline shows, and the strip is a dark wet edge, not the sea shelf's turquoise round every inland lake.
+- The patchwork of woods and open ground (the tropical mosaic of forest and savanna most of all) has rounded edges
+  at 50 to 100 km instead of blocky, stepped ones: the field that places the woods lost its finer octaves on the
+  coarse far grid, and each pixel there now works it out with the detail its own size allows. Borders between
+  biomes also start to soften from 12 km out instead of 25.
+
 ### Faces, tails and fur that read up close
 - Bison have eyes with a wet glint, nostrils in the black muzzle and grey-brown horn roots; the head is a dark
   brown, not black. Animals' coats catch a little light past the edge of the sunlit side and scatter it through

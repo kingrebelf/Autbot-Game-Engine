@@ -392,7 +392,9 @@ sea: the continents come in later and the sea floor lies deeper (`continents` fr
 m instead of 520), so about 30% of the planet is land, in a few large continents with shelves round them instead
 of a scatter of islands, and the mountains of the sea bed stay under water. The basins of the land that lie below
 the sea's level (each would be a lake) fill up to a plain 12 m above it, except in lake districts some tens of km
-across (the `lakes` layer, a blend whose band is upside down: it takes hold below 20 m above the sea). The spawn
+across (the `lakes` layer, a blend whose band is upside down: it takes hold below 20 m above the sea). Its remap
+band is narrow, so a basin is filled all the way or not at all: a half-filled one is a sheet of water a few
+metres deep, and the coarse far grid drew those as blue-grey squares over the land. The spawn
 lies well inside a continent and in a lake district, so within 5 km of it the land is earthlike's to the metre
 (the test `showcase_terrain_keeps_the_spawn`).
 
@@ -403,16 +405,19 @@ them (`cloud_region` in `shaders/lighting.wgsl`), so from orbit they are patches
 **From far off.** Far terrain is a coarse grid, and the climate and the woods are worked out at its corners. Read
 straight from those, every border between biomes would run along the grid's straight edges. The terrain's pixel
 shader bends them: one fbm (65 km down to 2 km, finer octaves fading with distance) nudges the climate and the
-tree cover of every pixel beyond 8 km, the blend between neighbouring biomes widens with distance, and regional
-variants fade out, so borders seen from the air and from orbit are ragged and soft. Beyond about 80 km the share
+tree cover of every pixel beyond 8 km, the blend between neighbouring biomes widens with distance (from 12 km out), and regional
+variants fade out, so borders seen from the air and from orbit are ragged and soft. The field that places woods and open ground (`forest_density_f`) loses its finer
+octaves on the far grid, and one or two octaves of value noise cut by a steep threshold drew blocky patches with
+stepped edges; beyond 20 km each pixel where the tree cover is changing works the field out with the octaves its
+own size allows and moves the cover by the difference from the grid's corners, so the patches have round edges. Rivers are drawn from the grid's corners
+only within some 150 to 300 km: further out a corner on a river spread its level over cells kilometres across,
+squares of water on the land. Marsh pools from kilometres up are scattered and dark. Beyond about 80 km the share
 of conifers is read per pixel from the biome instead of from the grid's corners, where a corner with more conifers
 than its neighbours drew a faint darker, bluer square round it. Coasts and
 lake shores are where the coarse grid crosses the sea's sphere, a chain of straight segments; from 12 km out a strip
-of the lowest land along that line, up to 1/300 of the distance wide and wandering with a noise (`coast_pull`), is
-drawn as the sea's shallow edge, so shores are ragged (not where the land is nearly flat, where it would flood
-whole plains). The flat triangles of far land also sag below the sea's sphere between their corners (some 25 m
-for the 8 km cells seen from 1,000 km); the sea is faded out wherever its bed lies above it, so low plains no
-longer show it through in faint squares. In the seasonal tropics (savanna, the dry woods; not the showcase) the grass goes to straw and the woods
+of the lowest land along that line, from 0.3 to 1 times 1/300 of the distance wide and wandering with a noise
+(`coast_pull`), is drawn as a dark, wet edge of the water (the same for sea and lake: no turquoise rim round lakes), so shores are ragged (not where the land is nearly flat, where it would flood
+whole plains). In the seasonal tropics (savanna, the dry woods; not the showcase) the grass goes to straw and the woods
 brown in the dry half of the year, which is the local winter, so the belt is green on one side of the equator and
 tan on the other and swaps with the seasons. The ground's own data (`query_terrain`, plants) is unchanged by this.
 
