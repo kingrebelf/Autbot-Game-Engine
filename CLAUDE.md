@@ -113,7 +113,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Plants outside the usual:** `set_terrain {body, flora: "jurassic"}` or `{flora: {tree_scale: 2, tree_density: 0.5,
   undergrowth_scale: 2, grass_height: 0.5, species: {tree_fern: 5, oak: 0}, biomes: {savanna: {tree_density: 0.3}}}}`.
   Every dial is 1 by default. Presets: `earth`, `jurassic`, `carboniferous`, `ice_age`, `miniature`, `overgrown`
-  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`. Biomes have regional variants (dense and open woods, dune sea and cactus desert); `flora: {variation: 0}` turns them off. Small animals (butterflies, fireflies, fish, birds, ducks, herons, deer, antelope, bison) are decoration placed by rule; `flora: {fauna_scale: 0}` removes them, `census` counts them.
+  (console: `planet flora jurassic`, `planet new 42 all flora:jurassic`). `get_body` shows `flora_in_effect`. Biomes have regional variants (dense and open woods, dune sea and cactus desert); `flora: {variation: 0}` turns them off. Animals (insects, fish, birds, ducks, herons, deer, elk, caribou, gazelles, zebras, wildebeest, bison, musk-oxen, wild asses, mountain goats, and wolves and big cats that stalk the herds) are decoration placed by rule per biome; `flora: {fauna_scale: 0}` removes them, `census` counts them.
 - **How drastic or level the land is:** `set_terrain {body, shape: "gentle"}` or `{shape: {relief: 0.7, ruggedness: 1,
   mountain_height: 1, valley_depth: 1, valley_width: 1, flatness: 2, cliffiness: 0, max_slope: 35,
   biomes: {taiga: {ruggedness: 2}}}}`. Every knob is 1 by default (`max_slope` is degrees, 0 = off). Presets: `default`,

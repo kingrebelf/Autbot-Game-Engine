@@ -90,7 +90,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     let boost = veg_thin(length(rel), base_r, a.thin.xy, veg_seed(inst.pos, inst.packed));
     if (boost <= 0.0) { return; }
     // trees vary in build from one instance to the next (veg.wgsl): up to 1.42 times as wide as the archetype
-    let r = base_r * boost * select(1.0, 1.12, a.bound.z >= 3.0);
+    var r = base_r * boost * select(1.0, 1.12, a.bound.z >= 3.0);
+    // (hunters and the herd they hunt range far from their places: fauna.rs hunted, veg.wgsl gz_hunt)
+    if (arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 6u && ((inst.packed >> 19u) & 127u) != 0u) { r += select(55.0, 135.0, ((inst.packed >> 15u) & 15u) >= 11u); }
     let nl = u32(a.bound.z);
     let ds = veg_lod_ds(dist, scale, veg_seed(inst.pos, inst.packed), a.thin.zw);
     // (the leaves and motes are in the small mesh only: the large one is the animals' near mesh)

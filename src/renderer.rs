@@ -73,7 +73,16 @@ pub struct Globals {
     /// x = season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y = spring freshness, z = grass gone to straw,
     /// w = grass height against summer (`settings::season_uniform`).
     pub season: [f32; 4],
+    /// Where the player has walked lately, for the large animals' memory of being scared off (veg.wgsl fauna_vs):
+    /// xyz the place relative to the camera in the render frame, w seconds since (1e9 = unused). The renderer fills
+    /// it (`Renderer::scare`).
+    pub scare: [[f32; 4]; SCARE_POINTS],
 }
+
+/// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).
+pub const SCARE_POINTS: usize = 16;
+const SCARE_STEP: f32 = 10.0;
+const SCARE_KEEP: f32 = 150.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -272,6 +281,8 @@ pub struct Renderer {
     postfx: crate::postfx::PostFx,
     prev_vp: Mat4,
     prev_cam: Vec3,
+    /// the player's recent path on foot: (place in the render frame, animation time), oldest first
+    scare: Vec<(Vec3, f32)>,
     /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge).
     pub capture_frames: u32,
     force_adapt: f32,
@@ -1091,6 +1102,7 @@ impl Renderer {
             postfx,
             prev_vp: Mat4::IDENTITY,
             prev_cam: Vec3::ZERO,
+            scare: Vec::new(),
             capture_frames: 24,
             force_adapt: 0.0,
             sky_map_view,
@@ -1576,8 +1588,22 @@ impl Renderer {
             self.prev_cam = prev_cam;
             self.hiz.rebase(rot, prev_cam);
             self.sky_center = Vec3::splat(1e9);
+            // (the animals forget: a re-anchor only happens far from where they were scared)
+            self.scare.clear();
         }
         let delta = cam - self.prev_cam;
+        // the player's path on foot, a place every few steps, for the animals to remember (Globals::scare)
+        let t = globals.cam_pos[3];
+        self.scare.retain(|(_, t0)| t >= *t0 && t - *t0 < SCARE_KEEP);
+        if cam.y - globals.light3[0] < 8.0 && self.scare.last().is_none_or(|(p, t0)| p.distance(cam) > SCARE_STEP || (t - t0 > 6.0 && p.distance(cam) > 2.0)) {
+            self.scare.push((cam, t));
+            if self.scare.len() > SCARE_POINTS {
+                self.scare.remove(0);
+            }
+        }
+        for (k, s) in globals.scare.iter_mut().enumerate() {
+            *s = self.scare.get(k).map_or([0.0, 0.0, 0.0, 1e9], |(p, t0)| [p.x - cam.x, p.y - cam.y, p.z - cam.z, t - t0]);
+        }
         let valid = frame > 0 && delta.length() < 60.0;
         globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];

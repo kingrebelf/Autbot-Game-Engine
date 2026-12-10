@@ -35,6 +35,9 @@ struct Globals {
     style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly; y how dark the night is (0..1)
     sun_true: vec4f,           // xyz direction to the star even below the horizon, w its intensity for the sky
     season: vec4f,             // x season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y spring freshness, z grass gone to straw, w grass height against summer
+    // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
+    // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
+    scare: array<vec4f, 16>,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

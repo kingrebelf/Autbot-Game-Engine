@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Animals of every country, and hunters
+- Each biome has its own large animals: red deer and elk in the northern and mountain woods (caribou too in the
+  taiga), small spike-antlered deer in tropical forest, gazelles, zebras and wildebeest on the savanna, caribou and
+  musk-oxen on the tundra, wild asses in the deserts and mountain goats on steep slopes near the tree line.
+- Wolf packs (temperate woods, taiga, tundra, steppe, prairie) and big cats (savanna) lie up near the herds. Every
+  few minutes they creep in low and, now and then, charge; the herd looks up, bolts and drifts back once the
+  hunters have gone. Hunters keep well away from you.
+- Animals you scare off now stay off for half a minute or more after you have gone, watchful, then walk back,
+  instead of strolling straight back.
+- The bison's face is shorter under a bigger woolly mop and beard, so it no longer reads as a cow from the side;
+  the gazelle's face and flank markings soften with distance instead of looking painted on.
+
 ### Wind you can see
 - Gusts now run across the whole land, not only the grass at your feet: a travelling wave of paler, yellower sward
   crosses far meadows and hillsides, and the crowns of far woods lighten as the wind turns up their leaves. It is the

@@ -1449,6 +1449,7 @@ impl Engine {
             inertial: [row(0), row(1), row(2)],
             style: [crate::settings::style_id(&s.style) as f32, dark, s.cloud_cover, s.rain * atmosphere],
             season: crate::settings::season_uniform(s.season),
+            scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in

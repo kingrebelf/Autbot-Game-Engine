@@ -473,7 +473,7 @@ defaults to 1, and a body without the block is generated exactly as before.
 | `variation` | 0 to 2 | how different the regions inside one biome are (see "Variants inside a biome" below): 0 = every biome looks the same all over, 1 = as the library says |
 | `species` | 0 to 20 per name | `{"tree_fern": 5, "oak": 0}`: 0 removes a plant, more than 1 favours it, and a favoured tree also joins woods whose biome does not list it. Names: the trees of `list_biomes` and the undergrowth kinds. |
 | `biomes` | | the same dials for one biome by name; a dial given there replaces the body's value in that biome |
-| `fauna_scale` | 0 to 10 | how many small animals there are (butterflies, dragonflies, fireflies, fish, ground birds, ducks, herons, deer, antelope, bison): 0 = none. For the body only, not per biome. See "Animals" below. |
+| `fauna_scale` | 0 to 10 | how many animals there are (insects, fish, birds, deer and the herds of every biome, wolves and big cats): 0 = none. For the body only, not per biome. See "Animals" below. |
 
 Presets (one table, `FLORA_PRESETS` in `src/biomes.rs`): `earth`, `jurassic` (trees and ferns twice the size; tree
 ferns, conifers and palms favoured; no flowers), `carboniferous` (giant ferns, tree ferns and cane thickets),
@@ -512,9 +512,14 @@ decoration only. `flora.fauna_scale` multiplies their numbers (0 = none).
 | fish (shoals of 4 to 12) | clear water 0.4 to 2.5 m deep near shores, not pools or marsh | not under ice | 30 m |
 | ducks (groups of 2 to 8) | calm water 0.3 to 5 m deep near the level of the sea: lakes, lowland rivers, sheltered bays and lagoons (land in six of eight directions within 200 m); not the open sea | most leave in winter, all when the land is snowed in | 320 m |
 | herons and egrets | the shore line and ankle-deep water in warm country | most leave in winter | 380 m |
-| deer (groups of 2 to 6) | in and at the edge of woods, not dense forest or wetland | always | 660 m |
-| antelope / gazelle (herds of 10 to 40) | open grassland in savanna, dry shrubland and tropical dry forest | always | 660 m |
+| deer (groups of 2 to 6) | in and at the edge of woods, not dense forest or wetland: deer in temperate woods, red deer / elk in montane forest and taiga (caribou in a third of the taiga's groups), small spike-antlered deer in tropical forest and mangrove | always | 660 m |
+| savanna herds (10 to 40, one kind to a herd) | open grassland in savanna and tropical dry forest: gazelles (two herds in five), zebras (two in five), wildebeest (one in five); gazelles alone in dry shrubland | always | 660 m |
 | bison (herds of 10 to 40) | open grassland in prairie and steppe | always | 660 m |
+| caribou (10 to 40) and musk-oxen (6 to 17) | open tundra, about two caribou herds to one of musk-oxen | always | 660 m |
+| wild asses (3 to 8) | open hot and rocky desert and canyon country, fewest on sand | always | 660 m |
+| mountain goats (2 to 6) | steep slopes (about 20 to 60 degrees) around and above the tree line, or in mountain and moor country (alpine, montane forest, taiga, tundra, heath), below the snow, not in hot country | always | 660 m |
+| wolves (packs of 3 to 6) | lying up 40 to 100 m from a herd of the temperate woods, taiga, tundra, steppe or prairie (three herds in ten on open country, one deer group in twelve) | always | 660 m |
+| big cats (1 to 3) | lying up near four savanna or dry-shrubland herds in ten | always | 660 m |
 | falling leaves (12 per tree, not animals) | under every deciduous broadleaf tree (oak, beech, maple, birch, willow, larch), never under conifers or evergreens; each in its own tree's autumn colour | a few yellowed ones in summer, many while the trees turn and shed, more in a gust and in strong wind; none from when the trees are bare until the next summer | 24 m |
 | motes: pollen, seed fluff, dust (not animals) | wherever plants grow, most over dry open grassland | by day, not in rain or on snow, more in wind and in a gust; bright where the sun catches them, barely there in shade | 12 m |
 
@@ -526,8 +531,19 @@ or flush; deer and antelope look up, then bound off with the tail raised; bison 
 fish dart away. Butterflies, dragonflies and fireflies do not mind. Each animal flees along one of four fixed
 directions of its own (a herd shares them), the one pointing most away from the player, so circling it does not
 swing it round; and it only runs while the player comes on (its motion is worked out from where the camera was
-the frame before): a player who stops finds it standing at a distance, watching. A fled animal comes back when the
-player has gone. Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
+the frame before): a player who stops finds it standing at a distance, watching. The large animals remember: the
+renderer keeps the last 16 places the player passed on foot (every 10 m, kept 150 s; `Globals::scare`), and an
+animal that one of them scared off stays away, wary and not grazing (deer and hunters out of sight in cover), for
+30 to 70 s after the player has gone, then walks back. Hunters keep the widest distance of all (they slip away from
+55 m). Hunts: a pack or a pride and the herd it lies up by carry the same hunt bits (`fauna::hunt_bits`: where the
+hunters lie from the herd's middle), from which the shader times a cycle of 2.5 to 4 minutes (`gz_hunt`): the
+hunters stand and look about, creep half way in, low, and in three cycles in five dash on through the herd's place,
+then walk back; the herd looks up during the stalk and bolts 45 m away from them at the dash, drifting back as they
+leave. Zebras and wild asses use the deer's build drawn as a horse (deep barrel, thick neck, long head, long tail;
+zebra stripes per pixel), elk, caribou, small deer and mountain goats the deer's build with their own proportions;
+wildebeest and musk-oxen the bison's (slim and long-legged with faint bands; low, shaggy to the ground with horns
+hooked down); wolves and big cats have a third build of their own (`hunter` in fauna.rs: lean deep-chested trunk,
+wedge head and pointed ears, bushy tail; the cat longer and lower, round-headed, with a long thin tail). Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
 build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of their own on the same moving parts
 (`bison` in fauna.rs: a lofted trunk with the hump, a low head that hinges at the poll, horns, beard, jointed
 legs, a tufted tail; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel).
@@ -537,9 +553,10 @@ of the skull), and the face markings are placed in that same head frame. A deer'
 (the turn grows from nothing at its foot to full at the poll) so its foot stays inside the shoulders.
 Faces (eyes, nostrils, a gazelle's eye stripes and blaze, noses) and the gazelle's flank band are drawn per pixel
 from the point on the animal at rest (`opos` is the rig's own coordinates for fauna; `pat.z` says which pattern:
-1 flank band, 2 bison wool, 10/20/30 the face of a gazelle, bison or deer). Coats are lit with a little wrap and
-scatter (`shade`, `MAT_FAUNA`), so dark animals are not black in shade. Which grazer a
-piece belongs to rides in its pivot (`uv.x` + 10 for deer and antelope only, + 20 for bison only). Legs fold at the
+1 flank band, 2 bison wool, 3 zebra stripes and the wildebeest's bands, 10/20/30 the face of a gazelle, bison or deer). Coats are lit with a little wrap and
+scatter (`shade`, `MAT_FAUNA`), so dark animals are not black in shade. Which build a
+piece belongs to rides in its pivot (`uv.x` + 10 the deer's, + 20 the bison's, + 30 the hunters'); the kind of a
+large animal is in instance bits 15-18 and its hunt in bits 19-25. Legs fold at the
 knee and hock as they swing. Four deer in ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
 --ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
 positions (see the test in `src/forest.rs`).
