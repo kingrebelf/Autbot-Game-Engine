@@ -98,7 +98,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 82 | Turret | P1 | yes | 04.04 Defensive - weapon emplacements (no operator)/Turret | queued |
 | 83 | Spike Trap | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Spike Trap | queued |
 | 84 | Swinging Blade, Pendulum Axe | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Swinging Blade, Pendulum Axe | queued |
-| 85 | Security Camera | P1 | yes | 04.06 Security & surveillance/Security Camera | queued |
+| 85 | Security Camera | P1 | yes | 04.06 Security & surveillance/Security Camera | in review (modern v1.1b: bullet CCTV camera with pan/tilt patrol clips) |
 | 86 | Fan | P1 | yes | 04.08 Ambient motion props (bring scenes to life)/Fan | queued |
 | 87 | Workbench | P1 |  | 06.02 Crafting stations (survival-RPG)/Workbench | BUILT (modern v1.1b: steel-frame workbench, butcher-block top, pegboard, drawer and vise clips; damaged placeholder, revisit) |
 | 88 | Campfire, Cooking Station | P1 | yes | 06.02 Crafting stations (survival-RPG)/Campfire, Cooking Station | queued |
