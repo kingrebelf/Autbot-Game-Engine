@@ -931,7 +931,7 @@
   "wave": 2,
   "queue": 55,
   "folder": "03.02 Doors, gates, entries/Door - Locked",
-  "status": "in review (modern v1.2: stamped zinc hasp + laminated padlock; damaged placeholder)",
+  "status": "BUILT (modern v1.2b: pine shaker door + deadbolt, stamped hasp, laminated padlock; damaged placeholder, revisit)",
   "first_style": "modern"
  },
  {
@@ -1101,7 +1101,7 @@
   "wave": 2,
   "queue": 65,
   "folder": "03.05 Barriers & cover/Fence",
-  "status": "queued",
+  "status": "in progress (modern: galvanised chain-link panel kit with posts, gate)",
   "first_style": "modern"
  },
  {

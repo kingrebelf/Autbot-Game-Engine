@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: in review (style modern, pine shaker door with deadbolt, stamped hasp and laminated padlock, frame included, v1.2, 2026-12-10; damaged placeholder quality)
+- Status: BUILT (style modern, pine shaker door with deadbolt, stamped zinc hasp and laminated padlock, frame included, v1.2b, 2026-12-10; clean and worn BUILT, damaged placeholder quality, revisit; polish later: splinter volume, damaged LOD0 64k, close-up wood softness)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
