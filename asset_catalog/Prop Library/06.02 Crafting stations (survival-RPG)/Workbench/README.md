@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: in review (style modern, pine top + black steel workbench with vise, drawer and pegboard, v1.1, 2026-12-10; damaged placeholder quality)
+- Status: BUILT (style modern, steel-frame workbench with butcher-block top, pegboard, drawer and bench vise with clips, v1.1b, 2026-12-10; clean and worn BUILT, damaged placeholder quality, revisit; polish later: drawer dent, shelf break face, texture-only gouges, small hooks, kerf and tally marks, flowing vise casting)
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,
