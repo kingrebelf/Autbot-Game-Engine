@@ -67,7 +67,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | # | Item | Pri | Anim | Folder | Status |
 |---|---|---|---|---|---|
 | 53 | Door | P1 | yes | 03.02 Doors, gates, entries/Door | BUILT (modern v1.2: pine shaker door, all 3 states) |
-| 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | in progress (modern: pine shaker double door, based on the BUILT single door) |
+| 54 | Door | P1 | yes | 03.02 Doors, gates, entries/Door - Double | in review (modern: pine shaker double door v1.0) |
 | 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | queued |
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | BUILT (modern v1.2: industrial pine dining table, all 3 states) |
