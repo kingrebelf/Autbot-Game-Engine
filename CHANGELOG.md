@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Seasons by place
+- A floating thing that has come to rest (a log at the surface) now reports how deep it floats (`submerged` in
+  `get_entity`); it read 0 once the body fell asleep.
+
 ### Wind you can see
 - Gusts now run across the whole land, not only the grass at your feet: a travelling wave of paler, yellower sward
   crosses far meadows and hillsides, and the crowns of far woods lighten as the wind turns up their leaves. It is the

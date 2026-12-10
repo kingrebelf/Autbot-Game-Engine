@@ -364,20 +364,22 @@ impl Sim {
                 let Some(&i) = index.get(id) else { continue };
                 let e = &ents[i];
                 let rb = &mut self.world.bodies[s.body];
-                if rb.is_sleeping() {
-                    continue;
-                }
-                let m = rb.mass().max(1e-9);
                 let p = gv(rb.translation());
                 let rot = gq(rb.rotation());
                 let hh = half_height(e, rot);
                 let shape = shape_of(&e.mesh);
-                let size = [e.scale[0] as f64, e.scale[1] as f64, e.scale[2] as f64];
-                let volume = shape.volume(size.map(f64::abs)).max(mass_props(e).volume);
                 let sub = match env.sea_level {
                     Some(sea) if p.y - hh < sea && (env.ground)(p.x, p.z) < sea => shape.submerged((sea - (p.y - hh)) / (2.0 * hh)),
                     _ => 0.0,
                 };
+                // (a body at rest still lies in the water: a log asleep at the surface reports how deep it floats)
+                out.entry(*id).or_default().contact.submerged = sub;
+                if rb.is_sleeping() {
+                    continue;
+                }
+                let m = rb.mass().max(1e-9);
+                let size = [e.scale[0] as f64, e.scale[1] as f64, e.scale[2] as f64];
+                let volume = shape.volume(size.map(f64::abs)).max(mass_props(e).volume);
                 let air = air_density(env.air, p.y);
                 let fluid = WATER_DENSITY * sub + air * (1.0 - sub);
                 let g = env.g(p.y);
@@ -405,8 +407,6 @@ impl Sim {
                 }
                 rb.set_linear_damping(lin);
                 rb.set_angular_damping(ang);
-                let o = out.entry(*id).or_default();
-                o.contact.submerged = sub;
             }
             self.world.step();
         }
