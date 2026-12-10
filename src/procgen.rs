@@ -666,14 +666,19 @@ impl BodyData {
     }
 
     /// Hold a showcase climate (`ClimateRules::showcase_km`) to the land round the body's spawn at `lat`, `lon`
-    /// (degrees); beyond it the planet's own climate takes over. Nothing changes on a body without one.
+    /// (degrees); beyond it the planet's own climate takes over. The same for the home forest of a planet's own
+    /// climate (`ClimateRules::home_forest`). Nothing changes on a body without either.
     pub fn with_climate_home(mut self, lat: f64, lon: f64) -> BodyData {
         if let Some(c) = &self.climate
-            && c.showcase > 0.0
+            && (c.showcase > 0.0 || c.rules.home_forest)
         {
             let mut c2 = (**c).clone();
             c2.home = Some(crate::universe::dir_from_latlon(lat, lon).as_vec3());
-            c2.far_remap = c2.plan_far_remap(&self);
+            if c.showcase > 0.0 {
+                c2.far_remap = c2.plan_far_remap(&self);
+            } else {
+                c2.home_tm = c2.plan_home_tm();
+            }
             self.climate = Some(std::sync::Arc::new(c2));
         }
         self
@@ -1314,8 +1319,8 @@ pub const PRESETS: &[&str] = &["earthlike", "showcase", "earth", "moon", "desert
 /// (the lakes layer's smoothstep lo, hi, wavelength, seed). The band is narrow: a basin is filled all the way or
 /// not at all, as a half-filled one is a sheet of water a few metres deep, which from orbit was a shallow lake
 /// ringed with turquoise in the middle of the land.
-const SHOWCASE_SEA_SHIFT: f32 = 0.20;
-const SHOWCASE_SEA_DEPTH: f32 = 1100.0;
+pub const SHOWCASE_SEA_SHIFT: f32 = 0.20;
+pub const SHOWCASE_SEA_DEPTH: f32 = 1100.0;
 const SHOWCASE_LAKES: (f32, f32, f32, u32) = (-0.445, -0.435, 40000.0, 0x8c);
 
 /// Built-in recipes. `radius` scales the continent-sized features.

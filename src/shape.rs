@@ -381,7 +381,8 @@ impl Shape {
         if flat >= 1.0 {
             let x = 1.0 - 2.0 * ((flat - 1.0) / 3.0).min(1.0);
             let th = 0.5 + 0.6 * x * x.abs();
-            return 1.0 - 0.88 * smoothstep(th - 0.08, th + 0.08, f);
+            // (at 1 itself nothing: the noise goes a little past 1, where the old band from 1.02 lowered the hills)
+            return 1.0 - 0.88 * smoothstep(th - 0.08, th + 0.08, f) * ((flat - 1.0) * 8.0).min(1.0);
         }
         1.0 + 0.8 * (1.0 - flat) * (1.0 - smoothstep(0.42, 0.58, f))
     }
@@ -899,7 +900,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x462d2abbd9d0ddb5), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; and with belt_source)
+        ("biomes", 0xf478999672aa5a64), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; and when flatness 1 stopped lowering the hills where the level-country noise passes 1.02)
     ];
 
     #[test]

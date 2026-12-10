@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The default world from orbit: climate bands, oceans and cloud shadows
+- The world a game starts in without a scene is no longer one forest from pole to pole. Terra has every biome in
+  its climate: rainforest and savanna round the equator, beige desert belts, temperate land, taiga, tundra and ice
+  caps, and its continents stand in a wider, deeper ocean (about 39% land on the default seed, was 56%).
+- The spawn is where it was, with the same land for 8 km round it, the same lake and the same walkable temperate
+  forest: the climate there is held to the broadleaf woods (`climate.home_forest`) and gives way to the planet's
+  own 7 to 29 km out. Scenes saved without a universe (such as `scenes/vertical_slice.json`) keep the old forest
+  planet and look as before.
+- The clouds seen from above cast shadows on the land, offset along the sun, fading in from about 8 km up.
+- No faint olive cells along the rivers from orbit (a corner of the coarse far grid that lay in a river took the
+  woods off its whole cell).
+- Planets with biomes no longer have their hills lowered in odd patches where the "level country" noise ran past its
+  usual range with the flatness knob at its neutral 1.
+
 ### Smooth heads for the grazers
 - The bison's head is one smoothly shaded loft from the poll to the broad muzzle instead of three egg shapes, with
   a broad, dark, curly mop over the forehead that runs on into the hump. Its eye sits in a darker socket under a

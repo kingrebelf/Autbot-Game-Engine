@@ -373,6 +373,55 @@ impl Universe {
         }
     }
 
+    /// The world a game starts in without a scene: `default_system` with the home planet's biomes following
+    /// its climate (latitude bands, rain belts, deserts, ice caps) and more sea, as on the showcase planet, while
+    /// the land round the spawn stays as `default_system` has it (see `fit_home_world`). Scenes saved without a
+    /// universe still get `default_system`, the forest planet, so they look as they always did.
+    pub fn new_world(seed: u32, radius: f64, home_sea: f32) -> Universe {
+        let mut u = Universe::default_system(seed, radius);
+        u.fit_home_world(seed, home_sea);
+        u
+    }
+
+    /// Give the home planet (an earthlike one) the climate and seas of `new_world`, keeping its spawn: the site
+    /// `default_system`'s forest planet would choose, with the same land within `HOME_KEEP` metres of it. The
+    /// continents come in later (by the showcase's `SHOWCASE_SEA_SHIFT`, less if the spawn is nearer a coast than
+    /// that allows) over a deeper sea bed, and the climate round the spawn is the home forest
+    /// (`ClimateRules::home_forest`).
+    pub fn fit_home_world(&mut self, seed: u32, home_sea: f32) {
+        let mut plain = self.clone();
+        let Some(i) = plain.system().and_then(|sys| sys.bodies.iter().position(|b| b.name == self.home)) else { return };
+        if let Some(b) = plain.system_mut().and_then(|sys| sys.bodies.get_mut(i)) {
+            (b.terrain, b.biome, b.biomes, b.climate, b.spawn, b.shape, b.flora) = (None, None, None, None, None, None, None);
+            b.preset = "earthlike".into();
+        }
+        let Ok(c) = Cosmos::build(plain, seed, home_sea) else { return };
+        let sp = c.pick_spawn(c.home);
+        let data = &c.bodies[c.home].data;
+        let Some((mut t, _)) = procgen::preset("earthlike", data.radius) else { return };
+        // how far the continents layer's noise stays above its top (where the land is whole) round the spawn
+        let l = data.layers[0];
+        let site = Site::new(c.home, data.radius, sp[0], sp[1]);
+        let mut m = f32::MAX;
+        for k in 0..2000 {
+            let (a, r) = (k as f64 * 2.399, HOME_KEEP * ((k as f64 + 0.5) / 2000.0).sqrt());
+            let p = procgen::WPos::from_d(site.dir(r * a.cos(), r * a.sin()) * data.radius);
+            m = m.min(procgen::fbm3(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits()) - l.v[2]);
+        }
+        let shift = (m - 0.01).clamp(0.0, procgen::SHOWCASE_SEA_SHIFT);
+        t.layers[0].lo += shift;
+        t.layers[0].hi += shift;
+        t.layers[0].amplitude = procgen::SHOWCASE_SEA_DEPTH;
+        if let Some(b) = self.system_mut().and_then(|sys| sys.bodies.get_mut(i)) {
+            b.preset = "earthlike".into();
+            b.terrain = Some(t);
+            b.biome = None;
+            b.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+            b.climate = Some(crate::biomes::ClimateRules { home_forest: true, ..Default::default() });
+            b.spawn = Some(sp);
+        }
+    }
+
     #[allow(dead_code)]
     pub fn system(&self) -> Option<&StarSystem> {
         self.galaxies.get(self.active[0])?.systems.get(self.active[1])
@@ -381,6 +430,9 @@ impl Universe {
         self.galaxies.get_mut(self.active[0])?.systems.get_mut(self.active[1])
     }
 }
+
+/// `Universe::fit_home_world`: the land within this many metres of the spawn is kept as it was.
+pub const HOME_KEEP: f64 = 8000.0;
 
 /// Kepler's third law: seconds for one orbit of semi-major axis `a` (m) around a mass (kg).
 pub fn kepler_period(a: f64, parent_mass: f64) -> f64 {
@@ -874,6 +926,14 @@ impl Cosmos {
         if !b.biome.vegetation {
             return [0.0, 0.0];
         }
+        // (a home forest is the forest planet's look round its spawn: look for the site that planet would choose)
+        let plain;
+        let b = if b.climate.as_ref().is_some_and(|c| c.rules.home_forest) {
+            plain = procgen::BodyData { climate: None, biome: procgen::Biome::default(), ..(**b).clone() };
+            &plain
+        } else {
+            b
+        };
         let mut best = (f32::MIN, [0.0, 0.0]);
         let mut rng = procgen::Rng::new(b.seed as u64 ^ 0x51be);
         for n in 0..3000 {
