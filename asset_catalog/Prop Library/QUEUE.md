@@ -28,7 +28,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | parked (medieval v1.2 placeholder: crisp planishing facets, sculptural fleur flanges, brighter satin, shared maps) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
-| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | on hold (modern v1.0 not good enough; rebuild with gun-forge once Moon-Pie is free) |
+| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern v2.0: gun-forge rebuild, 1 Moon-Pie GPU at a time) |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | on hold (modern v1.0 too blocky; rebuild with gun-forge once Moon-Pie is free) |
 | 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (build with gun-forge once Moon-Pie is free) |
 | 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
@@ -71,7 +71,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 55 | Door | P1 |  | 03.02 Doors, gates, entries/Door - Locked | queued |
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | in review (modern: pine lining + architrave v1.2) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | in review (modern: industrial dining table v1.0) |
-| 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | queued |
+| 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | in progress (modern: dining chair matching the Table) |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | queued |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | in review (modern: wall-mounted bulkhead light v1.1) |
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
