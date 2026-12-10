@@ -3719,7 +3719,11 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
     let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
-    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, 0.0, t.x, t.y, t.z, 0.0] };
+    // (the weights of the four rocks, two to a float in 8-bit steps: veg.wgsl rock_pick gives each loose stone the
+    // shape of one of them)
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round();
+    let (wa, wb) = (q(w[0]) + 256.0 * q(w[1]), q(w[2]) + 256.0 * q(w[3]));
+    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
@@ -3727,7 +3731,7 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
     let t = (Vec3::ONE + t) * rk - Vec3::ONE;
-    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, 0.0, t.x, t.y, t.z, 0.0]
+    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb]
 }
 
 #[cfg(test)]
@@ -3838,6 +3842,36 @@ mod rock_tests {
             assert!(wgsl.contains(&s), "terrain.wgsl no longer has {s}");
         }
         assert!(wgsl.contains("smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x)"));
+    }
+
+    /// The loose stones that take the habit of their rock (veg.wgsl rock_shape) are named there by number, and the
+    /// rock weights ride in the tile record two to a float.
+    #[test]
+    fn stones_take_their_rock() {
+        use crate::treegen::{ARCH_BOULDER, ARCH_DRYBOULDER, ARCH_DRYSTONE, ARCH_ROCK};
+        let wgsl = include_str!("../shaders/veg.wgsl");
+        let s = format!("(ai == {ARCH_ROCK}u || ai == {ARCH_BOULDER}u || ai == {ARCH_DRYSTONE}u || ai == {ARCH_DRYBOULDER}u)");
+        assert!(wgsl.contains(&s), "veg.wgsl no longer has {s}");
+        // (stone_rk in veg.wgsl repeats the rock colours and tone)
+        let v = |c: Vec3| format!("vec3f({:.2}, {:.2}, {:.2})", c.x, c.y, c.z);
+        let sand = (ROCK_SAND_BUFF + ROCK_SAND_RED) * 0.5;
+        let s = format!("{} * w.x + {} * w.y + {} * w.z + {} * w.w", v(ROCK_GRANITE), v(ROCK_LIME), v(sand), v(ROCK_BASALT));
+        assert!(wgsl.contains(&s), "veg.wgsl stone_rk is not {s}");
+        assert!(wgsl.contains(&format!("(lum - 1.0) * {STONE_TONE:.1})")), "veg.wgsl stone_rk tone");
+        let s = Settings::default();
+        let (cosmos, sites) = build_cosmos(Universe::default_system(s.seed, s.planet_radius as f64), &s).unwrap();
+        let b = cosmos.home;
+        let d = &cosmos.bodies[b].data;
+        for (x, z) in [(0.0, 0.0), (40_000.0, -25_000.0), (-60_000.0, 70_000.0)] {
+            let dir = sites[b].dir(x, z);
+            let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY };
+            let c = tile_climate(d, &[], &geo);
+            let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
+            for k in 0..4 {
+                assert!((back[k] / 255.0 - w[k]).abs() < 0.003, "{k}: {back:?} {w:?}");
+            }
+        }
     }
 
     #[test]

@@ -464,7 +464,15 @@ same dial): a field with features 50 to 100 m across makes groves, clearings and
 the rest. Hollows (ground lower than its surroundings 40 m away, `hollow_at`), river banks and lake shores carry
 more trees, shrubs and undergrowth, ridges and steep slopes fewer; in dry biomes the effect is three times as
 strong, so a desert's trees and shrubs stand in its washes. Large boulders (`big_prop_at`) follow the variant's
-`rocks` multiplier like the loose stones: none in a dune sea, many on stone pavement.
+`rocks` multiplier like the loose stones: none in a dune sea, many on stone pavement. Below a cliff (ground 10 to
+16 m higher 18 m away, `under_cliff`) there are block fields: more boulders, bigger, each with one to three smaller
+blocks lying round it. Stones and boulders take the habit of the region's rock: each tile's record (`tile_climate`,
+TileAux a.w and b.w) carries the four rock weights of `rock_kind`, each stone draws its rock from them by its own
+seed, and the vertex shader (`rock_shape` in veg.wgsl) pulls the jointed boulder mesh towards a rounded woolsack
+(granite), a squared block (limestone), a flat slab (sandstone) or a broken six-sided column lying on a face
+(basalt), keeping some of its own lumps. Their colour was already the region's rock (TileAux b.rgb). A flatter
+shape keeps its top where the boulder's was (0.46 r above the centre), so a stone set deep reaches less deep rather
+than sinking out of sight. A block-field boulder too big for the trees round it falls back to the ordinary size.
 
 **Flora dials: plants outside the usual.** A body can carry a `flora` block (saved with the body and in scenes,
 like `climate`) that makes its plants bigger, smaller, denser or of other kinds than the biomes say. Everything
@@ -550,11 +558,16 @@ animal that one of them scared off stays away, wary and not grazing (deer and hu
 hunters lie from the herd's middle), from which the shader times a cycle of 2.5 to 4 minutes (`gz_hunt`): the
 hunters stand and look about, creep half way in, low, and in three cycles in five dash on through the herd's place,
 then walk back; the herd looks up during the stalk and bolts 45 m away from them at the dash, drifting back as they
-leave. Zebras and wild asses use the deer's build drawn as a horse (deep barrel, thick neck, long head, long tail;
+leave. The shader has no terrain, so it moves them in a straight climb: each carries the rise of its way (`fauna::hunted`,
+in the yaw bits a large animal does not use), and the side the hunters lie up on is the one of eight round the herd
+whose ground keeps within 1 m of such a line (`HUNT_LINE_BUMP`; a herd with none has no hunters). Zebras and wild asses use the deer's build drawn as a horse (deep barrel, thick neck, long head, long tail;
 zebra stripes per pixel), elk, caribou, small deer and mountain goats the deer's build with their own proportions;
-wildebeest and musk-oxen the bison's (slim and long-legged with faint bands; low, shaggy to the ground with horns
-hooked down); wolves and big cats have a third build of their own (`hunter` in fauna.rs: lean deep-chested trunk,
-wedge head and pointed ears, bushy tail; the cat longer and lower, round-headed, with a long thin tail). Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
+wildebeest and musk-oxen the bison's (slim and long-legged with a long face, cow-like horns and faint soft bands;
+low and humped, a shaggy skirt to the knees, horns from a pale boss down the cheeks and hooked up: both horns are
+the bison's horn carried onto a path of their own, `gz_horn`); wolves and big cats have a third build of their own (`hunter` in fauna.rs: lean deep-chested trunk,
+wedge head and pointed ears, bushy tail; the cat longer, lower and heavier, deep-chested, with a thick neck, a broad round head with a short muzzle and
+small round ears, heavy forelegs and a long thin dark-tipped tail). The zebra and the wild ass have a long, deep,
+blunt equine head and an upright mane. Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
 build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of their own on the same moving parts
 (`bison` in fauna.rs: a lofted trunk with the hump, a low head that hinges at the poll, horns, beard, jointed
 legs, a tufted tail; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel).

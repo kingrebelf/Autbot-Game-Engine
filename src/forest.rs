@@ -1119,6 +1119,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
 
 /// Fraction of the ground-cover lattice cells reserved for large props (boulders, deadwood, stumps).
 const BIG_SLICE: f32 = 0.035;
+/// Share of the ground-cover cells under a cliff that hold a fallen block (a block field; forest.rs under_cliff).
+const BLOCK_FIELD: f32 = 0.025;
 const OUTCROP_SLICE: f32 = 0.24;
 
 /// Lattices of the streaming layers (must match `Forest::configure`).
@@ -1287,8 +1289,21 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                         let k = body.flora.as_ref().map(|f| f.at(Some(&zw)).variation).unwrap_or(1.0);
                         c.vary_at(zw.0, &zw.1, crate::biomes::Climate::variant(cp), k).rocks
                     }).unwrap_or(1.0);
+                    // (a block field: below a cliff the blocks that fell from it lie scattered over the ground, single
+                    // boulders often bigger than any the weather leaves; a cliff is ground 10 to 16 m higher 18 m off)
+                    let under_cliff = if rests > 0.0 {
+                        let mut rise = 0.0f32;
+                        for k in 0..4 {
+                            let a = (k as f32 + r3) * std::f32::consts::FRAC_PI_2;
+                            let d = (dir * radius + geo.frame.x_axis * (a.cos() * 18.0) as f64 + geo.frame.z_axis * (a.sin() * 18.0) as f64).normalize();
+                            rise = rise.max(body.height_dir(d, stamps) - h);
+                        }
+                        procgen::smoothstep(10.0, 16.0, rise)
+                    } else {
+                        0.0
+                    };
                     let big: [(u32, f32); 5] = [
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1) * rests * rocks_k / BIG_SLICE).min(0.5)),
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1 + BLOCK_FIELD * under_cliff) * rests * rocks_k.max(under_cliff) / BIG_SLICE).min(0.6)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
                         (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
@@ -1316,8 +1331,15 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     let hits_tree = |a: Vec2, b: Vec2, r: f32| trees.iter().any(|t| seg_dist(*t, a, b) < r + 0.55);
                     match arch {
                         ARCH_BOULDER => {
-                            let scale = Instance::quantize_scale((0.5 + 1.0 * t) * body.flora.as_ref().map(|f| f.base.rock_scale).unwrap_or(1.0));
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 2.3 * scale) {
+                            let rs = body.flora.as_ref().map(|f| f.base.rock_scale).unwrap_or(1.0);
+                            let at = Vec2::new(here.x, here.z);
+                            // (a fallen block is bigger than the weather's boulders, unless a tree stands too close for it:
+                            // then it is an ordinary boulder, not none)
+                            let mut scale = Instance::quantize_scale((0.5 + 1.0 * t + 0.6 * under_cliff * r2) * rs);
+                            if under_cliff > 0.0 && hits_tree(at, at, 2.3 * scale) {
+                                scale = Instance::quantize_scale((0.5 + 1.0 * t) * rs);
+                            }
+                            if hits_tree(at, at, 2.3 * scale) {
                                 break 'prop;
                             }
                             // (frost ground: about two boulders in three are angular blocks split off by frost; in a sand
@@ -1329,8 +1351,22 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                 break 'prop;
                             }
                             let sink = 0.12 + 0.75 * procgen::smoothstep(0.7, 1.0, sandy);
-                            out.push(Instance::tilted(here - Vec3::Y * sink * scale, if dry_stones.0 { ARCH_DRYBOULDER } else { arch }, rot, scale, tilt_n));
+                            let stone = if dry_stones.0 { ARCH_DRYBOULDER } else { arch };
+                            out.push(Instance::tilted(here - Vec3::Y * sink * scale, stone, rot, scale, tilt_n));
                             keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
+                            // (in a block field, smaller blocks lie round it where they broke off on landing)
+                            if under_cliff > 0.5 {
+                                for k in 0..(1 + (r3 * 3.0) as u32) {
+                                    let ang = rnd(0x1b0 + k) * std::f32::consts::TAU;
+                                    let rr = (2.2 + 1.0 * rnd(0x1b8 + k)) * scale + 1.0;
+                                    let g = ground(ang.cos() * rr, ang.sin() * rr);
+                                    let fs = Instance::quantize_scale(scale * (0.3 + 0.35 * rnd(0x1c0 + k)));
+                                    if !hits_tree(Vec2::new(g.x, g.z), Vec2::new(g.x, g.z), 2.3 * fs) {
+                                        out.push(Instance::tilted(g - Vec3::Y * 0.15 * fs, stone, rnd(0x1c8 + k), fs, tilt_n));
+                                        keep_clear.push((to_body(g), to_body(g), 2.0 * fs));
+                                    }
+                                }
+                            }
                             // What gathers at the foot of a stone: drifted leaves or cones under trees,
                             // ranker grass in the open where nothing grazes or mows right up to it.
                             if !barren && !dry_stones.0 {
@@ -1893,6 +1929,83 @@ mod site_tests {
                 for e in &b[..b.len().min(10)] {
                     println!("    {:3}  {}", e.0, cam(e.1, e.2, back));
                 }
+            }
+        }
+    }
+
+    /// Where the boulders of each rock lie (and the trees named in TREES) around a site, for pointing cameras:
+    /// the tiles that hold most, in site coordinates.
+    /// `SITE=-5.221,-142.5125 SHOWCASE=2.5 SEED=244 SPAN=4000 TREES=kapok,date_palm,spruce cargo test --release prop_map -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn prop_map() {
+        use crate::terrain::dir_to_face_uv;
+        use crate::universe::{Cosmos, Universe};
+        let (lat, lon): (f64, f64) = match std::env::var("SITE") { Ok(v) => { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) } _ => (-5.221, -142.5125) };
+        let span: f64 = std::env::var("SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(3000.0);
+        let seed: u32 = std::env::var("SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(244);
+        let trees: Vec<String> = std::env::var("TREES").map(|v| v.split(',').map(|s| s.to_string()).collect()).unwrap_or_default();
+        let mut u = Universe::default_system(seed, 320_000.0);
+        let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+        let km = std::env::var("SHOWCASE").ok().and_then(|v| v.parse().ok()).unwrap_or(2.5);
+        terra.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        terra.climate = Some(crate::biomes::ClimateRules { showcase_km: km, ..Default::default() });
+        let cosmos = Cosmos::build(u, seed, 40.0).unwrap();
+        let site = cosmos.site(cosmos.home, lat, lon);
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        // name -> (count, x, z) per tile
+        let mut best: std::collections::BTreeMap<String, Vec<(usize, i32, i32)>> = Default::default();
+        for (layer, tile, cell) in [(0u8, TREE_TILE, TREE_CELL), (1, GROUND_TILE, GROUND_CELL)] {
+            let (depth, cells) = lattice_of(body.radius, tile, cell);
+            let mut seen = std::collections::HashSet::new();
+            // (SKIP: every n-th tile, to look further)
+            let skip: f64 = std::env::var("SKIP").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+            let n = (span / tile / skip) as i32;
+            for j in -n..=n {
+                for i in -n..=n {
+                    let (x0, z0) = (i as f64 * tile * skip, j as f64 * tile * skip);
+                    let d0 = site.dir(x0, z0);
+                    let (face, uu, vv) = dir_to_face_uv(d0);
+                    let s = 2.0 / (1u64 << depth) as f64;
+                    let key = TileKey { layer, face: face as u8, x: ((uu + 1.0) / s) as u32, y: ((vv + 1.0) / s) as u32 };
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    let geo = tile_geo(face, depth, key.x, key.y, body.radius);
+                    let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
+                    let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
+                    let mut per: std::collections::BTreeMap<String, (usize, i32, i32)> = Default::default();
+                    for inst in generate_tile(key, depth, cells, &body, &[]) {
+                        let p = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
+                        let name = match inst.arch() {
+                            ARCH_BOULDER | ARCH_DRYBOULDER | ARCH_FROSTBLOCK => {
+                                // (under a cliff: a block field, as forest.rs under_cliff finds one)
+                                let up = p.normalize();
+                                let h = body.height_dir(up, &[]);
+                                let rise = (0..4).map(|k| {
+                                    let a = k as f64 * std::f64::consts::FRAC_PI_2;
+                                    body.height_dir((up * body.radius + geo.frame.x_axis * a.cos() * 18.0 + geo.frame.z_axis * a.sin() * 18.0).normalize(), &[]) - h
+                                }).fold(0.0f32, f32::max);
+                                format!("{}/{}", if rise > 12.0 { "blockfield" } else { "boulder" }, body.rock_name(crate::procgen::WPos::from_d(up * body.radius)))
+                            }
+                            a if layer == 0 && trees.iter().any(|t| t == tree_name(a)) => tree_name(a).to_string(),
+                            _ => continue,
+                        };
+                        let rel = p - d0 * body.radius;
+                        let e = per.entry(name).or_insert((0, (x0 + rel.dot(east)) as i32, (z0 + rel.dot(south)) as i32));
+                        e.0 += 1;
+                    }
+                    for (k, v) in per {
+                        best.entry(k).or_default().push(v);
+                    }
+                }
+            }
+        }
+        for (k, b) in best.iter_mut() {
+            b.sort_by_key(|e| (std::cmp::Reverse(e.0), e.1.abs() + e.2.abs()));
+            println!("{k}: {} in {} tiles; most in a tile (count, x, z of one):", b.iter().map(|e| e.0).sum::<usize>(), b.len());
+            for e in &b[..b.len().min(6)] {
+                println!("    {:3}  {} {}", e.0, e.1, e.2);
             }
         }
     }

@@ -403,7 +403,7 @@ pub fn species_catalog() -> Vec<Species> {
     };
     let spruce = Species {
         height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.02, crown_start: 0.14, trunk_frac: 1.0,
-        limbs: 84, limb_angle: 0.0, limb_len: 0.23, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
+        limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
     vec![
@@ -763,7 +763,8 @@ impl<'a> Gen<'a> {
             let az = rot0 + k as f32 * 2.4 + self.rng.range(-0.3, 0.3);
             let hz = Vec3::new(az.cos(), 0.0, az.sin());
             let (pitch, len, b0, b1) = if spruce {
-                (-0.45 + 1.1 * tt * tt, h * sp.limb_len * (1.0 - tt).powf(0.8) * self.rng.range(0.76, 1.12) + 0.4, -sp.droop * 1.4, sp.up * 1.5)
+                // (a clean, narrow cone: the boughs shortening steadily to a slim spire, little ragged variation between them)
+                (-0.45 + 1.1 * tt * tt, h * sp.limb_len * (1.0 - tt).powf(0.95) * (1.0 - 0.18 * smooth01((tt - 0.75) / 0.25)) * self.rng.range(0.88, 1.08) + 0.4 * (1.0 - tt), -sp.droop * 1.4, sp.up * 1.5)
             } else {
                 (0.05 + 0.75 * tt, h * sp.limb_len * (1.0 - 0.6 * tt) * self.rng.range(0.7, 1.15), sp.up * 0.4, sp.up)
             };
@@ -1216,6 +1217,22 @@ impl<'a> Gen<'a> {
                 }
             }
         }
+        if !fan && !fern && sp.limbs > 40 {
+            // A date palm's stem is clad in the stubs of its old leaf bases, cut or broken off: stout, flat-ended,
+            // pointing out and up in close spirals, so the outline of the stem is knobbed, not a smooth pole.
+            let n = ((tl * 0.8) / 0.03) as u32;
+            for k in 0..n {
+                let t = 0.18 + 0.80 * (k as f32 + self.rng.range(0.0, 0.5)) / n as f32;
+                let (p, r, d) = sample_path(&trunk, t);
+                let az = az0 + k as f32 * 2.39996;
+                let hz = Vec3::new(az.cos(), 0.0, az.sin());
+                let out = (hz * 0.75 + d * 0.66).normalize();
+                let len = self.rng.range(0.10, 0.16) * (0.8 + 0.4 * t);
+                let rb = r * self.rng.range(0.26, 0.34);
+                let foot = p + hz * r * 0.82;
+                self.sk.brs.push(Br { pts: vec![(foot, rb), (foot + out * len * 0.6, rb * 0.85), (foot + out * len, rb * 0.7)], level: 3, flare: 0.0, collar: 0.0 });
+            }
+        }
         self.sk.brs.push(Br { pts: trunk, level: 0, flare: 0.0, collar: 0.0 });
     }
 
@@ -1485,6 +1502,46 @@ const LOD1: Detail = Detail { lod: 1, sides: [8, 4, 3, 0], step: [2, 2, 2, 3], c
 /// Bark vertices carry their tint in a unorm8, scaled by this so young twigs can be
 /// brighter than the trunk (veg.wgsl and the impostor baker multiply it back).
 pub const BARK_TINT: f32 = 1.0 / 1.5;
+
+/// The stout conical thorns of a kapok's stem, as real cones standing out of it (the bark texture has only their
+/// bosses): grey-brown, broad at the foot, a little upturned, thick on the lower stem and thinning out upwards.
+/// Only on the nearest mesh, where one can see a silhouette; from 1.5 m up to a third of the tree.
+fn kapok_thorns(mesh: &mut Mesh, pts: &[(Vec3, f32)], sp: &Species, ao: &dyn Fn(Vec3) -> f32) {
+    let rng = Rng::new(sp.seed as u64 ^ 0x7e0a);
+    let top = (sp.height * 0.33).min(pts[pts.len() - 1].0.y);
+    let n = 340;
+    for _ in 0..n {
+        // thicker low down
+        let y = 1.5 + (top - 1.5) * rng.range(0.0, 1.0).powf(1.6);
+        let k = pts.iter().position(|q| q.0.y > y).unwrap_or(pts.len() - 1).max(1);
+        let (a0, a1) = (pts[k - 1], pts[k]);
+        let t = ((y - a0.0.y) / (a1.0.y - a0.0.y).max(1e-3)).clamp(0.0, 1.0);
+        let (ax, r) = (a0.0.lerp(a1.0, t), a0.1 + (a1.1 - a0.1) * t);
+        let ang = rng.range(0.0, std::f32::consts::TAU);
+        let out = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let size = rng.range(0.7, 1.3) * (1.0 - 0.35 * (y - 1.5) / (top - 1.5).max(1.0));
+        let (len, br) = (0.085 * size, 0.042 * size);
+        let foot = ax + out * (r * 0.97);
+        let dir = (out + Vec3::Y * 0.25).normalize();
+        let tip = foot + dir * len;
+        let side = Vec3::Y.cross(out).normalize_or_zero();
+        let up = dir.cross(side).normalize_or_zero();
+        let col = Vec3::new(0.78 * BARK_TINT, 0.0, 0.0);
+        let shade = ao(foot);
+        let base = mesh.vertices.len() as u32;
+        let sides = 5;
+        for j in 0..sides {
+            let a = j as f32 / sides as f32 * std::f32::consts::TAU;
+            let rad = side * a.cos() + up * a.sin();
+            let p = foot + rad * br - dir * 0.01;
+            mesh.vert_ex(p, (rad * 0.8 + dir * 0.6).normalize(), col, 0.0, [0.37 + 0.02 * a.cos(), 0.21 + 0.02 * a.sin()], MAT_BARK, shade, 0, crate::vegtex::SURF_KAPOK);
+        }
+        let tip_i = mesh.vert_ex(tip, dir, col * 0.6, 0.0, [0.37, 0.21], MAT_BARK, shade, 0, crate::vegtex::SURF_KAPOK);
+        for j in 0..sides {
+            mesh.tri(base + j, base + (j + 1) % sides, tip_i);
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct TubeStyle {
@@ -1944,6 +2001,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             let mut upper = vec![(jp, jr)];
             upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
             tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
+            if sp.bark == crate::vegtex::SURF_KAPOK {
+                kapok_thorns(&mut mesh, &b.pts, sp, &ao_wood);
+            }
             // Rain gathers in every fork and runs down the stem below it: a dark, damp track on that side.
             let forks: Vec<(Vec3, Vec3, f32)> = sk.brs.iter().filter(|c| c.level == 1 && c.pts.len() > 1 && c.collar > 0.0).map(|c| {
                 let o = c.pts[1].0 - c.pts[0].0;
@@ -3157,3 +3217,4 @@ mod tests {
         }
     }
 }
+

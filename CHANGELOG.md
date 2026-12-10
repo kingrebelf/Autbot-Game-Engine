@@ -22,6 +22,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
 - The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
 
+### Stones of their own rock, block fields, and animal polish
+- Loose stones and boulders take the colour and shape of the region's rock: rounded granite boulders, pale squared
+  limestone blocks, flat red sandstone slabs, dark basalt columns lying on their side. Where two rocks meet, the
+  stones are a mix, each in its own rock's colour.
+- Below cliffs, block fields: more and bigger boulders, with smaller blocks lying round them where they broke off. A
+  fallen block with a tree too close for its size is an ordinary boulder instead of none.
+- A flat stone keeps its top where a round one's would be, so no slab sinks out of sight and leaves only its shadow.
+- Wildebeest: the dark bands over the forehand show again at 30 m, with a short black mane, a longer beard under the
+  face, and a deeper chest above lighter, lower hindquarters.
+- The big cat's head is rounder and its neck runs smoothly into the shoulders, slimmer and carried forward, the head
+  no higher than the back. It now walks with a looser, longer stride, its head low and nodding and its spine swinging
+  from side to side.
+- Kapok stems carry real thorns that stand out of the bark, date palms are clad in the stubs of old leaf bases, and
+  spruces have a cleaner, narrower cone up to a slim spire.
+
 ### Seasons by place
 - The seasons follow the hemisphere: the `season` setting is the north's, the southern hemisphere is half a year on,
   so from orbit one half of the planet is bare and snowy while the other is green.
@@ -46,6 +61,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of strolling straight back.
 - The bison's face is shorter under a bigger woolly mop and beard, so it no longer reads as a cow from the side;
   the gazelle's face and flank markings soften with distance instead of looking painted on.
+- The new animals look more like themselves: big cats are heavy and low (deep chest, thick neck, short broad muzzle,
+  small round ears, heavy forelegs, a long thin dark-tipped tail) instead of fox-like; wild asses have a long, deep
+  equine head with an upright dark mane, a dun-grey coat with the dark stripe down the back and a pale muzzle;
+  musk-oxen hang a long shaggy skirt to the knees under humped shoulders, their horns sweeping down from a pale boss
+  and hooking up; wildebeest have a long face, horns curved like a cow's, slim legs and only faint soft bands.
+- Wolves and big cats no longer vanish into the ground on a stalk or a charge: hunters and the herd they chase now
+  follow the rise of the land along their line, and the hunters lie up on the side of the herd where that line is even.
 
 ### Wind you can see
 - Gusts now run across the whole land, not only the grass at your feet: a travelling wave of paler, yellower sward
