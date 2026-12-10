@@ -500,7 +500,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             }
             // the tributaries (river_trib in planet.wgsl)
             let xr = max(land + l.w.w - sea, vec3f(0.0));
-            let upr = smoothstep(vec3f(8.0 * l.x.x), vec3f(16.0 * l.x.x), xr * xr / (xr + 4.0 * l.x.x));
+            let upr = smoothstep(vec3f(8.0 * l.x.x), vec3f(16.0 * l.x.x), xr * xr / (xr + 4.0 * l.x.x)) * trib_near();
             var trib = and3(and3(reach, abs(sd0) <= vec3f(900.0)), upr > vec3f(0.0));
             var dt = vec3f(1e30);
             if (any(trib)) {
@@ -663,6 +663,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     // Fade noise detail finer than the grid can show at this distance (a
     // function of position only, so neighbouring nodes agree on shared edges).
     g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+    g_tribd = g_lmin * 128.0;
     let is_shadow = P.params.y == 1u;
     // Border vertices reach a little into the neighbouring node. Neighbours compute the
     // shared edge from different origins, so without the overlap rounding leaves hairline
@@ -686,6 +687,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
             g = gm;
             gp = node_grid(node, g);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
             h = node_height(b, slot, s, g, k, gp.wp);
         } else if (k > 0.0 && shape_on(b)) {
@@ -694,6 +696,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         if (is_edge) {
             gp = node_grid(node, g + edge * 0.04);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
             h = node_height(b, slot, s, g + edge * 0.04, k, gp.wp);
         }
@@ -727,6 +730,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
                 g = gm;
                 gp = node_grid(node, g);
                 g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+                g_tribd = g_lmin * 128.0;
                 t1 = tangent_x(gp.dir);
                 t2 = cross(gp.dir, t1);
             }

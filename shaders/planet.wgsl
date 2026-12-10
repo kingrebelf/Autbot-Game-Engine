@@ -503,7 +503,14 @@ fn river_cut(l: Layer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32) 
 // Tributaries: a second network of lines that joins a river from one side (see river_trib in procgen.rs, its twin).
 // `side`: the signed distance to the river (1e9 with its sign where it is far), `sd0` the same without the bends.
 // Returns the distance to the tributary's line as river_cut takes it, or 1e30.
-fn river_trib(p: WPos, up: vec3f, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r: f32) -> f32 {
+// How far the camera is from the point being worked out (m), for the tributaries: 0 (the default, and on the CPU)
+// works them out everywhere. The terrain and the water set it, so only the land near the camera pays for them: they
+// narrow and fill in from 1.1 km out and are gone by 1.5 km (the far terrain shows only the main rivers).
+var<private> g_tribd: f32 = 0.0;
+fn trib_near() -> f32 { return 1.0 - smoothstep(1100.0, 1500.0, g_tribd); }
+
+fn river_trib(p: WPos, up: vec3f, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r0: f32) -> f32 {
+    let up_r = up_r0 * trib_near();
     if (rv <= 0.0 || abs(sd0) > 900.0 || up_r <= 0.0) { return 1e30; }
     let allow = smoothstep(-wj, 0.0, side * select(-1.0, 1.0, sel >= 0.0)) * (1.0 - smoothstep(550.0, 900.0, abs(sd0))) * smoothstep(0.45, 0.60, abs(sel)) * up_r;
     if (allow <= 0.0) { return 1e30; }

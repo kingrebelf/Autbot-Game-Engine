@@ -16,7 +16,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rivers in the hills fall in steps: level stretches and then a 7 m drop, a waterfall over a cliff where the land
   is steep (a sheet of white water, a churning plunge pool below and mist at its foot) and rapids where it is gentle.
 - Rivers in the hills have tributaries: narrower streams that come down from one side every few kilometres and join the river
-  in a fork.
+  in a fork (drawn within about 1.5 km of you; the far land shows the main rivers).
 - Foam is soft and irregular everywhere: whitecaps are streaks that ride the swell's crests, the shore foam is a
   lace of bubbles and a plunge pool's foam runs off downstream in streaks (no more square cells of white).
 - Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
