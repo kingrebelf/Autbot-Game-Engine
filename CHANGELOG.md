@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The planet from orbit: no squares, ragged coasts, a patchwork tropics
+- From far off the share of conifers in the woods is read per pixel from the biome: no more faint darker-green
+  squares (a grid corner with more conifers than its neighbours) over the land from 1,000 km.
+- Coasts and lake shores seen from 30 to 1,000 km are ragged instead of chains of straight segments.
+- The tropics are a mosaic: rainforest cores with dry forest and savanna between them (about 40% / 36% / 15% of the
+  land within 15 degrees of the equator, was 54% / 21% / 12%), and in the dry half of the year, the local winter, the
+  savanna and dry woods go tan, so the belt is green on one side of the equator and tan on the other.
+- Snow and alpine rock crown only the highest ranges, along their crests: the far climate cools 1 unit per 5,500 m
+  plus 0.22 between 1,800 and 2,800 m (was 1 per 3,500 m), so mid-latitude hills over a kilometre are no longer
+  dotted white (snow-covered land between 30 and 60 degrees: 7.4% to 4.1%).
+
 ### Bison and gazelles that hold up close
 - Bison are built for themselves: one body from the small rump up to the hump and down to the chest, so the hump
   flows into the neck and back; the massive woolly head hangs low and reaches the grass when grazing; short black

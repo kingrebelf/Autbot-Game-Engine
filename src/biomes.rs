@@ -48,7 +48,7 @@ pub const SHOWCASE_SPAWN: [f64; 2] = [-5.2210, -142.5125];
 /// Temperature lost per metre of height in the showcase climate (the full scale over 1.6 km).
 pub const SHOWCASE_LAPSE: f32 = 1.0 / 1600.0;
 /// Temperature lost per metre of height beyond the showcase (`far_tm`).
-pub const FAR_LAPSE: f32 = 1.0 / 3500.0;
+pub const FAR_LAPSE: f32 = 1.0 / 5500.0;
 
 /// The climate beyond the showcase, drawn after Earth's: temperature by the angle of latitude (`phi` 0 at the
 /// equator, 1 at the pole), so the tropics run to about 20 degrees, deserts to 35, temperate land to 50, boreal
@@ -61,9 +61,12 @@ pub const FAR_LAPSE: f32 = 1.0 / 3500.0;
 pub fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, _d1: f32, _d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> (f32, f32) {
     // (no noise finer than the 32 km of d3, and the lowlands wetter over 300 m, not 80: the regions flow from orbit
     // instead of breaking into patches with every hill; d1 and d2 stay in the call for the twin's sake)
-    let m = 0.45 + wet0 + 0.40 * nm + 0.38 * (phi * 11.31).cos() - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
+    let m0 = 0.45 + wet0 + 0.40 * nm + 0.38 * (phi * 11.31).cos() - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
+    // (the wet tropics are a mosaic, not one rainforest: drier woodland and savanna between the wet cores, by the 32 km
+    // noise and the drier side of the continent noise; never so dry as desert)
+    let m = m0 - (1.0 - smoothstep(0.10, 0.22, phi)) * 0.6 * (m0 - 0.45).clamp(0.0, 0.5) * smoothstep(-0.25, 0.25, d3 - 0.5 * nm);
     // (dry land heats most: the desert belts are hot sand seas more than cooler stony ground)
-    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
+    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE - 0.22 * smoothstep(1800.0, 2800.0, alt) + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     // (where it is coldest the land lies under ice whatever falls: the moisture of the ice sheet's cells)
     (t, m + (0.5 - m) * (1.0 - smoothstep(0.02, 0.12, t)))
 }
@@ -2168,7 +2171,7 @@ mod tests {
         assert_eq!(body_of(cpu, "fn planet_tm(&self", "\n    }\n"), body_of(src, "fn planet_tm", "\n}\n"), "planet climate differs between biomes.rs and planet.wgsl");
         assert_eq!(body_of(cpu, "pub fn far_tm(", "\n}\n"), body_of(src, "fn far_tm", "\n}\n"), "far climate differs between biomes.rs and planet.wgsl");
         assert!(src.contains(&format!("smoothstep({:.1}, {:.1}, e)", SHOWCASE_KEEP, SHOWCASE_KEEP + SHOWCASE_SPAN)) && src.contains(&format!("-{SHOWCASE_WARP:.1}, {SHOWCASE_WARP:.1})")), "showcase border differs");
-        assert!(src.contains(&format!("const FAR_LAVA: f32 = {FAR_LAVA:?};")) && src.contains(&format!("const FAR_LOCAL: f32 = {FAR_LOCAL:?};")) && src.contains("const FAR_LAPSE: f32 = 1.0 / 3500.0;"));
+        assert!(src.contains(&format!("const FAR_LAVA: f32 = {FAR_LAVA:?};")) && src.contains(&format!("const FAR_LOCAL: f32 = {FAR_LOCAL:?};")) && src.contains("const FAR_LAPSE: f32 = 1.0 / 5500.0;"));
         assert!(src.contains(&format!("e < {FAR_REMAP}u")));
         // a blend layer's band upside down (the showcase's lakes): the same on both sides
         let pg = include_str!("procgen.rs");
@@ -2495,6 +2498,7 @@ mod showcase_probe {
         let mut white: BTreeMap<&str, u32> = BTreeMap::new();
         let mut bands = [(0u32, 0u32, 0u32); 6];
         let mut trop: BTreeMap<&str, u32> = BTreeMap::new();
+        let (mut mid_alt, mut mid_snow) = (Vec::new(), Vec::new());
         for j in 0..h { for i in 0..w {
             let k = j * w + i;
             let col = if wet[k] {
@@ -2510,6 +2514,7 @@ mod showcase_probe {
                 let nm = BIOMES[c.zonal_at(cp)].name;
                 bands[band.min(5)].1 += 1;
                 if band == 0 { *trop.entry(nm).or_default() += 1; }
+                if (2..4).contains(&band) { mid_alt.push(alt); if s.snow > 0.3 { mid_snow.push(alt); } }
                 if matches!(nm, "hot_desert" | "rocky_desert" | "semi_arid_shrubland" | "canyonlands") { bands[band.min(5)].0 += 1; }
                 if matches!(nm, "tropical_rainforest" | "temperate_rainforest" | "temperate_broadleaf_forest" | "temperate_mixed_forest" | "taiga" | "tropical_dry_forest" | "montane_conifer_forest") { bands[band.min(5)].2 += 1; }
                 let mut g = s.bare.lerp(s.grass_tint * Vec3::new(0.35, 0.5, 0.2), s.grass_cover.clamp(0.0, 1.0));
@@ -2522,6 +2527,8 @@ mod showcase_probe {
         img.save("target/globe_map.png").unwrap();
         println!("white land below 49 degrees: {white:?}");
         println!("0-15: {trop:?}");
+        let pct = |v: &mut Vec<f32>| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); [0.5, 0.9, 0.99, 0.999].map(|q| v.get((v.len() as f32 * q) as usize).copied().unwrap_or(0.0).round()) };
+        println!("30-60: land height percentiles 50/90/99/99.9 {:?}; snow-covered {} of {} px, their heights {:?}", pct(&mut mid_alt), mid_snow.len(), mid_alt.len(), pct(&mut mid_snow));
         for (k, b) in bands.iter().enumerate() { println!("lat {:2}-{:2}: land {:6} desert {:.2} forest {:.2}", k * 15, k * 15 + 15, b.1, b.0 as f32 / b.1.max(1) as f32, b.2 as f32 / b.1.max(1) as f32); }
     }
 }

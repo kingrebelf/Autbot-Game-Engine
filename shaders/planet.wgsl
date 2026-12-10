@@ -980,6 +980,35 @@ fn climate_height(b: u32, h: f32, up: vec3f) -> f32 {
     return h + PL.bodies[b].rot2.w * smoothstep(0.6, 0.97, abs(up.y));
 }
 
+// ----------------------------------------------------------------- far coasts
+// Far coasts (see the terrain's fs): how far (m) the sea is drawn in over the land beyond the line where the coarse
+// far grid meets the sea's sphere, wandering with a noise from 16 km down to a few pixels: none within 12 km, up
+// to dist/300 from 30 km out. The straight segments of that line become the ragged line of a real coast.
+fn coast_pull(b: u32, wp: WPos, dist: f32) -> f32 {
+    let on = smoothstep(12000.0, 30000.0, dist);
+    if (on <= 0.0) { return 0.0; }
+    let keep = g_lmin;
+    g_lmin = dist * (1.0 / 300.0);
+    var a = 0.0;
+    var amp = 0.5;
+    for (var o = 0u; o < 8u; o++) {
+        let w = octave_weight(1, 14u, o);
+        if (w <= 0.0) { break; }
+        a += amp * w * noise_octave(wp, 1, 14u, o, body_seed(b) ^ 0x5c3u).x;
+        amp *= 0.55;
+    }
+    g_lmin = keep;
+    return smoothstep(-0.30, 0.30, a) * dist * (1.0 / 300.0) * on;
+}
+
+// How fast the water deepens (m per m) across a pixel, from the screen-space slopes of a depth that is
+// linear over each triangle (call in uniform control flow).
+fn coast_slope(depth: f32, rel: vec3f) -> vec2f {
+    let rx = max(length(dpdx(rel)), 1e-3);
+    let ry = max(length(dpdy(rel)), 1e-3);
+    return vec2f(length(vec2f(dpdx(depth) / rx, dpdy(depth) / ry)), max(rx, ry));
+}
+
 // ----------------------------------------------------------------- biomes
 // Twin of src/biomes.rs (Climate::point, azonal_weights, sample): keep the numbers the same,
 // a test compares them.
@@ -1067,12 +1096,15 @@ fn planet_tm(b: u32, lat: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3:
 }
 
 // The showcase round a home site gives way to the planet's climate: 0 inside, 1 beyond. Twin of biomes::showcase_far.
-const FAR_LAPSE: f32 = 1.0 / 3500.0;
+const FAR_LAPSE: f32 = 1.0 / 5500.0;
 
 // The climate beyond the showcase, drawn after Earth's. Twin of biomes::far_tm (see there).
 fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> vec2f {
-    let m = 0.45 + wet0 + 0.40 * nm + 0.38 * cos(phi * 11.31) - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
-    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
+    let m0 = 0.45 + wet0 + 0.40 * nm + 0.38 * cos(phi * 11.31) - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
+    // (the wet tropics are a mosaic, not one rainforest: drier woodland and savanna between the wet cores, by the 32 km
+    // noise and the drier side of the continent noise; never so dry as desert)
+    let m = m0 - (1.0 - smoothstep(0.10, 0.22, phi)) * 0.6 * clamp(m0 - 0.45, 0.0, 0.5) * smoothstep(-0.25, 0.25, d3 - 0.5 * nm);
+    let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE - 0.22 * smoothstep(1800.0, 2800.0, alt) + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
 }
 const FAR_LAVA: f32 = 1.2;

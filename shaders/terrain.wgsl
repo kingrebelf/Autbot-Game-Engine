@@ -1080,7 +1080,8 @@ fn clim_warp(b: u32, wp: WPos, dist: f32) -> vec4f {
     return a * vec4f(2.0, 0.6, 0.6, 0.6);
 }
 
-fn terrain_material(i: VOut) -> GroundMat {
+fn terrain_material(i0: VOut) -> GroundMat {
+    var i = i0;
     let dist = length(i.rel);
     let b = i.body;
     let rot = body_rot(b);
@@ -1106,6 +1107,13 @@ fn terrain_material(i: VOut) -> GroundMat {
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
         g_eco = 0.0;
         g_eco_lava = 0.0;
+        // From far off the share of conifers is the biome's, read per pixel, not values at the corners of big
+        // cells: a corner with more conifers than its neighbours (darker, bluer crowns) drew a faint square round it.
+        // (the noise that varies it is finer than those cells there and has faded out of them anyway)
+        let fp = smoothstep(80000.0, 250000.0, dist);
+        if (fp > 0.0) {
+            if (bs.d.y >= 0.0) { i.conif = mix(i.conif, clamp(bs.d.y, 0.0, 1.0), fp); }
+        }
     }
 
     // Texture coordinates are built from the camera-relative position so they
@@ -2169,6 +2177,24 @@ fn terrain_material(i: VOut) -> GroundMat {
         m.ao = mix(m.ao, (0.3 + 0.35 * dome) * (1.0 - 0.6 * gap), m.canopy);
         m.roughness = mix(m.roughness, 0.97, m.canopy);
     }
+    // Wet and dry seasons of the tropics: where the rains come for half the year (savanna, the dry woods) the
+    // grass goes to straw and the woods drop their leaves in the dry half, which is the local winter; the
+    // rainforest cores and the deserts stay as they are. From orbit the belt is a patchwork of green and tan
+    // that shifts from one hemisphere to the other with the seasons. (not in the showcase round the spawn)
+    if (bio) {
+        let ub = up * rot;
+        let sc = PL.bodies[b].tint_b;
+        var away = 1.0;
+        if (sc.w > 0.0) { away = smoothstep(24000.0, 40000.0, length(ub - sc.xyz) * PL.bodies[b].center.w); }
+        let seas = away * smoothstep(0.70, 0.80, i.clim.x) * smoothstep(0.14, 0.26, i.clim.y) * (1.0 - smoothstep(0.52, 0.70, i.clim.y));
+        if (seas > 0.0) {
+            // northern summer at season 1, winter at 3; flipped south of the equator, mixed across it
+            let wet = sin(G.season.x * 1.5708) * clamp(ub.y * 12.0, -1.0, 1.0);
+            let dry = seas * (0.55 - 0.45 * wet) * (1.0 - snow_amt);
+            let lum = dot(m.albedo, vec3f(0.3, 0.5, 0.2));
+            m.albedo = mix(m.albedo, vec3f(1.45, 1.10, 0.62) * lum * 1.15, dry * 0.4);
+        }
+    }
     return m;
 }
 
@@ -2177,6 +2203,19 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
     var mat: GroundMat;
     var j = i;
+    // Far coasts: the sea is a sphere and this a coarse mesh of flat triangles, so the line where they meet is a
+    // chain of straight segments a cell long. A noisy strip of the lowest land along it is drawn as the shallows of
+    // the sea (see coast_pull), so the coast is ragged. (the height above the sea is linear over each triangle:
+    // how far a pixel lies from the waterline is that height over its slope)
+    let hs = i.height - body_sea(i.body);
+    let cs = coast_slope(hs, i.rel);
+    var sea_w = 0.0;
+    if (!LOWPOLY_CODE && dist > 12000.0 && hs > 0.0 && hs < min(cs.x * dist * (1.0 / 300.0), 20.0) && cs.x > 0.002 && (body_flags(i.body) & 1u) != 0u && i.wl <= body_sea(i.body) + 0.01) {
+        let reach = cs.x * coast_pull(i.body, wpos_from_rel(i.body, i.rel), dist);
+        // (not where the land is nearly flat, which would flood whole plains, and no more than 20 m up: across the
+        // edge between two triangles the slope read from a pixel's neighbours can be anything)
+        sea_w = (1.0 - smoothstep(reach, reach + cs.x * cs.y * 1.5 + 0.01, hs)) * smoothstep(0.002, 0.004, cs.x) * (1.0 - smoothstep(12.0, 20.0, hs));
+    }
     if (LOWPOLY_CODE) {
         // low-poly art style: the facet's flat colour (see lowpoly_ground), nothing else
         mat = GroundMat(i.lp.rgb, normalize(i.normal), 0.9, 1.0, 0.0, 1.0);
@@ -2186,13 +2225,25 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let n = clim_warp(i.body, wpos_from_rel(i.body, i.rel), dist) * fw;
             // (moisture borders run with the noises of the land and are bent most; temperature, which runs with the
             // latitude over thousands of km, hardly at all)
-            j.clim += n * vec4f(0.05, 0.12 + 0.10 * smoothstep(100000.0, 800000.0, dist), 0.16, 0.16);
+            j.clim += n * vec4f(0.05, 0.12 + 0.22 * smoothstep(100000.0, 800000.0, dist), 0.16, 0.16);
             // the edge of the woods with it: wetter, more trees
             let fd = n.y * 0.8 * smoothstep(15000.0, 60000.0, dist);
             j.density = clamp(i.density + fd, 0.0, 1.0);
             j.canopy = clamp(i.canopy + fd * canopy_fade(dist), 0.0, 1.0);
         }
         mat = terrain_material(j);
+    }
+    if (sea_w > 0.0) {
+        // the colour of the water's shallow edge seen from high up (water.wgsl: clear, the bed showing through,
+        // turquoise in warm seas)
+        var warm = 0.0;
+        let ub = normalize(i.up) * body_rot(i.body);
+        if (biome_mode(i.body)) { warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[i.body].az2.z - pow(abs(ub.y), 1.4) * 1.02 * climate_gradient(i.body)); }
+        let sea_c = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.035, 0.170, 0.150), warm);
+        mat.albedo = mix(mat.albedo, mix(sea_c, mat.albedo, 0.3), sea_w);
+        mat.normal = normalize(mix(mat.normal, normalize(i.up), sea_w));
+        mat.roughness = mix(mat.roughness, 0.25, sea_w);
+        mat.canopy = mat.canopy * (1.0 - sea_w);
     }
     let albedo = mat.albedo;
     let n = mat.normal;
@@ -2211,7 +2262,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // dip would put the ground under the sea for the lighting, a dark dot in every triangle seen from orbit)
     s.lift = clamp(i.height - altitude(i.rel), 0.0, 3000.0);
     // Under trees the ground sees the sky only through gaps in the canopy.
-    var under = j.density * (1.0 - is_canopy);
+    var under = j.density * (1.0 - is_canopy) * (1.0 - sea_w);
     if (LOWPOLY_CODE) { under = i.lp.w - 1.0; }
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
     if (is_canopy > 0.0) {
