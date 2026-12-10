@@ -1331,8 +1331,15 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                     let hits_tree = |a: Vec2, b: Vec2, r: f32| trees.iter().any(|t| seg_dist(*t, a, b) < r + 0.55);
                     match arch {
                         ARCH_BOULDER => {
-                            let scale = Instance::quantize_scale((0.5 + 1.0 * t + 0.6 * under_cliff * r2) * body.flora.as_ref().map(|f| f.base.rock_scale).unwrap_or(1.0));
-                            if hits_tree(Vec2::new(here.x, here.z), Vec2::new(here.x, here.z), 2.3 * scale) {
+                            let rs = body.flora.as_ref().map(|f| f.base.rock_scale).unwrap_or(1.0);
+                            let at = Vec2::new(here.x, here.z);
+                            // (a fallen block is bigger than the weather's boulders, unless a tree stands too close for it:
+                            // then it is an ordinary boulder, not none)
+                            let mut scale = Instance::quantize_scale((0.5 + 1.0 * t + 0.6 * under_cliff * r2) * rs);
+                            if under_cliff > 0.0 && hits_tree(at, at, 2.3 * scale) {
+                                scale = Instance::quantize_scale((0.5 + 1.0 * t) * rs);
+                            }
+                            if hits_tree(at, at, 2.3 * scale) {
                                 break 'prop;
                             }
                             // (frost ground: about two boulders in three are angular blocks split off by frost; in a sand

@@ -427,7 +427,9 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
                 let a = vec3f(0.0, 0.74, 0.40);
                 let e = vec3f(0.0, 0.248, 0.186);
                 let tt = clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
-                r = gz_about(q, a, a + e, mix(1.85, 1.3, smoothstep(0.0, 1.0, tt)));
+                r = gz_about(q, a, a + e, mix(1.4, 1.1, smoothstep(0.0, 1.0, tt)));
+                // (carried forward and low, the head no higher than the shoulders: not reared up like a horse's)
+                r = gz_cat_neck(r, a);
                 r.z += 0.06;
             } else if (part == 2u) {
                 let o = vec3f(0.0, 0.93, 0.55);
@@ -444,6 +446,7 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
                 r = sc + dv / max(length(dv), 1e-4) * mix(length(dv), 0.102, 0.6 * smoothstep(0.15, 0.07, al));
                 // (the ears: small and round, set wide)
                 if (q.y > 0.985) { let e = vec3f(sign(q.x) * 0.075, 0.985, 0.57); r = e + vec3f(sign(q.x) * 0.02, -0.01, 0.0) + (r - e) * vec3f(0.55, 0.42, 0.55); }
+                r = gz_cat_neck(r, vec3f(0.0, 0.74, 0.40));
                 r.z += 0.06;
             } else if (part == 3u) {
                 // (the tail: thin, as long again, hanging and then lifting at the tip)
@@ -457,6 +460,13 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
         }
     }
     return r;
+}
+// A big cat's neck and head pitched forward and down about the root of the neck (a, rest pose).
+fn gz_cat_neck(p: vec3f, a: vec3f) -> vec3f {
+    let d = p - a;
+    let c = 0.966;
+    let s = 0.259;
+    return a + vec3f(d.x, d.y * c - d.z * s, d.y * s + d.z * c);
 }
 // How wary each kind is of the player: (starts to flee, fully fled, metres it runs)
 fn gz_wary(kind: u32) -> vec3f {
@@ -944,7 +954,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             // (a hunter carries its head level, lower on the stalk)
             if (hunter) { down = 0.10 * sin(t * 0.3 + ph) * (1.0 - al) + 0.35 * hunting + 0.1 * run; }
             // (a big cat walks with its head low, nodding at each step)
-            if (kind == 12u) { down += step_ * (0.22 + 0.07 * sin(wp * 12.566371)); }
+            if (kind == 12u) { down += step_ * (0.10 + 0.07 * sin(wp * 12.566371)); }
             // (a deer's neck bends rather than hinges: its foot, deep in the shoulders, keeps the chest's line and the
             // turn grows up the neck, so the foot never swings out of the chest in a hard edge; grazing it swings
             // down whole. The bison's short neck hinges.)
@@ -1259,10 +1269,11 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
         nt = normalize(sign(pt) * pow(abs(pt) / e + vec3f(1e-6), vec3f(pw - 1.0)) / e);
         half_h = e.y;
     }
-    // (sat about as deep in the ground as the boulder was, whose foot is some 0.48 r below its centre: a flatter
-    // stone comes partway down, so it neither floats nor sinks out of sight where stones lie deep, as in sand)
-    let drop = k * max(0.48 * r - half_h, 0.0) * 0.5;
-    o.p = vec3f(0.0, c - drop, 0.0) + u * mix(l, rr, k);
+    // (its top kept where the stone's was, some 0.46 r above the centre: stones are set into the ground by up to
+    // half their height, and a flatter one lowered to the old foot sank out of sight with only its shadow left; a
+    // flatter stone reaches less deep instead, and every stone still shows as much above the ground as before)
+    let lift = k * (0.46 * r - half_h);
+    o.p = vec3f(0.0, c + lift, 0.0) + u * mix(l, rr, k);
     o.n = normalize(mix(n, nt, k));
     return o;
 }
