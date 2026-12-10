@@ -409,7 +409,7 @@ fn deer(m: &mut Mesh, lod: u32) {
     // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
     b.layer = code(DEER, true, 1);
     b.uv = [0.93 + 10.0 * NOT_BISON, 0.44];
-    b.tube(&[(Vec3::new(0.0, 0.88, 0.40), 0.145), (Vec3::new(0.0, 1.02, 0.54), 0.105), (Vec3::new(0.0, 1.15, 0.63), 0.080), (Vec3::new(0.0, 1.24, 0.67), 0.070)], sides, coat);
+    b.tube(&[(Vec3::new(0.0, 0.87, 0.42), 0.165), (Vec3::new(0.0, 1.00, 0.54), 0.125), (Vec3::new(0.0, 1.13, 0.625), 0.095), (Vec3::new(0.0, 1.235, 0.67), 0.075)], sides, coat);
     // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
     b.layer = code(DEER, true, 2);
     b.ellipsoid(Vec3::new(0.0, 1.28, 0.73), Vec3::new(0.065, 0.075, 0.105), 0.25, nu.min(8), nv.min(6), &|_| coat);
@@ -473,7 +473,7 @@ fn bison(m: &mut Mesh, lod: u32) {
         [0.84, 0.63, 1.06, 0.19],
         [0.90, 0.72, 0.98, 0.10],
     ];
-    b.loft(&prof, if lod == 0 { (20, 12) } else { (9, 7) }, 0.85, &|_, _| Vec3::ZERO);
+    b.loft(&prof, if lod == 0 { (20, 16) } else { (9, 7) }, 0.85, &|_, _| Vec3::ZERO);
     // legs: top, joints down to the hoof (x, y, z, radius, how dark)
     for (k, hind) in [false, false, true, true].into_iter().enumerate() {
         let s = if k % 2 == 0 { -1.0 } else { 1.0 };
@@ -488,10 +488,17 @@ fn bison(m: &mut Mesh, lod: u32) {
         b.uv = [pts[0].0.y + 10.0 * BISON_ONLY, pts[0].0.z];
         b.tube_col(&pts, sides);
     }
-    // the tail, with its tuft
+    // the tail: a thin rope of a tail hanging from the rump, and its long-haired tuft (shagged by the shader)
     b.layer = code(DEER, true, 3);
     b.uv = [1.04 + 10.0 * BISON_ONLY, -0.94];
-    b.tube(&[(Vec3::new(0.0, 1.04, -0.94), 0.035), (Vec3::new(0.0, 0.92, -1.0), 0.024), (Vec3::new(0.0, 0.74, -1.01), 0.018), (Vec3::new(0.0, 0.67, -1.0), 0.03), (Vec3::new(0.0, 0.61, -0.99), 0.008)], 4, Vec3::ZERO);
+    b.tube(&[(Vec3::new(0.0, 1.04, -0.94), 0.032), (Vec3::new(0.0, 0.95, -0.99), 0.022), (Vec3::new(0.0, 0.82, -1.005), 0.017), (Vec3::new(0.0, 0.72, -1.005), 0.018)], 4, Vec3::ZERO);
+    let (tu, tv) = if lod == 0 { (8, 5) } else { (4, 2) };
+    b.ellipsoid(Vec3::new(0.0, 0.64, -1.0), Vec3::new(0.042, 0.04, 0.11), -std::f32::consts::FRAC_PI_2, tu, tv, &|_| Vec3::ZERO);
+    if lod == 0 {
+        for (dx, dz) in [(-0.025f32, 0.01f32), (0.02, -0.015), (0.005, 0.02)] {
+            b.tube(&[(Vec3::new(dx * 0.5, 0.62, -1.0 + dz * 0.5), 0.016), (Vec3::new(dx * 1.6, 0.47, -1.0 + dz * 1.4), 0.004)], 3, Vec3::ZERO);
+        }
+    }
     // neck, head, horns and beard hinge where the neck leaves the hump (and the head again at the poll, 0.90 / 1.00)
     b.uv = [0.85 + 10.0 * BISON_ONLY, 0.66];
     b.layer = code(DEER, true, 1);
