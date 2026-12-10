@@ -12,6 +12,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Gazelles' horns curve as a lyre from above the eyes, ringed along their length. Deer and gazelles have one smooth
   barrel of a body and jointed legs (elbow, knee and fetlock in front, stifle and hock behind) on small dark
   hooves, and the knees and hocks fold as they walk and bound. The gazelle's flank band is a narrower, browner line.
+
 ### The showcase planet from orbit looks like Earth
 - About 30% of the showcase planet is land (it was nearly half), in a few large continents with shallow shelves
   round them, and far fewer islands scattered over the open sea. In warm seas the shelves glow turquoise from
