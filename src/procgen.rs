@@ -1199,6 +1199,9 @@ impl BodyData {
     }
 
     pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        // (terrain nodes are drawn from 3 to 6 times their width away, see terrain.rs: a node of 512 m or more is at
+        // least 1.5 km off, beyond where the shaders draw tributaries)
+        const TRIB_NODE_ARC: f32 = 300.0;
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
         // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
         // for what lies between the points
@@ -1219,9 +1222,12 @@ impl BodyData {
                 if nz.x.abs() <= gm0 * need {
                     return false;
                 }
-                // (and the tributaries, within 900 m of the river's line without its bends and in the hills: see river_trib)
+                // (and the tributaries, within 900 m of the river's line without its bends and in the hills: see river_trib.
+                // The shaders draw them only within 1.5 km of the camera (trib_near), where the terrain's nodes are 256 m
+                // across or less: a bigger node is further off, so only small nodes look for them. Looking on big nodes too
+                // left most of the land near rivers running the whole river layer for nothing.)
                 let wtop = rivers.iter().fold(f32::MIN, |a, r| a.max(r.w));
-                if nz.x.abs() <= gm0 * (900.0 + 1.5 * arc) && wtop - self.sea_level + 10.0 + 0.3 * arc > 8.0 * l.x[0] {
+                if arc < TRIB_NODE_ARC && nz.x.abs() <= gm0 * (900.0 + 1.5 * arc) && wtop - self.sea_level + 10.0 + 0.3 * arc > 8.0 * l.x[0] {
                     let nt = fbm3g(p, l.u[1] as i32, l.u[2] - 1, 1, l.x[2].to_bits() ^ 0x3b1d);
                     let gt = Vec3::new(nt.y, nt.z, nt.w);
                     if nt.x.abs() <= (gt - up * gt.dot(up)).length().max(RIVER_GMIN) * (rv / 1.8 + 1.5 * arc) * (1.0 + arc / 2048.0) {

@@ -466,17 +466,23 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             let rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
             let reach = rv > vec3f(0.0);
             if (!any(reach)) { continue; }
-            // (the river's line stage by stage; where it is out of reach, which side of it a point is, for the tributaries)
             let nz = fbm3g_3(p0, p1, p2, k, n, oct, s);
-            let gm0 = max(vec3f(length(nz.p.yzw - up * dot(nz.p.yzw, up)), length(nz.q.yzw - up * dot(nz.q.yzw, up)), length(nz.r.yzw - up * dot(nz.r.yzw, up))), vec3f(RIVER_GMIN));
+            let gtp = nz.p.yzw - up * dot(nz.p.yzw, up);
+            let gtq = nz.q.yzw - up * dot(nz.q.yzw, up);
+            let gtr = nz.r.yzw - up * dot(nz.r.yzw, up);
+            let gm0 = max(vec3f(length(gtp), length(gtq), length(gtr)), vec3f(RIVER_GMIN));
             var nv = vec3f(nz.p.x, nz.q.x, nz.r.x);
+            // (what the tributaries need of the river's line, kept small: the whole of it is in registers for the
+            // rest of the layer, and every register costs the terrain's vertex shader)
             let sd0 = nv / gm0;
+            let sel = vec3f(dot(gtp, vec3f(0.48, 0.6, 0.64)), dot(gtq, vec3f(0.48, 0.6, 0.64)), dot(gtr, vec3f(0.48, 0.6, 0.64))) / gm0;
             var side = sign(nv) * 1e9;
+            let h0 = h;
+            var t = vec3f(0.0);
+            var twl = 0.0;
+            var rise = 0.0;
+            // the river itself, stage by stage (out of reach of a stage, only which side of it a point is)
             var near = and3(reach, abs(nv) <= gm0 * (3.0 * rv + 505.0));
-            var r0 = vec4f(0.0);
-            var r1 = vec4f(0.0);
-            var r2 = vec4f(0.0);
-            var m3x = vec3f(0.0);
             if (any(near)) {
                 // (octave 0 of a noise is the noise itself: the three points share their lattice corners)
                 let m1 = noise_octave3(p0, p1, p2, 1, 9u, 0u, s ^ 0x51edu);
@@ -490,80 +496,71 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                     near = and3(near, abs(nv) <= gm0 * (3.0 * rv + 45.0));
                     if (any(near)) {
                         let m3 = noise_octave3(p0, p1, p2, 1, 7u, 0u, s ^ 0x2c95u);
-                        r1 = river_bend(nz.q, m1.q, m2.q, m3.q, up);
-                        r2 = river_bend(nz.r, m1.r, m2.r, m3.r, up);
-                        r0 = river_bend(nz.p, m1.p, m2.p, m3.p, up);
-                        m3x = vec3f(m3.p.x, m3.q.x, m3.r.x);
-                        side = select(side, vec3f(r0.x, r1.x, r2.x) * sign(nv + gm0 * 45.0 * m3x), near);
+                        let r1 = river_bend(nz.q, m1.q, m2.q, m3.q, up);
+                        let r2 = river_bend(nz.r, m1.r, m2.r, m3.r, up);
+                        let r0 = river_bend(nz.p, m1.p, m2.p, m3.p, up);
+                        side = select(side, vec3f(r0.x, r1.x, r2.x) * sign(nv + gm0 * 45.0 * vec3f(m3.p.x, m3.q.x, m3.r.x)), near);
+                        var tgt = vec3f(0.0);
+                        if (near.x) {
+                            let c = river_cut(l, sea, land.x, h0.x, r0.x, m3.p.x, mf.x);
+                            t.x = c.x;
+                            tgt.x = c.y;
+                            twl = c.x;
+                            rise = c.w;
+                        }
+                        if (near.y) { let c = river_cut(l, sea, land.y, h0.y, r1.x, m3.q.x, mf.y); t.y = c.x; tgt.y = c.y; }
+                        if (near.z) { let c = river_cut(l, sea, land.z, h0.z, r2.x, m3.r.x, mf.z); t.z = c.x; tgt.z = c.y; }
+                        h = mix(h, tgt, t);
+                        rcut = max(rcut, t);
+                        let keep = 1.0 - t;
+                        s_mtn *= keep;
+                        s_rug *= keep;
+                        s_carve *= keep;
+                        s_tc = s_tc * keep + t * tgt;
+                        let cutting = t > vec3f(0.0);
+                        s_pbw += select(vec3f(0.0), vec3f(l.x.w), cutting);
+                        s_pbt += select(vec3f(0.0), l.x.w * tgt, cutting);
                     }
                 }
             }
-            // the tributaries (river_trib in planet.wgsl)
+            // the tributaries (river_trib in planet.wgsl); a tributary only ever cuts down, so it opens into the
+            // river and does not fill it
             let xr = max(land + l.w.w - sea, vec3f(0.0));
             let upr = smoothstep(vec3f(8.0 * l.x.x), vec3f(16.0 * l.x.x), xr * xr / (xr + 4.0 * l.x.x)) * trib_near();
             var trib = and3(and3(reach, abs(sd0) <= vec3f(900.0)), upr > vec3f(0.0));
-            var dt = vec3f(1e30);
             if (any(trib)) {
-                let sel = vec3f(river_sel(nz.p.yzw - up * dot(nz.p.yzw, up), gm0.x), river_sel(nz.q.yzw - up * dot(nz.q.yzw, up), gm0.y), river_sel(nz.r.yzw - up * dot(nz.r.yzw, up), gm0.z));
                 let allow = smoothstep(vec3f(-l.v.y), vec3f(0.0), side * select(vec3f(-1.0), vec3f(1.0), sel >= vec3f(0.0))) * (1.0 - smoothstep(vec3f(550.0), vec3f(900.0), abs(sd0))) * smoothstep(vec3f(0.45), vec3f(0.60), abs(sel)) * upr;
                 trib = and3(trib, allow > vec3f(0.0));
                 if (any(trib)) {
                     let nt = fbm3g_3(p0, p1, p2, k, n - 1u, 1u, s ^ 0x3b1du);
                     let gt = max(vec3f(length(nt.p.yzw - up * dot(nt.p.yzw, up)), length(nt.q.yzw - up * dot(nt.q.yzw, up)), length(nt.r.yzw - up * dot(nt.r.yzw, up))), vec3f(RIVER_GMIN));
-                    let d3 = abs(vec3f(nt.p.x, nt.q.x, nt.r.x)) / gt * 1.8 + (1.0 - allow) * 1.2 * rv;
-                    trib = and3(trib, d3 <= rv);
-                    dt = select(vec3f(1e30), d3, trib);
+                    let dt = abs(vec3f(nt.p.x, nt.q.x, nt.r.x)) / gt * 1.8 + (1.0 - allow) * 1.2 * rv;
+                    trib = and3(trib, dt <= rv);
+                    if (any(trib)) {
+                        var te = vec3f(0.0);
+                        var tgte = vec3f(0.0);
+                        if (trib.x) {
+                            let c = river_cut(l, sea, land.x, h0.x, dt.x, 0.0, mf.x);
+                            te.x = c.x * smoothstep(0.0, 0.5, h.x - c.y);
+                            tgte.x = c.y;
+                            twl = max(twl, c.x);
+                            rise = c.w;
+                        }
+                        if (trib.y) { let c = river_cut(l, sea, land.y, h0.y, dt.y, 0.0, mf.y); te.y = c.x * smoothstep(0.0, 0.5, h.y - c.y); tgte.y = c.y; }
+                        if (trib.z) { let c = river_cut(l, sea, land.z, h0.z, dt.z, 0.0, mf.z); te.z = c.x * smoothstep(0.0, 0.5, h.z - c.y); tgte.z = c.y; }
+                        h = mix(h, tgte, te);
+                        rcut = max(rcut, te);
+                        let keep = 1.0 - te;
+                        s_mtn *= keep;
+                        s_rug *= keep;
+                        s_carve *= keep;
+                        s_tc = s_tc * keep + te * tgte;
+                        let fresh = and3(te > vec3f(0.0), t <= vec3f(0.0));
+                        s_pbw += select(vec3f(0.0), vec3f(l.x.w), fresh);
+                        s_pbt += select(vec3f(0.0), l.x.w * tgte, fresh);
+                        t = max(t, te);
+                    }
                 }
-            }
-            if (!any(near) && !any(trib)) { continue; }
-            let h0 = h;
-            var t = vec3f(0.0);
-            var tgt = vec3f(0.0);
-            var twl = 0.0;
-            var rise = 0.0;
-            if (near.x) {
-                let c = river_cut(l, sea, land.x, h0.x, r0.x, m3x.x, mf.x);
-                t.x = c.x;
-                tgt.x = c.y;
-                twl = c.x;
-                rise = c.w;
-            }
-            if (near.y) { let c = river_cut(l, sea, land.y, h0.y, r1.x, m3x.y, mf.y); t.y = c.x; tgt.y = c.y; }
-            if (near.z) { let c = river_cut(l, sea, land.z, h0.z, r2.x, m3x.z, mf.z); t.z = c.x; tgt.z = c.y; }
-            h = mix(h, tgt, t);
-            rcut = max(rcut, t);
-            var keep = 1.0 - t;
-            s_mtn *= keep;
-            s_rug *= keep;
-            s_carve *= keep;
-            s_tc = s_tc * keep + t * tgt;
-            var cutting = t > vec3f(0.0);
-            s_pbw += select(vec3f(0.0), vec3f(l.x.w), cutting);
-            s_pbt += select(vec3f(0.0), l.x.w * tgt, cutting);
-            // (a tributary only ever cuts down, so it opens into the river and does not fill it)
-            if (any(trib)) {
-                var te = vec3f(0.0);
-                var tgte = vec3f(0.0);
-                if (trib.x) {
-                    let c = river_cut(l, sea, land.x, h0.x, dt.x, 0.0, mf.x);
-                    te.x = c.x * smoothstep(0.0, 0.5, h.x - c.y);
-                    tgte.x = c.y;
-                    twl = max(twl, c.x);
-                    rise = c.w;
-                }
-                if (trib.y) { let c = river_cut(l, sea, land.y, h0.y, dt.y, 0.0, mf.y); te.y = c.x * smoothstep(0.0, 0.5, h.y - c.y); tgte.y = c.y; }
-                if (trib.z) { let c = river_cut(l, sea, land.z, h0.z, dt.z, 0.0, mf.z); te.z = c.x * smoothstep(0.0, 0.5, h.z - c.y); tgte.z = c.y; }
-                h = mix(h, tgte, te);
-                rcut = max(rcut, te);
-                keep = 1.0 - te;
-                s_mtn *= keep;
-                s_rug *= keep;
-                s_carve *= keep;
-                s_tc = s_tc * keep + te * tgte;
-                let fresh = and3(te > vec3f(0.0), !cutting);
-                s_pbw += select(vec3f(0.0), vec3f(l.x.w), fresh);
-                s_pbt += select(vec3f(0.0), l.x.w * tgte, fresh);
-                t = max(t, te);
             }
             reg[i] = t;
             if (twl > 0.0) { g_wl = sea + rise * twl; }

@@ -277,10 +277,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
         n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
         if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
         // the swell's slopes (out past where the surface itself moves, fading before they would shimmer)
-        if (dist < 3000.0 && i.wave.x > 1.5 && G.swell2.y > 0.05 && dot(i.flow, i.flow) <= 0.0004) {
+        if (dist < 1500.0 && i.wave.x > 1.5 && G.swell2.y > 0.05 && dot(i.flow, i.flow) <= 0.0004) {
             let rot = body_rot(i.body);
             let sw = swell_at(wpos_from_rel(i.body, i.rel), up * rot, i.wave.x, dist * 0.004);
-            n = normalize(n - rot * sw.yzw * (1.0 - smoothstep(1500.0, 3000.0, dist)));
+            n = normalize(n - rot * sw.yzw * (1.0 - smoothstep(800.0, 1500.0, dist)));
             swh = sw.x;
         }
     }
