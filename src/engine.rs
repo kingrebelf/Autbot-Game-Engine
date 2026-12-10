@@ -34,6 +34,8 @@ use std::time::Instant;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_GPU_BODIES: usize = 8;
 const GRASS_SPACING: f64 = 0.42;
+/// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
+const RAIN_AFTER_S: f32 = 240.0;
 
 pub struct Console {
     pub open: bool,
@@ -146,6 +148,9 @@ pub struct Engine {
     pub exposure_adapt: f32,
     /// Duration of the last simulated frame (drives exposure adaptation).
     pub frame_dt: f32,
+    /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
+    /// wet: the rainbow after a shower).
+    pub rain_after: f32,
     pub shadow_sched: crate::shadows::ShadowScheduler,
     shadow_force: bool,
     mesh_failures: HashMap<String, String>,
@@ -265,6 +270,7 @@ impl Engine {
             input: Input::default(),
             exposure_adapt: 1.0,
             frame_dt: 0.016,
+            rain_after: 0.0,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
             mesh_failures: HashMap::new(),
@@ -647,6 +653,7 @@ impl Engine {
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
             let (pressed, _) = self.poll_actions();
@@ -1481,6 +1488,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
+            sky_fx: [self.rain_after * atmosphere, 0.0, 0.0, 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in

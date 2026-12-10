@@ -262,6 +262,13 @@ fn bird_cover(dir: vec3f, a: vec4f, b: vec4f) -> f32 {
     return cov * far;
 }
 
+// A rainbow's colours across its width: u 0 at the violet edge .. 1 at the red edge, each edge fading out.
+fn bow_spec(u: f32) -> vec3f {
+    let hue = clamp(u, 0.0, 1.0);
+    let spec = clamp(vec3f(1.5 - abs(hue - 0.95) * 3.2, 1.4 - abs(hue - 0.52) * 3.4, 1.5 - abs(hue - 0.12) * 3.4), vec3f(0.0), vec3f(1.0));
+    return spec * smoothstep(-0.25, 0.1, u) * (1.0 - smoothstep(0.9, 1.25, u));
+}
+
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let wp = G.inv_view_proj * vec4f(i.ndc, 1e-6, 1.0);
@@ -335,25 +342,35 @@ fn fs(i: VOut) -> @location(0) vec4f {
             col += vec3f(0.80, 0.84, 1.0) * max(band, 0.0) * 0.017 * star_vis * haze2;
         }
     }
+    // the aurora: on dark nights from poleward of about 55 degrees (behind any cloud), and faintly from orbit
+    let slat = abs(dot(local_up(vec3f(0.0)) * body_rot(0u), vec3f(0.0, 1.0, 0.0)));
+    let aur_v = (smoothstep(0.766, 0.829, slat) * G.style.y * (1.0 - sp) + AUR_ORBIT * sp) * G.space.y * (1.0 - smoothstep(0.05, 0.3, G.style.w));
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
-    let cl = cloud_march(dir, 1.0e9, fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y)));
+    let jit = fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y));
+    if (aur_v > 0.0) { col += aurora(dir, 1.0e9, jit) * aur_v * AUR_SKY; }
+    let cl = cloud_march(dir, 1.0e9, jit);
     col = col * cl.a + cl.rgb;
-    col *= 1.0 - max(max(bird_cover(dir, i.fa0, i.fb0), bird_cover(dir, i.fa1, i.fb1)), max(bird_cover(dir, i.fa2, i.fb2), bird_cover(dir, i.fa3, i.fb3)));
-    // Rainbow: light rain in the air with the sun out behind you. A 42 degree circle around the point
-    // opposite the sun, red outside, violet inside, with the sky a little brighter within the bow.
-    let shower = smoothstep(0.0, 0.12, G.style.w) * (1.0 - smoothstep(0.30, 0.55, G.style.w));
-    let bow_i = shower * smoothstep(0.02, 0.12, G.sun_true.y) * (1.0 - smoothstep(0.55, 0.68, G.sun_true.y)) * (1.0 - sp);
+    // Rainbow: rain in the air, falling or just fallen (the air stays wet some minutes: G.sky_fx.x), with the sun
+    // out behind you and under about 42 degrees. The primary bow is a 42 degree circle around the point opposite
+    // the sun, red outside, violet inside, with the sky a little brighter within it; the secondary, fainter, at
+    // 51 degrees with its colours the other way round; between the two the sky is a little darker (Alexander's
+    // band). Heavy rain hides the sun, and the bow fades as the wet air clears.
+    let wet = max(G.style.w, G.sky_fx.x);
+    let shower = smoothstep(0.0, 0.12, wet) * (1.0 - smoothstep(0.30, 0.55, G.style.w));
+    let bow_i = shower * smoothstep(0.02, 0.12, G.sun_true.y) * (1.0 - smoothstep(0.55, 0.67, G.sun_true.y)) * (1.0 - sp);
     if (bow_i > 0.0 && dir.y > 0.0) {
         let ang = degrees(acos(clamp(dot(dir, -G.sun_true.xyz), -1.0, 1.0)));
+        let lum = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+        let hz_fade = smoothstep(0.0, 0.08, dir.y);
         let u = (ang - 40.3) / 2.2; // 0 violet edge .. 1 red edge
         if (u > -0.6 && u < 1.6) {
-            let hue = clamp(u, 0.0, 1.0);
-            let spec = clamp(vec3f(1.5 - abs(hue - 0.95) * 3.2, 1.4 - abs(hue - 0.52) * 3.4, 1.5 - abs(hue - 0.12) * 3.4), vec3f(0.0), vec3f(1.0));
-            let edge = smoothstep(-0.25, 0.1, u) * (1.0 - smoothstep(0.9, 1.25, u));
-            let lum = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-            col += spec * edge * bow_i * (0.22 * lum + 0.004) * smoothstep(0.0, 0.08, dir.y);
+            col += bow_spec(u) * bow_i * (0.22 * lum + 0.004) * hz_fade;
         }
-        col *= 1.0 + 0.06 * bow_i * (1.0 - smoothstep(38.0, 40.5, ang));
+        let u2 = (53.6 - ang) / 3.3; // 0 violet outer edge .. 1 red inner edge
+        if (u2 > -0.6 && u2 < 1.6) {
+            col += bow_spec(u2) * bow_i * 0.42 * (0.22 * lum + 0.004) * hz_fade;
+        }
+        col *= 1.0 + 0.06 * bow_i * (1.0 - smoothstep(38.0, 40.5, ang)) - 0.05 * bow_i * smoothstep(42.4, 43.6, ang) * (1.0 - smoothstep(49.2, 50.4, ang));
     }
     // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
     // as a thin jagged line from the cloud to the ground.

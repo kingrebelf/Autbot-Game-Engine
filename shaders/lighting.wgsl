@@ -337,6 +337,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 const CLOUD_BASE: f32 = 1900.0;
 const CLOUD_TOP: f32 = 3500.0;
 const CLOUD_FAR: f32 = 70000.0;
+// How bright the clouds' undersides glow after sunset and before sunrise (see cloud_march_near).
+const DUSK_GLOW: f32 = 0.3;
 
 // Density at `h` (0 base .. 1 top) of the way up the layer: flat bases, tops that thin into
 // rounded towers. The wind carries the big shapes along while they slowly turn into other shapes
@@ -526,6 +528,17 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     let sun = G.sun_color.rgb * G.sun_dir.w;
     let zen = sky_radiance(vec3f(0.0, 1.0, 0.0));
     let sigma = 0.007;
+    // Dusk and dawn: the sun already (or still) under the ground's horizon but not yet under the clouds', which
+    // stand higher and see further round the planet. Their undersides catch its last light, reddened by the long
+    // path through the air: orange just after sunset, then pink and red, the tops holding it longest.
+    let st = G.sun_true.xyz;
+    let s_el = dot(st, up);
+    let dip_b = sqrt(2.0 * max(CLOUD_BASE - max(alt, 0.0), 0.0) / G.planet.w);
+    let dip_t = sqrt(2.0 * max(CLOUD_TOP - max(alt, 0.0), 0.0) / G.planet.w);
+    // (it takes over as the afterglow of the sky, which colours them while the sun is just down, fades)
+    let glow_on = smoothstep(-1.2 * dip_t, -0.7 * dip_b, s_el) * (1.0 - smoothstep(-0.095, -0.06, s_el)) * G.space.y;
+    let glow_col = mix(vec3f(1.0, 0.36, 0.16), vec3f(1.0, 0.20, 0.34), smoothstep(-0.6 * dip_b, -1.0 * dip_t, s_el)) * DUSK_GLOW
+        * (0.55 + 1.2 * pow(0.5 + 0.5 * dot(dir, st), 3.0));
     var trans = 1.0;
     var col = vec3f(0.0);
     var t_mean = 0.0;
@@ -551,6 +564,11 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         var lum = sun * (beer * (1.0 + 0.7 * powder) * (1.1 + hg));
         lum += zen * (0.5 + 1.0 * f);                              // sky light, stronger near the tops
         lum += sun * max(dot(L, up), 0.0) * 0.07 * (1.0 - f);      // ground bounce on the base
+        if (glow_on > 0.0) {
+            // (lit while the sun is above this height's own horizon; the light comes in low, so mostly from below)
+            let dip_f = mix(dip_b, dip_t, f);
+            lum += glow_col * glow_on * smoothstep(-1.1 * dip_f, -0.6 * dip_f, s_el) * (0.35 + 0.65 * exp(-2.5 * f)) * (0.4 + 0.6 * powder);
+        }
         let a = 1.0 - exp(-d * min(ds, 300.0) * sigma); // far steps are long: one thin wisp must not count as kilometres of cloud
         col += lum * a * trans;
         t_mean += t * a * trans;
@@ -565,4 +583,72 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     col = mix(col, haze * op, 1.0 - exp(-tm * 2.2e-5));
     let fade = 1.0 - smoothstep(0.6 * CLOUD_FAR, CLOUD_FAR, tm);
     return vec4f(col * fade, 1.0 - op * fade);
+}
+
+// ---------------------------------------------------------------- aurora
+// Curtains of light round each pole (the magnetic pole is taken to be the spin pole), in an oval some 66 to 70
+// degrees from the equator, between AUR_LO and AUR_HI of the planet's radius above the ground (100 to 250 km on an
+// Earth-sized body): green with a sharp lower edge, a faint red top, folded, streaked with rays along the field
+// lines and slowly rippling. Seen on clear nights from poleward of about 55 degrees, low over the pole at first and
+// overhead further north, and faintly from orbit over the night side.
+const AUR_LO: f32 = 0.018;
+const AUR_HI: f32 = 0.045;
+// How bright the aurora is (aurora_emit gives the curtains' light in units of their brightest green).
+const AUR_SKY: f32 = 0.05;
+// and seen from orbit, against the night side (the eye is adapted to the day side there)
+const AUR_ORBIT: f32 = 3.0;
+
+// The curtains' light at `pb` (unit vector, body frame) `f` of the way up (0 lower edge .. 1 top).
+fn aurora_emit(pb: vec3f, f: f32, tm: f32) -> vec3f {
+    let lat = degrees(asin(clamp(abs(pb.y), 0.0, 1.0)));
+    if (lat < 58.0 || lat > 78.0) { return vec3f(0.0); }
+    let lon = atan2(pb.z, pb.x);
+    // the fold of each sheet: slow broad swings and quicker small ones, drifting along the oval
+    let q = pb.xz * 14.0;
+    let w1 = fbm(q + vec2f(tm * 0.004, -tm * 0.003), 2u, 131u);
+    let w2 = vnoise_d(q * 3.1 + vec2f(-tm * 0.011, tm * 0.009), 132u).x;
+    let d0 = lat - (66.5 + 2.6 * w1 + 0.7 * w2);
+    let d1 = lat - (70.0 + 1.8 * w1 - 0.9 * w2);
+    let wd = 0.28 + 0.30 * f;
+    let sheet = exp(-d0 * d0 / (wd * wd)) + 0.55 * exp(-d1 * d1 / (wd * wd)) + 0.05 * exp(-d0 * d0 / 4.0);
+    // rays: fine streaks along each sheet, drifting, and brighter stretches that come and go
+    let ray = 0.5 + 0.5 * sin(lon * 260.0 + 4.0 * w2 + tm * 0.25);
+    let surge = smoothstep(-0.5, 0.6, vnoise_d(q * 0.8 + vec2f(tm * 0.006, 0.0), 133u).x);
+    let green = vec3f(0.12, 1.0, 0.38) * smoothstep(0.0, 0.05, f) * exp(-3.2 * f);
+    let red = vec3f(1.0, 0.10, 0.22) * 0.22 * smoothstep(0.35, 0.75, f) * (1.0 - smoothstep(0.85, 1.0, f));
+    return (green + red) * sheet * mix(1.0, ray * ray, 0.65) * (0.25 + 0.75 * surge);
+}
+
+// The aurora's light along the view ray `dir` up to `t_max` (render frame, from the camera). `jitter` 0..1 moves
+// the shells it is sampled on (per pixel and frame, so they blend into one glow).
+fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
+    let r0 = G.planet.w;
+    let lo = min(AUR_LO * r0, 100000.0);
+    let hi = min(AUR_HI * r0, 250000.0);
+    let tm = G.cam_pos.w;
+    let rot = body_rot(0u);
+    let c = -G.planet.xyz;
+    let b = dot(c, dir);
+    let cc = dot(c, c);
+    var col = vec3f(0.0);
+    let n = 10;
+    for (var k = 0; k < n; k++) {
+        let f = (f32(k) + jitter) / f32(n);
+        let rs = r0 + lo + (hi - lo) * f;
+        let disc = b * b - (cc - rs * rs);
+        if (disc < 0.0) { continue; }
+        let sq = sqrt(disc);
+        for (var e = 0; e < 2; e++) {
+            let t = -b + select(-sq, sq, e == 1);
+            if (t <= 0.0 || t > t_max) { continue; }
+            let up = (c + dir * t) / rs;
+            // (only where the night is dark: curtains in sunlit air are lost in the day sky)
+            let dk = 1.0 - smoothstep(-0.25, 0.05, dot(up, G.sun_true.xyz));
+            if (dk <= 0.0) { continue; }
+            // (a sheet seen slantwise is a longer path through it)
+            let slant = 1.0 / max(abs(dot(dir, up)), 0.15);
+            col += aurora_emit(up * rot, f, tm) * slant * dk;
+        }
+    }
+    return col / f32(n);
 }

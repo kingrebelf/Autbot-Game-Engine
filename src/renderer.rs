@@ -85,6 +85,9 @@ pub struct Globals {
     /// xyz the place relative to the camera in the render frame, w seconds since (1e9 = unused). The renderer fills
     /// it (`Renderer::scare`).
     pub scare: [[f32; 4]; SCARE_POINTS],
+    /// Sky effects: x wet air, the rain now or lately (0..1: it fades over some minutes once the rain stops; the
+    /// rainbow), yzw 0
+    pub sky_fx: [f32; 4],
 }
 
 /// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).
