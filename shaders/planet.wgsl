@@ -23,7 +23,7 @@ struct Body {
     biome0: vec4f,   // forest lo, forest hi, treeline lo, treeline hi
     biome1: vec4f,   // conifer lo, conifer hi, snow lo, snow hi
     tint_a: vec4f,   // surface colours of bodies without vegetation; w = grass height dial (flora, 1 by default)
-    tint_b: vec4f,   // bodies with a climate: xyz the showcase's home site; w = 0 the planet's climate, 1 showcase everywhere, 2 showcase round home (+ 4 x far noise kn, Climate::gpu_showcase)
+    tint_b: vec4f,   // bodies with a climate: xyz the showcase's home site; w = 0 the planet's climate, 1 showcase everywhere, 2 showcase round home (+ 4 x far noise kn), 3 home forest (+ 4 x its climate), Climate::gpu_showcase
     clim: vec4f,     // x: 1 = biomes placed by climate; y: temperature lost per metre of height; z, w: temperature and moisture noise k | n << 16 (bits)
     az0: vec4f,      // azonal biome rows 0..3 on this body (0 off, 1 by rule, 2 everywhere), see biomes.rs AZONAL
     az1: vec4f,      // rows 4..7
@@ -716,7 +716,8 @@ fn flat_mul(f: f32, flat: f32) -> f32 {
     if (flat >= 1.0) {
         let x = 1.0 - 2.0 * min((flat - 1.0) / 3.0, 1.0);
         let th = 0.5 + 0.6 * x * abs(x);
-        return 1.0 - 0.88 * smoothstep(th - 0.08, th + 0.08, f);
+        // (at 1 itself nothing: the noise goes a little past 1, where the old band from 1.02 lowered the hills)
+        return 1.0 - 0.88 * smoothstep(th - 0.08, th + 0.08, f) * min((flat - 1.0) * 8.0, 1.0);
     }
     return 1.0 + 0.8 * (1.0 - flat) * (1.0 - smoothstep(0.42, 0.58, f));
 }
@@ -1038,6 +1039,11 @@ fn zero_level(b: u32) -> f32 {
 }
 
 // (temperature, moisture, lava patches, local variation). Twin of Climate::point (see there for the model).
+// The home forest's climate (tint_b.w mode 3, Climate::gpu_showcase): temperature and moisture in 255ths.
+fn home_tm(mode: u32) -> vec2f {
+    return vec2f(f32((mode >> 2u) & 255u), f32((mode >> 10u) & 255u)) / 255.0;
+}
+
 fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let seed = body_seed(b);
     let cl4 = PL.bodies[b].clim;
@@ -1067,9 +1073,9 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     var tm: vec2f;
     var far = 0.0;
     let sc = PL.bodies[b].tint_b;
-    if (sc.w > 0.0) {
+    let mode = u32(sc.w);
+    if (sc.w > 0.0 && (mode & 3u) != 3u) {
         tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y);
-        let mode = u32(sc.w);
         if ((mode & 3u) == 2u) {
             let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
             if (w > 0.0) {
@@ -1083,6 +1089,15 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
         }
     } else {
         tm = planet_tm(b, lat, alt, nt, nm, d1, d2, d3, lee, lift, cl4.y);
+        // (the home forest: its climate round the spawn, the planet's own beyond)
+        if ((mode & 3u) == 3u) {
+            let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
+            var hm = home_tm(mode);
+            hm.x -= alt * cl4.y * 0.5;
+            // (and lava fields and salt pans as rare as beyond a showcase: this is an Earth)
+            far = 1.0;
+            tm = mix(hm, tm, vec2f(sqrt(w), w));
+        }
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }

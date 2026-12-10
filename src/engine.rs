@@ -203,7 +203,7 @@ fn build_cosmos(universe: Universe, s: &Settings) -> Result<(Cosmos, Vec<Site>),
                     b.spawn = Some(sp);
                 }
                 // (a showcase climate keeps to the land round the spawn: it is known only now)
-                if cosmos.bodies[i].data.climate.as_ref().is_some_and(|c| c.showcase > 0.0) {
+                if cosmos.bodies[i].data.climate.as_ref().is_some_and(|c| c.showcase > 0.0 || c.rules.home_forest) {
                     cosmos.bodies[i].data = std::sync::Arc::new((*cosmos.bodies[i].data).clone().with_climate_home(sp[0], sp[1]));
                 }
                 sp
@@ -225,8 +225,12 @@ fn round3(v: DVec3) -> [f64; 3] {
 }
 
 impl Engine {
-    pub fn new(renderer: Renderer, settings: Settings, archetypes: Vec<Archetype>, forest: Forest) -> Self {
-        let (cosmos, sites) = build_cosmos(Universe::default_system(settings.seed, settings.planet_radius as f64), &settings).expect("default universe");
+    /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
+    /// anyway; otherwise the default world (`Universe::new_world`).
+    pub fn new(renderer: Renderer, settings: Settings, archetypes: Vec<Archetype>, forest: Forest, plain: bool) -> Self {
+        let (r, s) = (settings.planet_radius as f64, settings.seed);
+        let universe = if plain { Universe::default_system(s, r) } else { Universe::new_world(s, r, settings.water_level) };
+        let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
         let n = cosmos.bodies.len();
         let home = cosmos.home;
         let mut e = Engine {
@@ -1118,7 +1122,7 @@ impl Engine {
                 },
                 // (a body with a climate always has plants, so its own colours are free for the showcase's home site)
                 tint_b: match &d.climate {
-                    Some(c) if c.showcase > 0.0 => c.gpu_showcase(),
+                    Some(c) if c.showcase > 0.0 || c.home_tm.is_some() => c.gpu_showcase(),
                     _ => [bi.tint_b[0], bi.tint_b[1], bi.tint_b[2], 0.0],
                 },
                 clim: match &d.climate {
@@ -1762,7 +1766,7 @@ impl Engine {
     pub fn apply_settings_change(&mut self, old: &Settings) {
         let s = self.settings.clone();
         if s.planet_radius != old.planet_radius {
-            if let Err(e) = self.set_universe(Universe::default_system(s.seed, s.planet_radius.max(2000.0) as f64)) {
+            if let Err(e) = self.set_universe(Universe::new_world(s.seed, s.planet_radius.max(2000.0) as f64, s.water_level)) {
                 self.console.print(format!("planet_radius: {e}"));
             }
             self.spawn_player_default();
@@ -1771,7 +1775,10 @@ impl Engine {
             if s.seed != old.seed {
                 // a new world: choose a new spawn site
                 let home = self.cosmos.home;
-                if let Some(b) = u.system_mut().and_then(|sys| sys.bodies.get_mut(home)) {
+                if self.cosmos.bodies[home].data.climate.as_ref().is_some_and(|c| c.rules.home_forest) {
+                    // (the default world: its seas and spawn are fitted to each other)
+                    u.fit_home_world(s.seed, s.water_level);
+                } else if let Some(b) = u.system_mut().and_then(|sys| sys.bodies.get_mut(home)) {
                     b.spawn = None;
                 }
             }

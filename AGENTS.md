@@ -20,7 +20,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 
 ## Conventions
 - **The world is a star system** of spherical bodies (`list_bodies`): the star Helion, the home planet Terra
-  (radius 320 km, forest, seas), its moon Selene (radius 60 km, airless) and the desert planet Rust (radius 192 km).
+  (radius 320 km: climate bands from rainforest and deserts to ice caps, oceans and continents, the spawn in a
+  temperate forest), its moon Selene (radius 60 km, airless) and the desert planet Rust (radius 192 km).
 - **Site frame.** Positions are metres in the local frame of a body's spawn site: `x` east, `z` south (both measured
   along the surface), `y` = height above the body's datum radius. Near the site it behaves like a flat world with
   +Y up; far away the frame follows the curve of the planet. Sea level on Terra is `y = 40` (the `water_level` setting).

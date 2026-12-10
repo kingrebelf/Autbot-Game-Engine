@@ -255,6 +255,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
     // planet-scale terminator: no sun where it is below the surface's own horizon
     var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag)) * smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ;
+    // and the shadows of the clouds, seen from above them
+    sh *= cloud_shadow(rel, s.up);
     // the sky functions expect +Y up: express directions in the surface's own frame
     let nu = align_to_y(n, s.up);
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
@@ -383,6 +385,59 @@ fn cloud_far_root(b: f32, q: f32, d: f32) -> f32 {
 // look-up where the ray meets the middle of the layer. Close in it shows the same cumulus as the
 // march; from orbit, where a pixel covers many clouds, it shows weather systems the size of
 // countries instead, swirled and broken up, with clear air between them.
+// The cloud deck at `p` (a place in the middle of the layer) for a footprint of `foot` metres: (density, texture).
+// `relief`: the texture also takes a tap towards the sun (the deck's own shading; shadows need only the density).
+fn deck_density(p: WPos, foot: f32, relief: bool) -> vec2f {
+    let wide = smoothstep(120.0, 1200.0, foot);
+    let tm = G.cam_pos.w;
+    let pw = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
+    var dens = 0.0;
+    var tex = 0.0;
+    if (wide < 1.0) {
+        g_cloud_lo = cloud_region(p);
+        // two heights, so edges are soft like the towers they stand for, and a tap towards the sun for relief
+        let lo_d = cloud_shape(p, 0.30, true, 0.0);
+        if (lo_d > 0.0) {
+            let hi_d = cloud_shape(p, 0.65, true, 0.0);
+            dens = (0.35 * lo_d + 0.75 * hi_d) * (1.0 - wide);
+            if (relief) { tex = (hi_d * 1.2 - 0.3 - 1.4 * cloud_shape(wpos_add(p, G.sun_dir.xyz * body_rot(0u) * 350.0), 0.65, false, 0.0)) * (1.0 - wide); }
+        }
+    }
+    if (wide > 0.0) {
+        // (weather systems grow with the planet: on Terra (320 km) they are about 130 km across, on an Earth-sized
+        // body (6371 km) 16 times that, like the real ones, instead of a speckle of country-sized ones)
+        let sz = u32(clamp(round(log2(G.planet.w / 320000.0)), 0.0, 5.0));
+        let warp = vec3f(fbm3(pw, 4, 18u + sz, 2u, 111u), fbm3(pw, 4, 18u + sz, 2u, 112u), fbm3(pw, 4, 18u + sz, 2u, 113u)) * (32000.0 * f32(1u << sz));
+        let pq = wpos_add(pw, warp);
+        let sys = fbm3(pq, 4, 19u + sz, 4u + sz, 110u);
+        let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u + sz, 4u + sz, 114u);
+        tex += wide * tx;
+        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
+        // broken cumulus fields between the systems read as a faint speckle
+        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot)) * (1.0 - smoothstep(-0.08, 0.34, cloud_region(p)));
+        dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
+    }
+    return vec2f(dens, tex);
+}
+
+// Shadows of the cloud deck on the ground, for an eye above the clouds: the sunlight left at `rel` after the
+// deck that lies between it and the sun (the same clouds the deck draws, where the ray to the sun crosses the
+// middle of the layer). Fades in from 4 to 12 km above the cloud tops; 1 below that, where the marched clouds
+// are seen from under them.
+fn cloud_shadow(rel: vec3f, up: vec3f) -> f32 {
+    let on = smoothstep(CLOUD_TOP + 4000.0, CLOUD_TOP + 12000.0, G.space.x);
+    if (on <= 0.0 || G.space.y < 0.5) { return 1.0; }
+    let L = G.sun_dir.xyz;
+    let cl = dot(up, L);
+    let hm = 0.5 * (CLOUD_BASE + CLOUD_TOP);
+    let a = altitude(rel);
+    if (cl <= 0.0 || a >= hm) { return 1.0; }
+    // (a low sun throws the shadow far: no further than 20 km, past which a pixel at this distance is clouded anyway)
+    let pr = rel + L * min((hm - a) / cl, 20000.0);
+    let dens = deck_density(wpos_from_rel(0u, pr), length(pr) * 0.0012, false).x;
+    return 1.0 - 0.8 * on * (1.0 - exp(-dens * 2.2));
+}
+
 fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
     let none = vec4f(0.0, 0.0, 0.0, 1.0);
     if (G.space.y < 0.5) { return none; }
@@ -402,37 +457,11 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
     let upn = local_up(rel);
     let cosv = max(-dot(dir, upn), 0.06);
     let foot = t * 0.0012 / cosv;
-    let wide = smoothstep(120.0, 1200.0, foot);
-    let tm = G.cam_pos.w;
     let p = wpos_from_rel(0u, rel);
-    let pw = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
-    var dens = 0.0;
-    var tex = 0.0;
     let L = G.sun_dir.xyz;
-    if (wide < 1.0) {
-        g_cloud_lo = cloud_region(p);
-        // two heights, so edges are soft like the towers they stand for, and a tap towards the sun for relief
-        let lo_d = cloud_shape(p, 0.30, true, 0.0);
-        if (lo_d > 0.0) {
-            let hi_d = cloud_shape(p, 0.65, true, 0.0);
-            dens = (0.35 * lo_d + 0.75 * hi_d) * (1.0 - wide);
-            tex = (hi_d * 1.2 - 0.3 - 1.4 * cloud_shape(wpos_add(p, L * body_rot(0u) * 350.0), 0.65, false, 0.0)) * (1.0 - wide);
-        }
-    }
-    if (wide > 0.0) {
-        // (weather systems grow with the planet: on Terra (320 km) they are about 130 km across, on an Earth-sized
-        // body (6371 km) 16 times that, like the real ones, instead of a speckle of country-sized ones)
-        let sz = u32(clamp(round(log2(G.planet.w / 320000.0)), 0.0, 5.0));
-        let warp = vec3f(fbm3(pw, 4, 18u + sz, 2u, 111u), fbm3(pw, 4, 18u + sz, 2u, 112u), fbm3(pw, 4, 18u + sz, 2u, 113u)) * (32000.0 * f32(1u << sz));
-        let pq = wpos_add(pw, warp);
-        let sys = fbm3(pq, 4, 19u + sz, 4u + sz, 110u);
-        let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u + sz, 4u + sz, 114u);
-        tex += wide * tx;
-        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
-        // broken cumulus fields between the systems read as a faint speckle
-        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot)) * (1.0 - smoothstep(-0.08, 0.34, cloud_region(p)));
-        dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
-    }
+    let dt = deck_density(p, foot, true);
+    let dens = dt.x;
+    let tex = dt.y;
     let op = (1.0 - exp(-dens * 2.2)) * w;
     if (op < 0.002) { return none; }
     let cl = dot(upn, L);

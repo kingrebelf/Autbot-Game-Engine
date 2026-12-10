@@ -468,7 +468,8 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
     let t0 = Instant::now();
     let (archs, forest) = engine::build_world(&b.settings);
     let r = Renderer::new(gpu, format, w, h, b.settings.msaa, b.settings.shadow_resolution, &archs, forest.total_slots);
-    let mut e = Engine::new(r, b.settings.clone(), archs, forest);
+    // (a start scene sets the world itself: no need to build and stream the default world's biomes first)
+    let mut e = Engine::new(r, b.settings.clone(), archs, forest, b.scene.is_some());
     // (the game window shows the world first and builds a start scene's towns over the first frames)
     e.defer_builds = defer_builds;
     package::apply(&mut e);

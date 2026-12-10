@@ -491,11 +491,17 @@ pub struct ClimateRules {
     /// fraction of it to several times it), every chosen biome getting a fair share of the land, so all of
     /// them are a short flight from anywhere. See `showcase_tm`.
     pub showcase_km: f32,
+    /// Keep the engine's home look round the spawn: the climate there is that of the temperate broadleaf
+    /// forest (cooler up the hills at half the usual rate, so the conifers come in from about 320 to 650 m, as on
+    /// the forest planet), and gives way to the planet's own climate (latitude bands,
+    /// rain belts, rain shadows) over the same border as a showcase (`showcase_far`, about 7 to 29 km out).
+    /// For planets whose biomes follow their climate (`showcase_km` 0); the default world's Terra has it.
+    pub home_forest: bool,
 }
 
 impl Default for ClimateRules {
     fn default() -> Self {
-        ClimateRules { temperature: 1.0, contrast: 1.0, wetness: 1.0, showcase_km: 0.0 }
+        ClimateRules { temperature: 1.0, contrast: 1.0, wetness: 1.0, showcase_km: 0.0, home_forest: false }
     }
 }
 
@@ -707,6 +713,9 @@ pub struct Climate {
     /// the showcase only round this site (body-space unit vector, the body's spawn): beyond about 25 to 65 km
     /// the planet's own climate takes over (`showcase_far`). None = the showcase covers the planet.
     pub home: Option<Vec3>,
+    /// With `ClimateRules::home_forest`: the (temperature at sea level, moisture) held round `home`, in steps of
+    /// 1/255 (they travel to the GPU as two bytes, see `gpu_showcase`)
+    pub home_tm: Option<(f32, f32)>,
     /// noise wavelengths of the planet's own climate (temperature, moisture), for the land beyond the showcase
     pub far_temp_kn: (i32, u32),
     pub far_moist_kn: (i32, u32),
@@ -754,6 +763,7 @@ impl Climate {
             azonal: [0.0; AZONAL.len()],
             showcase: if rules.showcase_km > 0.0 { 1.0 } else { 0.0 },
             home: None,
+            home_tm: None,
             far_temp_kn: wavelength_to_kn((r * 0.40).max(4000.0)),
             far_moist_kn: wavelength_to_kn((r * 0.60).max(6000.0)),
             far_remap: [(0, 0); FAR_REMAP],
@@ -905,6 +915,25 @@ impl Climate {
         out
     }
 
+    /// The climate held round the home site with `ClimateRules::home_forest`, in the temperate broadleaf forest's cell
+    /// of this planet's table nearest the middle of that biome's own envelope (None if the planet has no such
+    /// cell): at the warm end of the part of the cell that is the forest alone (`sample` blends over the middle
+    /// half between cells), so that the hills round the spawn stay broadleaf woods to about 320 m above the sea and
+    /// mix with the conifers of the next cell to about 650 m (the home forest cools at half the lapse); and between two such cells if the wetter one is
+    /// forest too.
+    pub fn plan_home_tm(&self) -> Option<(f32, f32)> {
+        let f = find("temperate_broadleaf_forest")?;
+        let d = &BIOMES[f];
+        let g = GRID as f32;
+        let j = (0..GRID * GRID).filter(|j| self.cell_biome[*j] as usize == f).min_by(|a, b| {
+            let e = |j: usize| ((j % GRID) as f32 + 0.5 - d.temp.0 * g).powi(2) + ((j / GRID) as f32 + 0.5 - d.moist.0 * g).powi(2);
+            e(*a).total_cmp(&e(*b))
+        })?;
+        let q = |v: f32| (v * 255.0).round() / 255.0;
+        let up = j / GRID + 1 < GRID && self.cell_biome[j + GRID] as usize == f;
+        Some((q(((j % GRID) as f32 + 0.75) / g), q(((j / GRID) as f32 + if up { 1.0 } else { 0.5 }) / g)))
+    }
+
     /// The four spare words of the GPU body block that carry `far_remap` (two moves of 12 bits per word).
     pub fn gpu_far_remap(&self) -> [u32; 4] {
         let e = |i: usize| self.far_remap[i].0 as u32 | (self.far_remap[i].1 as u32) << 6;
@@ -915,9 +944,13 @@ impl Climate {
     /// for their colours): xyz the home site, w = mode (0 the planet's climate, 1 showcase everywhere,
     /// 2 showcase round the home site) + 4 x the far noise wavelengths (k index | n << 2, temperature then
     /// moisture, 7 bits each), an integer that a float holds exactly.
+    /// Mode 3 is the home forest (`ClimateRules::home_forest`): + 4 x (temperature | moisture << 8) in 255ths.
     pub fn gpu_showcase(&self) -> [f32; 4] {
         if self.showcase == 0.0 {
-            return [0.0; 4];
+            return match (self.home, self.home_tm) {
+                (Some(h), Some((t, m))) => [h.x, h.y, h.z, (3 + 4 * ((t * 255.0).round() as u32 | ((m * 255.0).round() as u32) << 8)) as f32],
+                _ => [0.0; 4],
+            };
         }
         let Some(h) = self.home else { return [0.0, 0.0, 0.0, 1.0] };
         let kn = |(k, n): (i32, u32)| ((k as u32 - 1) / 2) | n.min(31) << 2;
@@ -1086,7 +1119,18 @@ impl Climate {
             }
             tm
         } else {
-            self.planet_tm(lat, alt, nt, nm, [d1, d2, d3], lee, lift)
+            let tm = self.planet_tm(lat, alt, nt, nm, [d1, d2, d3], lee, lift);
+            // (the home forest: its climate round the spawn, the planet's own beyond)
+            match (self.home, self.home_tm) {
+                (Some(h), Some(hm)) => {
+                    let w = showcase_far((up - h).length() * body.radius as f32, nt, d1);
+                    let hm = (hm.0 - alt * self.lapse * 0.5, hm.1);
+                    // (and lava fields and salt pans as rare as beyond a showcase: this is an Earth)
+                    far = 1.0;
+                    (hm.0 + (tm.0 - hm.0) * w.sqrt(), hm.1 + (tm.1 - hm.1) * w)
+                }
+                _ => tm,
+            }
         };
         // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
         let (temp, moist) = if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
@@ -2530,5 +2574,66 @@ mod showcase_probe {
         let pct = |v: &mut Vec<f32>| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); [0.5, 0.9, 0.99, 0.999].map(|q| v.get((v.len() as f32 * q) as usize).copied().unwrap_or(0.0).round()) };
         println!("30-60: land height percentiles 50/90/99/99.9 {:?}; snow-covered {} of {} px, their heights {:?}", pct(&mut mid_alt), mid_snow.len(), mid_alt.len(), pct(&mut mid_snow));
         for (k, b) in bands.iter().enumerate() { println!("lat {:2}-{:2}: land {:6} desert {:.2} forest {:.2}", k * 15, k * 15 + 15, b.1, b.0 as f32 / b.1.max(1) as f32, b.2 as f32 / b.1.max(1) as f32); }
+    }
+}
+
+#[cfg(test)]
+mod new_world_tests {
+    use super::*;
+    use crate::universe::{Cosmos, HOME_KEEP, Site, Universe};
+
+    /// The default world (`Universe::new_world`): the forest planet's spawn and land round it, the home forest
+    /// there, and beyond it an Earth of climate bands with more sea.
+    #[test]
+    fn new_world_keeps_the_forest_planet_round_its_spawn() {
+        for seed in [1337u32, 42, 7] {
+            let old = Cosmos::build(Universe::default_system(seed, 320_000.0), seed, 40.0).unwrap();
+            let sp = old.pick_spawn(old.home);
+            let new = Cosmos::build(Universe::new_world(seed, 320_000.0, 40.0), seed, 40.0).unwrap();
+            let (a, b) = (&old.bodies[old.home].data, &new.bodies[new.home].data);
+            assert_eq!(new.bodies[new.home].def.spawn, Some(sp), "seed {seed}: the spawn moved");
+            // (a home forest looks for the site the forest planet would choose)
+            assert_eq!(new.pick_spawn(new.home), sp);
+            let site = Site::new(0, 320_000.0, sp[0], sp[1]);
+            let mut near: BTreeMap<&str, f32> = BTreeMap::new();
+            for i in 0..3000 {
+                let (ang, r) = (i as f64 * 2.399, HOME_KEEP * ((i as f64 + 0.5) / 3000.0).sqrt());
+                let dir = site.dir(r * ang.cos(), r * ang.sin());
+                let (h, wl) = b.height_water_dir(dir, &[]);
+                assert_eq!((h, wl), a.height_water_dir(dir, &[]), "seed {seed}: the land changed {r:.0} m from the spawn");
+                if r < 6000.0 && h > b.sea_level + 3.0 {
+                    *near.entry(b.biome_name(procgen::WPos::from_d(dir * b.radius), dir.as_vec3(), h, 0.0)).or_default() += 1.0;
+                }
+            }
+            let n: f32 = near.values().sum();
+            let get = |m: &BTreeMap<&str, f32>, k: &str| m.get(k).copied().unwrap_or(0.0);
+            let (broad, mixed) = (get(&near, "temperate_broadleaf_forest") / n, get(&near, "temperate_mixed_forest") / n);
+            assert!(broad > 0.45 && broad + mixed > 0.85, "seed {seed}: round the spawn {near:?}");
+            let (mut land, mut land_old, mut far) = (0.0f32, 0.0f32, BTreeMap::<&str, f32>::new());
+            let mut rng = procgen::Rng::new(3);
+            for _ in 0..20000 {
+                let z = rng.next() * 2.0 - 1.0;
+                let ang = rng.next() * std::f64::consts::TAU;
+                let s = (1.0 - z * z).sqrt();
+                let dir = DVec3::new(s * ang.cos(), z, s * ang.sin());
+                let h = b.height_dir(dir, &[]);
+                land_old += (a.height_dir(dir, &[]) >= a.sea_level) as i32 as f32;
+                if h >= b.sea_level {
+                    land += 1.0;
+                    *far.entry(b.biome_name(procgen::WPos::from_d(dir * b.radius), dir.as_vec3(), h, 0.0)).or_default() += 1.0;
+                }
+            }
+            assert!(land < land_old && (0.15..0.5).contains(&(land / 20000.0)), "seed {seed}: land {} (was {})", land / 20000.0, land_old / 20000.0);
+            assert!(far.len() >= zonal_count() - 4, "seed {seed}: only {} biomes: {far:?}", far.len());
+            for k in ["ice_sheet", "tundra", "taiga", "tropical_rainforest", "savanna", "temperate_broadleaf_forest"] {
+                assert!(get(&far, k) > 0.005 * land, "seed {seed}: little {k}: {far:?}");
+            }
+            assert!(get(&far, "lava_field") < 0.005 * land, "seed {seed}: lava fields {far:?}");
+            // the GPU's copy of the home climate is the same climate
+            let c = b.climate.as_ref().unwrap();
+            let g = c.gpu_showcase();
+            let (mode, (t, m)) = (g[3] as u32, c.home_tm.unwrap());
+            assert_eq!((mode & 3, ((mode >> 2) & 255) as f32 / 255.0, ((mode >> 10) & 255) as f32 / 255.0), (3, t, m));
+        }
     }
 }

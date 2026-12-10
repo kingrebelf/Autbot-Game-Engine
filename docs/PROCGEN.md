@@ -331,6 +331,7 @@ level hollows where it rains nearly every day, alpine rock above 900 m, salt fla
 | `contrast` | 0 to 2, 1 = Earth-like: how much colder the poles are than the equator. 0 = the same everywhere. |
 | `wetness` | 0 to 2, 1 = Earth-like: more or less rain everywhere. |
 | `showcase_km` | 0 (the default) or 0.5 to 50. Shrinks the climate to this scale: temperature and moisture come from warped noise a few times this many km across instead of from latitude, and every chosen biome gets a fair share of the climate, so every biome is a short flight from anywhere, in flowing regions of mixed sizes. See *Showcase layout* below. |
+| `home_forest` | `true` keeps the temperate broadleaf forest round the body's spawn (cooling at half the lapse up the hills), giving way to the planet's own climate 7 to 29 km out. For a climate by latitude (`showcase_km` 0); the default world's Terra has it. Default `false`. |
 
 In the console: `planet climate` shows the rules of the planet you are on and the latitudes of its bands,
 `planet climate tilt:35 temp:0.8 wet:1.2` changes them, and `planet new 42 all tilt:10 temp:1.2` makes a new
@@ -547,7 +548,7 @@ positions (see the test in `src/forest.rs`).
 
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
-| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra |
+| `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra (the default world adds more sea, see below), and scenes saved without a universe |
 | `showcase` | as `earthlike`, deeper and wider sea, and lakes (blend) | sea at 40 m | yes | Terra in `scenes/showcase.json` |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
@@ -557,6 +558,23 @@ positions (see the test in `src/forest.rs`).
 Terra's `earthlike` recipe, as an example of real numbers: `continents` is fbm with a 208 km wavelength and
 520 m amplitude; `mountains` is erosion noise at 2.6 km with 1,250 m amplitude and power 1.7, multiplied by the
 two masks; `rivers` is a `river` layer at 7 km with water 22 m wide at the coast. The base is 95 m.
+
+### The default world
+
+The world a game starts in without a scene (`Universe::new_world`) is not the plain `earthlike` forest planet any
+more. Terra there has every biome of the library placed by its own climate (`biomes: "all"`): rainforest and
+savanna round the equator, beige desert belts, temperate land, taiga, tundra and ice caps, as on the showcase planet
+beyond its patchwork. Its continents come in later over a deeper sea bed (about 20 to 43% land instead of 40 to
+60%), by the showcase's shift or less, as far as the land within 8 km of the spawn stays exactly as it was. The
+spawn is the site the forest planet would choose, and round it the climate is held to the temperate broadleaf
+forest (`climate.home_forest`, cooling at half the usual rate up the hills so the conifers come in from about 320
+to 650 m, as on the forest planet); the planet's own climate takes over 7 to 29 km out, on the same border as a
+showcase. So the spawn is the same walkable forest by the same lake, and from orbit the planet has climate bands,
+continents and oceans. The body's definition carries all of this (`get_body` shows the recipe, `biomes`, `climate`
+and `spawn`); changing the seed fits the seas and the spawn again.
+
+Scenes saved without a `universe` key (such as `scenes/vertical_slice.json`) still get the plain forest planet
+(`Universe::default_system`), so they look as they always did.
 
 `procgen_presets` returns every preset in full, scaled for a body radius (large layers are sized relative to
 the body). It is the best starting point for your own recipe:
@@ -586,7 +604,8 @@ Quick experiments on the home planet:
     autbot call set_terrain '{"body":"Terra","seed":7}'
     autbot call set_terrain '{"body":"Terra","preset":"earthlike","seed":1337}'
 
-The last line restores the default world.
+The last line goes back to the plain `earthlike` recipe (the default world's Terra also has more sea and its
+climate: see The default world above).
 
 In the console, `seed 7` changes the world seed and `set planet_radius 600000` the size of the home planet.
 
