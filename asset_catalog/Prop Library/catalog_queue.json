@@ -336,7 +336,7 @@
   "wave": 1,
   "queue": 20,
   "folder": "08.03 Firearms – 1860 to modern/Revolver",
-  "status": "in progress (modern gun-forge: HD round 2 partial, hybrid retopo failed; awaiting decision)",
+  "status": "PARKED (modern gun-forge: guide, clips, sights, material kept; HD not AAA after 3 tries; see PARKED_FIXLIST.md)",
   "first_style": "modern"
  },
  {
@@ -370,7 +370,7 @@
   "wave": 1,
   "queue": 22,
   "folder": "08.03 Firearms – 1860 to modern/Rifle",
-  "status": "on hold (build with gun-forge once Moon-Pie is free)",
+  "status": "on hold (gun-forge paused until a proven HD route)",
   "first_style": "modern"
  },
  {
@@ -387,7 +387,7 @@
   "wave": 1,
   "queue": 23,
   "folder": "08.03 Firearms – 1860 to modern/Shotgun",
-  "status": "on hold (build with gun-forge once Moon-Pie is free)",
+  "status": "on hold (gun-forge paused until a proven HD route)",
   "first_style": "modern"
  },
  {

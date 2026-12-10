@@ -28,10 +28,10 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 17 | Mace | P1 |  | 08.01 Melee – by era/Mace | parked (medieval v1.2 placeholder: crisp planishing facets, sculptural fleur flanges, brighter satin, shared maps) |
 | 18 | Hammer | P1 |  | 08.01 Melee – by era/Hammer | built (medieval) |
 | 19 | Club | P1 |  | 08.01 Melee – by era/Club | parked (medieval v1.1 placeholder: bulbous adze-carved head, dark weathered oak, soft thong, darker iron) |
-| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | in progress (modern gun-forge: HD round 2 partial, hybrid retopo failed; awaiting decision) |
+| 20 | Revolver | P1 |  | 08.03 Firearms – 1860 to modern/Revolver | PARKED (modern gun-forge: guide, clips, sights, material kept; HD not AAA after 3 tries; see PARKED_FIXLIST.md) |
 | 21 | Pistol | P1 |  | 08.03 Firearms – 1860 to modern/Pistol | in progress (modern v2.0 gun-forge stage 1: concept + Moon-Pie guide, 1 GPU job at a time) |
-| 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (build with gun-forge once Moon-Pie is free) |
-| 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (build with gun-forge once Moon-Pie is free) |
+| 22 | Rifle | P1 |  | 08.03 Firearms – 1860 to modern/Rifle | on hold (gun-forge paused until a proven HD route) |
+| 23 | Shotgun | P1 |  | 08.03 Firearms – 1860 to modern/Shotgun | on hold (gun-forge paused until a proven HD route) |
 | 24 | Bow | P1 | yes | 08.02 Ranged – pre-gunpowder & early/Bow | PARKED (medieval: yew longbow v1.1 placeholder + fix list) |
 | 25 | Basket, Bucket, Pail | P2 |  | 03.01 Containers & storage/Basket, Bucket, Pail | BUILT (modern: galvanized bucket v1.2) |
 | 26 | Jar, Pot, Urn | P2 |  | 03.01 Containers & storage/Jar, Pot, Urn | BUILT (modern: glazed planter pot v1.2) |
