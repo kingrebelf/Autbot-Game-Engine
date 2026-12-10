@@ -77,8 +77,8 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
 | 63 | Portable Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Portable Light | queued |
-| 64 | Wall Cover | P1 |  | 03.05 Barriers & cover/Wall Cover | queued |
-| 65 | Fence | P1 |  | 03.05 Barriers & cover/Fence | in progress (modern: galvanised chain-link panel kit with posts, gate) |
+| 64 | Wall Cover | P1 |  | 03.05 Barriers & cover/Wall Cover | in progress (modern: precast concrete cover kit) |
+| 65 | Fence | P1 |  | 03.05 Barriers & cover/Fence | in progress (modern v1.1: woven chain-link round 2) |
 | 66 | Sandbags | P1 |  | 03.05 Barriers & cover/Sandbags | queued |
 | 67 | Sign | P1 | yes | 03.06 Signage & information/Sign | queued |
 | 68 | Book | P1 |  | 03.07 Clutter & small props (dense dressing)/Book | queued |
@@ -89,7 +89,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 73 | Cable, Wire Run, Conduit | P1 |  | 03.08 Utilities & infrastructure/Cable, Wire Run, Conduit | queued |
 | 74 | Spikes | P1 | yes | 03.09 Hazards/Spikes | queued |
 | 75 | Fire, Burning Debris Host | P1 |  | 03.09 Hazards/Fire, Burning Debris Host | queued |
-| 76 | Lever | P1 | yes | 04.01 Inputs - interactables/Lever | queued |
+| 76 | Lever | P1 | yes | 04.01 Inputs - interactables/Lever | in progress (modern: industrial wall power lever) |
 | 77 | Button | P1 | yes | 04.01 Inputs - interactables/Button | queued |
 | 78 | Switch Panel, Toggle Bank | P1 | yes | 04.01 Inputs - interactables/Switch Panel, Toggle Bank | queued |
 | 79 | Elevator, Lift Platform | P1 | yes | 04.02 Transport & movement mechanisms/Elevator, Lift Platform | queued |

@@ -1084,7 +1084,7 @@
   "wave": 2,
   "queue": 64,
   "folder": "03.05 Barriers & cover/Wall Cover",
-  "status": "queued",
+  "status": "in progress (modern: precast concrete cover kit)",
   "first_style": "modern"
  },
  {
@@ -1101,7 +1101,7 @@
   "wave": 2,
   "queue": 65,
   "folder": "03.05 Barriers & cover/Fence",
-  "status": "in progress (modern: galvanised chain-link panel kit with posts, gate)",
+  "status": "in progress (modern v1.1: woven chain-link round 2)",
   "first_style": "modern"
  },
  {
@@ -1288,7 +1288,7 @@
   "wave": 2,
   "queue": 76,
   "folder": "04.01 Inputs - interactables/Lever",
-  "status": "queued",
+  "status": "in progress (modern: industrial wall power lever)",
   "first_style": "modern"
  },
  {
