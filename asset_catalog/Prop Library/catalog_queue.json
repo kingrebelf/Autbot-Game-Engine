@@ -931,7 +931,7 @@
   "wave": 2,
   "queue": 55,
   "folder": "03.02 Doors, gates, entries/Door - Locked",
-  "status": "in progress (modern: BUILT single door + deadbolt, hasp and padlock)",
+  "status": "in review (modern v1.1: BUILT single door + deadbolt, hasp and face-on padlock; Unlock clip; damaged placeholder)",
   "first_style": "modern"
  },
  {
