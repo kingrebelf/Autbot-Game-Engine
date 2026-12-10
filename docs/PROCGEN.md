@@ -64,7 +64,7 @@ about 32 m across, each drawn as a 32 x 32 grid.
 | `mask_bias`, `mask_scale` | 0, 1 | see `mask` |
 | `op` | `add` | what the layer does with its value, see below |
 | `target` | 0 | for `blend`: the height to pull the ground towards, in metres relative to sea level. For an `alpine` layer: the share (0 to 1) of the mountain layers before it that the range replaces |
-| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level. For a `crag` or `alpine` layer: it comes in between these two heights above the sea (none on the sea bed) |
+| `blend_lo`, `blend_hi` | 0, 0 | for `blend`: if `blend_hi` is greater than `blend_lo`, the blend only acts where the ground is within this band of heights above sea level (fading in from `blend_lo` up to `blend_hi`); if it is less, the band works the other way round: the blend acts in full below `blend_hi` and fades out up to `blend_lo` (filling basins). For a `crag` or `alpine` layer: it comes in between these two heights above the sea (none on the sea bed) |
 
 ### Layer operations
 
@@ -355,9 +355,9 @@ point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125)
 (the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
 
 **The showcase keeps to the land round the spawn.** A body with a spawn (every body once the engine has picked
-one, and `scenes/showcase.json`) holds the showcase climate only near it: within at least 25 km of the spawn
+one, and `scenes/showcase.json`) holds the showcase climate only near it: within at least 7 km of the spawn
 everything is exactly as above. From there the border runs in lobes and bays that follow the showcase's own
-regions (between about 25 and 41 km out), and over the next 20 km the planet's own climate takes over (the
+regions (between about 7 and 17 km out), and over the next 12 km the planet's own climate takes over (the
 temperature first, so no ice or snow of a cold showcase region is left in a hot land), so from
 the air and from orbit the planet looks like Earth and not like a patchwork:
 
@@ -371,16 +371,30 @@ the air and from orbit the planet looks like Earth and not like a patchwork:
 
 This is its own climate (`far_tm` in `src/biomes.rs`, twin in `shaders/planet.wgsl`), drawn after Earth's: the
 bands follow the angle of latitude, the rain belts are wet at the equator and near 50 degrees and dry near 25 and
-at the poles, uplands are drier than the coast (the interiors of continents), the rain shadow and windward
-slopes work as in the planet climate above, the temperature falls 1 unit per 3,500 m of height, and where it is
-coldest the land lies under ice. The noises behind it are continent-sized (128 and 192 km on Terra), so regions
-are hundreds of km across with frayed borders. It reads the showcase's own biome table (the table is the same
+at the poles, uplands are drier than the coast (the interiors of continents; the lowlands below 300 m are a
+little wetter), the rain shadow and windward slopes work as in the planet climate above, the temperature falls 1
+unit per 3,500 m of height, and where it is coldest the land lies under ice. The noises behind it are
+continent-sized (128 and 192 km on Terra, and one of 32 km), with nothing finer, so regions flow over hundreds of
+km with frayed borders instead of breaking into patches with every hill. It reads the showcase's own biome table (the table is the same
 everywhere, so nothing near the spawn moves); where that table gives a cell another biome than the planet's own
 table would (alpine rock in the boreal cells, for example), the climate is moved to the nearest cell of the right
 biome (`Climate::far_remap`, at most 8 cells, the ones with the most land first). Dry land is hotter, so the desert
 belts are mostly sand seas, beige from orbit, with red rocky desert in parts. There are no lava fields out there,
 and salt pans only in a few dry basins (the local noise is lowered, `FAR_LOCAL`). A body without a spawn (built
 directly, as in tests) keeps the showcase everywhere.
+
+**The showcase planet's own land** (preset `showcase`, used by `scenes/showcase.json`) is `earthlike` with more
+sea: the continents come in later and the sea floor lies deeper (`continents` from 0.20 noise units higher, 1,100
+m instead of 520), so about 30% of the planet is land, in a few large continents with shelves round them instead
+of a scatter of islands, and the mountains of the sea bed stay under water. The basins of the land that lie below
+the sea's level (each would be a lake) fill up to a plain 12 m above it, except in lake districts some tens of km
+across (the `lakes` layer, a blend whose band is upside down: it takes hold below 20 m above the sea). The spawn
+lies well inside a continent and in a lake district, so within 5 km of it the land is earthlike's to the metre
+(the test `showcase_terrain_keeps_the_spawn`).
+
+From high up the shallow shelves of warm seas show their turquoise down to some 100 m of depth (near by, the
+colour fades within about 25 m). Fair-weather cumulus come in fields about 130 km across with clear sky between
+them (`cloud_region` in `shaders/lighting.wgsl`), so from orbit they are patches of speckle, not an even sprinkle.
 
 **From far off.** Far terrain is a coarse grid, and the climate and the woods are worked out at its corners. Read
 straight from those, every border between biomes would run along the grid's straight edges. The terrain's pixel
@@ -503,6 +517,7 @@ positions (see the test in `src/forest.rs`).
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
 | `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra |
+| `showcase` | as `earthlike`, deeper and wider sea, and lakes (blend) | sea at 40 m | yes | Terra in `scenes/showcase.json` |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
 | `ice` | plates, ridges, cracks, detail | none | no | |

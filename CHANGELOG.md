@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The showcase planet from orbit looks like Earth
+- About 30% of the showcase planet is land (it was nearly half), in a few large continents with shallow shelves
+  round them, and far fewer islands scattered over the open sea. In warm seas the shelves glow turquoise from
+  high up. (New terrain preset `showcase`, used by `scenes/showcase.json`; the land within 5 km of the spawn is
+  unchanged to the metre.)
+- Lakes are few: most low basins of the land are now plains, and lakes gather in a few lake districts (the spawn
+  lies in one), instead of hundreds of blocky blue patches.
+- Fair-weather cumulus come in fields with clear sky between them, so from orbit they no longer sprinkle white
+  speckle evenly over all the land.
+- The every-biome patchwork round the spawn ends sooner (from about 7 to 17 km out instead of 25 to 41), and the
+  climate beyond it has no fine noise, so regions flow over hundreds of km instead of breaking into patches.
+- Terrain recipes: a `blend` layer whose `blend_hi` is below its `blend_lo` takes hold below the band instead of
+  above it (filling basins).
+
 ### Bison, gazelles and stags that look the part
 - Bison have their own build: a deep, woolly, near-black forehand with the hump over the shoulders, a massive
   low-carried head with short curved horns and a beard, short thick legs with shaggy chaps, and smaller brown

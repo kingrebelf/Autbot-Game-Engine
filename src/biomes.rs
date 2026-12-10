@@ -58,21 +58,23 @@ pub const FAR_LAPSE: f32 = 1.0 / 3500.0;
 /// `lee` and `lift` the rain shadow and the windward rise, `t0`, `grad` and `wet0` the planet's climate rules.
 /// Twin of `far_tm` in planet.wgsl.
 #[allow(clippy::too_many_arguments)]
-pub fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> (f32, f32) {
-    let m = 0.45 + wet0 + 0.36 * nm + 0.38 * (phi * 11.31).cos() + 0.08 * (1.0 - smoothstep(0.0, 80.0, alt)) - 0.10 * smoothstep(150.0, 900.0, alt) - 0.07 * d3 - 0.30 * lee + 0.10 * lift + 0.04 * d2;
+pub fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, _d1: f32, _d2: f32, d3: f32, lee: f32, lift: f32, t0: f32, grad: f32, wet0: f32) -> (f32, f32) {
+    // (no noise finer than the 32 km of d3, and the lowlands wetter over 300 m, not 80: the regions flow from orbit
+    // instead of breaking into patches with every hill; d1 and d2 stay in the call for the twin's sake)
+    let m = 0.45 + wet0 + 0.40 * nm + 0.38 * (phi * 11.31).cos() - 0.18 * smoothstep(0.05, 0.16, phi) * (1.0 - smoothstep(0.26, 0.40, phi)) + 0.06 * (1.0 - smoothstep(0.0, 300.0, alt)) - 0.10 * smoothstep(300.0, 1200.0, alt) - 0.10 * d3 - 0.30 * lee + 0.10 * lift;
     // (dry land heats most: the desert belts are hot sand seas more than cooler stony ground)
-    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.04 * d3 + 0.035 * d1 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
+    let t = 1.0 + t0 - 1.1 * phi.powf(1.35) * grad - alt * FAR_LAPSE + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     // (where it is coldest the land lies under ice whatever falls: the moisture of the ice sheet's cells)
     (t, m + (0.5 - m) * (1.0 - smoothstep(0.02, 0.12, t)))
 }
 
 /// The showcase climate round a home site (`Climate::home`): the showcase holds within this many metres
-/// of the site (measured after the border warp, `SHOWCASE_WARP`; so at least 25 km everywhere) and gives way to
+/// of the site (measured after the border warp, `SHOWCASE_WARP`; so at least 7 km everywhere) and gives way to
 /// the planet's own climate (latitude bands, rain belts, rain shadows) over the next `SHOWCASE_SPAN` metres.
-pub const SHOWCASE_KEEP: f32 = 33_000.0;
-pub const SHOWCASE_SPAN: f32 = 20_000.0;
+pub const SHOWCASE_KEEP: f32 = 12_000.0;
+pub const SHOWCASE_SPAN: f32 = 12_000.0;
 /// Most the border of the showcase region is pushed in or out by the showcase's own climate noises.
-pub const SHOWCASE_WARP: f32 = 8_000.0;
+pub const SHOWCASE_WARP: f32 = 5_000.0;
 /// Most cells moved beyond the showcase (`Climate::far_remap`; they fit in four spare words of the GPU body block).
 pub const FAR_REMAP: usize = 8;
 /// Lava fields are rare beyond the showcase: the lava noise is lowered by this much there (none at all once the
@@ -80,7 +82,7 @@ pub const FAR_REMAP: usize = 8;
 pub const FAR_LAVA: f32 = 1.2;
 /// Beyond the showcase the local noise (`ClimatePoint::local`) is lowered by this much: salt pans, which it places
 /// in dry basins, are rare on Earth, not the white crust of every flat desert.
-pub const FAR_LOCAL: f32 = 0.5;
+pub const FAR_LOCAL: f32 = 0.8;
 
 /// Move a climate of the planet's own (temperature, moisture) out of a showcase cell that holds another biome
 /// (`Climate::far_remap`), keeping its place inside the cell. Twin of `far_remap` in planet.wgsl.
@@ -1846,7 +1848,7 @@ mod tests {
     /// with deserts in the subtropics, boreal forest and tundra in the north and ice at the poles.
     #[test]
     fn showcase_holds_round_its_home() {
-        let (t, bi) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let (t, bi) = procgen::preset("showcase", 320_000.0).unwrap();
         let rules = ClimateRules { showcase_km: 2.5, ..Default::default() };
         let all = BodyData::compile("t", 320_000.0, 244, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
         let home = all.clone().with_climate_home(SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
@@ -1859,7 +1861,7 @@ mod tests {
             c.point(body, WPos::from_d(dir * body.radius), dir.as_vec3(), h)
         };
         for i in 0..400 {
-            let (a, r) = (i as f64 * 2.399, 25_000.0 * ((i as f64 + 0.5) / 400.0).sqrt());
+            let (a, r) = (i as f64 * 2.399, 7_000.0 * ((i as f64 + 0.5) / 400.0).sqrt());
             let (x, z) = (r * a.cos(), r * a.sin());
             assert_eq!(at(c0, &all, x, z), at(c1, &home, x, z), "changed {r:.0} m from the spawn");
         }
@@ -1896,6 +1898,32 @@ mod tests {
             let v = (w[e / 2] >> (16 * (e % 2))) & 0xfff;
             assert_eq!((v & 63, v >> 6), (*a as u32, *b as u32));
         }
+    }
+
+    /// The showcase planet's own terrain (preset `showcase`): the land round the spawn is earthlike's to the
+    /// metre, about 30% of the planet is land, and lakes are few.
+    #[test]
+    fn showcase_terrain_keeps_the_spawn() {
+        let (t0, b0) = procgen::preset("earthlike", 320_000.0).unwrap();
+        let (t1, b1) = procgen::preset("showcase", 320_000.0).unwrap();
+        let a = BodyData::compile("t", 320_000.0, 244, &t0, &b0).unwrap();
+        let b = BodyData::compile("t", 320_000.0, 244, &t1, &b1).unwrap();
+        let site = crate::universe::Site::new(0, 320_000.0, SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
+        for i in 0..3000 {
+            let (ang, r) = (i as f64 * 2.399, 5_500.0 * ((i as f64 + 0.5) / 3000.0).sqrt());
+            let dir = site.dir(r * ang.cos(), r * ang.sin());
+            assert_eq!(a.height_water_dir(dir, &[]), b.height_water_dir(dir, &[]), "changed {r:.0} m from the spawn");
+        }
+        let (mut land, mut n) = (0.0, 0.0);
+        let mut rng = procgen::Rng::new(3);
+        for _ in 0..20000 {
+            let z = rng.next() * 2.0 - 1.0;
+            let ang = rng.next() * std::f64::consts::TAU;
+            let s = (1.0 - z * z).sqrt();
+            n += 1.0;
+            if b.height_dir(DVec3::new(s * ang.cos(), z, s * ang.sin()), &[]) >= b.sea_level { land += 1.0; }
+        }
+        assert!((0.26..0.36).contains(&(land / n)), "land {:.3}", land / n);
     }
 
     #[test]
@@ -2142,6 +2170,10 @@ mod tests {
         assert!(src.contains(&format!("smoothstep({:.1}, {:.1}, e)", SHOWCASE_KEEP, SHOWCASE_KEEP + SHOWCASE_SPAN)) && src.contains(&format!("-{SHOWCASE_WARP:.1}, {SHOWCASE_WARP:.1})")), "showcase border differs");
         assert!(src.contains(&format!("const FAR_LAVA: f32 = {FAR_LAVA:?};")) && src.contains(&format!("const FAR_LOCAL: f32 = {FAR_LOCAL:?};")) && src.contains("const FAR_LAPSE: f32 = 1.0 / 3500.0;"));
         assert!(src.contains(&format!("e < {FAR_REMAP}u")));
+        // a blend layer's band upside down (the showcase's lakes): the same on both sides
+        let pg = include_str!("procgen.rs");
+        assert!(pg.contains("} else if l.x[1] < l.x[0] {") && pg.contains("t *= 1.0 - smoothstep(self.sea_level + l.x[1], self.sea_level + l.x[0], h);"));
+        assert!(src.contains("else if (l.x.y < l.x.x) { t *= 1.0 - smoothstep(sea + l.x.y, sea + l.x.x, h); }"), "blend band differs between procgen.rs and planet.wgsl");
         // the variants inside a biome: the same fields, thresholds and limits on both sides
         assert!(src.contains(&format!("const VARY_VEC4: i32 = {VARY_VEC4};")));
         assert!(src.contains(&format!("rows: array<vec4f, {}>", 8 * LUT_CELLS * VARY_VEC4)));
@@ -2410,5 +2442,86 @@ mod showcase_probe {
             let hsh = k.bytes().fold(2166136261u32, |a, b| (a ^ b as u32).wrapping_mul(16777619));
             println!("{k:28} #{:02x}{:02x}{:02x}  <25km {:6}  25-60 {:6}  >60 {:6}", hsh & 255, hsh >> 8 & 255, hsh >> 16 & 255, v[0], v[1], v[2]);
         }
+    }
+
+    /// The whole showcase planet as a map (equirectangular, target/globe_map.png): sea, lakes (water not joined to the
+    /// largest sea), biomes; prints the land share and the lakes. `cargo test --release globe_map -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn globe_map() {
+        let w: usize = std::env::var("MAP_W").ok().and_then(|v| v.parse().ok()).unwrap_or(720);
+        let h = w / 2;
+        let (t, bi) = procgen::preset(&std::env::var("PRESET").unwrap_or("showcase".into()), 320_000.0).unwrap();
+        let rules = ClimateRules { showcase_km: 2.5, ..Default::default() };
+        let body = BodyData::compile("t", 320_000.0, 244, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
+        let c = body.climate.as_ref().unwrap();
+        let dir_of = |i: usize, j: usize| {
+            let lat = (0.5 - (j as f64 + 0.5) / h as f64) * std::f64::consts::PI;
+            let lon = ((i as f64 + 0.5) / w as f64 - 0.5) * std::f64::consts::TAU;
+            DVec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin())
+        };
+        let mut hts = vec![0.0f32; w * h];
+        for j in 0..h { for i in 0..w { hts[j * w + i] = body.height_dir(dir_of(i, j), &[]); } }
+        let wet: Vec<bool> = hts.iter().map(|&v| v < body.sea_level).collect();
+        // water components (4-neighbour, wrapping in longitude)
+        let mut comp = vec![usize::MAX; w * h];
+        let mut sizes = Vec::new();
+        for s0 in 0..w * h {
+            if !wet[s0] || comp[s0] != usize::MAX { continue; }
+            let id = sizes.len();
+            let mut stack = vec![s0];
+            comp[s0] = id;
+            let mut n = 0.0f64;
+            while let Some(k) = stack.pop() {
+                let (i, j) = (k % w, k / w);
+                let lat = (0.5 - (j as f64 + 0.5) / h as f64) * std::f64::consts::PI;
+                n += lat.cos();
+                let mut nb = vec![j * w + (i + 1) % w, j * w + (i + w - 1) % w];
+                if j > 0 { nb.push(k - w); }
+                if j + 1 < h { nb.push(k + w); }
+                for q in nb { if wet[q] && comp[q] == usize::MAX { comp[q] = id; stack.push(q); } }
+            }
+            sizes.push(n);
+        }
+        let total: f64 = (0..h).map(|j| ((0.5 - (j as f64 + 0.5) / h as f64) * std::f64::consts::PI).cos() * w as f64).sum();
+        let big = sizes.iter().cloned().fold(0.0, f64::max);
+        let water: f64 = sizes.iter().sum();
+        let px_km2 = 4.0 * std::f64::consts::PI * 320.0f64.powi(2) / total;
+        let mut lakes: Vec<f64> = sizes.iter().filter(|&&s| s < big * 0.05).map(|&s| s * px_km2).collect();
+        lakes.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        println!("land {:.1}%  largest sea {:.1}%  seas+lakes {}  lakes(<5% of largest) {} totalling {:.0} km2; largest {:?}",
+            100.0 * (1.0 - water / total), 100.0 * big / total, sizes.len(), lakes.len(), lakes.iter().sum::<f64>(), &lakes[..lakes.len().min(8)]);
+        let mut img = image::RgbImage::new(w as u32, h as u32);
+        let mut white: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut bands = [(0u32, 0u32, 0u32); 6];
+        let mut trop: BTreeMap<&str, u32> = BTreeMap::new();
+        for j in 0..h { for i in 0..w {
+            let k = j * w + i;
+            let col = if wet[k] {
+                if sizes[comp[k]] < big * 0.05 { [240u8, 40, 40] } else { let d = ((body.sea_level - hts[k]) / 600.0).clamp(0.0, 1.0); [(20.0 + 30.0 * (1.0 - d)) as u8, (50.0 + 80.0 * (1.0 - d)) as u8, (110.0 + 40.0 * (1.0 - d)) as u8] }
+            } else {
+                let dir = dir_of(i, j);
+                let up = dir.as_vec3();
+                let cp = c.point(&body, WPos::from_d(dir * body.radius), up, hts[k]);
+                let alt = (hts[k] - body.sea_level).max(0.0);
+                let s = c.sample(cp, alt, 0.0);
+                if (s.snow > 0.3 || s.bare.x > 0.6) && dir.y.abs() < 0.75 { *white.entry(c.name(cp, alt, 0.0)).or_default() += 1; }
+                let band = (dir.y.abs().asin().to_degrees() / 15.0) as usize;
+                let nm = BIOMES[c.zonal_at(cp)].name;
+                bands[band.min(5)].1 += 1;
+                if band == 0 { *trop.entry(nm).or_default() += 1; }
+                if matches!(nm, "hot_desert" | "rocky_desert" | "semi_arid_shrubland" | "canyonlands") { bands[band.min(5)].0 += 1; }
+                if matches!(nm, "tropical_rainforest" | "temperate_rainforest" | "temperate_broadleaf_forest" | "temperate_mixed_forest" | "taiga" | "tropical_dry_forest" | "montane_conifer_forest") { bands[band.min(5)].2 += 1; }
+                let mut g = s.bare.lerp(s.grass_tint * Vec3::new(0.35, 0.5, 0.2), s.grass_cover.clamp(0.0, 1.0));
+                g = g.lerp(Vec3::new(0.05, 0.14, 0.04), (s.forest * 0.9).clamp(0.0, 1.0));
+                g = g.lerp(Vec3::splat(0.9), s.snow.clamp(0.0, 1.0));
+                [(g[0].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8, (g[1].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8, (g[2].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8]
+            };
+            img.put_pixel(i as u32, j as u32, image::Rgb(col));
+        } }
+        img.save("target/globe_map.png").unwrap();
+        println!("white land below 49 degrees: {white:?}");
+        println!("0-15: {trop:?}");
+        for (k, b) in bands.iter().enumerate() { println!("lat {:2}-{:2}: land {:6} desert {:.2} forest {:.2}", k * 15, k * 15 + 15, b.1, b.0 as f32 / b.1.max(1) as f32, b.2 as f32 / b.1.max(1) as f32); }
     }
 }

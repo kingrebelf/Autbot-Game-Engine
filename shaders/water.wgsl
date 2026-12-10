@@ -232,7 +232,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // warm seas are clear: pale sand shows through metres of water and the shallows glow turquoise,
     // shading to deep blue over tens of metres (the band of colour round a tropical coast from the air)
     if (i.warm > 0.0) {
-        let shelf = exp(-max(i.depth, 0.0) * 0.045);
+        // (from high up the whole shallow shelf shows its colour, as the Bahamas banks do from orbit)
+        let shelf = exp(-max(i.depth, 0.0) * mix(0.045, 0.012, smoothstep(30000.0, 300000.0, dist)));
         scatter = mix(scatter, mix(vec3f(0.006, 0.030, 0.060), vec3f(0.035, 0.170, 0.150), shelf), i.warm);
     }
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));

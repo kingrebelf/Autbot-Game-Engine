@@ -482,6 +482,7 @@ pub enum Op {
     /// no height change; the value (times its own mask) is kept for later layers to use as a mask
     Mask,
     /// height = mix(height, sea_level + target, value * mask [* smoothstep(sea+blend_lo, sea+blend_hi, height)])
+    /// (with blend_hi below blend_lo the band works the other way: 1 - smoothstep(sea+blend_hi, sea+blend_lo, height))
     Blend,
     /// rivers along the zero lines of the noise, with water that comes down with the broad land to the sea:
     /// `lo` = half the width of the water at the sea (metres), `hi` = half the width of the valley,
@@ -1020,6 +1021,9 @@ impl BodyData {
                     let mut t = v * mf * l.v[0];
                     if l.x[1] > l.x[0] {
                         t *= smoothstep(self.sea_level + l.x[0], self.sea_level + l.x[1], h);
+                    } else if l.x[1] < l.x[0] {
+                        // (a band upside down: the blend takes hold below it, as in filling the basins up)
+                        t *= 1.0 - smoothstep(self.sea_level + l.x[1], self.sea_level + l.x[0], h);
                     }
                     let t = t.clamp(0.0, 1.0);
                     let reach = t / v.max(0.000001) * l.x[3];
@@ -1305,7 +1309,12 @@ fn layer(name: &str, noise: NoiseKind, wavelength: f32, octaves: u32, seed: u32,
     Layer { name: name.into(), noise, wavelength, octaves, seed, amplitude, ..Default::default() }
 }
 
-pub const PRESETS: &[&str] = &["earthlike", "earth", "moon", "desert", "archipelago", "ice"];
+pub const PRESETS: &[&str] = &["earthlike", "showcase", "earth", "moon", "desert", "archipelago", "ice"];
+/// The showcase planet: how much later its continents come in than earthlike's (noise units), and its lake districts
+/// (the lakes layer's smoothstep lo, hi, wavelength, seed).
+const SHOWCASE_SEA_SHIFT: f32 = 0.20;
+const SHOWCASE_SEA_DEPTH: f32 = 1100.0;
+const SHOWCASE_LAKES: (f32, f32, f32, u32) = (-0.44, -0.36, 40000.0, 0x8c);
 
 /// Built-in recipes. `radius` scales the continent-sized features.
 pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
@@ -1368,6 +1377,25 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
             },
             Biome::default(),
         )),
+        // The showcase world's planet (scenes/showcase.json): earthlike with more sea and few lakes. The continents
+        // come in later (the sea covers about 70% of it, as on Earth), and the basins of the land that lie under the
+        // sea's level fill up to a plain a little above it, except in a few lake districts (`lakes`, a blend that pulls
+        // the ground below 20 m above the sea up to 12 m above it). Round the showcase's spawn the land is
+        // everywhere well inside a continent and in a lake district, so nothing there changes.
+        "showcase" => {
+            let (mut t, b) = preset("earthlike", radius)?;
+            t.layers[0].lo += SHOWCASE_SEA_SHIFT;
+            t.layers[0].hi += SHOWCASE_SEA_SHIFT;
+            // (and the sea is deeper: the mountains and hills of the sea bed stay under water, and the coasts are firmer;
+            // where a continent is whole, the land is as before)
+            t.layers[0].amplitude = SHOWCASE_SEA_DEPTH;
+            t.layers.push(Layer {
+                op: Op::Blend, remap: Remap::Smoothstep, lo: SHOWCASE_LAKES.0, hi: SHOWCASE_LAKES.1, target: 12.0, blend_lo: 20.0, blend_hi: -6.0,
+                mask: "continents".into(), mask_bias: 0.0, mask_scale: 1.0,
+                ..layer("lakes", NoiseKind::Fbm, SHOWCASE_LAKES.2, 3, SHOWCASE_LAKES.3, 1.0)
+            });
+            Some((t, b))
+        }
         "moon" => Some((
             TerrainRecipe {
                 base: 0.0,

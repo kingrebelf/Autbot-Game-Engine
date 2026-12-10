@@ -335,12 +335,22 @@ const CLOUD_FAR: f32 = 70000.0;
 // Density at `h` (0 base .. 1 top) of the way up the layer: flat bases, tops that thin into
 // rounded towers. The wind carries the big shapes along while they slowly turn into other shapes
 // (the noise is also crossed vertically over time), and the small billows churn faster.
+// Fair-weather cumulus come in fields with clear sky between them (high pressure, dry air): seen from orbit they are
+// patches of speckle, not an even sprinkle over every land. A shift of the cumulus threshold, set once per ray where
+// it meets the layer (cloud_region); the fields are some 130 km across and drift with the wind.
+var<private> g_cloud_lo: f32 = 0.0;
+fn cloud_region(p: WPos) -> f32 {
+    let tm = G.cam_pos.w;
+    let r = fbm3(wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5)), 4, 19u, 2u, 116u);
+    return 0.42 * smoothstep(-0.15, 0.30, r) - 0.08;
+}
+
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
     let rise = h * 0.06 + h * h * 0.34;
     // the cloud cover setting moves the threshold: 0.35 is the fair-weather sky this was shaped for
     let cv = G.style.z - 0.35;
-    let lo = 0.60 + rise - cv * select(0.62, 0.9, cv < 0.0);
+    let lo = 0.60 + rise - cv * select(0.62, 0.9, cv < 0.0) + g_cloud_lo;
     let amp = 0.16 + 0.22 * h;
     // The two largest octaves first: most of the sky is clear, and there they already rule cloud out.
     let pb = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
@@ -400,6 +410,7 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
     var tex = 0.0;
     let L = G.sun_dir.xyz;
     if (wide < 1.0) {
+        g_cloud_lo = cloud_region(p);
         // two heights, so edges are soft like the towers they stand for, and a tap towards the sun for relief
         let lo_d = cloud_shape(p, 0.30, true, 0.0);
         if (lo_d > 0.0) {
@@ -419,7 +430,7 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
         tex += wide * tx;
         let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
         // broken cumulus fields between the systems read as a faint speckle
-        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot));
+        let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot)) * (1.0 - smoothstep(-0.08, 0.34, cloud_region(p)));
         dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
     }
     let op = (1.0 - exp(-dens * 2.2)) * w;
@@ -466,6 +477,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     t1 = min(t1, min(t_max, CLOUD_FAR));
     if (t1 <= t0 + 1.0) { return none; }
     let len = t1 - t0;
+    // (the cumulus field this ray looks into: where it meets the layer, or a few km out for a ray along it)
+    g_cloud_lo = cloud_region(wpos_from_rel(0u, dir * (t0 + min(len * 0.5, 6000.0))));
     // Short paths are sampled evenly; long slanting ones put their samples close to the eye first.
     let n = i32(clamp(len / 260.0, 6.0, 16.0));
     let g = clamp(log2(len / 1500.0), 0.02, 4.0);
