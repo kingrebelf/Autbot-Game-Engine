@@ -265,7 +265,7 @@ fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
     base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
     // seasons: fresh in spring, drying through autumn, mostly straw in winter (nothing in summer)
-    if (G.season.y + G.season.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0)); }
+    if (G.season.y + G.season.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0), G.season); }
     let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
     return mix(base * 0.78, tip, smoothstep(0.0, 0.85, t));
 }

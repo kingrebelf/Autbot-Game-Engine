@@ -138,7 +138,9 @@ All of this is geometry on the positions at the current clock time.
 - **Sun direction**: the direction from where you stand to the star, in the turning frame of your body.
 - **Seasons**: Terra's axis is tilted 20.8°, so over its 100-day year the noon sun at the spawn site moves
   from 20.8° on one side of the zenith to 20.8° on the other, and days get longer and shorter away from the
-  equator. Nothing else changes with the season yet (no snow line shift, no weather).
+  equator. The `season` setting (or `season_auto`, which follows the orbit) gives the look: the southern
+  hemisphere half a year on, the tropics with a dry season instead of a winter, snow in cold country in winter
+  (see SETTINGS.md). The weather does not change with the season.
 - **Moon phases**: the lit fraction of a body's disc is `(1 + cos angle) / 2`, where the angle is measured at
   that body between the star and you. Selene goes from new to full and back in 18.45 hours.
 - **Eclipses**: the fraction of the star's disc hidden behind another body, from disc sizes and separation.

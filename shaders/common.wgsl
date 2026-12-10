@@ -34,7 +34,11 @@ struct Globals {
     inertial2: vec4f,          // w = snow: whole part / 100 = snow lying on the ground 0..1, fraction / 0.9 = snowfall 0..1
     style: vec4f,              // x art style: 0 photoreal, 1 toon, 2 low-poly, 3 pixel, 4 sketch, 5 painterly; y how dark the night is (0..1)
     sun_true: vec4f,           // xyz direction to the star even below the horizon, w its intensity for the sky
-    season: vec4f,             // x season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y spring freshness, z grass gone to straw, w grass height against summer
+    season: vec4f,             // at the camera: x season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y spring freshness, z grass gone to straw, w grass height against summer
+    season_n: vec4f,           // the same for the northern hemisphere's full season (settings::season_uniform)
+    season_s: vec4f,           // and the southern
+    season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper
+    season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -49,12 +53,39 @@ struct Globals {
 
 const PI: f32 = 3.14159265;
 
-// Seasons on grass and turf (G.season: y spring freshness, z how much has gone to straw; see
+// The season of one place (the terrain works it out per pixel; plants, grass and animals near the camera use
+// G.season, the camera's). Twin of settings::season_place: the southern hemisphere half a year on, the seasons
+// fading out in warm country (`temp`: place_temp), where a dry season comes instead. g_sea is that place's season_uniform.
+var<private> g_sea: vec4f = vec4f(1.0, 0.0, 0.0, 1.0);
+var<private> g_sea_dryph: f32 = 0.5;   // 0 at the height of the rains .. 1 the height of the dry season
+var<private> g_sea_dry: f32 = 0.0;     // the tropical dry season here (times tropical_dry_share for a climate)
+var<private> g_sea_winter: f32 = 0.0;  // winter here, 0..1 (times winter_snow for snow)
+fn season_set(sin_lat: f32, temp: f32) {
+    let a = abs(sin_lat);
+    let temper = (1.0 - smoothstep(0.60, 0.74, temp)) * smoothstep(0.02, 0.08, a);
+    let north = sin_lat >= 0.0;
+    let base = select(G.season_s, G.season_n, north);
+    var d = base.x - 1.0;
+    if (d > 2.0) { d -= 4.0; }
+    let x = 1.0 + d * temper;
+    g_sea = vec4f(x - 4.0 * floor(x / 4.0), base.y * temper, base.z * temper, 1.0 + (base.w - 1.0) * temper);
+    // (what the hemisphere's season means for the tropics and for snow: settings::season_hemisphere)
+    let hx = select(G.season_x.yw, G.season_x.xz, north);
+    g_sea_dryph = hx.x;
+    g_sea_dry = (1.0 - temper) * hx.x * smoothstep(0.05, 0.15, a);
+    g_sea_winter = temper * hx.y;
+}
+// (twins of settings::place_temp, settings::tropical_dry_share and settings::winter_snow)
+fn place_temp(bio: bool, clim_temp: f32, sin_lat: f32) -> f32 { return select(0.6 - 0.5 * abs(sin_lat), clim_temp, bio); }
+fn tropical_dry_share(moist: f32) -> f32 { return smoothstep(0.14, 0.26, moist) * (1.0 - smoothstep(0.52, 0.70, moist)); }
+fn winter_snow(winter: f32, temp: f32) -> f32 { return winter * (1.0 - smoothstep(0.40, 0.55, temp)); }
+
+// Seasons on grass and turf (`sea`: G.season or g_sea; y spring freshness, z how much has gone to straw; see
 // settings::season_uniform). `c` is the summer colour, `r` the blade's or the spot's own 0..1.
 // Returns `c` untouched in summer.
-fn season_grass(c: vec3f, r: f32) -> vec3f {
-    let fresh = G.season.y;
-    let dryk = G.season.z;
+fn season_grass(c: vec3f, r: f32, sea: vec4f) -> vec3f {
+    let fresh = sea.y;
+    let dryk = sea.z;
     if (fresh + dryk <= 0.0) { return c; }
     // new growth is a lighter, yellower green
     var o = mix(c, c * vec3f(1.16, 1.28, 0.80), fresh * 0.8);
