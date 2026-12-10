@@ -1305,7 +1305,7 @@
   "wave": 2,
   "queue": 77,
   "folder": "04.01 Inputs - interactables/Button",
-  "status": "in review (modern v1.0: yellow cast wall station, green lit mushroom START + red STOP, gland + cable; press/hold/stuck/flicker clips)",
+  "status": "BUILT (modern v1.1: yellow cast wall station, green lit mushroom START + red STOP, gland + cable; press/hold/stuck/flicker clips; all states)",
   "first_style": "modern"
  },
  {
