@@ -42,6 +42,7 @@ struct Globals {
     // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
     // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
     scare: array<vec4f, 16>,
+    sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), yzw 0
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -310,6 +311,12 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
         let jit = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
         let cl = cloud_march(dir, dist, jit);
         res = res * cl.a + cl.rgb;
+    }
+    // from orbit, the aurora over the night side, between the eye and the ground
+    if (G.space.w > 0.0 && G.space.y > 0.0) {
+        let pa = G.prev_view_proj * vec4f(rel_pos, 1.0);
+        let pxa = floor((pa.xy / max(pa.w, 1e-3) * 0.5 + 0.5) * vec2f(textureDimensions(fb_depth))) + 5.588238 * (G.cam_delta.w % 64.0);
+        res += aurora(dir, dist, fract(52.9829189 * fract(0.06711056 * pxa.x + 0.00583715 * pxa.y))) * (AUR_ORBIT * G.space.w * G.space.y * AUR_SKY);
     }
     return res;
 }
