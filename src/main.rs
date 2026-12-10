@@ -24,6 +24,7 @@ mod scene;
 mod script;
 mod settings;
 mod splash;
+mod swell;
 mod shadows;
 mod terrain;
 #[cfg(test)]

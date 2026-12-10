@@ -408,7 +408,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
-    info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength for vegetation sway."),
+    info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength: vegetation sway and gusts, the sea's chop and whitecaps, the height of the swell and of the surf."),
     info("shadow_resolution", 512.0, 8192.0, "px", Scope::Quality, "Size of each shadow cascade."),
     info("shadow_distance", 10.0, 5000.0, "m", Scope::Quality, "How far shadows reach."),
     info("shadow_strength", 0.0, 1.0, "", Scope::Quality, "0 = no shadows, 1 = full shadows."),
@@ -541,7 +541,8 @@ pub fn tropical_dry_share(moist: f32) -> f32 {
 /// Snow lying in winter at a place of this climate temperature (0 polar .. 1 equatorial, colder with height).
 pub fn winter_snow(winter: f32, temp: f32) -> f32 {
     let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
-    winter * (1.0 - ss(0.40, 0.55, temp))
+    // (and a light dusting in the cool temperate woods, the spawn's among them, in the depth of winter)
+    winter * (1.0 - ss(0.40, 0.55, temp)).max(0.3 * (1.0 - ss(0.56, 0.63, temp)))
 }
 
 /// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,

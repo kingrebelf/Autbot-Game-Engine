@@ -165,6 +165,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
+    /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
+    pub falls: crate::swell::Falls,
     /// How many local lights shaded the last frame.
     pub lights_drawn: usize,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
@@ -276,6 +278,7 @@ impl Engine {
             game_ui: Default::default(),
             anims: Default::default(),
             particles: Default::default(),
+            falls: Default::default(),
             lights_drawn: 0,
             input_map: Default::default(),
             input_raw: Default::default(),
@@ -392,11 +395,14 @@ impl Engine {
         if !d.has_water || eye.length_squared() < 1.0 {
             return None;
         }
-        let (ground, wl) = d.height_water_dir(eye.normalize(), &self.body_stamps[self.frame_body]);
+        let dir = eye.normalize();
+        let (ground, wl) = d.height_water_dir(dir, &self.body_stamps[self.frame_body]);
         if ground >= wl {
             return None;
         }
-        Some(wl as f64 - (eye.length() - d.radius))
+        // (the swell and the surf move the surface: the camera dips in and out of them)
+        let lift = crate::swell::offset(dir * d.radius, wl - ground, wl - d.sea_level, self.time, self.settings.wind);
+        Some((wl + lift) as f64 - (eye.length() - d.radius))
     }
 
     /// True when the camera is under water (any mode).
@@ -707,6 +713,8 @@ impl Engine {
             gravity_scale: self.settings.gravity_scale as f64,
             air: crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64,
             air_drag: self.settings.air_drag,
+            time: self.time,
+            wind: self.settings.wind,
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
         let t = crate::perf::Stopwatch::new();
@@ -771,6 +779,7 @@ impl Engine {
         self.renderer.perf.cpu("sim animation", t.ms());
         let t = crate::perf::Stopwatch::new();
         crate::particles::script_requests(self);
+        crate::swell::falls_tick(self);
         crate::particles::tick(self, dt);
         self.renderer.perf.cpu("sim particles", t.ms());
         self.game_ui.tick(dt);
@@ -862,8 +871,14 @@ impl Engine {
                     sim.set_player(None, 0.0);
                 }
                 let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64;
+                let (now, wind) = (self.time, self.settings.wind);
+                let swell = |x: f64, z: f64, depth: f64| {
+                    let dir = site.dir(x, z);
+                    crate::swell::offset(dir * data.radius, depth as f32, 0.0, now, wind) as f64
+                };
                 let env = crate::rigid::Env {
                     ground: &ground,
+                    swell: &swell,
                     sea_level: data.has_water.then_some(data.sea_level as f64),
                     gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
                     radius: rt.def.radius,
@@ -1480,6 +1495,8 @@ impl Engine {
                 let so = crate::settings::season_hemisphere(crate::settings::season_uniform(s.season + 2.0)[0]);
                 [n.0, so.0, n.1, so.1]
             },
+            swell: crate::swell::phases(self.time),
+            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],

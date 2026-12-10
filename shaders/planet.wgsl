@@ -433,12 +433,29 @@ var<private> g_alp: f32 = 0.0;
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
 
+// Waterfalls: in the hills a river runs level for a stretch, then drops 7 m (times the relief) at once. Returns
+// (the rise with the steps, the plunge pool below a drop 0..1, the drop itself 0..1). Twin of river_steps in procgen.rs.
+fn river_steps(rise: f32, ks: f32) -> vec3f {
+    let u = rise / (7.0 * ks);
+    let f = u - floor(u);
+    let on = smoothstep(10.0 * ks, 24.0 * ks, rise);
+    let stepped = 7.0 * ks * (floor(u) + smoothstep(0.985, 1.0, f));
+    let pool = smoothstep(0.86, 0.94, f) * (1.0 - smoothstep(0.978, 0.986, f));
+    let fall = smoothstep(0.982, 0.988, f) * (1.0 - smoothstep(0.997, 1.0, f));
+    return vec3f(rise + (stepped - rise) * on, pool * on, fall * on);
+}
+
+// How much of a waterfall's drop the place river_cut saw last is (0..1, times the river's share there).
+var<private> g_rfall: f32 = 0.0;
+// and of the plunge pool below one
+var<private> g_rpool: f32 = 0.0;
+
 // How far from its line a river layer changes the ground at a place (m), or 0 where it changes nothing.
 // Twin of river_reach in procgen.rs.
 fn river_reach(l: Layer, sea: f32, land: f32, h: f32, mf: f32) -> f32 {
     let ks = l.x.x;
     let x = max(land + l.w.w - sea, 0.0);
-    let w = sea + x * x / (x + 4.0 * ks);
+    let w = sea + river_steps(x * x / (x + 4.0 * ks), ks).x;
     if (mf <= 0.0 || l.v.x <= 0.0 || h <= sea - ks || w - h >= 12.0 * ks) {
         return 0.0;
     }
@@ -465,19 +482,44 @@ fn river_bend(nz: vec4f, m1: vec4f, m2: vec4f, m3: vec4f, up: vec3f) -> vec4f {
 fn river_cut(l: Layer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32) -> vec4f {
     let ks = l.x.x;
     let x = max(land + l.w.w - sea, 0.0);
-    let rise = x * x / (x + 4.0 * ks);
+    let r0 = x * x / (x + 4.0 * ks);
+    let st = river_steps(r0, ks);
+    let rise = st.x;
     let w = sea + rise;
-    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, rise);
+    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, r0);
     let wc = l.v.y * sz * (1.0 + 0.7 * rvar);
-    let depth = min(l.w.x * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar), 0.23 * wc * ks);
+    let depth = min(l.w.x * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar), 0.23 * wc * ks) + 1.6 * ks * st.y;
     let bank = min(RIVER_BANK, 0.11 * wc) * ks;
     let fp = wc * 2.5 + 3.0;
     let hw = l.v.z * clamp(0.4 + max(h - w, 0.0) / (60.0 * ks), 1.0, 4.0);
     let t = clamp((1.0 - smoothstep(fp, fp + hw, d)) * clamp(mf, 0.0, 1.0) * l.v.x * smoothstep(sea - ks, sea + 2.5 * ks, h) * (1.0 - smoothstep(0.0, 12.0 * ks, w - h)), 0.0, 1.0);
     let wcl = max(wc, 0.6 * g_lmin);
     let tgt = w + bank - (bank + depth) * (1.0 - smoothstep(0.15 * wcl, wcl, d));
+    g_rfall = st.z * t;
+    g_rpool = st.y * t;
     return vec4f(t, tgt, sea + rise * t, rise);
 }
+
+// Tributaries: a second network of lines that joins a river from one side (see river_trib in procgen.rs, its twin).
+// `side`: the signed distance to the river (1e9 with its sign where it is far), `sd0` the same without the bends.
+// Returns the distance to the tributary's line as river_cut takes it, or 1e30.
+fn river_trib(p: WPos, up: vec3f, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r: f32) -> f32 {
+    if (rv <= 0.0 || abs(sd0) > 900.0 || up_r <= 0.0) { return 1e30; }
+    let allow = smoothstep(-wj, 0.0, side * select(-1.0, 1.0, sel >= 0.0)) * (1.0 - smoothstep(550.0, 900.0, abs(sd0))) * smoothstep(0.45, 0.60, abs(sel)) * up_r;
+    if (allow <= 0.0) { return 1e30; }
+    let nt = fbm3g(p, k, n - 1u, 1u, seed ^ 0x3b1du);
+    let dt = abs(nt.x) / max(length(nt.yzw - up * dot(nt.yzw, up)), RIVER_GMIN) * 1.8 + (1.0 - allow) * 1.2 * rv;
+    if (dt > rv) { return 1e30; }
+    g_tribg = nt.yzw;
+    return dt;
+}
+// Which side of a river its tributaries come from (twin of river_sel in procgen.rs). gt: the river noise's gradient
+// along the ground.
+// Where a river has tributaries: in the hills (twin of river_upland in procgen.rs).
+fn river_upland(rise: f32, ks: f32) -> f32 { return smoothstep(8.0 * ks, 16.0 * ks, rise); }
+fn river_sel(gt: vec3f, gm0: f32) -> f32 { return dot(gt, vec3f(0.48, 0.6, 0.64)) / gm0; }
+// the gradient of the tributary's noise where river_trib found one (which way it runs)
+var<private> g_tribg: vec3f = vec3f(0.0);
 
 // What the layer loop hands to the shape field. Twin of Sums in src/shape.rs (see there).
 struct LayerSums {
@@ -524,6 +566,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     g_wl = sea;
     g_alp = 0.0;
     g_rflow = vec3f(0.0);
+    g_rfall = 0.0;
+    g_rpool = 0.0;
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -583,34 +627,94 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
             let rv = river_reach(l, sea, land, h, mf);
             if (rv <= 0.0) { continue; }
+            // (the river's line, stage by stage; where it is out of reach, which side of it this is, for the tributaries)
             let nz = fbm3g(p, k, n, oct, sd);
-            let gm0 = max(length(nz.yzw - up * dot(nz.yzw, up)), RIVER_GMIN);
-            if (abs(nz.x) > gm0 * (3.0 * rv + 505.0)) { continue; }
-            let m1 = vnoise3(p, 1, 9u, sd ^ 0x51edu);
-            var nv = nz.x + gm0 * 300.0 * m1.x;
-            if (abs(nv) > gm0 * (3.0 * rv + 205.0)) { continue; }
-            let m2 = vnoise3(p, 1, 8u, sd ^ 0x7a3fu);
-            nv += gm0 * 160.0 * m2.x;
-            if (abs(nv) > gm0 * (3.0 * rv + 45.0)) { continue; }
-            let rl = river_bend(nz, m1, m2, vnoise3(p, 1, 7u, sd ^ 0x2c95u), up);
-            let rc = river_cut(l, sea, land, h, rl.x, g_rvar, mf);
-            let t = rc.x;
-            reg[i] = t;
-            if (t <= 0.0) { continue; }
-            g_wl = rc.z;
-            if (g_flow_on) {
-                let along = normalize(cross(up, rl.yzw));
-                g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * t);
+            let gtn = nz.yzw - up * dot(nz.yzw, up);
+            let gm0 = max(length(gtn), RIVER_GMIN);
+            let sd0 = nz.x / gm0;
+            var side = 0.0;
+            var main = false;
+            var rl = vec4f(0.0);
+            var rvar = 0.0;
+            var nv = nz.x;
+            if (abs(nz.x) > gm0 * (3.0 * rv + 505.0)) { side = sign(nv) * 1e9; } else {
+                let m1 = vnoise3(p, 1, 9u, sd ^ 0x51edu);
+                nv = nz.x + gm0 * 300.0 * m1.x;
+                if (abs(nv) > gm0 * (3.0 * rv + 205.0)) { side = sign(nv) * 1e9; } else {
+                    let m2 = vnoise3(p, 1, 8u, sd ^ 0x7a3fu);
+                    nv += gm0 * 160.0 * m2.x;
+                    if (abs(nv) > gm0 * (3.0 * rv + 45.0)) { side = sign(nv) * 1e9; } else {
+                        let m3 = vnoise3(p, 1, 7u, sd ^ 0x2c95u);
+                        rl = river_bend(nz, m1, m2, m3, up);
+                        rvar = g_rvar;
+                        side = rl.x * sign(nv + gm0 * 45.0 * m3.x);
+                        main = true;
+                    }
+                }
             }
-            h = mix(h, rc.y, t);
-            rcut = max(rcut, t);
-            let keep = 1.0 - t;
-            s.mtn *= keep;
-            s.rug *= keep;
-            s.carve *= keep;
-            s.tc = s.tc * keep + t * rc.y;
-            s.pbw += l.x.w;
-            s.pbt += l.x.w * rc.y;
+            let xr = max(land + l.w.w - sea, 0.0);
+            let dt = river_trib(p, up, k, n, sd, rv, side, sd0, river_sel(gtn, gm0), l.v.y, river_upland(xr * xr / (xr + 4.0 * l.x.x), l.x.x));
+            let h0 = h;
+            var tm = 0.0;
+            var twl = 0.0;
+            var rise = 0.0;
+            var fall = vec2f(0.0);
+            if (main) {
+                let rc = river_cut(l, sea, land, h0, rl.x, rvar, mf);
+                let t = rc.x;
+                tm = t;
+                twl = t;
+                rise = rc.w;
+                fall = vec2f(g_rfall, g_rpool);
+                if (t > 0.0) {
+                    if (g_flow_on) {
+                        let along = normalize(cross(up, rl.yzw));
+                        g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * t);
+                    }
+                    h = mix(h, rc.y, t);
+                    rcut = max(rcut, t);
+                    let keep = 1.0 - t;
+                    s.mtn *= keep;
+                    s.rug *= keep;
+                    s.carve *= keep;
+                    s.tc = s.tc * keep + t * rc.y;
+                    s.pbw += l.x.w;
+                    s.pbt += l.x.w * rc.y;
+                }
+            }
+            // (a tributary only ever cuts down, so it opens into the river and does not fill it)
+            if (dt < 1e29) {
+                let tg = g_tribg;
+                let rc = river_cut(l, sea, land, h0, dt, 0.0, mf);
+                let te = rc.x * smoothstep(0.0, 0.5, h - rc.y);
+                rise = rc.w;
+                fall = max(fall, vec2f(g_rfall, g_rpool));
+                if (rc.x > twl) {
+                    twl = rc.x;
+                    if (g_flow_on) {
+                        let along = normalize(cross(up, tg - up * dot(tg, up)) + vec3f(1e-6, 0.0, 0.0));
+                        g_rflow = along * (clamp(dot(along, broad_slope(first, i, p)) * -400.0, -1.0, 1.0) * rc.x);
+                    }
+                }
+                if (te > 0.0) {
+                    h = mix(h, rc.y, te);
+                    rcut = max(rcut, te);
+                    let keep = 1.0 - te;
+                    s.mtn *= keep;
+                    s.rug *= keep;
+                    s.carve *= keep;
+                    s.tc = s.tc * keep + te * rc.y;
+                    if (tm <= 0.0) {
+                        s.pbw += l.x.w;
+                        s.pbt += l.x.w * rc.y;
+                    }
+                }
+                tm = max(tm, te);
+            }
+            g_rfall = fall.x;
+            g_rpool = fall.y;
+            reg[i] = tm;
+            if (twl > 0.0) { g_wl = sea + rise * twl; }
             continue;
         }
         var v = 0.0;
@@ -682,9 +786,12 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
     // (the climate asks this about other places: the river found at the vertex itself is kept)
     let wl = g_wl;
     let fl = g_rflow;
+    let fa = vec2f(g_rfall, g_rpool);
     let h = terrain_layers(b, p, up).h;
     g_wl = wl;
     g_rflow = fl;
+    g_rfall = fa.x;
+    g_rpool = fa.y;
     return h;
 }
 

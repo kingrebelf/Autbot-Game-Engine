@@ -137,7 +137,7 @@ impl Terrain {
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
         // line than the points are apart (and the land there carries water)
         let mut river = false;
-        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, mf: 0.0 }; 9];
+        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, mf: 0.0, fall: 0.0 }; 9];
         for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             found[i] = r;

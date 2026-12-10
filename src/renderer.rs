@@ -81,6 +81,10 @@ pub struct Globals {
     pub season_c: [f32; 4],
     /// `settings::season_hemisphere` of the north and of the south: dry phase north, south, winter north, south
     pub season_x: [f32; 4],
+    /// the swell (`swell::phases`): how far each of its four waves has run, in cycles (0..1)
+    pub swell: [f32; 4],
+    /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
+    pub swell2: [f32; 4],
     /// Where the player has walked lately, for the large animals' memory of being scared off (veg.wgsl fauna_vs):
     /// xyz the place relative to the camera in the render frame, w seconds since (1e9 = unused). The renderer fills
     /// it (`Renderer::scare`).

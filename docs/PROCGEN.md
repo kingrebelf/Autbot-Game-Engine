@@ -93,9 +93,19 @@ swimming, `find_sites`, trees and grass all know the river. Its fields mean:
 | `bias` | the depth of the water in the middle, in metres (Terra: 2.6). Narrow reaches are shallower. |
 | `mask`, `mask_bias`, `mask_scale` | where rivers are allowed. Terra uses the mountain mask turned round, so rivers end where the mountains begin. |
 
-Things to know: a river is one layer with one water level per place, so there are no waterfalls and no tributary
-network that grows downstream; the water level rises and falls gently with the broad land, so a river can have a
-low stretch between two higher ones; where the real ground is far below the river's level (a hollow, a lake basin)
+**Waterfalls.** Once a river is more than about 10 m (times `relief`) above the sea, it runs in steps: level for a
+stretch, then a drop of 7 m (times `relief`) at once over the last 1.5% of the rise between two steps. Where the land
+is steep the drop is a fall over a cliff, with a sheet of white water, a plunge pool below it and mist at its foot
+near the player (the `waterfall_mist` particles); where the land is gentle it is a run of rapids.
+
+**Tributaries.** A second network of lines (the zero lines of a noise half as wide as the river's, so they come
+about twice as often) joins each river in the hills (once it runs some 10 m above the sea; none on the coastal plains) from one side: a tributary runs from the river out to some 900 m away,
+on the side the river's own winding picks (it changes every few kilometres along the river), and ends in the river in a fork.
+It is narrower than the river and only ever cuts down, so it opens into the river's channel without filling it, and
+it rises at a source where it fades out. Its water level follows the same land as the river's, so the two meet level.
+
+Things to know: a river is one layer with one water level per place; the water level rises and falls with the broad
+land, so a river can have a low stretch between two higher ones; where the real ground is far below the river's level (a hollow, a lake basin)
 the river stops and the hollow keeps its own shape; a river beside a lake or the sea can spill into it over a short
 steep stretch. From more than about 6 km away a river's water is not drawn (the far terrain grid is too coarse
 for a channel), only its bed. `valley_depth` 0 removes rivers, and `relief` scales their depth with the land. Physics bodies, the

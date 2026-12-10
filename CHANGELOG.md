@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Swell, surf and waterfalls
+- The sea moves: a swell of long-crested waves (17 to 71 m long, each at its own speed) rolls across open water,
+  and the water's surface really rises and falls with it near you, not only its shading. It grows with the `wind`
+  setting (calm is nearly flat, a gale heaves 4 m crest to trough), and the long waves need deep water, so bays,
+  lakes and the shallow shelf have only the short chop.
+- Waves break on the beaches: every 7.5 s a breaker runs in, tips over in a line of foam that drags broken water
+  shorewards behind it, and sends a sheet of swash up the sand that slides back again.
+- Swimming, the camera and floating things ride the same waves that are drawn: you bob up and down treading water,
+  the view dips under a passing crest, and a floating log rides the swell instead of lying still.
+- Rivers in the hills fall in steps: level stretches and then a 7 m drop, a waterfall over a cliff where the land
+  is steep (a sheet of white water, a churning plunge pool below and mist at its foot) and rapids where it is gentle.
+- Rivers in the hills have tributaries: narrower streams that come down from one side every few kilometres and join the river
+  in a fork.
+- The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
+
 ### Seasons by place
 - The seasons follow the hemisphere: the `season` setting is the north's, the southern hemisphere is half a year on,
   so from orbit one half of the planet is bare and snowy while the other is green.

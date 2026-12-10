@@ -59,12 +59,15 @@ pub struct Env<'a> {
     pub air: f64,
     /// the `air_drag` setting
     pub air_drag: bool,
+    /// the clock (s) and the `wind` setting: what the swell is doing (`swell::offset`)
+    pub time: f64,
+    pub wind: f32,
 }
 
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true }
+        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -228,10 +231,11 @@ impl Player {
         let dir = self.pos.normalize();
         // (the level of the water here: the sea, or a river that runs above it)
         let (ground, wl) = body.height_water_dir(dir, env.stamps);
-        let sea = wl as f64;
-        if ground as f64 >= sea {
+        if ground >= wl {
             return (0.0, -1.0e9);
         }
+        // (the surface moves with the swell and the surf: a swimmer rides them)
+        let sea = wl as f64 + crate::swell::offset(dir * body.radius, wl - ground, wl - body.sea_level, env.time, env.wind) as f64;
         let alt = self.pos.length() - body.radius;
         ((sea - alt).max(0.0), sea - alt - self.eye_height as f64)
     }

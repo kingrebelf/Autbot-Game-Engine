@@ -202,7 +202,20 @@ the player can be in it and under it.
 | --- | --- |
 | up to 1.25 m | **Wading.** You walk on the bed, slower the deeper you are (down to 45% of walking speed). Jumping works. |
 | deeper | **Swimming.** You float with your eyes 27 cm above the water and tread water without input. Swimming speed is 2.2 m/s, 3.5 m/s with run: slower than walking. |
+| (waves) | The surface you float at is the moving one: a swimmer rides the swell up and down and the surf lifts you near a beach (see "Waves" below). |
 | under the surface | **Diving.** The movement keys work along the view direction. Letting go lets buoyancy bring you up slowly (about 0.4 m/s). |
+
+### Waves
+
+The sea moves: four long-crested waves of 17 to 71 m run across it in different directions, each at the speed
+deep water gives a wave of its length (a 71 m wave passes every 6.7 s). They grow with the `wind` setting, the
+long ones fastest (crest to trough about 0.5 m at `wind` 1, 2 m at 2.5, 4 m in a gale), and need deep water: the
+open sea has the long swell, shallow and sheltered water (lakes, bays, the shelf) only the short chop. On every
+shore breakers run in along the lines of equal depth every 7.5 s, steepen and tip over in the last metre or two,
+and send the swash up the beach and back. Rivers have no waves. The player, the camera (`camera.underwater`, the
+picture under water) and floating bodies all use the same moving surface that is drawn (src/swell.rs and its twin
+in shaders/water.wgsl). Within 450 m of the camera the water's mesh itself moves; further off the waves are in its
+shading only.
 
 | Input | In water |
 | --- | --- |
@@ -287,7 +300,8 @@ celestial body in its site frame. Each step (1/60 s or shorter) every entity get
 
 - **Gravity** of its body at its height, `G M / r^2` times `gravity_scale`.
 - **Buoyancy**: the weight of the water and air it displaces. Wood floats with 65% of its height under water,
-  ice with 92%, stone lies on the bed, a hollow iron ball floats, a helium balloon rises.
+  ice with 92%, stone lies on the bed, a hollow iron ball floats, a helium balloon rises. The sea's surface moves
+  with the swell and the surf (see "Waves" below), so floating things ride them and do not go to sleep on them.
 - **Drag** from air and water, `1/2 rho Cd A v^2`, with the shape's drag coefficient and the area it shows to
   the flow. This gives terminal velocity in air and a slow sink in water. Water also slows spinning.
 - **Contacts** with its real shape (box, ball, cylinder, cone, capsule, thin plane; imported models and trees
@@ -396,7 +410,8 @@ So that nothing here is mistaken for more than it is:
   simulation. Imported models collide as boxes. Trees are obstacles only on the body the player is on.
   Positions are in the site frame, which is distorted far from the spawn site. Buoyancy uses the height of
   the shape as it is turned, not its exact submerged volume.
-- **One sea level per body.** No lakes above it, no rivers with a current, no waves or wakes. Water has no
+- **One sea level per body.** No lakes above it and no rivers with a current for physics bodies; the swell and
+  the surf move the sea's surface, but things make no wakes. Water has no
   temperature and does not freeze.
 - **No damage, breath or stamina.** Falls, drowning and cold are game rules; the events and state are there to
   build them (`landed`, `submerged`, `player_underwater()`, velocity).
