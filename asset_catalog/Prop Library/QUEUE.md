@@ -72,7 +72,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 56 | Door Frame, Doorway | P1 |  | 03.02 Doors, gates, entries/Door Frame, Doorway | BUILT (modern v1.2: pine lining + architrave) |
 | 57 | Table | P1 |  | 03.03 Furniture/Table | BUILT (modern v1.2: industrial pine dining table, all 3 states) |
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | BUILT (modern v1.2b: steel-and-pine dining chair; damaged placeholder, revisit) |
-| 59 | Bed | P1 |  | 03.03 Furniture/Bed | in review (modern v1.1: pine + black steel double bed, cloth-sim duvet; damaged placeholder) |
+| 59 | Bed | P1 |  | 03.03 Furniture/Bed | BUILT (modern v1.1b: pine + black steel double bed, cloth-sim duvet; damaged placeholder, revisit) |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | PARKED (modern v1.2: clean approved base; worn/damaged fix list) |
 | 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | queued |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
