@@ -363,7 +363,7 @@ the air and from orbit the planet looks like Earth and not like a patchwork:
 
 | Latitude (sea level) | Climate beyond the showcase |
 | --- | --- |
-| 0 to about 17 | tropical rainforest and dry forest, savanna where it is drier |
+| 0 to about 17 | a mosaic: rainforest cores, tropical dry forest and savanna between them (green and tan by season) |
 | about 17 to 35 | the desert belts: hot and rocky desert, semi-arid shrubland, savanna and Mediterranean scrub at the wetter edges |
 | about 35 to 60 | temperate forest, prairie and steppe in the drier interiors |
 | about 60 to 70 | taiga and tundra |
@@ -373,7 +373,11 @@ This is its own climate (`far_tm` in `src/biomes.rs`, twin in `shaders/planet.wg
 bands follow the angle of latitude, the rain belts are wet at the equator and near 50 degrees and dry near 25 and
 at the poles, uplands are drier than the coast (the interiors of continents; the lowlands below 300 m are a
 little wetter), the rain shadow and windward slopes work as in the planet climate above, the temperature falls 1
-unit per 3,500 m of height, and where it is coldest the land lies under ice. The noises behind it are
+unit per 5,500 m of height and 0.22 more between 1,800 and 2,800 m (so snow and alpine rock crown only the highest
+ranges, along their crests, and not every hill over a kilometre), and where it is coldest the land lies under ice.
+The wet tropics are a mosaic, not one rainforest: where the 32 km noise and the drier side of the continent noise
+say so, the wettest climates are pulled down into dry forest and savanna (never as far as desert), so about 40% of
+the land within 15 degrees of the equator is rainforest, a third dry forest and a sixth savanna. The noises behind it are
 continent-sized (128 and 192 km on Terra, and one of 32 km), with nothing finer, so regions flow over hundreds of
 km with frayed borders instead of breaking into patches with every hill. It reads the showcase's own biome table (the table is the same
 everywhere, so nothing near the spawn moves); where that table gives a cell another biome than the planet's own
@@ -400,8 +404,17 @@ them (`cloud_region` in `shaders/lighting.wgsl`), so from orbit they are patches
 straight from those, every border between biomes would run along the grid's straight edges. The terrain's pixel
 shader bends them: one fbm (65 km down to 2 km, finer octaves fading with distance) nudges the climate and the
 tree cover of every pixel beyond 8 km, the blend between neighbouring biomes widens with distance, and regional
-variants fade out, so borders seen from the air and from orbit are ragged and soft. The ground's own data
-(`query_terrain`, plants) is unchanged by this.
+variants fade out, so borders seen from the air and from orbit are ragged and soft. Beyond about 80 km the share
+of conifers is read per pixel from the biome instead of from the grid's corners, where a corner with more conifers
+than its neighbours drew a faint darker, bluer square round it. Coasts and
+lake shores are where the coarse grid crosses the sea's sphere, a chain of straight segments; from 12 km out a strip
+of the lowest land along that line, up to 1/300 of the distance wide and wandering with a noise (`coast_pull`), is
+drawn as the sea's shallow edge, so shores are ragged (not where the land is nearly flat, where it would flood
+whole plains). The flat triangles of far land also sag below the sea's sphere between their corners (some 25 m
+for the 8 km cells seen from 1,000 km); the sea is faded out wherever its bed lies above it, so low plains no
+longer show it through in faint squares. In the seasonal tropics (savanna, the dry woods; not the showcase) the grass goes to straw and the woods
+brown in the dry half of the year, which is the local winter, so the belt is green on one side of the equator and
+tan on the other and swaps with the seasons. The ground's own data (`query_terrain`, plants) is unchanged by this.
 
 **Variants inside a biome.** One biome is not one look. Inside every biome the seed lays out regions some 400 m
 to 1.5 km across with soft, irregular borders, and each is one of the biome's variants:
