@@ -94,7 +94,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 78 | Switch Panel, Toggle Bank | P1 | yes | 04.01 Inputs - interactables/Switch Panel, Toggle Bank | BUILT (modern v1.2b: wall control station, 6 toggles + flip-open guards, E-stop, selector, gauge, door; 23 clips; damaged placeholder) |
 | 79 | Elevator, Lift Platform | P1 | yes | 04.02 Transport & movement mechanisms/Elevator, Lift Platform | queued |
 | 80 | Moving Platform | P1 | yes | 04.02 Transport & movement mechanisms/Moving Platform | queued |
-| 81 | Gear Assembly | P1 | yes | 04.03 Industrial machines/Gear Assembly | in review (modern v1.0: open spur-gear train m5 16/24/48T on base with guard, gear kit; run/start/stop/guard/jam clips) |
+| 81 | Gear Assembly | P1 | yes | 04.03 Industrial machines/Gear Assembly | in review (modern v1.1: spur-gear train m5 16/24/48T on ribbed cast base with motor + coupling, full guard, gear kit; run/start/stop/guard/jam clips) |
 | 82 | Turret | P1 | yes | 04.04 Defensive - weapon emplacements (no operator)/Turret | queued |
 | 83 | Spike Trap | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Spike Trap | queued |
 | 84 | Swinging Blade, Pendulum Axe | P1 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Swinging Blade, Pendulum Axe | queued |
