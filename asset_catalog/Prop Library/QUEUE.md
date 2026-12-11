@@ -131,7 +131,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 110 | Floodlight, Spotlight | P2 | yes | 03.04 Lighting (all with lit-unlit states + light socket)/Floodlight, Spotlight | BUILT (modern v1.2b, all states) |
 | 111 | Barricade | P2 |  | 03.05 Barriers & cover/Barricade | BUILT (modern v1.1b: precast concrete jersey barrier on CC0 concrete scans, chainable 3 m segment + end cap + pin, debris; all states) |
 | 112 | Railing, Balustrade | P2 |  | 03.05 Barriers & cover/Railing, Balustrade | in review (modern v1.0: galvanised walkway guardrail kit: 2 m section, end post, corner, 35 deg stair) |
-| 113 | Traffic Cone, Bollard, Stanchion | P2 |  | 03.05 Barriers & cover/Traffic Cone, Bollard, Stanchion | queued |
+| 113 | Traffic Cone, Bollard, Stanchion | P2 |  | 03.05 Barriers & cover/Traffic Cone, Bollard, Stanchion | in review (modern v1.0: 750 mm PVC road cone, steel bollard fixed + removable, retractable-belt stanchion) |
 | 114 | Barbed Wire, Razor Wire | P2 |  | 03.05 Barriers & cover/Barbed Wire, Razor Wire | queued |
 | 115 | Tank Trap, Hedgehog, Spike Barrier | P2 |  | 03.05 Barriers & cover/Tank Trap, Hedgehog, Spike Barrier | queued |
 | 116 | Notice Board, Poster Wall | P2 |  | 03.06 Signage & information/Notice Board, Poster Wall | queued |
