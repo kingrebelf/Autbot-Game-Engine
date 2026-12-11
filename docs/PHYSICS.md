@@ -214,7 +214,7 @@ open sea has the long swell, shallow and sheltered water (lakes, bays, the shelf
 shore breakers run in along the lines of equal depth every 7.5 s, steepen and tip over in the last metre or two,
 and send the swash up the beach and back. Rivers have no waves. The player, the camera (`camera.underwater`, the
 picture under water) and floating bodies all use the same moving surface that is drawn (src/swell.rs and its twin
-in shaders/water.wgsl). Within 450 m of the camera the water's mesh itself moves; further off (out to 1.5 km) the waves are in its
+in shaders/water.wgsl). Within 250 m of the camera the water's mesh itself moves; further off (out to 1.5 km) the waves are in its
 shading only. A flyer over the sea rides it too: a crest never rises over the camera (flying down still dives).
 
 | Input | In water |

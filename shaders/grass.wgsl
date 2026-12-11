@@ -47,7 +47,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let ci = PL.grass_cell.xy + go;
     let h0 = hash3(vec3i(ci, PL.grass_cell.w), 0x6a55u);
     let jitter = vec2f(f32(h0 & 0xffffu), f32(h0 >> 16u)) / 65535.0;
-    let sp = sphere_point(node.uv0, node.info & 15u, (vec2f(go) + jitter) * node.half);
+    let sp = sphere_point(node.uv0, node.info & 7u, (vec2f(go) + jitter) * node.half);
     let off = sp.off * PL.bodies[0].center.w;
     let wp = wpos_add(WPos(node.pos_i, node.pos_f), off);
     let rot = body_rot(0u);

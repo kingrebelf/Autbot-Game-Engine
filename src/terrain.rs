@@ -29,7 +29,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | body << 4 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
+    /// face | no tributary on it << 3 | body << 4 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -147,10 +147,12 @@ impl Terrain {
         }
         let margin = 25.0 + arc as f32 * 0.12;
         // + canopy layer on top
-        // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it)
-        let clear = !river && arc < RIVER_WATER_ARC && d.river_clear(corners, &found, arc as f32);
+        // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it, 3 no tributary
+        // the shaders draw does)
+        let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
+        let clear = !river && main_clear && trib_clear;
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }

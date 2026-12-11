@@ -507,7 +507,12 @@ fn river_cut(l: Layer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32) 
 // works them out everywhere. The terrain and the water set it, so only the land near the camera pays for them: they
 // narrow and fill in from 1.1 km out and are gone by 1.5 km (the far terrain shows only the main rivers).
 var<private> g_tribd: f32 = 0.0;
-fn trib_near() -> f32 { return 1.0 - smoothstep(1100.0, 1500.0, g_tribd); }
+// Set from a terrain node's info (bit 3, BodyData::river_flags): no tributary in reach on the node.
+var<private> g_trib_off: bool = false;
+fn trib_near() -> f32 {
+    if (g_trib_off) { return 0.0; }
+    return 1.0 - smoothstep(1100.0, 1500.0, g_tribd);
+}
 
 fn river_trib(p: WPos, up: vec3f, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r0: f32) -> f32 {
     let up_r = up_r0 * trib_near();
@@ -1515,7 +1520,7 @@ struct GridPoint {
 // Vertex g (0..32 on each axis) of a node's shared grid.
 fn node_grid(node: Node, g: vec2f) -> GridPoint {
     let b = (node.info >> 4u) & 15u;
-    let sp = sphere_point(node.uv0, node.info & 15u, (g.yx / 16.0 - 1.0) * node.half);
+    let sp = sphere_point(node.uv0, node.info & 7u, (g.yx / 16.0 - 1.0) * node.half);
     let off = sp.off * PL.bodies[b].center.w;
     return GridPoint(off, sp.dir, wpos_add(WPos(node.pos_i, node.pos_f), off));
 }

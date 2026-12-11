@@ -100,7 +100,7 @@ near the player (the `waterfall_mist` particles); where the land is gentle it is
 
 **Tributaries.** A second network of lines (the zero lines of a noise half as wide as the river's, so they come
 about twice as often) joins each river in the hills (once it runs some 10 m above the sea; none on the coastal plains) from one side: a tributary runs from the river out to some 900 m away,
-on the side the river's own winding picks (it changes every few kilometres along the river), and ends in the river in a fork. The GPU draws tributaries only within about 1.5 km of the camera (they fill in from 1.1 km out), so the far land shows the main rivers alone; the CPU (collision, queries) always has them.
+on the side the river's own winding picks (it changes every few kilometres along the river), and ends in the river in a fork. The GPU draws tributaries only within about 1.5 km of the camera (they fill in from 1.1 km out), so the far land shows the main rivers alone; the CPU (collision, queries) always has them. Terrain nodes carry two flags worked out on the CPU (`BodyData::river_flags`): no river layer in reach (the shaders skip the river layer) and no tributary in reach (they skip the tributaries).
 It is narrower than the river and only ever cuts down, so it opens into the river's channel without filling it, and
 it rises at a source where it fades out. Its water level follows the same land as the river's, so the two meet level.
 

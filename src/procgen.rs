@@ -1199,6 +1199,13 @@ impl BodyData {
     }
 
     pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        let (main, trib) = self.river_flags(dirs, rivers, arc);
+        main && trib
+    }
+
+    /// `river_clear` in its two parts: (no river layer's own line in reach, no tributary the shaders would draw
+    /// in reach). A node with only the second skips the tributaries (bit 3 of the node's info).
+    pub fn river_flags(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> (bool, bool) {
         // (terrain nodes are drawn from 3 to 6 times their width away, see terrain.rs: a node of 512 m or more is at
         // least 1.5 km off, beyond where the shaders draw tributaries)
         const TRIB_NODE_ARC: f32 = 300.0;
@@ -1206,8 +1213,9 @@ impl BodyData {
         // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
         // for what lies between the points
         if top + 5.0 + 0.3 * arc < self.sea_level - self.layers.iter().fold(0.0f32, |a, l| a.max(l.x[0])) || rivers.iter().fold(f32::MIN, |a, r| a.max(r.mf)) < -0.5 - arc / 512.0 {
-            return true;
+            return (true, true);
         }
+        let (mut main, mut trib) = (true, true);
         let hpre = top + 25.0 + 0.12 * arc;
         let w = rivers.iter().fold(f32::MAX, |a, r| a.min(r.w)) - 2.0;
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
@@ -1219,24 +1227,24 @@ impl BodyData {
                 let nz = fbm3g(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
                 let g = Vec3::new(nz.y, nz.z, nz.w);
                 let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
-                if nz.x.abs() <= gm0 * need {
-                    return false;
+                if main && nz.x.abs() <= gm0 * need {
+                    main = false;
                 }
                 // (and the tributaries, within 900 m of the river's line without its bends and in the hills: see river_trib.
                 // The shaders draw them only within 1.5 km of the camera (trib_near), where the terrain's nodes are 256 m
                 // across or less: a bigger node is further off, so only small nodes look for them. Looking on big nodes too
                 // left most of the land near rivers running the whole river layer for nothing.)
                 let wtop = rivers.iter().fold(f32::MIN, |a, r| a.max(r.w));
-                if arc < TRIB_NODE_ARC && nz.x.abs() <= gm0 * (900.0 + 1.5 * arc) && wtop - self.sea_level + 10.0 + 0.3 * arc > 8.0 * l.x[0] {
+                if trib && arc < TRIB_NODE_ARC && nz.x.abs() <= gm0 * (900.0 + 1.5 * arc) && wtop - self.sea_level + 10.0 + 0.3 * arc > 8.0 * l.x[0] {
                     let nt = fbm3g(p, l.u[1] as i32, l.u[2] - 1, 1, l.x[2].to_bits() ^ 0x3b1d);
                     let gt = Vec3::new(nt.y, nt.z, nt.w);
                     if nt.x.abs() <= (gt - up * gt.dot(up)).length().max(RIVER_GMIN) * (rv / 1.8 + 1.5 * arc) * (1.0 + arc / 2048.0) {
-                        return false;
+                        trib = false;
                     }
                 }
             }
         }
-        true
+        (main, trib)
     }
 
     pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
@@ -1822,6 +1830,8 @@ mod tests {
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
         let (mut nodes, mut clear, mut k) = (0, 0, 0i32);
         let mut truly = 0;
+        // (per size: nodes, clear)
+        let mut per = [(0, 0); 6];
         while nodes < 3000 {
             k += 1;
             let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
@@ -1829,6 +1839,7 @@ mod tests {
                 continue;
             }
             nodes += 1;
+            per[(k % 6) as usize].0 += 1;
             let arc = 32.0 * (1u32 << (k % 6)) as f32;
             let (t1, t2) = tangent_basis(d.as_vec3());
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
@@ -1842,6 +1853,7 @@ mod tests {
                 continue;
             }
             clear += 1;
+            per[(k % 6) as usize].1 += 1;
             for j in 0..80 {
                 // (a little past the edges too: border vertices reach into the neighbour)
                 let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
@@ -1850,6 +1862,7 @@ mod tests {
             }
         }
         println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
+        println!("by size, 32 m to 1 km (nodes, clear): {per:?}");
         assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
     }
 
@@ -1862,7 +1875,7 @@ mod tests {
         let (mut clear, nodes) = (0, 3000);
         for k in 1..=nodes {
             let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
-            let arc = 32.0 * (1u32 << (k % 9)) as f32;
+            let arc = 32.0 * (1u32 << (k % 6)) as f32;
             let (t1, t2) = tangent_basis(d.as_vec3());
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
             let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
