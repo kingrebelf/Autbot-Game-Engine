@@ -10,7 +10,8 @@
 //! A stack's shape lives in unit space: y from the water line (0) to its top (1), buried to -0.5 under the sea
 //! floor, radius 1 at the water line; it is scaled by its radius across and its height up. A wave-cut notch runs
 //! round it at the water line, and a collar of broken white water lies round its foot (a separate mesh, a metre
-//! tall whatever the stack's size), because the water shader does not know the stacks are there.
+//! tall whatever the stack's size); the water shader adds the surf on the seaward face and the wake in the lee of
+//! the nearest ones (`sea`, water.wgsl stack_surf).
 
 use crate::arches::{Arch, Cell, CellKey};
 use crate::procgen::{BodyData, Stamp, WPos};
@@ -231,6 +232,9 @@ pub struct Stack {
     pub variant: u8,
     /// colour of the region's rock
     pub tint: [f32; 3],
+    /// the way out to sea, across (unit, body frame): the surf breaks on that face and its wake runs off the other
+    /// (water.wgsl stack_surf)
+    pub sea: DVec3,
 }
 
 impl Stack {
@@ -383,12 +387,17 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
                 return false;
             }
             let v = if stump { PILLARS + ((hash(id, n + 60) >> 9) % (VARIANTS - PILLARS) as u32) as usize } else { ((hash(id, n + 60) >> 9) % PILLARS as u32) as usize };
+            // (sizes from slim needles to great stacks a hundred metres tall, so a group reads from far off: one in
+            // five is a big one)
             let (rad, hgt) = if stump {
-                let rad = 3.0 + 5.0 * rnd(id, n + 70);
-                (rad, rad * (0.5 + 0.7 * rnd(id, n + 80)))
+                let rad = 3.0 + 6.0 * rnd(id, n + 70);
+                (rad, rad * (0.5 + 0.9 * rnd(id, n + 80)))
+            } else if rnd(id, n + 75) < 0.2 {
+                let rad = 13.0 + 9.0 * rnd(id, n + 70);
+                (rad, (rad * (2.8 + 2.0 * rnd(id, n + 80))).clamp(45.0, 105.0))
             } else {
-                let rad = 5.0 + 9.0 * rnd(id, n + 70).powf(1.3);
-                (rad, (rad * (2.6 + 2.2 * rnd(id, n + 80))).clamp(20.0, 70.0))
+                let rad = 4.0 + 10.0 * rnd(id, n + 70).powf(1.3);
+                (rad, (rad * (2.4 + 2.8 * rnd(id, n + 80))).clamp(16.0, 75.0))
             };
             // standing in the water all round its foot, and deep enough in the floor
             if depth > BURY * hgt * 0.9 || (0..6).any(|k| { let a = k as f64 / 6.0 * std::f64::consts::TAU; height(o + (ex * a.cos() + ez * a.sin()) * (rad as f64 * 1.3)) > sea - 0.2 }) {
@@ -401,7 +410,8 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
             let sx = (along * a.cos() + land * a.sin()).normalize();
             let sz = sx.cross(d).normalize();
             let sx = d.cross(sz).normalize();
-            out.stacks.push(Stack { base: d * (r + sea as f64), ex: sx, up: d, ez: sz, radius: rad, height: hgt, variant: v as u8, tint });
+            let seaward = (-land - d * d.dot(-land)).normalize_or_zero();
+            out.stacks.push(Stack { base: d * (r + sea as f64), ex: sx, up: d, ez: sz, radius: rad, height: hgt, variant: v as u8, tint, sea: seaward });
             true
         };
         let mut made = false;
@@ -436,6 +446,14 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
             let o = off + along * ((rnd(id, 100 + n) as f64 - 0.5) * 140.0) - land * (rnd(id, 110 + n) as f64 * 60.0);
             place(o, out, n * 7, true);
         }
+        // and off some headlands a group: one or two more pillars along the line of the old cliff, 40 to 130 m on
+        if rnd(id, 120) < 0.45 {
+            for n in 1..=(1 + (hash(id, 121) >> 9) % 2) {
+                let side = if (hash(id, 122 + n) >> 9) & 1 == 0 { 1.0 } else { -1.0 };
+                let o = off + along * (side * (40.0 + 90.0 * rnd(id, 130 + n) as f64)) - land * ((rnd(id, 140 + n) as f64 - 0.3) * 50.0);
+                place(o, out, 200 + n * 11, false);
+            }
+        }
         return;
     }
 }
@@ -454,7 +472,7 @@ mod tests {
 
     #[test]
     fn stacks_push_out_and_carry_walkers() {
-        let s = Stack { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, radius: 6.0, height: 24.0, variant: 0, tint: [0.4; 3] };
+        let s = Stack { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, radius: 6.0, height: 24.0, variant: 0, tint: [0.4; 3], sea: DVec3::X };
         // a swimmer at the water line against the rock is pushed off it
         let p = DVec3::new(4.0, 1000.0 - 1.5, 0.0);
         let q = s.push(p, 0.4, 1.7);

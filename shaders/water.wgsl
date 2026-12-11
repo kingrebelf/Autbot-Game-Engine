@@ -206,6 +206,51 @@ fn foam_lace(wp: WPos, drift: vec3f) -> f32 {
     return smoothstep(-0.50, 0.40, 0.55 * a.x + 0.35 * b + 0.25 * c);
 }
 
+// The white water round the sea stacks near the camera at `rel` (G.stacks, filled by the engine), 0..1.
+fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
+    let dist = length(rel);
+    let e = clamp(G.swell2.y, 0.0, 3.0);
+    let t = G.cam_pos.w;
+    var f = 0.0;
+    for (var k = 0u; k < 12u; k++) {
+        let b = G.stacks[2u * k + 1u];
+        if (b.w <= 0.0) { break; }
+        let a = G.stacks[2u * k];
+        let r = a.w;
+        var q = rel - a.xyz;
+        q -= up * dot(q, up);
+        let d = length(q);
+        let reach = r * (1.6 + 3.0 * e) + 6.0 + 4.0 * e + 0.005 * dist;
+        if (d > r + reach) { continue; }
+        let sea = b.xyz;
+        let has_sea = dot(sea, sea) > 0.25;
+        let dir = q / max(d, 1e-3);
+        let face = select(0.5, 0.5 + 0.5 * dot(dir, sea), has_sea);
+        // the waves come in from the sea: each surges up the seaward face and falls back (one every ~8 s)
+        let along = select(0.0, dot(q, sea), has_sea);
+        let wave = fract(t * 0.125 + along * 0.012 + r * 0.37);
+        let surge = 0.45 + 0.55 * pow(1.0 - wave, 3.0) * smoothstep(0.0, 0.05, wave);
+        let lump = vnoise3(wpos_add(wp, vec3f(t * 0.07, 0.0, -t * 0.05)), 3, 4u, 91u).x;
+        // the collar: a band of broken water off the rock, from a metre or two in a calm to many in a gale
+        // (and never under a few pixels: from 400 m the white ring is what marks the stack against the shore)
+        let w = (1.2 + (1.5 + 0.35 * r) * e * (0.35 + 0.65 * face * surge)) * (0.8 + 0.4 * (lump * 0.5 + 0.5)) + 0.005 * dist;
+        let collar = (1.0 - smoothstep(0.0, w, d - r * 0.96)) * (0.35 + 0.65 * face) * (0.55 + 0.45 * surge);
+        // the wake: behind the stack, a line down its lee where the wrapped waves meet, drifting off and thinning
+        var wake = 0.0;
+        if (has_sea) {
+            let lee = -along;
+            let off = length(q + sea * lee);
+            let len = r * (1.5 + 2.5 * e) + 8.0;
+            let wig = lump * (0.6 + 0.05 * lee);
+            wake = smoothstep(r * 0.4, r * 1.1, lee) * (1.0 - smoothstep(0.0, len, lee - r))
+                * (1.0 - smoothstep(0.3 + 0.06 * lee, 0.9 + 0.12 * lee, abs(off - wig))) * smoothstep(0.1, 0.6, e);
+        }
+        let lace = foam_lace(wp, vec3f(t * 0.1, 0.0, t * 0.06)) * 0.75 + 0.25;
+        f = max(f, max(collar, 0.7 * wake) * lace * (0.45 + 0.35 * min(e, 1.5)));
+    }
+    return clamp(f, 0.0, 1.0);
+}
+
 fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;
     let fade = 1.0 - smoothstep(200.0, 2500.0, dist);
@@ -429,6 +474,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
             col = mix(col, foam_col, cap * 0.9);
             a = max(a, cap);
+        }
+    }
+    // The surf round the sea stacks (and the piers of sea arches): a collar of broken water at the foot that is
+    // widest and whitest on the seaward face, where each wave breaks against it in turn, and a wake line on the lee
+    // side where the waves wrapping round it meet; all of it grows with the wind that raises the swell.
+    if (WATER_FX && G.stacks[1].w > 0.0 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+        let sf = stack_surf(i.rel, up, wpos_from_rel(i.body, i.rel));
+        if (sf > 0.0) {
+            let foam_col = 0.82 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+            col = mix(col, foam_col, sf);
+            a = max(a, sf);
         }
     }
     // Waterfalls (river_steps): the drop is a sheet of white water, streaked down its face and running fast, and

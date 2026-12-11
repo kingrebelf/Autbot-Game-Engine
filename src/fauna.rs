@@ -100,6 +100,8 @@ pub fn instance(pos: Vec3, species: u32, yaw01: f32, scale: f32) -> Instance {
 pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
     let mut i = instance(pos, DEER, yaw01, scale);
     i.packed |= (code.saturating_sub(8) & 15) << 15;
+    // (not a young one unless marked so: see `young`)
+    i.pos[1] = f32::from_bits(i.pos[1].to_bits() & !1);
     i
 }
 
@@ -138,6 +140,23 @@ pub fn water_mark(mut i: Instance, m: u32) -> Instance {
     i.pos[2] = f32::from_bits((b & !3) | (m & 3));
     i
 }
+
+/// Marks an animal as this year's young (the lowest bit of its position's y): it is placed at an adult's side and
+/// the shader draws it small, growing through the year, and only from the spring's births (veg.wgsl fauna_pose).
+pub fn young(mut i: Instance) -> Instance {
+    i.pos[1] = f32::from_bits(i.pos[1].to_bits() | 1);
+    i
+}
+
+/// Whether an animal is a young one (see `young`).
+#[cfg(test)]
+pub fn is_young(i: &Instance) -> bool {
+    i.pos[1].to_bits() & 1 == 1
+}
+
+/// Young at heel: in three herds in five, one adult in four has a young one at its side, `rnd` deciding.
+const YOUNG_HERDS: f32 = 0.6;
+const YOUNG_SHARE: f32 = 0.25;
 
 /// An animal's `water_mark`.
 #[cfg(test)]
@@ -1311,6 +1330,15 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                                 };
                                 let g = water_mark(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt), mark);
                                 push(if hunt != 0 { prey(g, straggler) } else { g }, out);
+                                // (a young one at its side, a metre and a half off, on its own ground: it follows the
+                                // herd's flight as the herd does; never the straggler's)
+                                if !straggler && rnd(15) < YOUNG_HERDS && rnd(600 + b) < YOUNG_SHARE {
+                                    let ya = rnd(650 + b) * std::f32::consts::TAU;
+                                    if let Some(ly) = ground(lm + Vec3::new(ya.cos() * 1.6, 0.0, ya.sin() * 1.6)) {
+                                        let y = young(water_mark(hunted(grazer(ly, kind, facing, size), hunt, bolt), mark));
+                                        push(if hunt != 0 { prey(y, false) } else { y }, out);
+                                    }
+                                }
                             }
                             // (and a second herd that comes in to the same water for the dry season only, close packed
                             // on the land short of it)
@@ -1359,6 +1387,11 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             let o = Vec2::new(a.cos(), a.sin()) * d;
                             // (a herd mostly faces one way; hinds and young are smaller)
                             push(hunted(grazer(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), kind, facing + (rnd(64 + b) - 0.5) * 0.35, size * (1.0 + 0.38 * rnd(90 + b))), hunt, bolt), out);
+                            if rnd(15) < YOUNG_HERDS && rnd(600 + b) < YOUNG_SHARE {
+                                let ya = rnd(650 + b) * std::f32::consts::TAU;
+                                let o = o + Vec2::new(ya.cos(), ya.sin()) * 1.4;
+                                push(young(hunted(grazer(c + Vec3::new(o.x, -(nl.x * o.x + nl.z * o.y) / nl.y.max(0.5), o.y), kind, facing, size * 1.2), hunt, bolt)), out);
+                            }
                         }
                     }
                 }
@@ -1407,6 +1440,8 @@ mod tests {
             let w = water_mark(g, m);
             assert_eq!(water_mark_of(&w), m);
             assert!(is_prey(&w) && (w.pos[2] + 301.7).abs() < 1e-3 && w.packed == g.packed);
+            let y = young(w);
+            assert!(is_young(&y) && !is_young(&w) && is_prey(&y) && water_mark_of(&y) == m && (y.pos[1] - 1.0).abs() < 1e-6);
         }
     }
 

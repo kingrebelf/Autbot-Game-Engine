@@ -858,11 +858,10 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         // most gazelles and every mountain goat, a beard on the bison build
         let horned = rand_u(sid * 97u + 1u);
         let antlered = (kind == 0u && horned < 0.4) || ((kind == 3u || kind == 4u) && horned < 0.5) || (kind == 9u && horned < 0.85);
-        // Spring: some herds have young at heel. One in four of such a herd is this year's young: it comes in with
-        // the births in spring, small, and grows through the summer and the autumn; from late winter until the
-        // next spring's births it is not about (the herd's own straggler never is a young one)
-        let hcell = u32(i32(floor(ipos.x / 128.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 128.0)) + 4096) * 6151u;
-        let young = !hunter && rand_u(hcell + 77u) < 0.6 && rand_u(sid * 131u + 5u) < 0.25 && (bitcast<u32>(ipos.x) & 1u) == 0u;
+        // Spring: some herds have young at heel (fauna.rs `young` puts each at an adult's side and marks it in its
+        // position's y). It comes in with the births in spring, small, and grows through the summer and the autumn;
+        // from late winter until the next spring's births it is not about
+        let young = !hunter && (bitcast<u32>(ipos.y) & 1u) == 1u;
         if (young) {
             here = smoothstep(0.15, 0.45, sw) * (1.0 - smoothstep(3.45, 3.85, sw));
             ys = mix(0.45, 0.9, smoothstep(0.3, 3.2, sw));
