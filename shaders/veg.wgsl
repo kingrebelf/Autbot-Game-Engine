@@ -27,8 +27,11 @@ struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
 // Per-tile climate (engine.rs tile_climate): a.x dryness at the tile origin (0 humid .. 1 desert),
 // a.yz its change per metre along the tile's x and z; b.rgb the hue loose stones take from the
 // country they lie in, as an offset from white; a.w, b.w the weights of the region's four rocks (rock_pick).
+// c: for the winter snow of each plant's own place, the temperature at local height 0 and its change per metre
+// up (a plant at local height y has c.x + c.y * y), 1 + the moisture, the sine of the latitude; c.z is 0 where
+// there is no climate (the plants take the camera's snow, G.season_c.y).
 // All zero where there is no climate: nothing changes.
-struct TileAux { a: vec4f, b: vec4f };
+struct TileAux { a: vec4f, b: vec4f, c: vec4f };
 @group(2) @binding(4) var<storage, read> tile_aux: array<TileAux>;
 const TILE_CAP: u32 = 1024u;
 
@@ -82,13 +85,16 @@ struct VOut {
     @location(11) @interpolate(flat) dither: vec2f, // keep fragment when noise is inside [x, y)
     @location(12) @interpolate(flat) basis: vec3f,  // impostor: horizontal view dir; top cap: rotated +X
     // impostor: half-width of the card in metres, plus 4096 x (sixteenths of its foliage the tree has
-    // shed to drought, 0 in humid country): read with imp_half() and imp_dry()
-    @location(13) @interpolate(flat) imp_r: f32,
+    // shed to drought, 0 in humid country): read with imp_half() and imp_dry(); y: the winter snow lying at the
+    // plant's own place, 0..1 (winter_snow, as the terrain under it has it), below 0 the camera's
+    // (in here: the stage has no room for another output)
+    @location(13) @interpolate(flat) imp_r: vec2f,
     // seasons, all zero in summer and on evergreens: x how far the leaves have turned (0 green, 1 full autumn
     // colour, 2 dead brown), y the autumn hue, z spring freshness, w impostors: share of the leaves fallen
     @location(14) @interpolate(flat) sea: vec4f,
 };
 
+const LITTER_MIP: f32 = 0.2; // shed leaves on the ground sample their texture this much finer (veg_alpha)
 const LEAF_BARE: u32 = 12u; // vegtex LEAF_DEADTWIG: the bare twigs a spray card shows when its leaves are down
 
 // Seasons on a leaf. `sea` as in VOut; `k` shifts this leaf's own progress (the outside of a crown turns first).
@@ -1198,7 +1204,7 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.imp = vec4f(0.0);
     o.dither = vec2f(-1.0, 2.0);
     o.basis = vec3f(1.0, 0.0, 0.0);
-    o.imp_r = 0.0;
+    o.imp_r = vec2f(0.0, -1.0);
     o.sea = vec4f(0.0);
     // (fireflies cast no shadow; a shoal's shadow on the bed is much of what shows it in clear water)
     if (is_shadow && ((packed >> 12u) & 7u) == 2u) { return o; }
@@ -1399,7 +1405,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     var o: VOut;
     o.imp = vec4f(0.0);
-    o.imp_r = abs(lp.x);
+    o.imp_r = vec2f(abs(lp.x), -1.0);
     o.basis = vec3f(cs, 0.0, sn);
     if (mat == MAT_IMPOSTOR) {
         // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
@@ -1444,6 +1450,16 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // veg_material); neither is rasterised where it would only be discarded
     if (!is_shadow && mat == MAT_IMPOSTOR_TOP && abs(o.imp.w) <= 0.30) { no_cap = true; }
     if (!is_shadow && mat == MAT_IMPOSTOR && abs(o.imp.w) >= 0.97) { no_cap = true; }
+    // the leaves a deciduous tree has shed (treegen.rs litter_carpet): flat leaf cards at its foot that never sway.
+    // The wind that brought them down has carried some on: the carpet lies a little downwind (wind_offset's way).
+    let litter_v = mat == MAT_LEAF && v.pos.y < 0.12 && arch.season.x > 0.75 && arch.bound.z >= 3.0;
+    if (litter_v) {
+        let lr = length(lp.xz);
+        let dw = normalize(vec2f(1.0, 0.35)) * (0.6 + 0.25 * lr);
+        // (at its own height whatever the tree's size, and the 0.1 m the trees are sunk by (forest.rs) above the foot)
+        rp = vec3f(rp.x + dw.x, 0.0, rp.z + dw.y);
+        rp.y = v.pos.y + 0.1 - dot(tilt, rp.xz);
+    }
     let phase = f32(sid % 97u) * 0.37;
     let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
     let rel = trot * (world - cam_l);
@@ -1488,7 +1504,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
             if (arch.bound.z >= 3.0) {
                 let shed = dryk * (0.06 + 0.80 * own * own);
-                o.imp_r += 4096.0 * floor(shed * 15.0 + 0.5);
+                o.imp_r.x += 4096.0 * floor(shed * 15.0 + 0.5);
                 // a shed spray is not drawn (every vertex of a card has the card's own colour: one draw for all four)
                 let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
                 if (mat == MAT_LEAF && ch < shed) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
@@ -1496,10 +1512,29 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         }
     }
     o.color = v.color.rgb;
+    // The winter snow of the plant's own place: in tall mountains the woods above the snow line are white and the
+    // ones in the valley below it are not, as the ground under them (terrain.wgsl g_place_snow)
+    if (AX.c.z > 0.0) {
+        let tp = AX.c.x + AX.c.y * inst.pos.y;
+        season_set(AX.c.w, tp);
+        o.imp_r.y = winter_snow(g_sea_winter, tp, AX.c.z - 1.0);
+    }
     // Seasons (G.season.x: 0 spring, 1 summer, 2 autumn, 3 winter). Nothing here runs in summer or for evergreens.
     o.sea = vec4f(0.0);
     var bare = false;
-    if (G.season.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
+    if (litter_v) {
+        // How much of the autumn's leaf fall lies here (litter_amount, common.wgsl, on this tree's own calendar as
+        // the shed below): each leaf shows once that passes its own number, so the carpet thickens leaf by leaf and
+        // thins out again in spring; with distance it thins the same way, gone well before the tree turns into
+        // a card (the terrain's autumn tint carries it on: terrain.wgsl). In its tree's autumn hue, browning with age.
+        let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
+        let off = (rand_u(sid * 31u + 17u) - 0.5) * 0.5;
+        var amt = 0.0;
+        if (G.season.x != 1.0) { amt = litter_amount(G.season.x + off * 0.6) * (1.0 - smoothstep(0.30 * arch.lod_d.y, 0.55 * arch.lod_d.y, d)); }
+        if (is_shadow || ch >= amt) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        let age = select(G.season.x, G.season.x + 4.0, G.season.x < 1.0);
+        o.sea = vec4f(clamp(1.0 + 0.8 * smoothstep(2.7, 3.7, age + ch * 0.4) + 0.25 * fract(ch * 5.3), 1.0, 2.0), clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0), 0.0, -1.0);
+    } else if (G.season.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
         let sw = G.season.x;
         // one number per spray card or leaf (every vertex of a card has the card's own colour)
         let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
@@ -1902,8 +1937,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // a stem stands under its own crown: most of the sky is hidden from it
         m.ao = i.ao * cavity * 0.62;
     } else if (mat == MAT_LEAF) {
-        let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2);
-        let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1, duv2);
+        // (a shed leaf on the ground: a finer mip than its size on screen asks for, see veg_alpha)
+        let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
+        let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
+        let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let plate = smoothstep(14.0, 45.0, dist);
         m.albedo = a.rgb * i.color;
         if (i.sea.x + i.sea.z > 0.0) { m.albedo = season_leaf(m.albedo, i.sea, (i.ao - 0.5) * 0.5); }
@@ -1933,6 +1970,13 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.foliage = 1.0;
         // waxy upper cuticle: a sheen that comes and goes with the angle, broken up by the veins
         m.roughness = mix(0.62, 0.58 + 0.06 * b.z, near * select(1.0, 0.3, needle));
+        if (i.sea.w < -0.5) {
+            // a shed leaf lies dry and matte on the ground: no waxy sheen (it showed the sky, a grey cast at a
+            // grazing look), no sun through it, and it sits in the litter's own shade
+            m.roughness = 0.92;
+            m.translucency *= 0.2;
+            m.albedo *= 0.85;
+        }
         // the face turned towards the ground is the leaf's underside, whichever way the card was wound
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
@@ -1960,7 +2004,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), i.imp.z);
             b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), i.imp.z);
             let dz = mix(textureSampleGrad(imp_c, veg_samp, u0, layer, g1, g2).r, textureSampleGrad(imp_c, veg_samp, u1, layer, g1, g2).r, i.imp.z);
-            m.depth = fwd * ((dz - 0.5) * 2.0 * imp_half(i.imp_r));
+            m.depth = fwd * ((dz - 0.5) * 2.0 * imp_half(i.imp_r.x));
             // seen from above the upright card thins out and the cap takes over
             m.alpha = 1.0 - smoothstep(0.82, 0.97, abs(i.imp.w));
         } else {
@@ -1968,7 +2012,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let u0 = vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25);
             a = textureSampleGrad(imp_a, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
             b = textureSampleGrad(imp_b, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25);
-            m.depth = vec3f(0.0, (textureSampleGrad(imp_c, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25).r - 0.5) * 2.0 * imp_half(i.imp_r), 0.0);
+            m.depth = vec3f(0.0, (textureSampleGrad(imp_c, veg_samp, u0, layer, duv1 * 0.25, duv2 * 0.25).r - 0.5) * 2.0 * imp_half(i.imp_r.x), 0.0);
             right = i.basis;                               // rotated +X
             up = vec3f(-i.basis.z, 0.0, i.basis.x);        // rotated +Z
             fwd = vec3f(0.0, 1.0, 0.0);
@@ -1993,7 +2037,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // the neighbours and the gaps between crowns are dark pits. From the side that is the height up
         // the card, from above the baked height of the crown surface.
         var crown_h = i.uv.y;
-        if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(imp_half(i.imp_r), 0.01) * 0.5 + 0.62, 0.0, 1.0); }
+        if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(imp_half(i.imp_r.x), 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
         m.albedo *= mix(0.60, 1.0, pit);
         // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
@@ -2001,7 +2045,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // so it is worked out from where the texel sits in the crown.
         var rad = right * (i.uv.x * 2.0 - 1.0) + up * (i.uv.y * 2.0 - 1.0) + vec3f(0.0, 0.7, 0.0);
         if (mat == MAT_IMPOSTOR) {
-            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(imp_half(i.imp_r), 0.01) + 0.25);
+            rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(imp_half(i.imp_r.x), 0.01) + 0.25);
         }
         let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
         m.albedo *= mix(0.58, 0.95, own_shade);
@@ -2228,6 +2272,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
     // puts the sunward half of the crown in light and the far half in its own shade.
+    g_place_snow = i.imp_r.y;
     var col = lit(s, i.rel + m.depth, i.clip.xy);
     return apply_fog(col, i.rel);
 }
@@ -2245,7 +2290,10 @@ fn veg_alpha(i: VOut) -> f32 {
     if (mat == MAT_LEAF) {
         let needle = is_needle(layer);
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
-        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
+        // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
+        // on the ground (sea.w -1, litter_v) a few metres off takes a finer one, or nothing of it is left)
+        let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
+        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).a;
         a = ta - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
         a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
@@ -2281,7 +2329,7 @@ fn veg_alpha(i: VOut) -> f32 {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r), 0.66 + 0.5 * imp_dry(i.imp_r), ta) - 0.5;
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ta) - 0.5;
         if (i.sea.w > 0.0 && a > 0.0 && imp_patch(i) < i.sea.w) {
             // leaves down: what is left of this part of the crown is a thin haze of twigs (the wood stays)
             let bz = mix(textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).z, textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).z, i.imp.z);
@@ -2290,7 +2338,7 @@ fn veg_alpha(i: VOut) -> f32 {
     } else if (mat == MAT_IMPOSTOR_TOP) {
         let cuv = clamp(i.uv, vec2f(0.012), vec2f(0.988));
         let ta = textureSampleGrad(imp_a, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).a;
-        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r), 0.66 + 0.5 * imp_dry(i.imp_r), ta) - 0.5;
+        a = smoothstep(0.30, 0.62, abs(i.imp.w)) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ta) - 0.5;
         if (i.sea.w > 0.0 && a > 0.0 && imp_patch(i) < i.sea.w) {
             let bz = textureSampleGrad(imp_b, veg_samp, vec2f(cuv.x * 0.25, 0.75 + cuv.y * 0.25), layer, duv1 * 0.25, duv2 * 0.25).z;
             if (smoothstep(0.05, 0.4, bz) * (1.0 - IMP_TWIGS) > ign(i.clip.xy + vec2f(11.0, 57.0))) { a = -1.0; }

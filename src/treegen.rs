@@ -1780,6 +1780,49 @@ fn disc(mesh: &mut Mesh, c: Vec3, n: Vec3, r: f32, sides: u32, lod: u32, ao: f32
     }
 }
 
+/// The leaves a deciduous tree has shed, lying under its crown (LOD 0, and fewer and larger in LOD 1): single leaves of its own
+/// kind flat on the ground, thicker towards the trunk. veg.wgsl knows them as leaf cards at the foot of a tree
+/// (`litter_leaf`): they are hidden in summer, and in autumn each shows once the share of the leaves fallen passes
+/// its own number (its colour hash), so the carpet thickens through the autumn and thins out in spring; it fades
+/// with distance the same way, and is moved downwind. No wind sway, no shadow.
+pub const LITTER_Y: f32 = 0.03;
+/// Whether a vertex is one of `litter_carpet`'s shed leaves (still leaf cards at a tree's foot).
+pub fn is_litter(v: &Vertex) -> bool {
+    v.flags & 0xff == MAT_LEAF && v.color >> 24 == 0 && v.pos[1] < 0.12
+}
+fn litter_carpet(mesh: &mut Mesh, sp: &Species, crown_r: f32, lod: u32) {
+    let layer = single_leaf_of(sp.leaf).map_or(LEAF_SHRUB1, |l| l.0);
+    let rng = Rng::new(sp.seed as u64 ^ 0x1eaf_c0de ^ lod as u64);
+    // (the carpet follows the slope at the trunk, not the bumps and brows round it: out to 3.5 m at most, and the
+    // outer leaves a little lower, or on a brow they stand clear of the ground)
+    let r = (crown_r * 1.1).min(3.5);
+    let n = if lod == 0 { (r * r * 34.0).clamp(240.0, 900.0) } else { (r * r * 8.0).clamp(70.0, 220.0) } as usize;
+    let big = if lod == 0 { 1.0 } else { 1.7 };
+    for _ in 0..n {
+        // (more of them towards the trunk, a few beyond the drip line)
+        let d = r * rng.next().powf(0.8);
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let c = Vec3::new(a.cos() * d, LITTER_Y + rng.range(0.0, 0.012) - 0.006 * d * d, a.sin() * d);
+        let len = rng.range(0.12, 0.19) * big * if layer == LEAF_MAPLE1 { 1.25 } else { 1.0 };
+        let b = rng.range(0.0, std::f32::consts::TAU);
+        let (along, side) = (Vec3::new(b.cos(), 0.0, b.sin()), Vec3::new(-b.sin(), 0.0, b.cos()));
+        // (curled a little: one edge or the tip lifts)
+        let lift = rng.range(-0.25, 0.35);
+        let n0 = (Vec3::Y + side * lift * 0.5).normalize();
+        let t = rng.next();
+        let tint = Vec3::new(0.82 + 0.18 * t, 0.84 + 0.16 * (t * 7.3).fract(), 0.80 + 0.2 * (t * 3.1).fract());
+        let base = c - along * len * 0.5;
+        let w = len * 0.5;
+        let q = [
+            mesh.vert_ex(base - side * w, n0, tint, 0.0, [0.0, 0.0], MAT_LEAF, 0.8, lod, layer),
+            mesh.vert_ex(base + side * w + Vec3::Y * (lift * w).max(0.0), n0, tint, 0.0, [1.0, 0.0], MAT_LEAF, 0.8, lod, layer),
+            mesh.vert_ex(base + along * len + side * w + Vec3::Y * (lift * w).max(0.0), n0, tint, 0.0, [1.0, 1.0], MAT_LEAF, 0.8, lod, layer),
+            mesh.vert_ex(base + along * len - side * w, n0, tint, 0.0, [0.0, 1.0], MAT_LEAF, 0.8, lod, layer),
+        ];
+        mesh.quad(q[0], q[1], q[2], q[3]);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let len = c.len * scale;
@@ -3080,7 +3123,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 3, card_scale: 1.45, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 3, card_scale: 1.6, ..LOD1 } } else { LOD1 });
+                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 3, card_scale: 1.45, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 3, card_scale: 1.6, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();
@@ -3093,6 +3136,11 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     }
                     let top_y = if fol.is_empty() { hi.y * 0.5 } else { ysum / fol.len() as f32 };
                     let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y, crown: crown_shape(&fol, lo, hi, radius) };
+                    // (deciduous broadleaf trees: the leaves they shed lie under them, veg.wgsl shows them in autumn)
+                    if season_traits(&sp)[0] >= 0.75 && !is_needle(sp.leaf) {
+                        litter_carpet(&mut l0, &sp, radius, 0);
+                        litter_carpet(&mut l1, &sp, radius, 1);
+                    }
                     impostor = Some(info);
                     skel = Some(g.sk);
                     (vec![l0, l1], 1.0, true)
@@ -3188,6 +3236,12 @@ mod tests {
             println!("{:14} {:?} lod0 {:6} lod1 {:6} r {:.1} h {:.1}", a.species.name, a.species.form, t0, t1, a.bound_radius, a.lods[0].bounds().1.y);
             assert!(t0 > 0 && t1 > 0, "{} has an empty mesh", a.species.name);
             if a.species.form.is_tree() {
+                // the shed leaves under deciduous broadleaf trees (litter_carpet), and nothing veg.wgsl takes for
+                // them (a still leaf card at the foot) on any other tree
+                let carpet = |m: &Mesh| m.vertices.iter().filter(|v| is_litter(v)).count();
+                let deciduous = season_traits(&a.species)[0] >= 0.75 && !is_needle(a.species.leaf);
+                println!("{:14} carpet {} {}", a.species.name, carpet(&a.lods[0]), carpet(&a.lods[1]));
+                assert_eq!(carpet(&a.lods[0]) > 0 && carpet(&a.lods[1]) > 0, deciduous, "{}: litter carpet", a.species.name);
                 assert!(t1 < t0, "{}: the mid LOD must be lighter than the near one", a.species.name);
                 assert!(a.impostor.is_some());
             }

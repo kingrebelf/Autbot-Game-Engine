@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fallen leaves, and snow on trees by place
+- In autumn the leaves that fall from broadleaf trees build up on the ground under and a little downwind of each
+  tree, in that tree's own colours, thickening through the season and rotting away in spring; further off the
+  floor of the woods takes an autumn tint instead. Never under conifers or on water.
+- Trees now carry the snow of their own place: in winter mountains the woods above the snow line are white and
+  the ones in the valley below stay dark, as the ground under them.
+
 ### Glaciers and cirque lakes
 - The highest alpine ranges in cold places carry glaciers: tongues of bluish-white, crevassed ice in their cirques
   and valleys, with dark moraine stripes, a dirty snout and grey outwash below it, distinct from snow cover. Small

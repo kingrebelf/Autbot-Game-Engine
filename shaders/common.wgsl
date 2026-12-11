@@ -86,6 +86,12 @@ fn season_set(sin_lat: f32, temp: f32) {
 fn place_temp(bio: bool, clim_temp: f32, sin_lat: f32) -> f32 { return select(0.6 - 0.5 * abs(sin_lat), clim_temp, bio); }
 fn tropical_dry_share(moist: f32) -> f32 { return smoothstep(0.14, 0.26, moist) * (1.0 - smoothstep(0.52, 0.70, moist)); }
 fn winter_snow(winter: f32, temp: f32, moist: f32) -> f32 { return winter * max(1.0 - smoothstep(0.30, 0.45, temp), 0.12 * (1.0 - smoothstep(0.45, 0.56, temp)) * smoothstep(0.10, 0.25, moist)); }
+// How much of the autumn's leaf fall lies on the ground under broadleaf trees, 0..1, at season `sw` (0..4: G.season.x
+// or g_sea.x): the leaves come down through the autumn, lie through the winter and rot away through the spring.
+fn litter_amount(sw: f32) -> f32 {
+    let t = select(sw, sw + 4.0, sw < 1.0);
+    return select(smoothstep(1.95, 2.85, t), 1.0 - smoothstep(3.6, 4.6, t), t > 3.5);
+}
 // how far the winter brings the snow line down, 0..1: only where the place itself is cold
 fn winter_line(temp: f32) -> f32 { return 1.0 - smoothstep(0.35, 0.50, temp); }
 
