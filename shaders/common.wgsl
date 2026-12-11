@@ -37,7 +37,7 @@ struct Globals {
     season: vec4f,             // at the camera: x season 0..4 (0 spring, 1 summer, 2 autumn, 3 winter), y spring freshness, z grass gone to straw, w grass height against summer
     season_n: vec4f,           // the same for the northern hemisphere's full season (settings::season_uniform)
     season_s: vec4f,           // and the southern
-    season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper
+    season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper, w place_temp
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
     swell: vec4f,              // swell::phases: how far each of the swell's four waves has run (cycles, 0..1)
     swell2: vec4f,             // x the surf's phase (cycles), y the wind setting
@@ -46,6 +46,9 @@ struct Globals {
     scare: array<vec4f, 16>,
     sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w 0
     weather: vec4f,            // x 1 = weather by place (wx_state), 0 = the settings rule the planet; y the camera's climate moisture, z its coldness, w 0
+    // the sea stacks nearest the camera (water.wgsl stack_surf), two rows each: xyz foot at the water line (render
+    // frame, from the camera), w radius; xyz the way out to sea (0: none), w height (0 ends the list)
+    stacks: array<vec4f, 24>,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

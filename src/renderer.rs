@@ -95,7 +95,14 @@ pub struct Globals {
     /// Weather by place: x 1 when each place has its own weather (`Settings::weather_regional`), 0 when the
     /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w 0
     pub weather: [f32; 4],
+    /// The sea stacks (and the piers of sea arches) nearest the camera, for the surf round them (water.wgsl
+    /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its
+    /// radius there; xyz the way out to sea (0 for none), w its height (0 ends the list).
+    pub stacks: [[f32; 4]; 2 * STACK_SLOTS],
 }
+
+/// How many sea stacks the water knows about at once.
+pub const STACK_SLOTS: usize = 12;
 
 /// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).
 pub const SCARE_POINTS: usize = 16;

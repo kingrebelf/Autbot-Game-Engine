@@ -234,11 +234,15 @@ up to 20 points in water 1.2 to 9 m deep for a group: the land must rise 10 m wi
 cliff, 16 to 300 m off), the shore there must not be a sandy beach, marsh, mangrove or flood plain, and the sea must
 be open (6 of 12 directions water at 500 m, 5 at 1.6 km, and open water straight out at 450 m and 1.2 km), so calm
 bays and inlets get none. A group is a main rock (in three of ten a sea arch along the shore, one of four arch
-shapes in grey beds; else a pillar 4 to 13 m in radius and up to 70 m tall: plain, leaning, tiered or a needle)
-with up to two stumps beside it, each standing in water all round its foot. Six stack shapes with a wave-cut notch
+shapes in grey beds; else a pillar 4 to 14 m in radius and up to 75 m tall, one in five a great stack 13 to 22 m in
+radius and up to 105 m: plain, leaning, tiered or a needle) with up to two stumps beside it, and off some headlands
+one or two more pillars along the line of the old cliff, each standing in water all round its foot. Six stack shapes with a wave-cut notch
 at the water line, beds, joints and a ragged top, dark and wet up to the spray line; the colour is the region's rock
 (`BodyData::rock_kind`, the terrain's rock colours, a little darker). A collar of broken white water (a separate
-mesh a metre tall) lies round each foot, because the water shader does not know the stacks. Swimmers and walkers
+mesh a metre tall) lies round each foot, and the water shader knows the twelve stacks and sea-arch piers nearest the
+camera (`Globals::stacks`, water.wgsl `stack_surf`): broken water round each foot, widest on the seaward face where
+the waves surge against it, and a wake line down the lee, more of both in a stronger wind; the rock is wet and dark
+up to a splash line that rises with the wind (entity params.y). Swimmers and walkers
 are pushed off the rock and can stand on a top they reach. The same list prints them.
 
 ## Terrain shape

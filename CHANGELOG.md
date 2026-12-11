@@ -20,6 +20,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
   uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
 - Fallen leaves under a tree on a shore stop at the water's edge.
+- Sea stacks stand in the surf: broken water breaks against each one's seaward face and trails off in a wake line
+  behind it, the rock is wet and dark up to the reach of the spray, with a band of weed at the water line, and all
+  of it grows with the wind. Stacks come in more sizes, up to great stacks a hundred metres tall, and some headlands
+  have a group of two or three.
+- Young animals keep at an adult's side.
+- Animals keep the season of their own place: where winters are cold the ducks, herons, fish and insects are gone
+  from the frozen water and the snow, and the deer, elk, caribou, musk-oxen and wolves wear paler, thicker winter
+  coats; skeins of birds pass in spring and autumn and are few in a cold winter; in the tropical dry season there
+  are fewer insects and the savanna's herds gather by the water; in spring some herds have young at heel.
 - Near grass now follows its own place's season as well, so the grass and the trees round it turn, go to straw
   and green up together.
 

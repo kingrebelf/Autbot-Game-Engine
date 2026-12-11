@@ -545,7 +545,7 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f, wnd: vec4f, gp: vec2f, mem: vec4f) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f, wnd: vec4f, gp: vec2f, mem: vec4f, pl: vec4f) -> FaunaPose {
     var o: FaunaPose;
     o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0; o.pat = vec3f(0.0);
     let sp = code >> 5u;
@@ -563,12 +563,18 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     let r3 = rand_u(sid * 71u + 9u);
     let ph = r1 * 6.2831853;
     let rain = G.style.w;
-    let snow = snow_lying();
-    let sw = G.season.x;
+    // (the place's own season and its winter snow: pl, fauna_vs)
+    let snow = max(snow_lying(), pl.y);
+    let sw = pl.x;
     // deep autumn to the end of winter
     let winter = smoothstep(2.3, 2.7, sw) * (1.0 - smoothstep(3.6, 3.95, sw));
+    // the dry season of the tropics (fewer insects, the herds drawn to the water) and how cold the place is (where
+    // it is cold the water freezes in winter and its birds leave, and the large animals wear their winter coats)
+    let dry = smoothstep(0.1, 0.7, pl.z);
+    let cold = pl.w;
     let day = smoothstep(-0.03, 0.10, sun_h);
     var here = 1.0;   // how many of them are about, 0..1: each animal has its own threshold
+    var ys = 1.0;     // its size (a large animal's young are smaller)
     var p = lp;
     var n = nn;
     var a = ang;
@@ -631,7 +637,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         o.pat = vec3f(0.0, 0.0, 50.0);
     } else if (sp == 0u) {
         // butterfly: wanders over a few metres of meadow, never straight, wings beating about nine times a second
-        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow));
+        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow)) * (1.0 - 0.7 * dry);
         let w = 0.32 + 0.22 * r2;
         let s1 = t * w + ph;
         let R = 1.2 + 1.3 * r3;
@@ -659,7 +665,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         }
     } else if (sp == 1u) {
         // dragonfly: hangs in the air, darts a few metres, hangs again
-        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow));
+        here = day * (1.0 - smoothstep(0.05, 0.30, rain)) * (1.0 - winter) * (1.0 - smoothstep(0.02, 0.2, snow)) * (1.0 - 0.7 * dry);
         let q = t / (1.4 + r2) + ph;
         let k = u32(floor(q));
         let f = fract(q);
@@ -686,7 +692,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         // a short glow every few seconds, each to its own rhythm
         let dusk = 1.0 - smoothstep(-0.03, 0.05, sun_h);
         let summer = smoothstep(0.55, 0.85, sw) * (1.0 - smoothstep(1.75, 2.1, sw));
-        here = dusk * summer * (1.0 - smoothstep(0.05, 0.3, rain)) * (1.0 - smoothstep(0.02, 0.2, snow));
+        here = dusk * summer * (1.0 - smoothstep(0.05, 0.3, rain)) * (1.0 - smoothstep(0.02, 0.2, snow)) * (1.0 - 0.8 * dry);
         let s1 = t * (0.10 + 0.08 * r2) + ph;
         off = vec3f(1.6 * sin(s1) + 0.5 * sin(2.7 * s1 + ph), 0.5 + 1.1 * r3 + 0.35 * sin(0.8 * s1 + 2.0 * ph), 1.6 * cos(1.3 * s1 + ph) + 0.5 * sin(2.1 * s1));
         a = fa_head(vec2f(cos(s1), -1.3 * sin(1.3 * s1 + ph)));
@@ -702,7 +708,8 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     } else if (sp == 7u) {
         // small fish: a shoal hangs in the shallows, then darts together to a new spot a metre or two off;
         // each fish keeps its own place in it. From the player they dart away.
-        here = 1.0 - 0.7 * winter;
+        // (under the ice where the winter is cold)
+        here = 1.0 - winter * mix(0.7, 1.0, cold);
         let sh = u32(i32(floor(ipos.x / 6.0)) + 4096) * 73u + u32(i32(floor(ipos.z / 6.0)) + 4096) * 9176u;
         let q = t / (2.5 + 2.0 * rand_u(sh)) + rand_u(sh + 1u) * 9.0 + r1 * 0.12;
         let k = u32(floor(q));
@@ -779,7 +786,8 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         }
     } else if (sp == 4u) {
         // duck: rides the water head to wind, drifts, turns its head, now and then dips it
-        here = (1.0 - smoothstep(0.35, 0.8, snow)) * (1.0 - 0.6 * winter);
+        // (gone from cold country in winter, where the water freezes)
+        here = (1.0 - smoothstep(0.35, 0.8, snow)) * (1.0 - winter * mix(0.6, 1.0, cold));
         off = vec3f(1.3 * sin(t * 0.06 + ph), 0.012 * sin(t * 1.4 + ph * 4.0), 1.3 * sin(t * 0.045 + ph * 2.3));
         a = 1.9075 + (r2 - 0.5) * 0.9 + 0.3 * sin(t * 0.13 + ph * 3.0);
         // the player: ducks paddle off from a dozen metres, and about a third take wing and leave
@@ -827,7 +835,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         }
     } else if (sp == 5u) {
         // heron: stands and waits; only the neck moves
-        here = (1.0 - smoothstep(0.15, 0.5, snow)) * (1.0 - 0.8 * winter);
+        here = (1.0 - smoothstep(0.15, 0.5, snow)) * (1.0 - winter * mix(0.8, 1.0, cold));
         if (part == 1u) {
             let piv = vec3f(0.0, uv.x, uv.y) * scale;
             let turn = 0.5 * sin(t * 0.19 + ph);
@@ -850,7 +858,22 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         // most gazelles and every mountain goat, a beard on the bison build
         let horned = rand_u(sid * 97u + 1u);
         let antlered = (kind == 0u && horned < 0.4) || ((kind == 3u || kind == 4u) && horned < 0.5) || (kind == 9u && horned < 0.85);
-        if ((part == 8u && !antlered) || ((part == 9u || part == 11u) && !bison) || (part == 10u && !((kind == 1u && horned < 0.85) || kind == 10u))) { return o; }
+        // Spring: some herds have young at heel (fauna.rs `young` puts each at an adult's side and marks it in its
+        // position's y). It comes in with the births in spring, small, and grows through the summer and the autumn;
+        // from late winter until the next spring's births it is not about
+        let young = !hunter && (bitcast<u32>(ipos.y) & 1u) == 1u;
+        if (young) {
+            here = smoothstep(0.15, 0.45, sw) * (1.0 - smoothstep(3.45, 3.85, sw));
+            ys = mix(0.45, 0.9, smoothstep(0.3, 3.2, sw));
+        }
+        // the dry season of the tropics: the savanna's herds draw in to the water. Herds away from it leave, those
+        // by it stay, and more come in to it (fauna.rs marks which a herd is in its position's z: 0 away, 1 by the
+        // water, 2 come in for the dry season only)
+        if (kind == 1u || kind == 5u || kind == 6u) {
+            let wf = bitcast<u32>(ipos.z) & 3u;
+            if (wf == 0u) { here *= 1.0 - 0.75 * dry; } else if (wf == 2u) { here *= dry; }
+        }
+        if ((part == 8u && (!antlered || young)) || ((part == 9u || part == 11u) && !bison) || (part == 10u && (!((kind == 1u && horned < 0.85) || kind == 10u) || young))) { return o; }
         // (whose build a piece is rides in the pivot's height: + 10 the deer's, + 20 the bison's, + 30 the hunter's)
         let km = floor(uv.x / 10.0);
         let uvp = vec2f(uv.x - km * 10.0, uv.y);
@@ -873,6 +896,10 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             let h = rand_u(u32(i32(floor(q0.x * 300.0)) + 4096) * 73u + u32(i32(floor(q0.y * 300.0)) + 4096) * 151u + u32(i32(floor(q0.z * 300.0)) + 4096) * 997u);
             p += nn * scale * (0.012 + 0.03 * smoothstep(0.8, 0.62, q0.y)) * (h * 1.2 + 0.2);
         }
+        // (the winter coat of the deer, elk, caribou, bison, musk-oxen and wolves of cold country: thicker, and
+        // greyer and paler below)
+        let wcoat = winter * cold * select(0.0, 1.0, kind == 0u || kind == 2u || kind == 3u || kind == 8u || kind == 9u || kind == 11u);
+        if (wcoat > 0.0 && (part == 0u || part == 1u || part == 12u)) { p += nn * scale * 0.03 * wcoat * smoothstep(0.3, 0.6, q0.y); }
         var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
         if (bison) { graze = max(graze, 0.35); }
         if (hunter) { graze = 0.0; }
@@ -1161,6 +1188,10 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
                 // (a zebra's stripes, a mountain goat's long hair: per pixel)
                 if (kind == 5u && part != 8u && part != 10u) { o.pat = vec3f(f32(part) + 0.9 * pf, 1.0, 3.0); }
             }
+            if (part < 8u || part == 12u) {
+                let g = dot(c, vec3f(0.3, 0.5, 0.2));
+                c = mix(c, vec3f(g) * vec3f(1.30, 1.27, 1.20) + 0.04, 0.45 * wcoat);
+            }
             if (part == 8u) {
                 // antler: brown bone, paler to the tips (a caribou's pale all over)
                 c = mix(vec3f(0.33, 0.27, 0.20), vec3f(0.80, 0.75, 0.66), smoothstep(1.50, 1.70, q0.y));
@@ -1181,7 +1212,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             else if (part == 2u && rig == 1u && kind != 5u) { o.pat = vec3f(0.0, 1.0, 30.0); }
         }
     }
-    o.p = fa_ry(p, a) + off;
+    o.p = fa_ry(p, a) * ys + off;
     o.n = fa_ry(n, a);
     o.color = c;
     o.glow = glow;
@@ -1189,7 +1220,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
     return o;
 }
 
-fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3f, cam_l: vec3f, d: f32, scale: f32, ang: f32, is_shadow: bool) -> VOut {
+fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3f, cam_l: vec3f, d: f32, scale: f32, ang: f32, is_shadow: bool, ax: TileAux) -> VOut {
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, 2.0, 1.0);
     o.rel = vec3f(0.0);
@@ -1232,7 +1263,16 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
             if (v > mem.z) { mem = vec4f(pt.x, pt.z, v, sc.w); }
         }
     }
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot, wnd, gp, mem);
+    // the season of the animal's own place, as the plants round it have it (veg vs: AX): x its phase (0 spring ..
+    // 3 winter), y the winter's snow lying there, z the tropical dry season there, w how cold the place is (0 warm
+    // .. 1 the cold of boreal country and colder); the camera's where the tile has no climate
+    var pl = vec4f(G.season.x, G.season_c.y, G.season_c.x, 1.0 - smoothstep(0.30, 0.45, G.season_c.w));
+    if (ax.c.z > 0.0) {
+        let tp = ax.c.x + ax.c.y * ipos.y;
+        season_set(ax.c.w, tp);
+        pl = vec4f(g_sea.x, winter_snow(g_sea_winter, tp, ax.c.z - 1.0), g_sea_dry * tropical_dry_share(ax.c.z - 1.0), 1.0 - smoothstep(0.30, 0.45, tp));
+    }
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot, wnd, gp, mem, pl);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -1367,7 +1407,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let lod = (v.flags >> 16u) & 0xfu;
     var layer = (v.flags >> 20u) & 0xffu;
     let is_shadow = P.params.y == 1u;
-    if (mat == MAT_FAUNA) { return fauna_vs(v, inst.pos, inst.packed, sid, arch, trot, cam_l, d, base_scale, ang, is_shadow); }
+    if (mat == MAT_FAUNA) { return fauna_vs(v, inst.pos, inst.packed, sid, arch, trot, cam_l, d, base_scale, ang, is_shadow, tile_aux[id / TILE_CAP]); }
     // No two trees have the same build: each is a little broader or slimmer, taller or squatter than its
     // archetype, and the small ones (young, suppressed or grown in the open at a wood's edge) are stockier,
     // with a crown wide for their height instead of a scaled-down forest pole. A property of the instance

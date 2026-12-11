@@ -1516,6 +1516,7 @@ impl Engine {
         let lights = crate::lights::pick(lights);
         self.lights_drawn = lights.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
+        let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             let cam = self.player.eye();
             let list = self.arches.near(cam, self.arches.reach);
@@ -1536,25 +1537,48 @@ impl Engine {
                 }
                 self.renderer.add_entity_meshes(&meshes);
             }
-            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3]| {
+            // (the surf round the stacks, water.wgsl: the nearest, with the piers of the sea arches; and how high the
+            // spray wets the rock, with the wind that raises the swell)
+            let wind = self.settings.wind.clamp(0.0, 4.0);
+            {
+                let mut feet: Vec<(f64, DVec3, f32, DVec3, f32)> = stacks.iter().map(|s| (s.base.distance(cam), s.base, s.radius, s.sea, s.height)).collect();
+                for a in list.iter().filter(|a| a.sea) {
+                    let (hl, h, t) = a.dims();
+                    let half_open = 0.5 * a.span;
+                    let r = (0.5 * (hl - half_open)).max(0.5 * t);
+                    for sg in [-1.0f64, 1.0] {
+                        let foot = a.base + a.up * 0.3 + a.ex * (sg * (half_open + r) as f64);
+                        feet.push((foot.distance(cam), foot, r, DVec3::ZERO, h));
+                    }
+                }
+                feet.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (k, f) in feet.iter().take(crate::renderer::STACK_SLOTS).enumerate() {
+                    let rel = (b2r * f.1 + center).as_vec3();
+                    let sea = (b2r * f.3).as_vec3();
+                    stack_fx[2 * k] = [rel.x, rel.y, rel.z, f.2];
+                    stack_fx[2 * k + 1] = [sea.x, sea.y, sea.z, f.4.max(0.1)];
+                }
+            }
+            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3], wet: f32| {
                 let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
                 let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0; 4] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0, wet, 0.0, scale.y] } });
             };
             for a in &list {
                 let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
                 let (rot, scale) = a.frame();
-                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint);
+                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, 0.0);
             }
             for s in &stacks {
                 let d = s.base.distance(cam);
                 let lod = if d < 700.0 { 0 } else { 1 };
                 let (rot, scale) = s.frame();
-                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint);
+                // (the splash zone: from 1.5 m in a calm to 8 m in a gale, in the stack's heights; entity.wgsl)
+                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint, (1.5 + 1.6 * wind) / s.height);
                 // the white water round its foot (a metre tall whatever the stack's size)
                 if d < 4000.0 {
-                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3]);
+                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3], 0.0);
                 }
             }
         }
@@ -1616,9 +1640,10 @@ impl Engine {
             let tdry = dry * crate::settings::tropical_dry_share(moist);
             u[2] = u[2].max(0.85 * tdry);
             u[3] = u[3].min(1.0 - 0.25 * tdry);
-            (u, [tdry, crate::settings::winter_snow(winter, temp, moist), temper, 0.0])
+            (u, [tdry, crate::settings::winter_snow(winter, temp, moist), temper, temp])
         } else {
-            (crate::settings::season_uniform(s.season), [0.0; 4])
+            // (w: a mild place, so nothing is taken for cold country)
+            (crate::settings::season_uniform(s.season), [0.0, 0.0, 0.0, 0.5])
         };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
@@ -1654,6 +1679,7 @@ impl Engine {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
                 [self.rain_after * atmosphere, t, ang, 0.0]
             },
+            stacks: stack_fx,
             weather: match wx_place {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
                 _ => [0.0; 4],
