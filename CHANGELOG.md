@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ragged mountain skylines
+- Far mountain ranges no longer stand against the sky as smooth outlines: their peaks and ridgelines are broken by
+  notches, cols and gully cuts, with a tooth here and there, in the ground itself (from the ground, from the air and
+  from orbit, and the same up close, where `query_terrain` and walking find them too).
+
 ### Hunts that end, a smoother big cat, a soft aurora from orbit
 - One chase in five now ends in a kill: the hunters run down a straggler a little past the herd's middle, it goes
   down, and they stay crouched over it for a while before walking back; the herd settles. No blood.

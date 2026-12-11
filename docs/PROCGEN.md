@@ -135,6 +135,15 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   is less than 60 m under the sea). A river that meets a range crosses it in a water gap. The range's valleys go down to the land the mountains stand on and no lower; outside the belts it comes in between `blend_lo`
   and `blend_hi` metres above the sea, and it never lowers land under the sea.
 - **Old rounded mountains** (`mountains` layer): everywhere outside the belts, which is most of the mountain country.
+- **Broken crests** (no layer: `crest_breakup`, after the layers, on every planet whose recipe has an `alpine`
+  layer): the upper parts of all mountains, alpine or rounded, carry notches, cols and gully cuts, V-shaped grooves
+  along the zero lines of four octaves from 2048 m down to 256 m, with a tooth here and there between them, so a
+  range stands against the sky with a ragged line from far off too. They grow with the height the mountains have
+  at a place (none below 300 m of mountain, whole from 1100 m) and cut as deep as a fifth of it (at most 450 m);
+  only on land 100 to 400 m or more above the sea. The terrain shader fades each octave out with distance by its
+  width, as it does the noise octaves, so the line keeps the notches the grid can show and nothing pops between
+  levels of detail; `query_terrain` and collisions have them in full. The relief and mountain_height knobs scale
+  them with the mountains; a slope cap turns them off.
 - **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high near the axis of a
   belt, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
 

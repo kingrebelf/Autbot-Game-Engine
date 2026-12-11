@@ -1156,7 +1156,7 @@ impl Engine {
                 let c = b2r.col(k);
                 [c.x as f32, c.y as f32, c.z as f32, w]
             };
-            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3;
+            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3 | ((d.crest * 256.0) as i32) << 8;
             earth |= d.earth;
             let bi = &d.biome;
             planets.extend_from_slice(bytemuck::bytes_of(&BodyGpu {

@@ -426,6 +426,36 @@ pub fn belt_crest(r: f32) -> f32 {
 /// How much of an alpine layer's mask the axis of a belt makes up for (see the layer loop).
 pub const ALPINE_JOIN: f32 = 2.6;
 
+/// Broken crests: notches, cols and gully cuts in the upper part of the mountains, with a tooth here and there between
+/// them, so that a range seen from far off stands against the sky with a ragged line, not a smooth one. Grows with the
+/// height the mountains have here (`mtn`): none below 300 m of it, whole from 1100 m; and only on land
+/// (`above`, the height above the sea): none below 100 m, whole from 400 m (the sea bed's mountains stay as they were). The cuts are V-shaped grooves
+/// along the zero lines of four octaves (2048 m down to 256 m), as deep as 0.2 of the mountains' height (at most
+/// `CREST_DEPTH`); the shaders fade each part out with distance by its
+/// own width, as they do the noise octaves. Applied after the layers on bodies with alpine ranges (`BodyData::crest`),
+/// not under a slope cap, and not in the broad shape of the land; scaled by the relief and mountain_height knobs as
+/// k * crest_breakup(p, seed, mtn / k, (h - sea) / k). Twin of crest_breakup in planet.wgsl.
+pub const CREST_SEED: u32 = 0x5c3e7;
+pub const CREST_DEPTH: f32 = 450.0;
+pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
+    let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
+    if w <= 0.0 {
+        return 0.0;
+    }
+    let mut v = 0.0;
+    for o in 0..4u32 {
+        let x = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
+        let c = (1.0 - 2.6 * x.abs()).max(0.0);
+        v -= c * c * (1.0 - 0.25 * o as f32);
+        // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
+        if o == 1 {
+            let t = x.max(0.0);
+            v += 0.8 * t * t;
+        }
+    }
+    (0.2 * mtn).min(CREST_DEPTH) * w * v
+}
+
 /// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
 /// others have none (`crag_region`, applied by the layer loop); inside a region they come in groups
 /// about a kilometre across. An outcrop is a step with a wall a few metres wide, some with a second
@@ -717,6 +747,9 @@ pub struct BodyData {
     pub walk30: std::sync::OnceLock<f32>,
     /// the recipe reads the Earth map (earth.rs)
     pub earth: bool,
+    /// the mountains have broken crests (`crest_breakup`) on bodies whose recipe has alpine ranges, this much of them
+    /// (the relief and mountain_height knobs; in 256ths), 0 elsewhere
+    pub crest: f32,
 }
 
 impl BodyData {
@@ -889,6 +922,11 @@ impl BodyData {
                 Op::Mask => {}
             }
         }
+        // the broken crests (crest_breakup) cut up to 2.5 times their depth into the mountains and add teeth of 0.8 of it
+        // (scaled as the mountains are by the relief and mountain_height knobs, in 256ths: the shaders get it in the body's flags)
+        let crest = if recipe.layers.iter().any(|l| l.noise == NoiseKind::Alpine) { ((k_rel * k_mtn * 256.0).round() / 256.0).clamp(0.0, 255.0) } else { 0.0 };
+        lo -= 2.5 * CREST_DEPTH * crest;
+        hi += 0.8 * CREST_DEPTH * crest;
         // per-biome overrides can make the land higher than the folded values, terraces shift it a little
         if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
             let (zl, g) = (if recipe.sea_level.is_some() { sea } else { base }, s.max_gain());
@@ -914,6 +952,7 @@ impl BodyData {
             shape: shape.map(std::sync::Arc::new),
             walk30: std::sync::OnceLock::new(),
             earth: recipe.layers.iter().any(|l| l.noise.is_earth()),
+            crest,
         })
     }
 
@@ -1176,6 +1215,14 @@ impl BodyData {
                     }
                 }
             }
+        }
+        // (the broken crests: see crest_breakup)
+        if cap >= 3 && self.crest > 0.0 && s.mtn > 300.0 * self.crest && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+            let d = self.crest * crest_breakup(p, self.seed, s.mtn / self.crest, (h - self.sea_level) / self.crest);
+            h += d;
+            s.hr += d;
+            s.mtn += d;
+            s.mtn_r += d;
         }
         s.h = h;
         if let Some(r) = regs {

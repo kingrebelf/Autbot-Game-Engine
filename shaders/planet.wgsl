@@ -310,6 +310,43 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
     return w0 * m * (t1 * (0.55 + top) + 0.40 * t2);
 }
 
+// Broken crests: notches, cols and gully cuts in the upper part of the mountains, with a tooth here and there between
+// them, so that a range seen from far off stands against the sky with a ragged line, not a smooth one. Grows with the
+// height the mountains have here (`mtn`): none below 300 m of it, whole from 1100 m; and only on land (`above`, the
+// height above the sea): none below 100 m, whole from 400 m. The cuts are V-shaped grooves along the zero lines of
+// four octaves (2048 m down to 256 m), -2.5..0.8 times a fifth of the mountains' height (at most CREST_DEPTH). Each
+// part fades out with distance by its own width, as the noise octaves do (g_lmin), so the line keeps the notches the
+// grid can show and nothing pops between levels of detail. Applied after the layers on bodies with alpine ranges,
+// scaled by crest_k. Twin of crest_breakup in procgen.rs.
+const CREST_SEED: u32 = 0x5c3e7u;
+const CREST_DEPTH: f32 = 450.0;
+fn crest_fade(w: f32) -> f32 {
+    if (g_lmin <= 0.0) { return 1.0; }
+    return clamp(w / g_lmin - 1.0, 0.0, 1.0);
+}
+fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
+    let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
+    if (w <= 0.0) { return 0.0; }
+    var v = 0.0;
+    for (var o = 0u; o < 4u; o++) {
+        let f = crest_fade(800.0 * exp2(-f32(o)));
+        if (f <= 0.0) { break; }
+        let x = noise_octave(p, 1, 11u, o, s ^ CREST_SEED).x;
+        let c = max(1.0 - 2.6 * abs(x), 0.0);
+        v -= f * c * c * (1.0 - 0.25 * f32(o));
+        // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
+        if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; }
+    }
+    return min(0.2 * mtn, CREST_DEPTH) * w * v;
+}
+// How much of the broken crests a body has (0: none): the relief and mountain_height knobs, in 256ths in bits 8..23 of
+// its flags; none under a slope cap or in the broad shape of the land. (d = k * crest_breakup(p, seed, mtn / k, (h - sea) / k))
+fn crest_k(b: u32) -> f32 {
+    let sc = PL.bodies[b].shape0;
+    if (g_octcap < 3u || (sc.x != 0.0 && sc.w < 15.9)) { return 0.0; }
+    return f32((body_flags(b) >> 8u) & 0xffffu) * (1.0 / 256.0);
+}
+
 fn craters3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     var a = 0.0;
     var b = 1.0;
@@ -796,6 +833,15 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 s.pc += abs(l.v.x * mf) * l.x.w;
             }
         }
+    }
+    // (the broken crests: see crest_breakup)
+    let ck = crest_k(b);
+    if (ck > 0.0 && s.mtn > 300.0 * ck && h > sea + 100.0 * ck) {
+        let d = ck * crest_breakup(p, body_seed(b), s.mtn / ck, (h - sea) / ck);
+        h += d;
+        s.hr += d;
+        s.mtn += d;
+        s.mtn_r += d;
     }
     s.h = h;
     return s;
