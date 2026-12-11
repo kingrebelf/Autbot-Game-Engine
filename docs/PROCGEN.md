@@ -324,6 +324,14 @@ The biome decides what grows on the terrain and how it is coloured.
 Forest density is also reduced on steep slopes, close to the water line and in natural clearings. The species
 mix and placement rules are described in [VEGETATION.md](VEGETATION.md).
 
+Beyond `tree_distance` the same density is drawn as the far canopy, a layer of the terrain raised by
+`canopy_height`. It is built at three sizes: single crowns (cells of 6.4 m, smaller and pointed where conifers
+stand, one in eight standing out above the rest), groups of crowns (26 m) and clusters of groups (100 m). Each is a
+dome lit on the sun's side with a dark gap round it, in the shadow cast on the side away from the sun (longer when
+the sun is low), and each crown and group has its own tone. A size is drawn while its cells cover more than about two
+pixels (measured on the ground, so grazing views keep the groups) and fades to its own mean below that, so the wood
+has the same tone at every distance and from orbit, and no ring shows where a size drops out.
+
 ## The biome library
 
 A body can instead carry a mix of biomes from a library of 27 Earth biomes. The library is one table

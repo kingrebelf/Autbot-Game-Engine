@@ -547,8 +547,6 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
             let l = a.local(to_body(Vec3::from(inst.pos)));
             !(l.x.abs() < half_x && l.z.abs() < half_z && l.y < h + 2.0)
         });
-        #[cfg(test)]
-        CLEARED.fetch_add(before - out.len(), std::sync::atomic::Ordering::Relaxed);
         if before == out.len() && (a.base.normalize() * r).distance(geo.origin) > tile * 1.0 + hl as f64 {
             continue;
         }
@@ -578,9 +576,6 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
         }
     }
 }
-
-#[cfg(test)]
-pub static CLEARED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 struct CellResult {
     key: CellKey,
@@ -834,11 +829,9 @@ mod tests {
         let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
         let site = cosmos.site(cosmos.home, -18.990075745458462, -105.73077439037408);
         let body = cosmos.bodies[cosmos.home].data.clone();
-        let d0 = site.dir(std::env::var("ARCH_X").ok().and_then(|v| v.parse().ok()).unwrap_or(3793.0), std::env::var("ARCH_Z").ok().and_then(|v| v.parse().ok()).unwrap_or(4991.0));
+        let d0 = site.dir(3793.0, 4991.0);
         let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, &[]).arches[0];
         let (hl, h, t) = a.dims();
-        let rel = a.base.normalize() * body.radius - site.up * site.radius;
-        println!("arch v{} at {:.0},{:.0} along {:.2},{:.2}", a.variant, rel.dot(site.east), rel.dot(site.south), a.ex.dot(site.east), a.ex.dot(site.south));
         let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
         let (face, u0, v0) = crate::terrain::dir_to_face_uv(a.base.normalize());
         let s = 2.0 / (1u64 << depth) as f64;
@@ -862,7 +855,6 @@ mod tests {
                 }
             }
         }
-        println!("cleared {} plants (counted per tile, overlapping tiles counted again)", CLEARED.load(std::sync::atomic::Ordering::Relaxed));
         println!("arch span {:.0}: {inside} plants inside, {blocks} blocks at its feet, {near} plants round it", a.span);
         assert_eq!(inside, 0, "plants in or under the arch");
         assert!(blocks >= 4, "fallen blocks round the feet: {blocks}");
