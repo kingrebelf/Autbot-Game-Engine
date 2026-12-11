@@ -1,7 +1,7 @@
 //! Post-processing chain and the screen-space feedback targets it owns.
 //!
 //! Frame order (all single-sample, HDR until the last pass):
-//!   scene -> volumetric mist (half res) -> composite -> TAA resolve ->
+//!   scene -> volumetric mist + crepuscular rays (half res) -> composite -> TAA resolve ->
 //!   screen-space AO + bounce light (read by NEXT frame's shading) ->
 //!   bloom pyramid -> auto exposure -> tonemap / grade / sharpen.
 //!
@@ -176,7 +176,8 @@ impl PostFx {
                 ],
             })
         };
-        let bg_vol = bg("vol", dummy, dummy, dummy, dummy_dist, &depth);
+        // (the vol pass reads the scene and the exposure for the crepuscular rays)
+        let bg_vol = bg("vol", &hdr, dummy, exposure, dummy_dist, &depth);
         let bg_vol_apply = bg("vol apply", &vol, dummy, dummy, dummy_dist, dummy_depth);
         let bg_taa = [0, 1].map(|p: usize| bg("taa", &hdr, &hist[1 - p], dummy, dummy_dist, &depth));
         let bg_gi = [0, 1].map(|p: usize| bg("ssgi", &hist[p], &gi[1 - p], dummy, &gid[1 - p], &depth));

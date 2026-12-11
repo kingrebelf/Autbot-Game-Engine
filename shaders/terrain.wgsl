@@ -2209,7 +2209,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // a pool is level and smooth whatever lies under it
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     // (and while it rains, rings spread on them from the drops)
-    if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 35.0) { n = normalize(n + rain_rings(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(12.0, 35.0, dist)))); }
+    if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 25.0) { n = normalize(n + rain_rings_fine(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(8.0, 25.0, dist)))); }
     m.normal = n;
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
@@ -2369,7 +2369,74 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // Beyond the shadow cascades tree shadows are not rendered: darken the forest floor instead.
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
     col *= 1.0 - 0.4 * far_shade;
+    if (!LOWPOLY_CODE) { col += city_lights(j, hs, sea_w, dist); }
     return vec4f(apply_fog(col, i.rel), 1.0);
+}
+
+// Places scattered in cells of 2^sh metres (at most one in a cell, at a random spot, if a hash beats `prob`): a glow
+// round each, widened to the pixel's footprint `pix` with its light kept (so a far town is a dim dot, not a flicker).
+// ub: up in the body frame (distances are measured along the ground). x: light, y: a wide halo round each (suburbs).
+fn city_layer(p: WPos, ub: vec3f, sh: u32, pix: f32, seed: u32, prob: f32, rlo: f32, rhi: f32) -> vec2f {
+    let cs = f32(1u << sh);
+    let ci = p.i >> vec3u(sh);
+    let fr = (vec3f(p.i & vec3i(i32((1u << sh) - 1u))) + p.f) / cs;
+    let base = ci + select(vec3i(0), vec3i(-1), fr < vec3f(0.5));
+    var acc = vec2f(0.0);
+    for (var k = 0; k < 8; k++) {
+        let c = base + vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        let h = hash3(c, seed);
+        if (f32(h & 1023u) * (1.0 / 1023.0) >= prob) { continue; }
+        let h2 = hash3(c, seed ^ 0x5bd1u);
+        let pt = vec3f(f32(h2 & 255u), f32((h2 >> 8u) & 255u), f32((h2 >> 16u) & 255u)) * (0.5 / 255.0) + 0.25;
+        let dd = (vec3f(c - ci) + pt - fr) * cs;
+        let dt = dd - ub * dot(dd, ub);
+        let d2 = dot(dt, dt);
+        let r = mix(rlo, rhi, f32(h >> 24u) * (1.0 / 255.0)) * cs;
+        let b = 0.3 + 0.7 * f32((h >> 12u) & 255u) * (1.0 / 255.0);
+        let re2 = max(r * r, pix * pix);
+        acc += vec2f(b * (r * r / re2) * exp(-d2 / re2), b * exp(-d2 / (9.0 * r * r)));
+    }
+    return acc;
+}
+
+// City lights on the night side, seen from high up (above about 30 km; they fade out on the way down, so they
+// never have to match the ground). Warm, sparse clusters where people would live: low, temperate to warm land near
+// the coast and the rivers; none in deserts, on ice, deep in the rainforest or high in the mountains. A few bright
+// cities in each region, towns round them and strung along the roads between, all at random spots: no grid.
+fn city_lights(i: VOut, hs: f32, sea_w: f32, dist: f32) -> vec3f {
+    let alt = G.space.x;
+    if (alt < 30000.0 || dist < 15000.0 || hs <= 0.0 || sea_w > 0.5 || !biome_mode(i.body) || (body_flags(i.body) & 1u) == 0u) { return vec3f(0.0); }
+    let up = normalize(i.up);
+    let mu = dot(up, G.sun_true.xyz);
+    let dark = (1.0 - smoothstep(-0.14, 0.0, mu)) * smoothstep(30000.0, 80000.0, alt);
+    if (dark <= 0.001) { return vec3f(0.0); }
+    let t = i.clim.x;
+    let m = i.clim.y;
+    // how far above the nearest sea, lake or river
+    let above = i.height - max(i.wl, body_sea(i.body));
+    let near = 1.0 - smoothstep(30.0, 350.0, above);
+    let jungle = smoothstep(0.74, 0.84, t) * smoothstep(0.70, 0.82, m);
+    let hab = smoothstep(0.30, 0.42, t) * smoothstep(0.18, 0.32, m) * (1.0 - smoothstep(500.0, 1400.0, hs)) * (0.2 + 0.8 * near) * (1.0 - jungle * (1.0 - 0.8 * near));
+    if (hab <= 0.01) { return vec3f(0.0); }
+    let p = wpos_from_rel(i.body, i.rel);
+    let sd = body_seed(i.body);
+    let keep = g_lmin;
+    g_lmin = dist * (1.0 / 600.0);
+    // settled regions (32 km noise, more of them by the water) and the roads across them (the zero lines of an 8 km noise)
+    let reg = fbm3(p, 4, 17u, 3u, sd ^ 0xc17u) + 0.30 * (near - 0.5);
+    var light = 0.0;
+    if (reg > 0.0) {
+        let rw = smoothstep(0.0, 0.40, reg) * hab;
+        let road = 1.0 - smoothstep(0.0, 0.06, abs(fbm3(p, 4, 15u, 2u, sd ^ 0xc19u)));
+        let ub = up * body_rot(i.body);
+        let pix = dist * G.screen.w;
+        // cities in 16 km cells, towns in 2 km cells: thick round the cities, strung along the roads, few elsewhere
+        let city = city_layer(p, ub, 14u, pix, sd ^ 0xc1bu, 0.35 * rw, 0.04, 0.10);
+        let town = city_layer(p, ub, 11u, pix, sd ^ 0xc1cu, min(rw * (0.12 + 0.45 * road + 0.8 * city.y), 0.9), 0.06, 0.16);
+        light = city.x * 2.0 + city.y * rw * 0.10 + town.x * 0.8 + road * city.y * rw * 0.05;
+    }
+    g_lmin = keep;
+    return vec3f(1.0, 0.60, 0.26) * (light * dark * 0.10);
 }
 
 @fragment

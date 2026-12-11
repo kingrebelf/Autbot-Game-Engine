@@ -424,20 +424,30 @@ fn place_cover(p: WPos, cells: f32) -> f32 {
 // frame) at the body place `p`, local up `up` (render frame), for rain `rain` 0..1. Three layers of cells
 // 40 cm across; in each a drop lands now and then at a random spot and its ring runs out and fades in under a second.
 fn rain_rings(p: WPos, rot: mat3x3f, up: vec3f, rain: f32) -> vec3f {
+    return rain_rings_k(p, rot, up, rain, vec4f(2.5, 1.3, 0.45, 16.0), 0.45, 3);
+}
+
+// rings for puddles: small (cells of 17 cm), thin, quick and many, a shallow tilt so the puddle stays mostly flat
+fn rain_rings_fine(p: WPos, rot: mat3x3f, up: vec3f, rain: f32) -> vec3f {
+    return rain_rings_k(p, rot, up, rain, vec4f(6.0, 2.0, 0.40, 18.0), 0.30, 4);
+}
+
+// kr: x cells per metre, y rings per second, z widest ring (cells), w ring sharpness; amp the tilt; layers of drops
+fn rain_rings_k(p: WPos, rot: mat3x3f, up: vec3f, rain: f32, kr: vec4f, amp0: f32, layers: i32) -> vec3f {
     let ub = up * rot;
     var e = cross(vec3f(0.0, 1.0, 0.0), ub);
     e = select(e / max(length(e), 1e-6), vec3f(1.0, 0.0, 0.0), dot(e, e) < 1e-10);
     let nn = cross(ub, e);
     // (world-anchored and exact near the camera: the place modulo 256 m, a seam no one sees in moving rings)
     let pm = vec3f(p.i & vec3i(255)) + p.f;
-    let q = vec2f(dot(pm, e), dot(pm, nn)) * 2.5;
+    let q = vec2f(dot(pm, e), dot(pm, nn)) * kr.x;
     let tm = G.cam_pos.w;
     var g = vec2f(0.0);
-    for (var l = 0; l < 3; l++) {
+    for (var l = 0; l < layers; l++) {
         let qq = q + vec2f(0.37, 0.61) * f32(l);
         let c = vec2i(floor(qq));
         let ph = hashf3(vec3i(c, l), 0x5a1u);
-        let tt = tm * 1.3 + ph;
+        let tt = tm * kr.y + ph;
         let k = floor(tt);
         let life = tt - k;
         let hc = hash3(vec3i(c.x, c.y, l + 3 * i32(k)), 0x5a2u);
@@ -446,8 +456,8 @@ fn rain_rings(p: WPos, rot: mat3x3f, up: vec3f, rain: f32) -> vec3f {
         let ctr = vec2f(c) + 0.25 + 0.5 * vec2f(f32(hc & 255u), f32((hc >> 8u) & 255u)) / 255.0;
         let d = qq - ctr;
         let r = length(d);
-        let x = (r - life * 0.45) * 16.0;
-        let amp = (1.0 - life) * (1.0 - life) * 0.45;
+        let x = (r - life * kr.z) * kr.w;
+        let amp = (1.0 - life) * (1.0 - life) * amp0;
         g += d / max(r, 1e-4) * (x * exp(-x * x) * amp);
     }
     return rot * (e * g.x + nn * g.y);
