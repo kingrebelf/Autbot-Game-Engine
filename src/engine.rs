@@ -136,6 +136,8 @@ pub struct Engine {
     sims: HashMap<usize, crate::rigid::Sim>,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
+    /// sandstone arches in canyon country round the camera (AUDIT W11)
+    pub arches: crate::arches::Arches,
     pub terrain: Terrain,
     pub renderer: Renderer,
     pub player: Player,
@@ -265,6 +267,7 @@ impl Engine {
             sims: HashMap::new(),
             archetypes,
             forest,
+            arches: Default::default(),
             terrain: Terrain::new(),
             renderer,
             player: Player::new(DVec3::Y),
@@ -736,12 +739,14 @@ impl Engine {
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
+        let arches = self.arches.near(self.player.pos, 150.0);
         let env = Env {
             body: &data,
             stamps: &stamps,
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
             colliders: &colliders,
+            arches: &arches,
             tide,
             spin: self.cosmos.spin(fb),
             gravity_scale: self.settings.gravity_scale as f64,
@@ -964,6 +969,9 @@ impl Engine {
         let cam = self.player.eye();
         let fb = self.frame_body;
         let uploads = self.forest.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb], max_uploads);
+        let t = crate::perf::Stopwatch::new();
+        self.arches.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
+        self.renderer.perf.cpu("arches", t.ms());
         let cleared = std::mem::take(&mut self.forest.cleared_slots);
         let t = crate::perf::Stopwatch::new();
         self.renderer.upload_tiles(&uploads, &cleared);
@@ -1038,7 +1046,35 @@ impl Engine {
             _ => return (p.eye(), p.forward(), None),
         };
         let look = look.normalize();
-        (p.eye() - look * self.settings.view_distance as f64, look, Some(24.0))
+        let dist = self.settings.view_distance as f64;
+        let eye = p.eye();
+        // Raise the camera over ground between it and the player (W12): a slope or ridge behind the player
+        // hid them in side and iso views. The camera keeps its bearing and distance and looks down more
+        // steeply, as little as clears every sample of the ground under the line of sight by 2.5 m.
+        let fb = self.frame_body;
+        let (r, up) = (self.cosmos.bodies[fb].def.radius, eye.normalize_or_zero());
+        let flat = -(look - up * look.dot(up));
+        let back = flat.normalize_or_zero();
+        if back == DVec3::ZERO || self.settings.view == "top" {
+            return (eye - look * dist, look, Some(24.0));
+        }
+        let data = &self.cosmos.bodies[fb].data;
+        let stamps = &self.body_stamps[fb];
+        let eye_h = eye.length() - r;
+        let base = (-look.dot(up)).clamp(-1.0, 1.0).asin();
+        let mut el = base;
+        for i in 1..=12 {
+            let x = dist * i as f64 / 12.0 * base.cos();
+            let q = eye + back * x;
+            let g = data.height_dir(q.normalize(), stamps) as f64;
+            el = el.max(((g + 2.5 - eye_h) / x).atan());
+        }
+        let el = el.min(80f64.to_radians());
+        if el <= base + 1e-4 {
+            return (eye - look * dist, look, Some(24.0));
+        }
+        let look = (-back * el.cos() - up * el.sin()).normalize();
+        (eye - look * dist, look, Some(24.0))
     }
 
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
@@ -1451,6 +1487,23 @@ impl Engine {
         };
         let lights = crate::lights::pick(lights);
         self.lights_drawn = lights.len();
+        // sandstone arches (AUDIT W11): placed rock, drawn with the entities, the near mesh within 700 m
+        if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+            let cam = self.player.eye();
+            let list = self.arches.near(cam, self.arches.reach);
+            if !list.is_empty() && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0)) {
+                let meshes: Vec<(String, crate::treegen::Mesh)> = (0..crate::arches::VARIANTS).flat_map(|v| (0..2).map(move |l| (crate::arches::mesh_name(v, l), crate::arches::mesh(v, l)))).collect();
+                self.renderer.add_entity_meshes(&meshes);
+            }
+            for a in &list {
+                let d = a.base.distance(cam);
+                let Some(&mesh) = self.renderer.ent_meshes.get(&crate::arches::mesh_name(a.variant as usize, if d < 700.0 { 0 } else { 1 })) else { continue };
+                let (rot, scale) = a.frame();
+                let rel = (b2r * a.base + center).as_vec3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0; 4] } });
+            }
+        }
         // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
         if self.settings.view != "first"
             && let Some(mesh) = self.mesh_for("cylinder")
