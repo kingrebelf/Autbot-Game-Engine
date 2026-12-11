@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sea stacks, and no trees through arches
+- Exposed rocky, cliffed coasts now have sea stacks off them: pillars, stumps and sea arches of the region's rock
+  standing in the surf with white water round their feet, seen from cruise height. None on sandy beaches or in
+  calm bays. You can swim round them and stand on one you climb onto.
+- Trees and shrubs no longer grow through rock arches; a bare apron with fallen blocks lies round their feet.
+
 ### Less winter snow where it does not belong
 - In the local winter (the southern hemisphere at the default date) deserts, canyonlands and other warm or dry
   country no longer turn white, temperate woods get only a light dusting, and the snow line comes down only where

@@ -183,7 +183,22 @@ rest arches with spans of 8 to 60 m (small ones more often), from 12 shapes (ope
 thickness per metre of span). Both ends slope into the ground at about 45 degrees, so a walker climbs onto the fin
 from either end, crosses the bridge and walks under it; the same shape gives the mesh and the collision. They are
 drawn with the entities to 12 km (a coarser mesh past 700 m), coloured in buff and red beds with varnish streaks.
-`cargo test --release arches_map -- --ignored --nocapture` lists the arches round a site.
+`cargo test --release arches_map -- --ignored --nocapture` lists the arches round a site. Trees, shrubs, stones and litter that
+would stand in a fin or under its span are taken out when a forest tile is made (`arches::clear_tile`, for tiles
+under 2.6 km across), with an apron of 2.5 m plus 6 % of the span, and 6 to 24 fallen blocks of the region's
+dry rock lie round the feet of each fin.
+
+Sea stacks (`src/seastacks.rs`) use the same cells. A cell with both land well above the sea and water in it tries
+up to 20 points in water 1.2 to 9 m deep for a group: the land must rise 10 m within 90 m of the water's edge (a
+cliff, 16 to 300 m off), the shore there must not be a sandy beach, marsh, mangrove or flood plain, and the sea must
+be open (6 of 12 directions water at 500 m, 5 at 1.6 km, and open water straight out at 450 m and 1.2 km), so calm
+bays and inlets get none. A group is a main rock (in three of ten a sea arch along the shore, one of four arch
+shapes in grey beds; else a pillar 4 to 13 m in radius and up to 70 m tall: plain, leaning, tiered or a needle)
+with up to two stumps beside it, each standing in water all round its foot. Six stack shapes with a wave-cut notch
+at the water line, beds, joints and a ragged top, dark and wet up to the spray line; the colour is the region's rock
+(`BodyData::rock_kind`, the terrain's rock colours, a little darker). A collar of broken white water (a separate
+mesh a metre tall) lies round each foot, because the water shader does not know the stacks. Swimmers and walkers
+are pushed off the rock and can stand on a top they reach. The same list prints them.
 
 ## Terrain shape
 

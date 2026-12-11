@@ -612,6 +612,8 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
 /// correction keeps the density per square metre the same all over the globe.
 pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
     let mut out = generate_plants(key, depth, cells, body, stamps);
+    // (no tree grows through a rock arch or a sea stack: arches.rs)
+    crate::arches::clear_tile(key, depth, body, stamps, &mut out);
     if key.layer == 0 {
         falling_leaves(&mut out, body.seed);
     }
@@ -1124,8 +1126,8 @@ const BLOCK_FIELD: f32 = 0.025;
 const OUTCROP_SLICE: f32 = 0.24;
 
 /// Lattices of the streaming layers (must match `Forest::configure`).
-const TREE_TILE: f64 = 128.0;
-const TREE_CELL: f64 = 4.2;
+pub(crate) const TREE_TILE: f64 = 128.0;
+pub(crate) const TREE_CELL: f64 = 4.2;
 const GROUND_TILE: f64 = 64.0;
 const GROUND_CELL: f64 = 2.1;
 const LITTER_TILE: f64 = 16.0;
@@ -1137,7 +1139,7 @@ pub fn litter_radius(ground_radius: f32) -> f32 {
 }
 
 /// (quadtree depth, cells per tile edge) of a layer lattice on a body, as `Forest::configure` computes them.
-fn lattice_of(radius: f64, tile: f64, cell: f64) -> (u32, u32) {
+pub(crate) fn lattice_of(radius: f64, tile: f64, cell: f64) -> (u32, u32) {
     let depth = (face_arc(radius) / tile).log2().ceil().clamp(0.0, 30.0) as u32;
     let tile_arc = face_arc(radius) / (1u64 << depth) as f64;
     (depth, ((tile_arc / cell).round() as u32).clamp(1, 32))

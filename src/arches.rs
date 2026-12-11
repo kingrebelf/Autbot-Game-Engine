@@ -40,6 +40,8 @@ const TABLE: [[f32; 4]; VARIANTS] = [
     [0.80, 0.15, 0.30, 0.20],
 ];
 pub const VARIANTS: usize = 12;
+/// The arch shapes a sea arch takes (seastacks.rs).
+pub const SEA_VARIANTS: [usize; 4] = [4, 6, 8, 9];
 const WINDOWS: usize = 4;
 /// Length of each end's slope per metre of the fin's height (about 45 degrees at the steepest).
 const RAMP: f32 = 1.8;
@@ -136,8 +138,9 @@ fn vnoise(p: Vec3, s: u32) -> f32 {
 }
 
 /// The rock of a fin in unit space: a tube of rings round the fin's cross-section, one per column
-/// along it. `lod` 0 is the near mesh, 1 the far one.
-pub fn mesh(v: usize, lod: u32) -> Mesh {
+/// along it. `lod` 0 is the near mesh, 1 the far one. `neutral`: grey beds for a sea arch, coloured by its
+/// entity colour (the region's rock), instead of the banded red sandstone of canyon country.
+pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let s = shape(v);
     let (nx, k) = if lod == 0 { (160usize, 48usize) } else { (40, 14) };
     let seed = 0x5a17 + v as u32 * 131;
@@ -200,7 +203,12 @@ pub fn mesh(v: usize, lod: u32) -> Mesh {
             let bi = by.floor() as i32;
             let shade = (crate::procgen::hash3(bi, v as i32, 3, seed) >> 8) as f32 / 16_777_216.0;
             let lam = vnoise(Vec3::new(p.x * 2.0, p.y * 60.0, 0.0), seed + 4);
-            let mut col = buff.lerp(red, (0.25 + 0.6 * shade + 0.25 * (1.0 - p.y) + 0.12 * lam).clamp(0.0, 1.0));
+            let mut col = if neutral {
+                // (a sea arch: grey beds, darker and wet towards the water, the colour from the entity)
+                Vec3::splat((0.68 + 0.12 * shade + 0.05 * lam) * (0.55 + 0.45 * smooth(-0.05, 0.12, p.y)))
+            } else {
+                buff.lerp(red, (0.25 + 0.6 * shade + 0.25 * (1.0 - p.y) + 0.12 * lam).clamp(0.0, 1.0))
+            };
             let streak = (vnoise(Vec3::new(p.x * 40.0, p.y * 1.5, 0.0), seed + 5) * 0.5 + 0.5).powf(3.0);
             col *= (1.0 - 0.55 * streak * cz.abs() * smooth(0.1, 0.8, 1.0 - p.y.max(0.0))) * (0.9 + 0.2 * vnoise(Vec3::new(p.x * 7.0, p.y * 6.0, 0.0), seed + 6));
             // the underside of a bridge and the opening's walls are in their own shade
@@ -244,6 +252,9 @@ pub struct Arch {
     /// width of the opening at the base, metres
     pub span: f32,
     pub variant: u8,
+    /// a sea arch: grey mesh coloured `tint` (the region's rock); else red sandstone
+    pub sea: bool,
+    pub tint: [f32; 3],
 }
 
 impl Arch {
@@ -462,7 +473,7 @@ pub fn cell_arch(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) ->
                 let dir = dir_at(centre);
                 let base = dir * (r + y0 as f64);
                 let ez2 = along.cross(dir).normalize();
-                return Some(Arch { base, ex: along, up: dir, ez: ez2, span, variant: variant as u8 });
+                return Some(Arch { base, ex: along, up: dir, ez: ez2, span, variant: variant as u8, sea: false, tint: [1.0; 3] });
             }
             span *= 0.7;
         }
@@ -472,15 +483,114 @@ pub fn cell_arch(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) ->
 
 // ------------------------------------------------------------------ the arches in reach
 
+/// The placed rock of one cell: canyon arches, sea arches and sea stacks.
+#[derive(Clone, Default, Debug)]
+pub struct Cell {
+    pub arches: Vec<Arch>,
+    pub stacks: Vec<crate::seastacks::Stack>,
+}
+
+/// Everything a cell holds (the same every time for the same body and edits).
+pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -> Cell {
+    let mut c = Cell::default();
+    c.arches.extend(cell_arch(key, depth, body, stamps));
+    crate::seastacks::cell_coast(key, depth, body, stamps, &mut c);
+    c
+}
+
+/// Keep plants out of the rock: drop the trees, shrubs, stones and litter of a tile that stand in or under an arch
+/// (or a sea stack) and lay a few fallen blocks round its feet. `out` is in the tile's frame.
+pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<crate::forest::Instance>) {
+    use crate::treegen::{ARCH_BOULDER, ARCH_DRYBOULDER, ARCH_FAUNA};
+    if body.climate.is_none() {
+        return;
+    }
+    let r = body.radius;
+    let tile = r * std::f64::consts::FRAC_PI_2 / (1u64 << depth) as f64;
+    // (far tiles: the trees there are too small to show through a rock, and finding the cells costs)
+    if tile > 2600.0 {
+        return;
+    }
+    let geo = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, r);
+    let cdepth = depth_for(r);
+    let (ex, ez) = (geo.frame.col(0), geo.frame.col(2));
+    let mut keys = vec![];
+    let reach = tile * 0.5 + 300.0;
+    let n = (reach / 400.0).ceil() as i32;
+    for j in -n..=n {
+        for i in -n..=n {
+            let k = cell_of(geo.origin + ex * (i as f64 * reach / n as f64) + ez * (j as f64 * reach / n as f64), cdepth);
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    }
+    let mut rocks: Vec<Arch> = vec![];
+    for k in keys {
+        rocks.extend(cell_rocks(k, cdepth, body, stamps).arches);
+    }
+    if rocks.is_empty() {
+        return;
+    }
+    let to_body = |p: Vec3| geo.frame * p.as_dvec3() + geo.origin;
+    let inv = geo.frame.transpose();
+    for a in &rocks {
+        let (hl, h, t) = a.dims();
+        let apron = 2.5 + 0.06 * a.span;
+        let half_x = hl + apron;
+        let half_z = 0.5 * t + apron;
+        let before = out.len();
+        out.retain(|inst| {
+            if inst.arch() == ARCH_FAUNA {
+                return true;
+            }
+            let l = a.local(to_body(Vec3::from(inst.pos)));
+            !(l.x.abs() < half_x && l.z.abs() < half_z && l.y < h + 2.0)
+        });
+        #[cfg(test)]
+        CLEARED.fetch_add(before - out.len(), std::sync::atomic::Ordering::Relaxed);
+        if before == out.len() && (a.base.normalize() * r).distance(geo.origin) > tile * 1.0 + hl as f64 {
+            continue;
+        }
+        // fallen blocks round the feet of the fin, where they lie in this tile
+        let s = a.shape();
+        let id = (a.base.x.to_bits() ^ a.base.z.to_bits().rotate_left(21)) as u32;
+        let stone = if a.sea { ARCH_BOULDER } else { ARCH_DRYBOULDER };
+        let blocks = 6 + (a.span / 6.0) as u32;
+        for k in 0..blocks.min(24) {
+            let side = if rnd(id, 200 + k) < 0.5 { -1.0 } else { 1.0 };
+            let x = (rnd(id, 230 + k) * 2.0 - 1.0) * (s.flat + 0.6 * (1.0 - s.flat)) * hl;
+            let z = side * (0.5 * s.half_w(x / hl, 0.0) * t * 2.0 + 0.6 + 2.5 * rnd(id, 260 + k));
+            let w = a.base + a.ex * x as f64 + a.ez * z as f64;
+            let d = w.normalize();
+            let g = body.height_dir(d, stamps);
+            if body.has_water && g < body.sea_level - 0.5 && !a.sea {
+                continue;
+            }
+            // (each block in the one tile it lies in)
+            let ck = cell_of(d, depth);
+            if (ck.face, ck.x, ck.y) != (key.face, key.x, key.y) {
+                continue;
+            }
+            let lp = (inv * (d * (r + g as f64) - geo.origin)).as_vec3();
+            let sc = crate::forest::Instance::quantize_scale((0.35 + 0.9 * rnd(id, 290 + k).powf(2.0)) * (0.6 + 0.02 * a.span).min(1.6));
+            out.push(crate::forest::Instance::new(lp - Vec3::Y * 0.15 * sc, stone, rnd(id, 320 + k), sc));
+        }
+    }
+}
+
+#[cfg(test)]
+pub static CLEARED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 struct CellResult {
     key: CellKey,
     tag: usize,
-    arch: Option<Arch>,
+    cell: Cell,
 }
 
 /// The arches round the camera: cells worked out on worker threads, kept while in reach.
 pub struct Arches {
-    cells: HashMap<CellKey, Option<Arch>>,
+    cells: HashMap<CellKey, Cell>,
     pending: HashSet<CellKey>,
     tx: Sender<CellResult>,
     rx: Receiver<CellResult>,
@@ -515,7 +625,7 @@ impl Arches {
         while let Ok(r) = self.rx.try_recv() {
             self.pending.remove(&r.key);
             if r.tag == self.tag {
-                self.cells.insert(r.key, r.arch);
+                self.cells.insert(r.key, r.cell);
             }
         }
         if body.climate.is_none() {
@@ -566,25 +676,30 @@ impl Arches {
             let (tx, tag, depth) = (self.tx.clone(), self.tag, self.depth);
             let (body, stamps) = (body.clone(), stamps.clone());
             rayon::spawn(move || {
-                let arch = cell_arch(k, depth, &body, &stamps);
-                let _ = tx.send(CellResult { key: k, tag, arch });
+                let cell = cell_rocks(k, depth, &body, &stamps);
+                let _ = tx.send(CellResult { key: k, tag, cell });
             });
         }
     }
 
     /// The arches within `dist` metres of `p` (body frame).
     pub fn near(&self, p: DVec3, dist: f64) -> Vec<Arch> {
-        self.cells.values().flatten().filter(|a| a.base.distance(p) < dist + (a.dims().0 as f64)).copied().collect()
+        self.cells.values().flat_map(|c| c.arches.iter()).filter(|a| a.base.distance(p) < dist + (a.dims().0 as f64)).copied().collect()
+    }
+
+    /// The sea stacks within `dist` metres of `p` (body frame).
+    pub fn near_stacks(&self, p: DVec3, dist: f64) -> Vec<crate::seastacks::Stack> {
+        self.cells.values().flat_map(|c| c.stacks.iter()).filter(|s| s.base.distance(p) < dist + s.radius as f64 * 2.0).copied().collect()
     }
 
     pub fn count(&self) -> usize {
-        self.cells.values().flatten().count()
+        self.cells.values().map(|c| c.arches.len()).sum()
     }
 }
 
 /// The name of an arch mesh among the entity meshes.
-pub fn mesh_name(variant: usize, lod: u32) -> String {
-    format!("rockarch:{variant}:{lod}")
+pub fn mesh_name(variant: usize, lod: u32, sea: bool) -> String {
+    format!("rockarch:{}{variant}:{lod}", if sea { "s" } else { "" })
 }
 
 #[cfg(test)]
@@ -592,7 +707,7 @@ mod tests {
     use super::*;
 
     fn arch(v: u8, span: f32) -> Arch {
-        Arch { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, span, variant: v }
+        Arch { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, span, variant: v, sea: false, tint: [1.0; 3] }
     }
 
     /// The opening is a span wide at the base, lies inside the level top, and the ends are walkable.
@@ -645,7 +760,7 @@ mod tests {
     #[test]
     fn meshes_are_closed_tubes_facing_out() {
         for v in [0, 5] {
-            let m = mesh(v, 1);
+            let m = mesh(v, 1, v == 5);
             assert!(!m.indices.is_empty() && m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
             let (lo, hi) = m.bounds();
             assert!(lo.x >= -1.01 && hi.x <= 1.01 && lo.y >= -0.6 && hi.y <= 1.1, "{lo:?} {hi:?}");
@@ -684,19 +799,72 @@ mod tests {
                 let up = g.frame.col(1);
                 if canyon_at(&body, up, body.height_dir(up, &[])) > 0.0 { canyon += 1; }
                 let t = std::time::Instant::now();
-                let a = cell_arch(key, depth, &body, &[]);
+                let c = cell_rocks(key, depth, &body, &[]);
                 ms += t.elapsed().as_secs_f64() * 1000.0;
-                if let Some(a) = a {
+                let xz = |b: DVec3| {
+                    let rel = b.normalize() * body.radius - site.up * site.radius;
+                    (rel.dot(site.east), rel.dot(site.south))
+                };
+                for a in &c.arches {
                     n += 1;
-                    let rel = a.base.normalize() * body.radius - site.up * site.radius;
-                    let (x, z) = (rel.dot(site.east), rel.dot(site.south));
+                    let (x, z) = xz(a.base);
                     let (hl, h, t) = a.dims();
-                    let face = a.ez;
-                    println!("arch v{} span {:.1} at {:.0},{:.0} ground {:.1}  len {:.0} h {:.1} t {:.1}  across {:.2},{:.2} along {:.2},{:.2}", a.variant, a.span, x, z, a.base.length() - body.radius, 2.0 * hl, h, t, face.dot(site.east), face.dot(site.south), a.ex.dot(site.east), a.ex.dot(site.south));
+                    println!("{} v{} span {:.1} at {:.0},{:.0} ground {:.1}  len {:.0} h {:.1} t {:.1}  along {:.2},{:.2}", if a.sea { "sea arch" } else { "arch" }, a.variant, a.span, x, z, a.base.length() - body.radius, 2.0 * hl, h, t, a.ex.dot(site.east), a.ex.dot(site.south));
+                }
+                for st in &c.stacks {
+                    n += 1;
+                    let (x, z) = xz(st.base);
+                    println!("stack v{} r {:.1} h {:.1} at {:.0},{:.0} tint {:?}", st.variant, st.radius, st.height, x, z, st.tint);
                 }
             }
         }
+        println!("coast {:?}", crate::seastacks::STAGES.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
         println!("stages {:?}", STAGES.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
         println!("{n} arches in {cells} cells ({canyon} of canyon country), {:.2} ms a cell", ms / cells.max(1) as f64);
+    }
+
+    /// No tree, shrub or stone stands in or under the big arch by the canyonlands site, and blocks lie round its feet.
+    #[test]
+    fn plants_keep_out_of_an_arch() {
+        use crate::forest::{generate_tile, lattice_of, TileKey, TREE_CELL, TREE_TILE};
+        use crate::treegen::{ARCH_DRYBOULDER, ARCH_FAUNA};
+        use crate::universe::{Cosmos, Universe};
+        let mut u = Universe::default_system(7, 320_000.0);
+        u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap().biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
+        let site = cosmos.site(cosmos.home, -18.990075745458462, -105.73077439037408);
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        let d0 = site.dir(std::env::var("ARCH_X").ok().and_then(|v| v.parse().ok()).unwrap_or(3793.0), std::env::var("ARCH_Z").ok().and_then(|v| v.parse().ok()).unwrap_or(4991.0));
+        let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, &[]).arches[0];
+        let (hl, h, t) = a.dims();
+        let rel = a.base.normalize() * body.radius - site.up * site.radius;
+        println!("arch v{} at {:.0},{:.0} along {:.2},{:.2}", a.variant, rel.dot(site.east), rel.dot(site.south), a.ex.dot(site.east), a.ex.dot(site.south));
+        let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
+        let (face, u0, v0) = crate::terrain::dir_to_face_uv(a.base.normalize());
+        let s = 2.0 / (1u64 << depth) as f64;
+        let (tx, ty) = (((u0 + 1.0) / s) as i64, ((v0 + 1.0) / s) as i64);
+        let (mut inside, mut blocks, mut near) = (0, 0, 0);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let key = TileKey { layer: 0, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
+                let geo = crate::forest::tile_geo(face, depth, key.x, key.y, body.radius);
+                for i in generate_tile(key, depth, cells, &body, &[]) {
+                    let l = a.local(geo.frame * Vec3::from(i.pos).as_dvec3() + geo.origin);
+                    if l.x.abs() < hl + 2.0 && l.z.abs() < 0.5 * t + 4.0 && l.y < h && i.arch() == ARCH_DRYBOULDER {
+                        blocks += 1;
+                    } else if l.x.abs() < hl + 2.0 && l.z.abs() < 0.5 * t + 2.0 && l.y < h {
+                        if i.arch() != ARCH_FAUNA {
+                            inside += 1;
+                        }
+                    } else if l.x.abs() < hl + 30.0 && l.z.abs() < 0.5 * t + 30.0 && i.arch() != ARCH_FAUNA {
+                        near += 1;
+                    }
+                }
+            }
+        }
+        println!("cleared {} plants (counted per tile, overlapping tiles counted again)", CLEARED.load(std::sync::atomic::Ordering::Relaxed));
+        println!("arch span {:.0}: {inside} plants inside, {blocks} blocks at its feet, {near} plants round it", a.span);
+        assert_eq!(inside, 0, "plants in or under the arch");
+        assert!(blocks >= 4, "fallen blocks round the feet: {blocks}");
     }
 }
