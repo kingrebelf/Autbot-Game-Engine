@@ -120,6 +120,9 @@ pub struct Engine {
     pub frame_body: usize,
     /// render-frame anchor on the frame body: (up, east)
     anchor: Option<(DVec3, DVec3)>,
+    /// (ground agent) the camera is near the ground: the terrain is drawn with its lean pipelines (see
+    /// `Terrain::group_by_variant`); above that with one pipeline. On under 8 m, off over 15 m.
+    lean_terrain: bool,
     prev_eye: DVec3,
     /// whole days of the home planet elapsed on the simulation clock (see `utime`)
     pub day: f64,
@@ -250,6 +253,7 @@ impl Engine {
             tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
             anchor: None,
+            lean_terrain: true,
             prev_eye: DVec3::ZERO,
             day: 0.0,
             tod_exact: 0.0,
@@ -1022,6 +1026,12 @@ impl Engine {
         let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
+        {
+            // (ground agent) near the ground the lean terrain pipelines pay (the walk bench); higher up, drawing the
+            // nodes in groups by pipeline cost more than it saved (the cruise bench, 35 m up): one pipeline there
+            let agl = eye.length() - radius - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]) as f64;
+            self.lean_terrain = if self.lean_terrain { agl < 15.0 } else { agl < 8.0 };
+        }
         // the render frame follows the camera in steps (a tangent frame at an anchor point)
         let (aup, aeast) = match self.anchor {
             Some((u, e)) if u.dot(cam_dir) > 0.999_987_5 => (u, e),
@@ -1539,6 +1549,7 @@ impl Engine {
             planets,
             biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
+            lean_terrain: self.lean_terrain,
             earth,
             tile_xf,
             tile_aux,
@@ -3555,6 +3566,7 @@ pub struct FrameOwned {
     pub planets: Vec<u8>,
     pub biome_vary: Vec<u8>,
     pub shaped: bool,
+    pub lean_terrain: bool,
     pub earth: bool,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
@@ -3586,6 +3598,7 @@ impl FrameOwned {
             planets: &self.planets,
             biome_vary: &self.biome_vary,
             shaped: self.shaped,
+            lean_terrain: self.lean_terrain,
             earth: self.earth,
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,

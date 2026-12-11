@@ -234,6 +234,8 @@ pub struct FrameData<'a> {
     pub biome_vary: &'a [u8],
     /// (ground agent) a body in `planets` has a terrain shape field: draw with the pipelines that have it compiled in
     pub shaped: bool,
+    /// (ground agent) draw the terrain with its lean pipelines (camera near the ground), else with the full one
+    pub lean_terrain: bool,
     /// a body in `planets` is drawn from the Earth map (earth.rs): its texture must be uploaded
     pub earth: bool,
     /// one transform per vegetation tile slot
@@ -1724,7 +1726,7 @@ impl Renderer {
         // (ground agent) the lean pipelines (TRIB_CODE in planet.wgsl): the water's nodes for the full one first,
         // and the terrain's grouped by pipeline, each group nearest first
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
-        let (terrain_sorted, terrain_runs) = if self.lowpoly { (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
+        let (terrain_sorted, terrain_runs) = if self.lowpoly || !f.lean_terrain { (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
