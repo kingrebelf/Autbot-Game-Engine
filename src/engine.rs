@@ -1557,12 +1557,12 @@ impl Engine {
             let temp = crate::settings::place_temp(ctemp, sin_lat);
             let (mut u, temper, dry, winter) = crate::settings::season_place(s.season, sin_lat, temp);
             if ctemp.is_some() {
-                wx_place = Some((cam_dir.as_vec3(), sun_body, moist, temp, crate::settings::winter_snow(winter, temp)));
+                wx_place = Some((cam_dir.as_vec3(), sun_body, moist, temp, crate::settings::winter_snow(winter, temp, moist)));
             }
             let tdry = dry * crate::settings::tropical_dry_share(moist);
             u[2] = u[2].max(0.85 * tdry);
             u[3] = u[3].min(1.0 - 0.25 * tdry);
-            (u, [tdry, crate::settings::winter_snow(winter, temp), temper, 0.0])
+            (u, [tdry, crate::settings::winter_snow(winter, temp, moist), temper, 0.0])
         } else {
             (crate::settings::season_uniform(s.season), [0.0; 4])
         };
