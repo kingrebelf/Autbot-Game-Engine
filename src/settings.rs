@@ -553,11 +553,14 @@ pub fn tropical_dry_share(moist: f32) -> f32 {
     ss(0.14, 0.26, moist) * (1.0 - ss(0.52, 0.70, moist))
 }
 
-/// Snow lying in winter at a place of this climate temperature (0 polar .. 1 equatorial, colder with height).
-pub fn winter_snow(winter: f32, temp: f32) -> f32 {
+/// Snow lying in winter at a place of this climate temperature (0 polar .. 1 equatorial, colder with height) and
+/// moisture (0 arid .. 1 drenched). Twin of `winter_snow` in shaders/common.wgsl.
+pub fn winter_snow(winter: f32, temp: f32, moist: f32) -> f32 {
     let ss = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
-    // (and a light dusting in the cool temperate woods, the spawn's among them, in the depth of winter)
-    winter * (1.0 - ss(0.40, 0.55, temp)).max(0.3 * (1.0 - ss(0.56, 0.63, temp)))
+    // Snow lies where the place is cold (the boreal and polar country, high ground). The cool temperate woods get
+    // at most a light dusting in the depth of winter, and warm or dry country none: the deserts and canyonlands in
+    // the southern winter of the default date came out white (and from orbit the whole south looked snowbound).
+    winter * (1.0 - ss(0.30, 0.45, temp)).max(0.12 * (1.0 - ss(0.45, 0.56, temp)) * ss(0.10, 0.25, moist))
 }
 
 /// The weather at a moment of the simulation clock (in days of the home planet): cloud cover, rain,
@@ -1079,7 +1082,10 @@ mod weather_tests {
         assert!(dry_n > 0.3 && dry_s < 0.01, "{dry_n} {dry_s}");
         // winter snow at the height of winter where it is cold, none in the summer or in warm country
         let (_, _, _, w) = season_place(3.0, 0.8, 0.3);
-        assert!(winter_snow(w, 0.3) > 0.9 && winter_snow(w, 0.7) == 0.0 && season_place(1.0, 0.8, 0.3).3 == 0.0);
+        assert!(winter_snow(w, 0.3, 0.5) > 0.9 && winter_snow(w, 0.7, 0.5) == 0.0 && season_place(1.0, 0.8, 0.3).3 == 0.0);
+        // a temperate wood gets a dusting at most, a cool desert or the canyonlands none
+        assert!(winter_snow(w, 0.50, 0.63) < 0.1 && winter_snow(w, 0.50, 0.63) > 0.0);
+        assert!(winter_snow(w, 0.545, 0.0) == 0.0 && winter_snow(w, 0.62, 0.22) == 0.0);
         // the spawn of the default world (temperate forest a few degrees north of the equator) has full seasons
         assert!(season_place(3.0, 0.12, 0.59).1 == 1.0);
         // a planet without climates is temperate, colder towards the poles

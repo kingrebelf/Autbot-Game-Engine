@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Less winter snow where it does not belong
+- In the local winter (the southern hemisphere at the default date) deserts, canyonlands and other warm or dry
+  country no longer turn white, temperate woods get only a light dusting, and the snow line comes down only where
+  the place itself is cold. Boreal and polar country and high peaks keep their snow.
+
 ### Ragged mountain skylines
 - Far mountain ranges no longer stand against the sky as smooth outlines: their peaks and ridgelines are broken by
   notches, cols and gully cuts, with a tooth here and there, in the ground itself (from the ground, from the air and

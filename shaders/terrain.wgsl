@@ -2269,8 +2269,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (in winter the snow line comes down the mountains, and snow lies wherever the place is cold enough:
     // lit() whitens what faces the sky, as it does for fallen snow)
     // (only on a body with plants: the airless and barren ones have no seasons)
-    g_place_snow = winter_snow(g_sea_winter, place_temp(bio, i.clim.x, sin_lat)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u);
-    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
+    // (none in warm or dry country, a light dusting at most in the temperate woods: see settings::winter_snow)
+    let w_temp = place_temp(bio, i.clim.x, sin_lat);
+    g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u);
+    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
