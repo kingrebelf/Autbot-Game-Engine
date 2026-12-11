@@ -2193,6 +2193,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
     s.sun_occ = m.sun;
+    // (snow on leaves and needles by the one rule for every distance: tree_snow in lighting.wgsl)
+    s.foliage = m.foliage;
     if (foliage) {
         // A crown seen from afar is a rough volume: leaves shadow each other's highlights, so the
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
