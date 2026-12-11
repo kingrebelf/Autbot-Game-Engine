@@ -4,11 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Sandstone arches, a clearer minimap, side views that keep the player in sight
+### Sandstone arches, side views that keep the player in sight
 - Canyon country has natural arches: fins of banded red sandstone standing by the rims of benches and mesas with an
   opening worn through them, from small windows in thick fins to spans of 60 m under a thin bridge. They are sparse
   (a few in each region), show from cruise height, and can be walked under, climbed from their sloping ends and crossed.
-- The minimap no longer turns near white over level high ground; side and iso views (and `multi_view`) look down more
+- Side and iso views (and `multi_view`) look down more
   steeply where a slope would hide the player; sand ripples no longer band at mid distance.
 
 ### Hunts that end, a smoother big cat, a soft aurora from orbit
