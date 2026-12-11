@@ -46,6 +46,9 @@ struct Globals {
     scare: array<vec4f, 16>,
     sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w 0
     weather: vec4f,            // x 1 = weather by place (wx_state), 0 = the settings rule the planet; y the camera's climate moisture, z its coldness, w 0
+    // the sea stacks nearest the camera (water.wgsl stack_surf), two rows each: xyz foot at the water line (render
+    // frame, from the camera), w radius; xyz the way out to sea (0: none), w height (0 ends the list)
+    stacks: array<vec4f, 24>,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

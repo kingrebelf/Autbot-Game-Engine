@@ -3,7 +3,7 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, w: a sea stack's splash zone and height
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -960,6 +960,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.albedo = i.color;
         s.n = n;
         s.rough = 0.65;
+        // a sea stack's splash zone (params.y: how high the spray reaches, in the stack's heights, which its uv.y
+        // counts from the water line): the rock there is wet, darker and glossier, more of it in a stronger wind
+        if (e.params.y > 0.0) {
+            let wet = (1.0 - smoothstep(0.5 * e.params.y, e.params.y, uv.y)) * smoothstep(-0.15, -0.02, uv.y);
+            // (and the metres above the water line (params.w: the stack's height), where weed and barnacles hold, dark olive-brown)
+            let weed = 1.0 - smoothstep(1.0, 2.2, uv.y * e.params.w);
+            s.albedo *= 1.0 - 0.62 * wet;
+            s.albedo = mix(s.albedo, vec3f(0.07, 0.065, 0.04), 0.75 * weed * wet);
+            s.rough = mix(0.65, 0.25, wet);
+        }
     } else if (mid == M_GLASS) {
         // glass: lit() gives the sky's reflection and the sun's glint; the room behind is added
         s.albedo = vec3f(0.0);
