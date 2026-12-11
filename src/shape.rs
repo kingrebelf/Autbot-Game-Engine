@@ -1083,7 +1083,7 @@ mod tests {
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }
         // the layer loop keeps the same sums on both sides, and terrain.wgsl's three-point copy too
-        let (rs, sh, t3) = (body(layers, "pub fn height_layers_reg(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
+        let (rs, sh, t3) = (body(layers, "fn height_layers_raw(", "\n    }\n"), body(wgsl, "fn terrain_layers_raw(", "\n}\n"), squash(terrain));
         for line in ["s.tc=s.tc*keep+t*tgt", "s.pbw+=reach", "s.pbt+=reach*tgt", "s.hr+=d", "s.mtn_r+=d", "s.rug_r+=d", "s.carve_r+=d", "s.mtn*=keep", "s.rug*=keep", "s.carve*=keep"] {
             assert!(rs.contains(line), "height_layers lost the line {line}");
             assert!(sh.contains(line), "terrain_layers (planet.wgsl) lost the line {line}");

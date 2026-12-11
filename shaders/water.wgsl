@@ -37,6 +37,7 @@ struct VOut {
     @location(3) @interpolate(flat) body: u32,
     @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
+    @location(7) tarn: f32,     // 1 on a cirque lake (water far above the sea): dark, teal-blue glacial water
     @location(6) wave: vec4f,   // x the depth of the still water, y how far the swell and the surf lift it here (m),
                                 // z how much of a waterfall's drop this is, w how much of the plunge pool below one
 };
@@ -179,6 +180,7 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     o.depth = wl - bed + lift;
     o.flow = flow;
     o.warm = 0.0;
+    o.tarn = smoothstep(400.0, 800.0, wl - sea);
     if (biome_mode(b)) {
         o.warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[b].az2.z - pow(abs(gp.dir.y), 1.4) * 1.02 * climate_gradient(b));
     }
@@ -353,9 +355,11 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let shelf = exp(-max(i.depth, 0.0) * mix(0.045, 0.012, smoothstep(30000.0, 300000.0, dist)));
         scatter = mix(scatter, mix(vec3f(0.006, 0.030, 0.060), vec3f(0.035, 0.170, 0.150), shelf), i.warm);
     }
+    // a cirque lake: dark teal, the glacial flour in it scattering a little blue-green out of the depths
+    if (i.tarn > 0.0) { scatter = mix(scatter, mix(vec3f(0.018, 0.062, 0.066), vec3f(0.004, 0.024, 0.032), clamp(1.0 - exp(-i.depth * 0.15), 0.0, 1.0)), i.tarn); }
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-path * mix(0.42, 0.11, i.warm)), 0.0, 1.0);
+    let alpha = clamp(1.0 - exp(-path * mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn)), 0.0, 1.0);
     var a = max(alpha, fres);
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.

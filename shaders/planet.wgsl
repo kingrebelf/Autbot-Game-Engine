@@ -466,6 +466,9 @@ var<private> g_river_off: bool = false;
 var<private> g_mtn_off: bool = false;
 // How much of an alpine range the terrain point evaluated last is (0..1), for the far look of the ground.
 var<private> g_alp: f32 = 0.0;
+// and the alpine range's own value there (alpine3 as the layer has it: 0 in the hollows between its ridges, up to
+// 1.93 on them; 2 where it has none), for its glaciers
+var<private> g_alpv: f32 = 2.0;
 
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
@@ -608,7 +611,165 @@ fn broad_slope(first: u32, upto: u32, p: WPos) -> vec3f {
 
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
 // up = normalize(p). Twin of BodyData::height_layers.
+// ----------------------------------------------------------------- glaciers
+// Glaciers of the alpine ranges: tongues of ice that fill the hollows between the ridges of a range (alpine3, g_alpv,
+// near 0 there) where the air is cold enough, widest up in the cirques and cols and narrowing down the valley to a
+// snout, below which the valley floor is outwash gravel. Only the colour of the ground: no height changes. Per
+// vertex: (the ice's margin: over 0 on the ice, in alpine3's units; how far up the glacier, 0 at the snout and 1
+// where it is all firn, below 0 under the snout; alpine3's value; 1 = on a range at all). `alp` = g_alp, `temp` = the
+// climate's temperature (bodies with biomes), `hc` = climate_height, `forest` = the biome's woods (-1 without biomes).
+const GLAC_SNOUT_T: f32 = 0.12;
+fn glacier_field(b: u32, v: f32, alp: f32, temp: f32, hc: f32, slope: f32, forest: f32) -> vec4f {
+    if (alp < 0.3 || v > 1.0 || (body_flags(b) & 2u) == 0u) { return vec4f(-1.0, -1.0, v, 0.0); }
+    // (the snout lies where the place is a little warmer than the ice sheet's cold: GLAC_SNOUT_T; on a body without
+    // biomes, 350 m below its snow line)
+    var z = 1.0 - temp * (1.0 / GLAC_SNOUT_T);
+    if (!biome_mode(b)) {
+        let sl = PL.bodies[b].biome1.z;
+        z = (hc - (sl - 350.0)) * (1.0 / 350.0);
+    }
+    z = min(z, 1.2);
+    // the hollows it fills: wider up in the firn, narrowing to nothing at the snout (and the outwash's channel below)
+    let vth = 0.11 * clamp(z, 0.0, 1.0) + 0.01;
+    var f = vth - v;
+    // none off the strong part of a range, on the cliffs, or among trees
+    f -= 0.3 * (1.0 - smoothstep(0.35, 0.6, alp)) + 0.3 * smoothstep(0.30, 0.50, slope) + 0.5 * max(forest - 0.08, 0.0);
+    return vec4f(f, z, v, 1.0);
+}
+
+// ----------------------------------------------------------------- cirque lakes (tarns)
+// Small round lakes in bowls just below the crests of the alpine ranges. Twin of tarn_cell, tarn_site, tarn_level,
+// tarn_shape and tarn_blend in procgen.rs (see there): keep the numbers the same.
+const TARN_SEED: u32 = 0x7a2e5u;
+const TARN_CAP: u32 = 4u;
+const TARN_N: u32 = 11u;
+// A candidate place: the middle on the datum sphere and the up there, the radius of the water (0: no place) and
+// how far the point asked about is from it.
+struct TarnSite { c: WPos, up: vec3f, r0: f32, d: f32 };
+
+fn tarn_cell(cell: vec3i, s: u32, rad: f32) -> TarnSite {
+    var o = TarnSite(WPos(vec3i(0), vec3f(0.0)), vec3f(0.0, 1.0, 0.0), 0.0, 1e30);
+    let h = hash3(cell, s ^ TARN_SEED);
+    let j = vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (1024.0 / 1023.0) + 512.0;
+    let pos = vec3f(cell << vec3u(TARN_N)) + j;
+    let len = length(pos);
+    if (abs(len - rad) > 400.0) { return o; }
+    let up = pos / len;
+    let cs = up * rad;
+    let fl = floor(cs);
+    o.c = WPos(vec3i(fl), cs - fl);
+    o.up = up;
+    o.r0 = 55.0 + (55.0 / 3.0) * f32(h >> 30u);
+    return o;
+}
+
+fn tarn_site(b: u32, p: WPos) -> TarnSite {
+    let l = lattice(p, 1, TARN_N, vec3i(0));
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
+    let rad = PL.bodies[b].center.w;
+    var o = TarnSite(WPos(vec3i(0), vec3f(0.0)), vec3f(0.0, 1.0, 0.0), 0.0, 1e30);
+    for (var dz = 0; dz < 2; dz++) {
+        for (var dy = 0; dy < 2; dy++) {
+            for (var dx = 0; dx < 2; dx++) {
+                var t = tarn_cell(l.c + base + vec3i(dx, dy, dz), body_seed(b), rad);
+                if (t.r0 <= 0.0) { continue; }
+                t.d = length(vec3f(p.i - t.c.i) + (p.f - t.c.f));
+                if (t.d < 2.6 * t.r0 && t.d < o.d) { o = t; }
+            }
+        }
+    }
+    return o;
+}
+
+// The water level of the tarn at a candidate place, -1e30 if none lies there. (It asks the layers about another
+// place, at a detail fixed whatever the distance: the point's own globals are kept.)
+fn tarn_level(b: u32, t: TarnSite) -> f32 {
+    let k_wl = g_wl;
+    let k_alp = vec2f(g_alp, g_alpv);
+    let k_fl = g_rflow;
+    let k_fa = vec3f(g_rfall, g_rpool, g_rvar);
+    let k_tg = g_tribg;
+    let k_l = vec2f(g_lmin, g_tribd);
+    let k_cap = g_octcap;
+    let k_on = g_flow_on;
+    let k_off = vec3<bool>(g_river_off, g_trib_off, g_mtn_off);
+    g_lmin = 0.0;
+    g_tribd = 0.0;
+    g_octcap = TARN_CAP;
+    g_flow_on = false;
+    g_river_off = false;
+    g_trib_off = false;
+    g_mtn_off = false;
+    let s = terrain_layers_raw(b, t.c, t.up);
+    let a = g_alp;
+    g_wl = k_wl;
+    g_alp = k_alp.x;
+    g_alpv = k_alp.y;
+    g_rflow = k_fl;
+    g_rfall = k_fa.x;
+    g_rpool = k_fa.y;
+    g_rvar = k_fa.z;
+    g_tribg = k_tg;
+    g_lmin = k_l.x;
+    g_tribd = k_l.y;
+    g_octcap = k_cap;
+    g_flow_on = k_on;
+    g_river_off = k_off.x;
+    g_trib_off = k_off.y;
+    g_mtn_off = k_off.z;
+    let k = crest_k(b);
+    if (a < 0.6 || s.mtn < 700.0 * k || s.h < body_sea(b) + 1200.0 * k || s.hr - s.h > 0.5) { return -1e30; }
+    return s.h - 0.3 * t.r0;
+}
+
+// (the ground's height, its share of the place, the water's share) at x radii from a tarn's middle
+fn tarn_shape(x: f32, r0: f32, level: f32) -> vec3f {
+    var t = level + 4.0 * smoothstep(1.0, 1.3, x);
+    if (x < 1.0) { t = level - (6.0 + 0.2 * r0) * (1.0 - x * x); }
+    return vec3f(t, 1.0 - smoothstep(1.3, 2.6, x), 1.0 - smoothstep(1.15, 1.3, x));
+}
+
+fn tarn_blend(s0: LayerSums, t: f32, w: f32) -> LayerSums {
+    var s = s0;
+    let k = 1.0 - w;
+    s.h = s.h * k + w * t;
+    s.hr = s.hr * k + w * t;
+    s.mtn *= k;
+    s.rug *= k;
+    s.carve *= k;
+    s.mtn_r *= k;
+    s.rug_r *= k;
+    s.carve_r *= k;
+    s.tc *= k;
+    s.pm *= k;
+    s.pr *= k;
+    s.pbw *= k;
+    s.pbt *= k;
+    s.pc *= k;
+    return s;
+}
+
+// The recipe's layers at p, with the cirque lakes. Twin of BodyData::height_layers_reg.
 fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
+    var s = terrain_layers_raw(b, p, up);
+    // (nothing to look for off the alpine ranges and the high ground)
+    let k = crest_k(b);
+    if (k > 0.0 && g_alp > 0.25 && s.h > body_sea(b) + 200.0 * k) {
+        let t = tarn_site(b, p);
+        if (t.r0 > 0.0) {
+            let lv = tarn_level(b, t);
+            if (lv > -1e29) {
+                let g = tarn_shape(t.d / t.r0, t.r0, lv);
+                if (g.y > 0.0) { s = tarn_blend(s, g.x, g.y); }
+                if (g.z > 0.0) { g_wl += (lv - g_wl) * g.z; }
+            }
+        }
+    }
+    return s;
+}
+
+// The recipe's layers at p without the cirque lakes. Twin of BodyData::height_layers_raw.
+fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var h = PL.bodies[b].cam_f.w;
     var s = LayerSums(0.0, h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let sea = body_sea(b);
@@ -623,6 +784,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
+    g_alpv = 2.0;
     g_rflow = vec3f(0.0);
     g_rfall = 0.0;
     g_rpool = 0.0;
@@ -779,7 +941,7 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
-        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); g_alpv = v; }
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else if (noise == 6u) { v = em.x; }
         else if (noise == 7u) { v = em.w; }
