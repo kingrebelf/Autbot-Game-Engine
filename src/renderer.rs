@@ -432,6 +432,8 @@ pub struct RenderStats {
     /// terrain nodes drawn in the main view, by quadtree level (level 0 = smallest)
     #[serde(skip)]
     pub terrain_levels: [u32; 28],
+    /// (ground agent) terrain nodes per pipeline (full, no tributaries, no tributaries and steps) and with no river layer
+    pub terrain_pipelines: [u32; 4],
     /// terrain nodes submitted to the four shadow cascades
     #[serde(skip)]
     pub shadow_nodes: [u32; 4],
@@ -1720,9 +1722,9 @@ impl Renderer {
         let n_wnodes = f.water_nodes.len().min(MAX_NODES);
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
         // (ground agent) the lean pipelines (TRIB_CODE in planet.wgsl): the water's nodes for the full one first,
-        // and the terrain's in runs of the same pipeline, nearest first as they came
+        // and the terrain's grouped by pipeline, each group nearest first
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
-        let terrain_runs = if self.lowpoly { vec![(0, 0, n_nodes as u32)] } else { crate::terrain::Terrain::variant_runs(&f.nodes[..n_nodes]) };
+        let (terrain_sorted, terrain_runs) = if self.lowpoly { (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -1751,7 +1753,7 @@ impl Renderer {
             self.shape_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
             let s = &mut self.shape_slots;
             slotted = Some([
-                Self::slot_nodes(s, f.planets, &f.nodes[..n_nodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &terrain_sorted, &mut bake),
                 Self::slot_nodes(s, f.planets, &water_sorted, &mut bake),
                 Self::slot_nodes(s, f.planets, &f.shadow_nodes[..n_snodes], &mut bake),
             ]);
@@ -1766,7 +1768,7 @@ impl Renderer {
         }
         let (nodes_up, wnodes_up, snodes_up): (&[Node], &[Node], &[Node]) = match &slotted {
             Some(s) => (&s[0], &s[1], &s[2]),
-            None => (&f.nodes[..n_nodes], &water_sorted, &f.shadow_nodes[..n_snodes]),
+            None => (&terrain_sorted, &water_sorted, &f.shadow_nodes[..n_snodes]),
         };
         if n_nodes > 0 {
             q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(nodes_up));
@@ -2133,8 +2135,11 @@ impl Renderer {
         self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.terrain_levels = [0; 28];
+        self.stats.terrain_pipelines = [0; 4];
         for n in &f.nodes[..n_nodes] {
             self.stats.terrain_levels[((n.info >> 8) & 31).min(27) as usize] += 1;
+            self.stats.terrain_pipelines[crate::terrain::Terrain::variant(n)] += 1;
+            self.stats.terrain_pipelines[3] += (n.info & 0x4000 != 0) as u32;
         }
         self.stats.shadow_nodes = f.shadow_node_counts;
         self.stats.draw_calls = draws;

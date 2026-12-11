@@ -173,17 +173,23 @@ impl Terrain {
         }
     }
 
-    /// Runs of nodes, in their order (nearest first), that the same terrain pipeline draws: (variant, first, count).
-    pub fn variant_runs(nodes: &[Node]) -> Vec<(usize, u32, u32)> {
-        let mut runs: Vec<(usize, u32, u32)> = vec![];
-        for (i, n) in nodes.iter().enumerate() {
-            let v = Self::variant(n);
-            match runs.last_mut() {
-                Some(r) if r.0 == v => r.2 += 1,
-                _ => runs.push((v, i as u32, 1)),
+    /// The nodes of each terrain pipeline together, each group nearest first as they came: (the nodes,
+    /// [(variant, first, count)] for the groups that have any). One draw per group: drawing runs of the
+    /// nearest-first order, switching pipelines between them, cost more than the lean pipelines saved.
+    pub fn group_by_variant(nodes: &[Node]) -> (Vec<Node>, Vec<(usize, u32, u32)>) {
+        let mut groups: [Vec<Node>; 3] = Default::default();
+        for n in nodes {
+            groups[Self::variant(n)].push(*n);
+        }
+        let mut out = Vec::with_capacity(nodes.len());
+        let mut draws = vec![];
+        for (v, g) in groups.into_iter().enumerate() {
+            if !g.is_empty() {
+                draws.push((v, out.len() as u32, g.len() as u32));
+                out.extend(g);
             }
         }
-        runs
+        (out, draws)
     }
 
     /// The water's nodes, those for the full pipeline first, then those for the lean one (no tributaries, no
