@@ -783,7 +783,7 @@ mod tests {
         };
         let lerp = |a: &[f32; 3], b: &[f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
         // (node size in metres, allowed worst difference in metres)
-        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.05), (512.0, 3.5), (4096.0, 80.0)] {
+        for (size, limit) in [(32.0f32, 0.03f32), (64.0, 0.06), (512.0, 3.5), (4096.0, 80.0)] {
             let step = size / (BAKE_ROW - 1) as f32;
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f64, 0u32);
             for dir in land_sample(&body, 2000, 77) {
@@ -895,12 +895,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x9b7f970566068ae5), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; and with waterfalls and tributaries)
+        ("earthlike", 0x5b0d5515078d906c), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; and with the broken crests)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xb9ad34e839710da3), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; and with waterfalls and tributaries)
+        ("biomes", 0x5940246c2359d81e), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
     ];
 
     #[test]

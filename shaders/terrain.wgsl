@@ -320,6 +320,22 @@ fn crag3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, s: u32) -> vec3f {
     return w0 * m * (t1 * (0.55 + top) + 0.40 * t2);
 }
 
+// crest_breakup (planet.wgsl) at three points.
+fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f) -> vec3f {
+    let w = smoothstep(vec3f(300.0), vec3f(1100.0), mtn) * smoothstep(vec3f(100.0), vec3f(400.0), above);
+    var v = vec3f(0.0);
+    for (var o = 0u; o < 4u; o++) {
+        let f = crest_fade(800.0 * exp2(-f32(o)));
+        if (f <= 0.0) { break; }
+        let q = noise_octave3(p0, p1, p2, 1, 11u, o, s ^ CREST_SEED);
+        let x = vec3f(q.p.x, q.q.x, q.r.x);
+        let c = max(1.0 - 2.6 * abs(x), vec3f(0.0));
+        v -= f * c * c * (1.0 - 0.25 * f32(o));
+        if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; }
+    }
+    return min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
+}
+
 fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }
 
 // fbm3g (planet.wgsl) at three points.
@@ -620,6 +636,15 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 s_pc += abs(l.v.x * mf) * l.x.w;
             }
         }
+    }
+    // (the broken crests: see crest_breakup in planet.wgsl)
+    let ck = crest_k(b);
+    if (ck > 0.0 && any(s_mtn > vec3f(300.0 * ck)) && any(h > vec3f(sea + 100.0 * ck))) {
+        let d = ck * crest_breakup3(p0, p1, p2, body_seed(b), s_mtn / ck, (h - sea) / ck);
+        h += d;
+        s_hr += d;
+        s_mtn += d;
+        s_mtn_r += d;
     }
     if (shape_on(b)) {
         // The multipliers of a place change over hundreds of metres: the two neighbours one cell away

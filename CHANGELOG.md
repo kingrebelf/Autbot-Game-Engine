@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ragged mountain skylines
+- Far mountain ranges no longer stand against the sky as smooth outlines: their peaks and ridgelines are broken by
+  notches, cols and gully cuts, with a tooth here and there, in the ground itself (from the ground, from the air and
+  from orbit, and the same up close, where `query_terrain` and walking find them too).
+
 ### Sandstone arches, side views that keep the player in sight
 - Canyon country has natural arches: fins of banded red sandstone standing by the rims of benches and mesas with an
   opening worn through them, from small windows in thick fins to spans of 60 m under a thin bridge. They are sparse
