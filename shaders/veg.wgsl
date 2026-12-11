@@ -461,6 +461,18 @@ fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
     }
     return r;
 }
+// The normal `n` of the mesh at `q` carried through gz_shape (`c` = gz_shape(q)): the inverse transpose of its
+// Jacobian, from forward differences, times n.
+fn gz_shape_normal(q: vec3f, n: vec3f, c: vec3f, kind: u32, part: u32) -> vec3f {
+    let e = 0.004;
+    let jx = gz_shape(q + vec3f(e, 0.0, 0.0), kind, part) - c;
+    let jy = gz_shape(q + vec3f(0.0, e, 0.0), kind, part) - c;
+    let jz = gz_shape(q + vec3f(0.0, 0.0, e), kind, part) - c;
+    let m = cross(jy, jz) * n.x + cross(jz, jx) * n.y + cross(jx, jy) * n.z;
+    let det = dot(jx, cross(jy, jz));
+    if (dot(m, m) < 1e-20 || abs(det) < 1e-14) { return n; }
+    return normalize(m * sign(det));
+}
 // A big cat's neck and head pitched forward and down about the root of the neck (a, rest pose).
 fn gz_cat_neck(p: vec3f, a: vec3f) -> vec3f {
     let d = p - a;
@@ -489,13 +501,26 @@ fn gz_hunt(bits: u32, t: f32) -> vec3f {
     let chase = step(rand_u(bits * 41u + u32(i32(k) & 0xffff) * 977u), 0.6);
     return vec3f(fract(q), chase, P);
 }
-// where the hunters are along their line at u: 0 their lying-up place, 1 the middle of the herd
-fn gz_stalk(u: f32, chase: f32) -> f32 {
-    return (0.5 * smoothstep(0.22, 0.58, u) + chase * 0.8 * smoothstep(0.60, 0.645, u)) * (1.0 - smoothstep(0.72, 0.97, u));
+// Whether a hunt's chase ends in a kill, one chase in five: x this cycle, y the cycle before (the carcass of the
+// last one fades from the herd's place as the next begins). The prey is the herd's straggler (fauna.rs prey).
+fn gz_kill(bits: u32, t: f32, chase: f32) -> vec2f {
+    let P = 150.0 + 90.0 * rand_u(bits * 31u + 7u);
+    let k = i32(floor(t / P + rand_u(bits * 37u + 3u)));
+    let k0 = u32(k & 0xffff);
+    let k1 = u32((k - 1) & 0xffff);
+    let chase1 = step(rand_u(bits * 41u + k1 * 977u), 0.6);
+    return vec2f(chase * step(rand_u(bits * 59u + k0 * 613u), 0.2), chase1 * step(rand_u(bits * 59u + k1 * 613u), 0.2));
 }
-// how far the hunted herd has bolted at u (0..1 of its flight)
-fn gz_bolt(u: f32, chase: f32) -> f32 {
-    return chase * smoothstep(0.598, 0.65, u) * (1.0 - smoothstep(0.74, 0.98, u));
+// where the hunters are along their line at u: 0 their lying-up place, 1 the middle of the herd (after a kill they
+// stay at the carcass, a little past the middle, until near the end of the cycle)
+fn gz_stalk(u: f32, chase: f32, kill: f32) -> f32 {
+    return (0.5 * smoothstep(0.22, 0.58, u) + chase * 0.8 * smoothstep(0.60, 0.645, u)) * (1.0 - smoothstep(mix(0.72, 0.89, kill), mix(0.97, 0.995, kill), u));
+}
+// how long the hunters feed at a kill at u (0..1)
+fn gz_feed(u: f32, kill: f32) -> f32 { return kill * smoothstep(0.65, 0.69, u) * (1.0 - smoothstep(0.86, 0.89, u)); }
+// how far the hunted herd has bolted at u (0..1 of its flight); after a kill it keeps off until the hunters leave
+fn gz_bolt(u: f32, chase: f32, kill: f32) -> f32 {
+    return chase * smoothstep(0.598, 0.65, u) * (1.0 - smoothstep(mix(0.74, 0.90, kill), mix(0.98, 1.0, kill), u));
 }
 // how far the ground climbs along an animal's way in its hunt, m (fauna.rs hunted: the yaw bits, which a large
 // animal does not use): a hunter's from where it lies up to the middle of the herd, one of the herd's over its flight
@@ -824,6 +849,9 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let uvp = vec2f(uv.x - km * 10.0, uv.y);
         if (km != f32(rig)) { return o; }
         p = gz_shape(q0, kind, part) * scale;
+        // (a big cat is the hunters' mesh drawn much broader and rounder: its normals bent the same way, or the light
+        // falls on it as on the slim wolf's and every face of the mesh shows)
+        if (kind == 12u && !(part == 2u && q0.y > 0.97)) { n = gz_shape_normal(q0, nn, p / scale, kind, part); }
         if (bison) {
             var wool = gz_bison_wool(q0, part) * select(1.0, select(2.0, 0.0, kind == 6u), kind != 2u);
             if (kind == 8u && (part == 12u || part == 1u)) {
@@ -884,32 +912,51 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         walk = mix(walk, 1.0, back * smoothstep(0.02, 0.1, mem.z));
         face = mix(face, select(md, -md, back > 0.5), mw);
         var hunting = 0.0;
+        var feed = 0.0;
+        var lie = 0.0;
+        // (the herd's straggler, which a chase that ends in a kill runs down: fauna.rs prey marks it in its position)
+        let prey = !hunter && (bitcast<u32>(ipos.x) & 1u) == 1u;
         let hb = (packed >> 19u) & 127u;
         if (hb != 0u) {
             // a hunt: the hunters creep up and (if it comes to it) dash in; their herd looks up, then bolts away from
             // them, and drifts back once they have gone back to where they lie up
             let hu = gz_hunt(hb, t);
+            let kl = gz_kill(hb, t, hu.y);
             let ho = gz_hunt_off(hb);
             let hd = normalize(ho);
             let dt_u = 0.25 / hu.z;
             var hm = vec2f(0.0);
             var hv = 0.0;
             if (hunter) {
-                let s0 = gz_stalk(hu.x, hu.y);
+                let s0 = gz_stalk(hu.x, hu.y, kl.x);
                 hm = -ho * s0;
                 off.y += gz_rise(packed) * s0;
-                hv = length(ho) * (s0 - gz_stalk(hu.x - dt_u, hu.y)) / 0.25;
-                // (creeping, the body low and the head forward; facing the herd at rest)
-                hunting = smoothstep(0.2, 0.25, hu.x) * (1.0 - smoothstep(0.58, 0.6, hu.x));
+                hv = length(ho) * (s0 - gz_stalk(hu.x - dt_u, hu.y, kl.x)) / 0.25;
+                // (creeping, the body low and the head forward; facing the herd at rest; crouched over a kill)
+                feed = gz_feed(hu.x, kl.x);
+                hunting = max(smoothstep(0.2, 0.25, hu.x) * (1.0 - smoothstep(0.58, 0.6, hu.x)), feed);
                 face = mix(face, select(hd, -hd, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
                 if (abs(hv) < 0.02) { a = mix(a, fa_head(-hd), 0.8 * (1.0 - fled)); }
+            } else if (prey && kl.x > 0.5) {
+                // the straggler, run down: it bolts the way the herd does but the hunters reach it a little past the
+                // herd's middle, where it goes down and lies until they leave, then fades (and is back in the herd,
+                // fading in, as the next cycle starts)
+                let fl = 0.3 * length(ho);
+                let v0 = smoothstep(0.598, 0.645, hu.x);
+                hm = -hd * fl * v0;
+                off.y += gz_rise(packed) * (fl / 45.0) * v0;
+                hv = fl * (v0 - smoothstep(0.598, 0.645, hu.x - dt_u)) / 0.25;
+                al = max(al, smoothstep(0.50, 0.58, hu.x));
+                face = mix(face, -hd, step(0.02, abs(hv)) * (1.0 - fled));
+                lie = smoothstep(0.638, 0.668, hu.x);
+                gone = max(gone, smoothstep(0.86, 0.90, hu.x));
             } else {
                 let hj = fa_rot2(-hd, jit * 0.8);
-                let b0 = gz_bolt(hu.x, hu.y);
+                let b0 = gz_bolt(hu.x, hu.y, kl.x);
                 hm = hj * 45.0 * b0;
                 off.y += gz_rise(packed) * b0;
-                hv = 45.0 * (b0 - gz_bolt(hu.x - dt_u, hu.y)) / 0.25;
-                al = max(al, smoothstep(0.50, 0.58, hu.x) * (1.0 - smoothstep(0.78, 0.86, hu.x)));
+                hv = 45.0 * (b0 - gz_bolt(hu.x - dt_u, hu.y, kl.x)) / 0.25;
+                al = max(al, smoothstep(0.50, 0.58, hu.x) * (1.0 - smoothstep(mix(0.78, 0.92, kl.x), mix(0.86, 0.98, kl.x), hu.x)));
                 face = mix(face, select(-hj, hj, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
             }
             off += vec3f(hm.x, 0.0, hm.y);
@@ -919,7 +966,11 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             fled = max(fled, step(0.1, abs(hv)));
         }
         // (deer, small deer and hunters slip out of sight into cover; the herds of the open stay in view)
-        if (kind == 0u || kind == 3u || kind == 4u || hunter) { gone = smoothstep(0.7, 1.0, max(fl, mem.z)); }
+        if (kind == 0u || kind == 3u || kind == 4u || hunter) { gone = max(gone, smoothstep(0.7, 1.0, max(fl, mem.z))); }
+        if (prey && hb != 0u) {
+            let hu0 = gz_hunt(hb, t);
+            gone = max(gone, gz_kill(hb, t, hu0.y).y * (1.0 - smoothstep(0.0, 0.04, hu0.x)));
+        }
         graze *= 1.0 - max(al, fled);
         a = fa_head(normalize(mix(fa_dir(a), face, fled) + face * 1e-3));
         off += vec3f(flee.x, 0.0, flee.y);
@@ -952,7 +1003,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             // (a bison carries its head low already: it only has to drop it to the grass, or lift it a little)
             if (bison) { down = 0.9 * graze + (1.0 - graze) * (0.06 * sin(t * 0.4 + ph) * (1.0 - al) - 0.18 * al) - 0.15 * run; }
             // (a hunter carries its head level, lower on the stalk)
-            if (hunter) { down = 0.10 * sin(t * 0.3 + ph) * (1.0 - al) + 0.35 * hunting + 0.1 * run; }
+            if (hunter) { down = 0.10 * sin(t * 0.3 + ph) * (1.0 - al) + 0.35 * hunting + 0.1 * run + 0.55 * feed; }
             // (a big cat walks with its head low, nodding at each step)
             if (kind == 12u) { down += step_ * (0.10 + 0.07 * sin(wp * 12.566371)); }
             // (a deer's neck bends rather than hinges: its foot, deep in the shoulders, keeps the chest's line and the
@@ -1009,6 +1060,12 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let hip = vec3f(0.0, select(0.8, 0.6, hunter), 0.0) * scale;
         p = fa_rx(p - hip, rock) + hip;
         n = fa_rx(n, rock);
+        if (lie > 0.0) {
+            // (the prey, down: rolled onto its side, the legs out)
+            let hc = vec3f(0.0, 0.75 * scale, 0.0);
+            p = fa_rz(p - hc, 1.45 * lie) + hc - vec3f(0.0, 0.55 * scale * lie, 0.0);
+            n = fa_rz(n, 1.45 * lie);
+        }
         if (tinted) {
             // the coat (the mesh colour is the pattern: r pale underside, g white, b dark)
             var coat = vec3f(0.31, 0.22, 0.155);

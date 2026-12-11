@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Hunts that end, a smoother big cat, a soft aurora from orbit
+- One chase in five now ends in a kill: the hunters run down a straggler a little past the herd's middle, it goes
+  down, and they stay crouched over it for a while before walking back; the herd settles. No blood.
+- The big cat up close is smoother: its shading follows its round head, shoulders and haunches, and the body, neck,
+  head and legs have more segments.
+- From orbit the aurora at the limb is a soft curtain of glow along the oval instead of a stepped ribbon of blocks.
+
 ### Sun rays through cloud gaps, city lights from orbit, finer rain on puddles
 - Crepuscular rays: with the sun low and the sky broken by clouds (or by hills and trees), shafts of light fan out
   from the sun through the gaps, with dark shafts behind what blocks it. They show only when the sun is on or near

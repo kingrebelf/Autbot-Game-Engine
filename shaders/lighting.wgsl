@@ -715,8 +715,11 @@ const AUR_SKY: f32 = 0.05;
 // and seen from orbit, against the night side (the eye is adapted to the day side there)
 const AUR_ORBIT: f32 = 3.0;
 
-// The curtains' light at `pb` (unit vector, body frame) `f` of the way up (0 lower edge .. 1 top).
-fn aurora_emit(pb: vec3f, f: f32, tm: f32) -> vec3f {
+// The curtains' light at `pb` (unit vector, body frame) `f` of the way up (0 lower edge .. 1 top). `blur` (degrees
+// of latitude) widens the sheets, keeping their light, and `orb` (0..1, seen from orbit) evens out the rays and
+// softens the lower edge: from far off the shells the curtains are sampled on, and the rays across them, would
+// otherwise show as steps and blocks.
+fn aurora_emit(pb: vec3f, f: f32, tm: f32, blur: f32, orb: f32) -> vec3f {
     let lat = degrees(asin(clamp(abs(pb.y), 0.0, 1.0)));
     if (lat < 58.0 || lat > 78.0) { return vec3f(0.0); }
     let lon = atan2(pb.z, pb.x);
@@ -724,16 +727,20 @@ fn aurora_emit(pb: vec3f, f: f32, tm: f32) -> vec3f {
     let q = pb.xz * 14.0;
     let w1 = fbm(q + vec2f(tm * 0.004, -tm * 0.003), 2u, 131u);
     let w2 = vnoise_d(q * 3.1 + vec2f(-tm * 0.011, tm * 0.009), 132u).x;
-    let d0 = lat - (66.5 + 2.6 * w1 + 0.7 * w2);
-    let d1 = lat - (70.0 + 1.8 * w1 - 0.9 * w2);
-    let wd = 0.28 + 0.30 * f;
-    let sheet = exp(-d0 * d0 / (wd * wd)) + 0.55 * exp(-d1 * d1 / (wd * wd)) + 0.05 * exp(-d0 * d0 / 4.0);
-    // rays: fine streaks along each sheet, drifting, and brighter stretches that come and go
+    // (from orbit the small quick folds are lost in the glow: the sheets follow the broad swings only)
+    let w2o = w2 * (1.0 - 0.75 * orb);
+    let d0 = lat - (66.5 + 2.6 * w1 + 0.7 * w2o);
+    let d1 = lat - (70.0 + 1.8 * w1 - 0.9 * w2o);
+    let wd0 = 0.28 + 0.30 * f;
+    let wd2 = wd0 * wd0 + blur * blur;
+    let sheet = (exp(-d0 * d0 / wd2) + 0.55 * exp(-d1 * d1 / wd2)) * (wd0 * inverseSqrt(wd2)) + 0.05 * exp(-d0 * d0 / (4.0 + blur * blur));
+    // rays: fine streaks along each sheet, drifting, and brighter stretches that come and go (from orbit, their mean)
     let ray = 0.5 + 0.5 * sin(lon * 260.0 + 4.0 * w2 + tm * 0.25);
+    let rays = mix(mix(1.0, ray * ray, 0.65), 0.594, orb);
     let surge = smoothstep(-0.5, 0.6, vnoise_d(q * 0.8 + vec2f(tm * 0.006, 0.0), 133u).x);
-    let green = vec3f(0.12, 1.0, 0.38) * smoothstep(0.0, 0.05, f) * exp(-3.2 * f);
-    let red = vec3f(1.0, 0.10, 0.22) * 0.22 * smoothstep(0.35, 0.75, f) * (1.0 - smoothstep(0.85, 1.0, f));
-    return (green + red) * sheet * mix(1.0, ray * ray, 0.65) * (0.25 + 0.75 * surge);
+    let green = vec3f(0.12, 1.0, 0.38) * smoothstep(0.0, 0.05 + 0.30 * orb, f) * exp(-3.2 * f);
+    let red = vec3f(1.0, 0.10, 0.22) * 0.22 * smoothstep(0.35, 0.75, f) * (1.0 - smoothstep(0.85 - 0.35 * orb, 1.0, f));
+    return (green + red) * sheet * rays * (0.25 + 0.75 * surge);
 }
 
 // The aurora's light along the view ray `dir` up to `t_max` (render frame, from the camera). `jitter` 0..1 moves
@@ -749,6 +756,7 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
     let cc = dot(c, c);
     var col = vec3f(0.0);
     let n = 10;
+    let orb = G.space.w;
     for (var k = 0; k < n; k++) {
         let f = (f32(k) + jitter) / f32(n);
         let rs = r0 + lo + (hi - lo) * f;
@@ -763,8 +771,12 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
             let dk = 1.0 - smoothstep(-0.25, 0.05, dot(up, G.sun_true.xyz));
             if (dk <= 0.0) { continue; }
             // (a sheet seen slantwise is a longer path through it)
-            let slant = 1.0 / max(abs(dot(dir, up)), 0.15);
-            col += aurora_emit(up * rot, f, tm) * slant * dk;
+            let cs = abs(dot(dir, up));
+            let slant = 1.0 / max(cs, 0.15);
+            // from orbit: blur each sheet over the ground the ray crosses between two shells (long near the limb)
+            // and over the pixel, so neither the shells nor the pixels show
+            let blur = orb * 57.3 * ((hi - lo) / f32(n) * 1.8 / max(cs, 0.04) + t * G.screen.w * 2.0) / rs;
+            col += aurora_emit(up * rot, f, tm, blur, orb) * slant * dk;
         }
     }
     return col / f32(n);

@@ -548,7 +548,10 @@ animal that one of them scared off stays away, wary and not grazing (deer and hu
 hunters lie from the herd's middle), from which the shader times a cycle of 2.5 to 4 minutes (`gz_hunt`): the
 hunters stand and look about, creep half way in, low, and in three cycles in five dash on through the herd's place,
 then walk back; the herd looks up during the stalk and bolts 45 m away from them at the dash, drifting back as they
-leave. The shader has no terrain, so it moves them in a straight climb: each carries the rise of its way (`fauna::hunted`,
+leave. One chase in five ends in a kill (`gz_kill`): the herd's straggler (the animal placed at its middle, marked in
+the lowest bit of its position's x, `fauna::prey`) bolts with the herd but is run down a little past the middle, goes
+down on its side and lies there while the hunters crouch over it, heads down; near the end of the cycle they walk back
+and it fades, the herd keeping off until they have gone, and it fades in again in the herd as the next cycle starts. No blood or wounds. The shader has no terrain, so it moves them in a straight climb: each carries the rise of its way (`fauna::hunted`,
 in the yaw bits a large animal does not use), and the side the hunters lie up on is the one of eight round the herd
 whose ground keeps within 1 m of such a line (`HUNT_LINE_BUMP`; a herd with none has no hunters). Zebras and wild asses use the deer's build drawn as a horse (deep barrel, thick neck, long head, long tail;
 zebra stripes per pixel), elk, caribou, small deer and mountain goats the deer's build with their own proportions;
