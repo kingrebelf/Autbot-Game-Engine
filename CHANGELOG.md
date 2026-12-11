@@ -8,6 +8,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
   uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
 - Fallen leaves under a tree on a shore stop at the water's edge.
+- Animals keep the season of their own place: where winters are cold the ducks, herons, fish and insects are gone
+  from the frozen water and the snow, and the deer, elk, caribou, musk-oxen and wolves wear paler, thicker winter
+  coats; skeins of birds pass in spring and autumn and are few in a cold winter; in the tropical dry season there
+  are fewer insects and the savanna's herds gather by the water; in spring some herds have young at heel.
 - Near grass now follows its own place's season as well, so the grass and the trees round it turn, go to straw
   and green up together.
 
