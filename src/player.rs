@@ -51,6 +51,8 @@ pub struct Env<'a> {
     pub colliders: &'a [(DVec3, f32)],
     /// rock arches near the player (stood on, walked under, pushed out of)
     pub arches: &'a [crate::arches::Arch],
+    /// sea stacks near the player
+    pub stacks: &'a [crate::seastacks::Stack],
     /// what the other bodies add to gravity at the player (m/s^2, body frame), see `Cosmos::tide`
     pub tide: DVec3,
     /// spin of the body in its own frame, rad/s
@@ -69,7 +71,7 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
+        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -344,11 +346,14 @@ impl Player {
                         self.vel -= up * self.vel.dot(up);
                     }
                 }
+                for s in env.stacks {
+                    p = s.push(p, self.radius, self.eye_height + 0.1);
+                }
                 let pd = p.normalize();
                 let alt = p.length() - r0;
                 let terrain = ground(p);
-                // standing on an arch: its top is the ground there
-                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).fold(f64::MIN, |m, r| m.max(alt + r as f64));
+                // standing on an arch or a stack: its top is the ground there
+                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
                 let on_rock = rock > terrain;
                 let gh = terrain.max(rock);
                 // a walker within 5 cm of the ground stands on it; a swimmer only touches the bed when down on it
@@ -546,7 +551,7 @@ mod tests {
         let up = dir;
         let ez = ex.cross(up);
         let h0 = body.height_dir(dir, &[]) as f64;
-        let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 16.0, variant: 4 };
+        let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 16.0, variant: 4, sea: false, tint: [1.0; 3] };
         let (hl, hgt, _) = arch.dims();
         let arches = [arch];
         let e = Env { arches: &arches, ..env() };

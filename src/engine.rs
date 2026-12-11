@@ -740,6 +740,7 @@ impl Engine {
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
         let arches = self.arches.near(self.player.pos, 150.0);
+        let stacks = self.arches.near_stacks(self.player.pos, 150.0);
         let env = Env {
             body: &data,
             stamps: &stamps,
@@ -747,6 +748,7 @@ impl Engine {
             forest: Some(&self.forest),
             colliders: &colliders,
             arches: &arches,
+            stacks: &stacks,
             tide,
             spin: self.cosmos.spin(fb),
             gravity_scale: self.settings.gravity_scale as f64,
@@ -1487,21 +1489,47 @@ impl Engine {
         };
         let lights = crate::lights::pick(lights);
         self.lights_drawn = lights.len();
-        // sandstone arches (AUDIT W11): placed rock, drawn with the entities, the near mesh within 700 m
+        // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             let cam = self.player.eye();
             let list = self.arches.near(cam, self.arches.reach);
-            if !list.is_empty() && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0)) {
-                let meshes: Vec<(String, crate::treegen::Mesh)> = (0..crate::arches::VARIANTS).flat_map(|v| (0..2).map(move |l| (crate::arches::mesh_name(v, l), crate::arches::mesh(v, l)))).collect();
+            let stacks = self.arches.near_stacks(cam, self.arches.reach);
+            if (!list.is_empty() || !stacks.is_empty()) && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0, false)) {
+                let mut meshes: Vec<(String, crate::treegen::Mesh)> = vec![];
+                for l in 0..2 {
+                    for v in 0..crate::arches::VARIANTS {
+                        meshes.push((crate::arches::mesh_name(v, l, false), crate::arches::mesh(v, l, false)));
+                    }
+                    for v in crate::arches::SEA_VARIANTS {
+                        meshes.push((crate::arches::mesh_name(v, l, true), crate::arches::mesh(v, l, true)));
+                    }
+                    for v in 0..crate::seastacks::VARIANTS {
+                        meshes.push((crate::seastacks::mesh_name(v, l), crate::seastacks::mesh(v, l)));
+                        meshes.push((crate::seastacks::foam_name(v, l), crate::seastacks::foam_mesh(v, l)));
+                    }
+                }
                 self.renderer.add_entity_meshes(&meshes);
             }
-            for a in &list {
-                let d = a.base.distance(cam);
-                let Some(&mesh) = self.renderer.ent_meshes.get(&crate::arches::mesh_name(a.variant as usize, if d < 700.0 { 0 } else { 1 })) else { continue };
-                let (rot, scale) = a.frame();
-                let rel = (b2r * a.base + center).as_vec3();
+            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3]| {
+                let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
+                let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0; 4] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0; 4] } });
+            };
+            for a in &list {
+                let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
+                let (rot, scale) = a.frame();
+                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint);
+            }
+            for s in &stacks {
+                let d = s.base.distance(cam);
+                let lod = if d < 700.0 { 0 } else { 1 };
+                let (rot, scale) = s.frame();
+                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint);
+                // the white water round its foot (a metre tall whatever the stack's size)
+                if d < 4000.0 {
+                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3]);
+                }
             }
         }
         // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
