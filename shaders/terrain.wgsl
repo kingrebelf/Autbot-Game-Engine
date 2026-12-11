@@ -528,7 +528,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             let xr = max(land + l.w.w - sea, vec3f(0.0));
             let upr = smoothstep(vec3f(8.0 * l.x.x), vec3f(16.0 * l.x.x), xr * xr / (xr + 4.0 * l.x.x)) * trib_near();
             var trib = and3(and3(reach, abs(sd0) <= vec3f(900.0)), upr > vec3f(0.0));
-            if (!g_trib_off && any(trib)) {
+            if (TRIB_CODE && !g_trib_off && any(trib)) {
                 let allow = smoothstep(vec3f(-l.v.y), vec3f(0.0), side * select(vec3f(-1.0), vec3f(1.0), sel >= vec3f(0.0))) * (1.0 - smoothstep(vec3f(550.0), vec3f(900.0), abs(sd0))) * smoothstep(vec3f(0.45), vec3f(0.60), abs(sel)) * upr;
                 trib = and3(trib, allow > vec3f(0.0));
                 if (any(trib)) {
@@ -644,7 +644,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
     let node = nodes[ni];
-    let b = (node.info >> 4u) & 15u;
+    let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
     g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;

@@ -21,6 +21,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   lace of bubbles and a plunge pool's foam runs off downstream in streaks (no more square cells of white).
 - Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
 - The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
+- The water's features cost less where they are not needed: the ground and the water far from tributaries and
+  waterfalls, and the sea below a whitecap wind, are drawn with lean shaders that leave that work out (no change in the picture).
 
 ### Light in the sky: rainbows, aurora, glowing clouds at dusk
 - A rainbow shows in falling rain or just after it (the air stays wet a few minutes and the bow fades as it dries),

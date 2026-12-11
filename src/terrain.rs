@@ -17,6 +17,8 @@ pub const RANGE_MULT: f64 = 6.0;
 /// Nodes wider than this draw no river water: their grid is too coarse to hold a channel (a river is
 /// at most some 40 m wide), so from far off a river shows as its bed.
 const RIVER_WATER_ARC: f64 = 1100.0;
+/// The wind setting from which the sea has whitecaps (`wcap` in water.wgsl starts at 1.05).
+pub const WHITECAP_WIND: f32 = 1.05;
 /// Target size of the smallest node in metres (one grid cell is 1/32 of it).
 pub const LEAF_TARGET: f64 = 32.0;
 
@@ -29,7 +31,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | no tributary on it << 3 | body << 4 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
+    /// face | no tributary on it << 3 | body << 4 (bits 4-6) | no waterfall step on it << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -137,7 +139,7 @@ impl Terrain {
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
         // line than the points are apart (and the land there carries water)
         let mut river = false;
-        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, mf: 0.0, fall: 0.0 }; 9];
+        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0 }; 9];
         for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             found[i] = r;
@@ -148,16 +150,53 @@ impl Terrain {
         let margin = 25.0 + arc as f32 * 0.12;
         // + canopy layer on top
         // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it, 3 no tributary
-        // the shaders draw does)
+        // the shaders draw does, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)
         let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
+        let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
         self.bounds.insert(key, b);
         b
+    }
+
+    /// Which terrain pipeline draws a node: 0 the full shader, 1 without the tributaries (bit 3 of its info),
+    /// 2 without the tributaries and the waterfall steps (bits 3 and 7). See TRIB_CODE in planet.wgsl.
+    pub fn variant(n: &Node) -> usize {
+        match (n.info & 8 != 0, n.info & 0x80 != 0) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        }
+    }
+
+    /// Runs of nodes, in their order (nearest first), that the same terrain pipeline draws: (variant, first, count).
+    pub fn variant_runs(nodes: &[Node]) -> Vec<(usize, u32, u32)> {
+        let mut runs: Vec<(usize, u32, u32)> = vec![];
+        for (i, n) in nodes.iter().enumerate() {
+            let v = Self::variant(n);
+            match runs.last_mut() {
+                Some(r) if r.0 == v => r.2 += 1,
+                _ => runs.push((v, i as u32, 1)),
+            }
+        }
+        runs
+    }
+
+    /// The water's nodes, those for the full pipeline first, then those for the lean one (no tributaries, no
+    /// waterfall steps and no white water: WATER_FX in water.wgsl), and how many take the full one. With the wind
+    /// up to the whitecaps every node takes the full one.
+    pub fn group_water(nodes: &[Node], wind: f32) -> (Vec<Node>, u32) {
+        if wind > WHITECAP_WIND {
+            return (nodes.to_vec(), nodes.len() as u32);
+        }
+        let (mut full, lean): (Vec<Node>, Vec<Node>) = nodes.iter().partition(|n| Self::variant(n) < 2);
+        let n = full.len() as u32;
+        full.extend(lean);
+        (full, n)
     }
 
     /// Order nodes nearest first, so that near ground fills the depth buffer before the ground

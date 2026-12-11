@@ -401,6 +401,8 @@ pub struct Renderer {
     p_grass_prep: [wgpu::ComputePipeline; 2],
     /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
     p_terrain: [wgpu::RenderPipeline; 4],
+    /// (ground agent) the terrain without the tributaries, and without them and the waterfall steps, [plain, shaped]
+    p_terrain_lean: [[wgpu::RenderPipeline; 2]; 2],
     p_terrain_shadow: [wgpu::RenderPipeline; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
@@ -412,6 +414,9 @@ pub struct Renderer {
     p_sky: wgpu::RenderPipeline,
     p_water_pre: [wgpu::RenderPipeline; 2],
     p_water: [wgpu::RenderPipeline; 2],
+    /// (ground agent) the water without tributaries, waterfall steps and white water, [plain, shaped]
+    p_water_pre_lean: [wgpu::RenderPipeline; 2],
+    p_water_lean: [wgpu::RenderPipeline; 2],
     p_ent: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
@@ -441,6 +446,11 @@ pub struct RenderStats {
     /// Camera-view tree instances per LOD.
     pub tree_lod_instances: [u32; 4],
 }
+
+/// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
+/// tributaries, and without them and the waterfall steps; the water without all three and its white water.
+pub const TERRAIN_LEAN: [&[(&str, f64)]; 2] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)]];
+pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("WATER_FX", 0.0)];
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
     let full = if with_common { format!("{}
@@ -1043,45 +1053,52 @@ impl Renderer {
                       targets: &[Option<wgpu::ColorTargetState>],
                       primitive: wgpu::PrimitiveState,
                       depth: Option<wgpu::DepthStencilState>,
-                      ms: wgpu::MultisampleState| {
+                      ms: wgpu::MultisampleState,
+                      constants: &[(&str, f64)]| {
+            let co = || wgpu::PipelineCompilationOptions { constants, ..Default::default() };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(l),
-                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
+                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: co(), buffers },
                 primitive,
                 depth_stencil: depth,
                 multisample: ms,
-                fragment: fs_entry.map(|e| wgpu::FragmentState { module: m, entry_point: Some(e), compilation_options: Default::default(), targets }),
+                fragment: fs_entry.map(|e| wgpu::FragmentState { module: m, entry_point: Some(e), compilation_options: co(), targets }),
                 multiview_mask: None,
                 cache: None,
             })
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false)));
-        let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1)];
-        let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true));
-        let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
+        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
+        let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])];
+        let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
+        let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
         let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
-        let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true));
-        let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false));
-        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1);
-        let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
-        let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false));
-        let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false));
+        let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true), &[]);
+        let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]);
+        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
+        let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
+        let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
-        let p_water_pre = [render("water depth", &l_nodes, &m_water, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false)), render("water depth", &l_nodes, &m_water_s, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false))];
-        let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false)), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false))];
-        let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false));
+        let p_water_pre = [render("water depth", &l_nodes, &m_water, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[]), render("water depth", &l_nodes, &m_water_s, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[])];
+        let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[])];
+        // (ground agent) lean pipelines for the nodes that need no tributaries, no waterfall steps or no white water
+        // (TRIB_CODE in planet.wgsl, Terrain::variant): the same modules with switches off
+        let p_terrain_lean = [TERRAIN_LEAN[0], TERRAIN_LEAN[1]].map(|c| [&m_terrain, &m_terrain_s].map(|m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), c)));
+        let p_water_pre_lean = [&m_water, &m_water_s].map(|m| render("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN));
+        let p_water_lean = [&m_water, &m_water_s].map(|m| render("water lean", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), WATER_LEAN));
+        let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
-        let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false));
-        let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1);
+        let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1, &[]);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
-        let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1);
+        let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
 
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
@@ -1204,6 +1221,7 @@ impl Renderer {
             p_skybake,
             p_grass_prep,
             p_terrain,
+            p_terrain_lean,
             p_terrain_shadow,
             p_veg,
             p_veg_shadow,
@@ -1215,6 +1233,8 @@ impl Renderer {
             p_sky,
             p_water_pre,
             p_water,
+            p_water_pre_lean,
+            p_water_lean,
             p_ent,
             p_ent_shadow,
             p_text,
@@ -1337,7 +1357,7 @@ impl Renderer {
     fn slot_nodes(slots: &mut crate::shape::BakeSlots, planets: &[u8], nodes: &[Node], bake: &mut Vec<Node>) -> Vec<Node> {
         let mut out = nodes.to_vec();
         for n in &mut out {
-            let b = ((n.info >> 4) & 15) as usize;
+            let b = ((n.info >> 4) & 7) as usize;
             // Body::shape0.x (see planet.wgsl): the shape field of this body is on
             let on = planets.get(b * 272 + 240..b * 272 + 244).is_some_and(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]) != 0.0);
             if !on {
@@ -1699,6 +1719,10 @@ impl Renderer {
         let n_nodes = f.nodes.len().min(MAX_NODES);
         let n_wnodes = f.water_nodes.len().min(MAX_NODES);
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
+        // (ground agent) the lean pipelines (TRIB_CODE in planet.wgsl): the water's nodes for the full one first,
+        // and the terrain's in runs of the same pipeline, nearest first as they came
+        let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
+        let terrain_runs = if self.lowpoly { vec![(0, 0, n_nodes as u32)] } else { crate::terrain::Terrain::variant_runs(&f.nodes[..n_nodes]) };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -1728,7 +1752,7 @@ impl Renderer {
             let s = &mut self.shape_slots;
             slotted = Some([
                 Self::slot_nodes(s, f.planets, &f.nodes[..n_nodes], &mut bake),
-                Self::slot_nodes(s, f.planets, &f.water_nodes[..n_wnodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &water_sorted, &mut bake),
                 Self::slot_nodes(s, f.planets, &f.shadow_nodes[..n_snodes], &mut bake),
             ]);
             if !bake.is_empty() {
@@ -1742,7 +1766,7 @@ impl Renderer {
         }
         let (nodes_up, wnodes_up, snodes_up): (&[Node], &[Node], &[Node]) = match &slotted {
             Some(s) => (&s[0], &s[1], &s[2]),
-            None => (&f.nodes[..n_nodes], &f.water_nodes[..n_wnodes], &f.shadow_nodes[..n_snodes]),
+            None => (&f.nodes[..n_nodes], &water_sorted, &f.shadow_nodes[..n_snodes]),
         };
         if n_nodes > 0 {
             q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(nodes_up));
@@ -2010,11 +2034,19 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
-                pass.set_pipeline(&self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1]);
                 pass.set_bind_group(2, &self.bg_terrain, &[]);
                 pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_nodes as u32);
+                let mut bound = usize::MAX;
+                for &(v, first, count) in &terrain_runs {
+                    if v != bound {
+                        let p = if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
+                        pass.set_pipeline(p);
+                        bound = v;
+                    }
+                    pass.draw_indexed(0..self.grid_index_count, 0, first..first + count);
+                    draws += 1;
+                }
             }
             self.perf.gpu_mark_rp(&mut pass, "grass");
             if n_tufts > 0 {
@@ -2035,10 +2067,20 @@ impl Renderer {
             if n_wnodes > 0 {
                 pass.set_bind_group(2, &self.bg_water, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.set_pipeline(&self.p_water_pre[f.shaped as usize]);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
-                pass.set_pipeline(&self.p_water[f.shaped as usize]);
-                pass.draw_indexed(0..self.grid_index_count, 0, 0..n_wnodes as u32);
+                // (the full pipeline's nodes first, then the lean one's: see group_water. Both passes of a node must
+                // come from the same pipeline, for the colour pass draws at depth-equal.)
+                let sh = f.shaped as usize;
+                let n_full = n_wfull.min(n_wnodes as u32);
+                for (full, lean) in [(&self.p_water_pre[sh], &self.p_water_pre_lean[sh]), (&self.p_water[sh], &self.p_water_lean[sh])] {
+                    if n_full > 0 {
+                        pass.set_pipeline(full);
+                        pass.draw_indexed(0..self.grid_index_count, 0, 0..n_full);
+                    }
+                    if n_full < n_wnodes as u32 {
+                        pass.set_pipeline(lean);
+                        pass.draw_indexed(0..self.grid_index_count, 0, n_full..n_wnodes as u32);
+                    }
+                }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
             if n_parts > 0 {

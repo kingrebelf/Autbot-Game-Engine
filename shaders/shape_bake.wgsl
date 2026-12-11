@@ -12,7 +12,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     // (the list ends with a node that has no place: the last workgroup runs past the end)
     if (slot == SHAPE_NO_SLOT) { return; }
     let t = gid.x % SHAPE_TEXELS;
-    let b = (node.info >> 4u) & 15u;
+    let b = (node.info >> 4u) & 7u;
     let gp = node_grid(node, vec2f(f32(t % SHAPE_ROW), f32(t / SHAPE_ROW)) * 2.0);
     // the full recipe, as the CPU has it: what is stored must not depend on where the camera was
     g_lmin = 0.0;

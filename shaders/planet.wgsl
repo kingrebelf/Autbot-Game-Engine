@@ -433,9 +433,17 @@ var<private> g_alp: f32 = 0.0;
 const RIVER_GMIN: f32 = 1.2e-4;
 const RIVER_BANK: f32 = 1.2;
 
+// Pipeline-overridable switches. The renderer builds lean terrain and water pipelines with them off and draws
+// with those the nodes that need none of it (bits 3 and 7 of a node's info, set on the CPU: no tributary, no
+// waterfall step can reach the node). A switch that is off takes its code out of the shader, which an ordinary
+// branch does not: the code a shader holds costs even where it does not run.
+override TRIB_CODE: bool = true;
+override STEP_CODE: bool = true;
+
 // Waterfalls: in the hills a river runs level for a stretch, then drops 7 m (times the relief) at once. Returns
 // (the rise with the steps, the plunge pool below a drop 0..1, the drop itself 0..1). Twin of river_steps in procgen.rs.
 fn river_steps(rise: f32, ks: f32) -> vec3f {
+    if (!STEP_CODE) { return vec3f(rise, vec2f()); }
     let u = rise / (7.0 * ks);
     let f = u - floor(u);
     let on = smoothstep(10.0 * ks, 24.0 * ks, rise);
@@ -510,11 +518,12 @@ var<private> g_tribd: f32 = 0.0;
 // Set from a terrain node's info (bit 3, BodyData::river_flags): no tributary in reach on the node.
 var<private> g_trib_off: bool = false;
 fn trib_near() -> f32 {
-    if (g_trib_off) { return 0.0; }
+    if (!TRIB_CODE || g_trib_off) { return 0.0; }
     return 1.0 - smoothstep(1100.0, 1500.0, g_tribd);
 }
 
 fn river_trib(p: WPos, up: vec3f, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r0: f32) -> f32 {
+    if (!TRIB_CODE) { return 1e30; }
     let up_r = up_r0 * trib_near();
     if (rv <= 0.0 || abs(sd0) > 900.0 || up_r <= 0.0) { return 1e30; }
     let allow = smoothstep(-wj, 0.0, side * select(-1.0, 1.0, sel >= 0.0)) * (1.0 - smoothstep(550.0, 900.0, abs(sd0))) * smoothstep(0.45, 0.60, abs(sel)) * up_r;
@@ -1519,7 +1528,7 @@ struct GridPoint {
 
 // Vertex g (0..32 on each axis) of a node's shared grid.
 fn node_grid(node: Node, g: vec2f) -> GridPoint {
-    let b = (node.info >> 4u) & 15u;
+    let b = (node.info >> 4u) & 7u;
     let sp = sphere_point(node.uv0, node.info & 7u, (g.yx / 16.0 - 1.0) * node.half);
     let off = sp.off * PL.bodies[b].center.w;
     return GridPoint(off, sp.dir, wpos_add(WPos(node.pos_i, node.pos_f), off));

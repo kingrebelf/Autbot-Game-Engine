@@ -183,6 +183,9 @@ pub struct River {
     /// and the level its river would run at here (the lowest); MIN and MAX on a body without rivers
     pub hpre: f32,
     pub w: f32,
+    /// and how high the land stands where a river layer's waterfall steps would begin (the highest of the layers,
+    /// MIN without rivers): below the sea level here, no river here has steps (`river_steps` starts at a rise of 10 ks)
+    pub wmax: f32,
     /// and the largest mask factor of a river layer here
     pub mf: f32,
     /// how much of a waterfall's drop the place is, 0..1 (`river_steps`)
@@ -949,7 +952,7 @@ impl BodyData {
     /// `height_layers_river`; `regs` receives the value each layer left for later layers to use as a mask
     /// (a mask layer's value, a river's cut share, an added layer's noise).
     pub fn height_layers_reg(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River) {
-        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, mf: f32::MIN, fall: 0.0 };
+        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0 };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
@@ -977,6 +980,8 @@ impl BodyData {
                 let x = (s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - self.sea_level).max(0.0);
                 river.hpre = river.hpre.max(h);
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
+                // (the steps begin where x * x / (x + 4 ks) passes 10 ks: at x = (5 + sqrt(65)) ks)
+                river.wmax = river.wmax.max(s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - 13.07 * l.x[0]);
                 river.mf = river.mf.max(mf);
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
@@ -1245,6 +1250,14 @@ impl BodyData {
             }
         }
         (main, trib)
+    }
+
+    /// No waterfall step (`river_steps`) anywhere on a terrain node: the land stays below where every river
+    /// layer's steps begin (`River::wmax`), with room for the land between the points (bit 7 of
+    /// the node's info; the lean pipelines leave the steps out). `rivers` = what `height_river` found at the
+    /// node's nine points, `arc` = its width in metres.
+    pub fn steps_clear(&self, rivers: &[River], arc: f32) -> bool {
+        rivers.iter().fold(f32::MIN, |a, r| a.max(r.wmax)) + 10.0 + 0.3 * arc < self.sea_level
     }
 
     pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
@@ -1830,6 +1843,7 @@ mod tests {
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
         let (mut nodes, mut clear, mut k) = (0, 0, 0i32);
         let mut truly = 0;
+        let mut steps = 0;
         // (per size: nodes, clear)
         let mut per = [(0, 0); 6];
         while nodes < 3000 {
@@ -1845,6 +1859,15 @@ mod tests {
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
             let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
             let found: Vec<River> = dirs.iter().map(|e| body.height_river(WPos::from_d(*e * body.radius), e.as_vec3(), &[]).1).collect();
+            // (and "no waterfall step here", bit 7: nowhere on the node does a river layer's level reach the steps)
+            if body.steps_clear(&found, arc) {
+                steps += 1;
+                for j in 0..80 {
+                    let e = at(hashf3(k, j, 3, 9) * 1.1 - 0.55, hashf3(k, j, 4, 9) * 1.1 - 0.55);
+                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                    assert!(r.wmax < body.sea_level, "a waterfall step can reach a node of {arc} m that was flagged clear of them");
+                }
+            }
             if !body.river_clear(&dirs, &found, arc) {
                 truly += (0..80).all(|j| {
                     let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
@@ -1863,6 +1886,7 @@ mod tests {
         }
         println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
         println!("by size, 32 m to 1 km (nodes, clear): {per:?}");
+        println!("{steps} of {nodes} land nodes are clear of waterfall steps");
         assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
     }
 

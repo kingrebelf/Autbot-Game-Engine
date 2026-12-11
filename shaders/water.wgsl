@@ -52,6 +52,9 @@ const SWELL_AMP = array<f32, 4>(0.26, 0.16, 0.10, 0.055);
 const SURF_TIMING = vec2f(7.5, 1.1);
 // how far from the camera the surface moves (beyond it the waves are in the normals only)
 const SWELL_FAR: f32 = 250.0;
+// The whitecaps and the waterfalls' white water: off in the lean water pipeline (see TRIB_CODE in planet.wgsl),
+// drawn where the wind is below the whitecaps' and no waterfall can reach the node.
+override WATER_FX: bool = true;
 
 // Cycles of a plane wave of length `len` running along `d` at a place (body space), 0..1. (Each axis on its
 // own: the place's whole metres are hundreds of kilometres, too many for single precision in one sum.)
@@ -113,7 +116,7 @@ fn surf_lift(depth: f32, along: f32) -> f32 {
 // not, and so reads no terrain at all on nodes without a river: that is most of the water's cost.
 fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     let node = nodes[ni];
-    let b = (node.info >> 4u) & 15u;
+    let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
     g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;
@@ -391,7 +394,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // Whitecaps: above a fresh breeze, crests on open water break into short streaks of foam that
     // drift downwind and fade. More wind, more of them.
     let wcap = smoothstep(1.05, 2.5, G.fog.w);
-    if (wcap > 0.0 && i.depth > 0.6 && dist < 4000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+    if (WATER_FX && wcap > 0.0 && i.depth > 0.6 && dist < 4000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         let wp = wpos_from_rel(i.body, i.rel);
         let t = G.cam_pos.w;
         // crests run across the wind about 7 m apart and move with it; only short pieces of a crest
@@ -422,7 +425,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // Waterfalls (river_steps): the drop is a sheet of white water, streaked down its face and running fast, and
     // the plunge pool below it churns with foam that spreads out and thins.
-    if (i.wave.z + i.wave.w > 0.01 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+    if (WATER_FX && i.wave.z + i.wave.w > 0.01 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         let wp = wpos_from_rel(i.body, i.rel);
         let t = G.cam_pos.w;
         let rot = body_rot(i.body);
