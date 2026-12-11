@@ -76,6 +76,25 @@ fn season_lag(d: f32, temp: f32) -> f32 {
     return sign(d) * (a + 0.5 * k * a * (2.0 - a));
 }
 const SEASON_LAG_T: f32 = 0.45;
+// What the season does to grass and to every plant at season `s0` (0..4, wraps): (the season, how fresh the spring
+// green is, how much of the grass has gone to straw, the height of the grass against summer). Twin of
+// settings::season_uniform.
+fn season_of(s0: f32) -> vec4f {
+    let s = s0 - 4.0 * floor(s0 / 4.0);
+    var fresh = smoothstep(3.55, 4.0, s);
+    var dry = 0.92 - 0.74 * smoothstep(3.4, 4.0, s);
+    var hgt = 0.58 + 0.14 * smoothstep(3.4, 4.0, s);
+    if (s < 1.0) {
+        fresh = 1.0 - smoothstep(0.15, 1.0, s);
+        dry = 0.18 * (1.0 - smoothstep(0.0, 0.7, s));
+        hgt = 0.72 + 0.28 * smoothstep(0.0, 1.0, s);
+    } else if (s <= 3.0) {
+        fresh = 0.0;
+        dry = 0.42 * smoothstep(1.15, 2.1, s) + 0.50 * smoothstep(2.1, 3.0, s);
+        hgt = 1.0 - 0.12 * smoothstep(1.3, 2.2, s) - 0.30 * smoothstep(2.2, 3.0, s);
+    }
+    return vec4f(s, fresh, dry, hgt);
+}
 fn season_set(sin_lat: f32, temp: f32) {
     let a = abs(sin_lat);
     let temper = (1.0 - smoothstep(0.60, 0.74, temp)) * smoothstep(0.02, 0.08, a);
@@ -83,8 +102,13 @@ fn season_set(sin_lat: f32, temp: f32) {
     let base = select(G.season_s, G.season_n, north);
     var d = base.x - 1.0;
     if (d > 2.0) { d -= 4.0; }
-    let x = 1.0 + season_lag(d * temper, temp);
-    g_sea = vec4f(x - 4.0 * floor(x / 4.0), base.y * temper, base.z * temper, 1.0 + (base.w - 1.0) * temper);
+    // (the place's own calendar first, so the grass's freshness and straw keep step with the trees; then the fade
+    // towards the tropics)
+    let u = season_of(1.0 + season_lag(d, temp));
+    var dl = u.x - 1.0;
+    if (dl > 2.0) { dl -= 4.0; }
+    let x = 1.0 + dl * temper;
+    g_sea = vec4f(x - 4.0 * floor(x / 4.0), u.y * temper, u.z * temper, 1.0 + (u.w - 1.0) * temper);
     // (what the hemisphere's season means for the tropics and for snow: settings::season_hemisphere)
     let hx = select(G.season_x.yw, G.season_x.xz, north);
     g_sea_dryph = hx.x;

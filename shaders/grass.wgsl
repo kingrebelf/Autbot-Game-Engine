@@ -22,7 +22,15 @@ struct VOut {
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
 };
 
-struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.xyz, keep
+struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, keep
+// The ground normal of a tuft (its y comes back from x and z: the ground near the camera faces up).
+fn tuft_normal(t: Tuft) -> vec3f { return vec3f(t.b.x, sqrt(max(1.0 - t.b.x * t.b.x - t.b.z * t.b.z, 0.0)), t.b.z); }
+// The season of the tuft's own place (season_set at the prep pass, packed 9/5/5/5 bits): its grass dries, freshens
+// and stands as tall as the trees round it have their season, not the camera's.
+fn tuft_season(t: Tuft) -> vec4f {
+    let u = u32(t.b.y);
+    return vec4f(f32(u & 511u) / 127.75, f32((u >> 9u) & 31u) / 31.0, f32((u >> 14u) & 31u) / 31.0, 0.5 + f32((u >> 19u) & 31u) / 62.0);
+}
 @group(2) @binding(0) var<storage, read> tufts: array<Tuft>;
 @group(3) @binding(0) var<storage, read_write> tufts_w: array<Tuft>;
 
@@ -65,7 +73,15 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         + t2 * (terrain_height_q(0u, wpos_add(wp, -t2 * 0.6), sp.dir, hq.q) - terrain_height_q(0u, wpos_add(wp, t2 * 0.6), sp.dir, hq.q)));
     let slope = 1.0 - dot(nb, sp.dir);
     // the biome of this spot: how much grass there is, its colour and its height
-    let bs = biome_here(0u, wp, sp.dir, h, slope);
+    // (biome_here, with the climate kept for the season)
+    var gcl = vec4f(0.0);
+    var bs: BiomeSample;
+    if (biome_mode(0u)) {
+        gcl = climate_at(0u, wp, sp.dir, h);
+        bs = biome_sample(0u, gcl, max(h - zero_level(0u), 0.0), slope);
+    } else {
+        bs = biome_here(0u, wp, sp.dir, h, slope);
+    }
     let dens_forest = forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x);
     // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
@@ -100,7 +116,16 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         packed = f32(u32(clamp(amount, 0.0, 1.98) * 64.0) | (qc.x << 7u) | (qc.y << 12u) | (qc.z << 17u) | (qh << 22u));
     }
     out.a = vec4f(flat + rot * (sp.dir * h) + G.cam_pos.xyz, packed);
-    out.b = vec4f(rot * nb, keep);
+    // the season of this place, as terrain.wgsl works it out for the ground under it and veg.wgsl for the plants
+    season_set(sp.dir.y, place_temp(biome_mode(0u), gcl.x, sp.dir.y));
+    if (biome_mode(0u)) {
+        let tdry = g_sea_dry * tropical_dry_share(gcl.y);
+        g_sea.z = max(g_sea.z, 0.85 * tdry);
+        g_sea.w = min(g_sea.w, 1.0 - 0.25 * tdry);
+    }
+    let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
+    let nr = rot * nb;
+    out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, keep);
     tufts_w[ii] = out;
 }
 
@@ -132,8 +157,9 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     if (amount < 0.0) { return o; }
     let p = tuft.a.xz;
     let h = tuft.a.y;
-    let n = tuft.b.xyz;
+    let n = tuft_normal(tuft);
     let keep = tuft.b.w;
+    let sea = tuft_season(tuft);
     let relc = vec3f(p.x, h + 0.3, p.y) - G.cam_pos.xyz;
     for (var i = 0u; i < 6u; i++) {
         let pl = G.frustum[i];
@@ -153,7 +179,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     // blades of one tuft share a root and splay outwards: reads as a clump
     let root = p + dir * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * G.season.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
+    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
     let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
     let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
     // strip layout: three quads then the tip
@@ -184,7 +210,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.45);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
-    o.color = grass_tinted(grass_albedo(p, bseed, t), tb.tint) * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
+    o.color = grass_tinted(grass_albedo(p, bseed, t, sea), tb.tint) * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     o.t = t;
     o.side = s;
     return o;
@@ -206,7 +232,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     if (amount < 0.0) { return o; }
     let p = tuft.a.xz;
     let h = tuft.a.y;
-    let n = tuft.b.xyz;
+    let n = tuft_normal(tuft);
+    let sea = tuft_season(tuft);
     let relc = vec3f(p.x, h + 0.1, p.y) - G.cam_pos.xyz;
     for (var i = 0u; i < 6u; i++) {
         let pl = G.frustum[i];
@@ -225,7 +252,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let perp = vec2f(-dir.y, dir.x);
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, G.season.w, 0.6);
+    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6);
     let time = G.cam_pos.w;
     let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
@@ -239,7 +266,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
-    o.color = grass_tinted(grass_albedo(p, cseed, 0.45), tb.tint) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45, sea), tb.tint) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
@@ -255,7 +282,7 @@ fn grass_tinted(c: vec3f, tint: vec3f) -> vec3f {
     return mix(c * tint, vec3f(0.21, 0.18, 0.09) * (0.7 + 2.5 * c.g) * mix(vec3f(1.0), tint, 0.3), dry * 0.8);
 }
 
-fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
+fn grass_albedo(p: vec2f, bseed: u32, t: f32, sea: vec4f) -> vec3f {
     let var1 = vnoise_d(p * 0.02, 21u).x * 0.5 + 0.5;
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;
     var base = mix(vec3f(0.036, 0.082, 0.024), vec3f(0.075, 0.120, 0.036), var1);
@@ -265,7 +292,7 @@ fn grass_albedo(p: vec2f, bseed: u32, t: f32) -> vec3f {
     let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
     base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
     // seasons: fresh in spring, drying through autumn, mostly straw in winter (nothing in summer)
-    if (G.season.y + G.season.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0), G.season); }
+    if (sea.y + sea.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0), sea); }
     let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
     return mix(base * 0.78, tip, smoothstep(0.0, 0.85, t));
 }
