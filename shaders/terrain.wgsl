@@ -177,6 +177,24 @@ fn canopy_fade(dist: f32) -> f32 {
     return smoothstep(G.lod.w * 0.8, G.lod.w * 0.97, dist);
 }
 
+// The nearest crown of the far canopy (cellular3 with the second distance and the offset): d1, d2 in cells,
+// id 0..1, off = from the crown's centre to the point, in cells (body axes).
+struct CanopyCell { d1: f32, d2: f32, id: f32, off: vec3f };
+fn canopy_cell(p: WPos, k: i32, n: u32, s: u32) -> CanopyCell {
+    let l = lattice(p, k, n, vec3i(0));
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
+    var o = CanopyCell(9.0, 9.0, 0.0, vec3f(0.0));
+    for (var q = 0; q < 8; q++) {
+        let off = base + vec3i(q & 1, (q >> 1) & 1, (q >> 2) & 1);
+        let h = hash3(l.c + off, s);
+        let jit = vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15;
+        let v = l.f - (vec3f(off) + jit);
+        let d = length(v);
+        if (d < o.d1) { o.d2 = o.d1; o.d1 = d; o.id = f32(h >> 24u) / 255.0; o.off = v; } else if (d < o.d2) { o.d2 = d; }
+    }
+    return o;
+}
+
 // ---------------------------------------------------------------- three heights at once
 // A vertex needs the terrain height at its own position and at two points one cell away
 // (for the normal). Evaluating the recipe three times repeats most of the work: every noise
@@ -2309,26 +2327,95 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
 
-    // Distant canopy: individual crowns from cellular noise.
+    // Distant canopy: single crowns (6.4 m cells) in groups (25.6 m cells), each a dome lit on the sun's side with a
+    // dark, shadowed gap round it, of mixed sizes and tones. Each level is drawn while its cells cover a few pixels and
+    // fades to its own mean as they shrink below a pixel, so the wood keeps its tone from 4 km out to orbit.
     m.canopy = 0.0;
+    // (the pixel's footprint on the ground, the mean of its width and its length, which a grazing view stretches: a
+    // little aliasing along the view rather than no crowns at all; taken outside the branch, where derivatives work)
+    let pix = sqrt(length(dpdx(i.rel)) * length(dpdy(i.rel)));
     if (i.canopy > 0.001) {
-        let footprint = dist * G.screen.w * 2.0 / 5.5;
-        let sharp = 1.0 - smoothstep(0.3, 1.0, footprint);
-        // single crowns only where a crown covers more than a pixel; beyond that the clumps carry the look
-        var crown = vec2f(0.5, var2);
-        if (sharp > 0.0) { crown = cellular3(wp, 1, 2u, 31u); }
-        let cov = mix(0.82, 1.0 - smoothstep(0.55, 0.85, crown.x), sharp);
-        let leaf_b = vec3f(0.040, 0.092, 0.024) * (0.72 + 0.56 * crown.y);
-        let leaf_c = vec3f(0.026, 0.058, 0.028) * (0.75 + 0.5 * crown.y);
-        // Groups of crowns (16 m) and stands (130 m): lit tops, shaded gaps between them, and the
-        // tone drift from one stand to the next that the impostor trees show closer in.
+        let sharp_c = 1.0 - smoothstep(0.30, 0.65, pix / 6.4);
+        let sharp_g = 1.0 - smoothstep(0.30, 0.65, pix / 25.6);
+        let sun_t = G.sun_dir.xyz - up * dot(G.sun_dir.xyz, up);
+        let sdir = sun_t / max(length(sun_t), 1e-4);
+        // (a low sun throws longer shadows across the gaps)
+        let slen = clamp(1.25 - dot(G.sun_dir.xyz, up), 0.35, 1.0);
         let stand = var1 - 0.5;
-        let clump_w = 1.0 - smoothstep(6.0, 16.0, footprint * 5.5);
-        var clump = vec4f(0.0);
-        if (clump_w > 0.0) { clump = vnoise3(wp, 1, 3u, 33u); }
+        // crowns
+        var crown_f = 0.89;
+        var crown_s = 0.93;
+        var crown_n = up;
+        var crown_y = var2;
+        var inside = 0.78;
+        if (sharp_c > 0.0) {
+            let c = canopy_cell(wp, 5, 5u, 31u);
+            crown_y = c.id;
+            // smaller, narrower crowns where conifers stand; one crown in eight stands out above the rest
+            let big = step(0.875, fract(c.id * 7.31));
+            let r = mix(0.56, 0.74, fract(c.id * 3.17)) * mix(1.0, 0.80, i.conif) * (1.0 + 0.22 * big);
+            let t = c.d1 / r;
+            let ins = 1.0 - smoothstep(0.88, 1.04, t);
+            let ot = rot * c.off;
+            let ot2 = ot - up * dot(ot, up);
+            let dir = ot2 / max(length(ot2), 1e-4);
+            let tl = clamp(t, 0.0, 1.0);
+            let dome = normalize(up * sqrt(max(1.0 - tl * tl, 0.0)) + dir * (tl * 0.95));
+            let cone = normalize(up * 0.75 + dir * (tl * 0.85));
+            crown_n = normalize(mix(up, mix(dome, cone, i.conif), sharp_c));
+            // the gap: the floor and the lower crowns, in the shadow of the crown on its sun side
+            let shade = smoothstep(-0.15, 0.55, -dot(dir, sdir) * slen + 0.25 * (1.0 - smoothstep(1.0, 1.5, t)));
+            let gap_f = 0.42 * (1.0 - 0.35 * shade);
+            crown_f = mix(crown_f, mix(gap_f, 1.0 + 0.10 * big, ins), sharp_c);
+            crown_s = mix(crown_s, mix(1.0 - 0.80 * shade, 1.0, ins), sharp_c);
+            inside = mix(inside, ins, sharp_c);
+        }
+        // groups of crowns: a clump of trees, then a lane of shadow between it and the next
+        var group_f = 0.86;
+        var group_s = 0.94;
+        var group_t = 1.0;
+        var tilt = vec3f(0.0);
+        if (sharp_g > 0.0) {
+            let g = canopy_cell(wp, 5, 7u, 33u);
+            let r = mix(0.62, 0.86, fract(g.id * 5.13));
+            let t = g.d1 / r;
+            let ot = rot * g.off;
+            let ot2 = ot - up * dot(ot, up);
+            let dir = ot2 / max(length(ot2), 1e-4);
+            let ins = 1.0 - smoothstep(0.85, 1.10, t);
+            let shade = smoothstep(-0.2, 0.6, -dot(dir, sdir) * slen) * (1.0 - ins);
+            // each clump its own tone (age, species), lit a little more on its sun side
+            let lit_side = dot(dir, sdir) * smoothstep(0.3, 1.0, t) * ins;
+            group_f = mix(group_f, mix(0.38, 1.0 + 0.12 * lit_side, ins) * (0.85 + 0.30 * g.id), sharp_g);
+            group_s = mix(group_s, 1.0 - 0.7 * shade, sharp_g);
+            group_t = mix(1.0, 0.85 + 0.30 * fract(g.id * 11.7), sharp_g);
+            // (a clump is a low dome of crowns: its sun side lit, its far side in shade)
+            tilt += dir * (clamp(t, 0.0, 1.2) * 0.75 * ins * sharp_g);
+        }
+        // clusters of groups (100 m): a closed stand, then a lane or a thin patch where the floor shows between
+        var clus_f = 0.90;
+        var clus_s = 0.96;
+        let sharp_k = 1.0 - smoothstep(0.25, 0.60, pix / 102.4);
+        if (sharp_k > 0.0) {
+            let k = canopy_cell(wp, 5, 9u, 35u);
+            let r = mix(0.66, 0.90, fract(k.id * 3.71));
+            let t = k.d1 / r;
+            let ot = rot * k.off;
+            let ot2 = ot - up * dot(ot, up);
+            let dir = ot2 / max(length(ot2), 1e-4);
+            let ins = 1.0 - smoothstep(0.80, 1.15, t);
+            let shade = smoothstep(-0.2, 0.6, -dot(dir, sdir) * slen) * (1.0 - ins);
+            clus_f = mix(clus_f, mix(0.55, 1.0, ins) * (0.88 + 0.24 * k.id), sharp_k);
+            clus_s = mix(clus_s, 1.0 - 0.5 * shade, sharp_k);
+            tilt += dir * (clamp(t, 0.0, 1.2) * 0.45 * ins * sharp_k);
+        }
+        let leaf_b = vec3f(0.040, 0.092, 0.024) * (0.72 + 0.56 * crown_y);
+        let leaf_c = vec3f(0.026, 0.058, 0.028) * (0.75 + 0.5 * crown_y);
         var leaf_s = leaf_b;
-        if (g_sea.x != 1.0) { leaf_s = season_wood(leaf_b, crown.y, stand); }
-        var leaf = mix(leaf_s, leaf_c, i.conif) * mix(0.80, mix(0.36, 1.0, smoothstep(-0.55, 0.45, clump.x)), clump_w) * (1.0 + 0.35 * stand);
+        if (g_sea.x != 1.0) { leaf_s = season_wood(leaf_b, crown_y, stand); }
+        // (a crown's own tone, a little warmer or bluer, and its group's)
+        let hue = mix(vec3f(1.0), mix(vec3f(0.90, 0.98, 1.10), vec3f(1.10, 1.04, 0.86), fract(crown_y * 13.1)), 0.6 * sharp_c * inside);
+        var leaf = mix(leaf_s, leaf_c, i.conif) * hue * (crown_f * group_f * group_t * clus_f * (0.80 / (0.89 * 0.86 * 0.90))) * (1.0 + 0.35 * stand);
         // Stands (60 m): the roof of a forest is not level. Old stands stand above young ones, and
         // where a few trees have fallen there is a hole with the dark floor at the bottom of it.
         // (the 50 m and 20 m fields the ground uses, worked out already)
@@ -2338,17 +2425,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // from one valley to the next the wood changes: paler and yellower where birch and aspen
         // stand, darker and bluer where the soil is deep (the same drifts as the open ground)
         leaf *= (1.0 + far_w * (0.26 * mac2 - 0.16 * mac_c)) * mix(vec3f(1.0), mix(vec3f(0.84, 0.95, 1.06), vec3f(1.20, 1.08, 0.80), smoothstep(-0.8, 0.8, mac2 * 1.4 - mac_c * 0.6)), far_w * 0.5) * (1.0 + 0.14 * stn);
-        m.canopy = clamp(i.canopy * cov * 1.4, 0.0, 1.0);
+        m.canopy = clamp(i.canopy * 1.4, 0.0, 1.0);
         m.albedo = mix(m.albedo, mix(leaf, leaf * vec3f(0.30, 0.34, 0.36), gap), m.canopy);
-        // crown dome normal
-        let dome = (1.0 - crown.x) * sharp;
-        m.normal = normalize(mix(m.normal, normalize(up + (vec3f(var2, 0.5, var1) - 0.5) * 0.8), m.canopy * 0.7));
-        let cg = rot * clump.yzw;
-        m.normal = normalize(m.normal - (cg - up * dot(cg, up)) * (0.80 * clump_w * m.canopy));
-        // the roof of the wood rises and falls from stand to stand (60 m): sunlit and shaded sides
+        // the crowns' domes, and the roof of the wood rising and falling from stand to stand (60 m)
+        m.normal = normalize(mix(m.normal, normalize(crown_n + tilt), m.canopy * 0.85));
         let roof = rot * vnoise3(wp, 17, 10u, 34u).yzw;
-        m.normal = normalize(m.normal - (roof - up * dot(roof, up)) * (0.50 * far_w * m.canopy));
-        m.ao = mix(m.ao, (0.3 + 0.35 * dome) * (1.0 - 0.6 * gap), m.canopy);
+        m.normal = normalize(m.normal - (roof - up * dot(roof, up)) * (0.35 * far_w * m.canopy));
+        // the shadows between the crowns and between the groups (the cascades do not reach this far)
+        m.sun = mix(m.sun, crown_s * group_s * clus_s * (1.0 - 0.5 * gap), m.canopy);
+        m.ao = mix(m.ao, mix(0.30, 0.65, inside) * (1.0 - 0.6 * gap), m.canopy);
         m.roughness = mix(m.roughness, 0.97, m.canopy);
     }
     // Wet and dry seasons of the tropics: where the rains come for half the year (savanna, the dry woods) the
@@ -2448,7 +2533,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.rough = mat.roughness;
     s.ao = ao;
     s.up = normalize(i.up);
-    s.sun_occ = mix(mat.sun, 1.0, is_canopy);
+    // (on the canopy layer mat.sun is the shadow of the crowns on each other, see terrain_material)
+    s.sun_occ = mat.sun;
     // (a triangle of a far node is flat and dips below the round planet between its corners: on low land the
     // dip would put the ground under the sea for the lighting, a dark dot in every triangle seen from orbit)
     s.lift = clamp(i.height - altitude(i.rel), 0.0, 3000.0);

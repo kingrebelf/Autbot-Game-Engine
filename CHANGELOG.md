@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Tree crowns in the far forest
+- Seen from the air, forests beyond the tree distance are no longer a flat felt: they show crowns, clumps and
+  clusters of trees with shadowed gaps between them, lit on the sun's side, in mixed sizes and tones. The detail
+  fades out as it gets smaller than a pixel, so there is no band where it starts and the forests look the same from
+  orbit.
+
 ### Sea stacks, and no trees through arches
 - Exposed rocky, cliffed coasts now have sea stacks off them: pillars, stumps and sea arches of the region's rock
   standing in the surf with white water round their feet, seen from cruise height. None on sandy beaches or in

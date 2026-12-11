@@ -140,7 +140,9 @@ The draw lists are rendered with indirect draws; the CPU never touches individua
   `grass_distance`, follow the wind and respect terrain edits.
 - **Beyond `tree_distance`** the terrain shader paints forest onto the ground from the same density function
   (a canopy layer raised by `canopy_height`), so distant hills, and the whole planet from orbit, show forest
-  exactly where trees stand when you get there.
+  exactly where trees stand when you get there. The layer is drawn as single crowns, groups and clusters of crowns
+  with shadowed gaps between them, each fading to its mean tone once it is smaller than a pixel (see
+  [PROCGEN.md](PROCGEN.md#biome-rules)).
 
 ## Vegetation as entities
 

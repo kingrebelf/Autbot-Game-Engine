@@ -608,7 +608,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
     // paths: "cruise" = 25 m/s low over the canopy (the reference number);
     // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
     // "walk" = eye height at walking pace, turning the head: the number that sees near detail.
+    // "descend" = a slow fly-down from 3 km to 60 m over the canopy, looking down ahead (for LOD bands).
     let fast = o.path == "fastfly";
+    let descend = o.path == "descend";
     let walk = o.path == "walk";
     let speed = o.speed.unwrap_or(if fast { 400.0 } else if walk { 1.5 } else { 25.0 });
     let height = if fast { 150.0 } else if walk { 1.7 } else { 35.0 };
@@ -633,13 +635,24 @@ fn run_bench(o: Opts) -> Result<(), String> {
         if let (true, Some(c)) = (walk, o.cam) {
             (height, yaw, pitch) = (c[2], c[3], c[4]);
         }
+        if descend {
+            let u = i as f32 / o.frames.max(2) as f32;
+            height = 60.0 + 2940.0 * (1.0 - u).powf(2.5);
+            yaw = 1.2f32.to_degrees();
+            pitch = -28.0;
+        }
         e.place_camera(x, z, height, yaw, pitch);
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
-        if o.dump > 0 && i + o.dump >= o.frames {
+        // (a fly-down keeps --dump frames spread evenly over the whole descent)
+        let stride = if descend { (o.frames / o.dump.max(1)).max(1) } else { 1 };
+        if descend && o.dump > 0 && i % stride == 0 && i / stride < o.dump {
+            let name = format!("{}_{:03}.png", o.out.trim_end_matches(".png"), i / stride);
+            e.renderer.read_texture(&tex).save(&name).map_err(|e| e.to_string())?;
+        } else if !descend && o.dump > 0 && i + o.dump >= o.frames {
             let name = format!("{}_{:03}.png", o.out.trim_end_matches(".png"), i + o.dump - o.frames);
             e.renderer.read_texture(&tex).save(&name).map_err(|e| e.to_string())?;
         }
