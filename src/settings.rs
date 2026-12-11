@@ -525,8 +525,12 @@ pub fn season_place(season: f32, sin_lat: f32, temp: f32) -> ([f32; 4], f32, f32
     // the autumn side)
     let d = sh - 1.0;
     let d = if d > 2.0 { d - 4.0 } else { d };
-    let x = (1.0 + season_lag(d * temper, temp)).rem_euclid(4.0);
-    let u = [x, base[1] * temper, base[2] * temper, 1.0 + (base[3] - 1.0) * temper];
+    // (the place's own calendar first, so the grass's freshness and straw keep step with the trees; then the fade
+    // towards the tropics)
+    let l = season_uniform(1.0 + season_lag(d, temp));
+    let dl = if l[0] - 1.0 > 2.0 { l[0] - 5.0 } else { l[0] - 1.0 };
+    let x = (1.0 + dl * temper).rem_euclid(4.0);
+    let u = [x, l[1] * temper, l[2] * temper, 1.0 + (l[3] - 1.0) * temper];
     let (dryph, winter) = season_hemisphere(sh);
     (u, temper, (1.0 - temper) * dryph * ss(0.05, 0.15, a), temper * winter)
 }
@@ -1103,6 +1107,9 @@ mod weather_tests {
         let x = |s: f32, t: f32| season_place(s, 0.8, t).0[0];
         assert!(x(1.8, 0.25) > x(1.8, 0.45) + 0.1 && x(1.8, 0.58) < x(1.8, 0.45) - 0.05 && x(1.8, 0.25) < 2.2);
         assert!(x(0.4, 0.25) < x(0.4, 0.45) - 0.1 && x(0.4, 0.58) > x(0.4, 0.45));
+        // and its grass with it: more straw in the cold valley's autumn, fresher in the warm lowland's spring
+        let g = |s: f32, t: f32| season_place(s, 0.8, t).0;
+        assert!(g(1.8, 0.25)[2] > g(1.8, 0.45)[2] + 0.02 && g(0.4, 0.58)[1] < g(0.4, 0.45)[1] && g(0.4, 0.25)[1] > g(0.4, 0.45)[1]);
         for t in [0.2, 0.45, 0.58] { assert!((x(1.0, t) - 1.0).abs() < 1e-6 && (x(3.0, t) - 3.0).abs() < 1e-6, "{t}"); }
         // a planet without climates is temperate, colder towards the poles
         assert!(place_temp(None, 0.12) < 0.6 && place_temp(None, 0.9) < 0.2 && place_temp(Some(0.7), 0.9) == 0.7);
