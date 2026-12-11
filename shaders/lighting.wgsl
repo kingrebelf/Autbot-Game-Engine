@@ -20,6 +20,7 @@ struct Surface {
     up: vec3f,         // local up at the surface, render frame (+Y near the camera; terrain far away sets its own)
     sun_occ: f32,      // sunlight left after the surface's own relief has shadowed it (1 = none hidden)
     lift: f32,         // metres the surface really lies above its drawn position (a far terrain triangle's sag)
+    foliage: f32,      // 1 for leaves and needles at any distance (meshes, impostors, the far canopy layer): snow by tree_snow
 };
 
 fn surface_default() -> Surface {
@@ -36,6 +37,7 @@ fn surface_default() -> Surface {
     s.up = vec3f(0.0, 1.0, 0.0);
     s.sun_occ = 1.0;
     s.lift = 0.0;
+    s.foliage = 0.0;
     return s;
 }
 
@@ -213,6 +215,15 @@ fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f
     return col;
 }
 
+// Snow on foliage, 0..1, from the snow lying at the place (0..1) and the shading normal's rise. Unlike the ground's
+// rule (a threshold on the facing, below) it is linear in the normal wherever it does not clip, so a far tree whose
+// normals are averaged (a coarse LOD, an impostor's mip, the canopy layer's domes) keeps the mean snow of the boughs
+// it stands for: near meshes, impostors and the far canopy agree at every distance. Upper boughs and crown tops
+// carry the most; some needles always show through.
+fn tree_snow(lying: f32, n_up: f32, sky: f32) -> f32 {
+    return clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * smoothstep(0.15, 0.6, sky) * min(lying * 1.6, 1.0) * 0.85;
+}
+
 // Full shading for an opaque or foliage surface. `rel` is camera-relative
 // position, `frag` the fragment's pixel position. Fog is not applied.
 // Winter snow lying at the place being lit, 0..1; below 0: the camera's (G.season_c.y). The terrain sets it.
@@ -272,7 +283,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
     let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
-    let snowy = smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, dot(n, s.up)) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0);
+    // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
+    let n_up = dot(n, s.up);
+    let snowy = smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
     let rough = mix(mix(s.rough, min(s.rough, 0.38), wet * 0.6), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);

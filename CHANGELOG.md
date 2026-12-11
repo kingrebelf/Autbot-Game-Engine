@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Winter snow on trees at every distance
+- In winter the snow on conifers and other trees is now the same near and far: tree meshes, far tree cards and the
+  far canopy layer share one rule, so the dark green band of far trees at about 1 to 2 km is gone in fly-downs.
+  Summer is unchanged.
+
 ### Tree crowns in the far forest
 - Seen from the air, forests beyond the tree distance are no longer a flat felt: they show crowns, clumps and
   clusters of trees with shadowed gaps between them, lit on the sun's side, in mixed sizes and tones. The detail

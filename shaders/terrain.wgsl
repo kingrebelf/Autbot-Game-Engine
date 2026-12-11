@@ -2543,6 +2543,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     if (LOWPOLY_CODE) { under = i.lp.w - 1.0; }
     s.sky_vis = mix(1.0, 0.22, smoothstep(0.1, 0.8, under));
     if (is_canopy > 0.0) {
+        s.foliage = is_canopy;
         s.wrap = 0.4 * is_canopy;
         s.trans = albedo * 0.5 * is_canopy;
     }
