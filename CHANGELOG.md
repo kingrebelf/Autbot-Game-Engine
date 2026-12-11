@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Autumn comes to each place in its own time
+- Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
+  uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
+- Fallen leaves under a tree on a shore stop at the water's edge.
+
 ### Fallen leaves, and snow on trees by place
 - In autumn the leaves that fall from broadleaf trees build up on the ground under and a little downwind of each
   tree, in that tree's own colours, thickening through the season and rotting away in spring; further off the

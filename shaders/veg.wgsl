@@ -31,7 +31,8 @@ struct TileXf { r0: vec4f, r1: vec4f, r2: vec4f };
 // up (a plant at local height y has c.x + c.y * y), 1 + the moisture, the sine of the latitude; c.z is 0 where
 // there is no climate (the plants take the camera's snow, G.season_c.y).
 // All zero where there is no climate: nothing changes.
-struct TileAux { a: vec4f, b: vec4f, c: vec4f };
+// d: the highest water level in the tile (local y) and 1 where there is water (0: none), for the shed leaves.
+struct TileAux { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 @group(2) @binding(4) var<storage, read> tile_aux: array<TileAux>;
 const TILE_CAP: u32 = 1024u;
 
@@ -1514,12 +1515,18 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.color = v.color.rgb;
     // The winter snow of the plant's own place: in tall mountains the woods above the snow line are white and the
     // ones in the valley below it are not, as the ground under them (terrain.wgsl g_place_snow)
+    // and its season too: a cold valley is further into the autumn than a warm lowland in the same view, as the
+    // far canopy (terrain.wgsl) and the impostors, which take theirs here as well
+    var ps = G.season;
     if (AX.c.z > 0.0) {
         let tp = AX.c.x + AX.c.y * inst.pos.y;
         season_set(AX.c.w, tp);
         o.imp_r.y = winter_snow(g_sea_winter, tp, AX.c.z - 1.0);
+        // (the tropical dry season as the engine adds it to the camera's, engine.rs)
+        let td = g_sea_dry * tropical_dry_share(AX.c.z - 1.0);
+        ps = vec4f(g_sea.x, g_sea.y, max(g_sea.z, 0.85 * td), min(g_sea.w, 1.0 - 0.25 * td));
     }
-    // Seasons (G.season.x: 0 spring, 1 summer, 2 autumn, 3 winter). Nothing here runs in summer or for evergreens.
+    // Seasons (ps.x, the place's: 0 spring, 1 summer, 2 autumn, 3 winter). Nothing here runs in summer or for evergreens.
     o.sea = vec4f(0.0);
     var bare = false;
     if (litter_v) {
@@ -1530,12 +1537,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
         let off = (rand_u(sid * 31u + 17u) - 0.5) * 0.5;
         var amt = 0.0;
-        if (G.season.x != 1.0) { amt = litter_amount(G.season.x + off * 0.6) * (1.0 - smoothstep(0.30 * arch.lod_d.y, 0.55 * arch.lod_d.y, d)); }
-        if (is_shadow || ch >= amt) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
-        let age = select(G.season.x, G.season.x + 4.0, G.season.x < 1.0);
+        if (ps.x != 1.0) { amt = litter_amount(ps.x + off * 0.6) * (1.0 - smoothstep(0.30 * arch.lod_d.y, 0.55 * arch.lod_d.y, d)); }
+        // (none in the water: of a tree on a shore only the leaves above the tile's water level stay, forest.rs)
+        let wet = AX.d.y > 0.5 && world.y < AX.d.x + 0.08;
+        if (is_shadow || ch >= amt || wet) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        let age = select(ps.x, ps.x + 4.0, ps.x < 1.0);
         o.sea = vec4f(clamp(1.0 + 0.8 * smoothstep(2.7, 3.7, age + ch * 0.4) + 0.25 * fract(ch * 5.3), 1.0, 2.0), clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0), 0.0, -1.0);
-    } else if (G.season.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
-        let sw = G.season.x;
+    } else if (ps.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
+        let sw = ps.x;
         // one number per spray card or leaf (every vertex of a card has the card's own colour)
         let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585 + f32(sid % 64u) * 0.137);
         if (arch.season.x > 0.75) {
@@ -1579,11 +1588,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             let rh = rand_u(sid * 41u + 3u);
             var gone = false;
             if (sw > 3.7 || sw < 1.0) {
-                o.sea = vec4f(0.0, 0.0, G.season.y, 0.0);
+                o.sea = vec4f(0.0, 0.0, ps.y, 0.0);
                 gone = sw > 3.7 && rh > smoothstep(3.7, 4.0, sw);
             } else {
-                o.sea = vec4f(1.9 * G.season.z, arch.season.y, 0.0, 0.0);
-                gone = rh < max(arch.season.w * smoothstep(0.1, 0.6, G.season.z), smoothstep(3.3, 3.7, sw));
+                o.sea = vec4f(1.9 * ps.z, arch.season.y, 0.0, 0.0);
+                gone = rh < max(arch.season.w * smoothstep(0.1, 0.6, ps.z), smoothstep(3.3, 3.7, sw));
             }
             if (gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         }
