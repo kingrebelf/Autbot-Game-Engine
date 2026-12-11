@@ -24,6 +24,7 @@ mod scene;
 mod script;
 mod settings;
 mod splash;
+mod swell;
 mod shadows;
 mod terrain;
 #[cfg(test)]
@@ -681,7 +682,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     let st = &e.renderer.stats;
     let top = st.terrain_levels.iter().rposition(|&c| c > 0).map_or(0, |i| i + 1);
     println!(
-        "  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}; terrain nodes {} by level {:?}, in shadow cascades {:?}",
+        "  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}; terrain nodes {} by level {:?} (by pipeline {:?}, river layer off {}), in shadow cascades {:?}",
         speed,
         uploads,
         pending_sum as f32 / o.frames.max(1) as f32,
@@ -689,6 +690,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
         e.forest.resident_tiles(),
         st.terrain_nodes,
         &st.terrain_levels[..top],
+        &st.terrain_pipelines[..3],
+        st.terrain_pipelines[3],
         st.shadow_nodes
     );
     println!(

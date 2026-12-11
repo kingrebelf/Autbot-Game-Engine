@@ -39,6 +39,8 @@ struct Globals {
     season_s: vec4f,           // and the southern
     season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
+    swell: vec4f,              // swell::phases: how far each of the swell's four waves has run (cycles, 0..1)
+    swell2: vec4f,             // x the surf's phase (cycles), y the wind setting
     // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
     // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
     scare: array<vec4f, 16>,
@@ -83,7 +85,7 @@ fn season_set(sin_lat: f32, temp: f32) {
 // (twins of settings::place_temp, settings::tropical_dry_share and settings::winter_snow)
 fn place_temp(bio: bool, clim_temp: f32, sin_lat: f32) -> f32 { return select(0.6 - 0.5 * abs(sin_lat), clim_temp, bio); }
 fn tropical_dry_share(moist: f32) -> f32 { return smoothstep(0.14, 0.26, moist) * (1.0 - smoothstep(0.52, 0.70, moist)); }
-fn winter_snow(winter: f32, temp: f32) -> f32 { return winter * (1.0 - smoothstep(0.40, 0.55, temp)); }
+fn winter_snow(winter: f32, temp: f32) -> f32 { return winter * max(1.0 - smoothstep(0.40, 0.55, temp), 0.3 * (1.0 - smoothstep(0.56, 0.63, temp))); }
 
 // Seasons on grass and turf (`sea`: G.season or g_sea; y spring freshness, z how much has gone to straw; see
 // settings::season_uniform). `c` is the summer colour, `r` the blade's or the spot's own 0..1.

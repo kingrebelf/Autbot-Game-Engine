@@ -655,6 +655,46 @@ mod tests {
         }
     }
 
+    /// Every pipeline variant of the terrain and the water must validate too: the lean ones (override constants,
+    /// see TERRAIN_LEAN in renderer.rs) and the shaped ones (SHAPE_CODE), each with the switches set as the
+    /// renderer sets them.
+    #[test]
+    fn terrain_and_water_variants_validate() {
+        use wgpu::naga;
+        let planet = include_str!("../shaders/planet.wgsl");
+        let shaped = planet.replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
+        assert_ne!(planet, shaped, "planet.wgsl lost its SHAPE_CODE switch");
+        let (terrain, water) = (include_str!("../shaders/terrain.wgsl"), include_str!("../shaders/water.wgsl"));
+        let no: &[(&str, f64)] = &[];
+        let tl = crate::renderer::TERRAIN_LEAN;
+        let wl = crate::renderer::WATER_LEAN;
+        let mut checked = 0;
+        for pl in [planet, shaped.as_str()] {
+            for (name, src, variants) in [("terrain", terrain, [no, tl[0], tl[1]].to_vec()), ("water", water, [no, wl].to_vec())] {
+                let full = format!("{}
+{pl}
+{}
+{src}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/lighting.wgsl"));
+                let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&full)));
+                let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+                let info = v.validate(&module).unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&full)));
+                for c in variants {
+                    let mut pc = naga::back::PipelineConstants::default();
+                    for (k, x) in c {
+                        assert!(full.contains(&format!("override {k}: bool")), "{name}.wgsl has no override {k}");
+                        pc.insert(k.to_string(), *x);
+                    }
+                    let (m, _) = naga::back::pipeline_constants::process_overrides(&module, &info, None, &pc).unwrap_or_else(|e| panic!("{name}.wgsl with {c:?}: {e}"));
+                    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                        .validate(&m)
+                        .unwrap_or_else(|e| panic!("{name}.wgsl with {c:?}: {}", e.emit_to_string(&full)));
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 10);
+    }
+
     /// The shader keeps its own copy of the relief table: it must be the one above, and the height
     /// ranges in it must be where the textures' heights really lie.
     #[test]

@@ -120,6 +120,9 @@ pub struct Engine {
     pub frame_body: usize,
     /// render-frame anchor on the frame body: (up, east)
     anchor: Option<(DVec3, DVec3)>,
+    /// (ground agent) the camera is near the ground: the terrain is drawn with its lean pipelines (see
+    /// `Terrain::group_by_variant`); above that with one pipeline. On under 8 m, off over 15 m.
+    lean_terrain: bool,
     prev_eye: DVec3,
     /// whole days of the home planet elapsed on the simulation clock (see `utime`)
     pub day: f64,
@@ -173,6 +176,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
+    /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
+    pub falls: crate::swell::Falls,
     /// How many local lights shaded the last frame.
     pub lights_drawn: usize,
     /// Input actions and their bindings (see input.rs); `input_raw` is what is physically held.
@@ -251,6 +256,7 @@ impl Engine {
             tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
             anchor: None,
+            lean_terrain: true,
             prev_eye: DVec3::ZERO,
             day: 0.0,
             tod_exact: 0.0,
@@ -286,6 +292,7 @@ impl Engine {
             game_ui: Default::default(),
             anims: Default::default(),
             particles: Default::default(),
+            falls: Default::default(),
             lights_drawn: 0,
             input_map: Default::default(),
             input_raw: Default::default(),
@@ -402,11 +409,14 @@ impl Engine {
         if !d.has_water || eye.length_squared() < 1.0 {
             return None;
         }
-        let (ground, wl) = d.height_water_dir(eye.normalize(), &self.body_stamps[self.frame_body]);
+        let dir = eye.normalize();
+        let (ground, wl) = d.height_water_dir(dir, &self.body_stamps[self.frame_body]);
         if ground >= wl {
             return None;
         }
-        Some(wl as f64 - (eye.length() - d.radius))
+        // (the swell and the surf move the surface: the camera dips in and out of them)
+        let lift = crate::swell::offset(dir * d.radius, wl - ground, wl - d.sea_level, self.time, self.settings.wind);
+        Some((wl + lift) as f64 - (eye.length() - d.radius))
     }
 
     /// True when the camera is under water (any mode).
@@ -737,6 +747,8 @@ impl Engine {
             gravity_scale: self.settings.gravity_scale as f64,
             air: crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64,
             air_drag: self.settings.air_drag,
+            time: self.time,
+            wind: self.settings.wind,
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
         let t = crate::perf::Stopwatch::new();
@@ -801,6 +813,7 @@ impl Engine {
         self.renderer.perf.cpu("sim animation", t.ms());
         let t = crate::perf::Stopwatch::new();
         crate::particles::script_requests(self);
+        crate::swell::falls_tick(self);
         crate::particles::tick(self, dt);
         self.renderer.perf.cpu("sim particles", t.ms());
         self.game_ui.tick(dt);
@@ -892,8 +905,14 @@ impl Engine {
                     sim.set_player(None, 0.0);
                 }
                 let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64;
+                let (now, wind) = (self.time, self.settings.wind);
+                let swell = |x: f64, z: f64, depth: f64| {
+                    let dir = site.dir(x, z);
+                    crate::swell::offset(dir * data.radius, depth as f32, 0.0, now, wind) as f64
+                };
                 let env = crate::rigid::Env {
                     ground: &ground,
+                    swell: &swell,
                     sea_level: data.has_water.then_some(data.sea_level as f64),
                     gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
                     radius: rt.def.radius,
@@ -1030,6 +1049,12 @@ impl Engine {
         let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
+        {
+            // (ground agent) near the ground the lean terrain pipelines pay (the walk bench); higher up, drawing the
+            // nodes in groups by pipeline cost more than it saved (the cruise bench, 35 m up): one pipeline there
+            let agl = eye.length() - radius - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]) as f64;
+            self.lean_terrain = if self.lean_terrain { agl < 15.0 } else { agl < 8.0 };
+        }
         // the render frame follows the camera in steps (a tangent frame at an anchor point)
         let (aup, aeast) = match self.anchor {
             Some((u, e)) if u.dot(cam_dir) > 0.999_987_5 => (u, e),
@@ -1515,6 +1540,8 @@ impl Engine {
                 let so = crate::settings::season_hemisphere(crate::settings::season_uniform(s.season + 2.0)[0]);
                 [n.0, so.0, n.1, so.1]
             },
+            swell: crate::swell::phases(self.time),
+            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -1558,6 +1585,7 @@ impl Engine {
             planets,
             biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
+            lean_terrain: self.lean_terrain,
             earth,
             tile_xf,
             tile_aux,
@@ -3577,6 +3605,7 @@ pub struct FrameOwned {
     pub planets: Vec<u8>,
     pub biome_vary: Vec<u8>,
     pub shaped: bool,
+    pub lean_terrain: bool,
     pub earth: bool,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 8]>,
@@ -3608,6 +3637,7 @@ impl FrameOwned {
             planets: &self.planets,
             biome_vary: &self.biome_vary,
             shaped: self.shaped,
+            lean_terrain: self.lean_terrain,
             earth: self.earth,
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,

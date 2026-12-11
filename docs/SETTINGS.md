@@ -88,7 +88,7 @@ These describe the world. They are saved in scenes.
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
 | `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |
 | `saturation` | 1.05 | 0 to 3 | Colour saturation. 1 is neutral. |
-| `wind` | 1 | 0 to 10 | Wind strength for vegetation sway. |
+| `wind` | 1 | 0 to 10 | Wind strength: vegetation sway, gusts, the sea's chop and whitecaps, the height of the swell (about 0.5 m crest to trough at 1, 4 m at 4 and above) and of the surf on the beaches. |
 
 ## Quality settings
 

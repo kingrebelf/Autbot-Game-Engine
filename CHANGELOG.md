@@ -37,6 +37,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   under trees.
 - Rain rings spread on lakes, the sea and puddles while it rains.
 
+### Swell, surf and waterfalls
+- The sea moves: a swell of long-crested waves (17 to 71 m long, each at its own speed) rolls across open water,
+  and the water's surface really rises and falls with it near you, not only its shading. It grows with the `wind`
+  setting (calm is nearly flat, a gale heaves 4 m crest to trough), and the long waves need deep water, so bays,
+  lakes and the shallow shelf have only the short chop.
+- Waves break on the beaches: every 7.5 s a breaker runs in, tips over in a line of foam that drags broken water
+  shorewards behind it, and sends a sheet of swash up the sand that slides back again.
+- Swimming, the camera and floating things ride the same waves that are drawn: you bob up and down treading water,
+  the view dips under a passing crest, and a floating log rides the swell instead of lying still.
+- Rivers in the hills fall in steps: level stretches and then a 7 m drop, a waterfall over a cliff where the land
+  is steep (a sheet of white water, a churning plunge pool below and mist at its foot) and rapids where it is gentle.
+- Rivers in the hills have tributaries: narrower streams that come down from one side every few kilometres and join the river
+  in a fork (drawn within about 1.5 km of you; the far land shows the main rivers).
+- Foam is soft and irregular everywhere: whitecaps are streaks that ride the swell's crests, the shore foam is a
+  lace of bubbles and a plunge pool's foam runs off downstream in streaks (no more square cells of white).
+- Flying low over a rough sea, the camera rides the swell as a swimmer does instead of ending up inside a crest.
+- The spawn's woods get a light dusting of snow in the depth of winter (the colder woods keep their full cover).
+- The water's features cost less where they are not needed: the ground and the water far from tributaries and
+  waterfalls, and the sea below a whitecap wind, are drawn with lean shaders that leave that work out (no change in the picture). The ground uses them only while the camera is near it (under 8 m, until 15 m); higher up one shader for every piece costs less.
+
 ### Light in the sky: rainbows, aurora, glowing clouds at dusk
 - A rainbow shows in falling rain or just after it (the air stays wet a few minutes and the bow fades as it dries),
   opposite a sun under about 42 degrees: now with the fainter secondary bow at 51 degrees, its colours reversed, and

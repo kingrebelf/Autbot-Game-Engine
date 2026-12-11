@@ -41,6 +41,9 @@ pub struct Env<'a> {
     /// ground height above the datum at site (x, z)
     pub ground: &'a dyn Fn(f64, f64) -> f64,
     pub sea_level: Option<f64>,
+    /// how far the swell and the surf lift the sea at site (x, z) where the still water is `depth` metres deep
+    /// (`swell::offset`)
+    pub swell: &'a dyn Fn(f64, f64, f64) -> f64,
     /// G times the body's mass (times the gravity setting)
     pub gm: f64,
     pub radius: f64,
@@ -368,14 +371,25 @@ impl Sim {
                 let rot = gq(rb.rotation());
                 let hh = half_height(e, rot);
                 let shape = shape_of(&e.mesh);
-                let sub = match env.sea_level {
-                    Some(sea) if p.y - hh < sea && (env.ground)(p.x, p.z) < sea => shape.submerged((sea - (p.y - hh)) / (2.0 * hh)),
-                    _ => 0.0,
+                // (the surface moves with the swell and the surf: what floats rides them)
+                let (sub, lift) = match env.sea_level {
+                    Some(sea) if p.y - hh < sea + 2.0 * hh + 3.0 => {
+                        let g = (env.ground)(p.x, p.z);
+                        let lift = if g < sea { (env.swell)(p.x, p.z, sea - g) } else { 0.0 };
+                        let top = sea + lift;
+                        if p.y - hh < top && g < top { (shape.submerged((top - (p.y - hh)) / (2.0 * hh)), lift) } else { (0.0, lift) }
+                    }
+                    _ => (0.0, 0.0),
                 };
                 // (a body at rest still lies in the water: a log asleep at the surface reports how deep it floats)
                 out.entry(*id).or_default().contact.submerged = sub;
                 if rb.is_sleeping() {
-                    continue;
+                    // (a moving sea does not let what floats on it sleep)
+                    if sub > 0.0 && lift.abs() > 0.005 {
+                        rb.wake_up(true);
+                    } else {
+                        continue;
+                    }
                 }
                 let m = rb.mass().max(1e-9);
                 let size = [e.scale[0] as f64, e.scale[1] as f64, e.scale[2] as f64];
@@ -459,7 +473,7 @@ mod tests {
     const GM: f64 = 9.81 * R * R;
 
     fn env<'a>(ground: &'a dyn Fn(f64, f64) -> f64, sea: Option<f64>) -> Env<'a> {
-        Env { ground, sea_level: sea, gm: GM, radius: R, air: 0.0, drag: true, terrain_version: 1 }
+        Env { ground, swell: &|_, _, _| 0.0, sea_level: sea, gm: GM, radius: R, air: 0.0, drag: true, terrain_version: 1 }
     }
 
     fn ent(id: u32, mesh: &str, material: &str, pos: [f32; 3]) -> Entity {

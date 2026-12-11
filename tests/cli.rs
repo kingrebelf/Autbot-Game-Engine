@@ -356,7 +356,8 @@ fn gpu_simulation_core() {
     let lon = -180.0 + k as f64 * 0.05;
     let depth = sea - bed;
 
-    // ---- matter: wood floats, stone sinks, both have weight
+    // ---- matter: wood floats, stone sinks, both have weight (on a calm sea: the swell would rock the wood)
+    ok(call(port, "set_settings", json!({"wind": 0.0})));
     let spawn = |mesh: &str, material: &str, height: f64| num(&ok(call(port, "spawn_entity", json!({"mesh": mesh, "material": material, "dynamic": true, "lat": 0, "lon": lon, "height": height})))["id"]) as u64;
     let (wood, stone) = (spawn("cube", "wood", depth + 2.0), spawn("cube", "stone", depth + 2.0));
     let w = ok(call(port, "get_entity", json!({"id": wood})));

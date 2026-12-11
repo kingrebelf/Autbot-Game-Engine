@@ -62,7 +62,7 @@ pub fn hash3(x: i32, y: i32, z: i32, s: u32) -> u32 {
 }
 
 #[inline]
-fn hashf3(x: i32, y: i32, z: i32, s: u32) -> f32 {
+pub(crate) fn hashf3(x: i32, y: i32, z: i32, s: u32) -> f32 {
     (hash3(x, y, z, s) >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
@@ -183,8 +183,13 @@ pub struct River {
     /// and the level its river would run at here (the lowest); MIN and MAX on a body without rivers
     pub hpre: f32,
     pub w: f32,
+    /// and how high the land stands where a river layer's waterfall steps would begin (the highest of the layers,
+    /// MIN without rivers): below the sea level here, no river here has steps (`river_steps` starts at a rise of 10 ks)
+    pub wmax: f32,
     /// and the largest mask factor of a river layer here
     pub mf: f32,
+    /// how much of a waterfall's drop the place is, 0..1 (`river_steps`)
+    pub fall: f32,
 }
 
 /// The river's line with its bends: nz = (value, gradient per metre) of the layer's noise, m1, m2, m3 = the
@@ -208,55 +213,118 @@ pub fn river_bend(nz: Vec4, m1: Vec4, m2: Vec4, m3: Vec4, up: Vec3) -> (f32, f32
 pub fn river_reach(l: &GpuLayer, sea: f32, land: f32, h: f32, mf: f32) -> f32 {
     let ks = l.x[0];
     let x = (land + l.w[3] - sea).max(0.0);
-    let w = sea + x * x / (x + 4.0 * ks);
+    let w = sea + river_steps(x * x / (x + 4.0 * ks), ks).0;
     if mf <= 0.0 || l.v[0] <= 0.0 || h <= sea - ks || w - h >= 12.0 * ks {
         return 0.0;
     }
     l.v[1] * 4.25 + 3.0 + l.v[2] * (0.4 + (h - w).max(0.0) / (60.0 * ks)).clamp(1.0, 4.0)
 }
 
+/// Waterfalls. In the hills a river runs level for a stretch and then drops 7 m (times the relief) at once, over
+/// the last 1.5% of the rise between two steps: where the land is steep that is a fall over a cliff, where it is gentle
+/// a run of rapids. Near the sea the river runs down smoothly. `rise`: how far above the sea the river would run
+/// without its steps. Returns (the rise with the steps, the plunge pool below a drop 0..1, the drop itself 0..1).
+/// Twin of river_steps in planet.wgsl.
+pub fn river_steps(rise: f32, ks: f32) -> (f32, f32, f32) {
+    let u = rise / (7.0 * ks);
+    let f = u - u.floor();
+    let on = smoothstep(10.0 * ks, 24.0 * ks, rise);
+    let stepped = 7.0 * ks * (u.floor() + smoothstep(0.985, 1.0, f));
+    let pool = smoothstep(0.86, 0.94, f) * (1.0 - smoothstep(0.978, 0.986, f));
+    let fall = smoothstep(0.982, 0.988, f) * (1.0 - smoothstep(0.997, 1.0, f));
+    (rise + (stepped - rise) * on, pool * on, fall * on)
+}
+
 /// `river_bend` at `p`, or None where the river's line is further off than `rv` metres (`river_reach`).
 /// The bends move the line by at most 300, 160 and 45 m, so most places are settled before all three
-/// bend noises are read.
-fn river_line(p: WPos, up: Vec3, k: i32, n: u32, oct: u32, seed: u32, rv: f32) -> Option<(f32, f32)> {
+/// bend noises are read. Also returns, for the tributaries (`river_trib`): which side of the line the place
+/// is on (the signed distance where the line is near, else 1e9 with its sign), the distance to the line
+/// without its bends (signed, metres) and the selector (`river_sel`).
+fn river_line(p: WPos, up: Vec3, k: i32, n: u32, oct: u32, seed: u32, rv: f32) -> (Option<(f32, f32)>, f32, f32, f32) {
     if rv <= 0.0 {
-        return None;
+        return (None, 1.0e9, 1.0e9, 0.0);
     }
     let nz = fbm3g(p, k, n, oct, seed);
     let g = Vec3::new(nz.y, nz.z, nz.w);
-    let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
+    let gt = g - up * g.dot(up);
+    let gm0 = gt.length().max(RIVER_GMIN);
+    let sd0 = nz.x / gm0;
+    let sel = river_sel(gt, gm0);
     if nz.x.abs() > gm0 * (3.0 * rv + 505.0) {
-        return None;
+        return (None, 1.0e9f32.copysign(nz.x), sd0, sel);
     }
     let m1 = vnoise3_raw(p, 1, 9, seed ^ 0x51ed, IVec3::ZERO);
     let mut nv = nz.x + gm0 * 300.0 * m1.x;
     if nv.abs() > gm0 * (3.0 * rv + 205.0) {
-        return None;
+        return (None, 1.0e9f32.copysign(nv), sd0, sel);
     }
     let m2 = vnoise3_raw(p, 1, 8, seed ^ 0x7a3f, IVec3::ZERO);
     nv += gm0 * 160.0 * m2.x;
     if nv.abs() > gm0 * (3.0 * rv + 45.0) {
-        return None;
+        return (None, 1.0e9f32.copysign(nv), sd0, sel);
     }
-    Some(river_bend(nz, m1, m2, vnoise3_raw(p, 1, 7, seed ^ 0x2c95, IVec3::ZERO), up))
+    let m3 = vnoise3_raw(p, 1, 7, seed ^ 0x2c95, IVec3::ZERO);
+    let (d, var) = river_bend(nz, m1, m2, m3, up);
+    (Some((d, var)), d.copysign(nv + gm0 * 45.0 * m3.x), sd0, sel)
+}
+
+/// Where a river has tributaries, 0..1: in the hills, once it runs 8 to 16 m (times the relief) above the sea. `rise`:
+/// how far above the sea it runs, before its steps. Twin of river_upland in planet.wgsl.
+pub fn river_upland(rise: f32, ks: f32) -> f32 {
+    smoothstep(8.0 * ks, 16.0 * ks, rise)
+}
+
+/// Which side of a river its tributaries come from, -1..1 (the sign; near 0 none): the way the river's noise rises,
+/// against a fixed direction. It turns as the river winds, so the side changes every few kilometres along it, and
+/// it costs nothing more than the river's own noise. `gt`: the noise's gradient along the ground. Twin of river_sel
+/// in planet.wgsl.
+pub fn river_sel(gt: Vec3, gm0: f32) -> f32 {
+    gt.dot(Vec3::new(0.48, 0.6, 0.64)) / gm0
+}
+
+/// Tributaries: a second network of lines, the zero lines of a noise half as wide as the river's, that joins the
+/// river from one side. Each runs from the river out to about a kilometre away, on the side `river_sel` picks (`side`: the
+/// signed distance to the river from `river_line`, `sd0` the same without the bends), so that it meets the river and
+/// ends in it (a fork), and rises at a source where it fades out. Returns the distance to the tributary's line as
+/// `river_cut` takes it (a tributary is narrower: its metres count 1.8 times; and further where it fades), or MAX.
+/// `wj`: how far into the river a tributary reaches (the river's width), `up_r`: `river_upland` (tributaries are the
+/// headwaters of the hills, none on the coastal plains). Twin of river_trib in planet.wgsl.
+#[allow(clippy::too_many_arguments)]
+pub fn river_trib(p: WPos, up: Vec3, k: i32, n: u32, seed: u32, rv: f32, side: f32, sd0: f32, sel: f32, wj: f32, up_r: f32) -> f32 {
+    if rv <= 0.0 || sd0.abs() > 900.0 || up_r <= 0.0 {
+        return f32::MAX;
+    }
+    let allow = smoothstep(-wj, 0.0, side * sel.signum()) * (1.0 - smoothstep(550.0, 900.0, sd0.abs())) * smoothstep(0.45, 0.60, sel.abs()) * up_r;
+    if allow <= 0.0 {
+        return f32::MAX;
+    }
+    let nt = fbm3g(p, k, n - 1, 1, seed ^ 0x3b1d);
+    let g = Vec3::new(nt.y, nt.z, nt.w);
+    let dt = nt.x.abs() / (g - up * g.dot(up)).length().max(RIVER_GMIN) * 1.8 + (1.0 - allow) * 1.2 * rv;
+    if dt > rv {
+        return f32::MAX;
+    }
+    dt
 }
 
 /// The cut of a river layer at a place `d` metres from the line: (share of the pull 0..1, the level pulled to,
 /// the water level, how far the river is above the sea). `rvar` = the second value of `river_bend`,
 /// `land` = the broad land, `h` = the height so far, `mf` = the layer's mask factor, `lmin` = the detail
-/// limit (0 on the CPU). Twin of river_cut in planet.wgsl.
+/// limit (0 on the CPU). The fifth value: how much of a waterfall's drop (`river_steps`) the place is, 0..1.
+/// Twin of river_cut in planet.wgsl.
 #[allow(clippy::too_many_arguments)]
-pub fn river_cut(l: &GpuLayer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32, lmin: f32) -> (f32, f32, f32, f32) {
+pub fn river_cut(l: &GpuLayer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32, lmin: f32) -> (f32, f32, f32, f32, f32) {
     // (ks: the body's relief knob. Every height here scales with it, so that relief still scales the whole land.)
     let ks = l.x[0];
     let x = (land + l.w[3] - sea).max(0.0);
-    let rise = x * x / (x + 4.0 * ks);
+    let r0 = x * x / (x + 4.0 * ks);
+    let (rise, pool, fall) = river_steps(r0, ks);
     let w = sea + rise;
     // small in the hills, full size where it reaches the sea; narrows and pools along the way
-    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, rise);
+    let sz = 1.0 - 0.65 * smoothstep(8.0 * ks, 110.0 * ks, r0);
     let wc = l.v[1] * sz * (1.0 + 0.7 * rvar);
-    // (the banks stay walkable: a small stream is a shallow one)
-    let depth = (l.w[0] * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar)).min(0.23 * wc * ks);
+    // (the banks stay walkable: a small stream is a shallow one; below a waterfall it has dug a plunge pool)
+    let depth = (l.w[0] * (0.5 + 0.5 * sz) * (1.0 - 0.4 * rvar)).min(0.23 * wc * ks) + 1.6 * ks * pool;
     let bank = RIVER_BANK.min(0.11 * wc) * ks;
     let fp = wc * 2.5 + 3.0;
     let hw = l.v[2] * (0.4 + (h - w).max(0.0) / (60.0 * ks)).clamp(1.0, 4.0);
@@ -265,7 +333,7 @@ pub fn river_cut(l: &GpuLayer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, m
     // (a grid too coarse to hold the channel gets a wider one, so that far rivers do not break up)
     let wcl = wc.max(0.6 * lmin);
     let tgt = w + bank - (bank + depth) * (1.0 - smoothstep(0.15 * wcl, wcl, d));
-    (t, tgt, sea + rise * t, rise)
+    (t, tgt, sea + rise * t, rise, fall * t)
 }
 
 /// Ridged fBm in roughly [-1,1] (sharp crests, e.g. dunes and ridgelines).
@@ -884,7 +952,7 @@ impl BodyData {
     /// `height_layers_river`; `regs` receives the value each layer left for later layers to use as a mask
     /// (a mask layer's value, a river's cut share, an added layer's noise).
     pub fn height_layers_reg(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River) {
-        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, mf: f32::MIN };
+        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0 };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
@@ -912,6 +980,8 @@ impl BodyData {
                 let x = (s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - self.sea_level).max(0.0);
                 river.hpre = river.hpre.max(h);
                 river.w = river.w.min(self.sea_level + x * x / (x + 4.0 * l.x[0]));
+                // (the steps begin where x * x / (x + 4 ks) passes 10 ks: at x = (5 + sqrt(65)) ks)
+                river.wmax = river.wmax.max(s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - 13.07 * l.x[0]);
                 river.mf = river.mf.max(mf);
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
@@ -966,24 +1036,58 @@ impl BodyData {
                 // a river: a blend whose share and target come from the distance to the river's line
                 // (the broad shape of the land, cap 2, carries no rivers)
                 let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
-                let Some((d, var)) = (if cap >= 3 { river_line(p, up, k, n, oct, seed, river_reach(l, self.sea_level, land, h, mf)) } else { None }) else { continue };
-                let (t, tgt, wl, rise) = river_cut(l, self.sea_level, land, h, d, var, mf, 0.0);
-                if d < river.d {
-                    river = River { wl, d, rise: if mf > 0.0 { rise } else { 0.0 }, ..river };
-                }
-                reg[i] = t;
-                if t <= 0.0 {
+                if cap < 3 {
                     continue;
                 }
-                h = mix(h, tgt, t);
-                rcut = rcut.max(t);
-                let keep = 1.0 - t;
-                s.mtn *= keep;
-                s.rug *= keep;
-                s.carve *= keep;
-                s.tc = s.tc * keep + t * tgt;
-                s.pbw += l.x[3];
-                s.pbt += l.x[3] * tgt;
+                let rv = river_reach(l, self.sea_level, land, h, mf);
+                let (main, side, sd0, sel) = river_line(p, up, k, n, oct, seed, rv);
+                let xr = (land + l.w[3] - self.sea_level).max(0.0);
+                let dt = river_trib(p, up, k, n, seed, rv, side, sd0, sel, l.v[1], river_upland(xr * xr / (xr + 4.0 * l.x[0]), l.x[0]));
+                let h0 = h;
+                let mut found: Option<(f32, f32, f32, f32)> = None;
+                let mut tm = 0.0;
+                if let Some((d, var)) = main {
+                    let (t, tgt, _, rise, fall) = river_cut(l, self.sea_level, land, h0, d, var, mf, 0.0);
+                    found = Some((d, rise, fall, t));
+                    tm = t;
+                    if t > 0.0 {
+                        h = mix(h, tgt, t);
+                        rcut = rcut.max(t);
+                        let keep = 1.0 - t;
+                        s.mtn *= keep;
+                        s.rug *= keep;
+                        s.carve *= keep;
+                        s.tc = s.tc * keep + t * tgt;
+                        s.pbw += l.x[3];
+                        s.pbt += l.x[3] * tgt;
+                    }
+                }
+                // (a tributary only ever cuts down, so it opens into the river and does not fill it)
+                if dt < f32::MAX {
+                    let (t, tgt, _, rise, fall) = river_cut(l, self.sea_level, land, h0, dt, 0.0, mf, 0.0);
+                    let te = t * smoothstep(0.0, 0.5, h - tgt);
+                    let (d0, f0, t0) = found.map_or((f32::MAX, 0.0, 0.0), |f| (f.0, f.2, f.3));
+                    found = Some((d0.min(dt), rise, f0.max(fall), t0.max(t)));
+                    if te > 0.0 {
+                        h = mix(h, tgt, te);
+                        rcut = rcut.max(te);
+                        let keep = 1.0 - te;
+                        s.mtn *= keep;
+                        s.rug *= keep;
+                        s.carve *= keep;
+                        s.tc = s.tc * keep + te * tgt;
+                        if tm <= 0.0 {
+                            s.pbw += l.x[3];
+                            s.pbt += l.x[3] * tgt;
+                        }
+                    }
+                    tm = tm.max(te);
+                }
+                let Some((d, rise, fall, t)) = found else { continue };
+                if d < river.d {
+                    river = River { wl: self.sea_level + rise * t, d, rise: if mf > 0.0 { rise } else { 0.0 }, fall, ..river };
+                }
+                reg[i] = tm;
                 continue;
             }
             if noise == 8 {
@@ -1100,12 +1204,23 @@ impl BodyData {
     }
 
     pub fn river_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        let (main, trib) = self.river_flags(dirs, rivers, arc);
+        main && trib
+    }
+
+    /// `river_clear` in its two parts: (no river layer's own line in reach, no tributary the shaders would draw
+    /// in reach). A node with only the second skips the tributaries (bit 3 of the node's info).
+    pub fn river_flags(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> (bool, bool) {
+        // (terrain nodes are drawn from 3 to 6 times their width away, see terrain.rs: a node of 512 m or more is at
+        // least 1.5 km off, beyond where the shaders draw tributaries)
+        const TRIB_NODE_ARC: f32 = 300.0;
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
         // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
         // for what lies between the points
         if top + 5.0 + 0.3 * arc < self.sea_level - self.layers.iter().fold(0.0f32, |a, l| a.max(l.x[0])) || rivers.iter().fold(f32::MIN, |a, r| a.max(r.mf)) < -0.5 - arc / 512.0 {
-            return true;
+            return (true, true);
         }
+        let (mut main, mut trib) = (true, true);
         let hpre = top + 25.0 + 0.12 * arc;
         let w = rivers.iter().fold(f32::MAX, |a, r| a.min(r.w)) - 2.0;
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
@@ -1113,14 +1228,36 @@ impl BodyData {
             let need = (3.0 * rv + 505.0 + arc) * (1.0 + arc / 2048.0);
             for dir in dirs {
                 let up = dir.as_vec3();
-                let nz = fbm3g(WPos::from_d(*dir * self.radius), l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+                let p = WPos::from_d(*dir * self.radius);
+                let nz = fbm3g(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
                 let g = Vec3::new(nz.y, nz.z, nz.w);
-                if nz.x.abs() <= (g - up * g.dot(up)).length().max(RIVER_GMIN) * need {
-                    return false;
+                let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
+                if main && nz.x.abs() <= gm0 * need {
+                    main = false;
+                }
+                // (and the tributaries, within 900 m of the river's line without its bends and in the hills: see river_trib.
+                // The shaders draw them only within 1.5 km of the camera (trib_near), where the terrain's nodes are 256 m
+                // across or less: a bigger node is further off, so only small nodes look for them. Looking on big nodes too
+                // left most of the land near rivers running the whole river layer for nothing.)
+                let wtop = rivers.iter().fold(f32::MIN, |a, r| a.max(r.w));
+                if trib && arc < TRIB_NODE_ARC && nz.x.abs() <= gm0 * (900.0 + 1.5 * arc) && wtop - self.sea_level + 10.0 + 0.3 * arc > 8.0 * l.x[0] {
+                    let nt = fbm3g(p, l.u[1] as i32, l.u[2] - 1, 1, l.x[2].to_bits() ^ 0x3b1d);
+                    let gt = Vec3::new(nt.y, nt.z, nt.w);
+                    if nt.x.abs() <= (gt - up * gt.dot(up)).length().max(RIVER_GMIN) * (rv / 1.8 + 1.5 * arc) * (1.0 + arc / 2048.0) {
+                        trib = false;
+                    }
                 }
             }
         }
-        true
+        (main, trib)
+    }
+
+    /// No waterfall step (`river_steps`) anywhere on a terrain node: the land stays below where every river
+    /// layer's steps begin (`River::wmax`), with room for the land between the points (bit 7 of
+    /// the node's info; the lean pipelines leave the steps out). `rivers` = what `height_river` found at the
+    /// node's nine points, `arc` = its width in metres.
+    pub fn steps_clear(&self, rivers: &[River], arc: f32) -> bool {
+        rivers.iter().fold(f32::MIN, |a, r| a.max(r.wmax)) + 10.0 + 0.3 * arc < self.sea_level
     }
 
     pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
@@ -1630,7 +1767,7 @@ mod tests {
             }
             out
         };
-        for f in ["fn river_bend(", "fn river_cut(", "fn river_reach("] {
+        for f in ["fn river_bend(", "fn river_cut(", "fn river_reach(", "fn river_steps("] {
             let (a, b) = (numbers(cpu, &format!("pub {f}"), "\n}\n"), numbers(wgsl, f, "\n}\n"));
             assert!(a.len() > 5 && a == b, "{f} differs between procgen.rs and planet.wgsl:\n{a:?}\n{b:?}");
         }
@@ -1706,6 +1843,9 @@ mod tests {
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
         let (mut nodes, mut clear, mut k) = (0, 0, 0i32);
         let mut truly = 0;
+        let mut steps = 0;
+        // (per size: nodes, clear)
+        let mut per = [(0, 0); 6];
         while nodes < 3000 {
             k += 1;
             let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
@@ -1713,11 +1853,21 @@ mod tests {
                 continue;
             }
             nodes += 1;
+            per[(k % 6) as usize].0 += 1;
             let arc = 32.0 * (1u32 << (k % 6)) as f32;
             let (t1, t2) = tangent_basis(d.as_vec3());
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
             let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
             let found: Vec<River> = dirs.iter().map(|e| body.height_river(WPos::from_d(*e * body.radius), e.as_vec3(), &[]).1).collect();
+            // (and "no waterfall step here", bit 7: nowhere on the node does a river layer's level reach the steps)
+            if body.steps_clear(&found, arc) {
+                steps += 1;
+                for j in 0..80 {
+                    let e = at(hashf3(k, j, 3, 9) * 1.1 - 0.55, hashf3(k, j, 4, 9) * 1.1 - 0.55);
+                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                    assert!(r.wmax < body.sea_level, "a waterfall step can reach a node of {arc} m that was flagged clear of them");
+                }
+            }
             if !body.river_clear(&dirs, &found, arc) {
                 truly += (0..80).all(|j| {
                     let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
@@ -1726,6 +1876,7 @@ mod tests {
                 continue;
             }
             clear += 1;
+            per[(k % 6) as usize].1 += 1;
             for j in 0..80 {
                 // (a little past the edges too: border vertices reach into the neighbour)
                 let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
@@ -1734,6 +1885,8 @@ mod tests {
             }
         }
         println!("{clear} of {nodes} land nodes are clear of rivers ({truly} more have none but are not flagged)");
+        println!("by size, 32 m to 1 km (nodes, clear): {per:?}");
+        println!("{steps} of {nodes} land nodes are clear of waterfall steps");
         assert!(clear * 3 > nodes, "too few nodes are clear of rivers to be worth the flag ({clear} of {nodes})");
     }
 
@@ -1746,7 +1899,7 @@ mod tests {
         let (mut clear, nodes) = (0, 3000);
         for k in 1..=nodes {
             let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
-            let arc = 32.0 * (1u32 << (k % 9)) as f32;
+            let arc = 32.0 * (1u32 << (k % 6)) as f32;
             let (t1, t2) = tangent_basis(d.as_vec3());
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
             let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();

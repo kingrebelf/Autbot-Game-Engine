@@ -59,12 +59,15 @@ pub struct Env<'a> {
     pub air: f64,
     /// the `air_drag` setting
     pub air_drag: bool,
+    /// the clock (s) and the `wind` setting: what the swell is doing (`swell::offset`)
+    pub time: f64,
+    pub wind: f32,
 }
 
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true }
+        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -228,10 +231,11 @@ impl Player {
         let dir = self.pos.normalize();
         // (the level of the water here: the sea, or a river that runs above it)
         let (ground, wl) = body.height_water_dir(dir, env.stamps);
-        let sea = wl as f64;
-        if ground as f64 >= sea {
+        if ground >= wl {
             return (0.0, -1.0e9);
         }
+        // (the surface moves with the swell and the surf: a swimmer rides them)
+        let sea = wl as f64 + crate::swell::offset(dir * body.radius, wl - ground, wl - body.sea_level, env.time, env.wind) as f64;
         let alt = self.pos.length() - body.radius;
         ((sea - alt).max(0.0), sea - alt - self.eye_height as f64)
     }
@@ -368,6 +372,20 @@ impl Player {
                     let floor = ground(p);
                     if p.length() - r0 < floor {
                         p = p.normalize() * (r0 + floor);
+                    }
+                    // Over the sea a flyer rides the swell as a swimmer does: a crest never rises over the
+                    // camera (it would look out from inside the wave). Flying down still dives.
+                    if body.has_water && wish.dot(up) >= 0.0 && p.length() - r0 + (self.eye_height as f64) < body.sea_level as f64 + 12.0 {
+                        let dir = p.normalize();
+                        let (gr, wl) = body.height_water_dir(dir, env.stamps);
+                        let eye = p.length() - r0 + self.eye_height as f64;
+                        if gr < wl && eye > wl as f64 - 0.05 {
+                            let lift = crate::swell::offset(dir * body.radius, wl - gr, wl - body.sea_level, env.time, env.wind) as f64;
+                            let min = wl as f64 + lift.max(0.0) + 0.4;
+                            if eye < min {
+                                p = dir * (r0 + min - self.eye_height as f64);
+                            }
+                        }
                     }
                 }
                 // in space the flyer no longer turns with the body below

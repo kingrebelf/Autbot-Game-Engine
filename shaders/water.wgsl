@@ -37,14 +37,88 @@ struct VOut {
     @location(3) @interpolate(flat) body: u32,
     @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
+    @location(6) wave: vec4f,   // x the depth of the still water, y how far the swell and the surf lift it here (m),
+                                // z how much of a waterfall's drop this is, w how much of the plunge pool below one
 };
+
+// The swell and the surf: the sea's surface moves (twin of src/swell.rs, which the player, the camera under
+// water and floating bodies read). Four long-crested waves, plane waves through the body, each running at its
+// deep-water speed (the phases come in G.swell); they grow with the wind and need deep water, so open sea has
+// the long swell and shallow, sheltered water only the short chop. On the shores breakers run in along the
+// lines of equal depth, and the swash runs up the beach and back.
+const SWELL_DIR = array<f32, 12>(0.6, 0.48, 0.64, -0.70, 0.10, 0.707, 0.27, -0.66, -0.70, -0.57, -0.58, 0.58);
+const SWELL_LEN = array<f32, 4>(71.0, 43.0, 29.0, 17.0);
+const SWELL_AMP = array<f32, 4>(0.26, 0.16, 0.10, 0.055);
+const SURF_TIMING = vec2f(7.5, 1.1);
+// how far from the camera the surface moves (beyond it the waves are in the normals only)
+const SWELL_FAR: f32 = 250.0;
+// The whitecaps and the waterfalls' white water: off in the lean water pipeline (see TRIB_CODE in planet.wgsl),
+// drawn where the wind is below the whitecaps' and no waterfall can reach the node.
+override WATER_FX: bool = true;
+
+// Cycles of a plane wave of length `len` running along `d` at a place (body space), 0..1. (Each axis on its
+// own: the place's whole metres are hundreds of kilometres, too many for single precision in one sum.)
+fn plane_cycles(wp: WPos, d: vec3f, len: f32) -> f32 {
+    let c = fract(d.x * f32(wp.i.x) / len) + fract(d.y * f32(wp.i.y) / len) + fract(d.z * f32(wp.i.z) / len);
+    return fract(c + dot(d, wp.f) / len);
+}
+
+fn swell_amp(j: u32, len: f32, amp: f32, d: vec3f, up: vec3f, depth: f32, wind: f32) -> f32 {
+    let du = dot(d, up);
+    let tang = sqrt(max(1.0 - du * du, 0.0));
+    let w = clamp(wind, 0.0, 4.0);
+    return amp * pow(w, 1.4 - 0.15 * f32(j)) * smoothstep(0.3, 0.3 + len * 0.35, depth) * smoothstep(0.3, 0.7, tang);
+}
+
+// The swell at a place: x its height, yzw its slope (body space, along the surface). `up` body space,
+// `depth` of the still water, `cell`: the mesh's spacing here (each wave fades out before the mesh is too
+// coarse to hold it; 0 for none).
+fn swell_at(wp: WPos, up: vec3f, depth: f32, cell: f32) -> vec4f {
+    var dirs = SWELL_DIR;
+    var lens = SWELL_LEN;
+    var amps = SWELL_AMP;
+    var r = vec4f(0.0);
+    for (var j = 0u; j < 4u; j++) {
+        let d = vec3f(dirs[j * 3u], dirs[j * 3u + 1u], dirs[j * 3u + 2u]);
+        let len = lens[j];
+        let a = swell_amp(j, len, amps[j], d, up, depth, G.swell2.y) * (1.0 - smoothstep(0.18 * len, 0.35 * len, cell));
+        if (a > 0.0) {
+            let ph = fract(plane_cycles(wp, d, len) - G.swell[j]) * 6.2831853;
+            // (sharper crests than troughs)
+            r.x += a * (sin(ph) - 0.25 * cos(2.0 * ph));
+            r = vec4f(r.x, r.yzw + d * (a * 6.2831853 / len * (cos(ph) + 0.5 * sin(2.0 * ph))));
+        }
+    }
+    return vec4f(r.x, r.yzw - up * dot(r.yzw, up));
+}
+
+// A shore's own offset in the breakers' timing, so that they do not all come in at once along it.
+fn surf_along(wp: WPos) -> f32 {
+    return 0.15 * sin(plane_cycles(wp, vec3f(0.48, 0.6, -0.64), 37.0) * 6.2831853) + 0.10 * sin(plane_cycles(wp, vec3f(-0.8, 0.36, 0.48), 23.0) * 6.2831853);
+}
+
+// Where the breakers are at a place, 0..1 (1 on a crest).
+fn surf_crest(depth: f32, along: f32) -> f32 {
+    let u = fract(depth / SURF_TIMING.y + G.swell2.x + along);
+    return pow(0.5 + 0.5 * cos(6.2831853 * u), 6.0);
+}
+
+// How far the surf lifts the water: breakers in the last few metres of depth, then the swash up the beach.
+fn surf_lift(depth: f32, along: f32) -> f32 {
+    let w = clamp(G.swell2.y, 0.0, 3.0);
+    let breaker = 0.22 * w * surf_crest(depth, along) * smoothstep(0.15, 0.9, depth) * (1.0 - smoothstep(2.0, 4.0, depth));
+    let v = fract(G.swell2.x + along + 0.05);
+    let sw = smoothstep(0.0, 0.15, v) * (1.0 - smoothstep(0.15, 0.95, v));
+    return breaker + 0.30 * w * sw * (1.0 - smoothstep(0.0, 1.0, depth)) * smoothstep(-0.5, -0.05, depth);
+}
 
 // with_bed: the colour pass wants the depth of the water everywhere. The depth pre-pass (vs_depth) does
 // not, and so reads no terrain at all on nodes without a river: that is most of the water's cost.
 fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     let node = nodes[ni];
-    let b = (node.info >> 4u) & 15u;
+    let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
+    g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;
     let rot = body_rot(b);
     let sea = body_sea(b);
@@ -67,9 +141,12 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     // and which way a river runs (g_rflow).
     // (Only nodes a river crosses ask for that, bit 15 of info: elsewhere the level is the sea's and
     // the depth pre-pass, which needs no bed, stays as cheap as it was.)
+    // (the tributaries are worked out only near the camera, as the terrain does: see trib_near)
+    g_tribd = length(node.center_rel + rot * gp.off);
     var bed = 0.0;
     var wl = sea;
     var flow = vec3f(0.0);
+    var fall = vec2f(0.0);
     if ((node.info & 0x8000u) != 0u) {
         g_flow_on = true;
         if (shape_on(b)) {
@@ -79,19 +156,27 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
         }
         wl = g_wl;
         flow = g_rflow;
-    } else if (with_bed) {
+        fall = vec2f(g_rfall, g_rpool);
+    } else if (with_bed || dist0 < SWELL_FAR) {
         if (shape_on(b)) {
             bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
         } else {
             bed = terrain_height(b, gp.wp, gp.dir);
         }
     }
-    let rel = node.center_rel + rot * (gp.off + gp.dir * wl);
+    // the swell and the surf (not on a river, which runs above the sea; the same in both passes)
+    var lift = 0.0;
+    if (dist0 < SWELL_FAR && wl - sea < 0.01) {
+        let fade = 1.0 - smoothstep(0.6 * SWELL_FAR, SWELL_FAR, dist0);
+        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + k)).x + surf_lift(wl - bed, surf_along(gp.wp))) * fade;
+    }
+    let rel = node.center_rel + rot * (gp.off + gp.dir * (wl + lift));
     var o: VOut;
+    o.wave = vec4f(wl - bed, lift, fall);
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.up = rot * gp.dir;
-    o.depth = wl - bed;
+    o.depth = wl - bed + lift;
     o.flow = flow;
     o.warm = 0.0;
     if (biome_mode(b)) {
@@ -106,6 +191,18 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
 
 @vertex
 fn vs_depth(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, false); }
+
+// Foam's own texture, 0..1: a lace of bubbles with soft holes. Three value noises on lattices of
+// different sizes (3, 5 and 7 cells per 2^n m, so their cells never line up) and the finer two
+// warped by the coarse one's slope: one noise alone, thresholded, shows its square cells.
+// `drift` moves it (with the wind or the flow).
+fn foam_lace(wp: WPos, drift: vec3f) -> f32 {
+    let a = vnoise3(wpos_add(wp, drift), 3, 2u, 76u);
+    let w = a.yzw * 0.30;
+    let b = vnoise3(wpos_add(wp, drift * 1.15 + w), 5, 2u, 77u).x;
+    let c = vnoise3(wpos_add(wp, drift * 0.9 - w * 0.6), 7, 1u, 78u).x;
+    return smoothstep(-0.50, 0.40, 0.55 * a.x + 0.35 * b + 0.25 * c);
+}
 
 fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
     let t = G.cam_pos.w;
@@ -178,9 +275,18 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let v = i.rel / max(dist, 1e-3);
     // low-poly art style: flat water, no ripples
     var n = up;
+    // how high the swell stands here (the whitecaps break on its crests)
+    var swh = i.wave.y;
     if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
         n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
         if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
+        // the swell's slopes (out past where the surface itself moves, fading before they would shimmer)
+        if (dist < 1500.0 && i.wave.x > 1.5 && G.swell2.y > 0.05 && dot(i.flow, i.flow) <= 0.0004) {
+            let rot = body_rot(i.body);
+            let sw = swell_at(wpos_from_rel(i.body, i.rel), up * rot, i.wave.x, dist * 0.004);
+            n = normalize(n - rot * sw.yzw * (1.0 - smoothstep(800.0, 1500.0, dist)));
+            swh = sw.x;
+        }
         // rain: rings spread from the drops close by (further off they are finer than a pixel; steeper than on a
         // puddle, since open water shows them only in what it mirrors)
         let rr = G.style.w * (1.0 - smoothstep(12.0, 35.0, dist)) * select(1.0, 0.0, G.misc.w > 0.0);
@@ -212,14 +318,21 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let src = (refl_w * under + (1.0 - refl_w) * rim * sky) / max(a, 1e-3);
         return vec4f(water_fog(src, i.rel), a);
     }
-    let r = reflect(v, n);
+    // (a steep swell can tip the reflection below the horizon: it would mirror the water itself, so keep it just above)
+    let r0 = reflect(v, n);
+    let r = normalize(r0 + up * max(0.03 - dot(r0, up), 0.0));
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
     let sd = sky_day(up);
     var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
-    refl = mix(refl, hit.rgb, hit.a);
+    // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
+    // smeared into grey slabs with straight edges, so there the sky alone is reflected)
+    let tilt = length(n - up * dot(n, up));
+    // (nor for the open sea in a strong wind, whose faces are all steep)
+    let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.10, 0.25, tilt)) * (1.0 - rough));
     let lit = smoothstep(-0.08, 0.05, dot(up, G.sun_dir.xyz));
     let sun = G.sun_color.rgb * G.sun_dir.w * lit;
     let sh = shadow_factor(i.rel, up, dist);
@@ -246,53 +359,101 @@ fn fs(i: VOut) -> @location(0) vec4f {
     var a = max(alpha, fres);
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.
-    if (i.depth < 1.3 && dist < 1500.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
-        let wp = wpos_from_rel(i.body, i.rel);
-        let t = G.cam_pos.w;
-        let fine = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, t * 0.08)), 3, 1u, 71u).x;
-        let lump = vnoise3(wpos_add(wp, vec3f(t * 0.05, 0.0, -t * 0.04)), 5, 5u, 72u).x;
-        let ph = i.depth * 8.0 + t * 0.8 + lump * 3.0;
-        let band = pow(0.5 + 0.5 * sin(ph), 8.0) * (1.0 - smoothstep(0.08, 1.0, i.depth)) * smoothstep(-0.3, 0.4, lump);
-        // lace: foam is a net of bubbles with holes; along the waterline it comes and goes and
-        // swells and thins with each small wave, with a faint wash of it reaching further out
-        let gap = smoothstep(-0.35, 0.30, vnoise3(wp, 5, 3u, 73u).x);
-        let pulse = 0.5 + 0.5 * sin(t * 0.8 + lump * 3.0);
-        let lace = smoothstep(-0.20, 0.30, fine);
-        let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
-        let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
+    if (min(i.depth, i.wave.x) < select(1.3, 3.2, G.swell2.y > 0.3 && i.wave.x - i.depth < 2.0) && dist < 1500.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         // (a river has no swell running up its banks, and its depth is only known per vertex of a
         // coarse water mesh, so these lines came out as long straight white streaks along a bank:
         // running water has no shore foam)
-        let still = 1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow));
-        var foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace)) * still;
-        foam *= 1.0 - smoothstep(500.0, 1500.0, dist);
-        if (foam > 0.0) {
-            let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
-            col = mix(col, foam_col, foam);
-            a = max(a, foam);
+        let still = (1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow))) * (1.0 - smoothstep(500.0, 1500.0, dist));
+        if (still > 0.0) {
+            let wp = wpos_from_rel(i.body, i.rel);
+            let t = G.cam_pos.w;
+            let lump = vnoise3(wpos_add(wp, vec3f(t * 0.05, 0.0, -t * 0.04)), 5, 5u, 72u).x;
+            // the breakers (surf_lift): a line of foam where each one tips over, and the broken water it drags
+            // shorewards behind it, thinning out; more of them and whiter in a stronger wind
+            let u = fract(i.wave.x / SURF_TIMING.y + G.swell2.x + surf_along(wp) + lump * 0.06);
+            let crest = pow(0.5 + 0.5 * cos(6.2831853 * u), 10.0);
+            let trail = (1.0 - smoothstep(0.0, 0.22, u)) * smoothstep(-0.3, 0.3, lump + 0.25);
+            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * clamp(G.swell2.y, 0.0, 1.0);
+            let band = max(crest, trail * 0.75) * brk * smoothstep(-0.4, 0.2, lump);
+            // (the lace below is the costly part: between the breakers, out past the waterline, there is no
+            // foam for it to break up)
+            if (band > 0.004 || i.depth < 0.22) {
+                let fine = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, t * 0.08)), 3, 1u, 71u).x;
+                // lace: foam is a net of bubbles with holes; along the waterline it comes and goes and
+                // swells and thins with each small wave, with a faint wash of it reaching further out
+                let gap = smoothstep(-0.35, 0.30, vnoise3(wp, 5, 3u, 73u).x);
+                let pulse = 0.5 + 0.5 * sin(t * 0.8 + lump * 3.0);
+                let lace = foam_lace(wp, vec3f(t * 0.12, 0.0, t * 0.08)) * 0.8 + 0.2 * smoothstep(-0.3, 0.4, fine);
+                let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
+                let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
+                let foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace)) * still;
+                if (foam > 0.0) {
+                    let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+                    col = mix(col, foam_col, foam);
+                    a = max(a, foam);
+                }
+            }
         }
     }
     // Whitecaps: above a fresh breeze, crests on open water break into short streaks of foam that
     // drift downwind and fade. More wind, more of them.
     let wcap = smoothstep(1.05, 2.5, G.fog.w);
-    if (wcap > 0.0 && i.depth > 0.6 && dist < 4000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+    if (WATER_FX && wcap > 0.0 && i.depth > 0.6 && dist < 4000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         let wp = wpos_from_rel(i.body, i.rel);
         let t = G.cam_pos.w;
         // crests run across the wind about 7 m apart and move with it; only short pieces of a crest
         // break at any moment (dashes a few metres long), and the foam itself is a lace of bubbles
         let q = G.cam_pos.xz + i.rel.xz;
         let along = dot(q, vec2f(0.9439, 0.3304)) - t * 1.8;
-        let bend = vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 5, 6u, 74u).x;
-        let line = pow(0.5 + 0.5 * sin(along * 0.9 + bend * 5.5), 12.0);
-        let brk = vnoise3(wpos_add(wp, vec3f(-t * 1.7, 0.0, -t * 0.6)), 5, 4u, 75u).x * 0.5 + 0.5;
-        let lace = smoothstep(-0.25, 0.25, vnoise3(wpos_add(wp, vec3f(-t * 1.2, 0.0, -t * 0.4)), 3, 0u, 76u).x);
-        let thr = 0.78 - 0.20 * wcap;
-        let cap = smoothstep(thr, thr + 0.10, brk) * line * (0.35 + 0.65 * lace)
+        let drift = vec3f(-t * 1.2, 0.0, -t * 0.4);
+        let bend = vnoise3(wpos_add(wp, drift), 5, 6u, 74u);
+        let bend2 = vnoise3(wpos_add(wp, drift * 1.1 + bend.yzw * 2.0), 3, 4u, 79u).x;
+        // (soft lines: a sharp sine power gave each dash straight sides)
+        let line = pow(0.5 + 0.5 * sin(along * 0.9 + bend.x * 5.5 + bend2 * 2.5), 5.0);
+        // which pieces of a crest break: two noises on unaligned lattices, warped, with a soft threshold
+        let b1 = vnoise3(wpos_add(wp, drift * 1.4 + bend.yzw * 1.5), 5, 4u, 75u).x;
+        let b2 = vnoise3(wpos_add(wp, drift * 1.6 - bend.yzw * 1.0), 7, 4u, 80u).x;
+        let brk = (0.6 * b1 + 0.4 * b2) * 0.6 + 0.5;
+        let lace = foam_lace(wp, drift);
+        let thr = 0.74 - 0.20 * wcap;
+        // on the swell, the foam rides the crests and not the troughs
+        let amp = 0.57 * pow(clamp(G.swell2.y, 0.0, 4.0), 1.3) + 0.05;
+        let ridge = mix(1.0, smoothstep(-0.1, 0.8, swh / amp), smoothstep(0.3, 1.0, G.swell2.y));
+        let cap = smoothstep(thr - 0.10, thr + 0.22, brk) * line * (0.25 + 0.75 * lace) * ridge
             * smoothstep(1.2, 4.0, i.depth) * (1.0 - smoothstep(1200.0, 4000.0, dist));
         if (cap > 0.0) {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
             col = mix(col, foam_col, cap * 0.9);
             a = max(a, cap);
+        }
+    }
+    // Waterfalls (river_steps): the drop is a sheet of white water, streaked down its face and running fast, and
+    // the plunge pool below it churns with foam that spreads out and thins.
+    if (WATER_FX && i.wave.z + i.wave.w > 0.01 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+        let wp = wpos_from_rel(i.body, i.rel);
+        let t = G.cam_pos.w;
+        let rot = body_rot(i.body);
+        let fl = select(vec3f(0.0), i.flow / max(length(i.flow), 1e-4), dot(i.flow, i.flow) > 1e-8);
+        let flr = rot * fl;
+        let across = normalize(cross(up, flr) + vec3f(1e-5, 0.0, 0.0));
+        let q = G.cam_pos.xyz + i.rel;
+        let lump = vnoise3(wpos_add(wp, fl * (-t * 5.0)), 3, 3u, 81u).x;
+        let fine = vnoise3(wpos_add(wp, fl * (-t * 7.0)), 3, 1u, 82u).x;
+        // (streaks down the face: across the flow they are thin, along it they run long)
+        let stripes = 0.5 + 0.5 * sin(dot(q, across) * 3.0 + lump * 3.0 + fine * 1.5);
+        let sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
+        // the pool's foam runs off downstream in soft streaks along the flow (a churn noise alone
+        // came out as a checkerboard of its cells)
+        // (three taps along the flow draw each fleck of foam out into a streak)
+        let dr = fl * (-t * 3.0);
+        let lace = (foam_lace(wp, dr) + foam_lace(wpos_add(wp, fl * 1.6), dr) + foam_lace(wpos_add(wp, fl * -1.6), dr)) * (1.0 / 3.0);
+        let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
+        let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
+        let wf = clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - smoothstep(1500.0, 3000.0, dist));
+        if (wf > 0.0) {
+            let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
+            col = mix(col, foam_col, wf);
+            a = max(a, wf);
         }
     }
     return vec4f(apply_fog(col, i.rel), a);
