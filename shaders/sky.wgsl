@@ -218,11 +218,24 @@ fn bird_flock(k: i32, j: i32) -> Flock {
     // only the four cells nearest the camera: a flock further off is too small to see, and fades out before it could pop
     let nb = sign(cam.xz / cs - base - 0.5);
     let cell = base + nb * vec2f(f32(k), f32(j));
-    if (bird_hash(cell, 1.0) > 0.7 * amount) { return f; }
     let h1 = bird_hash(cell, 2.0);
     let h2 = bird_hash(cell, 3.0);
     let h3 = bird_hash(cell, 4.0);
     let raptor = h3 > 0.72;
+    // the skeins migrate: more of them in spring and autumn, few in deep winter where it is cold (the camera's
+    // place: its season, how far the seasons go there and how cold it is). A flock fades in or out as its cell's
+    // share passes its number, so a slowly turning season never pops one.
+    var share = 0.7 * amount;
+    if (!raptor) {
+        let s = G.season.x;
+        let tk = G.season_c.z;
+        let mig = smoothstep(0.0, 0.3, s) * (1.0 - smoothstep(0.6, 0.9, s)) + smoothstep(1.8, 2.1, s) * (1.0 - smoothstep(2.6, 2.9, s));
+        let deep = smoothstep(2.5, 2.9, s) * (1.0 - smoothstep(3.55, 3.9, s)) * (1.0 - smoothstep(0.30, 0.45, G.season_c.w));
+        share *= (1.0 + 0.5 * mig * tk) * (1.0 - 0.85 * deep * tk);
+    }
+    let hs = bird_hash(cell, 1.0);
+    if (hs > share) { return f; }
+    let vis = smoothstep(0.0, 0.05, share - hs);
     let rad = select(110.0, 45.0, raptor);
     let om = select(0.075, 0.16, raptor) * select(1.0, -1.0, h2 > 0.5);
     let ph = h1 * 6.283 + t * om;
@@ -230,7 +243,7 @@ fn bird_flock(k: i32, j: i32) -> Flock {
     let pc = ctr + vec3f(cos(ph), 0.0, sin(ph)) * rad;
     if (length(pc) > 235.0) { return f; }
     f.a = vec4f(pc, ph);
-    f.b = vec4f(select(1.0, 2.0, raptor) * smoothstep(0.05, 0.3, amount), sign(om), h1, h3);
+    f.b = vec4f(select(vis, 2.0, raptor) * smoothstep(0.05, 0.3, amount), sign(om), h1, h3);
     return f;
 }
 

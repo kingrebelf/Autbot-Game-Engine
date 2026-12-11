@@ -127,6 +127,24 @@ pub fn prey(mut i: Instance, straggler: bool) -> Instance {
     i
 }
 
+/// Where an animal of the savanna's herds goes in the tropical dry season, in the two lowest bits of its position's z
+/// (as `prey`): `AWAY` from water its herd leaves as the dry season comes, `BY_WATER` it stays, `DRY_ONLY` it has
+/// come in to the water for the dry season and is only there then (veg.wgsl fauna_pose).
+pub const AWAY: u32 = 0;
+pub const BY_WATER: u32 = 1;
+pub const DRY_ONLY: u32 = 2;
+pub fn water_mark(mut i: Instance, m: u32) -> Instance {
+    let b = i.pos[2].to_bits();
+    i.pos[2] = f32::from_bits((b & !3) | (m & 3));
+    i
+}
+
+/// An animal's `water_mark`.
+#[cfg(test)]
+pub fn water_mark_of(i: &Instance) -> u32 {
+    i.pos[2].to_bits() & 3
+}
+
 /// Whether an animal is its herd's straggler (see `prey`).
 #[cfg(test)]
 pub fn is_prey(i: &Instance) -> bool {
@@ -1258,6 +1276,24 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             let spread = 7.0 + 0.9 * count as f32;
                             let facing = rnd(8);
                             let c = local(h);
+                            // (the savanna's herds: is there water within a few hundred metres, which they draw in to
+                            // in the dry season? the nearest of sixteen looks round, as a way and a distance)
+                            let mut to_water = None;
+                            if matches!(hab.grazer, SAVANNA_MIX | ANTELOPE) && body.has_water {
+                                'look: for r in [120.0f32, 240.0] {
+                                    for k in 0..8 {
+                                        let a = (k as f32 + rnd(800)) / 8.0 * std::f32::consts::TAU;
+                                        let o = Vec2::new(a.cos(), a.sin());
+                                        let wd = (geo.origin + geo.frame * (c + Vec3::new(o.x * r, 0.0, o.y * r)).as_dvec3()).normalize();
+                                        let (hm, rm) = body.height_river(WPos::from_d(wd * radius), wd.as_vec3(), stamps);
+                                        if hm < rm.wl {
+                                            to_water = Some((o, r));
+                                            break 'look;
+                                        }
+                                    }
+                                }
+                            }
+                            let mark = if to_water.is_some() { BY_WATER } else { AWAY };
                             let (hunt, bolt) = if hab.hunter != 0 && rnd(10) < if hab.hunter == BIG_CAT { PRIDE_CHANCE } else { PACK_CHANCE } { hunters(c, spread, hab.hunter, out) } else { (0, 0.0) };
                             for b in 0..count {
                                 // (with hunters about, the first stands in the herd's middle: its straggler, the one
@@ -1273,8 +1309,26 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                                     CARIBOU => 0.95 + 0.2 * rnd(400 + b),
                                     _ => 0.74 + 0.16 * rnd(400 + b),
                                 };
-                                let g = hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt);
+                                let g = water_mark(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt), mark);
                                 push(if hunt != 0 { prey(g, straggler) } else { g }, out);
+                            }
+                            // (and a second herd that comes in to the same water for the dry season only, close packed
+                            // on the land short of it)
+                            if let Some((o, r)) = to_water {
+                                let kind = if hab.grazer == ANTELOPE { ANTELOPE } else { [ANTELOPE, ANTELOPE, ZEBRA, ZEBRA, WILDEBEEST][(rnd(13) * 5.0) as usize % 5] };
+                                let n2 = 8 + (rnd(14) * 18.0) as u32;
+                                let sp2 = 4.0 + 0.6 * n2 as f32;
+                                let c2 = c + Vec3::new(o.x, 0.0, o.y) * (r - 30.0 - sp2).max(0.0);
+                                for b in 0..n2 {
+                                    let (a, d) = (rnd(900 + b) * std::f32::consts::TAU, sp2 * rnd(950 + b).sqrt());
+                                    let Some(lm) = ground(c2 + Vec3::new(a.cos() * d, 0.0, a.sin() * d)) else { continue };
+                                    let size = match kind {
+                                        WILDEBEEST => 0.86 + 0.12 * rnd(980 + b),
+                                        ZEBRA => 1.0 + 0.12 * rnd(980 + b),
+                                        _ => 0.74 + 0.16 * rnd(980 + b),
+                                    };
+                                    push(water_mark(grazer(lm, kind, rnd(990 + b), size), DRY_ONLY), out);
+                                }
                             }
                             continue;
                         }
@@ -1343,6 +1397,17 @@ mod tests {
         assert!(is_prey(&a) && !is_prey(&b));
         assert!((a.pos[0] - 12.345).abs() < 1e-5 && (b.pos[0] - 12.345).abs() < 1e-5);
         assert_eq!(a.packed, g.packed);
+    }
+
+    /// The dry-season mark rides in the last two bits of the position's z, apart from the straggler's in x.
+    #[test]
+    fn the_water_mark_is_in_the_position() {
+        let g = prey(grazer(Vec3::new(12.345, 1.0, -301.7), ZEBRA, 0.3, 1.0), true);
+        for m in [AWAY, BY_WATER, DRY_ONLY] {
+            let w = water_mark(g, m);
+            assert_eq!(water_mark_of(&w), m);
+            assert!(is_prey(&w) && (w.pos[2] + 301.7).abs() < 1e-3 && w.packed == g.packed);
+        }
     }
 
     /// A herd and its hunters carry the same hunt bits, which say where the hunters lie up (as the shader reads

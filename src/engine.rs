@@ -1600,9 +1600,10 @@ impl Engine {
             let tdry = dry * crate::settings::tropical_dry_share(moist);
             u[2] = u[2].max(0.85 * tdry);
             u[3] = u[3].min(1.0 - 0.25 * tdry);
-            (u, [tdry, crate::settings::winter_snow(winter, temp, moist), temper, 0.0])
+            (u, [tdry, crate::settings::winter_snow(winter, temp, moist), temper, temp])
         } else {
-            (crate::settings::season_uniform(s.season), [0.0; 4])
+            // (w: a mild place, so nothing is taken for cold country)
+            (crate::settings::season_uniform(s.season), [0.0, 0.0, 0.0, 0.5])
         };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
