@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sun rays through cloud gaps, city lights from orbit, finer rain on puddles
+- Crepuscular rays: with the sun low and the sky broken by clouds (or by hills and trees), shafts of light fan out
+  from the sun through the gaps, with dark shafts behind what blocks it. They show only when the sun is on or near
+  the screen; with the sun behind you a fainter set converges on the point opposite it.
+- City lights: from high up (above about 30 km), the night side shows warm, sparse clusters of lights where people
+  would live, on low temperate and warm land near coasts and rivers: a few bright centres in each cluster, dim
+  threads and small places between. None in deserts, on ice, deep in the rainforest or high in the mountains. They
+  come on as the land gets dark and fade out as you descend.
+- Rain on puddles makes small, thin rings that spread and fade quickly, many of them, and the water between stays
+  flat (they read as bubbles before). Rings on lakes and the sea are unchanged.
+
 ### Weather by place: deserts clear, rainforest storms, drifting fronts, puddles and rain rings
 - Every place now has its own weather, from its climate and the clock (on by default, setting `weather_regional`,
   weather preset `regional`). Deserts stay mostly clear. Rainforests get showers that build into storms in the

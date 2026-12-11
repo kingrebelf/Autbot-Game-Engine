@@ -56,11 +56,58 @@ fn shadow_tap(rel: vec3f, view_dist: f32) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z);
 }
 
+// Crepuscular rays: a radial blur of the bright sky towards the sun's place on screen. Gaps between
+// clouds, and between hills and trees, let light through along each line; what blocks it (a cloud
+// darker than the sky, or the ground) leaves a dark shaft. Only with a low sun, a sky with gaps and
+// the sun on or near the screen; with the sun behind, a fainter set converges on the anti-sun.
+// (t_a: this frame's scene, t_c: the exposure)
+fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
+    if (G.misc.w > 0.0 || G.space.w > 0.5) { return vec3f(0.0); }
+    let up = normalize(-G.planet.xyz);
+    let st = normalize(G.sun_true.xyz);
+    let el = dot(up, st);
+    let low = smoothstep(-0.04, 0.03, el) * (1.0 - smoothstep(0.20, 0.40, el));
+    let cv = G.style.z;
+    let gaps = (0.35 + 0.65 * smoothstep(0.12, 0.35, cv)) * (1.0 - smoothstep(0.82, 0.97, cv));
+    var gate = low * gaps * (1.0 - G.space.w) * min(G.sun_dir.w * 4.0, 1.0);
+    if (gate < 0.01) { return vec3f(0.0); }
+    var sp = G.view_proj * vec4f(st, 0.0);
+    let anti = sp.w <= 0.0;
+    if (anti) { sp = -sp; }
+    let s_uv = vec2f(sp.x / sp.w * 0.5 + 0.5, 0.5 - sp.y / sp.w * 0.5);
+    // on screen, or within about half a screen of its edge
+    let off = max(abs(s_uv - 0.5) - 0.5, vec2f(0.0));
+    gate *= (1.0 - smoothstep(0.0, 0.6, length(off))) * select(1.0, 0.3, anti);
+    if (gate < 0.01) { return vec3f(0.0); }
+    let e = exposure_scale();
+    let dims = vec2f(textureDimensions(t_depth));
+    const N: i32 = 20;
+    let delta = (s_uv - uv) * (0.9 / f32(N));
+    var p = uv + delta * ign(clip);
+    var acc = vec3f(0.0);
+    var w = 1.0;
+    for (var s = 0; s < N; s++) {
+        if (depth_at(vec2i(p * dims)) <= 0.0) {
+            let c = textureSampleLevel(t_a, s_clamp, p, 0.0).rgb;
+            let l = luma(c) * e;
+            // bright sky only, and the sun's disc no brighter than the sky around it
+            acc += c * (smoothstep(1.1, 3.0, l) * w * min(1.0, 4.0 / max(l, 1e-4)));
+        }
+        w *= 0.93;
+        p += delta;
+    }
+    // shafts need air in front: less of them over near ground
+    var air = 1.0;
+    if (d0 > 0.0) { air = 0.3 + 0.7 * smoothstep(40.0, 2500.0, length(rel_at(uv, d0))); }
+    return acc * (gate * air * 0.10);
+}
+
 @fragment
 fn fs_vol(i: VOut) -> @location(0) vec4f {
-    // no air mist when the eye is under water
-    if (G.light.z <= 0.0 || G.misc.w > 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let d = depth_at(vec2i(i.clip.xy) * 2);
+    let rays = crep_rays(i.uv, i.clip.xy, d);
+    // no air mist when the eye is under water
+    if (G.light.z <= 0.0 || G.misc.w > 0.0) { return vec4f(rays, 1.0); }
     let far = rel_at(i.uv, d);
     let len = length(far);
     let dir = far / max(len, 1e-4);
@@ -93,7 +140,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         scat += trans * (1.0 - step_t) * light;
         trans *= step_t;
     }
-    return vec4f(scat, trans);
+    return vec4f(scat + rays, trans);
 }
 
 // Upsample and composite over the scene (blend: one, src-alpha).
