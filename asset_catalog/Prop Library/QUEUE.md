@@ -74,7 +74,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 58 | Chair, Stool, Bench | P1 |  | 03.03 Furniture/Chair, Stool, Bench | BUILT (modern v1.2b: steel-and-pine dining chair; damaged placeholder, revisit) |
 | 59 | Bed | P1 |  | 03.03 Furniture/Bed | BUILT (modern v1.1b: pine + black steel double bed, cloth-sim duvet; damaged placeholder, revisit) |
 | 60 | Wall Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Wall Light | PARKED (modern v1.2: clean approved base; worn/damaged fix list) |
-| 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | BUILT (modern v1.1: IP65 LED batten + strap-caged round bulkhead, lit/unlit, diffuser_open/flicker/swing clips; damaged placeholder) |
+| 61 | Ceiling Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Ceiling Light | BUILT (modern v1.1b: IP65 LED batten + strap-caged round bulkhead, lit/unlit, diffuser_open/flicker/swing clips; damaged placeholder) |
 | 62 | Floor, Standing Lamp | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Floor, Standing Lamp | queued |
 | 63 | Portable Light | P1 |  | 03.04 Lighting (all with lit-unlit states + light socket)/Portable Light | queued |
 | 64 | Wall Cover | P1 |  | 03.05 Barriers & cover/Wall Cover | BUILT (modern v1.1: precast concrete cover kit; damaged placeholder, revisit) |
