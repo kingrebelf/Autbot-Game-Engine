@@ -40,6 +40,11 @@ pub struct Settings {
     pub rain: f32,
     /// Weather changes by itself with the simulation clock (see `weather_at`): fronts come and go over hours.
     pub weather_auto: bool,
+    /// Every place has its own weather, from its climate and the clock (see `weather.rs`): deserts clear, rain
+    /// forests with afternoon storms, fronts drifting over the temperate belts, grey skies and snow in the cold.
+    /// The camera's place sets cloud_cover, rain and snow every frame. Setting any of those by hand, or a weather
+    /// preset other than 'regional', turns it off.
+    pub weather_regional: bool,
     /// Season of the northern hemisphere (the south is half a year on, see `season_place`): 0 spring, 1 summer, 2 autumn, 3 winter; fractions blend and the value wraps (4 = spring).
     pub season: f32,
     /// The season follows the home planet round its orbit (see `season_at`): one cycle a year.
@@ -146,6 +151,7 @@ impl Default for Settings {
             cloud_cover: 0.35,
             rain: 0.0,
             weather_auto: false,
+            weather_regional: true,
             season: 1.0,
             season_auto: false,
             snow: 0.0,
@@ -255,11 +261,19 @@ impl Settings {
             // weather that changes by itself: the engine sets the four values from the clock every frame
             "changing" => {
                 self.weather_auto = true;
+                self.weather_regional = false;
+                return true;
+            }
+            // every place its own weather (the default)
+            "regional" => {
+                self.weather_auto = false;
+                self.weather_regional = true;
                 return true;
             }
             _ => return false,
         };
         self.weather_auto = false;
+        self.weather_regional = false;
         (self.snow, self.snow_cover) = match name {
             "snow" => (0.55, 0.85),
             "blizzard" => (1.0, 1.0),
@@ -399,6 +413,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
+    info("weather_regional", 0.0, 1.0, "", Scope::World, "Every place has its own weather from its climate and the clock (on by default): deserts mostly clear, rainforest with showers and afternoon storms, fronts drifting over the temperate lands, grey skies over taiga and tundra with snow in the cold season. The place you stand in sets cloud_cover, rain and snow every frame. Setting cloud_cover, rain or snow yourself, or a weather preset, turns it off and that weather covers the planet; the preset 'regional' turns it back on."),
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
     info("season", 0.0, 4.0, "", Scope::World, "Season of the northern hemisphere: 0 spring, 1 summer (default), 2 autumn, 3 winter; the south is half a year on, and in warm country the seasons fade out (the tropics have a dry season instead, when the savanna goes to straw). Fractions blend (2.6 = late autumn, leaves falling) and values outside wrap round (4 = spring). Broadleaf trees and shrubs leaf out, turn colour tree by tree and stand bare in winter; conifers, palms and desert plants stay green; grass goes from fresh green to straw; in winter snow lies where it is cold enough and comes further down the mountains. Weather snow is separate (snow, snow_cover)."),
     info("season_auto", 0.0, 1.0, "", Scope::World, "The season follows the home planet round its orbit: one cycle of spring, summer, autumn, winter a year, midsummer on day 0 of the clock. It then sets season every frame; snow and snow_cover are left alone."),
@@ -455,7 +470,7 @@ pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];
 /// Physics presets: `realistic` is what the masses give and nothing else; `arcade`
 /// keeps the firm jump, drops air drag and makes a day last twenty minutes.
 pub const PHYSICS_PRESETS: &[&str] = &["realistic", "arcade"];
-pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "snow", "blizzard", "changing"];
+pub const WEATHER_PRESETS: &[&str] = &["clear", "fair", "cloudy", "overcast", "drizzle", "rain", "storm", "fog", "snow", "blizzard", "changing", "regional"];
 
 /// Names of the whole seasons, in the order of the `season` setting.
 pub const SEASONS: &[&str] = &["spring", "summer", "autumn", "winter"];
@@ -649,7 +664,12 @@ impl Settings {
                 value = serde_json::json!(x.rem_euclid(4.0));
             }
         check_range(key, &value)?;
-        self.set_field(key, value)
+        self.set_field(key, value)?;
+        // (weather set by hand wins over the weather of the place)
+        if matches!(key, "cloud_cover" | "rain" | "snow") {
+            self.weather_regional = false;
+        }
+        Ok(())
     }
 
     /// Clamp every out-of-range value (after loading a file). Returns what was changed.
@@ -1008,6 +1028,22 @@ mod weather_tests {
         let share = lit as f32 / n as f32;
         assert!(share > 0.003 && share < 0.08, "share of the time the sky is lit: {share}");
         assert_eq!(Engine::lightning(3.0, 0.0, 2.0).0, 1.0, "2 holds the flash");
+    }
+
+    #[test]
+    fn weather_set_by_hand_wins_over_the_place() {
+        let mut s = Settings::default();
+        assert!(s.weather_regional, "every place has its own weather by default");
+        s.set_checked("cloud_cover", serde_json::json!(0.8)).unwrap();
+        assert!(!s.weather_regional && s.cloud_cover == 0.8);
+        assert!(s.apply_weather_preset("regional") && s.weather_regional && !s.weather_auto);
+        assert!(s.apply_weather_preset("storm") && !s.weather_regional);
+        s.weather_regional = true;
+        assert!(s.apply_weather_preset("changing") && !s.weather_regional && s.weather_auto);
+        // (a scene's settings are not "by hand": the place still rules)
+        let mut s = Settings::default();
+        s.merge_lenient(&serde_json::json!({"cloud_cover": 0.25}), None);
+        assert!(s.weather_regional);
     }
 
     #[test]

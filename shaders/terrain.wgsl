@@ -2109,6 +2109,31 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.roughness = mix(m.roughness, mix(0.04, 0.30, pkm), pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);
     }
+    // Puddles: after rain the flat low spots of open soil hold water, a dark film that mirrors the sky. They
+    // grow while it rains and shrink as the ground dries (G.sky_fx.x, the rain now or lately); never on slopes,
+    // sand, rock or the shore, and few under trees.
+    var puddle_w = 0.0;
+    if (G.sky_fx.x > 0.02 && dist < 300.0) {
+        let level = smoothstep(0.02, 0.7, G.sky_fx.x) * (1.0 - smoothstep(120.0, 300.0, dist));
+        let flat = 1.0 - smoothstep(0.002, 0.010, slope);
+        var ground_ok = (1.0 - sand_w) * (1.0 - rock_w) * (1.0 - 0.7 * forest) * (1.0 - pool_w);
+        if (bio) { ground_ok *= 1.0 - bare_w * smoothstep(0.4, 0.6, bs.b.w); }
+        if (wet_world) { ground_ok *= smoothstep(wl + 0.3, wl + 0.8, h); }
+        if (flat * ground_ok > 0.0) {
+            let pn = fbm3(wp, 5, 3u, 2u, 0x77au) * 0.5 + 0.5;
+            let low = pn * 0.6 + (1.0 - var2) * 0.4 + hollow * 0.3;
+            let t = 0.90 - 0.16 * level;
+            // (soil and worn ground hold it best; in turf it is a sheen between the blades)
+            let soil = clamp(soil_w + bare_w, 0.0, 1.0);
+            puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level;
+        }
+    }
+    if (puddle_w > 0.0) {
+        m.albedo = mix(m.albedo, m.albedo * 0.45, puddle_w);
+        m.roughness = mix(m.roughness, 0.03, puddle_w);
+        m.ao = mix(m.ao, 1.0, puddle_w);
+        pool_w = max(pool_w, puddle_w);
+    }
     // snow
     let sl = snow_l;
     // (from afar: it lies longer in gully beds and on the shaded side, and the line wanders)
@@ -2183,6 +2208,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // a pool is level and smooth whatever lies under it
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
+    // (and while it rains, rings spread on them from the drops)
+    if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 35.0) { n = normalize(n + rain_rings(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(12.0, 35.0, dist)))); }
     m.normal = n;
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));

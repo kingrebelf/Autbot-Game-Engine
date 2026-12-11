@@ -151,6 +151,9 @@ pub struct Engine {
     /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
     /// wet: the rainbow after a shower).
     pub rain_after: f32,
+    /// The camera's place for the weather by place (`weather.rs`), from the last frame: (unit direction in the
+    /// body frame, the sun's direction there, climate moisture, temperature, winter snow). None off the home planet.
+    pub wx_place: Option<(Vec3, Vec3, f32, f32, f32)>,
     pub shadow_sched: crate::shadows::ShadowScheduler,
     shadow_force: bool,
     mesh_failures: HashMap<String, String>,
@@ -271,6 +274,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
             mesh_failures: HashMap::new(),
@@ -646,6 +650,24 @@ impl Engine {
 
     // ------------------------------------------------------------------ update
 
+    /// Weather by place (`Settings::weather_regional`): the camera's place sets cloud cover, rain and snow.
+    fn apply_place_weather(&mut self) {
+        let s = &self.settings;
+        let Some((u, sun_b, moist, temp, wsnow)) = self.wx_place else { return };
+        if !s.weather_regional || s.weather_auto {
+            return;
+        }
+        let radius = self.cosmos.bodies[self.cosmos.home].data.radius;
+        let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
+        let st = crate::weather::state(u, radius as f32, t, ang, moist, crate::weather::coldness(temp, wsnow), sun_b);
+        let p = crate::weather::precip_of(st);
+        let snow = crate::weather::snow_share(temp, wsnow);
+        let s = &mut self.settings;
+        s.cloud_cover = crate::weather::cover_of(st);
+        s.rain = p * (1.0 - snow);
+        s.snow = p * snow;
+    }
+
     pub fn update(&mut self, dt: f32) {
         if !self.pending_builds.is_empty() {
             // a start scene's towns go up one per frame, after the world is already on screen
@@ -653,6 +675,7 @@ impl Engine {
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
@@ -1052,6 +1075,7 @@ impl Engine {
             _ => (Vec3::new(0.3, 0.9, 0.3).normalize(), 0.9),
         };
         let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
+        let sun_body = (a.transpose() * sun_r.as_dvec3()).as_vec3();
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
@@ -1439,6 +1463,7 @@ impl Engine {
         let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
         // The season where the camera is (the plants, grass and animals near it follow it; the terrain works out
         // every place's own from the two hemispheres'): only the home planet has seasons.
+        let mut wx_place = None;
         let (season_cam, season_c) = if fb == self.cosmos.home {
             let d = &self.cosmos.bodies[fb].data;
             let sin_lat = cam_dir.y as f32;
@@ -1453,6 +1478,9 @@ impl Engine {
             };
             let temp = crate::settings::place_temp(ctemp, sin_lat);
             let (mut u, temper, dry, winter) = crate::settings::season_place(s.season, sin_lat, temp);
+            if ctemp.is_some() {
+                wx_place = Some((cam_dir.as_vec3(), sun_body, moist, temp, crate::settings::winter_snow(winter, temp)));
+            }
             let tdry = dry * crate::settings::tropical_dry_share(moist);
             u[2] = u[2].max(0.85 * tdry);
             u[3] = u[3].min(1.0 - 0.25 * tdry);
@@ -1488,7 +1516,14 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
-            sky_fx: [self.rain_after * atmosphere, 0.0, 0.0, 0.0],
+            sky_fx: {
+                let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
+                [self.rain_after * atmosphere, t, ang, 0.0]
+            },
+            weather: match wx_place {
+                Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
+                _ => [0.0; 4],
+            },
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1499,6 +1534,7 @@ impl Engine {
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
             ..bytemuck::Zeroable::zeroed()
         };
+        self.wx_place = wx_place;
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
@@ -3090,6 +3126,9 @@ impl Engine {
                     "body": self.cosmos.bodies[b].def.name, "lat": lat, "lon": lon,
                     "clock": {"universe_time": t, "day": self.day, "time_of_day": self.settings.time_of_day, "rate": self.clock_rate(),
                               "day_length_s": self.cosmos.solar_day(b), "year_s": year, "year_fraction": if year > 0.0 { json!((t / year).rem_euclid(1.0)) } else { Value::Null }},
+                    // (the weather where the camera is: by place, from its climate, unless set by hand)
+                    "weather": {"by_place": self.settings.weather_regional && !self.settings.weather_auto, "cloud_cover": self.settings.cloud_cover, "rain": self.settings.rain, "snow": self.settings.snow,
+                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3)},
                     "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
                             "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
                             "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},

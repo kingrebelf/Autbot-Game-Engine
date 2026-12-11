@@ -32,6 +32,7 @@ mod tools;
 mod treegen;
 mod ui;
 mod vegtex;
+mod weather;
 mod groundtex;
 mod litter;
 mod impostor;

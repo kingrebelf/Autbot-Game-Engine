@@ -42,7 +42,8 @@ struct Globals {
     // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
     // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
     scare: array<vec4f, 16>,
-    sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), yzw 0
+    sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w 0
+    weather: vec4f,            // x 1 = weather by place (wx_state), 0 = the settings rule the planet; y the camera's climate moisture, z its coldness, w 0
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
