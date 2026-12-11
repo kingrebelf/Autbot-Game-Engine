@@ -67,6 +67,15 @@ var<private> g_sea: vec4f = vec4f(1.0, 0.0, 0.0, 1.0);
 var<private> g_sea_dryph: f32 = 0.5;   // 0 at the height of the rains .. 1 the height of the dry season
 var<private> g_sea_dry: f32 = 0.0;     // the tropical dry season here (times tropical_dry_share for a climate)
 var<private> g_sea_winter: f32 = 0.0;  // winter here, 0..1 (times winter_snow for snow)
+// Cold country is ahead in the autumn and behind in the spring, warm country the other way round (`d`: how far
+// the season is from midsummer, -2..2; twin of settings::season_lag): from midsummer the cold place runs faster into the
+// winter (up to almost half a season ahead) and comes out of it later, and both meet again at midwinter and midsummer.
+fn season_lag(d: f32, temp: f32) -> f32 {
+    let a = min(abs(d), 2.0);
+    let k = clamp((SEASON_LAG_T - temp) * 3.0, -0.6, 0.9);
+    return sign(d) * (a + 0.5 * k * a * (2.0 - a));
+}
+const SEASON_LAG_T: f32 = 0.45;
 fn season_set(sin_lat: f32, temp: f32) {
     let a = abs(sin_lat);
     let temper = (1.0 - smoothstep(0.60, 0.74, temp)) * smoothstep(0.02, 0.08, a);
@@ -74,7 +83,7 @@ fn season_set(sin_lat: f32, temp: f32) {
     let base = select(G.season_s, G.season_n, north);
     var d = base.x - 1.0;
     if (d > 2.0) { d -= 4.0; }
-    let x = 1.0 + d * temper;
+    let x = 1.0 + season_lag(d * temper, temp);
     g_sea = vec4f(x - 4.0 * floor(x / 4.0), base.y * temper, base.z * temper, 1.0 + (base.w - 1.0) * temper);
     // (what the hemisphere's season means for the tropics and for snow: settings::season_hemisphere)
     let hx = select(G.season_x.yw, G.season_x.xz, north);
