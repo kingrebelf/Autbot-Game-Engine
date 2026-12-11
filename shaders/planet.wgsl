@@ -675,7 +675,7 @@ fn tarn_find(b: u32, p: WPos) -> Tarn {
     var o = Tarn(WPos(vec3i(0), vec3f(0.0)), 0.0, 0.0, 1e30);
     let w = u32(G.world.w);
     let first = w & 255u;
-    let last = first + (w >> 8u);
+    let last = first + ((w >> 8u) & 255u);
     for (var i = first; i < last; i++) {
         let st = stamps[i];
         if (st.ci.w != i32(b)) { continue; }
@@ -712,6 +712,113 @@ fn tarn_blend(s0: LayerSums, t: f32, w: f32) -> LayerSums {
     return s;
 }
 
+// ----------------------------------------------------------------- volcanoes
+// A few cones per planet (BodyData::find_volcanoes): the CPU hands them over after the cirque lakes, with the terrain
+// edits (ci, cf: the middle, cf.w: the radius of the foot; p: base, height, kind + 2 if active, crater radius). Twins of
+// volcano_profile, volcano_radial, volcano_shape and volcano_lava1 in procgen.rs: keep the numbers the same.
+const VOLC_SEED: u32 = 0x5e1c7u;
+struct Volc { c: WPos, r: f32, base: f32, h: f32, kind: u32, live: bool, crater: f32 };
+
+fn volc_range() -> vec2u {
+    let w = u32(G.world.w);
+    let first = (w & 255u) + ((w >> 8u) & 255u);
+    return vec2u(first, first + (w >> 16u));
+}
+
+fn volc_get(i: u32) -> Volc {
+    let st = stamps[i];
+    let k = u32(st.p.z + 0.5);
+    return Volc(WPos(st.ci.xyz, st.cf.xyz), st.cf.w, st.p.x, st.p.y, k & 1u, k >= 2u, st.p.w);
+}
+
+fn volc_up(v: Volc) -> vec3f { return normalize(vec3f(v.c.i) + v.c.f); }
+
+fn volcano_profile(x: f32, kind: u32, h: f32, xr: f32) -> f32 {
+    var rim = 0.0;
+    var cone = 0.0;
+    if (kind == 0u) {
+        let ar = 1.0 - min(xr, 1.0);
+        rim = h * ar * ar;
+        let a = 1.0 - min(x, 1.0);
+        cone = h * a * a;
+    } else {
+        rim = h * (1.0 - smoothstep(0.0, 1.0, xr));
+        cone = h * (1.0 - smoothstep(0.0, 1.0, x));
+    }
+    let e = (x - xr) / (0.3 * xr);
+    let lip = 0.015 * h * exp(-e * e);
+    if (x < xr) {
+        let q = (x / xr) * (x / xr);
+        let wall = select(q * q * q * q, q * q, kind == 0u);
+        return rim - select(0.06, 0.12, kind == 0u) * h * (1.0 - wall) + lip;
+    }
+    return cone + lip;
+}
+
+fn volcano_oct(a: f32, m: i32, s: u32) -> f32 {
+    let u = a * f32(m);
+    let i = floor(u);
+    let f = u - i;
+    let i0 = ((i32(i) % m) + m) % m;
+    let v0 = hashf3(vec3i(i0, 0, 0), s) * 2.0 - 1.0;
+    let v1 = hashf3(vec3i((i0 + 1) % m, 0, 0), s) * 2.0 - 1.0;
+    return v0 + (v1 - v0) * (f * f * (3.0 - 2.0 * f));
+}
+
+fn volcano_radial(p: WPos, c: WPos, up: vec3f, n: u32, s: u32) -> f32 {
+    let d = vec3f(p.i - c.i) + (p.f - c.f);
+    let t = d - up * dot(d, up);
+    if (length(t) < 1.0) { return 0.0; }
+    let e1 = normalize(cross(up, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(up.y) < 0.9)));
+    let e2 = cross(up, e1);
+    let a = atan2(dot(t, e2), dot(t, e1)) * (0.5 / 3.14159265) + 0.5;
+    return volcano_oct(a, i32(n), s) + 0.5 * volcano_oct(a, 2 * i32(n), s ^ 0x9e37u);
+}
+
+// (the ground's height, its share of the place) at p for volcano v (share 0 beyond its reach)
+fn volcano_shape(p: WPos, v: Volc, s: u32) -> vec2f {
+    let x = length(vec3f(p.i - v.c.i) + (p.f - v.c.f)) / v.r;
+    if (x >= 1.25) { return vec2f(0.0); }
+    let xr = v.crater / v.r;
+    var t = v.base + volcano_profile(x, v.kind, v.h, xr);
+    let env = smoothstep(1.5 * xr, 3.0 * xr, x) * (1.0 - smoothstep(0.75, 1.05, x));
+    if (env > 0.0) {
+        t += volcano_radial(p, v.c, volc_up(v), 12u, s ^ VOLC_SEED) * env * v.h * select(0.012, 0.035, v.kind == 0u);
+    }
+    return vec2f(t, 1.0 - smoothstep(0.85, 1.25, x));
+}
+
+fn volcano_lava1(p: WPos, v: Volc, s: u32) -> f32 {
+    let x = length(vec3f(p.i - v.c.i) + (p.f - v.c.f)) / v.r;
+    if (x >= 1.0) { return 0.0; }
+    let tongue = volcano_radial(p, v.c, volc_up(v), 6u, s ^ VOLC_SEED ^ 0x1a7au);
+    let ab = select(vec2f(0.25, 0.65), vec2f(0.22, 0.50), v.kind == 0u);
+    return 1.2 * (1.0 - smoothstep(ab.x, ab.y, x - 0.35 * max(tongue, 0.0)));
+}
+
+// What the volcanoes add to the climate's lava noise at p. Twin of BodyData::volcano_lava.
+fn volcano_lava(b: u32, p: WPos) -> f32 {
+    let r = volc_range();
+    var a = 0.0;
+    for (var i = r.x; i < r.y; i++) {
+        if (stamps[i].ci.w != i32(b)) { continue; }
+        a = max(a, volcano_lava1(p, volc_get(i), body_seed(b)));
+    }
+    return a;
+}
+
+// The volcanoes laid over the sums at p (see terrain_layers).
+fn volcano_apply(b: u32, p: WPos, s0: LayerSums) -> LayerSums {
+    var s = s0;
+    let r = volc_range();
+    for (var i = r.x; i < r.y; i++) {
+        if (stamps[i].ci.w != i32(b)) { continue; }
+        let g = volcano_shape(p, volc_get(i), body_seed(b));
+        if (g.y > 0.0) { s = tarn_blend(s, g.x, g.y); }
+    }
+    return s;
+}
+
 // The recipe's layers at p, with the cirque lakes. Twin of BodyData::height_layers_reg.
 fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var s = terrain_layers_raw(b, p, up);
@@ -725,6 +832,8 @@ fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
             if (g.z > 0.0) { g_wl += (t.level - g_wl) * g.z; }
         }
     }
+    // (the volcanoes: see volcano_shape)
+    if (volc_range().y > volc_range().x) { s = volcano_apply(b, p, s); }
     return s;
 }
 
@@ -1396,7 +1505,7 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }
-    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far, d2 - FAR_LOCAL * far);
+    return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far + volcano_lava(b, p), d2 - FAR_LOCAL * far);
 }
 
 // The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see Climate::point).

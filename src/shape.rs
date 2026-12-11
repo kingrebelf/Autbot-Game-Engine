@@ -900,7 +900,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x9fe7993de5fb0559), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
+        ("biomes", 0x25e33e6644a26f3a), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
     ];
 
     #[test]

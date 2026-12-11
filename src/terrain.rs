@@ -239,6 +239,16 @@ impl Terrain {
                 self.tarns.clear();
             }
         }
+        // (a volcano near the node: its summit may stand between the nine points, and its blend may take the land down)
+        for v in &d.volcanoes {
+            let cpos = corners[0] * d.radius;
+            let dist = (v.c.to_d() - cpos).length();
+            if dist < arc * 0.75 + 1.25 * v.r as f64 {
+                let x = ((dist - arc * 0.75).max(0.0) / v.r as f64) as f32;
+                hi = hi.max(v.base + crate::procgen::volcano_profile(x.clamp(v.crater / v.r, 1.25), v.kind, v.h, v.crater / v.r) + 0.05 * v.h + 20.0);
+                lo = lo.min(v.base - 0.05 * v.h - 20.0);
+            }
+        }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
         // the shaders draw does, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)

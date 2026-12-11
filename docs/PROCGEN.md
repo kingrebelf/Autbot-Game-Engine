@@ -155,6 +155,20 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   the water (the node's water bit is set over it); it is drawn dark teal and clear in the shallows. Rare: a handful
   in a range. The CPU finds the lakes within 30 km of the camera (at most 48, `Terrain::tarns_near`) and hands them
   to the shaders with the terrain edits; beyond that they are not drawn (a few pixels at most).
+- **Volcanoes** (no layer: `Volcano`, `find_volcanoes`, `volcano_shape`, `volcano_lava1` in procgen.rs, twins in
+  planet.wgsl; after the tarns, on planets that are not `earth`): `BodyData::find_volcanoes` tries 900 seeded places
+  and keeps up to 3 on alpine belts (alpine weight 0.5 or more, ground 400 m above the sea; 3 in 4 stratovolcanoes)
+  and up to 2 in deep ocean (500 m under the sea there and on a ring 30 km round; shields), 4 foot radii apart, sized
+  by the planet's radius: stratovolcanoes 7 to 10 km in foot radius and 1.8 to 2.7 km high with a squared cone,
+  shields 15 to 22 km and 1.4 to 2.2 km with a smoothstep dome (island tops 0.9 to 1.8 km above the sea). The base
+  is the mean raw height round the foot; the cone is blended over the land from 0.85 to 1.25 foot radii. A summit
+  crater (7 or 9% of the radius) with a small lip; radial ribs are a value noise of the bearing round the middle (12
+  and 24 cells to the turn; the lava tongues 6 and 12), so they run straight down the flanks. The
+  climate's lava noise is raised near the top with tongues down the flanks, which picks the `lava_field` biome
+  (basalt, no trees). About one in four is active (at least one per planet): a faint glow in the crater at night
+  (`volcano_glow` in terrain.wgsl). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
+  and tarns, only those whose summit can rise above the camera's horizon (each one costs every height the GPU
+  works out); the chunk bounds include the cones so nothing pops.
 - **Glaciers** (shading only: `glacier_field` in planet.wgsl, applied in terrain.wgsl): bluish-white ice in the
   hollows and valleys of the alpine ranges where the place is cold (the ice reaches down to where the climate is as
   warm as tundra, 0.32; the firn is all white above where it is as cold as the ice sheet, 0.06; on a planet without

@@ -1286,14 +1286,30 @@ impl Engine {
         gpu_stamps.truncate(renderer::MAX_STAMPS.min(255));
         // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
         // Terrain::tarns_near and tarn_find in planet.wgsl. G.world.w counts the edits + 256 * the lakes.
+        // and then its volcanoes (see procgen::Volcano, volc_get in planet.wgsl): + 65536 * their count
         let n_edits = gpu_stamps.len();
+        let (n_tarns, n_volc);
         {
             let d = &self.cosmos.bodies[fb].data;
-            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take(renderer::MAX_STAMPS - n_edits) {
+            // (only those whose summit can be above the camera's horizon: the rest cost every height on the GPU
+            // for nothing; they come in out of sight, beyond the horizon of a smooth sphere)
+            let ra = radius as f64;
+            let hz = |h: f64| (ra / (ra + h.max(0.0) + 100.0)).acos();
+            let near_v: Vec<&procgen::Volcano> = d.volcanoes.iter().filter(|v| {
+                let reach = hz(alt) + hz((v.base + v.h * 1.1) as f64) + 1.3 * v.r as f64 / ra;
+                cam_dir.dot(v.up.as_dvec3()).clamp(-1.0, 1.0).acos() < reach * 1.1 + 0.002
+            }).collect();
+            let nv = near_v.len().min(renderer::MAX_STAMPS - n_edits).min(255);
+            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take((renderer::MAX_STAMPS - n_edits - nv).min(255)) {
                 gpu_stamps.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
             }
+            n_tarns = gpu_stamps.len() - n_edits;
+            for v in near_v.iter().take(nv) {
+                gpu_stamps.push(GpuStamp { ci: [v.c.i.x, v.c.i.y, v.c.i.z, 0], cf: [v.c.f.x, v.c.f.y, v.c.f.z, v.r], p: [v.base, v.h, v.kind as f32 + if v.active { 2.0 } else { 0.0 }, v.crater] });
+            }
+            n_volc = nv;
         }
-        let stamp_counts = (n_edits + 256 * (gpu_stamps.len() - n_edits)) as f32;
+        let stamp_counts = (n_edits + 256 * n_tarns + 65536 * n_volc) as f32;
         self.renderer.write_stamps(&gpu_stamps);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
@@ -2894,8 +2910,16 @@ impl Engine {
         let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
+        // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
+        let volcano = d.volcano_at(wp).map(|(v, x)| {
+            let c = self.sites[b].to_local(v.c.to_d());
+            json!({"kind": if v.kind == 0 { "stratovolcano" } else { "shield" }, "active": v.active, "x": c.x, "z": c.z, "radius": v.r,
+                   "summit": v.base + procgen::volcano_profile(v.crater / v.r, v.kind, v.h, v.crater / v.r), "crater_radius": v.crater,
+                   "out": x, "rock": "basalt"})
+        });
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name})
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
+               "volcano": volcano})
     }
 
     /// Replace or add a body definition and rebuild the universe, keeping the player in place when possible.

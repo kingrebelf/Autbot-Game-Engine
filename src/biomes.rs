@@ -1134,7 +1134,7 @@ impl Climate {
         };
         // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
         let (temp, moist) = if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
-        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far, local: d2 - FAR_LOCAL * far }
+        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far + body.volcano_lava(p), local: d2 - FAR_LOCAL * far }
     }
 
     /// The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see `point`).

@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Volcanoes
+- Each planet with seas and ranges has a few rare volcanoes from its seed: up to three along the alpine belts, mostly
+  steep stratovolcanoes, and up to two broad shield volcanoes rising out of the ocean as islands. Each has a summit
+  crater, gullies and ribs down its flanks, and dark basalt ground with lava-flow lobes running down from the top;
+  trees come back lower down and high cold summits keep their snow. One or so is active: its crater glows faintly
+  at night. `query_terrain` reports a `volcano` (kind, active, radius, summit, crater) with rock `basalt`, and the
+  bare ground as the `lava_field` biome. There is no steam plume yet.
+
 ### Glaciers and cirque lakes
 - The highest alpine ranges in cold places carry glaciers: tongues of bluish-white, crevassed ice in their cirques
   and valleys, with dark moraine stripes, a dirty snout and grey outwash below it, distinct from snow cover. Small

@@ -695,6 +695,36 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             }
         }
     }
+    // (the volcanoes: see volcano_shape in planet.wgsl; each point its own)
+    let vr = volc_range();
+    for (var i = vr.x; i < vr.y; i++) {
+        if (stamps[i].ci.w != i32(b)) { continue; }
+        let v = volc_get(i);
+        var ps = array<WPos, 3>(p0, p1, p2);
+        var w = vec3f(0.0);
+        var tg = vec3f(0.0);
+        for (var j = 0; j < 3; j++) {
+            let g = volcano_shape(ps[j], v, body_seed(b));
+            w[j] = g.y;
+            tg[j] = g.x;
+        }
+        if (all(w <= vec3f(0.0))) { continue; }
+        let kp = 1.0 - w;
+        h = h * kp + w * tg;
+        s_hr = s_hr * kp + w * tg;
+        s_mtn *= kp;
+        s_rug *= kp;
+        s_carve *= kp;
+        s_mtn_r *= kp;
+        s_rug_r *= kp;
+        s_carve_r *= kp;
+        s_tc *= kp;
+        s_pm *= kp;
+        s_pr *= kp;
+        s_pbw *= kp;
+        s_pbt *= kp;
+        s_pc *= kp;
+    }
     if (shape_on(b)) {
         // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
         // use the vertex's own.
@@ -2628,7 +2658,32 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
     col *= 1.0 - 0.4 * far_shade;
     if (!LOWPOLY_CODE) { col += city_lights(j, hs, sea_w, dist); }
+    if (!LOWPOLY_CODE) { col += volcano_glow(j, dist); }
     return vec4f(apply_fog(col, i.rel), 1.0);
+}
+
+// An active volcano's crater glows on the night side: its floor and lower walls, ragged, brightest at the bottom
+// (see procgen::Volcano). Nothing by day.
+fn volcano_glow(i: VOut, dist: f32) -> vec3f {
+    let r = volc_range();
+    if (r.y <= r.x) { return vec3f(0.0); }
+    let mu = dot(normalize(i.up), G.sun_true.xyz);
+    let dark = 1.0 - smoothstep(-0.10, 0.04, mu);
+    if (dark <= 0.0) { return vec3f(0.0); }
+    let p = wpos_from_rel(i.body, i.rel);
+    var g = 0.0;
+    for (var k = r.x; k < r.y; k++) {
+        if (stamps[k].ci.w != i32(i.body) || stamps[k].p.z < 1.5) { continue; }
+        let v = volc_get(k);
+        // (along the ground: the pixel is up on the cone, the middle on the datum sphere)
+        let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
+        let vu = volc_up(v);
+        let x = length(dv - vu * dot(dv, vu)) / v.crater;
+        if (x > 1.5) { continue; }
+        let n = vnoise3(p, 3, 6u, 0x7a1u).x * (1.0 - smoothstep(2000.0, 8000.0, dist));
+        g += 1.0 - smoothstep(0.30, 1.0, x + 0.25 * n);
+    }
+    return vec3f(1.0, 0.30, 0.07) * (g * dark * 1.6);
 }
 
 // Places scattered in cells of 2^sh metres (at most one in a cell, at a random spot, if a hash beats `prob`): a glow
