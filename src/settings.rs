@@ -525,11 +525,25 @@ pub fn season_place(season: f32, sin_lat: f32, temp: f32) -> ([f32; 4], f32, f32
     // the autumn side)
     let d = sh - 1.0;
     let d = if d > 2.0 { d - 4.0 } else { d };
-    let x = (1.0 + d * temper).rem_euclid(4.0);
-    let u = [x, base[1] * temper, base[2] * temper, 1.0 + (base[3] - 1.0) * temper];
+    // (the place's own calendar first, so the grass's freshness and straw keep step with the trees; then the fade
+    // towards the tropics)
+    let l = season_uniform(1.0 + season_lag(d, temp));
+    let dl = if l[0] - 1.0 > 2.0 { l[0] - 5.0 } else { l[0] - 1.0 };
+    let x = (1.0 + dl * temper).rem_euclid(4.0);
+    let u = [x, l[1] * temper, l[2] * temper, 1.0 + (l[3] - 1.0) * temper];
     let (dryph, winter) = season_hemisphere(sh);
     (u, temper, (1.0 - temper) * dryph * ss(0.05, 0.15, a), temper * winter)
 }
+
+/// Cold country is ahead in the autumn and behind in the spring, warm country the other way round: `d` is how far the
+/// season is from midsummer (-2..2, negative on the spring side); a place colder than `SEASON_LAG_T` runs faster into the
+/// winter (by up to almost half a season) and comes out of it later, and all places meet at midwinter and midsummer. Twin of
+/// `season_lag` in shaders/common.wgsl.
+pub fn season_lag(d: f32, temp: f32) -> f32 {
+    let (a, k) = (d.abs().min(2.0), ((SEASON_LAG_T - temp) * 3.0).clamp(-0.6, 0.9));
+    d.signum() * (a + 0.5 * k * a * (2.0 - a))
+}
+pub const SEASON_LAG_T: f32 = 0.45;
 
 /// What a hemisphere's season (`season_uniform(..)[0]`) means for the tropics and for snow: (how far into the dry
 /// season the tropics are, 0 at the height of the rains .. 1 at the height of the dry season; how much winter it
@@ -1064,8 +1078,8 @@ mod weather_tests {
         for i in 0..80 {
             let s = i as f32 * 0.05;
             // the north has the setting's season, the south the one half a year on
-            let (n, tn, _, _) = season_place(s, 0.8, 0.4);
-            let (so, ts, _, _) = season_place(s, -0.8, 0.4);
+            let (n, tn, _, _) = season_place(s, 0.8, SEASON_LAG_T);
+            let (so, ts, _, _) = season_place(s, -0.8, SEASON_LAG_T);
             assert!(tn == 1.0 && ts == 1.0 && near(n, season_uniform(s)) && near(so, season_uniform(s + 2.0)), "{s}");
             // in the tropics it is always midsummer, and on the equator there is no dry season (rain all year)
             let (e, te, de, we) = season_place(s, 0.0, 0.8);
@@ -1088,6 +1102,15 @@ mod weather_tests {
         assert!(winter_snow(w, 0.545, 0.0) == 0.0 && winter_snow(w, 0.62, 0.22) == 0.0);
         // the spawn of the default world (temperate forest a few degrees north of the equator) has full seasons
         assert!(season_place(3.0, 0.12, 0.59).1 == 1.0);
+        // a cold valley is further into the autumn and still in winter when a warm lowland has its spring; both
+        // have their midsummer and midwinter together
+        let x = |s: f32, t: f32| season_place(s, 0.8, t).0[0];
+        assert!(x(1.8, 0.25) > x(1.8, 0.45) + 0.1 && x(1.8, 0.58) < x(1.8, 0.45) - 0.05 && x(1.8, 0.25) < 2.2);
+        assert!(x(0.4, 0.25) < x(0.4, 0.45) - 0.1 && x(0.4, 0.58) > x(0.4, 0.45));
+        // and its grass with it: more straw in the cold valley's autumn, fresher in the warm lowland's spring
+        let g = |s: f32, t: f32| season_place(s, 0.8, t).0;
+        assert!(g(1.8, 0.25)[2] > g(1.8, 0.45)[2] + 0.02 && g(0.4, 0.58)[1] < g(0.4, 0.45)[1] && g(0.4, 0.25)[1] > g(0.4, 0.45)[1]);
+        for t in [0.2, 0.45, 0.58] { assert!((x(1.0, t) - 1.0).abs() < 1e-6 && (x(3.0, t) - 3.0).abs() < 1e-6, "{t}"); }
         // a planet without climates is temperate, colder towards the poles
         assert!(place_temp(None, 0.12) < 0.6 && place_temp(None, 0.9) < 0.2 && place_temp(Some(0.7), 0.9) == 0.7);
         assert!(tropical_dry_share(0.4) == 1.0 && tropical_dry_share(0.05) == 0.0 && tropical_dry_share(0.9) == 0.0);

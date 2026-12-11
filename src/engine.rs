@@ -114,7 +114,7 @@ pub struct Engine {
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
     /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
-    tile_aux: Vec<(DVec3, [f32; 8])>,
+    tile_aux: Vec<(DVec3, [f32; 16])>,
     tile_aux_key: (u64, usize, u32),
     /// the body whose frame the player is in
     pub frame_body: usize,
@@ -1356,7 +1356,7 @@ impl Engine {
         // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
         let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
         if aux_dirty {
-            self.tile_aux = vec![(DVec3::NAN, [0.0; 8]); tile_xf.len()];
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); tile_xf.len()];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
         {
@@ -1382,11 +1382,11 @@ impl Engine {
         // where its frame sits, the entities' slot by the site (with the slope of the dryness across it)
         {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
-            let mut put = |slot: usize, origin: DVec3, frame: Option<DMat3>, aux: &mut Vec<(DVec3, [f32; 8])>| {
+            let mut put = |slot: usize, origin: DVec3, frame: Option<DMat3>, aux: &mut Vec<(DVec3, [f32; 16])>| {
                 let key = (origin * 0.5).round();
                 if let Some(x) = aux.get_mut(slot)
                     && x.0 != key {
-                        let mut c = tile_climate(body, stamps, &crate::forest::TileGeo { origin, frame: frame.unwrap_or(DMat3::IDENTITY) });
+                        let mut c = tile_climate(body, stamps, &crate::forest::TileGeo { origin, frame: frame.unwrap_or(DMat3::IDENTITY), water: f64::NAN });
                         if frame.is_none() {
                             (c[1], c[2]) = (0.0, 0.0);
                         }
@@ -1403,7 +1403,7 @@ impl Engine {
             }
             put(self.forest.extra_slot as usize, site_origin, Some(site_frame), &mut self.tile_aux);
         }
-        let tile_aux: Vec<[f32; 8]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
+        let tile_aux: Vec<[f32; 16]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
             self.tile_aux_key.2 = 0;
             self.tile_aux.iter().map(|x| x.1).collect()
         } else {
@@ -3723,7 +3723,7 @@ pub struct FrameOwned {
     pub lean_terrain: bool,
     pub earth: bool,
     pub tile_xf: Vec<TileXf>,
-    pub tile_aux: Vec<[f32; 8]>,
+    pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
@@ -3879,7 +3879,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 8] {
+fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
@@ -3898,7 +3898,25 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
     // shape of one of them)
     let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round();
     let (wa, wb) = (q(w[0]) + 256.0 * q(w[1]), q(w[2]) + 256.0 * q(w[3]));
-    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb] };
+    // (the place's temperature for its winter snow, as terrain.wgsl works it out per pixel: at the ground under the
+    // origin and 200 m up, so a plant at any height in the tile gets its own, colder up the mountain; in the tile's
+    // local frame, where +Y is up and the origin may sit off the datum sphere (loose slots))
+    let up0 = geo.origin.normalize();
+    let snow = match body.climate.as_ref() {
+        Some(cl) => {
+            let (p, up) = (WPos::from_d(up0 * body.radius), up0.as_vec3());
+            let h0 = body.height(p, up, stamps);
+            let (c0, c1) = (cl.point(body, p, up, h0), cl.point(body, p, up, h0 + 200.0));
+            let dt = (c1.temp - c0.temp) / 200.0;
+            let y0 = (body.radius + h0 as f64 - geo.origin.length()) as f32;
+            [c0.temp - dt * y0, dt, 1.0 + c0.moist, up0.y as f32]
+        }
+        // (no climate: the plants take the camera's snow)
+        None => [0.0; 4],
+    };
+    // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
+    let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
+    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
@@ -3906,7 +3924,7 @@ fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo)
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
     let t = (Vec3::ONE + t) * rk - Vec3::ONE;
-    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb]
+    [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0]
 }
 
 #[cfg(test)]
@@ -4079,9 +4097,11 @@ mod rock_tests {
         let d = &cosmos.bodies[b].data;
         for (x, z) in [(0.0, 0.0), (40_000.0, -25_000.0), (-60_000.0, 70_000.0)] {
             let dir = sites[b].dir(x, z);
-            let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY };
+            let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
             let c = tile_climate(d, &[], &geo);
             let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            // (the place's temperature for the plants' snow: a record, and colder up the mountain)
+            assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
             let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
             for k in 0..4 {
                 assert!((back[k] / 255.0 - w[k]).abs() < 0.003, "{k}: {back:?} {w:?}");

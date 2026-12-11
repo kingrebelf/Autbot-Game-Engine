@@ -131,6 +131,9 @@ pub struct TileGeo {
     pub origin: DVec3,
     /// columns: local x, up, local z
     pub frame: DMat3,
+    /// the highest water level met in the tile (local y; NaN: none, or not known): the shed leaves of a tree on
+    /// a shore keep out of the water (veg.wgsl, TileAux d)
+    pub water: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +147,7 @@ struct TileResult {
     key: TileKey,
     version: u64,
     instances: Vec<Instance>,
+    water: f64,
 }
 
 pub struct Upload {
@@ -194,7 +198,7 @@ pub fn tile_geo(face: usize, depth: u32, x: u32, y: u32, radius: f64) -> TileGeo
     let up = cube_dir(face, -1.0 + (x as f64 + 0.5) * s, -1.0 + (y as f64 + 0.5) * s);
     let fu = FACES[face].1;
     let ex = (fu - up * fu.dot(up)).normalize();
-    TileGeo { origin: up * radius, frame: DMat3::from_cols(ex, up, ex.cross(up)) }
+    TileGeo { origin: up * radius, frame: DMat3::from_cols(ex, up, ex.cross(up)), water: f64::NAN }
 }
 
 impl Forest {
@@ -329,7 +333,8 @@ impl Forest {
                 continue;
             }
             let layer = &mut self.layers[res.key.layer as usize];
-            let geo = tile_geo(res.key.face as usize, layer.depth, res.key.x, res.key.y, radius);
+            let mut geo = tile_geo(res.key.face as usize, layer.depth, res.key.x, res.key.y, radius);
+            geo.water = res.water;
             if geo.origin.distance(cam_s) > layer.cfg.radius as f64 + layer.tile_arc * 1.5 {
                 continue;
             }
@@ -389,8 +394,8 @@ impl Forest {
             let stamps = stamps.clone();
             let body = body.clone();
             rayon::spawn(move || {
-                let instances = generate_tile(key, depth, cells, &body, &stamps);
-                let _ = tx.send(TileResult { key, version, instances });
+                let (instances, water) = generate_tile_water(key, depth, cells, &body, &stamps);
+                let _ = tx.send(TileResult { key, version, instances, water });
             });
         }
         uploads
@@ -611,13 +616,19 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
 /// (shared by neighbouring tiles, so there are no seams); a per-tile area
 /// correction keeps the density per square metre the same all over the globe.
 pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
-    let mut out = generate_plants(key, depth, cells, body, stamps);
+    generate_tile_water(key, depth, cells, body, stamps).0
+}
+
+/// `generate_tile`, and the highest water level met in the tile (`TileGeo::water`).
+pub fn generate_tile_water(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> (Vec<Instance>, f64) {
+    let mut water = f64::NAN;
+    let mut out = generate_plants(key, depth, cells, body, stamps, &mut water);
     // (no tree grows through a rock arch or a sea stack: arches.rs)
     crate::arches::clear_tile(key, depth, body, stamps, &mut out);
     if key.layer == 0 {
         falling_leaves(&mut out, body.seed);
     }
-    out
+    (out, water)
 }
 
 /// The leaves that fall from the broadleaf trees of a tile (`fauna::leaf`): one instance at the foot of each
@@ -649,7 +660,7 @@ fn falling_leaves(out: &mut Vec<Instance>, seed: u32) {
     }
 }
 
-fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
+fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp], water: &mut f64) -> Vec<Instance> {
     let mut out = Vec::with_capacity(TILE_CAP / 2);
     // (the animals first: a crowded tile must not push them out)
     crate::fauna::place(key, depth, body, stamps, &mut out);
@@ -700,6 +711,10 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // (wlv: the level of the water here, the sea or a river that runs above it)
             let (h, river) = body.height_river(p, up, stamps);
             let wlv = river.wl;
+            if body.has_water && h < wlv {
+                let y = (inv * (dir * (radius + wlv as f64) - geo.origin)).y;
+                if !(y <= *water) { *water = y; }
+            }
             // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline)
             let wading = key.layer == 0 && body.climate.is_some() && h > wlv - 0.7;
             if h < wlv + 0.5 && !wading {

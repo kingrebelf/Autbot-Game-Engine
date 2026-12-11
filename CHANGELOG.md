@@ -16,6 +16,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   new ground was drawn as a dark upright block). `query_terrain` reports a `volcano` (kind, active, radius, summit, crater) with rock `basalt`, and the
   bare ground as the `lava_field` biome. There is no steam plume yet.
 
+### Autumn comes to each place in its own time
+- Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
+  uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
+- Fallen leaves under a tree on a shore stop at the water's edge.
+- Near grass now follows its own place's season as well, so the grass and the trees round it turn, go to straw
+  and green up together.
+
+### Fallen leaves, and snow on trees by place
+- In autumn the leaves that fall from broadleaf trees build up on the ground under and a little downwind of each
+  tree, in that tree's own colours, thickening through the season and rotting away in spring; further off the
+  floor of the woods takes an autumn tint instead. Never under conifers or on water.
+- Trees now carry the snow of their own place: in winter mountains the woods above the snow line are white and
+  the ones in the valley below stay dark, as the ground under them.
+
 ### Glaciers and cirque lakes
 - The highest alpine ranges in cold places carry glaciers: tongues of bluish-white, crevassed ice in their cirques
   and valleys, with dark moraine stripes, a dirty snout and grey outwash below it, distinct from snow cover. Small

@@ -244,7 +244,7 @@ pub struct FrameData<'a> {
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
     /// per vegetation tile slot: climate the plants read (see TileAux in veg.wgsl); empty = unchanged
-    pub tile_aux: &'a [[f32; 8]],
+    pub tile_aux: &'a [[f32; 16]],
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
@@ -846,7 +846,7 @@ impl Renderer {
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
         let counts_buf = buf(&device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | copy_dst);
         let tile_xf_buf = buf(&device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | copy_dst);
-        let tile_aux_buf = buf(&device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | copy_dst);
+        let tile_aux_buf = buf(&device, "tile aux", total_slots as u64 * 64, wgpu::BufferUsages::STORAGE | copy_dst);
         log::info!("instance pool: {} tile slots, {} MB", total_slots, inst_bytes / 1_000_000);
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -1437,7 +1437,7 @@ impl Renderer {
         self.inst_buf = buf(&self.device, "instances", total_slots as u64 * TILE_CAP as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.counts_buf = buf(&self.device, "tile counts", total_slots as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         self.tile_xf_buf = buf(&self.device, "tile xf", total_slots as u64 * 48, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        self.tile_aux_buf = buf(&self.device, "tile aux", total_slots as u64 * 32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        self.tile_aux_buf = buf(&self.device, "tile aux", total_slots as u64 * 64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let (tb, tl) = Self::make_tile_buffers(&self.device, total_slots);
         self.tile_bounds_buf = tb;
         self.tile_list_buf = tl;
