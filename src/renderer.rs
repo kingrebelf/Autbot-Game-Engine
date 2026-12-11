@@ -455,9 +455,9 @@ pub struct RenderStats {
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
-/// tributaries, and without them and the waterfall steps; the water without all three and its white water.
-pub const TERRAIN_LEAN: [&[(&str, f64)]; 2] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)]];
-pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("WATER_FX", 0.0)];
+/// tributaries and the volcanoes, and without those and the waterfall steps; the water without all of those and its white water.
+pub const TERRAIN_LEAN: [&[(&str, f64)]; 2] = [&[("TRIB_CODE", 0.0), ("VOLC_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0)]];
+pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("WATER_FX", 0.0)];
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
     let full = if with_common { format!("{}

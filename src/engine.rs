@@ -3965,7 +3965,7 @@ mod rock_tests {
                 if (wl - level).abs() > 0.5 {
                     continue;
                 }
-                assert!(wl - ground <= 6.0 + 0.2 * t.r0 + procgen::TARN_PERCH + 2.0, "tarn at {:?} cap {cap}: level {level}, water {wl} over ground {ground}", t.c.to_d());
+                assert!(wl - ground <= 6.0 + 0.2 * t.r0 + procgen::TARN_PERCH + 2.0, "tarn at site {:?} cap {cap}: level {level}, water {wl} over ground {ground}", sites[b].to_local(t.c.to_d()));
             }
         }
         println!("tarns checked: {n}");

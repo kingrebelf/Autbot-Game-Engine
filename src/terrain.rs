@@ -240,10 +240,12 @@ impl Terrain {
             }
         }
         // (a volcano near the node: its summit may stand between the nine points, and its blend may take the land down)
+        let mut volc = false;
         for v in &d.volcanoes {
             let cpos = corners[0] * d.radius;
             let dist = (v.c.to_d() - cpos).length();
             if dist < arc * 0.75 + 1.25 * v.r as f64 {
+                volc = true;
                 let x = ((dist - arc * 0.75).max(0.0) / v.r as f64) as f32;
                 hi = hi.max(v.base + crate::procgen::volcano_profile(x.clamp(v.crater / v.r, 1.25), v.kind, v.h, v.crater / v.r) + 0.06 * v.h + 20.0);
                 lo = lo.min(v.base - 0.1 * v.h - 20.0);
@@ -251,12 +253,12 @@ impl Terrain {
         }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
-        // the shaders draw does, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)
+        // the shaders draw does and no volcano reaches it, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)
         let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -265,7 +267,8 @@ impl Terrain {
     }
 
     /// Which terrain pipeline draws a node: 0 the full shader, 1 without the tributaries (bit 3 of its info),
-    /// 2 without the tributaries and the waterfall steps (bits 3 and 7). See TRIB_CODE in planet.wgsl.
+    /// 2 without the tributaries and the waterfall steps (bits 3 and 7); both lean ones also without the volcanoes,
+    /// which bit 3 leaves out. See TRIB_CODE in planet.wgsl.
     pub fn variant(n: &Node) -> usize {
         match (n.info & 8 != 0, n.info & 0x80 != 0) {
             (false, _) => 0,

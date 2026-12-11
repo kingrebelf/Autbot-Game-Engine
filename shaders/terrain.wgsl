@@ -696,18 +696,16 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         }
     }
     // (the volcanoes: see volcano_shape in planet.wgsl; each point its own)
-    let vr = volc_range();
+    var vr = vec2u(0u);
+    if (VOLC_CODE) { vr = volc_range(); }
     for (var i = vr.x; i < vr.y; i++) {
         if (stamps[i].ci.w != i32(b)) { continue; }
         let v = volc_get(i);
-        var ps = array<WPos, 3>(p0, p1, p2);
-        var w = vec3f(0.0);
-        var tg = vec3f(0.0);
-        for (var j = 0; j < 3; j++) {
-            let g = volcano_shape(ps[j], v, body_seed(b), h[j]);
-            w[j] = g.y;
-            tg[j] = g.x;
-        }
+        let g0 = volcano_shape(p0, v, body_seed(b), h.x);
+        let g1 = volcano_shape(p1, v, body_seed(b), h.y);
+        let g2 = volcano_shape(p2, v, body_seed(b), h.z);
+        let w = vec3f(g0.y, g1.y, g2.y);
+        let tg = vec3f(g0.x, g1.x, g2.x);
         if (all(w <= vec3f(0.0))) { continue; }
         let kp = 1.0 - w;
         h = h * kp + w * tg;
@@ -2643,7 +2641,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         }
         // (no woods on the bare upper cone of a volcano, which the far blends above would put there)
         g_volc = vec2f(9.0, 1.0);
-        if (volc_range().y > volc_range().x) {
+        if (VOLC_CODE && volc_range().y > volc_range().x) {
             g_volc = volcano_cone(i.body, wpos_from_rel(i.body, i.rel));
             let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x);
             j.density *= 1.0 - vb;
