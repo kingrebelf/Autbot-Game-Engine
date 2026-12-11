@@ -460,13 +460,14 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
 /// lattice holds one candidate place (jittered as the craters' are, its middle 512 to 1536 m into the cell); one
 /// within 400 m of the datum sphere is projected onto it (`tarn_cell`). There a tarn lies if the alpine range is
 /// strong (its share of the place over 0.6), high (more than 700 m of mountains, 1200 m above the sea) and no river
-/// or lake cuts it (`tarn_level`). Its water is level at `level`: the height of its middle as the first
+/// or lake cuts it, and the place is a hollow or a bench rather than a spur or a summit (`tarn_level`). Its water is level at `level`: the height of its middle as the first
 /// `TARN_CAP` octaves of every layer have it (so the same whatever the distance), less 0.3 of its radius `r0` (55 to
 /// 110 m), so that the bowl is cut into the slope, a headwall above it and a lip below. `tarn_shape` gives the
 /// ground that replaces the layers' out to 1.3 radii (the bowl, then a rim a few metres above the water) and blends
 /// back to them by 2.6 radii; the sums all blend to it (`tarn_blend`), so the shape field leaves it as it is but for
 /// the relief, which scales the water with it (as it does a river's). Applied after the layers (and the broken
-/// crests) on the bodies that have broken crests, sized by the same knobs. Twin of the tarn code in planet.wgsl.
+/// crests) on the bodies that have broken crests, sized by the same knobs. The shaders take the places and levels
+/// from the CPU (`Terrain::tarns_near`, `tarn_find` in planet.wgsl); `tarn_shape` and `tarn_blend` have twins there.
 pub const TARN_SEED: u32 = 0x7a2e5;
 pub const TARN_CAP: u32 = 4;
 /// the lattice's cell, metres (2^TARN_N)
@@ -1096,7 +1097,20 @@ impl BodyData {
     pub fn tarn_level(&self, t: &TarnSite) -> Option<f32> {
         let (s, _, alp) = self.height_layers_raw(t.c, t.up, TARN_CAP, None);
         let k = self.crest;
-        (alp >= 0.6 && s.mtn >= 700.0 * k && s.h >= self.sea_level + 1200.0 * k && s.hr - s.h <= 0.5).then(|| s.h - 0.3 * t.r0)
+        if !(alp >= 0.6 && s.mtn >= 700.0 * k && s.h >= self.sea_level + 1200.0 * k && s.hr - s.h <= 0.5) {
+            return None;
+        }
+        // (only in a hollow or on a bench, never perched on a spur or a summit: the ground 3 radii round it, at the
+        // same detail, is no lower than the middle on average and nowhere far below it)
+        let (t1, t2) = tangent_basis(t.up);
+        let (mut sum, mut low) = (0.0f32, f32::MAX);
+        for d in [t1, -t1, t2, -t2] {
+            let q = t.c.add(d * (3.0 * t.r0));
+            let (r, _, _) = self.height_layers_raw(q, q.to_d().normalize().as_vec3(), TARN_CAP, None);
+            sum += r.h;
+            low = low.min(r.h);
+        }
+        (0.25 * sum >= s.h - 0.5 * t.r0 && low >= s.h - 2.5 * t.r0).then(|| s.h - 0.3 * t.r0)
     }
 
     /// `height_layers_reg` without the cirque lakes, and the share of the place the alpine range has (0 off them).

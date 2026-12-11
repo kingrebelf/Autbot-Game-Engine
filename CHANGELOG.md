@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Glaciers and cirque lakes
+- The highest alpine ranges in cold places carry glaciers: tongues of bluish-white, crevassed ice in their cirques
+  and valleys, with dark moraine stripes, a dirty snout and grey outwash below it, distinct from snow cover. Small
+  dark teal tarns lie in bowls high in the ranges, with level water that `query_terrain` and `is_water` know.
+
 ### Less winter snow where it does not belong
 - In the local winter (the southern hemisphere at the default date) deserts, canyonlands and other warm or dry
   country no longer turn white, temperate woods get only a light dusting, and the snow line comes down only where

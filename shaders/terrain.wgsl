@@ -416,7 +416,6 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
-    g_alpv = 2.0;
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -588,7 +587,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
-        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); g_alpv = v.x; }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else if (noise == 6u) { v = vec3f(e0.x, e1.x, e2.x); }
         else if (noise == 7u) { v = vec3f(e0.w, e1.w, e2.w); }
@@ -650,10 +649,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     }
     // (the cirque lakes: see terrain_layers in planet.wgsl; the two neighbours take the vertex's tarn)
     if (ck > 0.0 && g_alp > 0.25 && h.x > sea + 200.0 * ck) {
-        let t = tarn_site(b, p0);
+        let t = tarn_find(b, p0);
         if (t.r0 > 0.0) {
-            let lv = tarn_level(b, t);
-            if (lv > -1e29) {
+            let lv = t.level;
+            {
                 let g0 = tarn_shape(t.d / t.r0, t.r0, lv);
                 let g1 = tarn_shape(length(vec3f(p1.i - t.c.i) + (p1.f - t.c.f)) / t.r0, t.r0, lv);
                 let g2 = tarn_shape(length(vec3f(p2.i - t.c.i) + (p2.f - t.c.f)) / t.r0, t.r0, lv);
@@ -808,7 +807,6 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var o: VOut;
     o.wl = g_wl;
     o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
-    let alpv = g_alpv;
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
     let dist = length(rel);
@@ -828,7 +826,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         bc = bsv.d.y;
         if (lp_on) { lbs = bsv; }
     }
-    if (!is_shadow) { o.glac = glacier_field(b, alpv, o.mesa.y, cp.x, climate_height(b, h, gp.dir), slope, bf); }
+    if (!is_shadow) { o.glac = glacier_field(b, gp.wp, gp.dir, o.mesa.y, cp.x, climate_height(b, h, gp.dir), slope, bf); }
     if (cf > 0.0 || !is_shadow) {
         // (from far off a river is much narrower than a grid cell: a vertex that lands in one must not take the woods
         // off its whole cell, which showed as olive cells along the rivers from orbit; the same fade as the pixels' wl)
@@ -2286,7 +2284,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (ragged edges: two noises, the finer one fading out with distance)
         let near_g = 1.0 - smoothstep(600.0, 3000.0, dist);
         let en = vnoise3(wp, 3, 7u, 0x9a1u).x + 0.5 * near_g * vnoise3(wp, 5, 5u, 0x9a2u).x;
-        let vth = gvv + gf;
+        let vth = gvv - gf;
         ice_w = smoothstep(-0.004, 0.004, gf + 0.012 * en) * smoothstep(0.0, 0.05, gz + 0.04 * en) * (1.0 - pool_w);
         // outwash: the valley floor below the snout, grey gravel with pale braided channels
         let wash = (1.0 - ice_w) * smoothstep(-0.02, 0.0, gf + 0.025 + 0.01 * en) * smoothstep(-0.40, -0.10, gz) * (1.0 - smoothstep(-0.02, 0.04, gz)) * (1.0 - pool_w);
@@ -2301,7 +2299,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             ice = mix(ice, vec3f(0.30, 0.29, 0.28), (1.0 - smoothstep(0.04, 0.22, gz + 0.05 * en)) * 0.75);
             // moraines: rubble along the margins and two stripes down the middle (where its branches joined)
             let lat = 1.0 - smoothstep(0.0, 0.010, gf - 0.004 * en);
-            let med = 1.0 - smoothstep(0.03, 0.09, abs(gvv / max(vth, 0.01) - 0.45 - 0.12 * en) * 8.0);
+            let med = 1.0 - smoothstep(0.03, 0.09, abs(gvv / max(vth, 0.01) - 2.0 - 0.3 * en) * 3.0);
             ice = mix(ice, vec3f(0.20, 0.19, 0.18), max(lat * 0.85, med * 0.7 * smoothstep(0.1, 0.4, gz) * (1.0 - smoothstep(0.85, 1.0, gz))));
             // crevasses: across the flow, so along the contours; where it steepens (icefalls) and at the margins
             let cw = smoothstep(0.06, 0.22, slope) + 0.6 * (1.0 - smoothstep(0.0, 0.03, gf));

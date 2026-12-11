@@ -1281,7 +1281,17 @@ impl Engine {
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
-        gpu_stamps.truncate(renderer::MAX_STAMPS);
+        gpu_stamps.truncate(renderer::MAX_STAMPS.min(255));
+        // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
+        // Terrain::tarns_near and tarn_find in planet.wgsl. G.world.w counts the edits + 256 * the lakes.
+        let n_edits = gpu_stamps.len();
+        {
+            let d = &self.cosmos.bodies[fb].data;
+            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take(renderer::MAX_STAMPS - n_edits) {
+                gpu_stamps.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
+            }
+        }
+        let stamp_counts = (n_edits + 256 * (gpu_stamps.len() - n_edits)) as f32;
         self.renderer.write_stamps(&gpu_stamps);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
@@ -1576,7 +1586,7 @@ impl Engine {
             fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), gpu_stamps.len() as f32],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), stamp_counts],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
@@ -3852,55 +3862,6 @@ mod rock_tests {
     use super::*;
 
     /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
-    #[test]
-    #[ignore]
-    fn zz_tarn_probe() {
-        let s = Settings::default();
-        let (cosmos, sites) = build_cosmos(Universe::new_world(s.seed, s.planet_radius as f64, s.water_level), &s).unwrap();
-        let b = cosmos.home;
-        let d = &cosmos.bodies[b].data;
-        let span: f64 = std::env::var("SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(120000.0);
-        println!("crest {} tarns_on {} sea {}", d.crest, d.tarns_on(), d.sea_level);
-        let mut cells = std::collections::HashSet::new();
-        let mut x = -span;
-        while x <= span { let mut z = -span; while z <= span {
-            let p = crate::procgen::WPos::from_d(sites[b].dir(x, z) * d.radius);
-            let (c, _) = crate::procgen::lattice(p, 1, crate::procgen::TARN_N, glam::IVec3::ZERO);
-            for dz in -1..=1 { for dy in -1..=1 { for dx in -1..=1 { cells.insert(c + glam::IVec3::new(dx, dy, dz)); } } }
-            z += 1500.0; } x += 1500.0; }
-        let mut cand = 0; let mut found = vec![];
-        for c in cells {
-            let Some(t) = crate::procgen::tarn_cell(c, d.seed, d.radius as f32) else { continue };
-            let l = sites[b].to_local(t.c.to_d());
-            if l.x.abs() > span || l.z.abs() > span { continue; }
-            cand += 1;
-            if let Some(lv) = d.tarn_level(&t) {
-                let dir = t.c.to_d().normalize();
-                let (h, wl) = d.height_water_dir(dir, &[]);
-                let temp = d.climate.as_ref().map(|cl| cl.point(d, t.c, t.up, h).temp).unwrap_or(-1.0);
-                found.push((l.x, l.z, t.r0, lv, h, wl, temp));
-            }
-        }
-        found.sort_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
-        println!("candidates {cand} tarns {}", found.len());
-        for f in &found { println!("tarn x {:.0} z {:.0} r0 {:.0} level {:.0} ground {:.1} wl {:.1} temp {:.3}", f.0, f.1, f.2, f.3, f.4, f.5, f.6); }
-        // the coldest high ground: temperature at the highest points of a coarse grid
-        let mut pk = vec![];
-        let mut x = -span; while x <= span { let mut z = -span; while z <= span {
-            let dir = sites[b].dir(x, z);
-            let h = d.height_dir(dir, &[]);
-            if h > d.sea_level + 1500.0 {
-                let p = crate::procgen::WPos::from_d(dir * d.radius);
-                let temp = d.climate.as_ref().map(|cl| cl.point(d, p, dir.as_vec3(), h).temp).unwrap_or(-1.0);
-                pk.push((temp, x, z, h, d.biome_name(p, dir.as_vec3(), h, 0.0)));
-            }
-            z += 2000.0; } x += 2000.0; }
-        pk.sort_by(|a, b| a.0.total_cmp(&b.0));
-        println!("high points {}", pk.len());
-        for p in pk.iter().take(30) { println!("cold temp {:.3} x {:.0} z {:.0} h {:.0} {}", p.0, p.1, p.2, p.3, p.4); }
-        for p in pk.iter().rev().take(5) { println!("warm temp {:.3} x {:.0} z {:.0} h {:.0} {}", p.0, p.1, p.2, p.3, p.4); }
-    }
-
     /// A shaded height map of a square of the default planet, to judge the shape of ranges without rendering:
     /// `MAP=x,z,size_m,pixels,out.png cargo test --release dump_height_map -- --ignored`
     #[test]
