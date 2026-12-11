@@ -2146,6 +2146,23 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, tb * 0.7, smoothstep(0.3, 0.6, slope));
         g = GroundTex(vec4f(m.albedo, rk.a.a), rk.b, rk.w);
     }
+    // Autumn: the fresh fall of leaves over the floor of the broadleaf woods and a little past their edge, thickening
+    // as they come down, lying through the winter, rotting away in spring (litter_amount: the same calendar as the
+    // leaves veg.wgsl strews round each near tree, which fade into this). In drifts, the colours of the autumn crowns
+    // here (season_wood's yellow to russet), browning as the season goes on; none under conifers, on rock, sand or
+    // under water.
+    if (g_sea.x != 1.0 && (flags & 2u) != 0u) {
+        let lf = litter_amount(g_sea.x) * smoothstep(0.04, 0.40, i.density) * (1.0 - smoothstep(0.35, 0.75, i.conif)) * (1.0 - rock_w) * (1.0 - sand_w) * select(1.0, smoothstep(wl + 0.1, wl + 0.6, h), wet_world);
+        if (lf > 0.0) {
+            let hue = clamp(0.5 + (var2 - 0.5) * 1.6 + (patch_n - 0.5) * 0.8, 0.0, 1.0);
+            var leaf_c = mix(mix(vec3f(0.30, 0.21, 0.06), vec3f(0.29, 0.12, 0.04), smoothstep(0.0, 0.55, hue)), vec3f(0.19, 0.07, 0.035), smoothstep(0.55, 1.0, hue));
+            let age = select(g_sea.x, g_sea.x + 4.0, g_sea.x < 1.0);
+            leaf_c = mix(leaf_c, vec3f(0.13, 0.08, 0.045), clamp(smoothstep(2.4, 3.4, age) * 0.8 + (var1 - 0.5) * 0.3, 0.0, 1.0));
+            // (drifts: deeper in the hollows, thinner on the brows; the turf shows through at the edge of the wood)
+            let drift = clamp(0.45 + (var1 - 0.5) * 0.9 + hollow * 0.35 - crown_w * 0.2, 0.0, 1.0);
+            m.albedo = mix(m.albedo, leaf_c * (0.85 + 0.3 * patch_n), lf * (0.15 + 0.35 * drift));
+        }
+    }
     // From far away the eye sees understorey and crowns rather than litter.
     // (at the forest's edge and in thin stands the floor is grass and herbs, not bare bright litter)
     let edge_w = smoothstep(0.02, 0.30, i.density) * (1.0 - rock_w);
