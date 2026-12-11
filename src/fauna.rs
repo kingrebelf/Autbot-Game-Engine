@@ -118,6 +118,21 @@ pub fn hunted(mut i: Instance, bits: u32, rise: f32) -> Instance {
     i
 }
 
+/// Marks a hunted herd's animal as its straggler or not, in the lowest bit of its position's x (a ten-millionth of
+/// a metre or so): one chase in five ends in a kill (veg.wgsl gz_kill) and the straggler is the one run down.
+/// Every member of a hunted herd is marked one way or the other, so a stray bit never makes a second prey.
+pub fn prey(mut i: Instance, straggler: bool) -> Instance {
+    let b = i.pos[0].to_bits();
+    i.pos[0] = f32::from_bits(if straggler { b | 1 } else { b & !1 });
+    i
+}
+
+/// Whether an animal is its herd's straggler (see `prey`).
+#[cfg(test)]
+pub fn is_prey(i: &Instance) -> bool {
+    i.pos[0].to_bits() & 1 == 1
+}
+
 /// The hunt bits for hunters lying up `dist` metres (40 to 100, in steps of 20) from a herd's middle, towards
 /// `angle01` (0..1 of a turn from +x towards +z, in 32 steps). Never 0.
 pub fn hunt_bits(angle01: f32, dist: f32) -> (u32, Vec2) {
@@ -662,7 +677,9 @@ fn hunter(m: &mut Mesh, lod: u32) {
         [0.53, 0.66, 0.79, 0.05],
         [0.55, 0.72, 0.76, 0.02],
     ];
-    b.loft(&prof, if lod == 0 { (16, 12) } else { (7, 6) }, 0.9, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.35, -0.85, sn) * smoothstep(-0.45, -0.2, z)).lerp(dark * 0.6, smoothstep(0.55, 0.95, sn) * smoothstep(-0.45, -0.15, z) * smoothstep(0.35, 0.05, z)));
+    // (finer than the deer's: the big cat is this drawn half as broad again, and its round chest, shoulders and
+    // haunches are what you see of it)
+    b.loft(&prof, if lod == 0 { (20, 16) } else { (7, 6) }, 0.9, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.35, -0.85, sn) * smoothstep(-0.45, -0.2, z)).lerp(dark * 0.6, smoothstep(0.55, 0.95, sn) * smoothstep(-0.45, -0.15, z) * smoothstep(0.35, 0.05, z)));
     // legs: (y, z offset, radius, how dark), from the top down
     for (k, (x, z, hind)) in [(-0.085f32, 0.33f32, false), (0.085, 0.33, false), (-0.09, -0.40, true), (0.09, -0.40, true)].into_iter().enumerate() {
         let raw: &[[f32; 4]] = if hind {
@@ -674,7 +691,7 @@ fn hunter(m: &mut Mesh, lod: u32) {
         let pts = if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[pts.len() - 1]] };
         b.layer = code(DEER, true, 4 + k as u32);
         b.uv = [pts[0].0.y + km, pts[0].0.z];
-        b.tube_col(&pts, sides.min(5));
+        b.tube_col(&pts, if lod == 0 { 7 } else { sides.min(5) });
     }
     // the tail: thick with fur from the root, hanging, its tip dark
     b.layer = code(DEER, true, 3);
@@ -685,7 +702,7 @@ fn hunter(m: &mut Mesh, lod: u32) {
     b.layer = code(DEER, true, 1);
     b.uv = [0.80 + km, 0.42];
     let np: [[f32; 4]; 5] = [[0.0, -0.13, 0.11, 0.11], [0.08, -0.115, 0.115, 0.105], [0.17, -0.09, 0.095, 0.09], [0.25, -0.075, 0.075, 0.075], [0.31, -0.06, 0.06, 0.06]];
-    b.loft_in(&np, if lod == 0 { (7, 10) } else { (4, 6) }, 1.0, &|_, sn| Vec3::ZERO.lerp(pale, smoothstep(0.3, 0.9, sn)), (Vec3::new(0.0, 0.74, 0.40), Vec3::new(0.0, -0.6, 0.8), Vec3::new(0.0, 0.8, 0.6)));
+    b.loft_in(&np, if lod == 0 { (8, 14) } else { (4, 6) }, 1.0, &|_, sn| Vec3::ZERO.lerp(pale, smoothstep(0.3, 0.9, sn)), (Vec3::new(0.0, 0.74, 0.40), Vec3::new(0.0, -0.6, 0.8), Vec3::new(0.0, 0.8, 0.6)));
     b.layer = code(DEER, true, 2);
     // the head down its own axis: the broad skull, the stop, the long narrowing muzzle to the dark nose
     let hp: [[f32; 4]; 9] = [
@@ -699,7 +716,7 @@ fn hunter(m: &mut Mesh, lod: u32) {
         [0.295, -0.032, 0.010, 0.022],
         [0.31, -0.012, 0.0, 0.008],
     ];
-    b.loft_in(&hp, if lod == 0 { (11, 10) } else { (6, 6) }, 1.0, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.2, -0.8, sn) * smoothstep(0.08, 0.16, z)).lerp(dark, smoothstep(0.27, 0.30, z)), (Vec3::new(0.0, 0.93, 0.55), Vec3::new(0.0, 0.97, 0.24), Vec3::new(0.0, -0.24, 0.97)));
+    b.loft_in(&hp, if lod == 0 { (14, 14) } else { (6, 6) }, 1.0, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.2, -0.8, sn) * smoothstep(0.08, 0.16, z)).lerp(dark, smoothstep(0.27, 0.30, z)), (Vec3::new(0.0, 0.93, 0.55), Vec3::new(0.0, 0.97, 0.24), Vec3::new(0.0, -0.24, 0.97)));
     for side in [-1.0f32, 1.0] {
         // the ears: upright, pointed, a little apart
         b.fan(&[(Vec3::new(0.045 * side, 0.99, 0.58), Vec3::ZERO), (Vec3::new(0.085 * side, 0.985, 0.565), Vec3::ZERO), (Vec3::new(0.068 * side, 1.09, 0.55), dark * 0.6), (Vec3::new(0.032 * side, 1.0, 0.585), white * 0.3)], Vec3::new(0.0, 0.1, 1.0));
@@ -1243,7 +1260,10 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                             let c = local(h);
                             let (hunt, bolt) = if hab.hunter != 0 && rnd(10) < if hab.hunter == BIG_CAT { PRIDE_CHANCE } else { PACK_CHANCE } { hunters(c, spread, hab.hunter, out) } else { (0, 0.0) };
                             for b in 0..count {
-                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, spread * rnd(300 + b).sqrt());
+                                // (with hunters about, the first stands in the herd's middle: its straggler, the one
+                                // a chase that ends in a kill runs down; see `prey`)
+                                let straggler = hunt != 0 && b == 0;
+                                let (a, d) = (rnd(200 + b) * std::f32::consts::TAU, if straggler { 0.0 } else { spread * rnd(300 + b).sqrt() });
                                 let Some(lm) = ground(c + Vec3::new(a.cos() * d, 0.0, a.sin() * d)) else { continue };
                                 let size = match kind {
                                     BISON => 1.12 + 0.22 * rnd(400 + b),
@@ -1253,7 +1273,8 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &
                                     CARIBOU => 0.95 + 0.2 * rnd(400 + b),
                                     _ => 0.74 + 0.16 * rnd(400 + b),
                                 };
-                                push(hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt), out);
+                                let g = hunted(grazer(lm, kind, facing + (rnd(500 + b) - 0.5) * 0.4, size), hunt, bolt);
+                                push(if hunt != 0 { prey(g, straggler) } else { g }, out);
                             }
                             continue;
                         }
@@ -1312,6 +1333,16 @@ mod tests {
         assert!(is_tiny(&l) && is_tiny(&mote(Vec3::ONE, 0.5)) && kind_of(&l).is_none());
         assert_eq!((l.packed >> 16) & 255, 178);
         assert!(SPECIES.iter().all(|(c, _)| !is_tiny(&if *c >= 8 { grazer(Vec3::ONE, *c, 0.0, 1.0) } else { instance(Vec3::ONE, *c, 0.0, 1.0) })));
+    }
+
+    /// A hunted herd's straggler is marked in the last bit of its position, which hardly moves it.
+    #[test]
+    fn a_straggler_is_marked_in_its_position() {
+        let g = grazer(Vec3::new(12.345, 1.0, -3.0), ANTELOPE, 0.3, 1.0);
+        let (a, b) = (prey(g, true), prey(g, false));
+        assert!(is_prey(&a) && !is_prey(&b));
+        assert!((a.pos[0] - 12.345).abs() < 1e-5 && (b.pos[0] - 12.345).abs() < 1e-5);
+        assert_eq!(a.packed, g.packed);
     }
 
     /// A herd and its hunters carry the same hunt bits, which say where the hunters lie up (as the shader reads
