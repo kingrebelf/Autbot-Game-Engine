@@ -608,7 +608,128 @@ fn broad_slope(first: u32, upto: u32, p: WPos) -> vec3f {
 
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
 // up = normalize(p). Twin of BodyData::height_layers.
+// ----------------------------------------------------------------- glaciers
+// Glaciers of the alpine ranges: tongues of ice in the valleys and hollows of a range where the air is cold enough,
+// widest up in the cirques and cols and narrowing down the valley to a snout, below which the valley floor is
+// outwash gravel. Only the colour of the ground: no height changes. A valley is found from the range's own noise
+// (the alpine layer's first three octaves, whatever the distance, so nothing pops): how far the place lies below
+// the mean of four places 350 m round it. Per vertex: (the ice's margin, over 0 on the ice; how far up the
+// glacier, 0 at the snout and 1 where it is all firn, below 0 under the snout; that depth; 1 = on a range at all).
+// `alp` = g_alp, `temp` = the climate's temperature (bodies with biomes), `hc` = climate_height, `forest` = the
+// biome's woods (-1 without biomes).
+const GLAC_SNOUT_T: f32 = 0.32;
+const GLAC_FIRN_T: f32 = 0.06;
+const GLAC_RING: f32 = 350.0;
+const GLAC_WIDE: f32 = 1100.0;
+fn glacier_field(b: u32, p: WPos, up: vec3f, alp: f32, temp: f32, hc: f32, slope: f32, forest: f32) -> vec4f {
+    let none = vec4f(-1.0, -1.0, 0.0, 0.0);
+    if (alp < 0.15 || (body_flags(b) & 2u) == 0u) { return none; }
+    // (the snout lies where the place is about as warm as tundra: GLAC_SNOUT_T; all firn from GLAC_FIRN_T, the ice
+    // sheet's cold; on a body without biomes, from 350 m below its snow line)
+    var z = (GLAC_SNOUT_T - temp) * (1.0 / (GLAC_SNOUT_T - GLAC_FIRN_T));
+    if (!biome_mode(b)) {
+        let sl = PL.bodies[b].biome1.z;
+        z = (hc - (sl - 350.0)) * (1.0 / 350.0);
+    }
+    if (z < -0.45) { return none; }
+    z = min(z, 1.2);
+    // the alpine layer
+    let first = PL.bodies[b].layers.x;
+    let count = PL.bodies[b].layers.y;
+    var li = 99u;
+    for (var i = 0u; i < count; i++) { if ((PL.layers[first + i].u.x & 0xffu) == 4u) { li = i; break; } }
+    if (li == 99u) { return none; }
+    let l = PL.layers[first + li];
+    let k = i32(l.u.y);
+    let n = l.u.z;
+    let sd = bitcast<u32>(l.x.z);
+    let keep = g_lmin;
+    g_lmin = 0.0;
+    let t1 = tangent_x(up) * GLAC_RING;
+    let t2 = cross(up, tangent_x(up)) * GLAC_RING;
+    let ring = alpine3(wpos_add(p, t1), k, n, 3u, sd) + alpine3(wpos_add(p, -t1), k, n, 3u, sd) + alpine3(wpos_add(p, t2), k, n, 3u, sd) + alpine3(wpos_add(p, -t2), k, n, 3u, sd);
+    let c0 = alpine3(p, k, n, 3u, sd);
+    let u1 = t1 * (GLAC_WIDE / GLAC_RING);
+    let u2 = t2 * (GLAC_WIDE / GLAC_RING);
+    let wide = alpine3(wpos_add(p, u1), k, n, 3u, sd) + alpine3(wpos_add(p, -u1), k, n, 3u, sd) + alpine3(wpos_add(p, u2), k, n, 3u, sd) + alpine3(wpos_add(p, -u2), k, n, 3u, sd);
+    // (less the range's own bulge: the curvature over GLAC_WIDE, scaled to the small ring)
+    let d = 0.25 * ring - c0 - (0.25 * wide - c0) * (GLAC_RING * GLAC_RING / (GLAC_WIDE * GLAC_WIDE));
+    g_lmin = keep;
+    // the depth it needs: little up in the firn, more and more down the valley, so the tongue narrows to its snout
+    let need = 0.012 + 0.03 * (1.0 - clamp(z, 0.0, 1.0));
+    var f = d - need;
+    // none off the strong part of a range, on the cliffs, or among trees
+    f -= 0.3 * (1.0 - smoothstep(0.15, 0.35, alp)) + 0.3 * smoothstep(0.65, 0.90, slope) + 0.5 * max(forest - 0.08, 0.0);
+    return vec4f(f, z, d, 1.0);
+}
+
+// ----------------------------------------------------------------- cirque lakes (tarns)
+// Small round lakes in bowls high in the alpine ranges (see procgen.rs: tarn_cell, tarn_level). The CPU finds those
+// near the camera and hands them over after the terrain edits, kind 3 (Terrain::tarns_near): the middle, the radius
+// of the water (cf.w) and the level of the water (p.x). tarn_shape and tarn_blend are twins of procgen.rs: keep the
+// numbers the same.
+struct Tarn { c: WPos, r0: f32, level: f32, d: f32 };
+
+// The lake whose ground reaches p (within 2.6 radii of its middle), r0 = 0 if none.
+fn tarn_find(b: u32, p: WPos) -> Tarn {
+    var o = Tarn(WPos(vec3i(0), vec3f(0.0)), 0.0, 0.0, 1e30);
+    let w = u32(G.world.w);
+    let first = w & 255u;
+    let last = first + (w >> 8u);
+    for (var i = first; i < last; i++) {
+        let st = stamps[i];
+        if (st.ci.w != i32(b)) { continue; }
+        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        if (d < 2.6 * st.cf.w && d < o.d) { o = Tarn(WPos(st.ci.xyz, st.cf.xyz), st.cf.w, st.p.x, d); }
+    }
+    return o;
+}
+
+// (the ground's height, its share of the place, the water's share) at x radii from a tarn's middle
+fn tarn_shape(x: f32, r0: f32, level: f32) -> vec3f {
+    var t = level + 4.0 * smoothstep(1.0, 1.3, x);
+    if (x < 1.0) { t = level - (6.0 + 0.2 * r0) * (1.0 - x * x); }
+    return vec3f(t, 1.0 - smoothstep(1.3, 2.6, x), 1.0 - smoothstep(1.15, 1.3, x));
+}
+
+fn tarn_blend(s0: LayerSums, t: f32, w: f32) -> LayerSums {
+    var s = s0;
+    let k = 1.0 - w;
+    s.h = s.h * k + w * t;
+    s.hr = s.hr * k + w * t;
+    s.mtn *= k;
+    s.rug *= k;
+    s.carve *= k;
+    s.mtn_r *= k;
+    s.rug_r *= k;
+    s.carve_r *= k;
+    s.tc *= k;
+    s.pm *= k;
+    s.pr *= k;
+    s.pbw *= k;
+    s.pbt *= k;
+    s.pc *= k;
+    return s;
+}
+
+// The recipe's layers at p, with the cirque lakes. Twin of BodyData::height_layers_reg.
 fn terrain_layers(b: u32, p: WPos, up: vec3f) -> LayerSums {
+    var s = terrain_layers_raw(b, p, up);
+    // (nothing to look for off the alpine ranges and the high ground)
+    let k = crest_k(b);
+    if (k > 0.0 && g_alp > 0.25 && s.h > body_sea(b) + 200.0 * k) {
+        let t = tarn_find(b, p);
+        if (t.r0 > 0.0) {
+            let g = tarn_shape(t.d / t.r0, t.r0, t.level);
+            if (g.y > 0.0) { s = tarn_blend(s, g.x, g.y); }
+            if (g.z > 0.0) { g_wl += (t.level - g_wl) * g.z; }
+        }
+    }
+    return s;
+}
+
+// The recipe's layers at p without the cirque lakes. Twin of BodyData::height_layers_raw.
+fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var h = PL.bodies[b].cam_f.w;
     var s = LayerSums(0.0, h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let sea = body_sea(b);
@@ -1073,7 +1194,7 @@ fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
 
 fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
     var h = terrain_height_shaped(b, p, up);
-    let n = u32(G.world.w);
+    let n = u32(G.world.w) & 255u;
     for (var i = 0u; i < n; i++) {
         let st = stamps[i];
         if (st.ci.w != i32(b)) { continue; }
@@ -1088,7 +1209,7 @@ fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
 // The terrain edits on top of a height.
 fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
     var h = h_in;
-    let n = u32(G.world.w);
+    let n = u32(G.world.w) & 255u;
     for (var i = 0u; i < n; i++) {
         let st = stamps[i];
         if (st.ci.w != i32(b)) { continue; }
@@ -1139,7 +1260,7 @@ fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
 // 1 where vegetation may grow, 0 inside flatten/clear edits.
 fn vegetation_mask(b: u32, p: WPos) -> f32 {
     var m = 1.0;
-    let n = u32(G.world.w);
+    let n = u32(G.world.w) & 255u;
     for (var i = 0u; i < n; i++) {
         let st = stamps[i];
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5)) { continue; }

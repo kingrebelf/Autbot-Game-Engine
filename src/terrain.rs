@@ -17,6 +17,9 @@ pub const RANGE_MULT: f64 = 6.0;
 /// Nodes wider than this draw no river water: their grid is too coarse to hold a channel (a river is
 /// at most some 40 m wide), so from far off a river shows as its bed.
 const RIVER_WATER_ARC: f64 = 1100.0;
+/// Nodes wider than this draw no cirque lake's water (`procgen::tarn_site`): from beyond some 25 km a tarn, 110 to
+/// 220 m across, shows as its dark bed.
+const TARN_WATER_ARC: f64 = 4100.0;
 /// The wind setting from which the sea has whitecaps (`wcap` in water.wgsl starts at 1.05).
 pub const WHITECAP_WIND: f32 = 1.05;
 /// Target size of the smallest node in metres (one grid cell is 1/32 of it).
@@ -104,9 +107,19 @@ pub struct BodyView<'a> {
 
 pub struct Terrain {
     bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, u32)>,
+    /// the cirque lake of a body's lattice cell, if any: its place and water level (see `procgen::tarn_site`)
+    tarns: HashMap<(u32, glam::IVec3), Option<(crate::procgen::TarnSite, f32)>>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
+    /// the cirque lakes handed to the shaders (`tarns_near`): body id, camera cell (1 km), the lakes nearest first
+    near_tarns: Option<(u32, glam::IVec3, Vec<(crate::procgen::TarnSite, f32)>)>,
 }
+
+/// The shaders draw the cirque lakes within this distance of the camera (`Terrain::tarns_near`); beyond it a tarn,
+/// 110 to 220 m across, is a few pixels at most.
+pub const TARN_DRAW_RANGE: f64 = 30000.0;
+/// and at most this many of them, the nearest
+pub const TARN_DRAW_MAX: usize = 48;
 
 struct Ctx<'a> {
     v: &'a BodyView<'a>,
@@ -121,11 +134,56 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), sphere_log: None }
+        Terrain { bounds: HashMap::new(), tarns: HashMap::new(), sphere_log: None, near_tarns: None }
     }
 
     pub fn clear_cache(&mut self) {
         self.bounds.clear();
+        self.tarns.clear();
+        self.near_tarns = None;
+    }
+
+    /// The cirque lakes of body `id` within `TARN_DRAW_RANGE` of `cam` (a direction from the body's centre), nearest
+    /// first, at most `TARN_DRAW_MAX`: their places and water levels, as `procgen::tarn_level` finds them. The shaders
+    /// read these instead of finding the levels themselves (it took the whole stack of layers five times over, and
+    /// cost every vertex several milliseconds even where there were none). Worked out again when the camera has moved
+    /// a kilometre.
+    pub fn tarns_near(&mut self, id: u32, d: &crate::procgen::BodyData, cam: DVec3) -> &[(crate::procgen::TarnSite, f32)] {
+        let cp = cam.normalize() * d.radius;
+        let cc = (cp / 1000.0).floor().as_ivec3();
+        if !matches!(&self.near_tarns, Some((i, c, _)) if *i == id && *c == cc) {
+            let mut out: Vec<(crate::procgen::TarnSite, f32, f64)> = vec![];
+            if d.tarns_on() {
+                let r = TARN_DRAW_RANGE + 1500.0;
+                let cell = |x: f64| (x / (1u32 << crate::procgen::TARN_N) as f64).floor() as i32;
+                let (a, b) = (cp - DVec3::splat(r), cp + DVec3::splat(r));
+                for cz in cell(a.z)..=cell(b.z) {
+                    for cy in cell(a.y)..=cell(b.y) {
+                        for cx in cell(a.x)..=cell(b.x) {
+                            let key = (id, glam::IVec3::new(cx, cy, cz));
+                            // (a cell's middle more than the range off the camera, and off the sphere: nothing there)
+                            let mid = (key.1.as_dvec3() + 0.5) * (1u32 << crate::procgen::TARN_N) as f64;
+                            if (mid - cp).length() > r + 1800.0 || (mid.length() - d.radius).abs() > 1800.0 + 400.0 {
+                                continue;
+                            }
+                            let t = *self.tarns.entry(key).or_insert_with(|| {
+                                crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)))
+                            });
+                            if let Some((t, l)) = t {
+                                let dist = (t.c.to_d() - cp).length();
+                                if dist < TARN_DRAW_RANGE {
+                                    out.push((t, l, dist));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            out.sort_by(|x, y| x.2.total_cmp(&y.2));
+            out.truncate(TARN_DRAW_MAX);
+            self.near_tarns = Some((id, cc, out.into_iter().map(|(t, l, _)| (t, l)).collect()));
+        }
+        &self.near_tarns.as_ref().unwrap().2
     }
 
     fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
@@ -148,14 +206,47 @@ impl Terrain {
             river |= arc < RIVER_WATER_ARC && r.rise > 0.0 && r.d < arc as f32 * 0.4 + 40.0;
         }
         let margin = 25.0 + arc as f32 * 0.12;
+        // A cirque lake on the node (one within its reach of the node's middle, give or take the node's half
+        // diagonal): its water is drawn as a river's is (bit 15), and its bowl and water are inside the box.
+        // (Its level is that of the layers; the shape field's relief scales it by a few percent at most.)
+        let mclear = d.mountain_clear(corners, arc as f32);
+        let mut tarn = false;
+        if arc <= TARN_WATER_ARC && !mclear && d.tarns_on() {
+            let cpos = corners[0] * d.radius;
+            let near = arc * 0.75 + 286.0;
+            let cell = |x: f64| (x / (1u32 << crate::procgen::TARN_N) as f64).floor() as i32;
+            let (a, b) = (cpos - DVec3::splat(near + 400.0), cpos + DVec3::splat(near + 400.0));
+            let zl = d.zero_level();
+            for cz in cell(a.z)..=cell(b.z) {
+                for cy in cell(a.y)..=cell(b.y) {
+                    for cx in cell(a.x)..=cell(b.x) {
+                        let key = (c.v.id, glam::IVec3::new(cx, cy, cz));
+                        let t = *self.tarns.entry(key).or_insert_with(|| {
+                            crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)))
+                        });
+                        if let Some((t, l)) = t {
+                            if (t.c.to_d() - cpos).length() < arc * 0.75 + 2.6 * t.r0 as f64 {
+                                tarn = true;
+                                let slack = 10.0 + 0.1 * (l - zl).abs();
+                                lo = lo.min(l - 6.0 - 0.2 * t.r0 - slack);
+                                hi = hi.max(l + 4.0 + slack);
+                            }
+                        }
+                    }
+                }
+            }
+            if self.tarns.len() > 200_000 {
+                self.tarns.clear();
+            }
+        }
         // + canopy layer on top
-        // (bits of the node's info: 15 a river's water crosses it, 14 no river layer touches it, 3 no tributary
+        // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
         // the shaders draw does, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)
         let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (d.mountain_clear(corners, arc as f32) as u32) << 13);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }

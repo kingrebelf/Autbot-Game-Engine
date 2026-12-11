@@ -144,6 +144,26 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   width, as it does the noise octaves, so the line keeps the notches the grid can show and nothing pops between
   levels of detail; `query_terrain` and collisions have them in full. The relief and mountain_height knobs scale
   them with the mountains; a slope cap turns them off.
+- **Cirque lakes** (no layer: `tarn_cell`, `tarn_level`, `tarn_shape` in procgen.rs, twins in planet.wgsl; after
+  the layers and the broken crests, on the same planets): small round tarns, 55 to 110 m across the water, in bowls
+  high in the alpine ranges. One candidate place per cell of a 2048 m lattice; a tarn lies there if the alpine range
+  is strong (share over 0.6), high (700 m of mountains, 1200 m above the sea), no river cuts it, and the place is a
+  hollow or a bench, not a spur or a summit (the ground 3 radii round it, at the first 4 octaves, is no lower than
+  the middle on average and nowhere more than 2.5 radii below it). The water is level at the middle's height at the
+  first 4 octaves (the same at every distance) less 0.3 of the radius; the ground is a bowl under it, a rim a few
+  metres above it out to 1.3 radii, and blends back to the layers by 2.6 radii. `query_terrain` and `is_water` see
+  the water (the node's water bit is set over it); it is drawn dark teal and clear in the shallows. Rare: a handful
+  in a range. The CPU finds the lakes within 30 km of the camera (at most 48, `Terrain::tarns_near`) and hands them
+  to the shaders with the terrain edits; beyond that they are not drawn (a few pixels at most).
+- **Glaciers** (shading only: `glacier_field` in planet.wgsl, applied in terrain.wgsl): bluish-white ice in the
+  hollows and valleys of the alpine ranges where the place is cold (the ice reaches down to where the climate is as
+  warm as tundra, 0.32; the firn is all white above where it is as cold as the ice sheet, 0.06; on a planet without
+  biomes from 350 m below the snow line). A hollow is found from the alpine layer's first 3 octaves at every distance
+  (so nothing pops): how far the place lies below the mean of 4 places 350 m round it, less the range's own bulge
+  measured 1100 m round. The ice needs a deeper hollow the warmer it is, so it fills the cirques and narrows down the
+  valleys to a dirty snout with grey braided outwash below; it has rubble along its margins and medial moraines,
+  crevasses across its flow where it steepens and at its edges (a darker, bluer tone from afar), and none on cliffs
+  or among trees. The height of the ground is not changed and `query_terrain` reports the ground's biome.
 - **Crags** (`crags` layer, noise `crag`): outcrops, tors and bands of cliff 10 to 45 m high near the axis of a
   belt, on hills and mountains alike, in groups about a kilometre across; none in a river's valley or on the sea bed.
 

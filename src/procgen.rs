@@ -456,6 +456,84 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     (0.2 * mtn).min(CREST_DEPTH) * w * v
 }
 
+/// Cirque lakes (tarns): small round lakes in bowls just below the crests of the alpine ranges. Each cell of a 2048 m
+/// lattice holds one candidate place (jittered as the craters' are, its middle 512 to 1536 m into the cell); one
+/// within 400 m of the datum sphere is projected onto it (`tarn_cell`). There a tarn lies if the alpine range is
+/// strong (its share of the place over 0.6), high (more than 700 m of mountains, 1200 m above the sea) and no river
+/// or lake cuts it, and the place is a hollow or a bench rather than a spur or a summit (`tarn_level`). Its water is level at `level`: the height of its middle as the first
+/// `TARN_CAP` octaves of every layer have it (so the same whatever the distance), less 0.3 of its radius `r0` (55 to
+/// 110 m), so that the bowl is cut into the slope, a headwall above it and a lip below. `tarn_shape` gives the
+/// ground that replaces the layers' out to 1.3 radii (the bowl, then a rim a few metres above the water) and blends
+/// back to them by 2.6 radii; the sums all blend to it (`tarn_blend`), so the shape field leaves it as it is but for
+/// the relief, which scales the water with it (as it does a river's). Applied after the layers (and the broken
+/// crests) on the bodies that have broken crests, sized by the same knobs. The shaders take the places and levels
+/// from the CPU (`Terrain::tarns_near`, `tarn_find` in planet.wgsl); `tarn_shape` and `tarn_blend` have twins there.
+pub const TARN_SEED: u32 = 0x7a2e5;
+pub const TARN_CAP: u32 = 4;
+/// the lattice's cell, metres (2^TARN_N)
+pub const TARN_N: u32 = 11;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TarnSite {
+    /// the middle on the datum sphere, and the up there
+    pub c: WPos,
+    pub up: Vec3,
+    /// radius of the water, metres
+    pub r0: f32,
+}
+
+/// The candidate place of a lattice cell, None if it lies more than 400 m off the datum sphere (radius `rad`).
+pub fn tarn_cell(cell: IVec3, seed: u32, rad: f32) -> Option<TarnSite> {
+    let h = hash3(cell.x, cell.y, cell.z, seed ^ TARN_SEED);
+    let j = Vec3::new((h & 0x3ff) as f32, ((h >> 10) & 0x3ff) as f32, ((h >> 20) & 0x3ff) as f32) * (1024.0 / 1023.0) + 512.0;
+    let pos = IVec3::new(cell.x.wrapping_shl(TARN_N), cell.y.wrapping_shl(TARN_N), cell.z.wrapping_shl(TARN_N)).as_vec3() + j;
+    let len = pos.length();
+    if (len - rad).abs() > 400.0 {
+        return None;
+    }
+    let up = pos / len;
+    let cs = up * rad;
+    let fl = cs.floor();
+    Some(TarnSite { c: WPos { i: fl.as_ivec3(), f: cs - fl }, up, r0: 55.0 + (55.0 / 3.0) * (h >> 30) as f32 })
+}
+
+/// The candidate place whose tarn would reach `p` (within 2.6 radii), and how far it is. Candidates are at least 613 m
+/// apart along the sphere (1024 m in 3D, at most 800 m of it across the sphere) and reach at most 286 m: never two.
+pub fn tarn_site(p: WPos, seed: u32, rad: f32) -> Option<(TarnSite, f32)> {
+    let (c, f) = lattice(p, 1, TARN_N, IVec3::ZERO);
+    let b = IVec3::new(if f.x < 0.5 { -1 } else { 0 }, if f.y < 0.5 { -1 } else { 0 }, if f.z < 0.5 { -1 } else { 0 });
+    let mut best: Option<(TarnSite, f32)> = None;
+    for dz in 0..2 {
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let Some(t) = tarn_cell(c.wrapping_add(b).wrapping_add(IVec3::new(dx, dy, dz)), seed, rad) else { continue };
+                let d = p.delta(t.c).length();
+                if d < 2.6 * t.r0 && best.is_none_or(|o| d < o.1) {
+                    best = Some((t, d));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// (the ground's height, its share of the place, the water's share) at `x` radii from a tarn's middle (`r0`, `level`).
+pub fn tarn_shape(x: f32, r0: f32, level: f32) -> (f32, f32, f32) {
+    let t = if x < 1.0 { level - (6.0 + 0.2 * r0) * (1.0 - x * x) } else { level + 4.0 * smoothstep(1.0, 1.3, x) };
+    (t, 1.0 - smoothstep(1.3, 2.6, x), 1.0 - smoothstep(1.15, 1.3, x))
+}
+
+/// Blend the sums to the level ground `t` by `w`: every part the layers added goes by the same share, and the land
+/// itself (`hr` less the parts) becomes `t`, so the shape field's knobs find nothing of the layers to scale there.
+pub fn tarn_blend(s: &mut crate::shape::Sums, t: f32, w: f32) {
+    let k = 1.0 - w;
+    s.h = s.h * k + w * t;
+    s.hr = s.hr * k + w * t;
+    for v in [&mut s.mtn, &mut s.rug, &mut s.carve, &mut s.mtn_r, &mut s.rug_r, &mut s.carve_r, &mut s.tc, &mut s.pm, &mut s.pr, &mut s.pbw, &mut s.pbt, &mut s.pc] {
+        *v *= k;
+    }
+}
+
 /// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
 /// others have none (`crag_region`, applied by the layer loop); inside a region they come in groups
 /// about a kilometre across. An outcrop is a step with a wall a few metres wide, some with a second
@@ -991,6 +1069,53 @@ impl BodyData {
     /// `height_layers_river`; `regs` receives the value each layer left for later layers to use as a mask
     /// (a mask layer's value, a river's cut share, an added layer's noise).
     pub fn height_layers_reg(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River) {
+        let (mut s, mut river, alp) = self.height_layers_raw(p, up, cap, regs);
+        // (the cirque lakes: see tarn_site. Nothing to look for off the alpine ranges and the high ground)
+        if cap >= 3 && self.tarns_on() && alp > 0.25 && s.h > self.sea_level + 200.0 * self.crest {
+            if let Some((t, d)) = tarn_site(p, self.seed, self.radius as f32) {
+                if let Some(level) = self.tarn_level(&t) {
+                    let (g, w, wt) = tarn_shape(d / t.r0, t.r0, level);
+                    if w > 0.0 {
+                        tarn_blend(&mut s, g, w);
+                    }
+                    if wt > 0.0 {
+                        river.wl += (level - river.wl) * wt;
+                        river.rise = river.rise.max(level - self.sea_level);
+                    }
+                }
+            }
+        }
+        (s, river)
+    }
+
+    /// Cirque lakes on this body (see `tarn_site`): those with broken crests, not under a slope cap.
+    pub fn tarns_on(&self) -> bool {
+        self.crest > 0.0 && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF)
+    }
+
+    /// The water level of the tarn at a candidate place, None if none lies there (see `tarn_site`).
+    pub fn tarn_level(&self, t: &TarnSite) -> Option<f32> {
+        let (s, _, alp) = self.height_layers_raw(t.c, t.up, TARN_CAP, None);
+        let k = self.crest;
+        if !(alp >= 0.6 && s.mtn >= 700.0 * k && s.h >= self.sea_level + 1200.0 * k && s.hr - s.h <= 0.5) {
+            return None;
+        }
+        // (only in a hollow or on a bench, never perched on a spur or a summit: the ground 3 radii round it, at the
+        // same detail, is no lower than the middle on average and nowhere far below it)
+        let (t1, t2) = tangent_basis(t.up);
+        let (mut sum, mut low) = (0.0f32, f32::MAX);
+        for d in [t1, -t1, t2, -t2] {
+            let q = t.c.add(d * (3.0 * t.r0));
+            let (r, _, _) = self.height_layers_raw(q, q.to_d().normalize().as_vec3(), TARN_CAP, None);
+            sum += r.h;
+            low = low.min(r.h);
+        }
+        (0.25 * sum >= s.h - 0.5 * t.r0 && low >= s.h - 2.5 * t.r0).then(|| s.h - 0.3 * t.r0)
+    }
+
+    /// `height_layers_reg` without the cirque lakes, and the share of the place the alpine range has (0 off them).
+    fn height_layers_raw(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River, f32) {
+        let mut alp = 0.0f32;
         let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0 };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
@@ -1065,6 +1190,7 @@ impl BodyData {
                     // (rivers rise in the ranges: towards the axis a river's cut no longer holds the range down, see belt_source)
                     let (jn, rc) = if capped { (0.0, 0.0) } else { (ALPINE_JOIN, rcut * belt_source(r)) };
                     mf = (mf + jn * core).clamp(0.0, 1.0) * bq * alpine_region(r) * (0.62 + 0.38 * core) * (1.0 - rc);
+                    alp = mf;
                 }
                 if mf <= 0.0 {
                     continue;
@@ -1228,7 +1354,7 @@ impl BodyData {
         if let Some(r) = regs {
             *r = reg;
         }
-        (s, river)
+        (s, river, alp)
     }
 
     pub fn height(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> f32 {

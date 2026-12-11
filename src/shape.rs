@@ -895,12 +895,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x5b0d5515078d906c), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; and with the broken crests)
+        ("earthlike", 0x787821abf7dce03b), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; and with the broken crests)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x5940246c2359d81e), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
+        ("biomes", 0x9fe7993de5fb0559), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
     ];
 
     #[test]
@@ -1083,7 +1083,7 @@ mod tests {
             assert!(sh.contains(line), "shape_apply (planet.wgsl) lost the line {line}");
         }
         // the layer loop keeps the same sums on both sides, and terrain.wgsl's three-point copy too
-        let (rs, sh, t3) = (body(layers, "pub fn height_layers_reg(", "\n    }\n"), body(wgsl, "fn terrain_layers(", "\n}\n"), squash(terrain));
+        let (rs, sh, t3) = (body(layers, "fn height_layers_raw(", "\n    }\n"), body(wgsl, "fn terrain_layers_raw(", "\n}\n"), squash(terrain));
         for line in ["s.tc=s.tc*keep+t*tgt", "s.pbw+=reach", "s.pbt+=reach*tgt", "s.hr+=d", "s.mtn_r+=d", "s.rug_r+=d", "s.carve_r+=d", "s.mtn*=keep", "s.rug*=keep", "s.carve*=keep"] {
             assert!(rs.contains(line), "height_layers lost the line {line}");
             assert!(sh.contains(line), "terrain_layers (planet.wgsl) lost the line {line}");

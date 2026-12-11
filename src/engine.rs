@@ -1283,7 +1283,17 @@ impl Engine {
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
-        gpu_stamps.truncate(renderer::MAX_STAMPS);
+        gpu_stamps.truncate(renderer::MAX_STAMPS.min(255));
+        // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
+        // Terrain::tarns_near and tarn_find in planet.wgsl. G.world.w counts the edits + 256 * the lakes.
+        let n_edits = gpu_stamps.len();
+        {
+            let d = &self.cosmos.bodies[fb].data;
+            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take(renderer::MAX_STAMPS - n_edits) {
+                gpu_stamps.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
+            }
+        }
+        let stamp_counts = (n_edits + 256 * (gpu_stamps.len() - n_edits)) as f32;
         self.renderer.write_stamps(&gpu_stamps);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
@@ -1604,7 +1614,7 @@ impl Engine {
             fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), gpu_stamps.len() as f32],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), stamp_counts],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),

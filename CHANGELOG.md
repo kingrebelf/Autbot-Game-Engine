@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Glaciers and cirque lakes
+- The highest alpine ranges in cold places carry glaciers: tongues of bluish-white, crevassed ice in their cirques
+  and valleys, with dark moraine stripes, a dirty snout and grey outwash below it, distinct from snow cover. Small
+  dark teal tarns lie in bowls high in the ranges, with level water that `query_terrain` and `is_water` know.
+
 ### Winter snow on trees at every distance
 - In winter the snow on conifers and other trees is now the same near and far: tree meshes, far tree cards and the
   far canopy layer share one rule, so the dark green band of far trees at about 1 to 2 km is gone in fly-downs.

@@ -61,6 +61,7 @@ struct VOut {
     @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
     @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
+    @location(13) glac: vec4f,                   // glaciers: glacier_field in planet.wgsl (w = 0: none here)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -664,6 +665,36 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         s_mtn += d;
         s_mtn_r += d;
     }
+    // (the cirque lakes: see terrain_layers in planet.wgsl; the two neighbours take the vertex's tarn)
+    if (ck > 0.0 && g_alp > 0.25 && h.x > sea + 200.0 * ck) {
+        let t = tarn_find(b, p0);
+        if (t.r0 > 0.0) {
+            let lv = t.level;
+            {
+                let g0 = tarn_shape(t.d / t.r0, t.r0, lv);
+                let g1 = tarn_shape(length(vec3f(p1.i - t.c.i) + (p1.f - t.c.f)) / t.r0, t.r0, lv);
+                let g2 = tarn_shape(length(vec3f(p2.i - t.c.i) + (p2.f - t.c.f)) / t.r0, t.r0, lv);
+                let w = vec3f(g0.y, g1.y, g2.y);
+                let tg = vec3f(g0.x, g1.x, g2.x);
+                let kp = 1.0 - w;
+                h = h * kp + w * tg;
+                s_hr = s_hr * kp + w * tg;
+                s_mtn *= kp;
+                s_rug *= kp;
+                s_carve *= kp;
+                s_mtn_r *= kp;
+                s_rug_r *= kp;
+                s_carve_r *= kp;
+                s_tc *= kp;
+                s_pm *= kp;
+                s_pr *= kp;
+                s_pbw *= kp;
+                s_pbt *= kp;
+                s_pc *= kp;
+                if (g0.z > 0.0) { g_wl += (lv - g_wl) * g0.z; }
+            }
+        }
+    }
     if (shape_on(b)) {
         // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
         // use the vertex's own.
@@ -813,6 +844,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         bc = bsv.d.y;
         if (lp_on) { lbs = bsv; }
     }
+    if (!is_shadow) { o.glac = glacier_field(b, gp.wp, gp.dir, o.mesa.y, cp.x, climate_height(b, h, gp.dir), slope, bf); }
     if (cf > 0.0 || !is_shadow) {
         // (from far off a river is much narrower than a grid cell: a vertex that lands in one must not take the woods
         // off its whole cell, which showed as olive cells along the rivers from orbit; the same fade as the pixels' wl)
@@ -2259,6 +2291,47 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
+    // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
+    // dark stripes of moraine along it, whiter firn up in its cirques, a dirty snout, and grey outwash gravel below.
+    var ice_w = 0.0;
+    var crev_n = 0.0;
+    if (i.glac.w > 0.5 && i.glac.x > -0.06) {
+        let gz = i.glac.y;
+        let gf = i.glac.x;
+        let gvv = i.glac.z;
+        // (ragged edges: two noises, the finer one fading out with distance)
+        let near_g = 1.0 - smoothstep(600.0, 3000.0, dist);
+        let en = vnoise3(wp, 3, 7u, 0x9a1u).x + 0.5 * near_g * vnoise3(wp, 5, 5u, 0x9a2u).x;
+        let vth = gvv - gf;
+        ice_w = smoothstep(-0.004, 0.004, gf + 0.012 * en) * smoothstep(0.0, 0.05, gz + 0.04 * en) * (1.0 - pool_w);
+        // outwash: the valley floor below the snout, grey gravel with pale braided channels
+        let wash = (1.0 - ice_w) * smoothstep(-0.02, 0.0, gf + 0.025 + 0.01 * en) * smoothstep(-0.40, -0.10, gz) * (1.0 - smoothstep(-0.02, 0.04, gz)) * (1.0 - pool_w);
+        if (wash > 0.0) {
+            let br = smoothstep(0.55, 0.75, abs(vnoise3(wp, 3, 6u, 0x9a3u).x + 0.4 * vnoise3(wp, 5, 4u, 0x9a4u).x));
+            m.albedo = mix(m.albedo, mix(vec3f(0.30, 0.29, 0.27), vec3f(0.46, 0.50, 0.50), br), wash);
+            m.roughness = mix(m.roughness, mix(0.85, 0.35, br), wash);
+        }
+        if (ice_w > 0.0) {
+            // the ice: blue-white and glossy low down, white firn up in the cirques, dirty near the snout
+            var ice = mix(vec3f(0.56, 0.68, 0.78), vec3f(0.80, 0.84, 0.90), smoothstep(0.75, 1.1, gz + 0.1 * en));
+            ice = mix(ice, vec3f(0.30, 0.29, 0.28), (1.0 - smoothstep(0.04, 0.22, gz + 0.05 * en)) * 0.75);
+            // moraines: rubble along the margins and two stripes down the middle (where its branches joined)
+            let lat = 1.0 - smoothstep(0.0, 0.010, gf - 0.004 * en);
+            let med = 1.0 - smoothstep(0.03, 0.09, abs(gvv / max(vth, 0.01) - 2.0 - 0.3 * en) * 3.0);
+            ice = mix(ice, vec3f(0.20, 0.19, 0.18), max(lat * 0.85, med * 0.7 * smoothstep(0.1, 0.4, gz) * (1.0 - smoothstep(0.85, 1.0, gz))));
+            // crevasses: across the flow, so along the contours; where it steepens (icefalls) and at the margins
+            let cw = smoothstep(0.06, 0.22, slope) + 0.6 * (1.0 - smoothstep(0.0, 0.03, gf));
+            let cu = fract((h + 9.0 * en) * (1.0 / 13.0));
+            let crev = (smoothstep(0.80, 0.86, cu) - smoothstep(0.90, 0.96, cu)) * min(cw, 1.0) * (1.0 - smoothstep(0.9, 1.15, gz));
+            // (far off the lines are finer than a pixel: their average darkens and blues the ice)
+            let cf = 1.0 - smoothstep(1500.0, 5000.0, dist);
+            ice = mix(ice, vec3f(0.12, 0.22, 0.32), crev * cf + 0.12 * min(cw, 1.0) * (1.0 - cf));
+            crev_n = crev * cf;
+            m.albedo = mix(m.albedo, ice, ice_w);
+            m.roughness = mix(m.roughness, mix(0.25, 0.55, smoothstep(0.75, 1.1, gz)), ice_w);
+            m.ao = mix(m.ao, 1.0 - 0.5 * crev_n, ice_w);
+        }
+    }
 
     // Detail normal from the textures (already a world-space offset, see GroundTex),
     // plus the low-frequency lumps.
@@ -2323,9 +2396,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     // (and while it rains, rings spread on them from the drops)
     if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 25.0) { n = normalize(n + rain_rings_fine(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(8.0, 25.0, dist)))); }
+    // ice is smooth but for its crevasses (no rock or soil texture under it)
+    if (ice_w > 0.0) { n = normalize(mix(n, geo_n, ice_w * 0.85)); }
     m.normal = n;
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
+    m.sun = mix(m.sun, 1.0, ice_w);
 
     // Distant canopy: single crowns (6.4 m cells) in groups (25.6 m cells), each a dome lit on the sun's side with a
     // dark, shadowed gap round it, of mixed sizes and tones. Each level is drawn while its cells cover a few pixels and
