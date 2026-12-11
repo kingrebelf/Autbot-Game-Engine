@@ -438,7 +438,9 @@ impl Style {
             "minimap" | "game" => Style {
                 name: "minimap".into(),
                 land_mode: "ramp".into(),
-                land: vec![c("#a7b486"), c("#97a874"), c("#a9a77c"), c("#b5a98d"), c("#cdc7bb")],
+                // (mid tones: hillshade lifts level ground by a fifth, so a level clearing on the highest ground
+                // of the window came out near white with the old top colour #cdc7bb)
+                land: vec![c("#7f9463"), c("#86995f"), c("#93935f"), c("#968a6c"), c("#9c937f")],
                 water_shallow: c("#5fa6da"),
                 water_deep: c("#3577b3"),
                 coast: c("#2a5a86"),

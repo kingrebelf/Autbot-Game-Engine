@@ -1548,7 +1548,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 tone *= 1.0 - mud_w * (0.45 * floor_w + wall_w * mix(0.40, -0.06, wall_lit) - 0.10 * (cs.y - 0.5));
                 crack = gap * mud_w;
             }
-            let rip_w = (1.0 - smoothstep(0.015, 0.05, fpx)) * sandy * (1.0 - salt) * (1.0 - smoothstep(0.05, 0.2, slope));
+            // (a ripple 15 cm long needs six pixels or more: with fewer, at mid distance, the crests beat against
+            // the pixel grid in broad bands (W12); where they fade, their mean brightening stays)
+            let rip_on = sandy * (1.0 - salt) * (1.0 - smoothstep(0.05, 0.2, slope));
+            let rip_w = (1.0 - smoothstep(0.008, 0.025, fpx)) * rip_on;
+            tone *= 1.0 + 0.00875 * (rip_on - rip_w);
             if (rip_w > 0.0) {
                 // wind ripples 15 cm apart, crests across the wind like the dunes' (see shape_extra) and nearly
                 // straight: they bend over metres, not within one step (phase is exact: the lattice wraps on whole waves)
@@ -2077,7 +2081,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             tone *= 1.0 + 0.10 * gn.x * grain_w;
             lump_g += gn.yzw * (0.05 * grain_w);
         }
-        let rip_w = (1.0 - smoothstep(0.015, 0.05, fpx)) * sand_w * smoothstep(-0.2, 0.3, patch_n - 0.5 + (wl - h) * 0.4);
+        let rip_w = (1.0 - smoothstep(0.008, 0.027, fpx)) * sand_w * smoothstep(-0.2, 0.3, patch_n - 0.5 + (wl - h) * 0.4);
         if (rip_w > 0.0) {
             // wave ripples 16 cm apart, crests wandering (phase is exact: the lattice wraps on whole waves)
             let rp = vec3f(wp.i & vec3i(63)) + wp.f;

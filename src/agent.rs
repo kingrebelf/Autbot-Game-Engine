@@ -975,7 +975,17 @@ pub fn multi_view(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let eye = match bearing {
             Some(b) => {
                 let b = b.to_radians();
-                target + Vec3::new(b.sin() * elev.cos(), elev.sin(), -b.cos() * elev.cos()) * dist
+                // look down more steeply where the ground between the camera and the target would hide it
+                // (a slope behind the target), as little as clears the line of sight by 2 m (W12)
+                let (sx, sz) = (b.sin(), -b.cos());
+                let mut el = elev;
+                for i in 1..=12 {
+                    let x = dist * i as f32 / 12.0 * elev.cos();
+                    let g = e.ground(target.x + sx * x, target.z + sz * x);
+                    el = el.max(((g + 2.0 - target.y) / x).atan());
+                }
+                let el = el.min(80f32.to_radians());
+                target + Vec3::new(sx * el.cos(), el.sin(), sz * el.cos()) * dist
             }
             // a hair off vertical so "up" on screen is north
             None => target + Vec3::new(0.0, dist, dist * 0.01),

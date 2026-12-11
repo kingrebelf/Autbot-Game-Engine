@@ -165,6 +165,17 @@ banded. Rivers keep their level, so a river that crosses the tableland
 runs in a canyon of its own. The rock of canyon country is shaded as sandstone whatever the region's rock is
 (`query_terrain` still reports the region's rock). Under a slope cap there is no uplift and there are no canyons.
 
+Natural arches (`src/arches.rs`) are placed rock, not part of the height field. The planet is cut into cells of
+about a kilometre (the cube-face lattice of the forest); a cell in canyon country tries for one arch with a chance of
+half its biome's `mesas`. The spot is found by rule: a point with a drop of 18 m or more within 70 m and level ground
+behind it; the fin stands just inside the rim, along it, where the ground under its level top varies by less than a
+quarter of its height (else a smaller size is tried). Two in five are windows 2 to 6 m wide through a thick fin, the
+rest arches with spans of 8 to 60 m (small ones more often), from 12 shapes (opening height, bridge, piers and
+thickness per metre of span). Both ends slope into the ground at about 45 degrees, so a walker climbs onto the fin
+from either end, crosses the bridge and walks under it; the same shape gives the mesh and the collision. They are
+drawn with the entities to 12 km (a coarser mesh past 700 m), coloured in buff and red beds with varnish streaks.
+`cargo test --release arches_map -- --ignored --nocapture` lists the arches round a site.
+
 ## Terrain shape
 
 A recipe says what the land is made of. A body's `shape` block says how drastic or how level it is, without

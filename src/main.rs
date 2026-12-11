@@ -1,6 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
 mod agent;
+mod arches;
 mod architect;
 mod api;
 mod culling;

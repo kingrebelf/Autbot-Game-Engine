@@ -1741,4 +1741,32 @@ mod tests {
             assert!(mean < 6.0, "{name}: the sliding image does not line up ({mean:.2})");
         }
     }
+
+    /// The minimap images round the vertical slice's walk and cruise spots, for looking at:
+    /// `MINIDIR=<dir> cargo test --release minimap_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn minimap_pictures() {
+        let (_c, g) = planet();
+        let w = NavWorld::default();
+        let st = minimap_style(&json!("minimap"));
+        let dir = std::env::var("MINIDIR").unwrap_or_else(|_| ".".into());
+        for (name, x, z) in [("walk", 43.0, 213.0), ("cruise", 205.0, 302.0), ("spawn", 0.0, 0.0)] {
+            let m = MinimapCfg::default();
+            let ext = minimap_extent(&m);
+            let spec = AreaSpec { center: [x, z], size_m: ext * 2.0, width: m.cells, height: m.cells, heading: 0.0, labels: false, bare: true, ..Default::default() };
+            let (cv, _) = maps::render_area(&g, &w, &spec, &st, &Overlay::default());
+            let mut img = image::RgbImage::new(cv.w, cv.h);
+            let mut mean = [0.0f32; 3];
+            for (k, c) in cv.px.iter().enumerate() {
+                let q = pack(*c, 1.0);
+                img.put_pixel(k as u32 % cv.w, k as u32 / cv.w, image::Rgb([q as u8, (q >> 8) as u8, (q >> 16) as u8]));
+                for i in 0..3 {
+                    mean[i] += c[i].clamp(0.0, 1.0) / cv.px.len() as f32;
+                }
+            }
+            println!("minimap {name}: mean colour {mean:?}");
+            img.save(format!("{dir}/mini_{name}.png")).unwrap();
+        }
+    }
 }

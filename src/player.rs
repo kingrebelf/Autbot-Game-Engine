@@ -49,6 +49,8 @@ pub struct Env<'a> {
     pub forest: Option<&'a Forest>,
     /// (centre in the body frame, radius)
     pub colliders: &'a [(DVec3, f32)],
+    /// rock arches near the player (stood on, walked under, pushed out of)
+    pub arches: &'a [crate::arches::Arch],
     /// what the other bodies add to gravity at the player (m/s^2, body frame), see `Cosmos::tide`
     pub tide: DVec3,
     /// spin of the body in its own frame, rad/s
@@ -67,7 +69,7 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
+        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -334,16 +336,28 @@ impl Player {
                         p += h.normalize_or_zero() * (min - l);
                     }
                 }
+                // rock arches: out of the rock, and the head stops under a bridge
+                for a in env.arches {
+                    let (q, ceiling) = a.push(p, self.radius, self.eye_height + 0.1);
+                    p = q;
+                    if ceiling && self.vel.dot(up) > 0.0 {
+                        self.vel -= up * self.vel.dot(up);
+                    }
+                }
                 let pd = p.normalize();
-                let gh = ground(p);
                 let alt = p.length() - r0;
+                let terrain = ground(p);
+                // standing on an arch: its top is the ground there
+                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).fold(f64::MIN, |m, r| m.max(alt + r as f64));
+                let on_rock = rock > terrain;
+                let gh = terrain.max(rock);
                 // a walker within 5 cm of the ground stands on it; a swimmer only touches the bed when down on it
                 if alt <= gh + if swimming { 0.0 } else { 0.05 } {
                     p = pd * (r0 + gh);
                     // steep slopes push the player back down-hill
                     let n = body.normal_dir(pd, env.stamps, 0.5).as_dvec3();
                     let ny = n.dot(pd);
-                    if ny < 0.62 && !swimming {
+                    if ny < 0.62 && !swimming && !on_rock {
                         p += (n - pd * ny) * 6.0 * dt;
                         p = p.normalize() * (r0 + ground(p));
                     }
@@ -512,6 +526,67 @@ mod tests {
             assert!(p.pos.is_finite() && p.vel.is_finite());
             each(p);
         }
+    }
+
+    /// A walker passes under a sandstone arch, climbs onto it from one end and walks across its top.
+    #[test]
+    fn walkers_cross_over_and_under_an_arch() {
+        let body = terra();
+        // a dry, level place (an arch is only placed where the ground along it is level enough)
+        let place = |d: DVec3| {
+            let ex = d.any_orthonormal_vector();
+            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), &[])).collect();
+            let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(*h), b.max(*h)));
+            (lo > body.sea_level + 5.0 && hi - lo < 2.0).then_some((d, ex))
+        };
+        let (dir, ex) = (0..20000)
+            .map(|i| DVec3::new(1.0, (i as f64 * 0.37).sin() * 0.5, (i as f64 * 0.71).cos() * 0.5).normalize())
+            .find_map(place)
+            .expect("a level place on the test planet");
+        let up = dir;
+        let ez = ex.cross(up);
+        let h0 = body.height_dir(dir, &[]) as f64;
+        let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 16.0, variant: 4 };
+        let (hl, hgt, _) = arch.dims();
+        let arches = [arch];
+        let e = Env { arches: &arches, ..env() };
+        let walk = |start: DVec3, heading: DVec3, steps: usize| {
+            let mut p = player_at(start.normalize(), 0.0);
+            p.pos = start;
+            p.heading = heading;
+            p.reorient();
+            let mut trace = vec![];
+            for _ in 0..steps {
+                p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+                trace.push(arch.local(p.pos));
+            }
+            (p, trace)
+        };
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let n = |m: f32| (m as f64 / 1.4 / DT as f64) as usize;
+        // under the bridge: from one side of the fin to the other, on the ground all the way
+        let s = dir * R - ex * (hl as f64 + 15.0);
+        let s = s.normalize() * ground_at(s);
+        let (p, tr) = walk(s, ex, n(2.0 * hl + 30.0));
+        assert!(arch.local(p.pos).x > 0.0, "walked over the fin from end to end: at {:?}", arch.local(p.pos));
+        assert!(tr.iter().any(|l| l.x.abs() < 1.0 && (l.y - hgt).abs() < 0.3), "over the bridge on the way");
+        // under the bridge: across the fin through the opening, on the ground all the way
+        let s = dir * R - ez * 15.0;
+        let s = s.normalize() * ground_at(s);
+        let (p, tr) = walk(s, ez, n(30.0));
+        assert!(arch.local(p.pos).z > 10.0, "walked through the opening: at {:?}", arch.local(p.pos));
+        assert!(tr.iter().all(|l| l.y < hgt * 0.3), "under it, not over it");
+        // onto the top: start on the bridge, walk off the far end down the slope
+        let top = arch.base + up * (hgt as f64 + 0.02);
+        let (p, trace) = walk(top, ex, n(hl * 1.4));
+        let over: Vec<f32> = trace.iter().filter(|l| l.x.abs() < hl * 0.3).map(|l| l.y).collect();
+        assert!(!over.is_empty() && over.iter().all(|y| (*y - hgt).abs() < 0.3), "stayed on the bridge: {over:?}");
+        let l = arch.local(p.pos);
+        assert!(l.x > hl * 0.9, "walked down the end: at {l:?}");
+        assert!(p.pos.length() - ground_at(p.pos) < 1.0, "back on the ground");
+        // and climbs back up the end onto the bridge from the ground
+        let (_, tr) = walk(p.pos, -ex, n(p.pos.distance(arch.base) as f32 * 1.5));
+        assert!(tr.iter().any(|l| l.x.abs() < 1.0 && (l.y - hgt).abs() < 0.3), "climbed back onto the bridge");
     }
 
     #[test]
