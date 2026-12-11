@@ -86,8 +86,11 @@ pub struct Globals {
     /// it (`Renderer::scare`).
     pub scare: [[f32; 4]; SCARE_POINTS],
     /// Sky effects: x wet air, the rain now or lately (0..1: it fades over some minutes once the rain stops; the
-    /// rainbow), yzw 0
+    /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
     pub sky_fx: [f32; 4],
+    /// Weather by place: x 1 when each place has its own weather (`Settings::weather_regional`), 0 when the
+    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w 0
+    pub weather: [f32; 4],
 }
 
 /// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).

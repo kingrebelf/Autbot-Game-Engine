@@ -353,12 +353,116 @@ fn cloud_region(p: WPos) -> f32 {
     return 0.42 * smoothstep(-0.15, 0.30, r) - 0.08;
 }
 
+// Weather by place (twin of `weather::state` in weather.rs): the state of the sky (0 settled .. 1 storm) over the
+// place `u` (unit, body frame), for climate moisture `moist` and coldness `cold`, the sun at `sun_b` (body frame).
+// The clock: G.sky_fx.y days (wrapped), G.sky_fx.z the angle the fronts have drifted east. `cells` 0..1: the shower
+// cells themselves (1, as weather.rs) or, from orbit (0), clusters of them: the cells there would read as a mosaic.
+fn wx_state(u: vec3f, moist: f32, cold: f32, sun_b: vec3f, cells: f32) -> f32 {
+    let dry = 0.22 + 0.78 * smoothstep(0.10, 0.70, moist);
+    if (dry * 1.1 <= 0.28 && cold <= 0.0) { return dry * 0.40; }
+    let radius = G.planet.w;
+    let t = G.sky_fx.y;
+    let sz = u32(clamp(round(log2(radius / 320000.0)), 0.0, 5.0));
+    let feat = f32(1u << (19u + sz)) / 4.0;
+    let lat = abs(u.y);
+    var front = 0.0;
+    var mid = 0.0;
+    if (lat > 0.22) {
+        let ang = G.sky_fx.z;
+        let sa = sin(ang);
+        let ca = cos(ang);
+        let ur = vec3f(u.x * ca - u.z * sa, u.y, u.x * sa + u.z * ca);
+        let pf = wpos_add(WPos(vec3i(0), vec3f(0.0)), ur * radius + vec3f(0.0, t * feat * 0.35, 0.0));
+        let w = fbm3g(pf, 4, 20u + sz, 2u, 0x2a1u);
+        let f = fbm3(wpos_add(pf, w.yzw * (feat * 2.0) * (feat * 0.5)), 4, 19u + sz, 3u, 0x2a0u);
+        front = smoothstep(-0.20, 0.70, f);
+        mid = smoothstep(0.40, 0.62, lat + 0.15 * f);
+    }
+    var east = vec3f(u.z, 0.0, -u.x);
+    east = east / max(length(east), 1e-6);
+    let aft = smoothstep(0.35, 1.05, dot(u, sun_b) - 0.6 * dot(east, sun_b));
+    var s_trop = 0.0;
+    if (mid < 1.0) {
+        let pc = wpos_add(WPos(vec3i(0), vec3f(0.0)), u * radius + vec3f(0.0, t * feat * 0.9, 0.0));
+        // (from afar the cells merge into clusters four times their size)
+        var c = 0.0;
+        if (cells > 0.0) { c = cells * fbm3(pc, 4, 15u + sz, 3u, 0x2a3u); }
+        if (cells < 1.0) { c += (1.0 - cells) * fbm3(pc, 4, 17u + sz, 2u, 0x2a4u); }
+        let conv = smoothstep(-0.25, 0.55, c + 0.30 * (aft - 0.5));
+        s_trop = 0.40 + 0.30 * aft * conv + 0.40 * conv;
+    }
+    let s_mid = 0.16 + 0.80 * front;
+    var s = (s_trop + (s_mid - s_trop) * mid) * dry;
+    s += (max(s, 0.64) - s) * cold;
+    return s;
+}
+
+// The cloud cover over the body place `p`: the setting when it rules the whole planet (G.weather.x 0), else the
+// place's own weather. Close to the camera the place has the camera's climate (G.weather.yz, from the engine's
+// climate model); further off the planet's rain belts and cold by latitude stand in for it.
+fn place_cover(p: WPos, cells: f32) -> f32 {
+    if (G.weather.x < 0.5) { return G.style.z; }
+    let pb = vec3f(p.i) + p.f;
+    let u = normalize(pb);
+    let uc = normalize(vec3f(PL.bodies[0].cam_i.xyz) + PL.bodies[0].cam_f.xyz);
+    // (within some km of the camera the sky is the camera's own, worked out by the engine: G.style.z. Most of the
+    // sky overhead meets the cloud layer there, and needs no noise.)
+    let dc = length(u - uc) * G.planet.w;
+    if (dc < 8000.0) { return G.style.z; }
+    let keep = g_lmin;
+    g_lmin = 0.0;
+    let phi = asin(min(abs(u.y), 1.0)) * 0.63661977;
+    let m_far = 0.45 + 0.38 * cos(phi * 11.31);
+    let c_far = 1.0 - smoothstep(0.25, 0.45, 1.0 - 1.1 * pow(phi, 1.35));
+    let near = 1.0 - smoothstep(20000.0, 80000.0, dc);
+    let s = wx_state(u, mix(m_far, G.weather.y, near), mix(c_far, G.weather.z, near), G.sun_true.xyz * body_rot(0u), cells);
+    g_lmin = keep;
+    return mix(G.style.z, 0.06 + 0.94 * smoothstep(0.28, 0.70, s), smoothstep(8000.0, 20000.0, dc));
+}
+
+// Rings spreading from raindrops on still water (lakes, the sea, puddles): a tilt to add to the normal (render
+// frame) at the body place `p`, local up `up` (render frame), for rain `rain` 0..1. Three layers of cells
+// 40 cm across; in each a drop lands now and then at a random spot and its ring runs out and fades in under a second.
+fn rain_rings(p: WPos, rot: mat3x3f, up: vec3f, rain: f32) -> vec3f {
+    let ub = up * rot;
+    var e = cross(vec3f(0.0, 1.0, 0.0), ub);
+    e = select(e / max(length(e), 1e-6), vec3f(1.0, 0.0, 0.0), dot(e, e) < 1e-10);
+    let nn = cross(ub, e);
+    // (world-anchored and exact near the camera: the place modulo 256 m, a seam no one sees in moving rings)
+    let pm = vec3f(p.i & vec3i(255)) + p.f;
+    let q = vec2f(dot(pm, e), dot(pm, nn)) * 2.5;
+    let tm = G.cam_pos.w;
+    var g = vec2f(0.0);
+    for (var l = 0; l < 3; l++) {
+        let qq = q + vec2f(0.37, 0.61) * f32(l);
+        let c = vec2i(floor(qq));
+        let ph = hashf3(vec3i(c, l), 0x5a1u);
+        let tt = tm * 1.3 + ph;
+        let k = floor(tt);
+        let life = tt - k;
+        let hc = hash3(vec3i(c.x, c.y, l + 3 * i32(k)), 0x5a2u);
+        // (more drops the harder it rains)
+        if (f32(hc >> 24u) / 255.0 > rain * 0.9 + 0.1) { continue; }
+        let ctr = vec2f(c) + 0.25 + 0.5 * vec2f(f32(hc & 255u), f32((hc >> 8u) & 255u)) / 255.0;
+        let d = qq - ctr;
+        let r = length(d);
+        let x = (r - life * 0.45) * 16.0;
+        let amp = (1.0 - life) * (1.0 - life) * 0.45;
+        g += d / max(r, 1e-4) * (x * exp(-x * x) * amp);
+    }
+    return rot * (e * g.x + nn * g.y);
+}
+
+// the cloud cover for the ray being marched (place_cover where it meets the layer)
+var<private> g_cover: f32 = 0.35;
+
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
     let rise = h * 0.06 + h * h * 0.34;
-    // the cloud cover setting moves the threshold: 0.35 is the fair-weather sky this was shaped for
-    let cv = G.style.z - 0.35;
-    let lo = 0.60 + rise - cv * select(0.62, 0.9, cv < 0.0) + g_cloud_lo;
+    // the cloud cover (of this place, g_cover) moves the threshold: 0.35 is the fair-weather sky this was shaped for
+    let cv = g_cover - 0.35;
+    // (and a clear sky is clear: under a cover of 0.25 the last fair-weather cumulus melt away)
+    let lo = 0.60 + rise - cv * select(0.62, 0.9, cv < 0.0) + g_cloud_lo + 0.35 * (1.0 - smoothstep(0.06, 0.25, g_cover));
     let amp = 0.16 + 0.22 * h;
     // The two largest octaves first: most of the sky is clear, and there they already rule cloud out.
     let pb = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
@@ -399,6 +503,7 @@ fn deck_density(p: WPos, foot: f32, relief: bool) -> vec2f {
     let pw = wpos_add(p, vec3f(tm * 9.0, tm * 1.2, tm * 3.5));
     var dens = 0.0;
     var tex = 0.0;
+    g_cover = place_cover(p, 1.0 - wide);
     if (wide < 1.0) {
         g_cloud_lo = cloud_region(p);
         // two heights, so edges are soft like the towers they stand for, and a tap towards the sun for relief
@@ -418,7 +523,7 @@ fn deck_density(p: WPos, foot: f32, relief: bool) -> vec2f {
         let sys = fbm3(pq, 4, 19u + sz, 4u + sz, 110u);
         let tx = fbm3(wpos_add(pw, warp * 0.3), 4, 15u + sz, 4u + sz, 114u);
         tex += wide * tx;
-        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (G.style.z - 0.35) * 0.9);
+        let cover = smoothstep(0.20, 0.68, sys + 0.22 * tx + (g_cover - 0.35) * 1.0);
         // broken cumulus fields between the systems read as a faint speckle
         let speck = 0.07 * smoothstep(-0.1, 0.7, fbm3(pw, 4, 14u, 3u, 115u)) * (1.0 - smoothstep(350.0, 1100.0, foot)) * (1.0 - smoothstep(-0.08, 0.34, cloud_region(p)));
         dens += wide * (speck + cover * (0.40 + 0.60 * smoothstep(-0.6, 0.6, tx)));
@@ -513,7 +618,9 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     if (t1 <= t0 + 1.0) { return none; }
     let len = t1 - t0;
     // (the cumulus field this ray looks into: where it meets the layer, or a few km out for a ray along it)
-    g_cloud_lo = cloud_region(wpos_from_rel(0u, dir * (t0 + min(len * 0.5, 6000.0))));
+    let p_mid = wpos_from_rel(0u, dir * (t0 + min(len * 0.5, 6000.0)));
+    g_cloud_lo = cloud_region(p_mid);
+    g_cover = place_cover(p_mid, 1.0);
     // Short paths are sampled evenly; long slanting ones put their samples close to the eye first.
     let n = i32(clamp(len / 260.0, 6.0, 16.0));
     let g = clamp(log2(len / 1500.0), 0.02, 4.0);

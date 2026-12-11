@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Weather by place: deserts clear, rainforest storms, drifting fronts, puddles and rain rings
+- Every place now has its own weather, from its climate and the clock (on by default, setting `weather_regional`,
+  weather preset `regional`). Deserts stay mostly clear. Rainforests get showers that build into storms in the
+  afternoon. Temperate land sees fronts come and go. Taiga and tundra lie under grey skies, with snow instead of rain
+  in the cold season.
+- From orbit the fronts are large swirled shapes over the westerlies, drifting east and changing shape as they go.
+  The tropics are spotted with shower cells, and the desert belts are clear.
+- Where you stand sets the local weather: falling rain or snow, wet ground, grey light and lightning all follow the
+  place. Setting `cloud_cover`, `rain` or `snow` yourself, or choosing a weather preset, turns this off: that weather
+  then covers the whole planet, as before.
+- Puddles: after rain, flat low spots of open soil hold water that mirrors the sky. They grow while it rains and
+  shrink as the ground dries over the following minutes. There are none on slopes, sand, rock or the shore, and few
+  under trees.
+- Rain rings spread on lakes, the sea and puddles while it rains.
+
 ### Light in the sky: rainbows, aurora, glowing clouds at dusk
 - A rainbow shows in falling rain or just after it (the air stays wet a few minutes and the bow fades as it dries),
   opposite a sun under about 42 degrees: now with the fainter secondary bow at 51 degrees, its colours reversed, and

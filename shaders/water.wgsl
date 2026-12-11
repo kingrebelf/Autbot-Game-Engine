@@ -181,6 +181,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
     if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
         n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
         if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
+        // rain: rings spread from the drops close by (further off they are finer than a pixel; steeper than on a
+        // puddle, since open water shows them only in what it mirrors)
+        let rr = G.style.w * (1.0 - smoothstep(12.0, 35.0, dist)) * select(1.0, 0.0, G.misc.w > 0.0);
+        if (rr > 0.005) { n = normalize(n + rain_rings(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, G.style.w) * (2.0 * min(rr * 4.0, 1.0))); }
     }
     if (G.misc.w > 0.0) {
         // The surface from below: inside Snell's window the world above shows through, outside
