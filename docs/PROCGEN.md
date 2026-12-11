@@ -451,7 +451,7 @@ of the lowest land along that line, from 0.3 to 1 times 1/300 of the distance wi
 whole plains). In the seasonal tropics (savanna, the dry woods; not the showcase) the grass goes to straw and the woods
 brown in the dry half of the year, which is the local winter, so the belt is green on one side of the equator and
 tan on the other and swaps with the seasons (`settings::season_place`; the equator itself has rain all year).
-Away from the tropics the seasons follow the hemisphere, and in winter snow lies where the climate is cold enough. The ground's own data (`query_terrain`, plants) is unchanged by this.
+Away from the tropics the seasons follow the hemisphere, and in winter snow lies where the climate is cold enough: boreal and colder country, and high ground. The cool temperate woods get at most a light dusting, and warm or dry country (deserts, canyonlands, steppe) none; the winter snow line comes down the mountains only where the place itself is cold. The ground's own data (`query_terrain`, plants) is unchanged by this.
 
 **Variants inside a biome.** One biome is not one look. Inside every biome the seed lays out regions some 400 m
 to 1.5 km across with soft, irregular borders, and each is one of the biome's variants:

@@ -85,7 +85,9 @@ fn season_set(sin_lat: f32, temp: f32) {
 // (twins of settings::place_temp, settings::tropical_dry_share and settings::winter_snow)
 fn place_temp(bio: bool, clim_temp: f32, sin_lat: f32) -> f32 { return select(0.6 - 0.5 * abs(sin_lat), clim_temp, bio); }
 fn tropical_dry_share(moist: f32) -> f32 { return smoothstep(0.14, 0.26, moist) * (1.0 - smoothstep(0.52, 0.70, moist)); }
-fn winter_snow(winter: f32, temp: f32) -> f32 { return winter * max(1.0 - smoothstep(0.40, 0.55, temp), 0.3 * (1.0 - smoothstep(0.56, 0.63, temp))); }
+fn winter_snow(winter: f32, temp: f32, moist: f32) -> f32 { return winter * max(1.0 - smoothstep(0.30, 0.45, temp), 0.12 * (1.0 - smoothstep(0.45, 0.56, temp)) * smoothstep(0.10, 0.25, moist)); }
+// how far the winter brings the snow line down, 0..1: only where the place itself is cold
+fn winter_line(temp: f32) -> f32 { return 1.0 - smoothstep(0.35, 0.50, temp); }
 
 // Seasons on grass and turf (`sea`: G.season or g_sea; y spring freshness, z how much has gone to straw; see
 // settings::season_uniform). `c` is the summer colour, `r` the blade's or the spot's own 0..1.
