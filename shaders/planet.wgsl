@@ -733,14 +733,16 @@ fn volc_get(i: u32) -> Volc {
 
 fn volc_up(v: Volc) -> vec3f { return normalize(vec3f(v.c.i) + v.c.f); }
 
+fn volcano_depth(kind: u32, h: f32) -> f32 { return select(0.06, 0.12, kind == 0u) * h; }
+
 fn volcano_profile(x: f32, kind: u32, h: f32, xr: f32) -> f32 {
     var rim = 0.0;
     var cone = 0.0;
     if (kind == 0u) {
         let ar = 1.0 - min(xr, 1.0);
-        rim = h * ar * ar;
+        rim = h * ar * ar * sqrt(ar);
         let a = 1.0 - min(x, 1.0);
-        cone = h * a * a;
+        cone = h * a * a * sqrt(a);
     } else {
         rim = h * (1.0 - smoothstep(0.0, 1.0, xr));
         cone = h * (1.0 - smoothstep(0.0, 1.0, x));
@@ -750,9 +752,19 @@ fn volcano_profile(x: f32, kind: u32, h: f32, xr: f32) -> f32 {
     if (x < xr) {
         let q = (x / xr) * (x / xr);
         let wall = select(q * q * q * q, q * q, kind == 0u);
-        return rim - select(0.06, 0.12, kind == 0u) * h * (1.0 - wall) + lip;
+        return rim - volcano_depth(kind, h) * (1.0 - wall) + lip;
     }
     return cone + lip;
+}
+
+// the bearing of p round the middle c, 0..1 for a turn; -1 at the middle itself
+fn volcano_bearing(p: WPos, c: WPos, up: vec3f) -> f32 {
+    let d = vec3f(p.i - c.i) + (p.f - c.f);
+    let t = d - up * dot(d, up);
+    if (length(t) < 1.0) { return -1.0; }
+    let e1 = normalize(cross(up, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(up.y) < 0.9)));
+    let e2 = cross(up, e1);
+    return atan2(dot(t, e2), dot(t, e1)) * (0.5 / 3.14159265) + 0.5;
 }
 
 fn volcano_oct(a: f32, m: i32, s: u32) -> f32 {
@@ -766,34 +778,50 @@ fn volcano_oct(a: f32, m: i32, s: u32) -> f32 {
 }
 
 fn volcano_radial(p: WPos, c: WPos, up: vec3f, n: u32, s: u32) -> f32 {
-    let d = vec3f(p.i - c.i) + (p.f - c.f);
-    let t = d - up * dot(d, up);
-    if (length(t) < 1.0) { return 0.0; }
-    let e1 = normalize(cross(up, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(up.y) < 0.9)));
-    let e2 = cross(up, e1);
-    let a = atan2(dot(t, e2), dot(t, e1)) * (0.5 / 3.14159265) + 0.5;
+    let a = volcano_bearing(p, c, up);
+    if (a < 0.0) { return 0.0; }
     return volcano_oct(a, i32(n), s) + 0.5 * volcano_oct(a, 2 * i32(n), s ^ 0x9e37u);
 }
 
-// (the ground's height, its share of the place) at p for volcano v (share 0 beyond its reach)
-fn volcano_shape(p: WPos, v: Volc, s: u32) -> vec2f {
+fn volcano_rib(a: f32, s: u32) -> f32 {
+    return 0.6 * volcano_oct(a, 14, s) + 1.2 * (abs(volcano_oct(a, 40, s ^ 0x51u)) - 0.45);
+}
+
+fn volcano_notch(a: f32, s: u32) -> f32 {
+    var da = a - hashf3(vec3i(3, 0, 0), s ^ 0x0cu);
+    da -= round(da);
+    let e = da / 0.03;
+    return exp(-e * e);
+}
+
+// (the ground's height, its share of the place) at p for volcano v over ground hraw (share 0 beyond its reach)
+fn volcano_shape(p: WPos, v: Volc, s0: u32, hraw: f32) -> vec2f {
     let x = length(vec3f(p.i - v.c.i) + (p.f - v.c.f)) / v.r;
     if (x >= 1.25) { return vec2f(0.0); }
     let xr = v.crater / v.r;
     var t = v.base + volcano_profile(x, v.kind, v.h, xr);
-    let env = smoothstep(1.5 * xr, 3.0 * xr, x) * (1.0 - smoothstep(0.75, 1.05, x));
-    if (env > 0.0) {
-        t += volcano_radial(p, v.c, volc_up(v), 12u, s ^ VOLC_SEED) * env * v.h * select(0.012, 0.035, v.kind == 0u);
+    let a = volcano_bearing(p, v.c, volc_up(v));
+    if (a >= 0.0) {
+        let s = s0 ^ VOLC_SEED;
+        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.7, 1.0, x));
+        if (env > 0.0) {
+            t += volcano_rib(a, s) * env * v.h * select(0.012, 0.04, v.kind == 0u);
+        }
+        let nd = smoothstep(0.5 * xr, xr, x) * (1.0 - smoothstep(xr, 3.0 * xr, x));
+        if (nd > 0.0) {
+            t -= volcano_notch(a, s) * nd * 0.7 * volcano_depth(v.kind, v.h);
+        }
     }
-    return vec2f(t, 1.0 - smoothstep(0.85, 1.25, x));
+    let keep = smoothstep(0.5, 0.8, x) * smoothstep(-50.0, 250.0, hraw - t);
+    return vec2f(t, (1.0 - smoothstep(0.85, 1.25, x)) * (1.0 - keep));
 }
 
 fn volcano_lava1(p: WPos, v: Volc, s: u32) -> f32 {
     let x = length(vec3f(p.i - v.c.i) + (p.f - v.c.f)) / v.r;
     if (x >= 1.0) { return 0.0; }
     let tongue = volcano_radial(p, v.c, volc_up(v), 6u, s ^ VOLC_SEED ^ 0x1a7au);
-    let ab = select(vec2f(0.25, 0.65), vec2f(0.22, 0.50), v.kind == 0u);
-    return 1.2 * (1.0 - smoothstep(ab.x, ab.y, x - 0.35 * max(tongue, 0.0)));
+    let ab = select(vec3f(0.25, 0.65, 0.35), vec3f(0.30, 0.55, 0.45), v.kind == 0u);
+    return 1.2 * (1.0 - smoothstep(ab.x, ab.y, x - ab.z * max(tongue, 0.0)));
 }
 
 // What the volcanoes add to the climate's lava noise at p. Twin of BodyData::volcano_lava.
@@ -813,7 +841,7 @@ fn volcano_apply(b: u32, p: WPos, s0: LayerSums) -> LayerSums {
     let r = volc_range();
     for (var i = r.x; i < r.y; i++) {
         if (stamps[i].ci.w != i32(b)) { continue; }
-        let g = volcano_shape(p, volc_get(i), body_seed(b));
+        let g = volcano_shape(p, volc_get(i), body_seed(b), s.h);
         if (g.y > 0.0) { s = tarn_blend(s, g.x, g.y); }
     }
     return s;

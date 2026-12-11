@@ -159,14 +159,21 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   planet.wgsl; after the tarns, on planets that are not `earth`): `BodyData::find_volcanoes` tries 900 seeded places
   and keeps up to 3 on alpine belts (alpine weight 0.5 or more, ground 400 m above the sea; 3 in 4 stratovolcanoes)
   and up to 2 in deep ocean (500 m under the sea there and on a ring 30 km round; shields), 4 foot radii apart, sized
-  by the planet's radius: stratovolcanoes 7 to 10 km in foot radius and 1.8 to 2.7 km high with a squared cone,
+  by the planet's radius: stratovolcanoes 8 to 11 km in foot radius and 2.6 to 3.6 km high with a concave cone
+  (h (1 - u)^2.5),
   shields 15 to 22 km and 1.4 to 2.2 km with a smoothstep dome (island tops 0.9 to 1.8 km above the sea). The base
-  is the mean raw height round the foot; the cone is blended over the land from 0.85 to 1.25 foot radii. A summit
-  crater (7 or 9% of the radius) with a small lip; radial ribs are a value noise of the bearing round the middle (12
-  and 24 cells to the turn; the lava tongues 6 and 12), so they run straight down the flanks. The
+  is the mean raw height round the foot; the cone is blended over the land from 0.85 to 1.25 foot radii, and from
+  half way down the land's own peaks stand out where they rise above the apron (`volcano_shape` takes the layers'
+  height). A summit crater (7 or 9% of the radius) with a small lip and a notch in the rim at a seeded bearing
+  (`volcano_notch`); ribs and sharp-bedded gullies are value noise of the bearing round the middle (`volcano_rib`:
+  14 and 40 cells to the turn; the lava tongues 6 and 12), so they run straight down the flanks. No cirque lake
+  lies on a volcano (`tarn_level`). The ground is shaded in terrain.wgsl (`volcano_surface`): grey ash over the
+  upper cone with the basalt of the lava field, snow taken off it but for a summit cap (none in an active crater)
+  and the gully beds, no glacier ice and no far woods there. The
   climate's lava noise is raised near the top with tongues down the flanks, which picks the `lava_field` biome
-  (basalt, no trees). About one in four is active (at least one per planet): a faint glow in the crater at night
-  (`volcano_glow` in terrain.wgsl). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
+  (basalt, no trees). About one in four is active (at least one per planet): a lava lake with a crust of plates on
+  the crater floor, the walls lit by it, and glowing fissures down the upper flanks at night (`volcano_glow` in
+  terrain.wgsl; shading only, no plume). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
   and tarns, only those whose summit can rise above the camera's horizon (each one costs every height the GPU
   works out); the chunk bounds include the cones so nothing pops.
 - **Glaciers** (shading only: `glacier_field` in planet.wgsl, applied in terrain.wgsl): bluish-white ice in the

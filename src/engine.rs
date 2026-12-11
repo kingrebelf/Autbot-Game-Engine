@@ -3914,6 +3914,46 @@ mod rock_tests {
     use super::*;
 
     /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
+    /// No cirque lake near home is perched: at every detail the water stands at most a little over the ground at its
+    /// middle (a lake judged on coarse octaves alone was drawn as a column of water over a valley the finer layers cut).
+    #[test]
+    fn tarns_not_perched() {
+        let s = Settings::default();
+        let (cosmos, sites) = build_cosmos(Universe::default_system(s.seed, s.planet_radius as f64), &s).unwrap();
+        let b = cosmos.home;
+        let d = &cosmos.bodies[b].data;
+        if !d.tarns_on() {
+            return;
+        }
+        let cell = (1u32 << procgen::TARN_N) as f64;
+        let mut cells = std::collections::HashSet::new();
+        // (a square 500 km across round home, every kilometre: the cells the sphere passes through there)
+        for i in 0..=500 {
+            for j in 0..=500 {
+                let q = sites[b].dir((i as f64 - 250.0) * 1000.0, (j as f64 - 250.0) * 1000.0) * d.radius;
+                cells.insert(glam::IVec3::new((q.x / cell).floor() as i32, (q.y / cell).floor() as i32, (q.z / cell).floor() as i32));
+            }
+        }
+        let mut n = 0;
+        for c in cells {
+            let Some(t) = procgen::tarn_cell(c, d.seed, d.radius as f32) else { continue };
+            let Some(level) = d.tarn_level(&t) else { continue };
+            n += 1;
+            // (the water at each detail the shaders read it at, over the ground at full detail)
+            let ground = d.height_layers_river(t.c, t.up, u32::MAX).0.h;
+            for cap in [3u32, 4, 5, 6, 8, u32::MAX] {
+                let wl = d.height_layers_river(t.c, t.up, cap).1.wl;
+                // (only the lake's own water: the sea or a river may stand there too)
+                if (wl - level).abs() > 0.5 {
+                    continue;
+                }
+                assert!(wl - ground <= 6.0 + 0.2 * t.r0 + procgen::TARN_PERCH + 2.0, "tarn at {:?} cap {cap}: level {level}, water {wl} over ground {ground}", t.c.to_d());
+            }
+        }
+        println!("tarns checked: {n}");
+        assert!(n > 0);
+    }
+
     /// A shaded height map of a square of the default planet, to judge the shape of ranges without rendering:
     /// `MAP=x,z,size_m,pixels,out.png cargo test --release dump_height_map -- --ignored`
     #[test]

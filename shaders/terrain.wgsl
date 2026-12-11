@@ -704,7 +704,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         var w = vec3f(0.0);
         var tg = vec3f(0.0);
         for (var j = 0; j < 3; j++) {
-            let g = volcano_shape(ps[j], v, body_seed(b));
+            let g = volcano_shape(ps[j], v, body_seed(b), h[j]);
             w[j] = g.y;
             tg[j] = g.x;
         }
@@ -2307,6 +2307,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.ao = mix(m.ao, 1.0, puddle_w);
         pool_w = max(pool_w, puddle_w);
     }
+    // The volcanoes (g_volc, see volcano_cone): the upper cone bare grey ash, black basalt where the lava field and its
+    // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
+    // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in
+    // the gully beds keep theirs, and no glacier lies on it.
+    var vsf = vec3f(0.0);
+    if (g_volc.x < 1.0) {
+        let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x + 0.24 * (var1 - 0.5));
+        let cap = (1.0 - smoothstep(0.16, 0.24, g_volc.x + 0.08 * (var1 - 0.5))) * g_volc.y;
+        let streak = gul_w * smoothstep(0.15, 0.6, -gv) * (1.0 - smoothstep(0.45, 0.75, g_volc.x)) * smoothstep(0.15, 0.25, g_volc.x);
+        vsf = vec3f(vb, vb * (1.0 - max(cap, 0.9 * streak)), smoothstep(0.6, 1.0, i.clim.z));
+        m.albedo = mix(m.albedo, mix(vec3f(0.115, 0.108, 0.102), vec3f(0.034, 0.032, 0.031), vsf.z), vsf.x);
+        m.roughness = mix(m.roughness, 0.85, vsf.x);
+    }
     // snow
     let sl = snow_l;
     // (from afar: it lies longer in gully beds and on the shaded side, and the line wanders)
@@ -2317,8 +2330,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (only on a body with plants: the airless and barren ones have no seasons)
     // (none in warm or dry country, a light dusting at most in the temperate woods: see settings::winter_snow)
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
-    g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u);
-    let snow_amt = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
+    g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y);
+    let snow_amt = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.44, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w);
     m.albedo = mix(m.albedo, vec3f(0.85, 0.87, 0.92), snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
@@ -2333,9 +2346,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let near_g = 1.0 - smoothstep(600.0, 3000.0, dist);
         let en = vnoise3(wp, 3, 7u, 0x9a1u).x + 0.5 * near_g * vnoise3(wp, 5, 5u, 0x9a2u).x;
         let vth = gvv - gf;
-        ice_w = smoothstep(-0.004, 0.004, gf + 0.012 * en) * smoothstep(0.0, 0.05, gz + 0.04 * en) * (1.0 - pool_w);
+        ice_w = smoothstep(-0.004, 0.004, gf + 0.012 * en) * smoothstep(0.0, 0.05, gz + 0.04 * en) * (1.0 - pool_w) * (1.0 - vsf.x);
         // outwash: the valley floor below the snout, grey gravel with pale braided channels
-        let wash = (1.0 - ice_w) * smoothstep(-0.02, 0.0, gf + 0.025 + 0.01 * en) * smoothstep(-0.40, -0.10, gz) * (1.0 - smoothstep(-0.02, 0.04, gz)) * (1.0 - pool_w);
+        let wash = (1.0 - ice_w) * (1.0 - vsf.x) * smoothstep(-0.02, 0.0, gf + 0.025 + 0.01 * en) * smoothstep(-0.40, -0.10, gz) * (1.0 - smoothstep(-0.02, 0.04, gz)) * (1.0 - pool_w);
         if (wash > 0.0) {
             let br = smoothstep(0.55, 0.75, abs(vnoise3(wp, 3, 6u, 0x9a3u).x + 0.4 * vnoise3(wp, 5, 4u, 0x9a4u).x));
             m.albedo = mix(m.albedo, mix(vec3f(0.30, 0.29, 0.27), vec3f(0.46, 0.50, 0.50), br), wash);
@@ -2611,6 +2624,14 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 j.canopy = clamp(j.canopy + dd * canopy_fade(dist), 0.0, 1.0);
             }
         }
+        // (no woods on the bare upper cone of a volcano, which the far blends above would put there)
+        g_volc = vec2f(9.0, 1.0);
+        if (volc_range().y > volc_range().x) {
+            g_volc = volcano_cone(i.body, wpos_from_rel(i.body, i.rel));
+            let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x);
+            j.density *= 1.0 - vb;
+            j.canopy *= 1.0 - vb;
+        }
         mat = terrain_material(j);
     }
     if (sea_w > 0.0) {
@@ -2658,32 +2679,65 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
     col *= 1.0 - 0.4 * far_shade;
     if (!LOWPOLY_CODE) { col += city_lights(j, hs, sea_w, dist); }
-    if (!LOWPOLY_CODE) { col += volcano_glow(j, dist); }
+    if (!LOWPOLY_CODE && g_volc.x < 0.5) { col += volcano_glow(j, dist); }
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 
-// An active volcano's crater glows on the night side: its floor and lower walls, ragged, brightest at the bottom
-// (see procgen::Volcano). Nothing by day.
+// Where p lies on the volcanoes (see procgen::Volcano): x how far out on the nearest, in foot radii (9 on none), y 0
+// in an active crater and round it (warm ground), else 1. Distances along the ground: the pixel is up on the cone,
+// the middle on the datum sphere. Worked out once per pixel by fs, for terrain_material (g_volc).
+fn volcano_cone(b: u32, p: WPos) -> vec2f {
+    var o = vec2f(9.0, 1.0);
+    let r = volc_range();
+    for (var k = r.x; k < r.y; k++) {
+        if (stamps[k].ci.w != i32(b)) { continue; }
+        let v = volc_get(k);
+        let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
+        let vu = volc_up(v);
+        let x = length(dv - vu * dot(dv, vu)) / v.r;
+        if (x < o.x) { o = vec2f(x, select(1.0, smoothstep(v.crater / v.r, 1.8 * v.crater / v.r, x), v.live)); }
+    }
+    return o;
+}
+var<private> g_volc: vec2f = vec2f(9.0, 1.0);
+
+// An active volcano's crater on the night side: a lava lake on its floor with a dark crust broken into plates, its
+// lower walls lit by it, and a few glowing fissures down the upper flanks (see procgen::Volcano). The lake shows
+// faintly by day.
 fn volcano_glow(i: VOut, dist: f32) -> vec3f {
     let r = volc_range();
     if (r.y <= r.x) { return vec3f(0.0); }
     let mu = dot(normalize(i.up), G.sun_true.xyz);
     let dark = 1.0 - smoothstep(-0.10, 0.04, mu);
-    if (dark <= 0.0) { return vec3f(0.0); }
     let p = wpos_from_rel(i.body, i.rel);
-    var g = 0.0;
+    var c = vec3f(0.0);
     for (var k = r.x; k < r.y; k++) {
         if (stamps[k].ci.w != i32(i.body) || stamps[k].p.z < 1.5) { continue; }
         let v = volc_get(k);
-        // (along the ground: the pixel is up on the cone, the middle on the datum sphere)
         let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
         let vu = volc_up(v);
-        let x = length(dv - vu * dot(dv, vu)) / v.crater;
-        if (x > 1.5) { continue; }
-        let n = vnoise3(p, 3, 6u, 0x7a1u).x * (1.0 - smoothstep(2000.0, 8000.0, dist));
-        g += 1.0 - smoothstep(0.30, 1.0, x + 0.25 * n);
+        let lt = length(dv - vu * dot(dv, vu));
+        let xf = lt / v.r;
+        if (xf > 0.5) { continue; }
+        let xc = lt / v.crater;
+        let xr = v.crater / v.r;
+        let near = 1.0 - smoothstep(2000.0, 8000.0, dist);
+        // the lake and the walls round it
+        let lake = 1.0 - smoothstep(0.38, 0.48, xc + 0.06 * vnoise3(p, 3, 6u, 0x7a1u).x * near);
+        let crust = smoothstep(-0.15, 0.45, vnoise3(p, 3, 4u, 0x7a2u).x * near + 0.3 * (1.0 - near));
+        let walls = 0.30 * (1.0 - smoothstep(0.45, 1.0, xc));
+        c += vec3f(1.0, 0.30, 0.06) * ((lake * (0.35 + 0.65 * crust) * 2.6 + walls) * max(dark, 0.2 * lake));
+        // fissures: thin cracks along the fall line on the upper flanks, broken into strings of bright lengths
+        let a = volcano_bearing(p, v.c, vu);
+        if (a >= 0.0 && dark > 0.0) {
+            let band = smoothstep(1.4 * xr, 2.2 * xr, xf) * (1.0 - smoothstep(0.22, 0.40, xf));
+            let wdt = 0.02 + 5e-6 * dist;
+            let line = 1.0 - smoothstep(0.0, wdt, abs(volcano_oct(a, 7, body_seed(i.body) ^ VOLC_SEED ^ 0xf155u)));
+            let seg = smoothstep(0.15, 0.7, 0.5 + 0.5 * sin(xf * 80.0 + a * 37.0));
+            c += vec3f(1.0, 0.24, 0.04) * (line * seg * band * dark * 0.9);
+        }
     }
-    return vec3f(1.0, 0.30, 0.07) * (g * dark * 1.6);
+    return c;
 }
 
 // Places scattered in cells of 2^sh metres (at most one in a cell, at a random spot, if a hash beats `prob`): a glow

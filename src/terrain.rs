@@ -245,8 +245,8 @@ impl Terrain {
             let dist = (v.c.to_d() - cpos).length();
             if dist < arc * 0.75 + 1.25 * v.r as f64 {
                 let x = ((dist - arc * 0.75).max(0.0) / v.r as f64) as f32;
-                hi = hi.max(v.base + crate::procgen::volcano_profile(x.clamp(v.crater / v.r, 1.25), v.kind, v.h, v.crater / v.r) + 0.05 * v.h + 20.0);
-                lo = lo.min(v.base - 0.05 * v.h - 20.0);
+                hi = hi.max(v.base + crate::procgen::volcano_profile(x.clamp(v.crater / v.r, 1.25), v.kind, v.h, v.crater / v.r) + 0.06 * v.h + 20.0);
+                lo = lo.min(v.base - 0.1 * v.h - 20.0);
             }
         }
         // + canopy layer on top
