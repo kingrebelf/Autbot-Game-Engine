@@ -62,7 +62,7 @@ struct VOut {
     @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
     @location(13) glac: vec4f,                   // glaciers: glacier_field in planet.wgsl (w = 0: none here)
-    @location(14) delta: f32,                    // how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl)
+    @location(14) de: vec3f,                     // x: how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl); yz: (ground agent) an erg here and how much of a dune (g_erg)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -885,8 +885,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     }
     var o: VOut;
     o.wl = g_wl;
-    o.delta = delta_ground(b, h);
-    g_delta = o.delta;
+    o.de = vec3f(delta_ground(b, h), g_erg);
+    g_delta = o.de.x;
     o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
@@ -1315,10 +1315,26 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
         g_eco = 0.25 * smoothstep(12000.0, 80000.0, dist);
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
-        g_delta = i.delta;
+        g_delta = i.de.x;
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
         g_eco = 0.0;
         g_eco_lava = 0.0;
+        // (ground agent) An erg (shape_extra): sand over everything, its colour by region (pale cream, golden, or
+        // rusty orange-red over tens of kilometres); between the dunes the flats are dark gravel, or white salt
+        // pans in patches a few kilometres across (the salt crust's polygons come with the bright colour).
+        if (i.de.y > 0.0) {
+            let ef = clamp(i.de.y, 0.0, 1.0);
+            let se = body_seed(b);
+            let rt = vnoise3(wp, 1, 15u, se ^ 0xe770u).x + 0.4 * vnoise3(wp, 1, 13u, se ^ 0xe771u).x;
+            var sc = mix(vec3f(0.60, 0.47, 0.31), vec3f(0.55, 0.30, 0.15), smoothstep(-0.2, 0.7, rt));
+            sc = mix(sc, vec3f(0.66, 0.60, 0.48), 1.0 - smoothstep(-0.8, -0.4, rt));
+            let inter = 1.0 - smoothstep(0.1, 0.5, i.de.z);
+            let pan = smoothstep(0.4, 0.65, vnoise3(wp, 1, 12u, se ^ 0xe772u).x + 0.3 * vnoise3(wp, 1, 9u, se ^ 0xe773u).x);
+            let flat_c = mix(vec3f(0.24, 0.19, 0.14), vec3f(0.64, 0.61, 0.55), pan);
+            let fw = 0.75 * inter;
+            bs.b = mix(bs.b, vec4f(mix(sc, flat_c, fw), 1.0), ef);
+            bs.a.w *= 1.0 - ef;
+        }
         // From far off the share of conifers is the biome's, read per pixel, not values at the corners of big
         // cells: a corner with more conifers than its neighbours (darker, bluer crowns) drew a faint square round it.
         // (the noise that varies it is finer than those cells there and has faded out of them anyway)
@@ -2381,14 +2397,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var alb = mix(vec3f(0.115, 0.108, 0.102), vec3f(0.034, 0.032, 0.031), vsf.z);
         var cin = 0.0;
         if (g_volc.z >= 0.0) { cin = volcano_cinders(g_volc.z, xv, v.r, v.h, sv).y; }
-        let rust = max(max(0.55 * smoothstep(0.15, 0.6, 0.7 * n1 + 0.5 * n2), cin), 0.6 * (1.0 - smoothstep(xr, 2.2 * xr, xv)));
+        let rust = max(max(0.55 * smoothstep(0.15, 0.6, 0.7 * n1 + 0.5 * n2), cin), 0.6 * (1.0 - smoothstep(xr, 2.2 * xr, xv))) * smoothstep(0.95 * xr, 1.1 * xr, xv);
         alb = mix(alb, vec3f(0.16, 0.07, 0.045), rust * (1.0 - 0.6 * vsf.z));
         if (xv < 1.15 * xr) {
             let xc = xv / xr;
-            let bed = fract((h - v.base) / 23.0 + 0.8 * n2 + 0.5 * n1);
-            let beds = (smoothstep(0.35, 0.5, bed) - smoothstep(0.75, 0.9, bed)) * smoothstep(-0.3, 0.3, vnoise3(wp, 1, 7u, sv ^ 0x5a3u).x);
+            // (the beds lie nearly level: a stack of lava and ash layers of uneven thickness, each its own grey
+            // to black, broken in places by fallen rock; no wavy bands)
+            let hb = (h - v.base) + 3.0 * n2 + 1.5 * n1;
+            let l1 = hashf3(vec3i(i32(floor(hb / 7.0)), 0, 0), sv ^ 0x5a4u);
+            let l2 = hashf3(vec3i(i32(floor(hb / 19.0 + 0.37)), 1, 0), sv ^ 0x5a5u);
+            let brk = smoothstep(-0.6, 0.6, vnoise3(wp, 1, 7u, sv ^ 0x5a3u).x);
+            let tone = mix(0.5, 0.6 * l1 + 0.4 * l2, brk);
             let wall = smoothstep(0.15, 0.5, slope) * (1.0 - smoothstep(1.0, 1.15, xc));
-            alb = mix(alb, mix(vec3f(0.09, 0.08, 0.075), vec3f(0.15, 0.09, 0.06), beds), wall);
+            alb = mix(alb, mix(vec3f(0.022, 0.021, 0.021), vec3f(0.085, 0.082, 0.08), tone), wall);
             let talus = smoothstep(0.55, 0.72, xc) * (1.0 - smoothstep(0.8, 0.95, xc)) * (1.0 - wall);
             alb = mix(alb, vec3f(0.13, 0.12, 0.11), 0.7 * talus);
             alb = mix(alb, select(vec3f(0.03, 0.028, 0.027), vec3f(0.018, 0.016, 0.015), v.live), 1.0 - smoothstep(0.5, 0.65, xc));
@@ -2812,17 +2833,23 @@ fn volcano_glow(i: VOut, dist: f32) -> vec3f {
         let xc = lt / v.crater;
         let xr = v.crater / v.r;
         let sv = body_seed(i.body) ^ VOLC_SEED;
-        // the lake: a black crust broken into plates, the lava bright in the cracks between them and along the shore;
-        // it reads by day too. The walls round it are lit at night.
+        // the lake: mostly dark, cooled crust in plates; thin seams glow between them, broken (most of a seam is
+        // crusted over), with a few brighter patches where it is fresh, and here and there along the shore. It reads
+        // by day too. Its glow lights the foot of the walls faintly from below, unevenly; little by day.
+        let shore = 0.43 + 0.05 * vnoise3(p, 1, 7u, sv ^ 0x7a1u).x;
         if (xc < 0.6) {
-            let shore = 0.43 + 0.05 * vnoise3(p, 1, 7u, sv ^ 0x7a1u).x;
-            let lake = 1.0 - smoothstep(shore - 0.03, shore, xc);
-            let cn = vnoise3(p, 1, 4u, sv ^ 0x7a2u).x + 0.4 * vnoise3(p, 1, 2u, sv ^ 0x7a3u).x * (1.0 - smoothstep(300.0, 1500.0, dist));
-            let crack = 1.0 - smoothstep(0.0, 0.035 + 1.5e-5 * dist, abs(cn));
-            let edge = 1.0 - smoothstep(0.0, 0.04, shore - xc);
-            c += vec3f(1.0, 0.36, 0.07) * (lake * (0.03 + 4.0 * crack + 1.5 * edge) * mix(1.0, 2.0, dark));
+            let near_l = 1.0 - smoothstep(300.0, 1500.0, dist);
+            let lake = 1.0 - smoothstep(shore - 0.02, shore, xc);
+            let cn = vnoise3(p, 1, 5u, sv ^ 0x7a2u).x + 0.4 * vnoise3(p, 1, 3u, sv ^ 0x7a3u).x * near_l;
+            let open = smoothstep(-0.3, 0.3, vnoise3(p, 1, 5u, sv ^ 0x7a4u).x + 0.5 * vnoise3(p, 1, 3u, sv ^ 0x7a5u).x);
+            let crack = (1.0 - smoothstep(0.0, 0.02 + 1.2e-5 * dist, abs(cn))) * open;
+            let fresh = smoothstep(0.6, 0.85, vnoise3(p, 1, 5u, sv ^ 0x7a6u).x);
+            let sh = smoothstep(0.2, 0.6, vnoise3(p, 1, 4u, sv ^ 0x7a7u).x);
+            let edge = (1.0 - smoothstep(0.0, 0.015, shore - xc)) * sh;
+            c += vec3f(1.0, 0.33, 0.06) * (lake * (5.0 * crack + 0.5 * fresh * (0.4 + 0.6 * open) * (1.0 - 0.7 * dark) + 2.0 * edge) * mix(1.0, 1.3, dark));
         }
-        c += vec3f(1.0, 0.30, 0.06) * (0.30 * smoothstep(0.4, 0.5, xc) * (1.0 - smoothstep(0.5, 1.0, xc)) * dark);
+        let wl = smoothstep(shore - 0.02, shore + 0.02, xc) * (1.0 - smoothstep(shore, shore + 0.15, xc));
+        c += vec3f(0.8, 0.18, 0.04) * (wl * smoothstep(-0.5, 0.5, vnoise3(p, 1, 7u, sv ^ 0x7a8u).x) * mix(0.008, 0.02, dark));
         // fissures on the upper flanks at night: cracks that wander and branch (the zero lines of a noise), most of
         // them hidden under the crust, dull red to orange, brighter in places; whole flanks have none
         let a = volcano_bearing(p, v.c, vu);

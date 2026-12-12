@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Dune seas
+- Hot deserts have dune seas (ergs) in regions of their own, tens of kilometres across; the rest of the desert is
+  stony plain and sand sheet without dunes. The wind of each region shapes its dunes: transverse ridges whose crests
+  wander, merge and fork, thinning out to lone crescents at the erg's margin; long sinuous linear dunes one to four
+  kilometres apart and up to 110 m high that rise, fall and join their neighbours; or star dunes up to 200 m high
+  with sharp arms reaching out to the next. Big dunes read from cruise height.
+- An erg's sand changes colour by region, from pale cream through gold to rusty orange-red, and the flats between
+  its dunes are darker gravel or white salt pans. `query_terrain` reports `erg` (share, kind, supply and the height
+  the dunes add).
+- The crater of an active volcano: the lava lake is mostly dark cooled crust with thin broken glowing seams and a
+  few brighter patches, the shore glows in places, not in a ring, and the walls are grey and black layered rock with
+  only a faint red light from the lake near their foot.
+
 ### Volcano polish
 - The gullies on a volcano wander and merge as they run down, a few are cut deep into barrancas, and one side of the
   cone is older and more worn, with woods climbing higher on it. Small cinder cones stand on the apron, the scoria is

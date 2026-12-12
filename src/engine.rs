@@ -2964,9 +2964,11 @@ impl Engine {
                    "summit": v.base + procgen::volcano_profile(v.crater / v.r, v.kind, v.h, v.crater / v.r), "crater_radius": v.crater,
                    "out": x, "rock": "basalt"})
         });
+        // (in a dune sea: its share of dunes, their kind and the sand supply; see Shape::field_extra)
+        let erg = d.erg_at(wp, up).map(|(e, k, s, dh)| json!({"share": e, "kind": k, "supply": s, "dunes": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
                "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
-               "volcano": volcano})
+               "volcano": volcano, "erg": erg})
     }
 
     /// Replace or add a body definition and rebuild the universe, keeping the player in place when possible.

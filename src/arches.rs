@@ -1016,7 +1016,8 @@ mod tests {
         let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
         let site = cosmos.site(cosmos.home, -18.990075745458462, -105.73077439037408);
         let body = cosmos.bodies[cosmos.home].data.clone();
-        let d0 = site.dir(3793.0, 4991.0);
+        // (moved when the hot desert's dunes became ergs: the old arch's bench changed height)
+        let d0 = site.dir(-7207.0, -2009.0);
         let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, &[]).arches[0];
         let (hl, h, t) = a.dims();
         let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);

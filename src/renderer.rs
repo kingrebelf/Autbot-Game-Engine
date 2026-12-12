@@ -470,8 +470,8 @@ pub struct RenderStats {
 /// tributaries, without them and the waterfall steps, and with both; all three are built from the modules without the
 /// volcanoes (VOLC_OFF). The water without all of those and its white water.
 pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)], &[]];
-/// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. Nodes no volcano reaches
-/// draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
+/// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. It also holds the ergs'
+/// dunes (shape_extra). Nodes no volcano and no erg reaches draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
 /// unless one of them is near one (it cost about 0.9 ms in cruise).
 pub const VOLC_ON: &str = "override VOLC_CODE: bool = true;";
 pub const VOLC_OFF: &str = "const VOLC_CODE: bool = false;";

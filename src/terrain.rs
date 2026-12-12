@@ -198,9 +198,11 @@ impl Terrain {
         // line than the points are apart (and the land there carries water)
         let mut river = false;
         let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0, delta: 0.0, land: 0.0 }; 9];
+        let mut hts = [0.0f32; 9];
         for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             found[i] = r;
+            hts[i] = h;
             lo = lo.min(h);
             hi = hi.max(h);
             river |= arc < RIVER_WATER_ARC && r.rise > 0.0 && r.d < arc as f32 * 0.4 + 40.0;
@@ -251,9 +253,15 @@ impl Terrain {
                 lo = lo.min(v.base - 0.16 * v.h - 20.0);
             }
         }
+        // (an erg's dunes may reach the node: they stand up to 200 m between the nine points; and its pipelines
+        // keep the dune code, which is compiled with the volcanoes')
+        if d.erg_near(corners, &hts, arc) {
+            volc = true;
+            hi += (30.0 + 0.15 * arc as f32).min(220.0);
+        }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
-        // the shaders draw does and no volcano reaches it, 7 no waterfall step does (without bit 3: no volcano reaches it);
+        // the shaders draw does and no volcano or erg reaches it, 7 no waterfall step does (without bit 3: no volcano or erg reaches it);
         // the last two pick the lean pipelines, see `variant`)
         let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
