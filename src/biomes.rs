@@ -686,6 +686,9 @@ pub struct ClimatePoint {
     pub lava: f32,
     /// local variation used by shores, basins and wetlands (noise, -1..1)
     pub local: f32,
+    /// how much of a river delta's fan the place is, 0..1 (`River::delta`; 0 where the caller does not know it).
+    /// On the GPU it is g_delta, which the terrain sets.
+    pub delta: f32,
 }
 
 /// A planet's compiled biome placement. Twin of the `clim*`/`lut` data in shaders/planet.wgsl.
@@ -1134,7 +1137,7 @@ impl Climate {
         };
         // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
         let (temp, moist) = if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
-        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far + body.volcano_lava(p), local: d2 - FAR_LOCAL * far }
+        ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far + body.volcano_lava(p), local: d2 - FAR_LOCAL * far, delta: Default::default() }
     }
 
     /// The planet's own climate: latitude bands, rain belts, the lowlands and the rain shadow (see `point`).
@@ -1179,16 +1182,19 @@ impl Climate {
         let low = alt + cp.local * 2.0;
         // wetlands: level ground just above the water table, or level hollows where it rains nearly every day
         let mire = (1.0 - smoothstep(3.5, 8.0, low)).max(smoothstep(0.80, 0.92, cp.moist) * smoothstep(0.10, 0.40, cp.local)) * flat * smoothstep(0.38, 0.52, cp.moist);
+        // a river delta (cp.delta): reed marsh in temperate places, mangroves in warm wet ones, and in the cold or
+        // the dry neither (the ground is bare mud, see `sample`); no beach, willows, peat, rocky shore or lava on it
+        let dl = cp.delta;
         let r = [
-            (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.temp),
-            mire * smoothstep(0.32, 0.42, cp.temp),
-            mire * (1.0 - smoothstep(0.32, 0.42, cp.temp)) * smoothstep(0.08, 0.14, cp.temp),
-            (1.0 - smoothstep(1.6, 3.4, alt + cp.local * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
-            (1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist),
-            (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.local + slope * 2.0),
+            (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.temp) * (1.0 - dl),
+            (mire * smoothstep(0.32, 0.42, cp.temp)).max(dl * smoothstep(0.32, 0.42, cp.temp) * smoothstep(0.30, 0.42, cp.moist) * (1.0 - smoothstep(0.74, 0.82, cp.temp))),
+            mire * (1.0 - smoothstep(0.32, 0.42, cp.temp)) * smoothstep(0.08, 0.14, cp.temp) * (1.0 - dl),
+            (1.0 - smoothstep(1.6, 3.4, alt + cp.local * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - dl),
+            ((1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist)).max(dl * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist)),
+            (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.local + slope * 2.0) * (1.0 - dl),
             (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local) * smoothstep(3.0, 8.0, alt),
             smoothstep(0.26, 0.40, alt * self.lapse) * (1.0 - smoothstep(0.24, 0.34, cp.temp)),
-            smoothstep(0.30, 0.38, cp.lava),
+            smoothstep(0.30, 0.38, cp.lava) * (1.0 - dl),
         ];
         std::array::from_fn(|k| if self.azonal[k] > 1.5 { 1.0 } else { self.azonal[k] * r[k] })
     }
@@ -1252,6 +1258,21 @@ impl Climate {
             v[5] = s.extend(v[5].w);
             let e = v[1].truncate() * ((1.0 + 0.10 * ts - 0.08 * tl) * (1.0 - 0.45 * add.1.y.max(0.0)));
             v[1] = e.extend(v[1].w);
+        }
+        // a river delta's ground is wet mud, and where neither reeds nor mangroves stand on it (the cold, the dry)
+        // nothing grows on it: the mud flats
+        if cp.delta > 0.0 {
+            let mud = cp.delta * (1.0 - w[1].max(w[4]));
+            v[0].w *= 1.0 - mud;
+            v[3].x *= 1.0 - mud;
+            v[5].w *= 1.0 - mud;
+            v[4].x *= 1.0 - cp.delta;
+            v[4].y *= 1.0 - cp.delta;
+            // (the fan's own water is its channels and lagoons: few pools, a mangrove's or a marsh's many of them
+            // read from a few km up as a grey speckle of mirrored sky)
+            v[4].z = v[4].z + (0.12 + 0.3 * mud - v[4].z) * cp.delta;
+            v[3].w = v[3].w.max(cp.delta);
+            v[1] = v[1].truncate().lerp(Vec3::new(0.085, 0.072, 0.055), 0.8 * cp.delta).extend(v[1].w * (1.0 - cp.delta));
         }
         BiomeSample::from_rows(&v)
     }
@@ -1828,7 +1849,7 @@ mod tests {
         // an azonal biome alone covers everything too
         let lava = planet(3, &BiomeSel::Name("lava_field".into()));
         let c = lava.climate.as_ref().unwrap();
-        let s = c.sample(ClimatePoint { temp: 0.5, moist: 0.5, lava: -1.0, local: 0.0 }, 300.0, 0.0);
+        let s = c.sample(ClimatePoint { temp: 0.5, moist: 0.5, lava: -1.0, local: 0.0, delta: 0.0 }, 300.0, 0.0);
         assert!(s.bare_rock > 0.99 && s.grass_cover < 0.05);
     }
 
@@ -1998,10 +2019,10 @@ mod tests {
     fn biomes_blend_smoothly() {
         let body = planet(5, &BiomeSel::Name("all".into()));
         let c = body.climate.as_ref().unwrap();
-        let mut prev = c.sample(ClimatePoint { temp: 0.0, moist: 0.3, lava: -1.0, local: 0.0 }, 100.0, 0.0);
+        let mut prev = c.sample(ClimatePoint { temp: 0.0, moist: 0.3, lava: -1.0, local: 0.0, delta: 0.0 }, 100.0, 0.0);
         for i in 1..2000 {
             let t = i as f32 / 2000.0;
-            let s = c.sample(ClimatePoint { temp: t, moist: 0.3 + 0.4 * t, lava: -1.0, local: 0.0 }, 100.0, 0.0);
+            let s = c.sample(ClimatePoint { temp: t, moist: 0.3 + 0.4 * t, lava: -1.0, local: 0.0, delta: 0.0 }, 100.0, 0.0);
             assert!((s.grass_cover - prev.grass_cover).abs() < 0.02 && (s.forest - prev.forest).abs() < 0.02 && (s.bare - prev.bare).length() < 0.02, "hard switch at temperature {t}");
             prev = s;
         }
@@ -2245,7 +2266,7 @@ mod tests {
         let (mut differ, mut n) = (0, 0);
         let mut share = [0.0f32; 5];
         for _ in 0..4000 {
-            let cp = ClimatePoint { temp: rng.next() as f32, moist: rng.next() as f32, lava: (rng.next() * 2.0 - 1.0) as f32, local: (rng.next() * 2.0 - 1.0) as f32 };
+            let cp = ClimatePoint { temp: rng.next() as f32, moist: rng.next() as f32, lava: (rng.next() * 2.0 - 1.0) as f32, local: (rng.next() * 2.0 - 1.0) as f32, delta: 0.0 };
             let (alt, slope) = (rng.next() as f32 * 60.0, rng.next() as f32 * 0.1);
             let (a, b0, b1) = (plain.sample(cp, alt, slope), c0.sample(cp, alt, slope), c.sample(cp, alt, slope));
             assert_eq!(a, b0);
@@ -2305,7 +2326,7 @@ mod tests {
             let mut r = procgen::Rng::new(3);
             loop {
                 let (lava, local) = ((r.next() * 2.0 - 1.0) as f32, (r.next() * 2.0 - 1.0) as f32);
-                let vw = Climate::variant(ClimatePoint { temp: 0.5, moist: 0.5, lava, local });
+                let vw = Climate::variant(ClimatePoint { temp: 0.5, moist: 0.5, lava, local, delta: 0.0 });
                 if lava < 0.2 && (0..4).all(|i| vw[i] == if i == k { 1.0 } else { 0.0 }) {
                     return (lava, local);
                 }
@@ -2313,7 +2334,7 @@ mod tests {
         };
         let at = |k: usize| {
             let (lava, local) = field(k);
-            let cp = ClimatePoint { temp: 0.8, moist: 0.06, lava, local };
+            let cp = ClimatePoint { temp: 0.8, moist: 0.06, lava, local, delta: 0.0 };
             (c1.sample(cp, 50.0, 0.0), c1.vary_at(d, &[0.0; AZONAL.len()], Climate::variant(cp), 1.0))
         };
         let (dune, reg, cactus, plain) = (at(2), at(1), at(0), at(4));
@@ -2327,7 +2348,7 @@ mod tests {
         let at = |k: usize| {
             let (lava, local) = field(k);
             // (the middle of a table cell: between two the variants fade)
-            let cp = ClimatePoint { temp: 0.5625, moist: 0.6875, lava, local };
+            let cp = ClimatePoint { temp: 0.5625, moist: 0.6875, lava, local, delta: 0.0 };
             (cw.sample(cp, 50.0, 0.0), cw.vary_at(f, &[0.0; AZONAL.len()], Climate::variant(cp), 1.0))
         };
         let (dense, open, meadow, old) = (at(0), at(1), at(2), at(3));

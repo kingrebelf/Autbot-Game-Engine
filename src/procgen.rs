@@ -190,6 +190,10 @@ pub struct River {
     pub mf: f32,
     /// how much of a waterfall's drop the place is, 0..1 (`river_steps`)
     pub fall: f32,
+    /// how much of a river delta's fan the place is, 0..1 (`delta::delta_cut`): its ground and plants
+    pub delta: f32,
+    /// for `river_flags`: the lowest broad land a river layer met here (MAX on a body without rivers)
+    pub land: f32,
 }
 
 /// The river's line with its bends: nz = (value, gradient per metre) of the layer's noise, m1, m2, m3 = the
@@ -1437,7 +1441,7 @@ impl BodyData {
     /// `height_layers_reg` without the cirque lakes, and the share of the place the alpine range has (0 off them).
     fn height_layers_raw(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River, f32) {
         let mut alp = 0.0f32;
-        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0 };
+        let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0, delta: 0.0, land: f32::MAX };
         let mut h = self.base;
         let mut s = crate::shape::Sums { hr: self.base, ..Default::default() };
         let mut reg = [0.0f32; MAX_LAYERS];
@@ -1468,6 +1472,7 @@ impl BodyData {
                 // (the steps begin where x * x / (x + 4 ks) passes 10 ks: at x = (5 + sqrt(65)) ks)
                 river.wmax = river.wmax.max(s.hr - s.mtn_r - s.rug_r - s.carve_r + l.w[3] - 13.07 * l.x[0]);
                 river.mf = river.mf.max(mf);
+                river.land = river.land.min(s.hr - s.mtn_r - s.rug_r - s.carve_r);
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
@@ -1526,6 +1531,9 @@ impl BodyData {
                     continue;
                 }
                 let rv = river_reach(l, self.sea_level, land, h, mf);
+                // (a delta at the river's mouth reaches out into the sea and up to 2.6 km from the line)
+                let (dp, dw, du) = crate::delta::delta_reach(l, self.sea_level, land, mf, p, seed, 1.1);
+                let rv = if dp > 0.0 { rv.max(0.44 * dw) } else { rv };
                 let (main, side, sd0, sel) = river_line(p, up, k, n, oct, seed, rv);
                 let xr = (land + l.w[3] - self.sea_level).max(0.0);
                 let dt = river_trib(p, up, k, n, seed, rv, side, sd0, sel, l.v[1], river_upland(xr * xr / (xr + 4.0 * l.x[0]), l.x[0]));
@@ -1569,7 +1577,29 @@ impl BodyData {
                     }
                     tm = tm.max(te);
                 }
-                let Some((d, rise, fall, t)) = found else { continue };
+                // the delta, over the river's own cut (see delta.rs)
+                if dp > 0.0 {
+                    let (t, tgt, _, _) = crate::delta::delta_cut(l, self.sea_level, h, side, sd0, dp, dw, du, p, seed, 0.0);
+                    if t > 0.0 {
+                        h = mix(h, tgt, t);
+                        rcut = rcut.max(t);
+                        let keep = 1.0 - t;
+                        s.mtn *= keep;
+                        s.rug *= keep;
+                        s.carve *= keep;
+                        s.tc = s.tc * keep + t * tgt;
+                        if tm <= 0.0 {
+                            s.pbw += l.x[3];
+                            s.pbt += l.x[3] * tgt;
+                        }
+                        tm = tm.max(t);
+                    }
+                    river.delta = river.delta.max(t);
+                }
+                let Some((d, rise, fall, t)) = found else {
+                    reg[i] = tm;
+                    continue;
+                };
                 if d < river.d {
                     river = River { wl: self.sea_level + rise * t, d, rise: if mf > 0.0 { rise } else { 0.0 }, fall, ..river };
                 }
@@ -1709,16 +1739,22 @@ impl BodyData {
         // least 1.5 km off, beyond where the shaders draw tributaries)
         const TRIB_NODE_ARC: f32 = 300.0;
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
-        // all of it under the sea, or where the layers' masks shut rivers out (the mountains), with room
-        // for what lies between the points
-        if top + 5.0 + 0.3 * arc < self.sea_level - self.layers.iter().fold(0.0f32, |a, l| a.max(l.x[0])) || rivers.iter().fold(f32::MIN, |a, r| a.max(r.mf)) < -0.5 - arc / 512.0 {
+        // all of it under the sea (deeper than a delta's silt plume reaches: 18 ks, see delta.rs), or where the
+        // layers' masks shut rivers out (the mountains), with room for what lies between the points
+        let ksx = self.layers.iter().fold(0.0f32, |a, l| a.max(l.x[0]));
+        if top + 5.0 + 0.3 * arc < self.sea_level - 18.0 * ksx || rivers.iter().fold(f32::MIN, |a, r| a.max(r.mf)) < -0.5 - arc / 512.0 {
             return (true, true);
         }
         let (mut main, mut trib) = (true, true);
         let hpre = top + 25.0 + 0.12 * arc;
         let w = rivers.iter().fold(f32::MAX, |a, r| a.min(r.w)) - 2.0;
+        let bot = rivers.iter().fold(f32::MAX, |a, r| a.min(r.land));
+        let delta = !self.delta_clear(dirs, rivers, arc);
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
             let rv = l.v[1] * 4.25 + 3.0 + l.v[2] * (0.4 + (hpre - w).max(0.0) / (60.0 * l.x[0])).clamp(1.0, 4.0);
+            // (a delta's silt plume reaches 2.8 times the fan's widest from the line, at most 4.2 km, see delta_cut: where the broad land is low
+            // enough for one, 5.63 ks above the sea, see delta_reach)
+            let rv = if delta && bot - 5.0 - 0.3 * arc < self.sea_level + 5.7 * l.x[0] { rv.max(1300.0) } else { rv };
             let need = (3.0 * rv + 505.0 + arc) * (1.0 + arc / 2048.0);
             for dir in dirs {
                 let up = dir.as_vec3();
@@ -1746,6 +1782,41 @@ impl BodyData {
         (main, trib)
     }
 
+    /// No river delta (`delta::delta_reach`) anywhere on a terrain node, nor its plume (bit 16 of the node's info):
+    /// the broad land at the node's points (`River::land`) is above a delta's apex or below its plume, with room for
+    /// what lies between them, or the coast's 32 km field says no delta there (it changes by well under 1e-4 a metre),
+    /// or no river's line runs near enough.
+    pub fn delta_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
+            let ks = l.x[0];
+            for (dir, r) in dirs.iter().zip(rivers) {
+                // (the broad land is smooth: the river layers' lines and the hills' parts are not in it)
+                let room = 5.0 + 0.05 * arc;
+                if r.land > self.sea_level + 5.7 * ks + room || r.land < self.sea_level - 18.0 * ks - room {
+                    continue;
+                }
+                let p = WPos::from_d(*dir * self.radius);
+                let fr = vnoise3(p, 1, 15, l.x[2].to_bits() ^ 0xde17).x;
+                if fr <= -0.06 - arc * 1.0e-4 {
+                    continue;
+                }
+                // (and near a river's line, as `river_flags` judges it: a fan reaches 1.3 times its widest and the
+                // bends from it, the plume 2.15 times; most coasts in a delta's field have no river mouth near)
+                let wm = 500.0 + 1000.0 * smoothstep(0.1, 0.5, fr + arc * 1.0e-4);
+                let up = dir.as_vec3();
+                let nz = fbm3g(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+                let g = Vec3::new(nz.y, nz.z, nz.w);
+                let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
+                // (only the plume reaches out that far, and only off the shore: u past 0.2, see delta_cut)
+                let reach = if r.land - room > self.sea_level + 5.0 * ks - 0.2 * 12.6 * ks { 1.3 } else { 2.2 };
+                if nz.x.abs() <= gm0 * ((reach * wm + 505.0 + arc) * (1.0 + arc / 2048.0)) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// No waterfall step (`river_steps`) anywhere on a terrain node: the land stays below where every river
     /// layer's steps begin (`River::wmax`), with room for the land between the points (bit 7 of
     /// the node's info; the lean pipelines leave the steps out). `rivers` = what `height_river` found at the
@@ -1765,6 +1836,9 @@ impl BodyData {
             }
             _ => s.h,
         };
+        // (a delta's fan as the ground takes it: layers after the rivers can raise the ground far above it.
+        // Twin of delta_ground in planet.wgsl)
+        river.delta *= 1.0 - smoothstep(5.0, 12.0, h - self.sea_level);
         (apply_stamps(p, h, stamps), river)
     }
 
@@ -1877,7 +1951,9 @@ impl BodyData {
         if self.has_water && h < self.sea_level {
             "water"
         } else if let Some(c) = self.climate.as_ref() {
-            c.name(c.point(self, p, up, h), (h - self.zero_level()).max(0.0), slope)
+            // (on low ground a river delta may lie here: its fan changes the biome)
+            let delta = if h < self.sea_level + 12.0 { self.height_layers_river(p, up, u32::MAX).1.delta * (1.0 - smoothstep(5.0, 12.0, h - self.sea_level)) } else { 0.0 };
+            c.name(crate::biomes::ClimatePoint { delta, ..c.point(self, p, up, h) }, (h - self.zero_level()).max(0.0), slope)
         } else if !self.biome.vegetation {
             if slope > 0.4 { "rock" } else { "barren" }
         } else if ch > self.biome.snow_line[0] {
@@ -2265,6 +2341,12 @@ mod tests {
             let (a, b) = (numbers(cpu, &format!("pub {f}"), "\n}\n"), numbers(wgsl, f, "\n}\n"));
             assert!(a.len() > 5 && a == b, "{f} differs between procgen.rs and planet.wgsl:\n{a:?}\n{b:?}");
         }
+        // and the deltas (delta.rs)
+        let dcpu = include_str!("delta.rs");
+        for f in ["fn delta_reach(", "fn delta_cut("] {
+            let (a, b) = (numbers(dcpu, &format!("pub {f}"), "\n}\n"), numbers(wgsl, f, "\n}\n"));
+            assert!(a.len() > 5 && a == b, "{f} differs between delta.rs and planet.wgsl:\n{a:?}\n{b:?}");
+        }
         // the three bend noises and the reach are the same in all three copies of the layer loop
         let squash = |s: &str| s.replace([' ', '\n'], "");
         for s in [cpu, wgsl, terrain] {
@@ -2360,6 +2442,14 @@ mod tests {
                     let e = at(hashf3(k, j, 3, 9) * 1.1 - 0.55, hashf3(k, j, 4, 9) * 1.1 - 0.55);
                     let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
                     assert!(r.wmax < body.sea_level, "a waterfall step can reach a node of {arc} m that was flagged clear of them");
+                }
+            }
+            // (and "no delta here", bit 16)
+            if body.delta_clear(&dirs, &found, arc) {
+                for j in 0..40 {
+                    let e = at(hashf3(k, j, 5, 9) * 1.1 - 0.55, hashf3(k, j, 6, 9) * 1.1 - 0.55);
+                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                    assert!(r.delta == 0.0, "a delta reaches a node of {arc} m that was flagged clear of them");
                 }
             }
             if !body.river_clear(&dirs, &found, arc) {

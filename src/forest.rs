@@ -715,8 +715,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let y = (inv * (dir * (radius + wlv as f64) - geo.origin)).y;
                 if !(y <= *water) { *water = y; }
             }
-            // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline)
-            let wading = key.layer == 0 && body.climate.is_some() && h > wlv - 0.7;
+            // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline;
+            // and on a river delta's fan reeds do, in the undergrowth layer)
+            let wading = body.climate.is_some() && (key.layer == 0 && h > wlv - 0.7 || key.layer == 1 && river.delta > 0.3 && h > wlv - 0.45);
             if h < wlv + 0.5 && !wading {
                 continue;
             }
@@ -727,7 +728,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
             // (ground agent) the biome blend of this spot, worked out once
             let alt = (h - body.zero_level()).max(0.0);
-            let clim = body.climate.as_ref().map(|c| (c, c.point(body, p, up, h)));
+            // (and a river delta's fan, which the climate does not know)
+            let clim = body.climate.as_ref().map(|c| (c, crate::biomes::ClimatePoint { delta: river.delta, ..c.point(body, p, up, h) }));
             let bsamp = clim.as_ref().map(|(c, cp)| c.sample(*cp, alt, slope));
             let zw = clim.as_ref().map(|(c, cp)| (c.zonal_at(*cp), c.azonal_weights(*cp, alt, slope)));
             // how common a kind of cover is here compared with the temperate forest (1 on bodies without biomes)
@@ -773,7 +775,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 (stand_k, open)
             };
             let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
-            if h < wlv + 0.5 && az_mangrove < 0.5 {
+            // reed beds: the marsh of a temperate river delta (see biomes.rs azonal_weights), out into its shallows
+            let reed = river.delta * zw.as_ref().map(|(_, w)| w[1]).unwrap_or(0.0);
+            if h < wlv + 0.5 && az_mangrove < 0.5 && !(key.layer == 1 && reed > 0.3) {
                 continue;
             }
             if procgen::cleared(p, stamps) {
@@ -1045,7 +1049,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.10 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
-                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) }, 0.0, 0.7, 1.5),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                     // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
@@ -1056,6 +1060,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
                     (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
+                // (in a delta's shallows only the reeds)
+                if h < wlv + 0.5 {
+                    for e in table.iter_mut().filter(|e| e.0 != ARCH_TALLGRASS) {
+                        e.1 = 0.0;
+                    }
+                }
                 // variants: more or less undergrowth and loose stone, and the kinds a region favours
                 if va != crate::biomes::VaryAt::NONE {
                     for e in table.iter_mut() {

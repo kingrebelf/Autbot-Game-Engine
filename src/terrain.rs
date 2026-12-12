@@ -34,7 +34,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | no tributary and no volcano on it << 3 | body << 4 (bits 4-6) | no waterfall step on it (no volcano, without bit 3) << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
+    /// face | no tributary and no volcano on it << 3 | body << 4 (bits 4-6) | no waterfall step on it (no volcano, without bit 3) << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | no river delta on it << 16 | has_water << 31 (on a shaped body bits 17-30 hold its place in the table of baked shape multipliers, see Renderer::slot_nodes)
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -197,7 +197,7 @@ impl Terrain {
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
         // line than the points are apart (and the land there carries water)
         let mut river = false;
-        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0 }; 9];
+        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0, delta: 0.0, land: 0.0 }; 9];
         for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             found[i] = r;
@@ -259,7 +259,9 @@ impl Terrain {
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13);
+        // (16: no river delta reaches it, see delta.rs)
+        let dclear = clear || d.delta_clear(corners, &found, arc as f32);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -271,20 +273,27 @@ impl Terrain {
     /// its info), 2 without those and the waterfall steps (bits 3 and 7), 3 without the volcanoes only (bit 7 without
     /// bit 3: the full shader keeps the steps, so there bit 7 says no volcano reaches the node). See TRIB_CODE in
     /// planet.wgsl and `node_bounds`.
+    /// (vegetation) The lean ones have no river delta code either (renderer::DELTA_OFF): a node a delta may reach (bit 16
+    /// clear) takes the same pipeline built from a module with the deltas but without the volcanoes: 6 for 1, 4 for 2,
+    /// 5 for 3 (5 is also for frames drawn with one pipeline, see Renderer).
     pub fn variant(n: &Node) -> usize {
-        match (n.info & 8 != 0, n.info & 0x80 != 0) {
+        let v = match (n.info & 8 != 0, n.info & 0x80 != 0) {
             (false, false) => 0,
             (true, false) => 1,
             (true, true) => 2,
             (false, true) => 3,
+        };
+        if n.info & 0x10000 == 0 && v != 0 {
+            return [0, 6, 4, 5][v];
         }
+        v
     }
 
     /// The nodes of each terrain pipeline together, each group nearest first as they came: (the nodes,
     /// [(variant, first, count)] for the groups that have any). One draw per group: drawing runs of the
     /// nearest-first order, switching pipelines between them, cost more than the lean pipelines saved.
     pub fn group_by_variant(nodes: &[Node]) -> (Vec<Node>, Vec<(usize, u32, u32)>) {
-        let mut groups: [Vec<Node>; 4] = Default::default();
+        let mut groups: [Vec<Node>; 7] = Default::default();
         for n in nodes {
             groups[Self::variant(n)].push(*n);
         }
