@@ -29,12 +29,23 @@ const STEP: f32 = 0.6;
 /// Radius at the top (per radius at the water line), lean (top offset per radius), a step in the profile (at
 /// this height, to this share), how ragged the top is.
 const TABLE: [[f32; 5]; VARIANTS] = [
-    [0.78, 0.00, 0.00, 1.00, 0.10],
+    [0.92, 0.00, 0.00, 1.00, 0.10],
     [0.62, 0.30, 0.00, 1.00, 0.14],
     [0.80, 0.05, 0.55, 0.68, 0.12],
-    [0.50, 0.10, 0.00, 1.00, 0.20],
-    [0.90, 0.00, 0.00, 1.00, 0.18],
+    [0.50, 0.10, 0.00, 1.00, 0.22],
+    [0.95, 0.00, 0.00, 1.00, 0.12],
     [0.75, 0.00, 0.00, 1.00, 0.45],
+];
+/// The cut of each shape: faces round it (its joints), how far it is drawn out along x, the thickness of its beds
+/// (in heights) and how deep the flutes run down its faces. 0 a broad block, 1 a leaning pillar, 2 a tiered pillar,
+/// 3 a needle, 4 a flat stump, 5 a ragged stump.
+const CUT: [(usize, f32, f32, f32); VARIANTS] = [
+    (5, 1.18, 0.070, 0.025),
+    (6, 1.00, 0.055, 0.045),
+    (7, 1.08, 0.050, 0.035),
+    (6, 1.00, 0.042, 0.055),
+    (5, 1.12, 0.150, 0.030),
+    (6, 1.06, 0.130, 0.040),
 ];
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -61,7 +72,7 @@ fn vnoise(p: Vec3, s: u32) -> f32 {
     l(x0, x1, u.z)
 }
 
-/// The mean radius of a stack at unit height `y` (radius 1 at the water line), without its lumps.
+/// The mean radius of a stack at unit height `y` (radius 1 at the water line), without its faces and beds.
 pub fn profile(v: usize, y: f32) -> f32 {
     let [top, _, step_at, step_k, _] = TABLE[v % VARIANTS];
     let mut r = if y < 0.0 {
@@ -70,10 +81,11 @@ pub fn profile(v: usize, y: f32) -> f32 {
     } else {
         1.0 + (top - 1.0) * smooth(0.0, 1.0, y).powf(0.8)
     };
-    // the wave-cut notch
-    r *= 1.0 - 0.16 * (1.0 - smooth(0.0, 0.05, (y - 0.025).abs()));
+    // the wave-cut notch: a hollow at the water line under a sharp roof
+    let notch = if y < 0.02 { 1.0 - smooth(0.0, 0.05, 0.02 - y) } else { 1.0 - smooth(0.0, 0.018, y - 0.02) };
+    r *= 1.0 - 0.24 * notch;
     if step_at > 0.0 {
-        r *= 1.0 + (step_k - 1.0) * smooth(step_at - 0.03, step_at + 0.03, y);
+        r *= 1.0 + (step_k - 1.0) * smooth(step_at - 0.012, step_at + 0.012, y);
     }
     r
 }
@@ -83,84 +95,198 @@ fn lean(v: usize, y: f32) -> f32 {
     TABLE[v % VARIANTS][1] * y.max(0.0).powf(1.6)
 }
 
-/// A stack's rock in unit space: rings of points up it, closed by a ragged cap. `lod` 0 near, 1 far. Grey beds,
-/// darker and wet near the water, pale at the top; the entity colour gives the region's rock.
+/// The bed a unit height falls in, and how far up it (0..1). The beds run from about half to one and a half times
+/// the shape's mean thickness (a warp of the height that never turns back).
+fn bed(v: usize, y: f32) -> (i32, f32) {
+    let t = CUT[v % VARIANTS].2;
+    let x = y / t;
+    let w = x + 0.5 * vnoise(Vec3::new(x * 0.45, 0.5, 0.5), 0x5eb + v as u32);
+    let b = w.floor();
+    (b as i32, w - b)
+}
+
+/// The unit height of the foot of bed `b` (the inverse of `bed`'s warp, by bisection).
+fn bed_foot(v: usize, b: i32) -> f32 {
+    let t = CUT[v % VARIANTS].2;
+    let (mut lo, mut hi) = ((b as f32 - 2.0) * t, (b as f32 + 2.0) * t);
+    for _ in 0..30 {
+        let mid = 0.5 * (lo + hi);
+        if bed(v, mid).0 < b {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
+}
+
+/// The joint faces round the stack at unit height `y`: the face a direction `a` (radians) meets, and its distance
+/// along `a` (radius 1 for the mean). Every three beds the faces shift a little in and out and turn a little, so the
+/// faces step and overhang up the stack.
+fn faces(v: usize, a: f32, y: f32) -> (usize, f32) {
+    let (n, ..) = CUT[v % VARIANTS];
+    let seed = 0x57ac + v as u32 * 97;
+    // (the joint blocks are two to four beds tall)
+    let b = bed(v, y).0;
+    let g = ((b as f32 + 3.0 * rnd(seed, 3)) / (2.0 + 2.0 * rnd(seed, 4))).floor() as i32 as u32;
+    let turn = (rnd(seed + g, 7) - 0.5) * 0.30;
+    let (mut best, mut at) = (f32::MAX, 0usize);
+    for i in 0..n {
+        let th = (i as f32 + 0.5 * (rnd(seed, 20 + i as u32) - 0.5)) / n as f32 * TAU + turn;
+        let c = (a - th).cos();
+        if c > 0.05 {
+            let d = 0.9 * (1.0 + 0.12 * (rnd(seed + g * 31, 40 + i as u32) - 0.5)) / c;
+            if d < best {
+                best = d;
+                at = i;
+            }
+        }
+    }
+    (at, best)
+}
+
+/// The point of a stack's surface at unit height `y` towards angle `a`, before the ragged top cuts it.
+fn surface(v: usize, a: f32, y: f32) -> Vec3 {
+    let (_, sx, _, flute) = CUT[v % VARIANTS];
+    let seed = 0x57ac + v as u32 * 97;
+    let (_, d) = faces(v, a, y);
+    let (b, f) = bed(v, y);
+    // soft beds weather back under the hard ones: a recess at the foot of each, under the ledge of the one below
+    let soft = rnd(seed + 5, b as u32 & 1023);
+    let ledge = 1.0 - 0.07 * smooth(0.45, 1.0, soft) * (1.0 - smooth(0.0, 0.5, f));
+    let shift = 1.0 + 0.025 * (rnd(seed + 6, b as u32 & 1023) - 0.5);
+    // flutes: shallow grooves straight down the faces where the rain and the spray run
+    let m = (11 + 2 * v) as f32;
+    let fl = 1.0 - flute * (0.5 + 0.5 * (a * m + 0.6 * vnoise(Vec3::new(0.0, y * 3.0, a), seed + 8)).cos()).powf(6.0);
+    let rough = 1.0 + 0.035 * vnoise(Vec3::new(a.cos() * 4.0, y * 14.0, a.sin() * 4.0), seed + 1);
+    let r = profile(v, y) * d * ledge * shift * fl * rough;
+    Vec3::new(lean(v, y) + a.cos() * r * sx, y, a.sin() * r / sx)
+}
+
+/// A stack's rock in unit space: rings of points up it, closed by a ragged cap. `lod` 0 near, 1 far. Jointed flat
+/// faces that step out and in every few beds, bed ledges over soft recesses, flutes, a wave-cut notch and a top in
+/// steps; flat shaded at the joints and ledges (normals smoothed only across a face). Grey, darker and wet near the
+/// water; the entity colour gives the region's rock and entity.wgsl `sea_rock` the texture.
 pub fn mesh(v: usize, lod: u32) -> Mesh {
-    let (ny, k) = if lod == 0 { (56usize, 40usize) } else { (16, 12) };
+    let (_, _, t, _) = CUT[v % VARIANTS];
+    let k = if lod == 0 { 44usize } else { 14 };
     let seed = 0x57ac + v as u32 * 97;
     let rag = TABLE[v % VARIANTS][4];
-    let ys: Vec<f32> = (0..=ny).map(|i| -BURY + (1.0 + BURY) * (i as f32 / ny as f32).powf(0.85)).collect();
-    // the top of each column of the ring (ragged)
-    let top_at = |j: usize| 1.0 - rag * (0.5 + 0.5 * vnoise(Vec3::new(j as f32 / k as f32 * 6.0, 0.0, 0.0), seed + 9));
-    let pos = |y: f32, j: usize| -> Vec3 {
+    // rings: a few under water, close round the notch, then at each bed's foot (doubled, so its ledge is sharp)
+    // and twice inside it
+    let mut ys: Vec<f32> = vec![-BURY, -0.3, -0.12, -0.04, -0.015, 0.0, 0.012, 0.022, 0.03, 0.045];
+    if lod == 0 {
+        let mut b = bed(v, 0.06).0 + 1;
+        loop {
+            let (y0, y1) = (bed_foot(v, b), bed_foot(v, b + 1));
+            if y0 >= 1.0 {
+                break;
+            }
+            for o in [-0.003, 0.003, 0.35 * (y1 - y0), 0.7 * (y1 - y0)] {
+                ys.push(y0 + o);
+            }
+            b += 1;
+        }
+    } else {
+        ys.extend((1..=12).map(|i| 0.06 + 0.94 * i as f32 / 12.0));
+    }
+    ys.push(1.0);
+    ys.retain(|y| *y <= 1.0);
+    ys.sort_by(|a, b| a.total_cmp(b));
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let ny = ys.len() - 1;
+    // the top of each column: blocks in whole beds, one level to a face
+    let top_at = |j: usize| {
         let a = j as f32 / k as f32 * TAU;
-        let yy = y.min(top_at(j));
-        let dir = Vec3::new(a.cos(), 0.0, a.sin());
-        // beds and joints: the section is not round, and changes up the stack
-        let bed = ((yy * 11.0 + 0.4 * vnoise(Vec3::new(a, 0.0, 0.0), seed)).fract() - 0.5).abs();
-        let lump = vnoise(Vec3::new(dir.x * 1.6, yy * 5.0, dir.z * 1.6), seed + 1) * 0.16 + vnoise(Vec3::new(dir.x * 5.0, yy * 17.0, dir.z * 5.0), seed + 2) * 0.06;
-        let joint = (0.5 + 0.5 * (a * 3.0 + vnoise(Vec3::new(0.0, yy * 2.0, 0.0), seed + 3) * 2.0).cos()).powf(6.0) * 0.08;
-        let r = profile(v, yy) * (1.0 + lump - joint + 0.05 * bed);
-        Vec3::new(lean(v, yy) + dir.x * r, yy, dir.z * r)
+        let (face, _) = faces(v, a, 0.97);
+        let drop = rag * rnd(seed + 9, face as u32);
+        1.0 - (drop / t).round() * t - 0.004
     };
     let mut ps = vec![];
     for &y in &ys {
         for j in 0..k {
-            ps.push(pos(y, j));
+            let a = j as f32 / k as f32 * TAU;
+            ps.push(surface(v, a, y.min(top_at(j))));
         }
     }
     let at = |i: usize, j: usize| ps[i * k + (j % k)];
-    let mut m = Mesh::default();
     let colour = |p: Vec3| -> (Vec3, f32) {
-        let shade = (crate::procgen::hash3((p.y * 11.0).floor() as i32, v as i32, 5, seed) >> 8) as f32 / 16_777_216.0;
+        let (b, f) = bed(v, p.y);
+        let shade = rnd(seed + 4, b as u32 & 1023);
         let lam = vnoise(Vec3::new(p.x * 3.0, p.y * 40.0, p.z * 3.0), seed + 4);
-        // (sea rock is darker than the same rock inland: wet, weathered and streaked)
-        let streak = (0.5 + 0.5 * vnoise(Vec3::new(p.x * 9.0, p.y * 1.5, p.z * 9.0), seed + 5)).powf(3.0);
-        let mut c = (0.68 + 0.12 * shade + 0.05 * lam) * (1.0 - 0.3 * streak);
-        // wet and dark from the water up to the reach of the spray; pale (salt, lichen, birds) on the top
-        c *= 0.50 + 0.50 * smooth(-0.02, 0.10, p.y);
-        c *= 1.0 + 0.18 * smooth(0.85, 1.0, p.y);
-        let ao = 0.75 + 0.25 * smooth(-0.05, 0.3, p.y);
+        let mut c = (0.48 + 0.12 * shade + 0.04 * lam) * (0.93 + 0.07 * smooth(0.0, 0.4, f));
+        // wet and dark from the water up a little
+        c *= 0.55 + 0.45 * smooth(-0.02, 0.08, p.y);
+        // the recess at a bed's foot and the notch are in shade
+        let ao = (0.62 + 0.38 * smooth(0.0, 0.45, f)) * (0.7 + 0.3 * smooth(-0.05, 0.06, p.y));
         (Vec3::splat(c), ao)
     };
-    for i in 0..=ny {
-        for j in 0..k {
-            let p = at(i, j);
-            let ty = at((i + 1).min(ny), j) - at(i.saturating_sub(1), j);
-            let tr = at(i, j + 1) - at(i, j + k - 1);
-            let mut n = tr.cross(ty).normalize_or_zero();
-            let c = Vec3::new(lean(v, p.y), p.y, 0.0);
-            if n.dot(p - c) < 0.0 {
-                n = -n;
-            }
-            // (where the ragged top has cut a column short, its rings fold into one point: the rim of the cap)
-            if n == Vec3::ZERO || p.y >= top_at(j) - 1e-4 {
-                n = ((p - c).normalize_or_zero() * 0.5 + Vec3::Y).normalize();
-            }
-            let (col, ao) = colour(p);
-            m.vert(p, n, col, 1.0, [j as f32 / k as f32, p.y], MAT_SOLID, ao);
+    // the face normal of each quad, then each corner smoothed only with the quads beside it that face nearly the
+    // same way (the joints and ledges stay sharp)
+    let qn = |i: usize, j: usize| -> Vec3 {
+        let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+        let n = (c - a).cross(d - b);
+        let mut n = -n.normalize_or_zero();
+        let cen = Vec3::new(lean(v, a.y), a.y, 0.0);
+        if n != Vec3::ZERO && n.dot((a + c) * 0.5 - cen) < 0.0 {
+            n = -n;
         }
-    }
+        n
+    };
+    let mut qns = vec![Vec3::ZERO; ny * k];
     for i in 0..ny {
         for j in 0..k {
-            let a = (i * k + j) as u32;
-            let b = (i * k + (j + 1) % k) as u32;
-            let c = ((i + 1) * k + (j + 1) % k) as u32;
-            let d = ((i + 1) * k + j) as u32;
-            m.quad(a, b, c, d);
+            qns[i * k + j] = qn(i, j);
+        }
+    }
+    let q = |i: isize, j: isize| -> Vec3 {
+        if i < 0 || i >= ny as isize {
+            return Vec3::ZERO;
+        }
+        qns[i as usize * k + (j.rem_euclid(k as isize)) as usize]
+    };
+    let mut m = Mesh::default();
+    for i in 0..ny {
+        for j in 0..k {
+            let me = qns[i * k + j];
+            let (a, c) = (at(i, j), at(i + 1, j + 1));
+            if me == Vec3::ZERO || (c - a).length_squared() < 1e-10 {
+                continue;
+            }
+            let mut idx = [0u32; 4];
+            for (n_, (di, dj)) in [(0usize, 0usize), (0, 1), (1, 1), (1, 0)].into_iter().enumerate() {
+                let (vi, vj) = ((i + di) as isize, (j + dj) as isize);
+                let mut sum = Vec3::ZERO;
+                for (oi, oj) in [(-1isize, -1isize), (-1, 0), (0, -1), (0, 0)] {
+                    let o = q(vi + oi, vj + oj);
+                    if o.dot(me) > 0.8 {
+                        sum += o;
+                    }
+                }
+                let n = if sum == Vec3::ZERO { me } else { sum.normalize() };
+                let p = at(i + di, j + dj);
+                let (col, ao) = colour(p);
+                idx[n_] = m.vert(p, n, col, 1.0, [(j + dj) as f32 / k as f32, p.y], MAT_SOLID, ao);
+            }
+            m.quad(idx[0], idx[1], idx[2], idx[3]);
         }
     }
     orient(&mut m, 0, |p| Vec3::new(lean(v, p.y.min(1.0)), p.y.min(0.9), 0.0));
-    // the cap: a low dome over the top ring
-    let ring = ny * k;
+    // the cap: flat over the top ring (its blocks step down to the rim)
+    let ring = ny;
     let first = m.indices.len();
     let mean_top = (0..k).map(top_at).sum::<f32>() / k as f32;
-    let cap = Vec3::new(lean(v, mean_top), mean_top + 0.02, 0.0);
+    let cap = Vec3::new(lean(v, mean_top), mean_top, 0.0);
     let (col, ao) = colour(cap);
-    let ci = m.vertices.len() as u32;
-    m.vert(cap, Vec3::Y, col, 1.0, [0.5, 1.0], MAT_SOLID, ao);
+    let ci = m.vert(cap, Vec3::Y, col * 1.05, 1.0, [0.5, 1.0], MAT_SOLID, ao);
+    let mut rim = vec![];
     for j in 0..k {
-        m.tri(ci, (ring + (j + 1) % k) as u32, (ring + j) as u32);
+        let p = at(ring, j);
+        let (col, ao) = colour(p);
+        rim.push(m.vert(p, Vec3::Y, col * 1.05, 1.0, [j as f32 / k as f32, p.y], MAT_SOLID, ao));
+    }
+    for j in 0..k {
+        m.tri(ci, rim[(j + 1) % k], rim[j]);
     }
     orient(&mut m, first, |p| p - Vec3::Y);
     m
@@ -181,10 +307,12 @@ fn orient(m: &mut Mesh, first: usize, centre: impl Fn(Vec3) -> Vec3) {
 }
 
 /// The broken white water round a stack's foot, in unit space across (radius 1 at the water line) and metres up:
-/// a lumpy collar from the rock out to 1.15..1.45, from 0.3 m under the water to 0.3..0.9 m over it.
+/// a thin lumpy rim hugging the rock at the water line, out to 0.1..0.35 past it and no more than 0.15 m over the
+/// water. Drawn only round stacks the water shader does not know (beyond the nearest twelve), which make their own
+/// surf (water.wgsl stack_surf).
 pub fn foam_mesh(v: usize, lod: u32) -> Mesh {
     let k = if lod == 0 { 64usize } else { 20 };
-    let rows = 5usize;
+    let rows = 4usize;
     let seed = 0xf0a + v as u32 * 31;
     let mut m = Mesh::default();
     for j in 0..k {
@@ -192,16 +320,13 @@ pub fn foam_mesh(v: usize, lod: u32) -> Mesh {
         let dir = Vec3::new(a.cos(), 0.0, a.sin());
         let n1 = vnoise(Vec3::new(dir.x * 3.0, 0.0, dir.z * 3.0), seed) * 0.5 + 0.5;
         let n2 = vnoise(Vec3::new(dir.x * 9.0, 1.0, dir.z * 9.0), seed + 1) * 0.5 + 0.5;
-        let inner = profile(v, 0.0) * 0.97;
-        let outer = inner + 0.12 + 0.3 * n1;
-        let tall = 0.3 + 0.6 * n2;
+        let p0 = surface(v, a, 0.0) * Vec3::new(1.0, 0.0, 1.0);
+        let tall = 0.05 + 0.10 * n2;
         for r in 0..=rows {
             let t = r as f32 / rows as f32;
-            // a half-lens: highest by the rock, under the water at the outer edge
-            let rad = inner + (outer - inner) * t;
-            let y = -0.3 + (tall + 0.3) * (1.0 - t * t) * (0.6 + 0.4 * (1.0 - t));
-            let p = Vec3::new(dir.x * rad, y, dir.z * rad);
-            let n = (Vec3::Y * 1.0 + dir * (0.6 * t + 0.2)).normalize();
+            let y = -0.2 + (tall + 0.2) * (1.0 - t * t);
+            let p = p0 * (1.0 + t * (0.10 + 0.25 * n1)) + Vec3::new(0.0, y, 0.0);
+            let n = (Vec3::Y * 1.0 + dir * (0.4 * t + 0.1)).normalize();
             let c = 0.80 + 0.14 * vnoise(Vec3::new(dir.x * 14.0, t * 3.0, dir.z * 14.0), seed + 2) - 0.25 * t * t;
             m.vert(p, n, Vec3::splat(c), 1.0, [j as f32 / k as f32, t], MAT_SOLID, 1.0);
         }
@@ -238,6 +363,12 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// How much the sea birds whiten it, 0..1 (entity.wgsl sea_rock): many stacks hold a colony, some none.
+    pub fn guano(&self) -> f32 {
+        let h = crate::procgen::hash3((self.base.x * 7.0) as i32, (self.base.y * 7.0) as i32, (self.base.z * 7.0) as i32, 0x6a0);
+        let r = (h >> 8) as f32 / 16_777_216.0;
+        smooth(0.25, 0.9, r)
+    }
     pub fn local(&self, p: DVec3) -> Vec3 {
         let d = p - self.base;
         Vec3::new(d.dot(self.ex) as f32, d.dot(self.up) as f32, d.dot(self.ez) as f32)
@@ -272,7 +403,9 @@ impl Stack {
         let c = lean(v, y) * self.radius;
         let (dx, dz) = (l.x - c, l.z);
         let d = (dx * dx + dz * dz).sqrt();
-        let min = profile(v, y) * self.radius * 0.95 + radius;
+        let (_, sx, ..) = CUT[v];
+        let sp = surface(v, (dz * sx).atan2(dx / sx), y);
+        let min = Vec3::new(sp.x - lean(v, y), 0.0, sp.z).length() * self.radius * 0.97 + radius;
         if d >= min {
             return p;
         }
@@ -399,6 +532,8 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
                 let rad = 4.0 + 10.0 * rnd(id, n + 70).powf(1.3);
                 (rad, (rad * (2.4 + 2.8 * rnd(id, n + 80))).clamp(16.0, 75.0))
             };
+            // (a broad block stands lower for its girth than a pillar)
+            let hgt = if v == 0 { (hgt * 0.6).max(14.0) } else { hgt };
             // standing in the water all round its foot, and deep enough in the floor
             if depth > BURY * hgt * 0.9 || (0..6).any(|k| { let a = k as f64 / 6.0 * std::f64::consts::TAU; height(o + (ex * a.cos() + ez * a.sin()) * (rad as f64 * 1.3)) > sea - 0.2 }) {
                 return false;

@@ -215,13 +215,21 @@ be open (6 of 12 directions water at 500 m, 5 at 1.6 km, and open water straight
 bays and inlets get none. A group is a main rock (in three of ten a sea arch along the shore, one of four arch
 shapes in grey beds; else a pillar 4 to 14 m in radius and up to 75 m tall, one in five a great stack 13 to 22 m in
 radius and up to 105 m: plain, leaning, tiered or a needle) with up to two stumps beside it, and off some headlands
-one or two more pillars along the line of the old cliff, each standing in water all round its foot. Six stack shapes with a wave-cut notch
-at the water line, beds, joints and a ragged top, dark and wet up to the spray line; the colour is the region's rock
-(`BodyData::rock_kind`, the terrain's rock colours, a little darker). A collar of broken white water (a separate
-mesh a metre tall) lies round each foot, and the water shader knows the twelve stacks and sea-arch piers nearest the
-camera (`Globals::stacks`, water.wgsl `stack_surf`): broken water round each foot, widest on the seaward face where
-the waves surge against it, and a wake line down the lee, more of both in a stronger wind; the rock is wet and dark
-up to a splash line that rises with the wind (entity params.y). Swimmers and walkers
+one or two more pillars along the line of the old cliff, each standing in water all round its foot (a broad block
+stands lower for its girth). Six stack shapes (a broad block, a leaning and a tiered pillar, a needle, a flat and a
+ragged stump), each cut by five to seven flat joint faces that step out and in and turn a little every two to four
+beds, so the faces overhang; beds of uneven thickness with ledges over recessed soft beds, flutes down the faces, a
+wave-cut notch under a sharp roof at the water line, and a top that steps down in whole beds, flat shaded at the
+joints and ledges. The colour is the region's rock (`BodyData::rock_kind`, the terrain's rock colours, a little
+darker); entity.wgsl `sea_rock` textures it (and the piers of sea arches) in the entity's own frame: bed partings,
+staggered joints and long rifts, grain, streaks down the faces, the wet rock up to a splash line that rises with the
+wind (entity params.y, metres) with a band of weed at the foot and black lichen over it, orange and grey lichen
+above, sea-bird lime on the ledges and streaked down from them (params.z, by stack), and turf on the flats where the
+camera's place is mild. Snow lies only on the ledges and the top (lighting.wgsl, by the shading normal). The water
+shader makes the white water of the twelve stacks and sea-arch piers nearest the camera (`Globals::stacks`,
+water.wgsl `stack_surf`, in the lean water pipeline too): broken water hugging each foot, widest on the seaward face
+where the waves surge against it, and a wake line down the lee, more of both in a stronger wind; any stack further
+off keeps a thin mesh rim of foam at the water line. Swimmers and walkers
 are pushed off the rock and can stand on a top they reach. The same list prints them.
 
 ## Terrain shape

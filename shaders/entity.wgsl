@@ -3,7 +3,7 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, w: a sea stack's splash zone and height
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z: sea rock's splash height and sea-bird lime (sea_rock)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -171,6 +171,64 @@ fn weather(c: vec3f, uv: vec2f, fw: f32, seed: u32) -> vec3f {
     // large soft discolouration
     o *= 0.93 + 0.1 * vn(uv * 0.35, seed + 35u);
     return o;
+}
+
+// Sea rock (sea stacks and the piers of sea arches: entity params.y > 0): the region's rock (the entity colour) in
+// beds about a metre thick with dark partings between them, blocks cut by vertical joints that stagger from bed to
+// bed and a few long joints through many, rough grain and fine laminae, dark streaks run down the faces; wet and dark
+// up to the splash line with a band of weed at the foot and black lichen over it, orange and grey lichen higher up,
+// sea-bird lime on the ledges and streaked down from them, and turf on the flats where the place is mild.
+// `lp`: metres in the entity's own frame (y up from the water line); `no`: the normal in that frame; `fw`: metres a
+// pixel; `splash`: how high the spray wets it (metres); `guano`: how much the birds whiten it.
+fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32) -> Mt {
+    let y = lp.y;
+    // across a face: the horizontal coordinate of the side it faces
+    let s = select(lp.z, lp.x, abs(no.z) > abs(no.x));
+    let flat_up = smoothstep(0.55, 0.85, no.y);
+    let g = fbm_aa(vec2f(s, y) * 1.3, 4u, 410u, 1.3, fw);
+    // beds and the partings between them
+    let yb = y + 0.35 * vn(vec2f(s * 0.06, 0.3), 401u);
+    let bt = 1.1;
+    let bi = floor(yb / bt);
+    let bf = yb / bt - bi;
+    let tone = 0.84 + 0.26 * hashf(i32(bi), 7, 402u);
+    let parting = 1.0 - joint(min(bf, 1.0 - bf) * bt, 0.05, fw);
+    // joints: short ones bed by bed, staggered, and long ones through many beds
+    // (about half the short joints are there at all, so the blocks do not read as masonry)
+    let u = s / 2.4 + hashf(i32(bi), 3, 403u) * 0.7 + 0.3 * vn(vec2f(s * 0.3, yb * 0.5), 404u);
+    let crack = (1.0 - joint(min(fract(u), 1.0 - fract(u)) * 2.4, 0.03, fw)) * step(0.5, hashf(i32(floor(u + 0.5)), i32(bi), 407u));
+    let u2 = s / 7.0 + 0.12 * vn(vec2f(s * 0.1, yb * 0.15), 405u);
+    let rift = 1.0 - joint(min(fract(u2), 1.0 - fract(u2)) * 7.0, 0.09, fw);
+    let lam = (vn(vec2f(s * 0.7, yb * 9.0), 406u)) * (1.0 - smoothstep(0.03, 0.1, fw));
+    var c = base * tone * (0.88 + 0.14 * g);
+    c *= 1.0 - 0.22 * parting - 0.35 * crack - 0.35 * rift - 0.06 * lam;
+    // streaks run down the faces from the ledges
+    let st = (vn(vec2f(s * 2.2, yb * 0.15), 420u) * 0.5 + 0.5) * (vn(vec2f(s * 0.5, yb * 0.08), 421u) * 0.5 + 0.5);
+    c *= 1.0 - 0.3 * smoothstep(0.3, 0.6, st) * (1.0 - flat_up);
+    // grey and orange lichen above the spray, black lichen just over it, then the wet rock and the weed
+    let dry = smoothstep(splash + 1.5, splash + 4.0, y);
+    let grey = smoothstep(0.1, 0.5, vn(vec2f(s * 0.4, yb * 0.4), 431u)) * smoothstep(splash + 4.0, splash + 10.0, y);
+    c = mix(c, vec3f(0.40, 0.41, 0.38), 0.3 * grey);
+    let orange = smoothstep(0.45, 0.75, vn(vec2f(s * 1.3, yb * 1.3), 430u) + 0.3 * g) * dry * (1.0 - smoothstep(splash + 10.0, splash + 24.0, y));
+    c = mix(c, vec3f(0.42, 0.25, 0.07), 0.35 * orange);
+    let black = smoothstep(0.6 * splash, splash, y) * (1.0 - smoothstep(splash + 0.8, splash + 2.6 + 1.2 * g, y));
+    c = mix(c, c * 0.18 + vec3f(0.015), 0.7 * black);
+    let wet = (1.0 - smoothstep(0.5 * splash, splash, y));
+    c *= 1.0 - 0.55 * wet;
+    let weed = 1.0 - smoothstep(0.9, 1.9 + 0.4 * g, y);
+    c = mix(c, vec3f(0.05, 0.045, 0.025), 0.8 * weed);
+    // sea-bird lime on the ledges and the top, and in streaks down from a bed's top
+    let col = smoothstep(0.62, 0.85, vn(vec2f(s * 1.6, bi * 3.1), 441u) * 0.5 + 0.5);
+    let drip = col * smoothstep(1.0 - (0.3 + 0.7 * hashf(i32(floor(s * 1.6)), i32(bi), 442u)), 1.0, bf) * (1.0 - flat_up);
+    let lime = guano * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
+    c = mix(c, vec3f(0.74, 0.73, 0.66), clamp(lime, 0.0, 0.9));
+    // turf on the flats, where the place is mild (the camera's place: stacks are only drawn near it)
+    let mild = smoothstep(0.18, 0.32, G.season_c.w);
+    let turf = smoothstep(0.78, 0.92, no.y) * mild * smoothstep(-0.2, 0.3, vn(vec2f(lp.x, lp.z) * 0.4, 450u) + 0.25) * dry;
+    c = mix(c, mix(vec3f(0.15, 0.18, 0.07), vec3f(0.24, 0.22, 0.10), smoothstep(0.6, 0.9, G.season_c.w)), turf);
+    var m = mt(c, 0.03 * g - 0.02 * parting - 0.05 * crack - 0.08 * rift, mix(mix(0.82, 0.3, wet), 0.95, turf));
+    m.ao = 1.0 - 0.35 * max(parting, max(crack, rift));
+    return m;
 }
 
 fn brick(uv_in: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
@@ -920,6 +978,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let base = i.color;
     var m = mt(base, 0.0, 0.65);
     var wall = false;
+    // sea rock: in the entity's own frame, metres
+    let fwm = max(length(fwidth(i.rel)), 1e-4);
+    let sea_rk = mid < 32u && e.params.y > 0.0;
+    if (sea_rk) {
+        let ax = normalize(e.model[0].xyz);
+        let ay = normalize(e.model[1].xyz);
+        let az = normalize(e.model[2].xyz);
+        let q = i.rel - e.model[3].xyz;
+        m = sea_rock(vec3f(dot(q, ax), dot(q, ay), dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z);
+    }
     switch mid {
         case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }
         case 34u: { m = ashlar(uv, base, fw, (layer & 2u) == 2u); wall = (layer & 2u) == 0u; }
@@ -960,15 +1028,19 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.albedo = i.color;
         s.n = n;
         s.rough = 0.65;
-        // a sea stack's splash zone (params.y: how high the spray reaches, in the stack's heights, which its uv.y
-        // counts from the water line): the rock there is wet, darker and glossier, more of it in a stronger wind
-        if (e.params.y > 0.0) {
-            let wet = (1.0 - smoothstep(0.5 * e.params.y, e.params.y, uv.y)) * smoothstep(-0.15, -0.02, uv.y);
-            // (and the metres above the water line (params.w: the stack's height), where weed and barnacles hold, dark olive-brown)
-            let weed = 1.0 - smoothstep(1.0, 2.2, uv.y * e.params.w);
-            s.albedo *= 1.0 - 0.62 * wet;
-            s.albedo = mix(s.albedo, vec3f(0.07, 0.065, 0.04), 0.75 * weed * wet);
-            s.rough = mix(0.65, 0.25, wet);
+        if (sea_rk) {
+            // (sea rock: bump from its own height, as the materials below)
+            let r1 = cross(dpy, n);
+            let r2 = cross(n, dpx);
+            let det = dot(dpx, r1);
+            if (abs(det) > 1e-14) {
+                let grad = (r1 * dhx + r2 * dhy) / det;
+                let k = 1.0 - smoothstep(40.0, 160.0, length(i.rel));
+                s.n = normalize(n - grad * k * 2.0);
+            }
+            s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
+            s.rough = m.rough;
+            s.ao = m.ao * mix(1.0, i.ao, 0.85);
         }
     } else if (mid == M_GLASS) {
         // glass: lit() gives the sky's reflection and the sun's glint; the room behind is added

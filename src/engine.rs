@@ -1524,6 +1524,8 @@ impl Engine {
             // (the surf round the stacks, water.wgsl: the nearest, with the piers of the sea arches; and how high the
             // spray wets the rock, with the wind that raises the swell)
             let wind = self.settings.wind.clamp(0.0, 4.0);
+            // (the stacks out to here have the water's surf; any further off keep the mesh collar)
+            let surf_reach: f64;
             {
                 let mut feet: Vec<(f64, DVec3, f32, DVec3, f32)> = stacks.iter().map(|s| (s.base.distance(cam), s.base, s.radius, s.sea, s.height)).collect();
                 for a in list.iter().filter(|a| a.sea) {
@@ -1536,6 +1538,7 @@ impl Engine {
                     }
                 }
                 feet.sort_by(|a, b| a.0.total_cmp(&b.0));
+                surf_reach = feet.get(crate::renderer::STACK_SLOTS - 1).map_or(f64::MAX, |f| f.0);
                 for (k, f) in feet.iter().take(crate::renderer::STACK_SLOTS).enumerate() {
                     let rel = (b2r * f.1 + center).as_vec3();
                     let sea = (b2r * f.3).as_vec3();
@@ -1543,26 +1546,28 @@ impl Engine {
                     stack_fx[2 * k + 1] = [sea.x, sea.y, sea.z, f.4.max(0.1)];
                 }
             }
-            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3], wet: f32| {
+            // (`rock`: for sea rock, entity.wgsl sea_rock: how high the spray wets it in metres, from 1.5 m in a calm
+            // to about 8 m in a gale, and how much the sea birds whiten it; zero for anything else)
+            let splash = 1.5 + 1.6 * wind;
+            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3], rock: [f32; 2]| {
                 let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
                 let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0, wet, 0.0, scale.y] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0, rock[0], rock[1], 0.0] } });
             };
             for a in &list {
                 let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
                 let (rot, scale) = a.frame();
-                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, 0.0);
+                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, if a.sea { [splash, 0.35] } else { [0.0; 2] });
             }
             for s in &stacks {
                 let d = s.base.distance(cam);
                 let lod = if d < 700.0 { 0 } else { 1 };
                 let (rot, scale) = s.frame();
-                // (the splash zone: from 1.5 m in a calm to 8 m in a gale, in the stack's heights; entity.wgsl)
-                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint, (1.5 + 1.6 * wind) / s.height);
-                // the white water round its foot (a metre tall whatever the stack's size)
-                if d < 4000.0 {
-                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3], 0.0);
+                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint, [splash, s.guano()]);
+                // a thin rim of white water round its foot where the water shader has no surf for it
+                if d < 4000.0 && d > surf_reach {
+                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3], [0.0; 2]);
                 }
             }
         }
