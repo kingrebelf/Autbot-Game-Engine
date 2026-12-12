@@ -234,7 +234,7 @@ fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
         // the collar: a band of broken water off the rock, from a metre or two in a calm to many in a gale
         // (and never under a few pixels: from 400 m the white ring is what marks the stack against the shore)
         let w = (1.2 + (1.5 + 0.35 * r) * e * (0.35 + 0.65 * face * surge)) * (0.8 + 0.4 * (lump * 0.5 + 0.5)) + 0.005 * dist;
-        let collar = (1.0 - smoothstep(0.0, w, d - r * 0.96)) * (0.35 + 0.65 * face) * (0.55 + 0.45 * surge);
+        let collar = (1.0 - smoothstep(0.0, w, d - r * 0.9)) * (0.35 + 0.65 * face) * (0.55 + 0.45 * surge);
         // the wake: behind the stack, a line down its lee where the wrapped waves meet, drifting off and thinning
         var wake = 0.0;
         if (has_sea) {
@@ -479,7 +479,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // The surf round the sea stacks (and the piers of sea arches): a collar of broken water at the foot that is
     // widest and whitest on the seaward face, where each wave breaks against it in turn, and a wake line on the lee
     // side where the waves wrapping round it meet; all of it grows with the wind that raises the swell.
-    if (WATER_FX && G.stacks[1].w > 0.0 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+    // (in the lean pipeline too: calm open sea takes it, and the stacks have no other white water)
+    if (G.stacks[1].w > 0.0 && dist < 3000.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         let sf = stack_surf(i.rel, up, wpos_from_rel(i.body, i.rel));
         if (sf > 0.0) {
             let foam_col = 0.82 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
