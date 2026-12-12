@@ -259,6 +259,15 @@ impl Terrain {
             volc = true;
             hi += (30.0 + 0.15 * arc as f32).min(220.0);
         }
+        // (and karst: towers up to 270 m high and pits 30 m deep, compiled with them too)
+        let (karst, towers) = d.karst_near(corners, &hts, arc);
+        if karst {
+            volc = true;
+            lo -= 30.0;
+            if towers {
+                hi += 270.0;
+            }
+        }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
         // the shaders draw does and no volcano or erg reaches it, 7 no waterfall step does (without bit 3: no volcano or erg reaches it);

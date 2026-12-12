@@ -457,6 +457,8 @@ var<private> g_cany: f32 = 0.0;
 var<private> g_wall: f32 = 0.0;
 // (ground agent) an erg here (its dune share, 0..1) and how much of a dune the point is on, 0..1 (shape_extra)
 var<private> g_erg: vec2f = vec2f(0.0);
+// (ground agent) karst here (0..1) and how much of it is warm (tower) karst, 0..1 (shape_extra)
+var<private> g_karst: vec2f = vec2f(0.0);
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -1321,7 +1323,7 @@ fn shape_on(b: u32) -> bool { return SHAPE_CODE && PL.bodies[b].shape0.x != 0.0;
 fn shape_has_lut(b: u32) -> bool { return PL.bodies[b].shape1.z != 0.0; }
 
 // The multipliers of one place (FieldQ in shape.rs); rug and mtn already hold the flatness.
-struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };
+struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32, karst: f32, tower: f32 };
 
 fn shape_cell_a(c: i32) -> vec4f {
     let u = PL.shape_lut[c];
@@ -1380,7 +1382,14 @@ fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
     }
     let f = cf.z;
     let fm = flat_mul(f, c.x);
-    return ShapeQ(a.x, a.y * fm * (1.0 - 0.85 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w);
+    // (karst: rain soaks into limestone and dissolves it where the ground is not frozen; towers where it is warm too)
+    var karst = 0.0;
+    var tower = 0.0;
+    if (cf.x >= 0.0) {
+        karst = smoothstep(0.30, 0.50, cf.y) * smoothstep(0.12, 0.25, cf.x);
+        tower = karst * smoothstep(0.62, 0.78, cf.x) * smoothstep(0.50, 0.70, cf.y);
+    }
+    return ShapeQ(a.x, a.y * fm * (1.0 - 0.85 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w, karst, tower);
 }
 
 // The broad land without mountains, hills and river cuts.
@@ -1436,6 +1445,56 @@ fn wind_stretch(p: WPos) -> WPos {
     return WPos(vec3i(p.i.x, p.i.y >> 3u, p.i.z), vec3f(p.f.x, (f32(p.i.y & 7) + p.f.y) * 0.125, p.f.z));
 }
 
+// (ground agent) The limestone share of the rock map at a place (rock_kind's second weight). Twin of shape::limestone.
+fn limestone(p: WPos, seed: u32) -> f32 {
+    let u = vnoise3(p, 1, 15u, seed ^ 0x51u).x + 0.35 * vnoise3(p, 1, 13u, seed ^ 0x52u).x;
+    let v = vnoise3(p, 1, 15u, seed ^ 0x53u).x + 0.35 * vnoise3(p, 1, 13u, seed ^ 0x54u).x;
+    return smoothstep(-0.05, 0.05, u) * (1.0 - smoothstep(-0.05, 0.05, v));
+}
+
+// (ground agent) The nearest karst feature (a doline, a tower) on a lattice of 2^n m cells with one in each cell: (its
+// distance in cells, three numbers 0..1 of it). Twin of shape::karst_cell.
+fn karst_cell(p: WPos, n: u32, seed: u32) -> vec4f {
+    let l = lattice(p, 1, n, vec3i(0));
+    let base = vec3i(select(0, -1, l.f.x < 0.5), select(0, -1, l.f.y < 0.5), select(0, -1, l.f.z < 0.5));
+    var best = 9.0;
+    var bc = l.c;
+    for (var dz = 0; dz < 2; dz++) {
+        for (var dy = 0; dy < 2; dy++) {
+            for (var dx = 0; dx < 2; dx++) {
+                let off = base + vec3i(dx, dy, dz);
+                let cc = l.c + off;
+                let h = hash3(cc, seed);
+                let jit = vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.5 / 1023.0) + 0.25;
+                let d = length(vec3f(off) + jit - l.f);
+                if (d < best) {
+                    best = d;
+                    bc = cc;
+                }
+            }
+        }
+    }
+    let h = hash3(bc, seed ^ 0x6b1du);
+    return vec4f(best, f32(h & 255u) * (1.0 / 255.0), f32((h >> 8u) & 255u) * (1.0 / 255.0), f32((h >> 16u) & 255u) * (1.0 / 255.0));
+}
+
+// (ground agent) Karst keeps out of the land round a showcase's or a home forest's home site (tint_b), which stays as
+// it was: 0 there, 1 from 17 km out. Twin of Shape::karst_home.
+fn karst_home(b: u32, p: WPos) -> f32 {
+    let sc = PL.bodies[b].tint_b;
+    if (sc.w <= 0.0) { return 1.0; }
+    let up = normalize(vec3f(p.i) + p.f);
+    return smoothstep(14000.0, 17000.0, length(up - sc.xyz) * PL.bodies[b].center.w);
+}
+
+// (ground agent) How much of the karst's relief is kept by the camera's distance: all of it to 4.5 km, none from 9 km,
+// for every shader alike (the terrain, the trees, the water), so the trees stay on the ground and the far grids and
+// far trees do no karst work at all. GPU only: the CPU keeps the full relief.
+fn karst_fade(b: u32, p: WPos) -> f32 {
+    let d = length(vec3f(p.i - PL.bodies[b].cam_i.xyz) + (p.f - PL.bodies[b].cam_f.xyz));
+    return clamp(f32(8960) / max(d, f32(1)) - f32(1), f32(0), f32(1));
+}
+
 // What the field adds that depends on the place itself: the buttes of mesa country (cliffiness above 2) and
 // the dunes of the biomes that have them. cut = how far the river cuts lowered the land here (hr - h of the
 // sums), h = the height from shape_apply. Twin of Shape::field_extra (see there).
@@ -1444,6 +1503,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     g_cany = f32(0);
     g_wall = f32(0);
     g_erg = vec2f(f32(0));
+    g_karst = vec2f(f32(0));
     let a0 = h - zero_level(b);
     let seed = body_seed(b);
     if (q.cliff > 2.0) {
@@ -1539,6 +1599,57 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         }
         g_lmin = keep_l;
     }
+    // (ground agent) karst: dolines, collapse sinkholes and cenotes, and groups of limestone towers (see field_extra).
+    // Compiled out with the volcanoes' code where no karst reaches (VOLC_CODE, see Terrain::node_bounds); the
+    // towers and pits fade out by 9 km (karst_fade), where the nodes stop asking for it.
+    // (the camera's distance and the home site first: they are cheap, the noises are not)
+    var kf = f32(0);
+    var kh = f32(0);
+    if (VOLC_CODE && q.karst > 0.0) {
+        kf = karst_fade(b, p);
+        if (kf > f32(0)) { kh = karst_home(b, p); }
+    }
+    if (kf * kh > f32(0)) {
+        let keep_l = g_lmin;
+        g_lmin = f32(0);
+        let open = smoothstep(2.0, 10.0, a0) * (1.0 - smoothstep(1.0, 6.0, cut));
+        let reg = q.karst * open * smoothstep(0.15, 0.4, vnoise3(p, 1, 14u, seed ^ 0xca51u).x) * kh;
+        var k = 0.0;
+        if (reg > 0.0) {
+            k = reg * smoothstep(0.35, 0.75, limestone(p, seed));
+        }
+        if (k > 0.0) {
+            var add = 0.0;
+            let dc = karst_cell(p, 7u, seed ^ 0xca55u);
+            if (dc.y < 0.8 * k) {
+                let r = 0.12 + 0.2 * dc.z;
+                let x = dc.x / r;
+                var pit = 40.0 * r * max(1.0 - x * x, 0.0) * max(1.0 - x * x, 0.0);
+                if (dc.w < 0.125) {
+                    pit = (6.0 + 64.0 * r) * (1.0 - smoothstep(0.82, 1.0, x));
+                }
+                // (a far grid cannot hold a pit)
+                pit *= kf;
+                add -= pit;
+            }
+            let tw = q.tower * k * smoothstep(-0.2, 0.25, vnoise3(p, 1, 12u, seed ^ 0xca52u).x);
+            if (tw > 0.0) {
+                let tc = karst_cell(p, 8u, seed ^ 0xca53u);
+                if (tc.y < 0.85) {
+                    let r = 0.16 + 0.14 * tc.z;
+                    let x = tc.x / r * (1.0 + 0.12 * vnoise3(p, 1, 5u, seed ^ 0xca54u).x);
+                    let x2 = x * x;
+                    let hh = tw * (70.0 + 150.0 * tc.w) * (1.0 + 0.1 * vnoise3(p, 1, 6u, seed ^ 0xca56u).x);
+                    var tp = pow(max(1.0 - x2 * x2, 0.0), 0.5) + 0.1 * (1.0 - smoothstep(0.9, 1.5, x));
+                    tp *= kf;
+                    add += hh * tp;
+                }
+            }
+            o += add;
+            g_karst = vec2f(k, q.tower);
+        }
+        g_lmin = keep_l;
+    }
     return o;
 }
 
@@ -1613,7 +1724,7 @@ fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
 struct HeightQ { h: f32, q: ShapeQ };
 fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
     let s = terrain_layers(b, p, up);
-    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
+    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0));
     if (shape_on(b)) {
         o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
         shape_wl(b, o.q);

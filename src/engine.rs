@@ -733,7 +733,10 @@ impl Engine {
         // player
         let colliders: Vec<(DVec3, f32)> = {
             let c = self.scripts.ctx.borrow();
-            c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect()
+            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
+            // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
+            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
+            v
         };
         let input = if self.console.open { Input::default() } else { self.input };
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
@@ -1523,6 +1526,12 @@ impl Engine {
             let cam = self.player.eye();
             let list = self.arches.near(cam, self.arches.reach);
             let stacks = self.arches.near_stacks(cam, self.arches.reach);
+            // (ground agent) cave mouths, the near meshes within 400 m, none past 4 km
+            let caves = self.arches.near_caves(cam, 4000.0);
+            if !caves.is_empty() && !self.renderer.ent_meshes.contains_key(&crate::caves::mesh_name(0, 0)) {
+                let meshes: Vec<(String, crate::treegen::Mesh)> = (0..2).flat_map(|l| (0..crate::caves::VARIANTS).map(move |v| (crate::caves::mesh_name(v, l), crate::caves::mesh(v, l)))).collect();
+                self.renderer.add_entity_meshes(&meshes);
+            }
             if (!list.is_empty() || !stacks.is_empty()) && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0, false)) {
                 let mut meshes: Vec<(String, crate::treegen::Mesh)> = vec![];
                 for l in 0..2 {
@@ -1585,6 +1594,13 @@ impl Engine {
                 let (rot, scale) = a.frame();
                 let temp = stacks.iter().map(|s| (s.base.distance(a.base), s.temp)).filter(|s| s.0 < 2000.0).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(-1.0, |s| s.1);
                 draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, if a.sea { [splash, 0.35, temp] } else { [0.0; 3] }, 0.0);
+            }
+            // (drawn as sea rock high and dry: its beds, joints and lichen, entity.wgsl sea_rock; the origin 4 m over a
+            // water line that is not there, so no weed or spray)
+            for c in &caves {
+                let lod = if c.base.distance(cam) < 400.0 { 0 } else { 1 };
+                let (rot, scale) = c.frame();
+                draw(crate::caves::mesh_name(c.variant as usize, lod), c.base, rot, scale, c.tint(), [0.01, 0.0, 0.0], 4.0);
             }
             for s in &stacks {
                 let d = s.base.distance(cam);
@@ -2947,6 +2963,45 @@ impl Engine {
         }
     }
 
+    /// (ground agent) The cave mouths within a kilometre of a place: the middle of each sill, which way it faces
+    /// (degrees from north, east 90), its width and height and its rock; nearest first (see caves.rs). For
+    /// `query_terrain` of up to 16 points.
+    fn cave_mouths_near(&self, b: usize, dir: DVec3) -> Value {
+        let d = &self.cosmos.bodies[b].data;
+        let st = &self.body_stamps[b];
+        let up = dir.as_vec3();
+        let depth = crate::arches::depth_for(d.radius);
+        let mut keys = vec![];
+        let e = up.as_dvec3().any_orthonormal_vector();
+        let s = up.as_dvec3().cross(e);
+        for j in -3..=3 {
+            for i in -3..=3 {
+                let k = crate::arches::cell_of(dir * d.radius + e * (i as f64 * 350.0) + s * (j as f64 * 350.0), depth);
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
+        let mut all = vec![];
+        for k in keys {
+            crate::caves::cell_caves(k, depth, d, st, &mut all);
+        }
+        let me = dir * d.radius;
+        let at = |c: &crate::caves::Cave| (c.base.normalize() * d.radius).distance(me);
+        all.retain(|c| at(c) < 1000.0);
+        all.sort_by(|a, b| at(a).total_cmp(&at(b)));
+        Value::Array(
+            all.iter()
+                .map(|c| {
+                    let l = self.sites[b].to_local(c.base);
+                    let ahead = self.sites[b].to_local(c.base + c.ez * 10.0);
+                    let (h, _, _) = c.dims();
+                    json!({"x": l.x, "z": l.z, "y": c.base.length() - d.radius, "facing_deg": (ahead.x - l.x).atan2(-(ahead.z - l.z)).to_degrees().rem_euclid(360.0), "width": c.w, "height": h, "rock": if c.lime { "limestone" } else { "sandstone" }})
+                })
+                .collect(),
+        )
+    }
+
     fn terrain_info(&self, b: usize, dir: DVec3) -> Value {
         let d = &self.cosmos.bodies[b].data;
         let st = &self.body_stamps[b];
@@ -2968,9 +3023,11 @@ impl Engine {
         });
         // (in a dune sea: its share of dunes, their kind and the sand supply; see Shape::field_extra)
         let erg = d.erg_at(wp, up).map(|(e, k, s, dh)| json!({"share": e, "kind": k, "supply": s, "dunes": dh}));
+        // (in karst: its share, how much is tower karst, the feature here and its height; see Shape::field_extra)
+        let karst = d.karst_at(wp, up).map(|(k, t, f, dh)| json!({"share": k, "towers": t, "feature": f, "relief": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
                "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
-               "volcano": volcano, "erg": erg})
+               "volcano": volcano, "erg": erg, "karst": karst})
     }
 
     /// Replace or add a body definition and rebuild the universe, keeping the player in place when possible.
@@ -3160,7 +3217,19 @@ impl Engine {
                 } else {
                     vec![site.dir(num("x").ok_or("x/z, lat/lon, points or latlon required")? as f64, num("z").ok_or("z required")? as f64)]
                 };
-                Ok(Value::Array(dirs.into_iter().map(|d| self.terrain_info(b, d)).collect()))
+                // (ground agent: and the cave mouths near each, when there are few points: finding them takes a while)
+                let few = dirs.len() <= 16;
+                Ok(Value::Array(
+                    dirs.into_iter()
+                        .map(|d| {
+                            let mut v = self.terrain_info(b, d);
+                            if few {
+                                v["cave_mouths"] = self.cave_mouths_near(b, d);
+                            }
+                            v
+                        })
+                        .collect(),
+                ))
             }
             "edit_terrain" => {
                 let kind = match p["kind"].as_str().unwrap_or("flatten") {

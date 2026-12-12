@@ -414,6 +414,39 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   take the pipelines without it, so the rest of the planet pays nothing for it. A biome-mix planet with a dune
   biome gets a neutral shape block by itself so that this step runs: it then pays the per-node shape lookup
   described under Cost. Planets without such a biome, and every single-biome planet, are untouched.
+- **Karst and caves.** On a planet with the per-biome table, limestone country (the second weight of the rock map,
+  `shape::limestone`, twin of `BodyData::rock_kind`) dissolves where the climate is wet and not frozen (`FieldQ::karst`,
+  from moisture 0.3 to 0.5 and temperature 0.12 to 0.25), in regions of a 16 km noise and away from the shore and
+  the river cuts:
+  - dolines, smooth bowls 30 to 80 m across and a third as deep, in most 128 m cells (`karst_cell`, one feature per
+    cell); one in eight is a collapse sinkhole with walls sheer from the rim, 14 to 26 m deep, and where the karst
+    is warm that one is a cenote: its floor is flooded, drawn by the terrain shader as clear water, green-blue over
+    the middle and near black under the walls, mirroring the sky at a low angle (shading only: it is not water to
+    `is_water` or the swimmer). No plants grow on a cenote's floor (`arches::clear_tile`).
+  - tower karst where it is warm and wet too (`FieldQ::tower`, temperature 0.62 to 0.78 and moisture 0.5 to 0.7), in
+    groups by a 4 km noise: a tower in most 256 m cells, 80 to 150 m across and 70 to 220 m high, near-sheer sides
+    under a domed top, frayed in plan by a 32 m noise, with a scree toe. Plants grow on their tops and toes; the walls
+    show the limestone of the rock map.
+  - cave mouths (`src/caves.rs`): placed rock like the arches, on their 1 km cells. A cell of limestone (more in
+    karst, up to two in tower karst) or of canyon country (sandstone) may hold one, at a spot found from the height
+    field by rule: level ground at the foot of a wall that rises 8 m within 14 m and 12 m within 16 m (tower feet,
+    sinkhole and canyon walls, cliffs). A mouth is a buttress of rock 3.5 to 10 m wide set against the foot of the
+    wall, its back buried in it: an opening under an overhanging brow and a short passage behind it that darkens to
+    black, in the four shapes of `caves::SHAPES`, drawn with the entities (sea-rock material, high and dry) to 4 km.
+    The walker is kept out of it by a sphere (nobody walks in yet). The cells are kept once found.
+  The land round a showcase's or a home forest's home site keeps out of the karst (`Shape::karst_home`, to 14 to 17 km), so
+  the spawn stays as it was. `query_terrain` reports `karst` (share, towers, the feature at the point: tower, cenote,
+  sinkhole or doline, and the relief it adds) and, for queries of up to 16 points, `cave_mouths` within a kilometre
+  (x, z, y of the sill's middle, facing in degrees from north, width, height, rock). The karst code is compiled with
+  the volcanoes' (VOLC_CODE): the nodes it cannot reach (`BodyData::karst_near`: no wet enough climate at their
+  points, or the rock-map or region noises out of reach, near the home site, or a node over 2.5 km wide) take the
+  pipelines without it. The pits and towers fade out by the camera's distance between 4.5 and 9 km (`karst_fade`,
+  the same for the terrain, the trees and the water, so trees stay on the ground and far trees do no karst work);
+  beyond, karst is level limestone ground. The budget did not allow more: a full-pipeline node costs far more
+  than a lean one. Above 15 m the
+  terrain is drawn in two runs, the nodes that need the full pipeline (near a volcano, an erg or karst) with it and
+  the rest with the one without the volcanoes, and each shadow cascade the same way (it was one pipeline for the
+  whole frame, the full one as soon as one node needed it).
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.

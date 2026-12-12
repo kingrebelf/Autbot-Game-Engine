@@ -1776,8 +1776,34 @@ impl Renderer {
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
         // (one pipeline above 15 m: the full one, or, when no node is near a volcano, the full one without the volcanoes)
         // (and with the deltas when one of them is near one: variant 5)
-        let one = if self.lowpoly || f.nodes[..n_nodes].iter().any(|n| crate::terrain::Terrain::variant(n) == 0) { 0 } else if f.nodes[..n_nodes].iter().any(|n| crate::terrain::Terrain::variant(n) >= 4) { 5 } else { 3 };
-        let (terrain_sorted, terrain_runs) = if self.lowpoly || !f.lean_terrain { (f.nodes[..n_nodes].to_vec(), vec![(one, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
+        // (ground agent: the nodes that need the full one, near a volcano, an erg or karst, are drawn with it in a run of
+        // their own, nearest first, and the rest with the one without the volcanoes: karst is common, and one karst node
+        // put the whole frame on the full pipeline)
+        let (terrain_sorted, terrain_runs) = if self.lowpoly {
+            (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)])
+        } else if !f.lean_terrain {
+            let (full, rest): (Vec<Node>, Vec<Node>) = f.nodes[..n_nodes].iter().partition(|n| crate::terrain::Terrain::variant(n) == 0);
+            let one = if rest.iter().any(|n| crate::terrain::Terrain::variant(n) >= 4) { 5 } else { 3 };
+            let n0 = full.len() as u32;
+            let runs: Vec<(usize, u32, u32)> = [(0, 0, n0), (one, n0, rest.len() as u32)].into_iter().filter(|r| r.2 > 0).collect();
+            ([full, rest].concat(), runs)
+        } else {
+            crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes])
+        };
+        // (and the same in each shadow cascade: its nodes that need the full pipeline first, `shadow_full` of them)
+        let mut shadow_full = [0usize; 4];
+        let shadow_sorted: Vec<Node> = {
+            let mut v = f.shadow_nodes[..n_snodes].to_vec();
+            for c in 0..4 {
+                let a = (f.shadow_node_first[c] as usize).min(n_snodes);
+                let e = (a + f.shadow_node_counts[c] as usize).min(n_snodes);
+                let (full, rest): (Vec<Node>, Vec<Node>) = v[a..e].iter().partition(|n| crate::terrain::Terrain::variant(n) == 0);
+                shadow_full[c] = full.len();
+                v[a..a + full.len()].copy_from_slice(&full);
+                v[a + full.len()..e].copy_from_slice(&rest);
+            }
+            v
+        };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -1808,7 +1834,7 @@ impl Renderer {
             slotted = Some([
                 Self::slot_nodes(s, f.planets, &terrain_sorted, &mut bake),
                 Self::slot_nodes(s, f.planets, &water_sorted, &mut bake),
-                Self::slot_nodes(s, f.planets, &f.shadow_nodes[..n_snodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &shadow_sorted, &mut bake),
             ]);
             if !bake.is_empty() {
                 // the list ends with a node without a place (see shape_bake.wgsl)
@@ -1821,7 +1847,7 @@ impl Renderer {
         }
         let (nodes_up, wnodes_up, snodes_up): (&[Node], &[Node], &[Node]) = match &slotted {
             Some(s) => (&s[0], &s[1], &s[2]),
-            None => (&terrain_sorted, &water_sorted, &f.shadow_nodes[..n_snodes]),
+            None => (&terrain_sorted, &water_sorted, &shadow_sorted),
         };
         if n_nodes > 0 {
             q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(nodes_up));
@@ -1963,13 +1989,22 @@ impl Renderer {
             if n_cnodes > 0 {
                 // (ground agent) without the volcano code when no node of the cascade is near one (see Terrain::variant)
                 // (vegetation: and without the river deltas' code when none is near one either, see Terrain::variant)
-                let cn = &f.shadow_nodes[first_cnode..first_cnode + n_cnodes];
-                let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else if cn.iter().all(|n| crate::terrain::Terrain::variant(n) != 0) { 2 } else { 0 };
-                pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
+                // (ground agent: the nodes that need the full pipeline come first in each cascade, drawn with it, see above)
+                let nf = shadow_full[c].min(n_cnodes);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
-                draws += 1;
+                if nf > 0 {
+                    pass.set_pipeline(&self.p_terrain_shadow[0][f.shaped as usize]);
+                    pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + nf) as u32);
+                    draws += 1;
+                }
+                if nf < n_cnodes {
+                    let cn = &shadow_sorted[first_cnode + nf..first_cnode + n_cnodes];
+                    let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else { 2 };
+                    pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
+                    pass.draw_indexed(0..self.grid_index_count, 0, (first_cnode + nf) as u32..(first_cnode + n_cnodes) as u32);
+                    draws += 1;
+                }
             }
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_bind_group(3, &self.bg_vegtex, &[]);

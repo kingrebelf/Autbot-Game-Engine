@@ -207,7 +207,9 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32,
     let st = (vn(vec2f(s * 2.2, yb * 0.15), 420u) * 0.5 + 0.5) * (vn(vec2f(s * 0.5, yb * 0.08), 421u) * 0.5 + 0.5);
     c *= 1.0 - 0.3 * smoothstep(0.3, 0.6, st) * (1.0 - flat_up);
     // grey and orange lichen above the spray, black lichen just over it, then the wet rock and the weed
-    let dry = smoothstep(splash + 1.5, splash + 4.0, y);
+    // (none of the lichen, lime or turf where no light reaches: a cave's passage is dark in its vertex colour)
+    let lit = smoothstep(0.03, 0.15, max(base.x, max(base.y, base.z)));
+    let dry = smoothstep(splash + 1.5, splash + 4.0, y) * lit;
     let grey = smoothstep(0.1, 0.5, vn(vec2f(s * 0.4, yb * 0.4), 431u)) * smoothstep(splash + 4.0, splash + 10.0, y);
     c = mix(c, vec3f(0.40, 0.41, 0.38), 0.3 * grey);
     let orange = smoothstep(0.45, 0.75, vn(vec2f(s * 1.3, yb * 1.3), 430u) + 0.3 * g) * dry * (1.0 - smoothstep(splash + 10.0, splash + 24.0, y));
@@ -223,7 +225,7 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32,
     let drip = col * smoothstep(1.0 - (0.3 + 0.7 * hashf(i32(floor(s * 1.6)), i32(bi), 442u)), 1.0, bf) * (1.0 - flat_up);
     // (in patches where the birds sit, not along every ledge)
     let roost = smoothstep(0.1, 0.5, vn(vec2f(s * 0.12, yb * 0.2), 443u));
-    let lime = guano * roost * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
+    let lime = lit * guano * roost * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
     c = mix(c, vec3f(0.74, 0.73, 0.66), clamp(lime, 0.0, 0.9));
     // turf on the flats, where the place is mild (the rock's own place; below 0: the camera's)
     let temp = select(temp_in, G.season_c.w, temp_in < 0.0);

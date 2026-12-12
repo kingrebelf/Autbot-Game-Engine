@@ -2,6 +2,7 @@
 
 mod agent;
 mod arches;
+mod caves;
 mod seastacks;
 mod delta;
 mod architect;

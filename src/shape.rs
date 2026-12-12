@@ -275,6 +275,10 @@ pub struct FieldQ {
     pub f: f32,
     /// share of dune country here (the biomes' `dunes`, blended like the rest)
     pub dune: f32,
+    /// (ground agent) how much the climate here dissolves limestone into karst (wet and not frozen), and how much of
+    /// that is tower karst (warm and wet); 0 on a body without per-biome rules
+    pub karst: f32,
+    pub tower: f32,
 }
 
 /// A body's compiled shape (see `ShapeRules`).
@@ -297,6 +301,9 @@ pub struct Shape {
     pub flat_kn: (i32, u32),
     /// per climate cell: relief, ruggedness, mountains, valleys (as ratios to the folded values), flatness, cliffiness, slope cap, dunes
     pub lut: Option<Vec<[u16; 8]>>,
+    /// (ground agent) the home site of a showcase or home-forest climate (unit vector) and the body's radius; radius 0
+    /// without one. Karst keeps out of the land round it (`karst_home`).
+    pub home: [f32; 4],
 }
 
 impl Shape {
@@ -310,7 +317,7 @@ impl Shape {
         // a class the body switches off (0) can still be switched on by a biome: fold the largest value then
         let fold_of = |k: usize| if base[k] > 0.0 { base[k] } else { per.iter().flatten().map(|v| v[k]).fold(0.0f32, f32::max) };
         let fold = [fold_of(K_RELIEF), fold_of(K_RUG), fold_of(K_MTN), fold_of(K_VAL), base[K_VWIDTH]];
-        let mut s = Shape { rules: rules.clone(), base, per, fold, field: false, flat: base[K_FLAT], cliff: base[K_CLIFF], tcap: tcap_of(&base), kappa: 0.0, flat_kn: wavelength_to_kn((radius as f32 * 0.025).max(3000.0)), lut: None };
+        let mut s = Shape { rules: rules.clone(), base, per, fold, field: false, flat: base[K_FLAT], cliff: base[K_CLIFF], tcap: tcap_of(&base), kappa: 0.0, flat_kn: wavelength_to_kn((radius as f32 * 0.025).max(3000.0)), lut: None, home: [0.0; 4] };
         s.field = s.needs_field();
         Ok(s)
     }
@@ -431,8 +438,15 @@ impl Shape {
         }
         let f = cf[2];
         let fm = Self::flat_mul(f, c[0]);
+        // (karst: rain soaks into limestone and dissolves it where the ground is not frozen; towers where it is warm too)
+        let mut karst = 0.0;
+        let mut tower = 0.0;
+        if cf[0] >= 0.0 {
+            karst = smoothstep(0.30, 0.50, cf[1]) * smoothstep(0.12, 0.25, cf[0]);
+            tower = karst * smoothstep(0.62, 0.78, cf[0]) * smoothstep(0.50, 0.70, cf[1]);
+        }
         // (a sand sea is smooth between its dunes: most of the hummocks go where the dunes are)
-        FieldQ { rel: a[0], rug: a[1] * fm * (1.0 - 0.85 * c[3]), mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f, dune: c[3] }
+        FieldQ { rel: a[0], rug: a[1] * fm * (1.0 - 0.85 * c[3]), mtn: a[2] * fm, val: a[3], cliff: c[1], tcap: c[2], f, dune: c[3], karst, tower }
     }
 
     /// The shaped height of a place. `zl` = the body's zero level. Twin of `shape_apply` in planet.wgsl.
@@ -597,7 +611,61 @@ impl Shape {
                 o += add;
             }
         }
+        if q.karst > 0.0 {
+            // (ground agent) Karst: where rain soaks into limestone (`limestone`, the rock map of `BodyData::rock_kind`)
+            // it dissolves the rock from below. In regions of it (a 16 km noise), away from the rivers, the ground is
+            // pitted with dolines, smooth bowls 30 to 80 m across and a third as deep, in most 128 m cells; one in eight
+            // is a collapse sinkhole instead, its walls sheer from the rim, and where it is warm that one is a cenote, its
+            // floor flooded (the water is the ground's colour, terrain.wgsl). Where it is warm and wet as well, groups of
+            // limestone towers stand on the plain (a 4 km noise): one in most 256 m cells, 80 to 150 m across and 70 to
+            // 220 m high, near-sheer sides under a domed top, frayed in plan, a scree toe at the foot.
+            let open = smoothstep(2.0, 10.0, a0) * (1.0 - smoothstep(1.0, 6.0, cut));
+            // (the region first: the rock map's four noises only inside one)
+            let reg = q.karst * open * smoothstep(0.15, 0.4, vnoise3(p, 1, 14, seed ^ 0xca51).x) * self.karst_home(p);
+            let mut k = 0.0;
+            if reg > 0.0 {
+                k = reg * smoothstep(0.35, 0.75, limestone(p, seed));
+            }
+            if k > 0.0 {
+                let mut add = 0.0;
+                let dc = karst_cell(p, 7, seed ^ 0xca55);
+                if dc.y < 0.8 * k {
+                    let r = 0.12 + 0.2 * dc.z;
+                    let x = dc.x / r;
+                    let mut pit = 40.0 * r * (1.0 - x * x).max(0.0) * (1.0 - x * x).max(0.0);
+                    if dc.w < 0.125 {
+                        // (a collapse sinkhole: 14 to 26 m deep)
+                        pit = (6.0 + 64.0 * r) * (1.0 - smoothstep(0.82, 1.0, x));
+                    }
+                    add -= pit;
+                }
+                let tw = q.tower * k * smoothstep(-0.2, 0.25, vnoise3(p, 1, 12, seed ^ 0xca52).x);
+                if tw > 0.0 {
+                    let tc = karst_cell(p, 8, seed ^ 0xca53);
+                    if tc.y < 0.85 {
+                        let r = 0.16 + 0.14 * tc.z;
+                        let x = tc.x / r * (1.0 + 0.12 * vnoise3(p, 1, 5, seed ^ 0xca54).x);
+                        let x2 = x * x;
+                        let hh = tw * (70.0 + 150.0 * tc.w) * (1.0 + 0.1 * vnoise3(p, 1, 6, seed ^ 0xca56).x);
+                        let tp = (1.0 - x2 * x2).max(0.0).powf(0.5) + 0.1 * (1.0 - smoothstep(0.9, 1.5, x));
+                        add += hh * tp;
+                    }
+                }
+                o += add;
+            }
+        }
         o
+    }
+
+    /// (ground agent) Karst keeps out of the land round a showcase's or a home forest's home site, which stays as it
+    /// was (`universe::HOME_KEEP`): 0 there, 1 from 17 km out. Twin of karst_home in planet.wgsl.
+    pub fn karst_home(&self, p: WPos) -> f32 {
+        if self.home[3] <= 0.0 {
+            return 1.0;
+        }
+        let d = p.to_d();
+        let up = (d / d.length()).as_vec3();
+        smoothstep(14000.0, 17000.0, (up - Vec3::new(self.home[0], self.home[1], self.home[2])).length() * self.home[3])
     }
 
     /// The knobs in effect, for `get_body` and the `planet shape` command.
@@ -608,6 +676,40 @@ impl Shape {
         v["biomes"] = serde_json::Value::Object(self.per.iter().enumerate().filter_map(|(i, f)| f.as_ref().map(|f| (BIOMES[i].name.to_string(), json(f)))).collect());
         v
     }
+}
+
+/// (ground agent) The limestone share of the rock map at a place (the second weight of `BodyData::rock_kind`).
+/// Twin of limestone in planet.wgsl.
+pub fn limestone(p: WPos, seed: u32) -> f32 {
+    let u = vnoise3(p, 1, 15, seed ^ 0x51).x + 0.35 * vnoise3(p, 1, 13, seed ^ 0x52).x;
+    let v = vnoise3(p, 1, 15, seed ^ 0x53).x + 0.35 * vnoise3(p, 1, 13, seed ^ 0x54).x;
+    smoothstep(-0.05, 0.05, u) * (1.0 - smoothstep(-0.05, 0.05, v))
+}
+
+/// (ground agent) The nearest karst feature (a doline, a tower) on a lattice of 2^n m cells with one in each cell:
+/// (its distance in cells, three numbers 0..1 of it). Twin of karst_cell in planet.wgsl.
+pub fn karst_cell(p: WPos, n: u32, seed: u32) -> glam::Vec4 {
+    let (c, f) = lattice(p, 1, n, glam::IVec3::ZERO);
+    let base = glam::IVec3::new(if f.x < 0.5 { -1 } else { 0 }, if f.y < 0.5 { -1 } else { 0 }, if f.z < 0.5 { -1 } else { 0 });
+    let mut best = 9.0;
+    let mut bc = c;
+    for dz in [0, 1] {
+        for dy in [0, 1] {
+            for dx in [0, 1] {
+                let off = base + glam::IVec3::new(dx, dy, dz);
+                let cc = c + off;
+                let h = crate::procgen::hash3(cc.x, cc.y, cc.z, seed);
+                let jit = Vec3::new((h & 0x3ff) as f32, ((h >> 10) & 0x3ff) as f32, ((h >> 20) & 0x3ff) as f32) * (0.5 / 1023.0) + 0.25;
+                let d = (off.as_vec3() + jit - f).length();
+                if d < best {
+                    best = d;
+                    bc = cc;
+                }
+            }
+        }
+    }
+    let h = crate::procgen::hash3(bc.x, bc.y, bc.z, seed ^ 0x6b1d);
+    glam::Vec4::new(best, (h & 255) as f32 * (1.0 / 255.0), ((h >> 8) & 255) as f32 * (1.0 / 255.0), ((h >> 16) & 255) as f32 * (1.0 / 255.0))
 }
 
 /// A point with its distance along the polar axis shrunk eightfold, for noises stretched along the meridian (the
@@ -675,6 +777,78 @@ impl BodyData {
         false
     }
 
+    /// (ground agent) The karst at a place, if any (see `Shape::field_extra`): (its share 0..1, how much of it is warm
+    /// tower karst 0..1, the feature the place is on: "tower", "cenote", "sinkhole", "doline" or "", the height they add
+    /// here, negative in a pit). For `query_terrain`.
+    pub fn karst_at(&self, p: WPos, up: Vec3) -> Option<(f32, f32, &'static str, f32)> {
+        let sh = self.shape.as_ref().filter(|s| s.field)?;
+        let s = self.height_layers(p, up, u32::MAX);
+        let q = sh.field_q(sh.field_cf(self, p, up, s.land()));
+        if q.karst <= 0.0 {
+            return None;
+        }
+        let a0 = sh.field_apply(self.zero_level(), &s, &q) - self.zero_level();
+        let open = smoothstep(2.0, 10.0, a0) * (1.0 - smoothstep(1.0, 6.0, s.hr - s.h));
+        let k = q.karst * open * smoothstep(0.35, 0.75, limestone(p, self.seed)) * smoothstep(0.15, 0.4, vnoise3(p, 1, 14, self.seed ^ 0xca51).x) * sh.karst_home(p);
+        if k <= 0.0 {
+            return None;
+        }
+        let mut what = "";
+        let dc = karst_cell(p, 7, self.seed ^ 0xca55);
+        if dc.y < 0.8 * k && dc.x < 0.12 + 0.2 * dc.z {
+            what = if dc.w >= 0.125 { "doline" } else if q.tower > 0.1 { "cenote" } else { "sinkhole" };
+        }
+        let tw = q.tower * k * smoothstep(-0.2, 0.25, vnoise3(p, 1, 12, self.seed ^ 0xca52).x);
+        let tc = karst_cell(p, 8, self.seed ^ 0xca53);
+        if tw > 0.0 && tc.y < 0.85 && tc.x < (0.16 + 0.14 * tc.z) * 1.1 {
+            what = "tower";
+        }
+        let h0 = sh.field_apply(self.zero_level(), &s, &q);
+        let dh = sh.field_extra(self.seed, self.zero_level(), p, &q, s.hr - s.h, h0) - sh.field_extra(self.seed, self.zero_level(), p, &FieldQ { karst: 0.0, ..q }, s.hr - s.h, h0);
+        Some((k, q.tower, what, dh))
+    }
+
+    /// (ground agent) Whether karst may reach a terrain node (its nine points `dirs` and their heights `hs`, `arc` its
+    /// width in metres): (karst, towers). Karst where the climate at one of the points comes within reach of wet
+    /// ground and the limestone and karst-region noises of `Shape::field_extra` come within reach of their thresholds
+    /// there; towers where it is warm and wet too. None in nodes over 10 km wide (the shader fades karst out by then).
+    /// The nodes no karst reaches are drawn by the pipelines without that
+    /// code (VOLC_CODE off, see `Terrain::node_bounds`).
+    pub fn karst_near(&self, dirs: &[DVec3; 9], hs: &[f32; 9], arc: f64) -> (bool, bool) {
+        let Some(sh) = &self.shape else { return (false, false) };
+        if !sh.field || sh.lut.is_none() {
+            return (false, false);
+        }
+        // (a node this wide is some 10 km off or more, where the shader has faded the towers and pits out: it keeps the
+        // lean pipelines)
+        if arc > 2500.0 {
+            return (false, false);
+        }
+        // (the 8 and 32 km noises of the rock map and the 16 km one of the regions change by at most this much over the node)
+        let sl = 0.02 + arc as f32 / 12000.0;
+        let (mut karst, mut tower) = (false, false);
+        for (i, d) in dirs.iter().enumerate() {
+            let p = WPos::from_d(*d * self.radius);
+            let cf = sh.field_cf(self, p, d.as_vec3(), hs[i]);
+            if cf[0] < 0.0 || cf[1] < 0.27 || cf[0] < 0.10 {
+                continue;
+            }
+            // (none round the home forest, see `Shape::karst_home`)
+            if sh.home[3] > 0.0 && (d.as_vec3() - Vec3::new(sh.home[0], sh.home[1], sh.home[2])).length() * sh.home[3] < 14000.0 - arc as f32 {
+                continue;
+            }
+            let s = self.seed;
+            let u = vnoise3(p, 1, 15, s ^ 0x51).x + 0.35 * vnoise3(p, 1, 13, s ^ 0x52).x;
+            let v = vnoise3(p, 1, 15, s ^ 0x53).x + 0.35 * vnoise3(p, 1, 13, s ^ 0x54).x;
+            if u < -0.05 - sl || v > 0.05 + sl || vnoise3(p, 1, 14, s ^ 0xca51).x < 0.15 - sl {
+                continue;
+            }
+            karst = true;
+            tower = tower || (cf[0] > 0.59 && cf[1] > 0.47);
+        }
+        (karst, tower)
+    }
+
     /// Second step of a `shape` block, after `with_biomes`: the per-biome table (it needs to know
     /// which biome holds which climate cell) and the strength of the slope cap, measured on this planet.
     pub fn finish_shape(mut self) -> BodyData {
@@ -686,12 +860,25 @@ impl BodyData {
         let mut sh = (*sh).clone();
         sh.kappa = 0.0;
         sh.lut = None;
+        sh.home = [0.0; 4];
+        if let Some(c) = &self.climate {
+            // (as the GPU has it: Climate::gpu_showcase)
+            let g = c.gpu_showcase();
+            if g[3] > 0.0 {
+                sh.home = [g[0], g[1], g[2], self.radius as f32];
+            }
+        }
         if let Some(c) = &self.climate {
             sh = sh.with_cells(&c.cell_biome);
         }
         sh.field = sh.needs_field();
         if sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[7] > 0)) {
             self.max_height += 220.0;
+        }
+        // (karst towers and pits, where the climate dissolves limestone: anywhere on a body with the table)
+        if sh.lut.is_some() {
+            self.max_height += 270.0;
+            self.min_height -= 30.0;
         }
         // (buttes on the tablelands of a canyon biome)
         if sh.cliff <= 2.0 && sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[5] > quant(2.0))) {
@@ -1000,7 +1187,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x302cf85ca61a2140), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs)
+        ("biomes", 0xe5c15f327b0c71c0), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs)
     ];
 
     #[test]
@@ -1167,6 +1354,10 @@ mod tests {
             }
             out
         };
+        for (rust, shader) in [("pub fn limestone(", "fn limestone("), ("pub fn karst_cell(", "fn karst_cell(")] {
+            let (a, b) = (numbers(cpu, rust, "\n}\n"), numbers(wgsl, shader, "\n}\n"));
+            assert!(a.len() > 5 && a == b, "{rust} in shape.rs and {shader} in planet.wgsl differ:\n{a:?}\n{b:?}");
+        }
         for (rust, shader) in [("pub fn flat_mul(", "fn flat_mul("), ("pub fn field_q(", "fn shape_q("), ("pub fn field_apply(", "fn shape_apply("), ("pub fn field_extra(", "fn shape_extra(")] {
             let (a, b) = (numbers(cpu, rust, "\n    }\n"), numbers(wgsl, shader, "\n}\n"));
             assert!(a.len() > 5 && a == b, "{rust} in shape.rs and {shader} in planet.wgsl differ:\n{a:?}\n{b:?}");
@@ -1206,8 +1397,8 @@ mod tests {
             b.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| l.split("//").next().unwrap().split(',').map(|x| x.to_string()).collect::<Vec<_>>()).filter_map(|x| x.split(':').next().map(|n| n.trim().trim_start_matches("pub ").to_string()).filter(|n| !n.is_empty() && !n.contains('{') && x.contains(':'))).collect()
         };
         assert_eq!(fields(cpu, "pub struct Sums {"), fields(wgsl, "struct LayerSums {"));
-        assert_eq!(fields(cpu, "pub struct FieldQ {"), ["rel", "rug", "mtn", "val", "cliff", "tcap", "f", "dune"]);
-        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };"));
+        assert_eq!(fields(cpu, "pub struct FieldQ {"), ["rel", "rug", "mtn", "val", "cliff", "tcap", "f", "dune", "karst", "tower"]);
+        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32, karst: f32, tower: f32 };"));
         assert!(terrain.contains("shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q)"));
         assert_eq!(crate::renderer::PLANETS_SIZE % 16, 0);
         assert!(crate::renderer::PLANETS_SIZE <= 65536, "the planets block must stay within the smallest uniform buffer limit");
