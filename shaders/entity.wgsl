@@ -3,7 +3,7 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock)
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -990,7 +990,11 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let ay = normalize(e.model[1].xyz);
         let az = normalize(e.model[2].xyz);
         let q = i.rel - e.model[3].xyz;
-        m = sea_rock(vec3f(dot(q, ax), dot(q, ay), dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z, e.params.w);
+        // (a fallen block's origin is its middle: the colour's alpha carries how far that is over the water)
+        let ly = dot(q, ay) + e.color.a - 1.0;
+        m = sea_rock(vec3f(dot(q, ax), ly, dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z, e.params.w);
+        // (no snow lies on the rock the spray wets: none on a block in the surf or a ledge at the water line)
+        g_place_snow = G.season_c.y * smoothstep(0.5 * e.params.y, e.params.y, ly);
     }
     switch mid {
         case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }

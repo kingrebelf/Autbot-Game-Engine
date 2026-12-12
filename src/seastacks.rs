@@ -451,6 +451,96 @@ impl Stack {
     }
 }
 
+/// Shapes of fallen block (`block_mesh`).
+pub const BLOCKS: usize = 4;
+
+/// A block fallen from a stack or a sea arch, lying in the shallows at its foot: angular rock broken along its
+/// joints, partly under water.
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    /// its middle, body frame
+    pub centre: DVec3,
+    /// its axes (tumbled as it fell)
+    pub ex: DVec3,
+    pub up: DVec3,
+    pub ez: DVec3,
+    /// half-sizes along its axes, metres
+    pub half: Vec3,
+    /// how high its middle stands over the water, metres (entity.wgsl sea_rock: the water line on it)
+    pub above: f32,
+    pub variant: u8,
+    pub tint: [f32; 3],
+    pub temp: f32,
+}
+
+impl Block {
+    pub fn frame(&self) -> (DMat3, Vec3) {
+        (DMat3::from_cols(self.ex, self.up, self.ez), self.half)
+    }
+}
+
+/// A fallen block in unit space (about -1..1 each way): a solid cut by the planes of its joints and of the
+/// breaks across them, flat faces meeting at sharp edges with a few corners knocked off.
+pub fn block_mesh(v: usize) -> Mesh {
+    let seed = 0xb10c + v as u32 * 53;
+    let r = |k: u32| rnd(seed, k) * 2.0 - 1.0;
+    let mut planes: Vec<(Vec3, f32)> = vec![];
+    // the six joint faces, each a little out of square
+    for (i, a) in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z].into_iter().enumerate() {
+        let k = i as u32 * 4;
+        let n = (a + Vec3::new(r(k), r(k + 1), r(k + 2)) * 0.35).normalize();
+        planes.push((n, 0.88 + 0.14 * r(k + 3)));
+    }
+    // breaks that take off edges and corners
+    for i in 0..9u32 {
+        let k = 40 + i * 4;
+        let n = Vec3::new(r(k), r(k + 1), r(k + 2)).normalize_or_zero();
+        if n == Vec3::ZERO {
+            continue;
+        }
+        let corner = n.x.abs() + n.y.abs() + n.z.abs();
+        planes.push((n, corner * (0.5 + 0.25 * rnd(seed, k + 3)).min(0.95)));
+    }
+    let g = 7usize;
+    let mut m = Mesh::default();
+    let at = |face: usize, i: usize, j: usize| -> Vec3 {
+        let (u, w) = (i as f32 / g as f32 * 2.0 - 1.0, j as f32 / g as f32 * 2.0 - 1.0);
+        let d = match face {
+            0 => Vec3::new(1.0, u, w),
+            1 => Vec3::new(-1.0, w, u),
+            2 => Vec3::new(w, 1.0, u),
+            3 => Vec3::new(u, -1.0, w),
+            4 => Vec3::new(u, w, 1.0),
+            _ => Vec3::new(w, u, -1.0),
+        }
+        .normalize();
+        let t = planes.iter().filter(|(n, _)| n.dot(d) > 1e-3).map(|(n, dd)| dd / n.dot(d)).fold(f32::MAX, f32::min);
+        // (the faces a little rough)
+        d * t * (1.0 + 0.012 * vnoise(d * 6.0, seed + 1))
+    };
+    for face in 0..6 {
+        for i in 0..g {
+            for j in 0..g {
+                let (a, b, c, d) = (at(face, i, j), at(face, i + 1, j), at(face, i + 1, j + 1), at(face, i, j + 1));
+                let mut n = (c - a).cross(d - b).normalize_or_zero();
+                if n.dot(a + c) < 0.0 {
+                    n = -n;
+                }
+                let shade = 0.5 + 0.06 * vnoise((a + c) * 2.0, seed + 2);
+                let col = Vec3::splat(shade);
+                let idx: Vec<u32> = [a, b, c, d].iter().map(|p| m.vert(*p, n, col, 1.0, [p.x + p.z, p.y], MAT_SOLID, 1.0)).collect();
+                m.quad(idx[0], idx[1], idx[2], idx[3]);
+            }
+        }
+    }
+    orient(&mut m, 0, |_| Vec3::ZERO);
+    m
+}
+
+pub fn block_name(variant: usize) -> String {
+    format!("seablock:{variant}")
+}
+
 /// The colour of a region's rock as albedo (the terrain's rock colours times its grey rock texture; see `rock_mul`
 /// in terrain.wgsl), for the grey stack and sea-arch meshes.
 pub fn rock_tint(body: &BodyData, dir: DVec3) -> [f32; 3] {
@@ -548,6 +638,53 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
         stage(5);
         let along = up.cross(land).normalize();
         let tint = rock_tint(body, dir_at(off));
+        let temp_at = |d: DVec3| crate::settings::place_temp(body.climate.as_ref().map(|c| c.point(body, WPos::from_d(d * r), d.as_vec3(), sea).temp), d.y as f32);
+        // blocks fallen from the rock into the shallows round its foot: `spot(k, reach)` where block k lies (cell
+        // offset), clear of the rock by `reach`. Each stands partly out of the water, its top 0.3 to 1 m over it
+        // (deeper water takes a bigger block); one that would lie almost all under water is left out.
+        let fall = |out: &mut Cell, n: u32, seed: u32, scale: f32, temp: f32, spot: &dyn Fn(u32, f32) -> DVec3| {
+            for k in 0..n {
+                let q = |i: u32| rnd(seed, k * 16 + i);
+                let s = (0.8 + 1.6 * q(1).powf(1.5)) * scale;
+                let mut half = Vec3::new(s * (0.8 + 0.5 * q(2)), s * (0.55 + 0.35 * q(3)), s * (0.7 + 0.5 * q(4)));
+                let o = spot(k, half.x.max(half.z));
+                let g = height(o);
+                let wd = sea - g;
+                if !(0.25..4.2).contains(&wd) {
+                    continue;
+                }
+                // (a share of it sunk in the floor)
+                let sink = 0.12 + 0.22 * q(5);
+                let need = (wd + 0.3 + 0.7 * q(6)) / (2.0 * (1.0 - sink));
+                if need > half.y {
+                    if need > 2.8 {
+                        continue;
+                    }
+                    let f = (need / half.y).sqrt();
+                    half = Vec3::new(half.x * f, need, half.z * f);
+                }
+                let mid = g - sink * 2.0 * half.y + half.y;
+                let above = mid - sea;
+                if above + half.y < 0.25 + 0.2 * half.y {
+                    continue;
+                }
+                let d = dir_at(o);
+                let c = d * (r + mid as f64);
+                if out.blocks.iter().any(|b| b.centre.distance(c) < (b.half.x.max(b.half.z) + half.x.max(half.z)) as f64 * 0.85) {
+                    continue;
+                }
+                // (lying as it fell: any way round, tipped up to about 25 degrees)
+                let tx = (ex - d * d.dot(ex)).normalize();
+                let tz = tx.cross(d);
+                let a = q(7) as f64 * std::f64::consts::TAU;
+                let x1 = tx * a.cos() + tz * a.sin();
+                let z1 = x1.cross(d);
+                let upv = (d + z1 * ((q(8) as f64 - 0.5) * 0.9) + x1 * ((q(9) as f64 - 0.5) * 0.9)).normalize();
+                let bx = (x1 - upv * upv.dot(x1)).normalize();
+                let bz = bx.cross(upv);
+                out.blocks.push(Block { centre: c, ex: bx, up: upv, ez: bz, half, above, variant: (hash(seed, k * 16 + 10) % BLOCKS as u32) as u8, tint, temp });
+            }
+        };
         let place = |o: DVec3, out: &mut Cell, n: u32, stump: bool| -> bool {
             let d = dir_at(o);
             let floor = height(o);
@@ -582,8 +719,15 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
             let sz = sx.cross(d).normalize();
             let sx = d.cross(sz).normalize();
             let seaward = (-land - d * d.dot(-land)).normalize_or_zero();
-            let temp = crate::settings::place_temp(body.climate.as_ref().map(|c| c.point(body, WPos::from_d(d * r), d.as_vec3(), sea).temp), d.y as f32);
+            let temp = temp_at(d);
             out.stacks.push(Stack { base: d * (r + sea as f64), ex: sx, up: d, ez: sz, radius: rad, height: hgt, variant: v as u8, tint, sea: seaward, temp });
+            // (more and bigger blocks round a bigger stack)
+            let nb = (5.0 + rad * 0.6).min(18.0) as u32;
+            fall(out, nb, id ^ n.wrapping_mul(0x9e37) ^ 0xb10c, (0.7 + 0.03 * rad).min(1.4), temp, &|k, reach| {
+                let a = rnd(id ^ 0xfa11, n * 64 + k) as f64 * std::f64::consts::TAU;
+                let dist = rad as f64 * (1.12 + 0.5 * rnd(id ^ 0xfa12, n * 64 + k).powf(1.5) as f64) + reach as f64;
+                o + (ex * a.cos() + ez * a.sin()) * dist
+            });
             true
         };
         let mut made = false;
@@ -603,6 +747,15 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
                     let ez2 = along.cross(d).normalize();
                     out.arches.push(Arch { base: d * (r + sea as f64 - 0.3), ex: along, up: d, ez: ez2, span, variant: variant as u8, sea: true, tint });
                     made = true;
+                    // blocks fallen from it along both sides, most under the piers
+                    let t = s.thick * span;
+                    fall(out, (6.0 + span * 0.4).min(18.0) as u32, id ^ 0xa4c, (0.6 + 0.03 * span).min(1.3), temp_at(d), &|k, reach| {
+                        let u = rnd(id ^ 0xa4d, k) * 2.0 - 1.0;
+                        let x = u.signum() * (s.a + (1.0 - s.a) * u.abs().powf(0.7)) * 0.95 * hl;
+                        let side = if rnd(id ^ 0xa4e, k) < 0.5 { -1.0 } else { 1.0 };
+                        let z = side * (0.5 * t + reach + 2.5 * rnd(id ^ 0xa4f, k));
+                        off + along * x as f64 + ez2 * z as f64
+                    });
                 }
                 span *= 0.75;
             }
@@ -667,6 +820,14 @@ mod tests {
                     assert!(!m.indices.is_empty() && m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
                     let (lo, hi) = m.bounds();
                     assert!(lo.y >= -0.6 && hi.y <= 1.1 && hi.x < 2.0, "variant {v}: {lo:?} {hi:?}");
+                }
+                // the fallen blocks: closed, faces outwards, about 2 across
+                if lod == 0 && v < BLOCKS {
+                    let m = block_mesh(v);
+                    let (lo, hi) = m.bounds();
+                    assert!(lo.min_element() > -1.6 && hi.max_element() < 1.6 && hi.y - lo.y > 1.0, "block {v}: {lo:?} {hi:?}");
+                    let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+                    assert!(m.indices.chunks(3).all(|t| { let mid = (p(t[0]) + p(t[1]) + p(t[2])) / 3.0; (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(mid) >= 0.0 }), "block {v} faces in");
                 }
                 // the cap faces up
                 let m = mesh(v, lod);

@@ -221,15 +221,20 @@ ragged stump), each cut by five to seven flat joint faces that step out and in a
 beds (some faces run on through), so the faces overhang, meeting in rounded arrises with chipped corners; beds of
 uneven thickness that dip a little one way and wander, with ledges over recessed soft beds that pinch out round the
 stack, flutes down the faces, rounded erosion, a wave-cut notch under a sharp roof at the water line, and a top
-that steps down in whole beds, flat shaded at the joints and ledges. Fallen blocks lie round the foot where the
-water is shallow (`arches::clear_tile`). A sea arch's fin is cut the same way: a squarer section, dipping beds with
-ledges that pinch out, blocks between joints stepping in and out on each wall, and its top and sloping ends in bed
-steps. The colour is the region's rock (`BodyData::rock_kind`, the terrain's rock colours, a little
+that steps down in whole beds, flat shaded at the joints and ledges. Blocks fallen from a stack or a sea arch lie in
+the shallows round its foot (`seastacks::Block`, placed with it, more and bigger round a bigger stack): angular
+solids cut by tilted joint planes with knocked-off corners (`block_mesh`), tumbled up to about 25 degrees, sunk a
+little in the floor and standing partly out of the water (deeper water takes a bigger block; one that would lie
+almost all under water, or in water over 4.2 m, is left out), drawn with the sea-rock material so they are wet and
+dark at the water line. A sea arch's fin is cut the same way: a squarer section, dipping beds with a ledge cut
+back at every bed's foot (deep over soft beds), blocks between joints standing a little in or out on each wall
+and eased into each other, and a worn, slightly rounded top and sloping ends broken in uneven steps
+(`arches::sea_top`: a fifth to a half of a bed high, sloping treads, rounded noses, the ends eroded in hollows and spurs), which walkers stand on. The colour is the region's rock (`BodyData::rock_kind`, the terrain's rock colours, a little
 darker); entity.wgsl `sea_rock` textures it (and the piers of sea arches) in the entity's own frame: bed partings,
 staggered joints and long rifts, grain, streaks down the faces, the wet rock up to a splash line that rises with the
 wind (entity params.y, metres) with a band of weed at the foot and black lichen over it, orange and grey lichen
 above, sea-bird lime on the ledges and streaked down from them (params.z, by stack), and turf on the flats where the
-stack's own place is mild (`Stack::temp`; a sea arch takes the nearest stack's). Snow lies only on the ledges and the top (lighting.wgsl, by the shading normal). The water
+stack's own place is mild (`Stack::temp`; a sea arch takes the nearest stack's). Snow lies only on the ledges and the top (lighting.wgsl, by the shading normal), and none on the rock the spray wets. The water
 shader makes the white water of the twelve stacks and sea-arch piers nearest the camera (`Globals::stacks`,
 water.wgsl `stack_surf`, in the lean water pipeline too): broken water hugging each foot, widest on the seaward face
 where the waves surge against it, and a wake line down the lee, more of both in a stronger wind; any stack further
