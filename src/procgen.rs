@@ -1717,16 +1717,32 @@ impl BodyData {
 
     /// No river delta (`delta::delta_reach`) anywhere on a terrain node, nor its plume (bit 16 of the node's info):
     /// the broad land at the node's points (`River::land`) is above a delta's apex or below its plume, with room for
-    /// what lies between them, or the coast's 32 km field says no delta there (it changes by well under 1e-4 a metre).
+    /// what lies between them, or the coast's 32 km field says no delta there (it changes by well under 1e-4 a metre),
+    /// or no river's line runs near enough.
     pub fn delta_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
             let ks = l.x[0];
             for (dir, r) in dirs.iter().zip(rivers) {
-                let room = 5.0 + 0.3 * arc;
+                // (the broad land is smooth: the river layers' lines and the hills' parts are not in it)
+                let room = 5.0 + 0.05 * arc;
                 if r.land > self.sea_level + 5.7 * ks + room || r.land < self.sea_level - 18.0 * ks - room {
                     continue;
                 }
-                if vnoise3(WPos::from_d(*dir * self.radius), 1, 15, l.x[2].to_bits() ^ 0xde17).x > -0.1 - arc * 1.0e-4 {
+                let p = WPos::from_d(*dir * self.radius);
+                let fr = vnoise3(p, 1, 15, l.x[2].to_bits() ^ 0xde17).x;
+                if fr <= -0.06 - arc * 1.0e-4 {
+                    continue;
+                }
+                // (and near a river's line, as `river_flags` judges it: a fan reaches 1.3 times its widest and the
+                // bends from it, the plume 2.15 times; most coasts in a delta's field have no river mouth near)
+                let wm = 500.0 + 1000.0 * smoothstep(0.1, 0.5, fr + arc * 1.0e-4);
+                let up = dir.as_vec3();
+                let nz = fbm3g(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
+                let g = Vec3::new(nz.y, nz.z, nz.w);
+                let gm0 = (g - up * g.dot(up)).length().max(RIVER_GMIN);
+                // (only the plume reaches out that far, and only off the shore: u past 0.2, see delta_cut)
+                let reach = if r.land - room > self.sea_level + 5.0 * ks - 0.2 * 12.6 * ks { 1.3 } else { 2.2 };
+                if nz.x.abs() <= gm0 * ((reach * wm + 505.0 + arc) * (1.0 + arc / 2048.0)) {
                     return false;
                 }
             }

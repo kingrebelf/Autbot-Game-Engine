@@ -261,9 +261,7 @@ impl Terrain {
         // (13: no alpine range and no crag on it)
         // (16: no river delta reaches it, see delta.rs)
         let dclear = clear || d.delta_clear(corners, &found, arc as f32);
-        // (a delta counts as a volcano for bits 3 and 7: the lean pipelines have no delta code, see renderer::DELTA_OFF)
-        let rare = volc || !dclear;
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !rare) as u32) << 3 | ((if trib_clear && !rare { steps_clear } else { !rare }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -275,20 +273,27 @@ impl Terrain {
     /// its info), 2 without those and the waterfall steps (bits 3 and 7), 3 without the volcanoes only (bit 7 without
     /// bit 3: the full shader keeps the steps, so there bit 7 says no volcano reaches the node). See TRIB_CODE in
     /// planet.wgsl and `node_bounds`.
+    /// (vegetation) The lean ones have no river delta code either (renderer::DELTA_OFF): a node a delta may reach (bit 16
+    /// clear) takes the same pipeline built from a module with the deltas but without the volcanoes: 6 for 1, 4 for 2,
+    /// 5 for 3 (5 is also for frames drawn with one pipeline, see Renderer).
     pub fn variant(n: &Node) -> usize {
-        match (n.info & 8 != 0, n.info & 0x80 != 0) {
+        let v = match (n.info & 8 != 0, n.info & 0x80 != 0) {
             (false, false) => 0,
             (true, false) => 1,
             (true, true) => 2,
             (false, true) => 3,
+        };
+        if n.info & 0x10000 == 0 && v != 0 {
+            return [0, 6, 4, 5][v];
         }
+        v
     }
 
     /// The nodes of each terrain pipeline together, each group nearest first as they came: (the nodes,
     /// [(variant, first, count)] for the groups that have any). One draw per group: drawing runs of the
     /// nearest-first order, switching pipelines between them, cost more than the lean pipelines saved.
     pub fn group_by_variant(nodes: &[Node]) -> (Vec<Node>, Vec<(usize, u32, u32)>) {
-        let mut groups: [Vec<Node>; 4] = Default::default();
+        let mut groups: [Vec<Node>; 7] = Default::default();
         for n in nodes {
             groups[Self::variant(n)].push(*n);
         }

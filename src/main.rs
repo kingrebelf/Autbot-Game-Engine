@@ -706,8 +706,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
         e.forest.resident_tiles(),
         st.terrain_nodes,
         &st.terrain_levels[..top],
-        &st.terrain_pipelines[..4],
-        st.terrain_pipelines[4],
+        &st.terrain_pipelines[..7],
+        st.terrain_pipelines[7],
         st.shadow_nodes
     );
     println!(
