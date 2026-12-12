@@ -459,6 +459,8 @@ var<private> g_wall: f32 = 0.0;
 var<private> g_erg: vec2f = vec2f(0.0);
 // (ground agent) karst here (0..1) and how much of it is warm (tower) karst, 0..1 (shape_extra)
 var<private> g_karst: vec2f = vec2f(0.0);
+// (ground agent) Set from a terrain node's info (bit 30 clear, see Terrain::node_bounds): no karst can reach the node.
+var<private> g_karst_off: bool = false;
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -483,6 +485,11 @@ override STEP_CODE: bool = true;
 // (the terrain's pipelines without the volcanoes are built from modules with VOLC_CODE made a constant,
 // renderer::VOLC_OFF; the water's lean one sets it off as an override. The ergs' dunes are behind it too.)
 override VOLC_CODE: bool = true;
+// (ground agent) The karst's code (shape_extra, the cenotes' water in terrain.wgsl) is only in the terrain pipelines for
+// the nodes karst can reach (Renderer::p_terrain_karst): compiled into the full one it cost about 1 ms even where no
+// karst was drawn (even as an override that was off, so it is a const the karst modules replace,
+// renderer::KARST_OFF). Everywhere else (the water's bed, the other terrain pipelines) the ground is without it.
+const KARST_CODE: bool = false;
 // (and the river deltas and their plumes go with them: a node near a delta takes the full pipeline, see delta.rs)
 override DELTA_CODE: bool = true;
 
@@ -1323,7 +1330,11 @@ fn shape_on(b: u32) -> bool { return SHAPE_CODE && PL.bodies[b].shape0.x != 0.0;
 fn shape_has_lut(b: u32) -> bool { return PL.bodies[b].shape1.z != 0.0; }
 
 // The multipliers of one place (FieldQ in shape.rs); rug and mtn already hold the flatness.
-struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32, karst: f32, tower: f32 };
+struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };
+// (ground agent) The karst's share and its towers' (FieldQ::karst, tower) at the place shape_q worked out last: kept
+// out of ShapeQ, which every terrain pipeline carries through every vertex (two more fields there cost about 1 ms),
+// and only worked out in the karst pipelines (KARST_CODE).
+var<private> g_kq: vec2f = vec2f(0.0);
 
 fn shape_cell_a(c: i32) -> vec4f {
     let u = PL.shape_lut[c];
@@ -1385,11 +1396,12 @@ fn shape_q(b: u32, cf: vec3f) -> ShapeQ {
     // (karst: rain soaks into limestone and dissolves it where the ground is not frozen; towers where it is warm too)
     var karst = 0.0;
     var tower = 0.0;
-    if (cf.x >= 0.0) {
+    if (KARST_CODE && cf.x >= 0.0) {
         karst = smoothstep(0.30, 0.50, cf.y) * smoothstep(0.12, 0.25, cf.x);
         tower = karst * smoothstep(0.62, 0.78, cf.x) * smoothstep(0.50, 0.70, cf.y);
     }
-    return ShapeQ(a.x, a.y * fm * (1.0 - 0.85 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w, karst, tower);
+    g_kq = vec2f(karst, tower);
+    return ShapeQ(a.x, a.y * fm * (1.0 - 0.85 * c.w), a.z * fm, a.w, c.y, c.z, f, c.w);
 }
 
 // The broad land without mountains, hills and river cuts.
@@ -1605,7 +1617,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     // (the camera's distance and the home site first: they are cheap, the noises are not)
     var kf = f32(0);
     var kh = f32(0);
-    if (VOLC_CODE && q.karst > 0.0) {
+    if (KARST_CODE && VOLC_CODE && !g_karst_off && g_kq.x > 0.0) {
         kf = karst_fade(b, p);
         if (kf > f32(0)) { kh = karst_home(b, p); }
     }
@@ -1613,7 +1625,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let keep_l = g_lmin;
         g_lmin = f32(0);
         let open = smoothstep(2.0, 10.0, a0) * (1.0 - smoothstep(1.0, 6.0, cut));
-        let reg = q.karst * open * smoothstep(0.15, 0.4, vnoise3(p, 1, 14u, seed ^ 0xca51u).x) * kh;
+        let reg = g_kq.x * open * smoothstep(0.15, 0.4, vnoise3(p, 1, 14u, seed ^ 0xca51u).x) * kh;
         var k = 0.0;
         if (reg > 0.0) {
             k = reg * smoothstep(0.35, 0.75, limestone(p, seed));
@@ -1632,7 +1644,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
                 pit *= kf;
                 add -= pit;
             }
-            let tw = q.tower * k * smoothstep(-0.2, 0.25, vnoise3(p, 1, 12u, seed ^ 0xca52u).x);
+            let tw = g_kq.y * k * smoothstep(-0.2, 0.25, vnoise3(p, 1, 12u, seed ^ 0xca52u).x);
             if (tw > 0.0) {
                 let tc = karst_cell(p, 8u, seed ^ 0xca53u);
                 if (tc.y < 0.85) {
@@ -1646,7 +1658,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
                 }
             }
             o += add;
-            g_karst = vec2f(k, q.tower);
+            g_karst = vec2f(k, g_kq.y);
         }
         g_lmin = keep_l;
     }
@@ -1708,8 +1720,8 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
 // Node.info.
 const SHAPE_ROW: u32 = 17u;
 const SHAPE_TEXELS: u32 = 289u;
-const SHAPE_NO_SLOT: u32 = 0x3fffu;
-fn node_slot(node: Node) -> u32 { return (node.info >> 17u) & 0x3fffu; }
+const SHAPE_NO_SLOT: u32 = 0x1fffu;
+fn node_slot(node: Node) -> u32 { return (node.info >> 17u) & 0x1fffu; }
 
 // terrain_height with the multipliers handed in (those of a place a step away will do: they change over
 // hundreds of metres).
@@ -1724,7 +1736,7 @@ fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
 struct HeightQ { h: f32, q: ShapeQ };
 fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
     let s = terrain_layers(b, p, up);
-    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0));
+    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
     if (shape_on(b)) {
         o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
         shape_wl(b, o.q);

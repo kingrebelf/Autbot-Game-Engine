@@ -10,7 +10,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - In warm wet limestone, groups of steep limestone towers 70 to 220 m high with domed, wooded tops rise from the
   plain.
 - Cave mouths: dark openings under an overhanging brow at the foot of cliffs, sinkhole and canyon walls and karst
-  towers, in limestone and in canyon-country sandstone. They are seen from outside; you cannot walk in yet.
+  towers, in limestone and in canyon-country sandstone: weathered grey rock with dark water stains down from the
+  brow and moss at the foot, a lopsided opening, the buttress flaring back into the wall. They are seen from outside; you
+  cannot walk in yet.
 - `query_terrain` reports `karst` (share, towers, the feature at the point and its relief) and `cave_mouths` within a
   kilometre (position, facing, width, height, rock) for queries of up to 16 points.
 

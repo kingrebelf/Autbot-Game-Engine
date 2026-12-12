@@ -974,8 +974,9 @@ pub fn shape_help() -> serde_json::Value {
 pub const BAKE_ROW: usize = 17;
 /// Nodes whose multipliers are kept at a time.
 pub const BAKE_SLOTS: usize = 4096;
-/// Marks a node without a place in the table (bits 17..30 of `Node::info`; bit 16 is the river deltas').
-pub const BAKE_NO_SLOT: u32 = 0x3fff;
+/// Marks a node without a place in the table (bits 17..29 of `Node::info`; bit 16 is the river deltas', bit 30 karst's,
+/// see `Terrain::node_bounds`). BAKE_SLOTS must stay under it (test `bake_slots_fit_their_bits`).
+pub const BAKE_NO_SLOT: u32 = 0x1fff;
 
 /// Which place in the table each terrain node has. A node keeps its place while it is drawn; places not
 /// used in the current frame are handed on, the longest unused first to be met.
@@ -1052,6 +1053,25 @@ mod tests {
         assert_eq!(t.slot(k(3)), None);
         t.begin_frame(2);
         assert_eq!(t.slot(k(2)).map(|s| s.1), Some(true), "a changed planet bakes everything again");
+    }
+
+    /// (ground agent) The bake slots live in bits 17..29 of a node's info (bit 30 is karst's): every slot and the
+    /// no-slot mark must fit 13 bits, with the mark above every real slot, and the renderer's node list can never
+    /// need more slots than there are (three lists of at most MAX_NODES each share them, but a node keeps its slot).
+    #[test]
+    fn bake_slots_fit_their_bits() {
+        assert!(BAKE_NO_SLOT < 1 << 13, "the no-slot mark must fit bits 17..29");
+        assert!((BAKE_SLOTS as u32) <= BAKE_NO_SLOT, "every slot must be under the no-slot mark");
+        assert!(BAKE_SLOTS as u32 + (BAKE_SLOTS as u32) / 2 < 1 << 13, "keep room to grow the table within 13 bits");
+        let mut t = BakeSlots::new(BAKE_SLOTS);
+        t.begin_frame(1);
+        let mut max = 0;
+        for i in 0..BAKE_SLOTS as u32 + 10 {
+            if let Some((s, _)) = t.slot([i, 0, 0, 0]) {
+                max = max.max(s);
+            }
+        }
+        assert!(max < BAKE_NO_SLOT && max < 1 << 13, "slot {max} does not fit");
     }
 
     /// The ground the renderer draws from baked multipliers against the exact field the CPU uses.
@@ -1398,7 +1418,8 @@ mod tests {
         };
         assert_eq!(fields(cpu, "pub struct Sums {"), fields(wgsl, "struct LayerSums {"));
         assert_eq!(fields(cpu, "pub struct FieldQ {"), ["rel", "rug", "mtn", "val", "cliff", "tcap", "f", "dune", "karst", "tower"]);
-        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32, karst: f32, tower: f32 };"));
+        // (the GPU keeps karst and tower out of ShapeQ, in g_kq)
+        assert!(wgsl.contains("struct ShapeQ { rel: f32, rug: f32, mtn: f32, val: f32, cliff: f32, tcap: f32, f: f32, dune: f32 };"));
         assert!(terrain.contains("shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q)"));
         assert_eq!(crate::renderer::PLANETS_SIZE % 16, 0);
         assert!(crate::renderer::PLANETS_SIZE <= 65536, "the planets block must stay within the smallest uniform buffer limit");

@@ -17,10 +17,16 @@ use crate::treegen::{Mesh, MAT_SOLID};
 use glam::{DMat3, DVec3, Vec3};
 
 /// The mesh shapes: (opening height, passage depth, how far the brow overhangs), per unit of width.
-const SHAPES: [[f32; 3]; 4] = [[0.75, 0.9, 0.12], [0.95, 1.1, 0.18], [0.6, 0.8, 0.10], [0.85, 1.0, 0.15]];
+const SHAPES: [[f32; 3]; 4] = [[0.75, 0.6, 0.12], [0.95, 0.7, 0.18], [0.6, 0.55, 0.10], [0.85, 0.65, 0.15]];
+/// Each shape's opening is lopsided its own way: (how much higher one shoulder stands, how far it leans over).
+const SKEW: [[f32; 2]; 4] = [[0.22, -0.10], [-0.26, 0.12], [0.16, 0.08], [-0.18, -0.14]];
 pub const VARIANTS: usize = 4;
 /// How far into the wall the buttress reaches behind its sill (buried), per unit of width.
-const BACK: f32 = 0.9;
+const BACK: f32 = 1.4;
+/// How far the passage reaches back behind the sill. The passage has to stay in front of the wall (a tower's wall is
+/// near sheer, and the height field hides anything behind it), so it is none: the front stands out of the wall by the
+/// passage's depth, and only the buttress's sides and top run back into the wall and are lost in it.
+const SUNK: f32 = 0.0;
 
 /// One cave mouth on a body.
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +47,7 @@ pub struct Cave {
 impl Cave {
     /// The rock's colour (the mesh is grey; the entity colour tints it).
     pub fn tint(&self) -> [f32; 3] {
-        if self.lime { [0.23, 0.22, 0.20] } else { [0.36, 0.21, 0.13] }
+        if self.lime { [0.15, 0.143, 0.128] } else { [0.27, 0.16, 0.10] }
     }
     /// The rotation (columns) and scale of the unit mesh.
     pub fn frame(&self) -> (DMat3, Vec3) {
@@ -50,7 +56,7 @@ impl Cave {
     /// (opening height, passage depth, the front of the buttress out from the sill), metres.
     pub fn dims(&self) -> (f32, f32, f32) {
         let s = SHAPES[self.variant as usize];
-        (s[0] * self.w, s[1] * self.w, (s[1] + 0.1) * self.w)
+        (s[0] * self.w, s[1] * self.w, (s[1] - SUNK) * self.w)
     }
     /// A sphere that keeps the walker out of the rock: (centre, radius).
     pub fn collider(&self) -> (DVec3, f32) {
@@ -246,7 +252,8 @@ pub fn mesh(v: usize, lod: u32) -> Mesh {
     let [ah, depth, brow] = SHAPES[v];
     let seed = 0xca7e + v as u32 * 97;
     let n = if lod == 0 { 28 } else { 10 };
-    let zf = depth + 0.1;
+    let zf = depth - SUNK;
+    let [sk, lean] = SKEW[v];
     // (the same lumps for every surface, so the seams between them stay closed)
     let lump = |p: Vec3| {
         let o = p * 1.7;
@@ -262,16 +269,20 @@ pub fn mesh(v: usize, lod: u32) -> Mesh {
     let open_pt = |i: usize, t: f32| {
         let (c, s) = (th(i).cos(), th(i).sin());
         let sc = 1.0 - 0.3 * t;
-        let x = 0.5 * sc * c.signum() * c.abs().powf(0.8) + 0.08 * t * vnoise(Vec3::new(t * 3.0, 0.0, 0.0), seed + 7);
-        let y = ah * (1.0 - 0.25 * t) * s.abs().powf(0.85);
+        // (not an arch: one shoulder squarer and higher than the other, the top leaning over, a ragged rim)
+        let e = if c * sk > 0.0 { 0.6 } else { 1.1 };
+        let rim = vnoise(Vec3::new(i as f32 * 0.55, t * 2.0, 0.5), seed + 12);
+        let y = ah * (1.0 - 0.25 * t) * s.abs().powf(0.85) * (1.0 + sk * c) * (1.0 + 0.08 * rim);
+        let x = 0.5 * sc * c.signum() * c.abs().powf(e) + lean * y / ah + 0.05 * rim * s + 0.08 * t * vnoise(Vec3::new(t * 3.0, 0.0, 0.0), seed + 7);
         Vec3::new(x, y, zf - t * depth)
     };
     // the buttress's outline at z: wider and higher towards the wall it runs into, buried at its sides
     let outer_pt = |i: usize, z: f32| {
         let (c, s) = (th(i).cos(), th(i).sin());
         let tb = smooth(zf, -BACK, z);
-        let aw = 1.3 + 0.4 * tb;
-        let hh = ah + 0.7 + 1.3 * tb;
+        // (low at the front, flaring and rising into the wall behind, so from the side it reads as the wall's foot)
+        let aw = 1.15 + 0.8 * tb;
+        let hh = ah + 0.45 + 1.8 * tb;
         // (a squarish block, its top falling a little to one side, not a dome)
         let tilt = 0.25 * c;
         Vec3::new(aw * c.signum() * c.abs().powf(0.3), -0.45 + (hh + 0.45 + tilt) * s.abs().powf(0.35), z)
@@ -354,7 +365,8 @@ pub fn mesh(v: usize, lod: u32) -> Mesh {
         }
         add_sheet(&mut m, &s, &|_| Vec3::Y);
         let end: Vec<Vec3> = (0..n).map(|i| open_pt(i, 1.0) + lump(open_pt(i, 1.0))).collect();
-        let mid = Vec3::new(0.0, ah * 0.3, zf - depth - 0.1);
+        // (its middle low on the floor, so the fan closes the end down to the floor between the opening's feet)
+        let mid = Vec3::new(0.0, 0.02, zf - depth - 0.05);
         let s = Sheet { pts: vec![end, vec![mid; n]], col: vec![vec![(0.02, 0.05); n], vec![(0.015, 0.03); n]] };
         add_sheet(&mut m, &s, &|_| Vec3::Z);
     }
@@ -439,7 +451,7 @@ mod tests {
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
                 let zmax = m.vertices.iter().map(|x| x.pos[2]).fold(f32::MIN, f32::max);
                 let ymin = m.vertices.iter().map(|x| x.pos[1]).fold(f32::MAX, f32::min);
-                assert!(zmax > SHAPES[v][1] && zmax < SHAPES[v][1] + 0.6, "variant {v}: front at {zmax}");
+                assert!(zmax > SHAPES[v][1] - SUNK && zmax < SHAPES[v][1] - SUNK + 0.6, "variant {v}: front at {zmax}");
                 assert!(ymin < -0.3, "variant {v}: the sides are not buried ({ymin})");
             }
         }

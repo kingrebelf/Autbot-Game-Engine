@@ -1600,7 +1600,7 @@ impl Engine {
             for c in &caves {
                 let lod = if c.base.distance(cam) < 400.0 { 0 } else { 1 };
                 let (rot, scale) = c.frame();
-                draw(crate::caves::mesh_name(c.variant as usize, lod), c.base, rot, scale, c.tint(), [0.01, 0.0, 0.0], 4.0);
+                draw(crate::caves::mesh_name(c.variant as usize, lod), c.base, rot, scale, c.tint(), [-1.0, if c.lime { 0.9 } else { 0.15 }, 0.0], 0.0);
             }
             for s in &stacks {
                 let d = s.base.distance(cam);

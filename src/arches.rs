@@ -838,14 +838,15 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
     // (no plant grows out of a cave mouth's buttress or in front of its opening)
     for c in &caves {
         let (_, _, f) = c.dims();
-        let half_x = 1.5 * c.w + 1.0;
+        // (the buttress flares to about 2 widths across where it runs into the wall)
+        let half_x = 2.0 * c.w + 1.0;
         out.retain(|inst| {
             if inst.arch() == ARCH_FAUNA {
                 return true;
             }
             let d = to_body(Vec3::from(inst.pos)) - c.base;
             let (x, z) = (d.dot(c.ex) as f32, d.dot(c.ez) as f32);
-            !(x.abs() < half_x && z > -c.w && z < f + 2.0 + 0.3 * c.w)
+            !(x.abs() < half_x && z > -1.5 * c.w && z < f + 2.0 + 0.3 * c.w)
         });
     }
     for a in &rocks {

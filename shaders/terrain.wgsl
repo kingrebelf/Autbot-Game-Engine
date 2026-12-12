@@ -766,7 +766,9 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
             shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
         // (karst: not near the camera's home site nor from 9 km, see karst_fade)
-        if (q.cliff > 2.0 || q.dune > 0.0 || (VOLC_CODE && q.karst > 0.0 && karst_fade(b, p0) * karst_home(b, p0) > 0.0)) {
+        var extra = q.cliff > 2.0 || q.dune > 0.0;
+        if (KARST_CODE && VOLC_CODE && !extra && !g_karst_off && g_kq.x > 0.0) { extra = karst_fade(b, p0) * karst_home(b, p0) > 0.0; }
+        if (extra) {
             // (p0 last: g_cany and g_wall are then those of the vertex itself)
             let e1 = shape_extra(b, p1, q, cut.y, h.y);
             let e2 = shape_extra(b, p2, q, cut.z, h.z);
@@ -784,6 +786,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     g_delta_off = (node.info & 0x10000u) != 0u;
     g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;
+    g_karst_off = (node.info & 0x40000000u) == 0u;
     let rot = body_rot(b);
     let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     var g = g0;
@@ -2356,7 +2359,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (ground agent) A cenote (shape_extra): the floor of a collapse sinkhole in warm karst is flooded, clear water,
     // green-blue over the pale limestone at its middle and near black in the shade of the walls, mirroring the sky at a
     // low angle.
-    if (VOLC_CODE && i.de.y < 0.0 && i.de.z > 0.1) {
+    if (KARST_CODE && VOLC_CODE && i.de.y < 0.0 && i.de.z > 0.1) {
         let dc = karst_cell(wp, 7u, body_seed(b) ^ 0xca55u);
         if (dc.w < 0.125 && dc.y < -0.8 * i.de.y) {
             let x = dc.x / (0.12 + 0.2 * dc.z);
