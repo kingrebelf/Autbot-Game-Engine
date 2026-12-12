@@ -172,6 +172,61 @@ pub fn sea_top(v: usize, x: f32, y: f32, cz: f32) -> f32 {
     y + (w - y) * (1.0 - smooth(0.76, 0.86, x.abs()))
 }
 
+/// A point of a fin's rock (unit space) at x along it and (cz, cy) round its cross-section (each -1..1: across it
+/// and from its underside up to its top, after the section's own rounding), as the mesh draws it; and (cy, cz).
+/// The walker's collision samples the same rock (`Prof`).
+fn ring(s: &Shape, v: usize, neutral: bool, x: f32, cz: f32, cy: f32) -> (Vec3, f32, f32) {
+    let seed = 0x5a17 + v as u32 * 131;
+    let up_ = s.top(x);
+    let lo = s.lower(x);
+    let mid = 0.5 * (up_ + lo);
+    let hh = 0.5 * (up_ - lo);
+    let c = cz;
+    let y = mid + hh * cy;
+    if neutral {
+        // a sea arch in the stacks' shape language (seastacks.rs): beds that dip and wander, ledges over soft
+        // beds that pinch out along the fin, blocks between joints that stand a little in or out on each wall,
+        // rounded erosion
+        // (massive beds, a fifth to a third of the height: the rings up the walls resolve each)
+        let nb = 3.5 + 2.0 * rnd(seed, 19);
+        let dip = (rnd(seed, 18) - 0.5) * 0.12;
+        let byt = (y + dip * x) * nb + 0.45 * vnoise(Vec3::new(x * 1.2, y * 2.0, 0.0), seed + 20);
+        let b = byt.floor();
+        let bf = byt - b;
+        // (every bed's foot is cut back, the soft ones deep: real ledges, wide enough to hold the snow)
+        let soft = rnd(seed + 21, b as i32 as u32 & 1023);
+        let pinch = 0.55 + 0.45 * smooth(-0.3, 0.3, vnoise(Vec3::new(x * 1.5, b * 0.7, c.signum()), seed + 22));
+        let ledge = 1.0 - (0.1 + 0.26 * smooth(0.3, 1.0, soft)) * pinch * (1.0 - smooth(0.0, 0.4, bf));
+        let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed + b.div_euclid(4.0) as i32 as u32, 28))).floor();
+        let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed + g as i32 as u32, 26);
+        let blk = bx.floor() as i32 as u32;
+        let side = if c >= 0.0 { 1u32 } else { 2 };
+        // (a block bulges out or in a little, eased into the next across the joint and to nothing at the bed's top and
+        // foot: no dark step down the wall and no little ledges, the joints are thin lines in the material,
+        // entity.wgsl sea_rock)
+        let offb = |bk: u32| (rnd(seed + side * 977 + (bk & 1023) * 7 + (g as i32 as u32 & 255) * 131, 27) - 0.5) * 0.08;
+        let off = (offb(blk) + (offb(blk.wrapping_add(1)) - offb(blk)) * smooth(0.8, 1.0, bx - bx.floor())) * smooth(0.0, 0.3, bf) * (1.0 - smooth(0.7, 1.0, bf));
+        let erode = 0.09 * vnoise(Vec3::new(x * 4.0, y * 5.0, cz * 2.0), seed + 1) + 0.04 * vnoise(Vec3::new(x * 15.0, y * 14.0, cz * 3.0), seed + 2);
+        let hw = s.half_w(x, y) * ledge * (1.0 + off * smooth(0.3, 0.8, cz.abs())) * (1.0 + erode);
+        // the top and the ends worn and broken in uneven steps (sea_top)
+        // (the top's drop carried down the wall's top part, over a band at least twice as deep as the drop, so the
+        // rings stay in order and nothing folds over)
+        let drop = up_ - sea_top(v, x, up_, cz);
+        let band = (2.0 * drop).max(0.05);
+        let yy = y - drop * smooth(up_ - band, up_, y);
+        return (Vec3::new(x, yy, hw * cz), cy, cz);
+    }
+    // beds that weather back by turns, and lumps
+    // beds about a ninth of the height thick: each stands out at its top and is worn back below
+    let by = y * 9.0 + 0.35 * vnoise(Vec3::new(x * 3.0, 0.0, 0.0), seed);
+    let bf = by - by.floor();
+    let bed = smooth(0.0, 0.12, bf) - 1.6 * smooth(0.55, 1.0, bf) + 0.3;
+    let lump = vnoise(Vec3::new(x * 7.0, y * 6.0, cz * 2.0), seed + 1) * 0.7 + vnoise(Vec3::new(x * 23.0, y * 17.0, cz * 3.0), seed + 2) * 0.3;
+    let hw = s.half_w(x, y) * (1.0 + 0.09 * bed * cz.abs() + 0.14 * lump);
+    let yy = y + if cy > 0.0 { 0.03 * lump * cy } else { 0.0 };
+    (Vec3::new(x, yy, hw * cz), cy, cz)
+}
+
 /// The rock of a fin in unit space: a tube of rings round the fin's cross-section, one per column
 /// along it. `lod` 0 is the near mesh, 1 the far one. `neutral`: grey beds for a sea arch, coloured by its
 /// entity colour (the region's rock), instead of the banded red sandstone of canyon country.
@@ -191,10 +246,6 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let red = Vec3::new(0.34, 0.13, 0.065);
     let buff = Vec3::new(0.50, 0.30, 0.17);
     let pos = |x: f32, j: usize| -> (Vec3, f32, f32) {
-        let up_ = s.top(x);
-        let lo = s.lower(x);
-        let mid = 0.5 * (up_ + lo);
-        let hh = 0.5 * (up_ - lo);
         let phi = j as f32 / k as f32 * std::f32::consts::TAU;
         let (c, sn) = (phi.cos(), phi.sin());
         // (a sea arch is squarer in section: flat jointed walls and a flat top)
@@ -219,50 +270,7 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
             cz *= 1.0 - 0.06 * smooth(0.85, 1.0, cy.abs()) - 0.08 * smooth(0.6, 1.0, cy);
             cy *= 1.0 - 0.04 * smooth(0.85, 1.0, cz.abs()) - 0.05 * smooth(0.0, 1.0, cy) * smooth(0.3, 1.0, cz.abs());
         }
-        let c = if neutral { cz } else { c };
-        let y = mid + hh * cy;
-        if neutral {
-            // a sea arch in the stacks' shape language (seastacks.rs): beds that dip and wander, ledges over soft
-            // beds that pinch out along the fin, blocks between joints that stand a little in or out on each wall,
-            // rounded erosion
-            // (massive beds, a fifth to a third of the height: the rings up the walls resolve each)
-            let nb = 3.5 + 2.0 * rnd(seed, 19);
-            let dip = (rnd(seed, 18) - 0.5) * 0.12;
-            let byt = (y + dip * x) * nb + 0.45 * vnoise(Vec3::new(x * 1.2, y * 2.0, 0.0), seed + 20);
-            let b = byt.floor();
-            let bf = byt - b;
-            // (every bed's foot is cut back, the soft ones deep: real ledges, wide enough to hold the snow)
-            let soft = rnd(seed + 21, b as i32 as u32 & 1023);
-            let pinch = 0.55 + 0.45 * smooth(-0.3, 0.3, vnoise(Vec3::new(x * 1.5, b * 0.7, c.signum()), seed + 22));
-            let ledge = 1.0 - (0.1 + 0.26 * smooth(0.3, 1.0, soft)) * pinch * (1.0 - smooth(0.0, 0.4, bf));
-            let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed + b.div_euclid(4.0) as i32 as u32, 28))).floor();
-            let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed + g as i32 as u32, 26);
-            let blk = bx.floor() as i32 as u32;
-            let side = if c >= 0.0 { 1u32 } else { 2 };
-            // (a block bulges out or in a little, eased into the next across the joint and to nothing at the bed's top and
-            // foot: no dark step down the wall and no little ledges, the joints are thin lines in the material,
-            // entity.wgsl sea_rock)
-            let offb = |bk: u32| (rnd(seed + side * 977 + (bk & 1023) * 7 + (g as i32 as u32 & 255) * 131, 27) - 0.5) * 0.08;
-            let off = (offb(blk) + (offb(blk.wrapping_add(1)) - offb(blk)) * smooth(0.8, 1.0, bx - bx.floor())) * smooth(0.0, 0.3, bf) * (1.0 - smooth(0.7, 1.0, bf));
-            let erode = 0.09 * vnoise(Vec3::new(x * 4.0, y * 5.0, cz * 2.0), seed + 1) + 0.04 * vnoise(Vec3::new(x * 15.0, y * 14.0, cz * 3.0), seed + 2);
-            let hw = s.half_w(x, y) * ledge * (1.0 + off * smooth(0.3, 0.8, cz.abs())) * (1.0 + erode);
-            // the top and the ends worn and broken in uneven steps (sea_top)
-            // (the top's drop carried down the wall's top part, over a band at least twice as deep as the drop, so the
-            // rings stay in order and nothing folds over)
-            let drop = up_ - sea_top(v, x, up_, cz);
-            let band = (2.0 * drop).max(0.05);
-            let yy = y - drop * smooth(up_ - band, up_, y);
-            return (Vec3::new(x, yy, hw * cz), cy, cz);
-        }
-        // beds that weather back by turns, and lumps
-        // beds about a ninth of the height thick: each stands out at its top and is worn back below
-        let by = y * 9.0 + 0.35 * vnoise(Vec3::new(x * 3.0, 0.0, 0.0), seed);
-        let bf = by - by.floor();
-        let bed = smooth(0.0, 0.12, bf) - 1.6 * smooth(0.55, 1.0, bf) + 0.3;
-        let lump = vnoise(Vec3::new(x * 7.0, y * 6.0, cz * 2.0), seed + 1) * 0.7 + vnoise(Vec3::new(x * 23.0, y * 17.0, cz * 3.0), seed + 2) * 0.3;
-        let hw = s.half_w(x, y) * (1.0 + 0.09 * bed * cz.abs() + 0.14 * lump);
-        let yy = y + if cy > 0.0 { 0.03 * lump * cy } else { 0.0 };
-        (Vec3::new(x, yy, hw * cz), cy, cz)
+        ring(&s, v, neutral, x, cz, cy)
     };
     let mut ps = vec![];
     for &x in &xs {
@@ -396,6 +404,112 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     m
 }
 
+/// The walker's collision for one fin shape, sampled from the rock the mesh draws (`ring`): the walls' half-widths
+/// up the fin on each side and the top across it, so the piers, the opening and a sea arch's worn, stepped top
+/// collide where they are drawn (a smooth fin of `Shape::half_w` let walkers stand on air beside the drawn top and
+/// pass into the walls' bulges).
+pub struct Prof {
+    /// half-width (unit z) on the +z and the -z side at (x, y): x in NX columns over -1..1, y in NY rows over
+    /// -BURY..1; 0 where there is no rock (the opening, above the top)
+    hw: [Vec<f32>; 2],
+    /// the top across the fin: NT points per column, each (z, y) in unit space, from the -z wall to the +z one
+    top: Vec<[(f32, f32); PROF_NT]>,
+}
+
+const PROF_NX: usize = 241;
+const PROF_NY: usize = 48;
+const PROF_NT: usize = 9;
+
+impl Prof {
+    fn build(v: usize, neutral: bool) -> Prof {
+        let s = shape(v);
+        let mut hw = [vec![0.0f32; PROF_NX * PROF_NY], vec![0.0f32; PROF_NX * PROF_NY]];
+        let mut top = vec![[(0.0f32, 0.0f32); PROF_NT]; PROF_NX];
+        let e = 0.32f32;
+        for i in 0..PROF_NX {
+            let x = i as f32 / (PROF_NX - 1) as f32 * 2.0 - 1.0;
+            let (up_, lo) = (s.top(x), s.lower(x));
+            let (mid, hh) = (0.5 * (up_ + lo), 0.5 * (up_ - lo));
+            for j in 0..PROF_NY {
+                let y = -BURY + (1.0 + BURY) * j as f32 / (PROF_NY - 1) as f32;
+                if hh <= 1e-4 || y < lo || y > up_ {
+                    continue;
+                }
+                let cy = ((y - mid) / hh).clamp(-1.0, 1.0);
+                for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+                    // the wall at that height: the section's side (a sea arch's square one rounded at its arrises
+                    // as the mesh rounds it; a canyon arch's superellipse)
+                    let cz = if neutral {
+                        side * (1.0 - 0.06 * smooth(0.85, 1.0, cy.abs()) - 0.08 * smooth(0.6, 1.0, cy))
+                    } else {
+                        let sn = cy.abs().powf(1.0 / e);
+                        side * (1.0 - sn * sn).max(0.0).sqrt().powf(e)
+                    };
+                    hw[k][i * PROF_NY + j] = ring(&s, v, neutral, x, cz, cy).0.z.abs();
+                }
+            }
+            for (t, slot) in top[i].iter_mut().enumerate() {
+                let cz = t as f32 / (PROF_NT - 1) as f32 * 2.0 - 1.0;
+                let cz = if neutral { cz * (1.0 - 0.14) } else { cz.signum() * cz.abs().powf(e) * 0.9 };
+                let p = ring(&s, v, neutral, x, cz, 1.0).0;
+                *slot = (p.z, p.y);
+            }
+        }
+        Prof { hw, top }
+    }
+    /// The half-width (unit) on the `side` (+1 or -1) of the fin at unit (x, y): 0 out of the rock.
+    pub fn half_w(&self, x: f32, y: f32, side: f32) -> f32 {
+        let fx = ((x.clamp(-1.0, 1.0) + 1.0) * 0.5 * (PROF_NX - 1) as f32).min((PROF_NX - 1) as f32 - 1e-3);
+        let fy = (y + BURY) / (1.0 + BURY) * (PROF_NY - 1) as f32;
+        if fy < 0.0 || fy > (PROF_NY - 1) as f32 {
+            return 0.0;
+        }
+        let fy = fy.min((PROF_NY - 1) as f32 - 1e-3);
+        let (i, j) = (fx as usize, fy as usize);
+        let (tx, ty) = (fx - i as f32, fy - j as f32);
+        let h = &self.hw[if side >= 0.0 { 0 } else { 1 }];
+        let g = |a: usize, b: usize| h[a * PROF_NY + b];
+        let a = g(i, j) + (g(i + 1, j) - g(i, j)) * tx;
+        let b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * tx;
+        // (where one corner has no rock the wall ends there: the nearest sample, not a blend into the air)
+        if a == 0.0 || b == 0.0 { if ty < 0.5 { a } else { b } } else { a + (b - a) * ty }
+    }
+    /// The top (unit y) at unit (x, z) and how far z is out past the top's edge on that side (unit, 0 inside).
+    pub fn top(&self, x: f32, z: f32) -> (f32, f32) {
+        let fx = ((x.clamp(-1.0, 1.0) + 1.0) * 0.5 * (PROF_NX - 1) as f32).min((PROF_NX - 1) as f32 - 1e-3);
+        let i = fx as usize;
+        let tx = fx - i as f32;
+        let at = |t: usize| {
+            let (a, b) = (self.top[i][t], self.top[i + 1][t]);
+            (a.0 + (b.0 - a.0) * tx, a.1 + (b.1 - a.1) * tx)
+        };
+        let (first, last) = (at(0), at(PROF_NT - 1));
+        if z <= first.0 {
+            return (first.1, first.0 - z);
+        }
+        if z >= last.0 {
+            return (last.1, z - last.0);
+        }
+        let mut prev = first;
+        for t in 1..PROF_NT {
+            let c = at(t);
+            if z <= c.0 {
+                let f = (z - prev.0) / (c.0 - prev.0).max(1e-6);
+                return (prev.1 + (c.1 - prev.1) * f, 0.0);
+            }
+            prev = c;
+        }
+        (last.1, 0.0)
+    }
+}
+
+/// The collision profile of a fin shape (`neutral`: a sea arch's), built once.
+pub fn prof(v: usize, neutral: bool) -> &'static Prof {
+    static P: std::sync::OnceLock<Vec<Prof>> = std::sync::OnceLock::new();
+    let all = P.get_or_init(|| (0..2 * VARIANTS).map(|k| Prof::build(k % VARIANTS, k >= VARIANTS)).collect());
+    &all[(v % VARIANTS) + if neutral { VARIANTS } else { 0 }]
+}
+
 /// One arch on a body.
 #[derive(Clone, Copy, Debug)]
 pub struct Arch {
@@ -444,21 +558,20 @@ impl Arch {
     /// it: how far the feet must rise to stand there (metres, up to `STEP`; negative when the top is
     /// below the feet).
     pub fn floor(&self, p: DVec3, radius: f32) -> Option<f32> {
-        let s = self.shape();
         let (hl, h, t) = self.dims();
         let l = self.local(p);
         let x = l.x / hl;
         if x.abs() >= 1.0 {
             return None;
         }
-        // (where the top is under the base, the ground is usually higher: the larger of the two counts)
-        let top = self.top(x);
-        let yt = top * h;
-        // a walker stands on the rock while their middle is over it (the top is rounded off at the edges)
-        if l.z.abs() > s.half_w(x, top) * t + radius * 0.3 {
+        // the top as drawn there, across the fin too (a sea arch's worn steps); a walker stands on the rock while
+        // their middle is over it (the top is rounded off at its edges)
+        let (top, out) = prof(self.variant as usize, self.sea).top(x, l.z / t);
+        if out * t > radius * 0.3 {
             return None;
         }
-        let rise = yt - l.y;
+        // (where the top is under the base, the ground is usually higher: the larger of the two counts)
+        let rise = top * h - l.y;
         (rise <= STEP && rise > -1.0).then_some(rise)
     }
     /// Push a walker (feet at `p`, `radius`, `height` tall) out of the rock: the smallest move along or
@@ -473,7 +586,9 @@ impl Arch {
             return (p, false);
         }
         let x = (l.x / hl).clamp(-1.0, 1.0);
-        let top = self.top(x) * h;
+        let pr = prof(self.variant as usize, self.sea);
+        let (top_u, _) = pr.top(x, l.z / t);
+        let top = top_u * h;
         // standing on the rock, or above it
         if l.y >= top - STEP {
             return (p, false);
@@ -482,8 +597,12 @@ impl Arch {
         if l.y + height <= lower {
             return (p, false);
         }
-        let hw = s.half_w(x, (l.y / h).clamp(-BURY, top / h)) * t;
-        if l.z.abs() >= hw + r {
+        // the wall as drawn on this side, at the highest of the body's heights it reaches (from a step up off the
+        // feet to the head, below the top): the walls bulge and are cut back in ledges
+        let side = if l.z >= 0.0 { 1.0 } else { -1.0 };
+        let (y0, y1) = ((l.y + STEP).max(lower), (l.y + height).min(top));
+        let hw = (0..5).map(|k| pr.half_w(x, (y0 + (y1 - y0) * k as f32 / 4.0) / h, side)).fold(0.0f32, f32::max) * t;
+        if hw <= 0.0 || l.z.abs() >= hw + r {
             return (p, false);
         }
         let mut best = (f32::MAX, Vec3::ZERO, false);
@@ -903,7 +1022,10 @@ mod tests {
         let a = arch(4, 20.0);
         let (hl, h, _) = a.dims();
         // on top of the bridge
-        let top = DVec3::new(0.0, 1000.0 + h as f64 + 0.2, 0.0);
+        // (the top as drawn: the beds and lumps of the rock stand a little over the smooth fin)
+        let drawn = prof(4, false).top(0.0, 0.0).0 * h;
+        assert!((drawn - h).abs() < 0.05 * h, "the drawn top is near the fin's: {drawn} {h}");
+        let top = DVec3::new(0.0, 1000.0 + drawn as f64 + 0.2, 0.0);
         let f = a.floor(top, 0.4).expect("stands on the bridge");
         assert!((f + 0.2).abs() < 1e-3);
         // under it: no floor, no push
@@ -920,7 +1042,7 @@ mod tests {
         assert!(again.distance(out) < 1e-3, "pushed out once is out");
         // at the foot of an end a walker can step on
         let xf = (0..1000).map(|i| i as f32 / 1000.0).find(|&x| s.top(x) * h < 1.0).unwrap();
-        let foot = DVec3::new((hl * xf) as f64, 1000.0 + (s.top(xf) * h) as f64 - 0.3, 0.0);
+        let foot = DVec3::new((hl * xf) as f64, 1000.0 + (prof(4, false).top(xf, 0.0).0 * h) as f64 - 0.3, 0.0);
         assert!(a.floor(foot, 0.4).is_some());
         // a sea arch: the walker stands on the worn, stepped top as it is drawn, not on the smooth fin
         let sa = Arch { sea: true, ..arch(6, 20.0) };
@@ -931,8 +1053,14 @@ mod tests {
             assert!(t <= sa.shape().top(x) + 1e-6 && t > sa.shape().lower(x));
             let p = DVec3::new((x * hl) as f64, 1000.0 + (t * h) as f64 + 0.1, 0.0);
             let f = sa.floor(p, 0.4).expect("stands on the sea arch's top");
-            assert!((f + 0.1).abs() < 1e-3, "x {x}: {f}");
+            // (the collision samples the drawn top: off by no more than the samples' spacing across a step's riser)
+            assert!((f + 0.1).abs() < 0.05 * h, "x {x}: {f}");
         }
+        let near = (0..400).filter(|i| {
+            let x = -0.9 + 1.8 * *i as f32 / 399.0;
+            (prof(6, true).top(x, 0.0).0 - sa.top(x)).abs() < 0.01
+        });
+        assert!(near.count() > 360, "the sampled top follows the drawn steps");
     }
 
     #[test]

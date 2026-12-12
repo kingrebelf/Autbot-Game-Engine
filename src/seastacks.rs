@@ -477,11 +477,88 @@ impl Block {
     pub fn frame(&self) -> (DMat3, Vec3) {
         (DMat3::from_cols(self.ex, self.up, self.ez), self.half)
     }
+    /// The block's planes in metres about its middle, in its own axes: (unit outward normal, distance).
+    fn planes_m(&self) -> Vec<(Vec3, f32)> {
+        block_planes(self.variant as usize)
+            .into_iter()
+            .map(|(n, d)| {
+                let m = n / self.half;
+                let k = m.length();
+                (m / k, d / k)
+            })
+            .collect()
+    }
+    /// A body-frame point in the block's axes, metres from its middle.
+    fn local(&self, p: DVec3) -> Vec3 {
+        let d = p - self.centre;
+        Vec3::new(d.dot(self.ex) as f32, d.dot(self.up) as f32, d.dot(self.ez) as f32)
+    }
+    /// The top of the block under a walker whose feet are at `p` (`up` the way up there): the rise from the feet to
+    /// it, as `Arch::floor`, if the walker's middle is over it and it is within a step.
+    pub fn floor(&self, p: DVec3, up: DVec3) -> Option<f32> {
+        if p.distance(self.centre) > (self.half.max_element() * 1.8) as f64 + 2.0 {
+            return None;
+        }
+        let q = self.local(p);
+        let u = Vec3::new(up.dot(self.ex) as f32, up.dot(self.up) as f32, up.dot(self.ez) as f32);
+        // the vertical line through the feet: where it leaves the rock going up
+        let (mut lo, mut hi) = (f32::MIN, f32::MAX);
+        for (n, d) in self.planes_m() {
+            let nu = n.dot(u);
+            let room = d - n.dot(q);
+            if nu > 1e-4 {
+                hi = hi.min(room / nu);
+            } else if nu < -1e-4 {
+                lo = lo.max(room / nu);
+            } else if room < 0.0 {
+                return None;
+            }
+        }
+        (hi >= lo && hi <= STEP && hi > -1.0).then_some(hi)
+    }
+    /// Push a walker or swimmer (feet at `p`, `radius`, `height` tall, `up` the way up) out of the block, across:
+    /// its body from a step over the feet to its head is a column the rock may not enter.
+    pub fn push(&self, p: DVec3, radius: f32, height: f32, up: DVec3) -> DVec3 {
+        if p.distance(self.centre) > (self.half.max_element() * 1.8 + radius + height) as f64 {
+            return p;
+        }
+        let u = Vec3::new(up.dot(self.ex) as f32, up.dot(self.up) as f32, up.dot(self.ez) as f32);
+        let planes = self.planes_m();
+        let mut q = self.local(p);
+        for k in 0..5 {
+            let y = STEP + (height - STEP) * k as f32 / 4.0;
+            let c = q + u * y;
+            // inside the rock grown by the radius across: the smallest move across that takes it out
+            let mut best: Option<(f32, Vec3)> = None;
+            let mut inside = true;
+            for &(n, d) in &planes {
+                let nh = n - u * n.dot(u);
+                let lh = nh.length();
+                let over = n.dot(c) - d - radius * lh;
+                if over >= 0.0 {
+                    inside = false;
+                    break;
+                }
+                if lh > 0.3 {
+                    let mv = -over / lh;
+                    if best.map_or(true, |b| mv < b.0) {
+                        best = Some((mv, nh / lh));
+                    }
+                }
+            }
+            if inside {
+                if let Some((mv, dir)) = best {
+                    q += dir * (mv + 1e-3);
+                }
+            }
+        }
+        self.centre + self.ex * q.x as f64 + self.up * q.y as f64 + self.ez * q.z as f64
+    }
 }
 
-/// A fallen block in unit space (about -1..1 each way): a solid cut by the planes of its joints and of the
-/// breaks across them, flat faces meeting at sharp edges with a few corners knocked off.
-pub fn block_mesh(v: usize) -> Mesh {
+/// The planes that cut a fallen block (unit space, `block_mesh`): each (outward normal, distance), the rock is
+/// where every n·p <= d. The mesh and the walker's collision (`Block::floor`, `Block::push`) share them.
+pub fn block_planes(v: usize) -> Vec<(Vec3, f32)> {
     let seed = 0xb10c + v as u32 * 53;
     let r = |k: u32| rnd(seed, k) * 2.0 - 1.0;
     let mut planes: Vec<(Vec3, f32)> = vec![];
@@ -501,6 +578,14 @@ pub fn block_mesh(v: usize) -> Mesh {
         let corner = n.x.abs() + n.y.abs() + n.z.abs();
         planes.push((n, corner * (0.5 + 0.25 * rnd(seed, k + 3)).min(0.95)));
     }
+    planes
+}
+
+/// A fallen block in unit space (about -1..1 each way): a solid cut by the planes of its joints and of the
+/// breaks across them, flat faces meeting at sharp edges with a few corners knocked off.
+pub fn block_mesh(v: usize) -> Mesh {
+    let seed = 0xb10c + v as u32 * 53;
+    let planes = block_planes(v);
     let g = 7usize;
     let mut m = Mesh::default();
     let at = |face: usize, i: usize, j: usize| -> Vec3 {

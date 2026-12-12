@@ -53,6 +53,8 @@ pub struct Env<'a> {
     pub arches: &'a [crate::arches::Arch],
     /// sea stacks near the player
     pub stacks: &'a [crate::seastacks::Stack],
+    /// blocks fallen from the stacks and sea arches near the player (stood on, pushed out of)
+    pub blocks: &'a [crate::seastacks::Block],
     /// what the other bodies add to gravity at the player (m/s^2, body frame), see `Cosmos::tide`
     pub tide: DVec3,
     /// spin of the body in its own frame, rad/s
@@ -71,7 +73,7 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
+        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -349,11 +351,14 @@ impl Player {
                 for s in env.stacks {
                     p = s.push(p, self.radius, self.eye_height + 0.1);
                 }
+                for b in env.blocks {
+                    p = b.push(p, self.radius, self.eye_height + 0.1, p.normalize());
+                }
                 let pd = p.normalize();
                 let alt = p.length() - r0;
                 let terrain = ground(p);
                 // standing on an arch or a stack: its top is the ground there
-                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
+                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).chain(env.blocks.iter().filter_map(|b| b.floor(p, pd))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
                 let on_rock = rock > terrain;
                 let gh = terrain.max(rock);
                 // a walker within 5 cm of the ground stands on it; a swimmer only touches the bed when down on it
@@ -592,6 +597,129 @@ mod tests {
         // and climbs back up the end onto the bridge from the ground
         let (_, tr) = walk(p.pos, -ex, n(p.pos.distance(arch.base) as f32 * 1.5));
         assert!(tr.iter().any(|l| l.x.abs() < 1.0 && (l.y - hgt).abs() < 0.3), "climbed back onto the bridge");
+    }
+
+    /// A level, dry place on the test planet and a direction along the ground there.
+    fn level_place(body: &crate::procgen::BodyData) -> (DVec3, DVec3) {
+        let place = |d: DVec3| {
+            let ex = d.any_orthonormal_vector();
+            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), &[])).collect();
+            let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(*h), b.max(*h)));
+            (lo > body.sea_level + 5.0 && hi - lo < 2.0).then_some((d, ex))
+        };
+        (0..20000)
+            .map(|i| DVec3::new(1.0, (i as f64 * 0.37).sin() * 0.5, (i as f64 * 0.71).cos() * 0.5).normalize())
+            .find_map(place)
+            .expect("a level place on the test planet")
+    }
+
+    /// A fallen sea block collides as it is drawn: a walker cannot walk into it, stands on its top and walks off it.
+    #[test]
+    fn walkers_stop_at_and_stand_on_fallen_blocks() {
+        let body = terra();
+        let (dir, ex) = level_place(&body);
+        let up = dir;
+        let ez = ex.cross(up);
+        let h0 = body.height_dir(dir, &[]) as f64;
+        let half = glam::Vec3::new(1.6, 1.4, 1.3);
+        let blk = crate::seastacks::Block { centre: dir * (R + h0 + 0.9), ex, up, ez, half, above: 1.0, variant: 1, tint: [1.0; 3], temp: 0.5 };
+        let blocks = [blk];
+        let e = Env { blocks: &blocks, ..env() };
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let local = |p: DVec3| {
+            let d = p - blk.centre;
+            glam::Vec3::new(d.dot(ex) as f32, d.dot(up) as f32, d.dot(ez) as f32)
+        };
+        let walk = |start: DVec3, heading: DVec3, steps: usize| {
+            let mut p = player_at(start.normalize(), 0.0);
+            p.pos = start;
+            p.heading = heading;
+            p.reorient();
+            let mut trace = vec![];
+            for _ in 0..steps {
+                p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+                trace.push(local(p.pos));
+            }
+            (p, trace)
+        };
+        // the block's top over its middle, as drawn (the planes the mesh is cut by)
+        let planes = crate::seastacks::block_planes(1);
+        let top_y = planes.iter().filter(|(n, _)| n.y > 1e-3).map(|(n, d)| d / n.y).fold(f32::MAX, f32::min) * half.y;
+        assert!(top_y + 0.9 > 1.5, "a block taller than a step: {top_y}");
+        // walking into it: stopped at its side, never inside it
+        let s = dir * R - ex * 12.0;
+        let s = s.normalize() * ground_at(s);
+        // (it may slide round a slanting face, as off a real rock, but its body never enters the rock: the walker's
+        // middle line from a step over its feet to its head stays a radius out of every point of the block)
+        let inside = |q: glam::Vec3| planes.iter().all(|(n, d)| (*n / half).dot(q) / (*n / half).length() < d / (*n / half).length() - 0.2);
+        let (p, tr) = walk(s, ex, (20.0 / 1.4 / DT as f64) as usize);
+        assert!(tr.iter().all(|q| (0..4).all(|k| !inside(*q + glam::Vec3::Y * (0.7 + 0.3 * k as f32)))), "never walked into it");
+        let passed = tr.iter().filter(|q| q.x.abs() < 0.3).map(|q| q.z.abs()).fold(f32::MAX, f32::min);
+        assert!(passed > half.z * 0.6, "went round it, not through it: {passed}");
+        assert!(p.pos.length() - ground_at(p.pos) < 0.2, "on the ground");
+        // standing on its top: stays there, then walks off and down to the ground
+        let start = blk.centre + up * (top_y as f64 + 0.03);
+        let (p, tr) = walk(start, ez, (6.0 / 1.4 / DT as f64) as usize);
+        let on: Vec<f32> = tr.iter().filter(|q| q.x.abs() < 0.3 && q.z.abs() < 0.3).map(|q| q.y).collect();
+        assert!(!on.is_empty() && on.iter().all(|y| (*y - top_y).abs() < 0.15), "stood on the top: {on:?} vs {top_y}");
+        assert!(local(p.pos).z > half.z, "walked off it");
+        assert!(p.pos.length() - ground_at(p.pos) < 0.3, "and down to the ground");
+    }
+
+    /// A sea arch collides as it is drawn: a walker passes through its opening and stands on its worn, stepped top.
+    #[test]
+    fn walkers_pass_through_and_stand_on_a_sea_arch() {
+        let body = terra();
+        let (dir, ex) = level_place(&body);
+        let up = dir;
+        let ez = ex.cross(up);
+        let h0 = body.height_dir(dir, &[]) as f64;
+        let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 18.0, variant: 6, sea: true, tint: [1.0; 3] };
+        let (hl, hgt, t) = arch.dims();
+        let arches = [arch];
+        let e = Env { arches: &arches, ..env() };
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let walk = |start: DVec3, heading: DVec3, steps: usize| {
+            let mut p = player_at(start.normalize(), 0.0);
+            p.pos = start;
+            p.heading = heading;
+            p.reorient();
+            let mut trace = vec![];
+            for _ in 0..steps {
+                p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+                trace.push(arch.local(p.pos));
+            }
+            (p, trace)
+        };
+        // through the opening, across the fin, on the ground all the way
+        let s = dir * R - ez * 15.0;
+        let s = s.normalize() * ground_at(s);
+        let (p, tr) = walk(s, ez, (30.0 / 1.4 / DT as f64) as usize);
+        assert!(arch.local(p.pos).z > 10.0, "walked through the opening: at {:?}", arch.local(p.pos));
+        assert!(tr.iter().all(|l| l.y < hgt * 0.3), "under it, not over it");
+        // into a pier beside the opening: stopped at its wall as drawn, not inside the rock
+        let s = arch.shape();
+        let xp = (s.a + (s.flat - s.a) * 0.5) * hl;
+        let st = dir * R + ex * xp as f64 - ez * 15.0;
+        let st = st.normalize() * ground_at(st);
+        let (p, _) = walk(st, ez, (30.0 / 1.4 / DT as f64) as usize);
+        let l = arch.local(p.pos);
+        let wall = crate::arches::prof(6, true).half_w(xp / hl, (l.y + 1.0) / hgt, -1.0) * t;
+        assert!(l.z < 0.0 && (l.z + wall).abs() < 0.8, "stopped at the pier's wall ({wall} m out): at {l:?}");
+        // on the top: a walker set down anywhere along it stands on the drawn steps
+        let pr = crate::arches::prof(6, true);
+        for i in 0..9 {
+            let x = -0.7 + 1.4 * i as f32 / 8.0;
+            let yt = pr.top(x, 0.0).0 * hgt;
+            let st = arch.base + ex * (x * hl) as f64 + up * (yt as f64 + 0.03);
+            let mut pl = player_at(st.normalize(), 0.0);
+            pl.pos = st;
+            for _ in 0..30 {
+                pl.update(DT, Input::default(), &e);
+            }
+            let l = arch.local(pl.pos);
+            assert!((l.y - yt).abs() < 0.12 && pl.on_ground, "x {x}: stands at {} on the top drawn at {yt}", l.y);
+        }
     }
 
     #[test]
