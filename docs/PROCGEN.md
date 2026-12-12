@@ -135,9 +135,13 @@ drifts along the coast one way or the other with a current (a 16 km field), wide
 sea by about 1.5 times the fan's length, solid near the mouths and in feathered streaks drawn out along the coast
 towards its edges (water.wgsl: the streaks are drawn in the plume's own frame, metres along the coast and how far
 out, from `g_plume_c`); it also makes the water cloudy. Cost: the delta and plume code is compiled out of the
-terrain and water pipelines with the volcanoes' (`DELTA_CODE`, renderer::DELTA_OFF): a node a fan or plume may reach
-(bit 16 of its info clear, `BodyData::delta_clear`) counts as a volcano's for bits 3 and 7 and takes the full
-pipeline, and the plume is worked out only for the water's colour pass. Not done: lake deltas, a fan where the river line runs along
+lean terrain and water pipelines with the volcanoes' (`DELTA_CODE`, renderer::DELTA_OFF). A node a fan or plume may
+reach (bit 16 of its info clear, `BodyData::delta_clear`: broad land in the band, the coast's field, a river's line
+near) takes the same lean pipeline built from a module with the deltas but without the volcanoes (`Terrain::variant`
+4 to 6; one near a volcano too takes the full one), and so do its shadow cascades; its water takes the full water
+pipeline; the terrain works the fan out at a vertex only and pulls the two neighbours it reads for the normal to the
+same height (one call instead of three: the code cost even where it did not run); the plume is worked out only for
+the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info. Not done: lake deltas, a fan where the river line runs along
 the coast becomes a strip, the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,

@@ -418,7 +418,8 @@ pub struct Renderer {
     /// tributaries): Terrain::variant less one
     p_terrain_lean: [[wgpu::RenderPipeline; 2]; 6],
     /// [with the volcanoes, without (VOLC_CODE off: no node of the cascade near one)][plain, shaped]
-    p_terrain_shadow: [[wgpu::RenderPipeline; 2]; 2],
+    /// (vegetation) and without the volcanoes but with the river deltas
+    p_terrain_shadow: [[wgpu::RenderPipeline; 2]; 3],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
     p_veg_pre: wgpu::RenderPipeline,
@@ -1121,7 +1122,7 @@ impl Renderer {
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
-        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]]].map(|ms| ms.map(|m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
+        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -1961,9 +1962,10 @@ impl Renderer {
             let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes - first_cnode);
             if n_cnodes > 0 {
                 // (ground agent) without the volcano code when no node of the cascade is near one (see Terrain::variant)
-                // (vegetation: and no river delta, whose code the module without the volcanoes lacks too)
-                let novolc = f.shadow_nodes[first_cnode..first_cnode + n_cnodes].iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3));
-                pass.set_pipeline(&self.p_terrain_shadow[novolc as usize][f.shaped as usize]);
+                // (vegetation: and without the river deltas' code when none is near one either, see Terrain::variant)
+                let cn = &f.shadow_nodes[first_cnode..first_cnode + n_cnodes];
+                let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else if cn.iter().all(|n| crate::terrain::Terrain::variant(n) != 0) { 2 } else { 0 };
+                pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);

@@ -603,20 +603,19 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                     }
                 }
             }
-            // the delta, over the river's own cut (delta_cut in planet.wgsl)
+            // the delta, over the river's own cut (delta_cut in planet.wgsl): worked out at p0 only, and the neighbours
+            // pulled to the same height by the same share (the fan is all but level, and one call instead of three
+            // keeps the shader small: the delta code cost even where it did not run)
             if (DELTA_CODE && dp0.x > 0.0) {
                 var td = vec3f(0.0);
                 var tg = h;
-                let u3 = (sea + 5.0 * l.x.x - land) / (12.6 * l.x.x);
-                let in3 = u3 >= vec3f(-0.05) & u3 <= vec3f(1.1) & mf > vec3f(0.0);
-                if (in3.x) {
-                    let c = delta_cut(l, sea, h.x, side.x, sd0.x, dp0.x, dp0.y, u3.x, p0, s);
-                    td.x = c.x;
-                    tg.x = c.y;
+                let u0 = (sea + 5.0 * l.x.x - land.x) / (12.6 * l.x.x);
+                if (u0 >= -0.05 && u0 <= 1.1 && mf.x > 0.0) {
+                    let c = delta_cut(l, sea, h.x, side.x, sd0.x, dp0.x, dp0.y, u0, p0, s);
+                    td = vec3f(c.x);
+                    tg = vec3f(c.y);
                     g_delta = max(g_delta, c.x);
                 }
-                if (in3.y) { let c = delta_cut(l, sea, h.y, side.y, sd0.y, dp0.x, dp0.y, u3.y, p1, s); td.y = c.x; tg.y = c.y; }
-                if (in3.z) { let c = delta_cut(l, sea, h.z, side.z, sd0.z, dp0.x, dp0.y, u3.z, p2, s); td.z = c.x; tg.z = c.y; }
                 h = mix(h, tg, td);
                 rcut = max(rcut, td);
                 let keep = 1.0 - td;
