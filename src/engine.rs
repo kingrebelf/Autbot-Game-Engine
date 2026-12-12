@@ -1634,6 +1634,9 @@ impl Engine {
             [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, snow_pack][k]]
         };
         let ground_h = cam_anchor.y - (alt as f32 - self.cosmos.bodies[fb].data.height_dir(cam_dir, &self.body_stamps[fb]));
+        // (ground agent) no forest mist over a volcano's bare cone: in a crater seen from its rim it was a flat blue fog
+        let fbd = &self.cosmos.bodies[fb].data;
+        let volc_mist = fbd.volcano_at(WPos::from_d(cam_dir * fbd.radius)).map_or(1.0, |(_, x)| noise::smoothstep(0.6, 0.9, x));
         let dt_adapt = 1.0 - (-self.frame_dt.max(0.0)).exp();
         // The season where the camera is (the plants, grass and animals near it follow it; the terrain works out
         // every place's own from the two hemispheres'): only the home planet has seasons.
@@ -1706,7 +1709,7 @@ impl Engine {
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
-            light: [s.ao, s.bounce, s.mist * (1.0 - night) * (1.0 + 3.0 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
+            light: [s.ao, s.bounce, volc_mist * s.mist * (1.0 - night) * (1.0 + 3.0 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],

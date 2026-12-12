@@ -167,14 +167,23 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   is the mean raw height round the foot; the cone is blended over the land from 0.85 to 1.25 foot radii, and from
   half way down the land's own peaks stand out where they rise above the apron (`volcano_shape` takes the layers'
   height). A summit crater (7 or 9% of the radius) with a small lip and a notch in the rim at a seeded bearing
-  (`volcano_notch`); ribs and sharp-bedded gullies are value noise of the bearing round the middle (`volcano_rib`:
-  14 and 40 cells to the turn; the lava tongues 6 and 12), so they run straight down the flanks. No cirque lake
+  (`volcano_notch`); ribs and sharp-bedded gullies are value noise of the bearing round the middle (`volcano_rib`),
+  the bearing warped by a noise of bearing and distance out (`volcano_n2`) so the lines wander: fine rills (46 cells
+  to the turn) high up give way to broader gullies (21) from about a third of the way down, so they seem to merge
+  downhill, a few of those are cut deep (barrancas), and one side from the seed is more worn (`volcano_side`: cut
+  deeper, and the woods climb higher on it). Up to five cinder cones on the apron, 0.45 to 0.85 out and a few
+  hundred metres across with a small crater (`volcano_cinders`). No river's water stands on a cone (its level is
+  taken under the cone's ground). The lava tongues are value noise of the bearing, 6 and 12 cells. No cirque lake
   lies on a volcano (`tarn_level`). The ground is shaded in terrain.wgsl (`volcano_cone` gives how far out on a cone a pixel is): grey ash over the
   upper cone with the basalt of the lava field, snow taken off it but for a summit cap (none in an active crater)
-  and the gully beds, no glacier ice and no far woods there. The
+  and the gully beds, ragged at its edge with patches of snow below it, rusty scoria in patches, on the cinder cones
+  and round the crater; inside the crater walls in beds of ash and lava with talus at their foot, a dark floor and
+  less sky light; no glacier ice and no far woods there. The
   climate's lava noise is raised near the top with tongues down the flanks, which picks the `lava_field` biome
-  (basalt, no trees). About one in four is active (at least one per planet): a lava lake with a crust of plates on
-  the crater floor, the walls lit by it, and glowing fissures down the upper flanks at night (`volcano_glow` in
+  (basalt, no trees). About one in four is active (at least one per planet): a lava lake of black crust plates with
+  bright lava in the cracks between them and along the shore (it reads by day), the walls lit by it at night, and
+  on some flanks thin dull red to orange cracks glowing through the crust at night (the zero lines of a noise, most
+  of them hidden) (`volcano_glow` in
   terrain.wgsl; shading only, no plume). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
   and tarns, only those whose summit can rise above the camera's horizon (each one costs every height the GPU
   works out); the chunk bounds include the cones so nothing pops. Nodes no volcano reaches draw with terrain pipelines
