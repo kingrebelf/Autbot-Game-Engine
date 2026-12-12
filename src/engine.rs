@@ -741,6 +741,7 @@ impl Engine {
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
         let arches = self.arches.near(self.player.pos, 150.0);
         let stacks = self.arches.near_stacks(self.player.pos, 150.0);
+        let blocks = self.arches.near_blocks(self.player.pos, 150.0);
         let env = Env {
             body: &data,
             stamps: &stamps,
@@ -749,6 +750,7 @@ impl Engine {
             colliders: &colliders,
             arches: &arches,
             stacks: &stacks,
+            blocks: &blocks,
             tide,
             spin: self.cosmos.spin(fb),
             gravity_scale: self.settings.gravity_scale as f64,

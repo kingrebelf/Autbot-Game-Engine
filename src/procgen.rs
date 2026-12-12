@@ -1533,7 +1533,7 @@ impl BodyData {
                 let rv = river_reach(l, self.sea_level, land, h, mf);
                 // (a delta at the river's mouth reaches out into the sea and up to 2.6 km from the line; 160 m more than the fan
                 // itself, so its sides fade out (delta_cut) before the line stops being worked out, which cut it straight)
-                let (dp, dw, du) = crate::delta::delta_reach(l, self.sea_level, land, mf, p, seed, 1.1);
+                let (dp, dw, du) = crate::delta::delta_reach(l, self.sea_level, land, h, mf, p, seed, 1.1);
                 let rv = if dp > 0.0 { rv.max(0.44 * dw + 160.0) } else { rv };
                 let (main, side, sd0, sel) = river_line(p, up, k, n, oct, seed, rv);
                 let xr = (land + l.w[3] - self.sea_level).max(0.0);
@@ -1756,6 +1756,8 @@ impl BodyData {
             // (a delta's silt plume reaches 2.8 times the fan's widest from the line, at most 4.2 km, see delta_cut: where the broad land is low
             // enough for one, 5.63 ks above the sea, see delta_reach)
             let rv = if delta && bot - 5.0 - 0.3 * arc < self.sea_level + 5.7 * l.x[0] { rv.max(1300.0) } else { rv };
+            // (a lake's fan reaches 0.44 times its widest (450 m at most) and 160 m from the line, see delta_reach)
+            let rv = if delta { rv.max(360.0) } else { rv };
             let need = (3.0 * rv + 505.0 + arc) * (1.0 + arc / 2048.0);
             for dir in dirs {
                 let up = dir.as_vec3();
@@ -1793,7 +1795,13 @@ impl BodyData {
             for (dir, r) in dirs.iter().zip(rivers) {
                 // (the broad land is smooth: the river layers' lines and the hills' parts are not in it)
                 let room = 5.0 + 0.05 * arc;
-                if r.land > self.sea_level + 5.7 * ks + room || r.land < self.sea_level - 18.0 * ks - room {
+                let sea_ok = r.land <= self.sea_level + 5.7 * ks + room && r.land >= self.sea_level - 18.0 * ks - room;
+                // (or a lake's fan: the broad land above a sea fan's apex but the ground as the river layer met it
+                // near the water, between 2.5 ks over it and 11 ks under it, where the faint plume ends; the ground
+                // varies more between the points than the broad land)
+                let lroom = 5.0 + 0.15 * arc;
+                let lake_ok = r.land > self.sea_level + 5.6 * ks - room && r.hpre <= self.sea_level + 2.9 * ks + lroom && r.hpre >= self.sea_level - 11.5 * ks - lroom;
+                if !sea_ok && !lake_ok {
                     continue;
                 }
                 let p = WPos::from_d(*dir * self.radius);
@@ -1803,7 +1811,7 @@ impl BodyData {
                 }
                 // (and near a river's line, as `river_flags` judges it: a fan reaches 1.3 times its widest and the
                 // bends from it, the plume 2.15 times; most coasts in a delta's field have no river mouth near)
-                let wm = 500.0 + 1000.0 * smoothstep(0.1, 0.5, fr + arc * 1.0e-4);
+                let wm = (500.0 + 1000.0 * smoothstep(0.1, 0.5, fr + arc * 1.0e-4)) * if sea_ok { 1.0 } else { 0.3 };
                 let up = dir.as_vec3();
                 let nz = fbm3g(p, l.u[1] as i32, l.u[2], l.u[3], l.x[2].to_bits());
                 let g = Vec3::new(nz.y, nz.z, nz.w);

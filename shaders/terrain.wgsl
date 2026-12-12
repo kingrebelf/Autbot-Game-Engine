@@ -502,7 +502,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             let land = s_hr - s_mtn_r - s_rug_r - s_carve_r;
             // (and a delta at the river's mouth, see delta_reach in planet.wgsl: the coast's field is 32 km across, so the
             // neighbours, a cell away, take p0's share and width; only two values stay live, registers are dear here)
-            let dp0 = delta_reach(l, sea, land.x, mf.x, p0, s, 1.1).xy;
+            let dp0 = delta_reach(l, sea, land.x, h.x, mf.x, p0, s, 1.1).xy;
             var rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
             if (DELTA_CODE && dp0.x > 0.0) { rv = max(rv, vec3f(0.44 * dp0.y + 160.0)); }
             let reach = rv > vec3f(0.0);

@@ -571,15 +571,19 @@ fn delta_ground(b: u32, h: f32) -> f32 {
 }
 
 // Is there a delta here: (share 0..1, widest half width m, how far along the fan 0 apex .. 1 front). Twin of delta_reach.
-fn delta_reach(l: Layer, sea: f32, land: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> vec3f {
+fn delta_reach(l: Layer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> vec3f {
     let ks = l.x.x;
-    let u = (sea + 5.0 * ks - land) / (12.6 * ks);
+    let u0 = (sea + 5.0 * ks - land) / (12.6 * ks);
+    // (a lake's fan, on its own shore: see delta.rs)
+    let lk = u0 < -0.05;
+    let u = select(u0, (sea + 2.5 * ks - h) / (7.5 * ks), lk);
+    let wk = select(1.0, 0.3, lk);
     if (!DELTA_CODE || g_delta_off || mf <= 0.0 || l.v.x <= 0.0 || u < -0.05 || u > umax) {
         return vec3f(0.0, 0.0, u);
     }
     let r = vnoise3(p, 1, 15u, seed ^ 0xde17u).x;
     let pres = smoothstep(-0.05, 0.1, r) * min(mf, 1.0) * min(l.v.x, 1.0);
-    return vec3f(pres, 500.0 + 1000.0 * smoothstep(0.1, 0.5, r), u);
+    return vec3f(pres, (500.0 + 1000.0 * smoothstep(0.1, 0.5, r)) * wk, u);
 }
 
 // The delta at a place: (share of the blend, the height it pulls to, the plume's place along the coast, the silt
@@ -595,7 +599,7 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
         let drift = clamp(2.0 * vnoise3(p, 1, 14u, seed ^ 0xde28u).x, -1.0, 1.0);
         let off = max(u - 0.6, 0.0);
         ap = sd0 - drift * wm * 1.2 * off;
-        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1));
+        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * f32(wm < 480.0));
     }
     if (abs(side) > 1.0e8) {
         return vec4f(0.0, h, ap, plume);
@@ -632,7 +636,7 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
     let old = vnoise_d(vec2f(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27u).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
-    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * clamp(u, 0.0, 1.0) + 0.3 * levee - 1.5 * lag);
+    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * clamp(u, 0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * f32(wm < 480.0));
     let tgt = bar + (sea - 1.8 * ks - bar) * ch;
     return vec4f(fan, tgt, ap, plume);
 }
@@ -1097,7 +1101,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
             // the bends still to come, which move it by at most 300, 160 and 45 m)
             let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
             // (a delta at the river's mouth reaches out into the sea, and its plume further, see delta_reach)
-            let dl = delta_reach(l, sea, land, mf, p, sd, select(1.1, 1.8, g_plume_on));
+            let dl = delta_reach(l, sea, land, h, mf, p, sd, select(1.1, 1.8, g_plume_on));
             var rv = river_reach(l, sea, land, h, mf);
             if (DELTA_CODE && dl.x > 0.0) { rv = max(rv, 0.44 * dl.y + 160.0); }
             if (rv <= 0.0) { continue; }

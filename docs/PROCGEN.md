@@ -149,7 +149,7 @@ near) takes the same lean pipeline built from a module with the deltas but witho
 4 to 6; one near a volcano too takes the full one), and so do its shadow cascades; its water takes the full water
 pipeline; the terrain works the fan out at a vertex only and pulls the two neighbours it reads for the normal to the
 same height (one call instead of three: the code cost even where it did not run); the plume is worked out only for
-the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info. Not done: lake deltas, a fan where the river line runs along
+the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info. Lake deltas: where a river enters a lake (the broad land under the sea's level, so the lake's bed; lakes share the sea's level) the same code builds the fan at lake level from the river layer's ground (`delta_reach`'s `h`) instead of the broad land: a fan a third as long (`wk` 0.3), its bars standing 0.45 ks higher (no tide; the reeds stand on them) and only a quarter of the plume. `delta_clear` accepts a node in the lake band too (`River::hpre` near the water), and a delta river's reach is at least 360 m. Not done: a lake fan takes mangroves in the tropics (the biome code has no lake flag), a lowland river near lake level can get a narrow marsh ribbon, lake fans are small (a few hundred metres), a fan where the river line runs along
 the coast is still a long narrow strip (its sides now sway and fray), the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,

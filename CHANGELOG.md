@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Collision as drawn and lake deltas
+- The fallen blocks round sea stacks and sea arches are solid: you stop at them, walk round them and can climb onto
+  and stand on their tops.
+- An arch's walls and piers collide where they are drawn, ledges included, instead of as a smooth fin: you walk
+  through the opening and stand on the worn top at the height you see it.
+- Where a river enters a large lake it builds a small delta at lake level: a fan of channels with low bars and reed
+  marsh, with only a faint silt plume.
+
 ### River delta polish
 - A delta's distributaries no longer look like roads: the silt in them varies in patches along the channel, their
   edges are uneven, and the evenly spaced white dashes (surf-line foam on still water) are gone from fan channels.
