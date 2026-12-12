@@ -470,6 +470,8 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
 /// from the CPU (`Terrain::tarns_near`, `tarn_find` in planet.wgsl); `tarn_shape` and `tarn_blend` have twins there.
 pub const TARN_SEED: u32 = 0x7a2e5;
 pub const TARN_CAP: u32 = 4;
+/// How far below its level the full-detail ground at a cirque lake's middle may lie (metres; see `tarn_level`).
+pub const TARN_PERCH: f32 = 12.0;
 /// the lattice's cell, metres (2^TARN_N)
 pub const TARN_N: u32 = 11;
 
@@ -532,6 +534,148 @@ pub fn tarn_blend(s: &mut crate::shape::Sums, t: f32, w: f32) {
     for v in [&mut s.mtn, &mut s.rug, &mut s.carve, &mut s.mtn_r, &mut s.rug_r, &mut s.carve_r, &mut s.tc, &mut s.pm, &mut s.pr, &mut s.pbw, &mut s.pbt, &mut s.pc] {
         *v *= k;
     }
+}
+
+// ------------------------------------------------------------------ volcanoes
+
+/// Volcanoes: a few cones per planet, along the alpine belts and on islands in the open ocean (`BodyData::find_volcanoes`,
+/// worked out once when the body is made). A cone is laid over the layers as a tarn is (`volcano_shape`, `tarn_blend`):
+/// steep stratovolcanoes with a summit crater and big gentle shield volcanoes with a caldera, ribbed by radial gullies.
+/// Near the top their ground is lava field (the climate's lava noise is raised there: `volcano_lava`), with tongues of
+/// it running down the gullies; lower down the place's own biome comes back. The shaders get the list with the terrain
+/// edits (kind: `p` = base, height, kind + 2 if active, crater radius; `cf.w` = radius). Twins in planet.wgsl.
+pub const VOLC_SEED: u32 = 0x5e1c7;
+/// candidate places tried on a planet
+const VOLC_TRIES: u32 = 900;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Volcano {
+    /// the middle on the datum sphere, and the up there
+    pub c: WPos,
+    pub up: Vec3,
+    /// radius of the foot, metres
+    pub r: f32,
+    /// the height of the land round the foot (the sea bed for an island), and the rim above it
+    pub base: f32,
+    pub h: f32,
+    /// radius of the summit crater (caldera), metres
+    pub crater: f32,
+    /// 0 stratovolcano, 1 shield
+    pub kind: u32,
+    /// a glow in the crater at night
+    pub active: bool,
+}
+
+/// The cone above its base at `x` foot radii from the middle (crater radius `xr` in foot radii): a stratovolcano's
+/// is concave (h (1 - u)^2.5: steep near the top, a long gentle apron), a shield's a low dome; a crater sunk in the
+/// top with a small lip at its rim.
+pub fn volcano_profile(x: f32, kind: u32, h: f32, xr: f32) -> f32 {
+    let cone = |u: f32| {
+        if kind == 0 {
+            let a = 1.0 - u.min(1.0);
+            h * a * a * a.sqrt()
+        } else {
+            h * (1.0 - smoothstep(0.0, 1.0, u))
+        }
+    };
+    let rim = cone(xr);
+    let e = (x - xr) / (0.3 * xr);
+    let lip = 0.015 * h * (-e * e).exp();
+    if x < xr {
+        let q = (x / xr) * (x / xr);
+        let wall = if kind == 0 { q * q } else { q * q * q * q };
+        rim - volcano_depth(kind, h) * (1.0 - wall) + lip
+    } else {
+        cone(x) + lip
+    }
+}
+
+/// How deep the crater is sunk below its rim.
+pub fn volcano_depth(kind: u32, h: f32) -> f32 {
+    if kind == 0 { 0.12 * h } else { 0.06 * h }
+}
+
+/// The bearing of `p` round the middle of a cone, 0..1 for a turn (None at the middle itself).
+pub fn volcano_bearing(p: WPos, c: WPos, up: Vec3) -> Option<f32> {
+    let d = p.delta(c);
+    let t = d - up * d.dot(up);
+    if t.length() < 1.0 {
+        return None;
+    }
+    let e1 = up.cross(if up.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+    let e2 = up.cross(e1);
+    Some(t.dot(e2).atan2(t.dot(e1)) * (0.5 / std::f32::consts::PI) + 0.5)
+}
+
+/// Value noise round a turn of bearing `a`, `m` cells to the turn, -1..1.
+pub fn volcano_oct(a: f32, m: i32, s: u32) -> f32 {
+    let u = a * m as f32;
+    let i = u.floor();
+    let f = u - i;
+    let i0 = (i as i32).rem_euclid(m);
+    let v0 = hashf3(i0, 0, 0, s) * 2.0 - 1.0;
+    let v1 = hashf3((i0 + 1) % m, 0, 0, s) * 2.0 - 1.0;
+    v0 + (v1 - v0) * (f * f * (3.0 - 2.0 * f))
+}
+
+/// A noise that changes only round the cone (-1.5..1.5, mostly within 1): the same along each line down its flank.
+/// Value noise of the bearing, `n` and `2n` cells to the turn (cheap on the GPU, where this runs for every height:
+/// a 3D noise here cost milliseconds).
+pub fn volcano_radial(p: WPos, c: WPos, up: Vec3, n: u32, seed: u32) -> f32 {
+    match volcano_bearing(p, c, up) {
+        Some(a) => volcano_oct(a, n as i32, seed) + 0.5 * volcano_oct(a, 2 * n as i32, seed ^ 0x9e37),
+        None => 0.0,
+    }
+}
+
+/// The ribs and gullies down a cone at bearing `a` (about -1.1..1.3): broad ribs, and narrow gullies with sharp beds
+/// (where the finer noise crosses zero).
+pub fn volcano_rib(a: f32, seed: u32) -> f32 {
+    0.6 * volcano_oct(a, 14, seed) + 1.2 * (volcano_oct(a, 40, seed ^ 0x51).abs() - 0.45)
+}
+
+/// The notch in the crater's rim at bearing `a`, 0..1 (a breach a few degrees wide, at a bearing from the seed).
+pub fn volcano_notch(a: f32, seed: u32) -> f32 {
+    let mut da = a - hashf3(3, 0, 0, seed ^ 0x0c);
+    da -= da.round();
+    let e = da / 0.03;
+    (-e * e).exp()
+}
+
+/// (the ground's height, its share of the place) at `p` for volcano `v` over ground `hraw` (the layers' height
+/// there), None beyond its reach (1.25 radii). On the apron the land's own peaks stand out of the cone.
+pub fn volcano_shape(p: WPos, v: &Volcano, seed: u32, hraw: f32) -> Option<(f32, f32)> {
+    let x = p.delta(v.c).length() / v.r;
+    if x >= 1.25 {
+        return None;
+    }
+    let xr = v.crater / v.r;
+    let mut t = v.base + volcano_profile(x, v.kind, v.h, xr);
+    if let Some(a) = volcano_bearing(p, v.c, v.up) {
+        let s = seed ^ VOLC_SEED;
+        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.7, 1.0, x));
+        if env > 0.0 {
+            t += volcano_rib(a, s) * env * v.h * if v.kind == 0 { 0.04 } else { 0.012 };
+        }
+        let nd = smoothstep(0.5 * xr, xr, x) * (1.0 - smoothstep(xr, 3.0 * xr, x));
+        if nd > 0.0 {
+            t -= volcano_notch(a, s) * nd * 0.7 * volcano_depth(v.kind, v.h);
+        }
+    }
+    let keep = smoothstep(0.5, 0.8, x) * smoothstep(-50.0, 250.0, hraw - t);
+    Some((t, (1.0 - smoothstep(0.85, 1.25, x)) * (1.0 - keep)))
+}
+
+/// How much the lava noise of the climate is raised at `p` by volcano `v`: a lava field over the upper cone, with tongues
+/// down the flanks.
+pub fn volcano_lava1(p: WPos, v: &Volcano, seed: u32) -> f32 {
+    let x = p.delta(v.c).length() / v.r;
+    if x >= 1.0 {
+        return 0.0;
+    }
+    let tongue = volcano_radial(p, v.c, v.up, 6, seed ^ VOLC_SEED ^ 0x1a7a);
+    let (a, b, k) = if v.kind == 0 { (0.30, 0.55, 0.45) } else { (0.25, 0.65, 0.35) };
+    1.2 * (1.0 - smoothstep(a, b, x - k * tongue.max(0.0)))
 }
 
 /// Crags, 0..1: rock outcrops, tors and cliff bands at human scale. Whole regions have them and
@@ -828,6 +972,8 @@ pub struct BodyData {
     /// the mountains have broken crests (`crest_breakup`) on bodies whose recipe has alpine ranges, this much of them
     /// (the relief and mountain_height knobs; in 256ths), 0 elsewhere
     pub crest: f32,
+    /// the volcanoes (`find_volcanoes`)
+    pub volcanoes: Vec<Volcano>,
 }
 
 impl BodyData {
@@ -1012,7 +1158,7 @@ impl BodyData {
             // (above 2 the flatness noise lifts or drops whole blocks, and buttes stand on the plains: see field_apply, field_extra)
             hi = zl + (hi - zl).max(0.0) * g + 40.0 + (s.cliff - 2.0).clamp(0.0, 1.0) * 310.0;
         }
-        Ok(BodyData {
+        let mut body = BodyData {
             name: name.to_string(),
             radius,
             seed,
@@ -1031,7 +1177,13 @@ impl BodyData {
             walk30: std::sync::OnceLock::new(),
             earth: recipe.layers.iter().any(|l| l.noise.is_earth()),
             crest,
-        })
+            volcanoes: vec![],
+        };
+        body.volcanoes = body.find_volcanoes();
+        for v in &body.volcanoes {
+            body.max_height = body.max_height.max(v.base + v.h * 1.08 + 20.0);
+        }
+        Ok(body)
     }
 
     /// Height (metres above the datum radius) at `p`, a point on the datum
@@ -1085,7 +1237,96 @@ impl BodyData {
                 }
             }
         }
+        // (the volcanoes: see volcano_shape)
+        for v in &self.volcanoes {
+            if let Some((t, w)) = volcano_shape(p, v, self.seed, s.h) {
+                tarn_blend(&mut s, t, w);
+            }
+        }
         (s, river)
+    }
+
+    /// The volcano whose reach (1.25 radii) holds `p`, and how far out on it (in foot radii).
+    pub fn volcano_at(&self, p: WPos) -> Option<(&Volcano, f32)> {
+        self.volcanoes.iter().map(|v| (v, p.delta(v.c).length() / v.r)).filter(|(_, x)| *x < 1.25).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// What the volcanoes add to the climate's lava noise at `p` (see `volcano_lava1`).
+    pub fn volcano_lava(&self, p: WPos) -> f32 {
+        self.volcanoes.iter().fold(0.0f32, |a, v| a.max(volcano_lava1(p, v, self.seed)))
+    }
+
+    /// Find this body's volcanoes: `VOLC_TRIES` places scattered over the sphere by the seed, taken in order. Up to three
+    /// on the alpine belts (where the range is strong; three in four of them stratovolcanoes) and up to two on islands
+    /// in the open ocean (the sea bed under them and 30 km round deeper than 500 m), each 4 foot radii clear of the
+    /// others. One in four is active, and at least one. None on a body drawn from the Earth map.
+    pub fn find_volcanoes(&self) -> Vec<Volcano> {
+        let mut out: Vec<Volcano> = vec![];
+        if self.earth {
+            return out;
+        }
+        let (mut belt, mut isle) = (0, 0);
+        let sc = (self.radius as f32 / 320000.0).clamp(0.3, 1.0);
+        for i in 0..VOLC_TRIES {
+            if belt >= 3 && (isle >= 2 || !self.has_water) {
+                break;
+            }
+            let h = hash3(i as i32, 0, 0, self.seed ^ VOLC_SEED);
+            let g = hash3(i as i32, 1, 0, self.seed ^ VOLC_SEED);
+            let z = (h & 0xffff) as f64 / 65535.0 * 2.0 - 1.0;
+            let phi = (h >> 16) as f64 / 65535.0 * std::f64::consts::TAU;
+            let rr = (1.0 - z * z).max(0.0).sqrt();
+            let dir = DVec3::new(rr * phi.cos(), z, rr * phi.sin());
+            let up = dir.as_vec3();
+            let c = WPos::from_d(dir * self.radius);
+            let (s, _, alp) = self.height_layers_raw(c, up, 4, None);
+            let u1 = (g & 0x3ff) as f32 / 1023.0;
+            let u2 = ((g >> 10) & 0x3ff) as f32 / 1023.0;
+            let on_belt = belt < 3 && alp >= 0.5 && s.h > self.sea_level + 400.0;
+            let on_sea = !on_belt && isle < 2 && self.has_water && s.h < self.sea_level - 500.0;
+            if !on_belt && !on_sea {
+                continue;
+            }
+            let kind = if on_belt { u32::from((g >> 20) & 3 == 0) } else { u32::from((g >> 20) & 3 < 2) };
+            let r = sc * if kind == 0 { 8000.0 + 3000.0 * u1 } else { 15000.0 + 7000.0 * u1 };
+            if out.iter().any(|o| (o.c.to_d() - c.to_d()).length() < 4.0 * (o.r.max(r)) as f64) {
+                continue;
+            }
+            // the land round the foot (12 places at 1.1 radii, at the same detail); for an island the sea bed 30 km round
+            let (t1, t2) = tangent_basis(up);
+            let ring = |dist: f64| -> Vec<f32> {
+                (0..12)
+                    .map(|k| {
+                        let a = k as f64 * std::f64::consts::TAU / 12.0;
+                        let q = (dir + (t1.as_dvec3() * a.cos() + t2.as_dvec3() * a.sin()) * (dist / self.radius)).normalize();
+                        self.height_layers_raw(WPos::from_d(q * self.radius), q.as_vec3(), 4, None).0.h
+                    })
+                    .collect()
+            };
+            let near = ring(1.1 * r as f64);
+            let base = near.iter().sum::<f32>() / 12.0;
+            let ht = if on_sea {
+                if ring(30000.0).iter().chain(near.iter()).any(|&hh| hh > self.sea_level - 500.0) {
+                    continue;
+                }
+                self.sea_level + 900.0 + 900.0 * u2 - base
+            } else if kind == 0 {
+                sc * (2600.0 + 1000.0 * u2)
+            } else {
+                sc * (1400.0 + 800.0 * u2)
+            };
+            let crater = r * if kind == 0 { 0.07 } else { 0.09 };
+            out.push(Volcano { c, up, r, base, h: ht, crater, kind, active: (g >> 24) & 3 == 0 });
+            if on_belt {
+                belt += 1;
+            } else {
+                isle += 1;
+            }
+        }
+        if !out.is_empty() && !out.iter().any(|v| v.active) {
+            out[0].active = true;
+        }
+        out
     }
 
     /// Cirque lakes on this body (see `tarn_site`): those with broken crests, not under a slope cap.
@@ -1095,6 +1336,11 @@ impl BodyData {
 
     /// The water level of the tarn at a candidate place, None if none lies there (see `tarn_site`).
     pub fn tarn_level(&self, t: &TarnSite) -> Option<f32> {
+        // (none on a volcano: the cone is laid over the land after the lakes, and a lake's water would stand above
+        // or under the new ground, drawn as a wall of water)
+        if self.volcano_at(t.c).is_some() {
+            return None;
+        }
         let (s, _, alp) = self.height_layers_raw(t.c, t.up, TARN_CAP, None);
         let k = self.crest;
         if !(alp >= 0.6 && s.mtn >= 700.0 * k && s.h >= self.sea_level + 1200.0 * k && s.hr - s.h <= 0.5) {
@@ -1110,7 +1356,15 @@ impl BodyData {
             sum += r.h;
             low = low.min(r.h);
         }
-        (0.25 * sum >= s.h - 0.5 * t.r0 && low >= s.h - 2.5 * t.r0).then(|| s.h - 0.3 * t.r0)
+        if !(0.25 * sum >= s.h - 0.5 * t.r0 && low >= s.h - 2.5 * t.r0) {
+            return None;
+        }
+        let level = s.h - 0.3 * t.r0;
+        // (and only where the full detail agrees: finer layers can cut the land far lower at the middle, a valley or a
+        // river's cut the coarse octaves do not have. There height_layers_reg's own gate fails at full detail while the
+        // coarse levels still carry the water, drawn as a column of water standing hundreds of metres over the ground)
+        let (f, _, falp) = self.height_layers_raw(t.c, t.up, u32::MAX, None);
+        (falp > 0.25 && f.h > self.sea_level + 200.0 * k && f.h >= level - TARN_PERCH).then_some(level)
     }
 
     /// `height_layers_reg` without the cirque lakes, and the share of the place the alpine range has (0 off them).

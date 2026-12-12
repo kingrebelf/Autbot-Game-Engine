@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Volcanoes
+- Each planet with seas and ranges has a few rare volcanoes from its seed: up to three along the alpine belts, mostly
+  steep stratovolcanoes, and up to two broad shield volcanoes rising out of the ocean as islands. Each has a summit
+  crater with a notch in its rim, sharp gullies and ribs down its flanks, and a classic concave profile: steep near
+  the top, a long gentle apron that lets the range's own peaks stand out of it. The upper cone is dark: grey ash with
+  black basalt lava tongues, snow only in a summit cap and in streaks down the gully beds even in cold country, and
+  trees come back lower down, so it reads as a dark cone from cruise height and from orbit. One or so is active: a
+  lava lake with a dark crust glows in its crater, lighting the walls, with glowing fissures down the upper flanks
+  at night (the lake shows faintly by day). No cirque lake lies on a volcano any more (one left standing above the
+  new ground was drawn as a dark upright block). Away from volcanoes too, a few cirque lakes judged on the coarse
+  ground stood far above the real ground and were drawn as tall dark columns of water; a lake now needs the ground
+  at full detail to be at its level. `query_terrain` reports a `volcano` (kind, active, radius, summit, crater) with rock `basalt`, and the
+  bare ground as the `lava_field` biome. There is no steam plume yet.
+
 ### Autumn comes to each place in its own time
 - Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
   uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
