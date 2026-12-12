@@ -15,15 +15,21 @@ use crate::procgen::{smoothstep, vnoise3, GpuLayer, WPos};
 /// width in metres, how far along the fan the place is: 0 at the apex, 1 at the front, more out to sea).
 /// None (share 0) above the apex, beyond `umax` along it, where the layer's mask shuts its rivers out.
 /// Twin of delta_reach in planet.wgsl.
-pub fn delta_reach(l: &GpuLayer, sea: f32, land: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> (f32, f32, f32) {
+pub fn delta_reach(l: &GpuLayer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> (f32, f32, f32) {
     let ks = l.x[0];
-    let u = (sea + 5.0 * ks - land) / (12.6 * ks);
+    let u0 = (sea + 5.0 * ks - land) / (12.6 * ks);
+    // a lake: the broad land stands above where a sea's fan begins, but the ground itself comes down to the water
+    // (the lakes share the sea's level): a fan a third as wide on the lake's own shore, from where the ground stands
+    // two and a half ks above the water to where the lake bed lies 5 ks under it
+    let lk = u0 < -0.05;
+    let u = if lk { (sea + 2.5 * ks - h) / (7.5 * ks) } else { u0 };
+    let wk = if !lk { 1.0 } else { 0.3 };
     if mf <= 0.0 || l.v[0] <= 0.0 || u < -0.05 || u > umax {
         return (0.0, 0.0, u);
     }
     let r = vnoise3(p, 1, 15, seed ^ 0xde17).x;
     let pres = smoothstep(-0.05, 0.1, r) * mf.min(1.0) * l.v[0].min(1.0);
-    (pres, 500.0 + 1000.0 * smoothstep(0.1, 0.5, r), u)
+    (pres, (500.0 + 1000.0 * smoothstep(0.1, 0.5, r)) * wk, u)
 }
 
 /// The delta at a place: (share of the blend 0..1, the height it pulls to, the plume's place along the coast in metres
@@ -42,7 +48,7 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let drift = (2.0 * vnoise3(p, 1, 14, seed ^ 0xde28).x).clamp(-1.0, 1.0);
     let off = (u - 0.6).max(0.0);
     let ap = sd0 - drift * wm * 1.2 * off;
-    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * pres;
+    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * ((wm < 480.0) as i32 as f32)) * pres;
     if side.abs() > 1.0e8 {
         return (0.0, h, ap, plume);
     }
@@ -102,7 +108,8 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
     let old = crate::noise::vnoise_d(glam::Vec2::new(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
-    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee - 1.5 * lag);
+    // (a lake's bars stand a little higher: no tide, the reeds stand on them)
+    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * ((wm < 480.0) as i32 as f32));
     let tgt = bar + (sea - 1.8 * ks - bar) * ch;
     (fan, tgt, ap, plume)
 }
@@ -137,6 +144,10 @@ mod tests {
                 let p = WPos::from_d(d * r);
                 let (h, rv) = body.height_river(p, d.as_vec3(), &[]);
                 if rv.delta < 0.6 || h < sea - 0.5 {
+                    continue;
+                }
+                // (LAKE=1: only lake fans, where the broad land stands above a sea fan's apex)
+                if std::env::var("LAKE").is_ok() && rv.land < sea + 8.0 {
                     continue;
                 }
                 if let Some(f) = found.iter_mut().find(|f| (f.0 - lat).abs() < 0.5 && (f.1 - lon).abs() < 0.5 / la.cos().max(0.1)) {
