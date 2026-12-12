@@ -121,7 +121,12 @@ copies of the layer loop). The fan runs from where the broad land stands 5 ks ab
 the sea bed lies 7.6 ks under it (a lobed front), so it is as long as the shelf there is gentle, and widens from the
 river's own width to 0.5 to 1.5 km either side of the line, with frayed sides. The fan and its channels follow the
 river's line with its bends damped down the fan (the bends wind so much that lines beside the river close into
-rings, which drew round pools, round holes in the fan and ring channels). Inside it the ground is pulled to low
+rings, which drew round pools, round holes in the fan and ring channels), and the whole fan sways from side to side
+down its length with a 1 km noise, so a straight river line gives no straight strip. Its sides fade out with noise
+by 1.32 times the fan's widest plus 45 m from the line without its bends, inside the river code's reach (now 480 m
+wider, from the bent line, where the river's line stops being worked out: the fan used to end there in a long
+straight line), and its front is lobed by noise too.
+Inside it the ground is pulled to low
 bars 0 to 1 m (times the relief) above the sea, lower towards the front, with lagoons in old channels: long, winding
 pockets drawn out down the fan with ragged edges (a noise in the fan's own frame, narrow across it, long along it),
 cut by distributaries: a split tree three deep that opens along the fan, unevenly, with one split in five left out,
@@ -134,7 +139,10 @@ from a few km up). The water off the mouth carries a khaki-brown silt plume that
 drifts along the coast one way or the other with a current (a 16 km field), widening as it goes and fading out to
 sea by about 1.5 times the fan's length, solid near the mouths and in feathered streaks drawn out along the coast
 towards its edges (water.wgsl: the streaks are drawn in the plume's own frame, metres along the coast and how far
-out, from `g_plume_c`); it also makes the water cloudy. Cost: the delta and plume code is compiled out of the
+out, from `g_plume_c`); it also makes the water cloudy. On the fan's channels the silt varies along the channel in patches (60 m and 15 m
+noises), and there is no surf-line foam on their still water (it drew evenly spaced white dashes down each channel,
+like a road's centre line). A fan holds little snow, winter cover or snow line: its wet mud and reeds read as mud
+flat and marsh, not as a white crust. Cost: the delta and plume code is compiled out of the
 lean terrain and water pipelines with the volcanoes' (`DELTA_CODE`, renderer::DELTA_OFF). A node a fan or plume may
 reach (bit 16 of its info clear, `BodyData::delta_clear`: broad land in the band, the coast's field, a river's line
 near) takes the same lean pipeline built from a module with the deltas but without the volcanoes (`Terrain::variant`
@@ -142,7 +150,7 @@ near) takes the same lean pipeline built from a module with the deltas but witho
 pipeline; the terrain works the fan out at a vertex only and pulls the two neighbours it reads for the normal to the
 same height (one call instead of three: the code cost even where it did not run); the plume is worked out only for
 the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info. Not done: lake deltas, a fan where the river line runs along
-the coast becomes a strip, the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
+the coast is still a long narrow strip (its sides now sway and fray), the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.

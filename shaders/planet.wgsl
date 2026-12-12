@@ -593,14 +593,15 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
         let drift = clamp(2.0 * vnoise3(p, 1, 14u, seed ^ 0xde28u).x, -1.0, 1.0);
         let off = max(u - 0.6, 0.0);
         ap = sd0 - drift * wm * 1.2 * off;
-        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wm * (0.35 + 0.8 * off)))) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1));
+        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1));
     }
     if (abs(side) > 1.0e8) {
         return vec4f(0.0, h, ap, plume);
     }
     let w = max(wm * (0.04 + 0.96 * smoothstep(-0.02, 0.8, u)) * (1.0 + 0.3 * (0.6 * o1 + 0.4 * o2)), 1.0);
-    let sm = sd0 + (side - sd0) * (1.0 - 0.88 * smoothstep(0.0, 0.3, u));
-    let fan = (1.0 - smoothstep(0.65, 1.0, abs(sm) / w)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.15 * (o1 - o2))) * pres * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
+    let sm = sd0 + (side - sd0) * (1.0 - 0.88 * smoothstep(0.0, 0.3, u)) + w * 0.5 * o1 * smoothstep(0.1, 0.5, u);
+    let b1 = vnoise3(p, 1, 7u, seed ^ 0xde25u).x;
+    let fan = (1.0 - smoothstep(0.65, 1.0, abs(sm) / w + 0.15 * o2 + 0.1 * b1)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.3 * (o1 - o2) + 0.12 * b1)) * pres * (1.0 - smoothstep(0.7, 1.0, (abs(sd0) + (0.24 + 0.2 * o1 + 0.1 * b1) * wm) / (1.32 * wm + 45.0))) * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
     if (fan <= 0.0) {
         return vec4f(0.0, h, ap, plume);
     }
@@ -622,11 +623,10 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
         dmin = min(dmin, abs(c - cc));
     }
     let dm = dmin * w;
-    let wch = (2.2 * l.v.y + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u));
-    let wcl = max(wch, 0.6 * g_lmin);
-    let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm);
-    let b1 = vnoise3(p, 1, 7u, seed ^ 0xde25u).x;
     let b2 = vnoise3(p, 1, 5u, seed ^ 0xde26u).x;
+    let wch = (2.2 * l.v.y + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u)) * (0.8 + 0.3 * b1);
+    let wcl = max(wch, 0.6 * g_lmin);
+    let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm + 0.2 * wcl * b2);
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
     let old = vnoise_d(vec2f(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27u).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
@@ -1097,7 +1097,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
             // (a delta at the river's mouth reaches out into the sea, and its plume further, see delta_reach)
             let dl = delta_reach(l, sea, land, mf, p, sd, select(1.1, 1.8, g_plume_on));
             var rv = river_reach(l, sea, land, h, mf);
-            if (DELTA_CODE && dl.x > 0.0) { rv = max(rv, 0.44 * dl.y); }
+            if (DELTA_CODE && dl.x > 0.0) { rv = max(rv, 0.44 * dl.y + 160.0); }
             if (rv <= 0.0) { continue; }
             // (the river's line, stage by stage; where it is out of reach, which side of it this is, for the tributaries)
             let nz = fbm3g(p, k, n, oct, sd);

@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### River delta polish
+- A delta's distributaries no longer look like roads: the silt in them varies in patches along the channel, their
+  edges are uneven, and the evenly spaced white dashes (surf-line foam on still water) are gone from fan channels.
+  The white blotches that floated in the channels close up are gone too.
+- A fan's mud flats, bars and reed beds hold little snow, so in winter they read as brown mud and marsh with pools
+  instead of a grey-white crust.
+- A fan no longer ends in a long straight edge along its river: its sides fade out with noise before the river's
+  reach ends, the whole fan sways from side to side down its length, and its front and the plume's edge are lobed.
+
 ### Volcano polish
 - The gullies on a volcano wander and merge as they run down, a few are cut deep into barrancas, and one side of the
   cone is older and more worn, with woods climbing higher on it. Small cinder cones stand on the apron, the scoria is

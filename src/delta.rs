@@ -42,16 +42,20 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let drift = (2.0 * vnoise3(p, 1, 14, seed ^ 0xde28).x).clamp(-1.0, 1.0);
     let off = (u - 0.6).max(0.0);
     let ap = sd0 - drift * wm * 1.2 * off;
-    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)))) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * pres;
+    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * pres;
     if side.abs() > 1.0e8 {
         return (0.0, h, ap, plume);
     }
     let w = (wm * (0.04 + 0.96 * smoothstep(-0.02, 0.8, u)) * (1.0 + 0.3 * (0.6 * o1 + 0.4 * o2))).max(1.0);
     // (the fan and its channels follow the river's line with its bends damped: the bends wind so much that lines
-    // beside the river close into rings, which drew round pools, round holes in the fan and ring channels)
-    let sm = sd0 + (side - sd0) * (1.0 - 0.88 * smoothstep(0.0, 0.3, u));
+    // beside the river close into rings, which drew round pools, round holes in the fan and ring channels; the 1 km
+    // outline noise sways the whole fan from side to side down its length, so a straight river line gives no straight strip)
+    let sm = sd0 + (side - sd0) * (1.0 - 0.88 * smoothstep(0.0, 0.3, u)) + w * 0.5 * o1 * smoothstep(0.1, 0.5, u);
+    // the bars' noise (128 m), which also frays the fan's sides into lobes with the outline's 256 m one (the line
+    // without its bends runs nearly straight: a plain edge along it drew a long straight line)
+    let b1 = vnoise3(p, 1, 7, seed ^ 0xde25).x;
     // (hills that stand well above the fan keep their shape: the broad land is low there, the ground is not)
-    let fan = (1.0 - smoothstep(0.65, 1.0, sm.abs() / w)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.15 * (o1 - o2))) * pres * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
+    let fan = (1.0 - smoothstep(0.65, 1.0, sm.abs() / w + 0.15 * o2 + 0.1 * b1)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.3 * (o1 - o2) + 0.12 * b1)) * pres * (1.0 - smoothstep(0.7, 1.0, (sd0.abs() + (0.24 + 0.2 * o1 + 0.1 * b1) * wm) / (1.32 * wm + 45.0))) * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
     if fan <= 0.0 {
         return (0.0, h, ap, plume);
     }
@@ -87,14 +91,14 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
         leaf += 1;
     }
     let dm = dmin * w;
-    let wch = (2.2 * l.v[1] + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u));
+    // (each channel's width wanders along it, and its banks are ragged)
+    let b2 = vnoise3(p, 1, 5, seed ^ 0xde26).x;
+    let wch = (2.2 * l.v[1] + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u)) * (0.8 + 0.3 * b1);
     let wcl = wch.max(0.6 * lmin);
-    let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm);
+    let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm + 0.2 * wcl * b2);
     // the bars (128 and 32 m), lower towards the front; a low levee along each channel; and lagoons in old channels
     // between them: pockets drawn out down the fan (a noise in the fan's own frame, narrow across it and long along
     // it), winding, with ragged edges
-    let b1 = vnoise3(p, 1, 7, seed ^ 0xde25).x;
-    let b2 = vnoise3(p, 1, 5, seed ^ 0xde26).x;
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
     let old = crate::noise::vnoise_d(glam::Vec2::new(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
@@ -245,6 +249,22 @@ mod tests {
             }
             println!("{line}");
             j += 1;
+        }
+    }
+
+    /// Lists the home planet's volcanoes (engine lat, lon; foot radius, height, kind, base above the sea).
+    #[test]
+    #[ignore]
+    fn volcano_list() {
+        use crate::universe::{Cosmos, Universe};
+        let mut u = Universe::default_system(7, 320_000.0);
+        let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+        terra.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        for v in &body.volcanoes {
+            let d = v.up;
+            println!("volc {:.4},{:.4} r {:.0} h {:.0} kind {} base {:.0} active {}", d.y.asin().to_degrees(), (-d.z).atan2(d.x).to_degrees(), v.r, v.h, v.kind, v.base - body.sea_level, v.active);
         }
     }
 
