@@ -62,6 +62,7 @@ struct VOut {
     @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
     @location(13) glac: vec4f,                   // glaciers: glacier_field in planet.wgsl (w = 0: none here)
+    @location(14) delta: f32,                    // how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -434,6 +435,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
+    g_delta = 0.0;
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -498,7 +500,11 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             reg[i] = vec3f(0.0);
             if (g_river_off) { continue; }
             let land = s_hr - s_mtn_r - s_rug_r - s_carve_r;
-            let rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
+            // (and a delta at the river's mouth, see delta_reach in planet.wgsl: the coast's field is 32 km across, so the
+            // neighbours, a cell away, take p0's share and width; only two values stay live, registers are dear here)
+            let dp0 = delta_reach(l, sea, land.x, mf.x, p0, s, 1.1).xy;
+            var rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
+            if (dp0.x > 0.0) { rv = max(rv, vec3f(0.44 * dp0.y)); }
             let reach = rv > vec3f(0.0);
             if (!any(reach)) { continue; }
             let nz = fbm3g_3(p0, p1, p2, k, n, oct, s);
@@ -596,6 +602,32 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                         t = max(t, te);
                     }
                 }
+            }
+            // the delta, over the river's own cut (delta_cut in planet.wgsl)
+            if (dp0.x > 0.0) {
+                var td = vec3f(0.0);
+                var tg = h;
+                let u3 = (sea + 5.0 * l.x.x - land) / (12.6 * l.x.x);
+                let in3 = u3 >= vec3f(-0.05) & u3 <= vec3f(1.1) & mf > vec3f(0.0);
+                if (in3.x) {
+                    let c = delta_cut(l, sea, h.x, side.x, sd0.x, dp0.x, dp0.y, u3.x, p0, s);
+                    td.x = c.x;
+                    tg.x = c.y;
+                    g_delta = max(g_delta, c.z);
+                }
+                if (in3.y) { let c = delta_cut(l, sea, h.y, side.y, sd0.y, dp0.x, dp0.y, u3.y, p1, s); td.y = c.x; tg.y = c.y; }
+                if (in3.z) { let c = delta_cut(l, sea, h.z, side.z, sd0.z, dp0.x, dp0.y, u3.z, p2, s); td.z = c.x; tg.z = c.y; }
+                h = mix(h, tg, td);
+                rcut = max(rcut, td);
+                let keep = 1.0 - td;
+                s_mtn *= keep;
+                s_rug *= keep;
+                s_carve *= keep;
+                s_tc = s_tc * keep + td * tg;
+                let fresh = and3(td > vec3f(0.0), t <= vec3f(0.0));
+                s_pbw += select(vec3f(0.0), vec3f(l.x.w), fresh);
+                s_pbt += select(vec3f(0.0), l.x.w * tg, fresh);
+                t = max(t, td);
             }
             reg[i] = t;
             if (twl > 0.0) { g_wl = sea + rise * twl; }
@@ -720,6 +752,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     let node = nodes[ni];
     let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
+    g_delta_off = (node.info & 0x10000u) != 0u;
     g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;
     let rot = body_rot(b);
@@ -824,6 +857,8 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     }
     var o: VOut;
     o.wl = g_wl;
+    o.delta = delta_ground(b, h);
+    g_delta = o.delta;
     o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
     let slope = 1.0 - dot(n, gp.dir);
     var rel = node.center_rel + rot * (gp.off + gp.dir * h);
@@ -1252,6 +1287,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
         g_eco = 0.25 * smoothstep(12000.0, 80000.0, dist);
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
+        g_delta = i.delta;
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
         g_eco = 0.0;
         g_eco_lava = 0.0;

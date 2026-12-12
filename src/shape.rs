@@ -925,9 +925,10 @@ mod tests {
         let level = |v: &[f32]| v.iter().filter(|x| **x < 5.0).count() as f32 / v.len() as f32;
         let f2 = slopes(&earth(Some(json!({"flatness": 2})), false), 3000, 11);
         assert!(level(&f2) > level(&def) + 0.15, "flatness 2: level share {} -> {}", level(&def), level(&f2));
-        // valley_depth 0 leaves no river cut: no land point is lower than without rivers
+        // valley_depth 0 leaves no river cut: no land point is lower than without rivers (but for a river delta's
+        // fan, which raises the sea bed off a river's mouth, see delta.rs)
         let dry = earth(Some(json!({"valley_depth": 0})), false);
-        assert!(dirs(300, 8).iter().all(|d| dry.height_dir(*d, &[]) >= plain.height_dir(*d, &[]) - 0.01));
+        assert!(dirs(300, 8).iter().all(|d| dry.height_dir(*d, &[]) >= plain.height_dir(*d, &[]) - 0.01 || plain.height_river(WPos::from_d(*d * plain.radius), d.as_vec3(), &[]).1.delta > 0.0));
         // terraces: a plateau world has both more level ground and more cliffs than the default
         let mesa = slopes(&earth(Some(json!("plateau")), false), 3000, 11);
         assert!(level(&mesa) > 0.5 && pct(&mesa, 0.97) > 45.0, "plateau: level {} p97 {}", level(&mesa), pct(&mesa, 0.97));

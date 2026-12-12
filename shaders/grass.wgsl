@@ -78,6 +78,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     var bs: BiomeSample;
     if (biome_mode(0u)) {
         gcl = climate_at(0u, wp, sp.dir, h);
+        g_delta = delta_ground(0u, h);
         bs = biome_sample(0u, gcl, max(h - zero_level(0u), 0.0), slope);
     } else {
         bs = biome_here(0u, wp, sp.dir, h, slope);

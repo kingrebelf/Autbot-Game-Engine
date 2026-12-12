@@ -197,7 +197,7 @@ impl Terrain {
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
         // line than the points are apart (and the land there carries water)
         let mut river = false;
-        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0 }; 9];
+        let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0, delta: 0.0, land: 0.0 }; 9];
         for (i, dir) in corners.iter().enumerate() {
             let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
             found[i] = r;
@@ -246,7 +246,9 @@ impl Terrain {
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13);
+        // (16: no river delta reaches it, see delta.rs)
+        let dclear = clear || d.delta_clear(corners, &found, arc as f32);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | (trib_clear as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }

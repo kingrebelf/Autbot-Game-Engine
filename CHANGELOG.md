@@ -5,6 +5,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ## Unreleased
 
 ### Autumn comes to each place in its own time
+- Big rivers on some coasts now end in a delta: the river fans out into branching channels with low bars of sand
+  and mud between them and lagoons near the front, with reed marsh on it in temperate places, mangroves standing
+  in the water in the tropics and bare mud flats in the cold and the dry. The sea off the mouth is khaki-brown and
+  cloudy with silt, fading out to sea in streaks.
 - Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
   uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
 - Fallen leaves under a tree on a shore stop at the water's edge.

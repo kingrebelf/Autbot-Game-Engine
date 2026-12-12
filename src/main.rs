@@ -3,6 +3,7 @@
 mod agent;
 mod arches;
 mod seastacks;
+mod delta;
 mod architect;
 mod api;
 mod culling;

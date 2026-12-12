@@ -115,6 +115,21 @@ Where a river meets an alpine belt, the river's cut stops holding the range down
 (`belt_source`), so the range stands over the valley and the river comes out of the mountains instead of cutting a
 slot through them. It costs nothing per frame: the region is worked out for the range anyway.
 
+**Deltas.** On some coasts (a 32 km field, about a third of them) a river fans out where it meets the sea
+(`src/delta.rs`, twins `delta_reach` and `delta_cut` in planet.wgsl, called from the river layer in all three
+copies of the layer loop). The fan runs from where the broad land stands 5 ks above the sea (the apex) out to where
+the sea bed lies 7.6 ks under it (a lobed front), so it is as long as the shelf there is gentle, and widens from the
+river's own width to 0.5 to 1.5 km either side of the line, with frayed sides. Inside it the ground is pulled to low
+bars 0 to 1 m (times the relief) above the sea, lower towards the front and with lagoons where they dip under it,
+cut by distributaries: a split tree three deep that opens along the fan, unevenly, with one split in five left out,
+channels 30 to 55 m wide and about 1.8 m deep, with low levees. Hills standing more than 4 to 10 ks above the sea
+keep their shape. The fan (`River::delta`, `g_delta` in the shaders) sets the biome: reed marsh where it is
+temperate and wet enough, mangroves where it is warm and wet, and in the cold or the dry bare wet mud flats; no
+beach, rocky shore, willows, peat or lava on it. Reeds (tall grass) stand out into its shallows to 0.45 m deep, the
+mangroves to 0.7 m. The water off the mouth carries a khaki-brown silt plume in streaks, out to about 1.8 times the
+fan's length, which also makes it cloudy (water.wgsl). Not done: lake deltas, a fan where the river line runs along
+the coast becomes a strip, the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
+
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
 a strong `erosion` or `ridged` layer multiplied by that mask, and small layers for hills and ground detail.
 

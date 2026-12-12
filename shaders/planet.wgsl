@@ -545,6 +545,75 @@ fn river_cut(l: Layer, sea: f32, land: f32, h: f32, d: f32, rvar: f32, mf: f32) 
     return vec4f(t, tgt, sea + rise * t, rise);
 }
 
+// River deltas (see src/delta.rs, the twin): where a river meets the sea on some coasts it fans out into
+// branching channels with low bars between them. How much of the fan the terrain point evaluated last is (0..1:
+// the ground and the plants read it), and how much silt the water carries there (0..1, the plume out to sea).
+var<private> g_delta: f32 = 0.0;
+var<private> g_plume: f32 = 0.0;
+// Set by the water's colour pass: the plume reaches further out than the fan, and only the water needs it.
+var<private> g_plume_on: bool = false;
+// Set from a terrain node's info (bit 16, BodyData::delta_clear): no delta on the node.
+var<private> g_delta_off: bool = false;
+
+// g_delta as the ground and the plants take it at the final height h: layers after the rivers (volcanoes) can
+// raise the ground far above where the fan lay. Twin of the end of BodyData::height_river.
+fn delta_ground(b: u32, h: f32) -> f32 {
+    return g_delta * (1.0 - smoothstep(5.0, 12.0, h - body_sea(b)));
+}
+
+// Is there a delta here: (share 0..1, widest half width m, how far along the fan 0 apex .. 1 front). Twin of delta_reach.
+fn delta_reach(l: Layer, sea: f32, land: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> vec3f {
+    let ks = l.x.x;
+    let u = (sea + 5.0 * ks - land) / (12.6 * ks);
+    if (g_delta_off || mf <= 0.0 || l.v.x <= 0.0 || u < -0.05 || u > umax) {
+        return vec3f(0.0, 0.0, u);
+    }
+    let r = vnoise3(p, 1, 15u, seed ^ 0xde17u).x;
+    let pres = smoothstep(-0.05, 0.1, r) * min(mf, 1.0) * min(l.v.x, 1.0);
+    return vec3f(pres, 500.0 + 1000.0 * smoothstep(0.1, 0.5, r), u);
+}
+
+// The delta at a place: (share of the blend, the height it pulls to, how much of the fan, the silt plume).
+// Twin of delta_cut (the detail limit is g_lmin).
+fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32, u: f32, p: WPos, seed: u32) -> vec4f {
+    let ks = l.x.x;
+    let o1 = vnoise3(p, 1, 10u, seed ^ 0xde21u).x;
+    let o2 = vnoise3(p, 1, 8u, seed ^ 0xde22u).x;
+    let w = max(wm * (0.04 + 0.96 * smoothstep(-0.02, 0.8, u)) * (1.0 + 0.3 * (0.6 * o1 + 0.4 * o2)), 1.0);
+    let fan = (1.0 - smoothstep(0.65, 1.0, abs(side) / w)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.15 * (o1 - o2))) * pres * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
+    let plume = (1.0 - smoothstep(0.5, 1.2, abs(sd0) / (wm * (0.35 + 0.25 * u)))) * smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(1.0, 1.8, u + 0.4 * o1)) * pres;
+    if (fan <= 0.0) {
+        return vec4f(0.0, h, 0.0, plume);
+    }
+    let c = side / w + 0.12 * smoothstep(0.1, 0.4, u) * vnoise3(p, 1, 9u, seed ^ 0xde23u).x;
+    let g = vnoise3(p, 1, 13u, seed ^ 0xde24u).x;
+    var dmin = 9.0;
+    for (var leaf = 0u; leaf < 8u; leaf++) {
+        var cc = 0.0;
+        var half = 0.42;
+        for (var lvl = 0u; lvl < 3u; lvl++) {
+            let id = (1u << lvl) + (leaf >> (3u - lvl));
+            let hs = fract(f32(id) * 0.618034 + g * 3.7);
+            let u0 = 0.1 + 0.2 * f32(lvl) + 0.15 * hs;
+            var open = smoothstep(u0, u0 + 0.3, u);
+            if (lvl > 0u && hs > 0.8) { open = 0.0; }
+            if (((leaf >> (2u - lvl)) & 1u) == 1u) { cc += half * (0.55 + 0.9 * hs) * open; } else { cc -= half * (1.45 - 0.9 * hs) * open; }
+            half *= 0.5;
+        }
+        dmin = min(dmin, abs(c - cc));
+    }
+    let dm = dmin * w;
+    let wch = (2.2 * l.v.y + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u));
+    let wcl = max(wch, 0.6 * g_lmin);
+    let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm);
+    let b1 = vnoise3(p, 1, 7u, seed ^ 0xde25u).x;
+    let b2 = vnoise3(p, 1, 5u, seed ^ 0xde26u).x;
+    let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
+    let bar = sea + ks * (0.45 + 0.35 * b1 + 0.15 * b2 - 0.35 * clamp(u, 0.0, 1.0) + 0.3 * levee);
+    let tgt = bar + (sea - 1.8 * ks - bar) * ch;
+    return vec4f(fan, tgt, fan, plume);
+}
+
 // Tributaries: a second network of lines that joins a river from one side (see river_trib in procgen.rs, its twin).
 // `side`: the signed distance to the river (1e9 with its sign where it is far), `sd0` the same without the bends.
 // Returns the distance to the tributary's line as river_cut takes it, or 1e30.
@@ -744,6 +813,8 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var em_set = false;
     g_wl = sea;
     g_alp = 0.0;
+    g_delta = 0.0;
+    g_plume = 0.0;
     g_rflow = vec3f(0.0);
     g_rfall = 0.0;
     g_rpool = 0.0;
@@ -804,7 +875,10 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
             // (most places are settled early: nothing to change here, or the line too far off even with
             // the bends still to come, which move it by at most 300, 160 and 45 m)
             let land = s.hr - s.mtn_r - s.rug_r - s.carve_r;
-            let rv = river_reach(l, sea, land, h, mf);
+            // (a delta at the river's mouth reaches out into the sea, and its plume further, see delta_reach)
+            let dl = delta_reach(l, sea, land, mf, p, sd, select(1.1, 1.8, g_plume_on));
+            var rv = river_reach(l, sea, land, h, mf);
+            if (dl.x > 0.0) { rv = max(rv, 0.44 * dl.y); }
             if (rv <= 0.0) { continue; }
             // (the river's line, stage by stage; where it is out of reach, which side of it this is, for the tributaries)
             let nz = fbm3g(p, k, n, oct, sd);
@@ -889,6 +963,26 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
                     }
                 }
                 tm = max(tm, te);
+            }
+            // the delta, over the river's own cut (delta_cut)
+            if (dl.x > 0.0) {
+                let dc = delta_cut(l, sea, h, side, sd0, dl.x, dl.y, dl.z, p, sd);
+                if (dc.x > 0.0) {
+                    h = mix(h, dc.y, dc.x);
+                    rcut = max(rcut, dc.x);
+                    let keep = 1.0 - dc.x;
+                    s.mtn *= keep;
+                    s.rug *= keep;
+                    s.carve *= keep;
+                    s.tc = s.tc * keep + dc.x * dc.y;
+                    if (tm <= 0.0) {
+                        s.pbw += l.x.w;
+                        s.pbt += l.x.w * dc.y;
+                    }
+                    tm = max(tm, dc.x);
+                }
+                g_delta = max(g_delta, dc.z);
+                g_plume = max(g_plume, dc.w);
             }
             g_rfall = fall.x;
             g_rpool = fall.y;
@@ -975,7 +1069,10 @@ fn terrain_height_base(b: u32, p: WPos, up: vec3f) -> f32 {
     let wl = g_wl;
     let fl = g_rflow;
     let fa = vec2f(g_rfall, g_rpool);
+    let dp = vec2f(g_delta, g_plume);
     let h = terrain_layers(b, p, up).h;
+    g_delta = dp.x;
+    g_plume = dp.y;
     g_wl = wl;
     g_rflow = fl;
     g_rfall = fa.x;
@@ -1470,16 +1567,18 @@ fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> array<f32, 9> {
     let a2 = PL.bodies[b].az2;
     var f = array<f32, 9>(a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x);
     let mire = max(1.0 - smoothstep(3.5, 8.0, low), smoothstep(0.80, 0.92, cp.y) * smoothstep(0.10, 0.40, cp.w)) * flat * smoothstep(0.38, 0.52, cp.y);
+    // (a river delta: g_delta, see Climate::azonal_weights)
+    let dl = g_delta;
     var r = array<f32, 9>(
-        (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.x),
-        mire * smoothstep(0.32, 0.42, cp.x),
-        mire * (1.0 - smoothstep(0.32, 0.42, cp.x)) * smoothstep(0.08, 0.14, cp.x),
-        (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)),
-        (1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y),
-        (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0),
+        (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.x) * (1.0 - dl),
+        max(mire * smoothstep(0.32, 0.42, cp.x), dl * smoothstep(0.32, 0.42, cp.x) * smoothstep(0.30, 0.42, cp.y) * (1.0 - smoothstep(0.74, 0.82, cp.x))),
+        mire * (1.0 - smoothstep(0.32, 0.42, cp.x)) * smoothstep(0.08, 0.14, cp.x) * (1.0 - dl),
+        (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - dl),
+        max((1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y), dl * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y)),
+        (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0) * (1.0 - dl),
         (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
         smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)),
-        smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z));
+        smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z) * (1.0 - dl));
     var w: array<f32, 9>;
     for (var k = 0; k < BIOME_AZONAL; k++) {
         if (f[k] > 1.5) { w[k] = 1.0; } else { w[k] = f[k] * r[k]; }
@@ -1586,6 +1685,18 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         v[0] = vec4f(v[0].rgb * grass, v[0].w);
         v[5] = vec4f(v[5].rgb * (1.0 - 0.18 * t.x + 0.14 * t.y - 0.15 * t.w), v[5].w);
         v[1] = vec4f(v[1].rgb * ((1.0 + 0.10 * t.y - 0.08 * t.x) * (1.0 - 0.45 * max(add.b.y, 0.0))), v[1].w);
+    }
+    // a river delta's ground is wet mud, bare where neither reeds nor mangroves stand (see Climate::sample)
+    if (g_delta > 0.0) {
+        let mud = g_delta * (1.0 - max(w[1], w[4]));
+        v[0].w *= 1.0 - mud;
+        v[3].x *= 1.0 - mud;
+        v[5].w *= 1.0 - mud;
+        v[4].x *= 1.0 - g_delta;
+        v[4].y *= 1.0 - g_delta;
+        v[4].z = max(v[4].z, 0.35 * mud);
+        v[3].w = max(v[3].w, g_delta);
+        v[1] = vec4f(mix(v[1].rgb, vec3f(0.085, 0.072, 0.055), 0.8 * g_delta), v[1].w * (1.0 - g_delta));
     }
     return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
 }
