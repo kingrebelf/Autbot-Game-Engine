@@ -414,8 +414,9 @@ pub struct Renderer {
     /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
     p_terrain: [wgpu::RenderPipeline; 4],
     /// (ground agent) the terrain without the tributaries, and without them and the waterfall steps, [plain, shaped]
-    p_terrain_lean: [[wgpu::RenderPipeline; 2]; 2],
-    p_terrain_shadow: [wgpu::RenderPipeline; 2],
+    p_terrain_lean: [[wgpu::RenderPipeline; 2]; 3],
+    /// [with the volcanoes, without (VOLC_CODE off: no node of the cascade near one)][plain, shaped]
+    p_terrain_shadow: [[wgpu::RenderPipeline; 2]; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
     p_veg_pre: wgpu::RenderPipeline,
@@ -444,8 +445,8 @@ pub struct RenderStats {
     /// terrain nodes drawn in the main view, by quadtree level (level 0 = smallest)
     #[serde(skip)]
     pub terrain_levels: [u32; 28],
-    /// (ground agent) terrain nodes per pipeline (full, no tributaries, no tributaries and steps) and with no river layer
-    pub terrain_pipelines: [u32; 4],
+    /// (ground agent) terrain nodes per pipeline (full, no tributaries, no tributaries and steps, no volcano) and with no river layer
+    pub terrain_pipelines: [u32; 5],
     /// terrain nodes submitted to the four shadow cascades
     #[serde(skip)]
     pub shadow_nodes: [u32; 4],
@@ -462,9 +463,15 @@ pub struct RenderStats {
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
-/// tributaries, and without them and the waterfall steps; the water without all three and its white water.
-pub const TERRAIN_LEAN: [&[(&str, f64)]; 2] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)]];
-pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("WATER_FX", 0.0)];
+/// tributaries, without them and the waterfall steps, and with both; all three are built from the modules without the
+/// volcanoes (VOLC_OFF). The water without all of those and its white water.
+pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)], &[]];
+/// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. Nodes no volcano reaches
+/// draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
+/// unless one of them is near one (it cost about 0.9 ms in cruise).
+pub const VOLC_ON: &str = "override VOLC_CODE: bool = true;";
+pub const VOLC_OFF: &str = "const VOLC_CODE: bool = false;";
+pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("WATER_FX", 0.0)];
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
     let full = if with_common { format!("{}
@@ -477,8 +484,24 @@ fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wg
 /// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).
 /// Used for frames in which a body has a `shape` block that needs it; see `FrameData::shaped`.
 fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderModule {
+    module_planet(device, name, src, true, true)
+}
+
+/// (ground agent) A module on planet.wgsl with the shape field compiled in or not, and the volcano code or not (VOLC_OFF).
+fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool) -> wgpu::ShaderModule {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
-    let planet = include_str!("../shaders/planet.wgsl");
+    let mut planet = include_str!("../shaders/planet.wgsl").to_string();
+    assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
+    if !volc {
+        planet = planet.replace(VOLC_ON, VOLC_OFF);
+    }
+    if !shaped {
+        let full = format!("{}
+{}
+{}
+{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+        return device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) });
+    }
     assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
     let full = format!("{}
 {}
@@ -1004,6 +1027,7 @@ impl Renderer {
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
         let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
+        let m_terrain_nv = [false, true].map(|s| module_planet(&device, "terrain without volcanoes", include_str!("../shaders/terrain.wgsl"), s, false));
         // the low-poly art style's flat ground: the same shader with its `LOWPOLY_CODE` switched on
         const LP_OFF: &str = "const LOWPOLY_CODE: bool = false;";
         assert!(include_str!("../shaders/terrain.wgsl").contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
@@ -1085,7 +1109,7 @@ impl Renderer {
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
-        let p_terrain_shadow = [render("terrain shadow", &l_nodes, &m_terrain, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]), render("terrain shadow", &l_nodes, &m_terrain_s, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])];
+        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]]].map(|ms| ms.map(|m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -1102,7 +1126,7 @@ impl Renderer {
         let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[])];
         // (ground agent) lean pipelines for the nodes that need no tributaries, no waterfall steps or no white water
         // (TRIB_CODE in planet.wgsl, Terrain::variant): the same modules with switches off
-        let p_terrain_lean = [TERRAIN_LEAN[0], TERRAIN_LEAN[1]].map(|c| [&m_terrain, &m_terrain_s].map(|m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), c)));
+        let p_terrain_lean = TERRAIN_LEAN.map(|c| [&m_terrain_nv[0], &m_terrain_nv[1]].map(|m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), c)));
         let p_water_pre_lean = [&m_water, &m_water_s].map(|m| render("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN));
         let p_water_lean = [&m_water, &m_water_s].map(|m| render("water lean", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), WATER_LEAN));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
@@ -1736,7 +1760,9 @@ impl Renderer {
         // (ground agent) the lean pipelines (TRIB_CODE in planet.wgsl): the water's nodes for the full one first,
         // and the terrain's grouped by pipeline, each group nearest first
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
-        let (terrain_sorted, terrain_runs) = if self.lowpoly || !f.lean_terrain { (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
+        // (one pipeline above 15 m: the full one, or, when no node is near a volcano, the full one without the volcanoes)
+        let one = if !self.lowpoly && f.nodes[..n_nodes].iter().all(|n| crate::terrain::Terrain::variant(n) != 0) { 3 } else { 0 };
+        let (terrain_sorted, terrain_runs) = if self.lowpoly || !f.lean_terrain { (f.nodes[..n_nodes].to_vec(), vec![(one, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -1920,7 +1946,9 @@ impl Renderer {
             let first_cnode = (f.shadow_node_first[c] as usize).min(n_snodes);
             let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes - first_cnode);
             if n_cnodes > 0 {
-                pass.set_pipeline(&self.p_terrain_shadow[f.shaped as usize]);
+                // (ground agent) without the volcano code when no node of the cascade is near one (see Terrain::variant)
+                let novolc = f.shadow_nodes[first_cnode..first_cnode + n_cnodes].iter().all(|n| crate::terrain::Terrain::variant(n) != 0);
+                pass.set_pipeline(&self.p_terrain_shadow[novolc as usize][f.shaped as usize]);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
@@ -2147,11 +2175,11 @@ impl Renderer {
         self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.terrain_levels = [0; 28];
-        self.stats.terrain_pipelines = [0; 4];
+        self.stats.terrain_pipelines = [0; 5];
         for n in &f.nodes[..n_nodes] {
             self.stats.terrain_levels[((n.info >> 8) & 31).min(27) as usize] += 1;
             self.stats.terrain_pipelines[crate::terrain::Terrain::variant(n)] += 1;
-            self.stats.terrain_pipelines[3] += (n.info & 0x4000 != 0) as u32;
+            self.stats.terrain_pipelines[4] += (n.info & 0x4000 != 0) as u32;
         }
         self.stats.shadow_nodes = f.shadow_node_counts;
         self.stats.draw_calls = draws;
