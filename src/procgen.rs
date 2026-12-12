@@ -1531,9 +1531,10 @@ impl BodyData {
                     continue;
                 }
                 let rv = river_reach(l, self.sea_level, land, h, mf);
-                // (a delta at the river's mouth reaches out into the sea and up to 2.6 km from the line)
+                // (a delta at the river's mouth reaches out into the sea and up to 2.6 km from the line; 160 m more than the fan
+                // itself, so its sides fade out (delta_cut) before the line stops being worked out, which cut it straight)
                 let (dp, dw, du) = crate::delta::delta_reach(l, self.sea_level, land, mf, p, seed, 1.1);
-                let rv = if dp > 0.0 { rv.max(0.44 * dw) } else { rv };
+                let rv = if dp > 0.0 { rv.max(0.44 * dw + 160.0) } else { rv };
                 let (main, side, sd0, sel) = river_line(p, up, k, n, oct, seed, rv);
                 let xr = (land + l.w[3] - self.sea_level).max(0.0);
                 let dt = river_trib(p, up, k, n, seed, rv, side, sd0, sel, l.v[1], river_upland(xr * xr / (xr + 4.0 * l.x[0]), l.x[0]));

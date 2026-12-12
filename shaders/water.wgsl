@@ -38,7 +38,7 @@ struct VOut {
     @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
     @location(7) tarn: f32,     // 1 on a cirque lake (water far above the sea): dark, teal-blue glacial water
-    @location(8) silt: vec3f,   // a river's silt off its delta: how much (g_plume in planet.wgsl), where along the coast (m) and how far out (g_plume_c)
+    @location(8) silt: vec4f,   // a river's silt off its delta: how much (g_plume in planet.wgsl), where along the coast (m) and how far out (g_plume_c), and how much of a fan this is (g_delta)
     @location(6) wave: vec4f,   // x the depth of the still water, y how far the swell and the surf lift it here (m),
                                 // z how much of a waterfall's drop this is, w how much of the plunge pool below one
 };
@@ -185,7 +185,7 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     o.flow = flow;
     o.warm = 0.0;
     o.tarn = smoothstep(400.0, 800.0, wl - sea);
-    o.silt = vec3f(g_plume, g_plume_c);
+    o.silt = vec4f(g_plume, g_plume_c, g_delta);
     if (biome_mode(b)) {
         o.warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[b].az2.z - pow(abs(gp.dir.y), 1.4) * 1.02 * climate_gradient(b));
     }
@@ -415,6 +415,12 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let q = vec2f(i.silt.y * (1.0 / 420.0), i.silt.z * 18.0);
         let st = 0.6 * vnoise_d(q, 0x5117u).x + 0.4 * vnoise_d(q * vec2f(2.3, 2.1) + vec2f(5.3, 1.7), 0x5118u).x;
         silt = 0.85 * i.silt.x * smoothstep(-0.6, 0.5, st + 0.5 * i.silt.x);
+        // (in a fan's channels and lagoons the silt comes and goes in patches along them, so no channel is an even band)
+        if (i.silt.w > 0.0) {
+            let fwp = wpos_from_rel(i.body, i.rel);
+            let fp = 0.6 * vnoise3(fwp, 1, 6u, 0x511au).x + 0.4 * vnoise3(fwp, 1, 4u, 0x511bu).x;
+            silt = clamp(silt * (1.0 + i.silt.w * (0.5 * fp - 0.1)), 0.0, 1.0);
+        }
         scatter = mix(scatter, vec3f(0.080, 0.062, 0.034), silt);
     }
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
@@ -427,7 +433,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // (a river has no swell running up its banks, and its depth is only known per vertex of a
         // coarse water mesh, so these lines came out as long straight white streaks along a bank:
         // running water has no shore foam)
-        let still = (1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow))) * (1.0 - smoothstep(500.0, 1500.0, dist));
+        // (nor in a delta's channels and lagoons, sheltered and too shallow for the surf: its lines came out as even
+        // white dashes along them)
+        let still = (1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow))) * (1.0 - smoothstep(500.0, 1500.0, dist)) * (1.0 - smoothstep(0.2, 0.6, i.silt.w * f32(DELTA_CODE)));
         if (still > 0.0) {
             let wp = wpos_from_rel(i.body, i.rel);
             let t = G.cam_pos.w;
