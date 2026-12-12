@@ -471,7 +471,10 @@ pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_C
 /// unless one of them is near one (it cost about 0.9 ms in cruise).
 pub const VOLC_ON: &str = "override VOLC_CODE: bool = true;";
 pub const VOLC_OFF: &str = "const VOLC_CODE: bool = false;";
-pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("WATER_FX", 0.0)];
+/// (vegetation) The river deltas go with the volcanoes: the modules without the volcanoes have no delta code either.
+pub const DELTA_ON: &str = "override DELTA_CODE: bool = true;";
+pub const DELTA_OFF: &str = "const DELTA_CODE: bool = false;";
+pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("DELTA_CODE", 0.0), ("WATER_FX", 0.0)];
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
     let full = if with_common { format!("{}
@@ -493,7 +496,7 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
     let mut planet = include_str!("../shaders/planet.wgsl").to_string();
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
     if !volc {
-        planet = planet.replace(VOLC_ON, VOLC_OFF);
+        planet = planet.replace(VOLC_ON, VOLC_OFF).replace(DELTA_ON, DELTA_OFF);
     }
     if !shaped {
         let full = format!("{}
@@ -1391,7 +1394,7 @@ impl Renderer {
     }
 
     /// (ground agent) Give every node of a shaped body its place in the table of baked shape multipliers
-    /// (bits 16..30 of `info`) and collect the nodes that have to be baked this frame.
+    /// (bits 17..30 of `info`; bit 16 is the river deltas', see Terrain::node_bounds) and collect the nodes that have to be baked this frame.
     fn slot_nodes(slots: &mut crate::shape::BakeSlots, planets: &[u8], nodes: &[Node], bake: &mut Vec<Node>) -> Vec<Node> {
         let mut out = nodes.to_vec();
         for n in &mut out {
@@ -1403,7 +1406,7 @@ impl Renderer {
             }
             let key = [n.info & 0xffff, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
             let (slot, new) = slots.slot(key).unwrap_or((crate::shape::BAKE_NO_SLOT, false));
-            n.info = (n.info & 0x8000_ffff) | slot << 16;
+            n.info = (n.info & 0x8001_ffff) | slot << 17;
             if new {
                 bake.push(*n);
             }
@@ -1798,7 +1801,7 @@ impl Renderer {
             if !bake.is_empty() {
                 // the list ends with a node without a place (see shape_bake.wgsl)
                 let mut end = bake[0];
-                end.info = crate::shape::BAKE_NO_SLOT << 16;
+                end.info = crate::shape::BAKE_NO_SLOT << 17;
                 bake.push(end);
                 q.write_buffer(&self.bake_nodes_buf, 0, bytemuck::cast_slice(&bake));
                 bake.pop();

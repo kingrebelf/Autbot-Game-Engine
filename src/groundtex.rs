@@ -671,7 +671,7 @@ mod tests {
         let mut checked = 0;
         for pl in [planet, shaped.as_str()] {
             assert!(pl.contains(crate::renderer::VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
-            let nv = pl.replace(crate::renderer::VOLC_ON, crate::renderer::VOLC_OFF);
+            let nv = pl.replace(crate::renderer::VOLC_ON, crate::renderer::VOLC_OFF).replace(crate::renderer::DELTA_ON, crate::renderer::DELTA_OFF);
             for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
                 let full = format!("{}
 {plv}

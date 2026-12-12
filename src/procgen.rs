@@ -1512,7 +1512,7 @@ impl BodyData {
                 }
                 // the delta, over the river's own cut (see delta.rs)
                 if dp > 0.0 {
-                    let (t, tgt, fan, _) = crate::delta::delta_cut(l, self.sea_level, h, side, sd0, dp, dw, du, p, seed, 0.0);
+                    let (t, tgt, _, _) = crate::delta::delta_cut(l, self.sea_level, h, side, sd0, dp, dw, du, p, seed, 0.0);
                     if t > 0.0 {
                         h = mix(h, tgt, t);
                         rcut = rcut.max(t);
@@ -1527,7 +1527,7 @@ impl BodyData {
                         }
                         tm = tm.max(t);
                     }
-                    river.delta = river.delta.max(fan);
+                    river.delta = river.delta.max(t);
                 }
                 let Some((d, rise, fall, t)) = found else {
                     reg[i] = tm;
@@ -1685,9 +1685,9 @@ impl BodyData {
         let delta = !self.delta_clear(dirs, rivers, arc);
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
             let rv = l.v[1] * 4.25 + 3.0 + l.v[2] * (0.4 + (hpre - w).max(0.0) / (60.0 * l.x[0])).clamp(1.0, 4.0);
-            // (a delta reaches 0.44 times its widest, at most 1.5 km, see height_layers_raw: where the broad land is low
+            // (a delta's silt plume reaches 2.8 times the fan's widest from the line, at most 4.2 km, see delta_cut: where the broad land is low
             // enough for one, 5.63 ks above the sea, see delta_reach)
-            let rv = if delta && bot - 5.0 - 0.3 * arc < self.sea_level + 5.7 * l.x[0] { rv.max(660.0) } else { rv };
+            let rv = if delta && bot - 5.0 - 0.3 * arc < self.sea_level + 5.7 * l.x[0] { rv.max(1300.0) } else { rv };
             let need = (3.0 * rv + 505.0 + arc) * (1.0 + arc / 2048.0);
             for dir in dirs {
                 let up = dir.as_vec3();

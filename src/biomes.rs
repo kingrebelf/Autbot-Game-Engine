@@ -1268,7 +1268,9 @@ impl Climate {
             v[5].w *= 1.0 - mud;
             v[4].x *= 1.0 - cp.delta;
             v[4].y *= 1.0 - cp.delta;
-            v[4].z = v[4].z.max(0.35 * mud);
+            // (the fan's own water is its channels and lagoons: few pools, a mangrove's or a marsh's many of them
+            // read from a few km up as a grey speckle of mirrored sky)
+            v[4].z = v[4].z + (0.12 + 0.3 * mud - v[4].z) * cp.delta;
             v[3].w = v[3].w.max(cp.delta);
             v[1] = v[1].truncate().lerp(Vec3::new(0.085, 0.072, 0.055), 0.8 * cp.delta).extend(v[1].w * (1.0 - cp.delta));
         }

@@ -38,7 +38,7 @@ struct VOut {
     @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
     @location(7) tarn: f32,     // 1 on a cirque lake (water far above the sea): dark, teal-blue glacial water
-    @location(8) silt: f32,     // a river's silt off its delta (g_plume in planet.wgsl): brown water fading out to sea
+    @location(8) silt: vec3f,   // a river's silt off its delta: how much (g_plume in planet.wgsl), where along the coast (m) and how far out (g_plume_c)
     @location(6) wave: vec4f,   // x the depth of the still water, y how far the swell and the surf lift it here (m),
                                 // z how much of a waterfall's drop this is, w how much of the plunge pool below one
 };
@@ -185,7 +185,7 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     o.flow = flow;
     o.warm = 0.0;
     o.tarn = smoothstep(400.0, 800.0, wl - sea);
-    o.silt = g_plume;
+    o.silt = vec3f(g_plume, g_plume_c);
     if (biome_mode(b)) {
         o.warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[b].az2.z - pow(abs(gp.dir.y), 1.4) * 1.02 * climate_gradient(b));
     }
@@ -407,16 +407,19 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // a cirque lake: dark teal, the glacial flour in it scattering a little blue-green out of the depths
     if (i.tarn > 0.0) { scatter = mix(scatter, mix(vec3f(0.018, 0.062, 0.066), vec3f(0.004, 0.024, 0.032), clamp(1.0 - exp(-i.depth * 0.15), 0.0, 1.0)), i.tarn); }
-    // a river's silt off its delta: khaki-brown, cloudy water in streaks and swirls, fading out to sea
+    // a river's silt off its delta: khaki-brown, cloudy water fanning out from the mouths and along the coast, in
+    // feathered streaks drawn out along it (the plume's own frame: metres along the coast, and how far out), solid
+    // near the mouths, broken into streaks towards its edges
     var silt = 0.0;
-    if (i.silt > 0.0) {
-        let swp = wpos_from_rel(i.body, i.rel);
-        silt = i.silt * clamp(0.8 + 0.45 * vnoise3(swp, 1, 9u, 0x5117u).x + 0.3 * vnoise3(swp, 1, 7u, 0x5118u).x, 0.0, 1.0);
+    if (DELTA_CODE && i.silt.x > 0.0) {
+        let q = vec2f(i.silt.y * (1.0 / 420.0), i.silt.z * 18.0);
+        let st = 0.6 * vnoise_d(q, 0x5117u).x + 0.4 * vnoise_d(q * vec2f(2.3, 2.1) + vec2f(5.3, 1.7), 0x5118u).x;
+        silt = 0.85 * i.silt.x * smoothstep(-0.6, 0.5, st + 0.5 * i.silt.x);
         scatter = mix(scatter, vec3f(0.080, 0.062, 0.034), silt);
     }
     let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.6, silt)), 0.0, 1.0);
+    let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);
     var a = max(alpha, fres);
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.

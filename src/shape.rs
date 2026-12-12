@@ -687,8 +687,8 @@ pub fn shape_help() -> serde_json::Value {
 pub const BAKE_ROW: usize = 17;
 /// Nodes whose multipliers are kept at a time.
 pub const BAKE_SLOTS: usize = 4096;
-/// Marks a node without a place in the table (bits 16..30 of `Node::info`).
-pub const BAKE_NO_SLOT: u32 = 0x7fff;
+/// Marks a node without a place in the table (bits 17..30 of `Node::info`; bit 16 is the river deltas').
+pub const BAKE_NO_SLOT: u32 = 0x3fff;
 
 /// Which place in the table each terrain node has. A node keeps its place while it is drawn; places not
 /// used in the current frame are handed on, the longest unused first to be met.

@@ -26,27 +26,38 @@ pub fn delta_reach(l: &GpuLayer, sea: f32, land: f32, mf: f32, p: WPos, seed: u3
     (pres, 500.0 + 1000.0 * smoothstep(0.1, 0.5, r), u)
 }
 
-/// The delta at a place: (share of the blend 0..1, the height it pulls to, how much of the fan this is 0..1 (the
-/// ground and the plants read it), the silt plume in the water 0..1). `side`: the signed distance to the river's
-/// line (1e9 where it is far), `sd0` the same without the bends; (pres, wm, u) from `delta_reach`; `lmin` the
-/// detail limit (0 on the CPU). Twin of delta_cut in planet.wgsl.
+/// The delta at a place: (share of the blend 0..1, the height it pulls to, the plume's place along the coast in metres
+/// (from the mouth, downstream of the current less), the silt plume in the water 0..1). The ground and the plants read
+/// the share as how much of the fan this is. `side`: the signed distance to the river's line (1e9 where it is far),
+/// `sd0` the same without the bends; (pres, wm, u) from `delta_reach`; `lmin` the detail limit (0 on the CPU).
+/// Twin of delta_cut in planet.wgsl.
 #[allow(clippy::too_many_arguments)]
 pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32, u: f32, p: WPos, seed: u32, lmin: f32) -> (f32, f32, f32, f32) {
     let ks = l.x[0];
     // the outline: frayed sides, a lobed front (1 km and 256 m)
     let o1 = vnoise3(p, 1, 10, seed ^ 0xde21).x;
     let o2 = vnoise3(p, 1, 8, seed ^ 0xde22).x;
+    // the plume: silt carried out from the mouths and along the coast with the current (one way or the other, a
+    // 16 km field), spreading as it goes and fading out to sea
+    let drift = (2.0 * vnoise3(p, 1, 14, seed ^ 0xde28).x).clamp(-1.0, 1.0);
+    let off = (u - 0.6).max(0.0);
+    let ap = sd0 - drift * wm * 1.2 * off;
+    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)))) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * pres;
+    if side.abs() > 1.0e8 {
+        return (0.0, h, ap, plume);
+    }
     let w = (wm * (0.04 + 0.96 * smoothstep(-0.02, 0.8, u)) * (1.0 + 0.3 * (0.6 * o1 + 0.4 * o2))).max(1.0);
+    // (the fan and its channels follow the river's line with its bends damped: the bends wind so much that lines
+    // beside the river close into rings, which drew round pools, round holes in the fan and ring channels)
+    let sm = sd0 + (side - sd0) * (1.0 - 0.88 * smoothstep(0.0, 0.3, u));
     // (hills that stand well above the fan keep their shape: the broad land is low there, the ground is not)
-    let fan = (1.0 - smoothstep(0.65, 1.0, side.abs() / w)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.15 * (o1 - o2))) * pres * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
-    // the plume: silt carried out to sea along the river's line, wider and fainter as it goes
-    let plume = (1.0 - smoothstep(0.5, 1.2, sd0.abs() / (wm * (0.35 + 0.25 * u)))) * smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(1.0, 1.8, u + 0.4 * o1)) * pres;
+    let fan = (1.0 - smoothstep(0.65, 1.0, sm.abs() / w)) * smoothstep(-0.05, 0.1, u) * (1.0 - smoothstep(0.8, 1.05, u + 0.15 * (o1 - o2))) * pres * (1.0 - smoothstep(4.0 * ks, 10.0 * ks, h - sea));
     if fan <= 0.0 {
-        return (0.0, h, 0.0, plume);
+        return (0.0, h, ap, plume);
     }
     // the distributaries: a split tree three deep across the fan (c: from minus one to one side to side); each split opens over
     // a stretch of the way, some later than others, one in five not at all, the two arms unequal; and they wander
-    let c = side / w + 0.12 * smoothstep(0.1, 0.4, u) * vnoise3(p, 1, 9, seed ^ 0xde23).x;
+    let c = sm / w + 0.1 * smoothstep(0.1, 0.4, u) * vnoise3(p, 1, 10, seed ^ 0xde23).x;
     let g = vnoise3(p, 1, 13, seed ^ 0xde24).x;
     let mut dmin = 9.0f32;
     // (while loops: the twin test reads the numbers, and a range would read as one)
@@ -79,13 +90,17 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let wch = (2.2 * l.v[1] + 30.0) * (1.0 - 0.45 * smoothstep(0.1, 0.9, u));
     let wcl = wch.max(0.6 * lmin);
     let ch = 1.0 - smoothstep(0.4 * wcl, wcl, dm);
-    // the bars (128 and 32 m), lower towards the front; a low levee along each channel
+    // the bars (128 and 32 m), lower towards the front; a low levee along each channel; and lagoons in old channels
+    // between them: pockets drawn out down the fan (a noise in the fan's own frame, narrow across it and long along
+    // it), winding, with ragged edges
     let b1 = vnoise3(p, 1, 7, seed ^ 0xde25).x;
     let b2 = vnoise3(p, 1, 5, seed ^ 0xde26).x;
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
-    let bar = sea + ks * (0.45 + 0.35 * b1 + 0.15 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee);
+    let old = crate::noise::vnoise_d(glam::Vec2::new(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27).x;
+    let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
+    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee - 1.5 * lag);
     let tgt = bar + (sea - 1.8 * ks - bar) * ch;
-    (fan, tgt, fan, plume)
+    (fan, tgt, ap, plume)
 }
 
 #[cfg(test)]
@@ -194,6 +209,43 @@ mod tests {
         }
         img.save(env("OUT").unwrap()).unwrap();
         println!("fan biomes {counts:?} middle {:.0},{:.0}", cen.0 / cen.2.max(1.0), cen.1 / cen.2.max(1.0));
+    }
+
+    /// Prints, on a grid round a place (`SITE`, `SPAN`, `CX`, `CZ`), what delta_clear works from: the broad land
+    /// (River::land) less the sea in ks, and the delta field.
+    #[test]
+    #[ignore]
+    fn delta_clear_probe() {
+        use crate::universe::{Cosmos, Universe};
+        let env = |k: &str| std::env::var(k).ok();
+        let site: Vec<f64> = env("SITE").unwrap().split(',').map(|v| v.parse().unwrap()).collect();
+        let span: f64 = env("SPAN").and_then(|v| v.parse().ok()).unwrap_or(4000.0);
+        let mut u = Universe::default_system(7, 320_000.0);
+        let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();
+        terra.biomes = Some(crate::biomes::BiomeSel::Name("all".into()));
+        let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
+        let body = cosmos.bodies[cosmos.home].data.clone();
+        let st = crate::universe::Site::new(cosmos.home, body.radius, site[0], site[1]);
+        let cx: f64 = env("CX").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let cz: f64 = env("CZ").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        for l in body.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
+            println!("river layer ks {} seed {}", l.x[0], l.x[2].to_bits());
+        }
+        let mut j = 0;
+        while j < 9 {
+            let mut line = String::new();
+            let mut i = 0;
+            while i < 9 {
+                let d = st.dir(cx + (i as f64 / 8.0 - 0.5) * span, cz + (j as f64 / 8.0 - 0.5) * span);
+                let (h, rv) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+                let l = body.layers.iter().find(|l| (l.u[0] >> 16) & 0xff == 3).unwrap();
+                let r = crate::procgen::vnoise3(WPos::from_d(d * body.radius), 1, 15, l.x[2].to_bits() ^ 0xde17).x;
+                line += &format!(" {:6.1}/{:5.1}/{:4.2}/{:3.1}", (rv.land - body.sea_level) / l.x[0], h - body.sea_level, r, rv.delta);
+                i += 1;
+            }
+            println!("{line}");
+            j += 1;
+        }
     }
 
     /// Lists river mouths: places on a river's line where it reaches the sea. `SEED`, `STEP` (km).

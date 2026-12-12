@@ -504,7 +504,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             // neighbours, a cell away, take p0's share and width; only two values stay live, registers are dear here)
             let dp0 = delta_reach(l, sea, land.x, mf.x, p0, s, 1.1).xy;
             var rv = vec3f(river_reach(l, sea, land.x, h.x, mf.x), river_reach(l, sea, land.y, h.y, mf.y), river_reach(l, sea, land.z, h.z, mf.z));
-            if (dp0.x > 0.0) { rv = max(rv, vec3f(0.44 * dp0.y)); }
+            if (DELTA_CODE && dp0.x > 0.0) { rv = max(rv, vec3f(0.44 * dp0.y)); }
             let reach = rv > vec3f(0.0);
             if (!any(reach)) { continue; }
             let nz = fbm3g_3(p0, p1, p2, k, n, oct, s);
@@ -604,7 +604,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 }
             }
             // the delta, over the river's own cut (delta_cut in planet.wgsl)
-            if (dp0.x > 0.0) {
+            if (DELTA_CODE && dp0.x > 0.0) {
                 var td = vec3f(0.0);
                 var tg = h;
                 let u3 = (sea + 5.0 * l.x.x - land) / (12.6 * l.x.x);
@@ -613,7 +613,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                     let c = delta_cut(l, sea, h.x, side.x, sd0.x, dp0.x, dp0.y, u3.x, p0, s);
                     td.x = c.x;
                     tg.x = c.y;
-                    g_delta = max(g_delta, c.z);
+                    g_delta = max(g_delta, c.x);
                 }
                 if (in3.y) { let c = delta_cut(l, sea, h.y, side.y, sd0.y, dp0.x, dp0.y, u3.y, p1, s); td.y = c.x; tg.y = c.y; }
                 if (in3.z) { let c = delta_cut(l, sea, h.z, side.z, sd0.z, dp0.x, dp0.y, u3.z, p2, s); td.z = c.x; tg.z = c.y; }
