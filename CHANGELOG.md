@@ -8,6 +8,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Near trees and plants now follow the season of the place they stand in, as the distant woods do: cold valleys and
   uplands turn and drop their leaves earlier in autumn and green up later in spring than warm lowlands.
 - Fallen leaves under a tree on a shore stop at the water's edge.
+- Sea stacks and sea arches look less built: the beds tilt, wander and pinch out, the joints are offset and stop
+  short, the faces are worn round with broken corners, and fallen blocks lie round a stack's foot. Sea arches take the
+  same jointed, bedded shape, with stepped tops and ends. Turf on a stack's top follows its own place.
 - Sea stacks look like rock: flat jointed faces that step and overhang, ledges along the beds, grooves down the
   faces, a notch cut by the waves at the water line and a stepped top, in the coast's own rock with streaks, lichen,
   weed, sea-bird lime and turf on the top where the place is mild; the white plate round their feet is gone, and the

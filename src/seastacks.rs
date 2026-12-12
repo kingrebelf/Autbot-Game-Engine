@@ -126,41 +126,75 @@ fn bed_foot(v: usize, b: i32) -> f32 {
 fn faces(v: usize, a: f32, y: f32) -> (usize, f32) {
     let (n, ..) = CUT[v % VARIANTS];
     let seed = 0x57ac + v as u32 * 97;
-    // (the joint blocks are two to four beds tall)
+    // (the joint blocks are one to four beds tall, each its own)
     let b = bed(v, y).0;
-    let g = ((b as f32 + 3.0 * rnd(seed, 3)) / (2.0 + 2.0 * rnd(seed, 4))).floor() as i32 as u32;
+    let g = ((b as f32 + 3.0 * rnd(seed, 3)) / (1.0 + 3.0 * rnd(seed + (b.div_euclid(4) as u32 & 255), 4))).floor() as i32 as u32;
     let turn = (rnd(seed + g, 7) - 0.5) * 0.30;
     let (mut best, mut at) = (f32::MAX, 0usize);
+    // (the faces meet in rounded arrises: a soft minimum over them)
+    let k = 0.025;
+    let mut sum = 0.0f32;
+    let mut ds = [f32::MAX; 8];
     for i in 0..n {
         let th = (i as f32 + 0.5 * (rnd(seed, 20 + i as u32) - 0.5)) / n as f32 * TAU + turn;
         let c = (a - th).cos();
         if c > 0.05 {
-            let d = 0.9 * (1.0 + 0.12 * (rnd(seed + g * 31, 40 + i as u32) - 0.5)) / c;
+            // (not every face moves with the block: some joints run on through it)
+            let moves = rnd(seed + g * 17, 60 + i as u32) < 0.6;
+            let gg = if moves { g } else { g / 3 };
+            let d = 0.9 * (1.0 + 0.12 * (rnd(seed + gg * 31, 40 + i as u32) - 0.5)) / c;
+            ds[i] = d;
             if d < best {
                 best = d;
                 at = i;
             }
         }
     }
-    (at, best)
+    for d in ds.iter().take(n) {
+        if *d < f32::MAX {
+            sum += (-(d - best) / k).exp();
+        }
+    }
+    (at, best - k * sum.ln())
 }
 
-/// The point of a stack's surface at unit height `y` towards angle `a`, before the ragged top cuts it.
-fn surface(v: usize, a: f32, y: f32) -> Vec3 {
+/// How far a stack's beds stand above the level at angle `a` (unit heights): they dip a little one way and wander,
+/// so the ledges run tilted and wavy round it; none at the water line.
+fn tilt(v: usize, a: f32, yt: f32) -> f32 {
+    let seed = 0x57ac + v as u32 * 97;
+    let dip = 0.015 + 0.035 * rnd(seed, 11);
+    let dir = rnd(seed, 12) * TAU;
+    let t = CUT[v % VARIANTS].2;
+    (dip * (a - dir).cos() + 0.35 * t * vnoise(Vec3::new(a.cos() * 1.3, yt * 2.0, a.sin() * 1.3), seed + 13)) * smooth(0.03, 0.12, yt)
+}
+
+/// The point of a stack's surface towards angle `a` at bed height `yt` (the height in the tilted beds; the point
+/// stands `tilt` lower), before the ragged top cuts it.
+fn surface(v: usize, a: f32, yt: f32) -> Vec3 {
     let (_, sx, _, flute) = CUT[v % VARIANTS];
     let seed = 0x57ac + v as u32 * 97;
-    let (_, d) = faces(v, a, y);
-    let (b, f) = bed(v, y);
-    // soft beds weather back under the hard ones: a recess at the foot of each, under the ledge of the one below
+    let y = yt - tilt(v, a, yt);
+    let (face, d) = faces(v, a, yt);
+    let (b, f) = bed(v, yt);
+    // soft beds weather back under the hard ones: a recess at the foot of each, under the ledge of the one below;
+    // a recess fades out round the stack and comes back (the beds pinch out)
     let soft = rnd(seed + 5, b as u32 & 1023);
-    let ledge = 1.0 - 0.07 * smooth(0.45, 1.0, soft) * (1.0 - smooth(0.0, 0.5, f));
-    let shift = 1.0 + 0.025 * (rnd(seed + 6, b as u32 & 1023) - 0.5);
+    let pinch = smooth(-0.35, 0.35, vnoise(Vec3::new(a.cos() * 1.7, b as f32 * 0.71, a.sin() * 1.7), seed + 14));
+    let ledge = 1.0 - 0.08 * smooth(0.4, 1.0, soft) * pinch * (1.0 - smooth(0.0, 0.5, f));
+    let shift = 1.0 + 0.03 * (rnd(seed + 6, b as u32 & 1023) - 0.5) * pinch;
     // flutes: shallow grooves straight down the faces where the rain and the spray run
     let m = (11 + 2 * v) as f32;
     let fl = 1.0 - flute * (0.5 + 0.5 * (a * m + 0.6 * vnoise(Vec3::new(0.0, y * 3.0, a), seed + 8)).cos()).powf(6.0);
-    let rough = 1.0 + 0.035 * vnoise(Vec3::new(a.cos() * 4.0, y * 14.0, a.sin() * 4.0), seed + 1);
-    let r = profile(v, y) * d * ledge * shift * fl * rough;
-    Vec3::new(lean(v, y) + a.cos() * r * sx, y, a.sin() * r / sx)
+    // rounded erosion: broad hollows and bulges, and the rough skin
+    let (ca, sa) = (a.cos(), a.sin());
+    let erode = 0.05 * vnoise(Vec3::new(ca * 2.2, y * 5.0, sa * 2.2), seed + 15) + 0.03 * vnoise(Vec3::new(ca * 4.0, y * 14.0, sa * 4.0), seed + 1);
+    // broken corners: where two faces meet, chips and bites out of the arris
+    let (_, d_off) = faces(v, a + 0.12, yt);
+    let (face2, _) = faces(v, a + 0.12, yt);
+    let corner = if face2 != face { 1.0 } else { 1.0 - smooth(0.0, 0.06, (d_off - d).abs()) };
+    let chip = corner * smooth(0.0, 0.6, vnoise(Vec3::new(ca * 6.0, y * 9.0, sa * 6.0), seed + 16)) * 0.09;
+    let r = profile(v, y) * d * ledge * shift * fl * (1.0 + erode) * (1.0 - chip);
+    Vec3::new(lean(v, y) + ca * r * sx, y, sa * r / sx)
 }
 
 /// A stack's rock in unit space: rings of points up it, closed by a ragged cap. `lod` 0 near, 1 far. Jointed flat
@@ -198,7 +232,7 @@ pub fn mesh(v: usize, lod: u32) -> Mesh {
     // the top of each column: blocks in whole beds, one level to a face
     let top_at = |j: usize| {
         let a = j as f32 / k as f32 * TAU;
-        let (face, _) = faces(v, a, 0.97);
+        let (face, _) = faces(v, a, 0.9);
         let drop = rag * rnd(seed + 9, face as u32);
         1.0 - (drop / t).round() * t - 0.004
     };
@@ -360,6 +394,8 @@ pub struct Stack {
     /// the way out to sea, across (unit, body frame): the surf breaks on that face and its wake runs off the other
     /// (water.wgsl stack_surf)
     pub sea: DVec3,
+    /// the place's temperature (`settings::place_temp`: 0 polar .. 1 equatorial), for the turf on its top
+    pub temp: f32,
 }
 
 impl Stack {
@@ -546,7 +582,8 @@ pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
             let sz = sx.cross(d).normalize();
             let sx = d.cross(sz).normalize();
             let seaward = (-land - d * d.dot(-land)).normalize_or_zero();
-            out.stacks.push(Stack { base: d * (r + sea as f64), ex: sx, up: d, ez: sz, radius: rad, height: hgt, variant: v as u8, tint, sea: seaward });
+            let temp = crate::settings::place_temp(body.climate.as_ref().map(|c| c.point(body, WPos::from_d(d * r), d.as_vec3(), sea).temp), d.y as f32);
+            out.stacks.push(Stack { base: d * (r + sea as f64), ex: sx, up: d, ez: sz, radius: rad, height: hgt, variant: v as u8, tint, sea: seaward, temp });
             true
         };
         let mut made = false;
@@ -607,7 +644,7 @@ mod tests {
 
     #[test]
     fn stacks_push_out_and_carry_walkers() {
-        let s = Stack { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, radius: 6.0, height: 24.0, variant: 0, tint: [0.4; 3], sea: DVec3::X };
+        let s = Stack { base: DVec3::new(0.0, 1000.0, 0.0), ex: DVec3::X, up: DVec3::Y, ez: DVec3::Z, radius: 6.0, height: 24.0, variant: 0, tint: [0.4; 3], sea: DVec3::X, temp: 0.5 };
         // a swimmer at the water line against the rock is pushed off it
         let p = DVec3::new(4.0, 1000.0 - 1.5, 0.0);
         let q = s.push(p, 0.4, 1.7);

@@ -1549,25 +1549,28 @@ impl Engine {
             // (`rock`: for sea rock, entity.wgsl sea_rock: how high the spray wets it in metres, from 1.5 m in a calm
             // to about 8 m in a gale, and how much the sea birds whiten it; zero for anything else)
             let splash = 1.5 + 1.6 * wind;
-            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3], rock: [f32; 2]| {
+            // (and the place's temperature for the turf on the flats: a stack's own; a sea arch takes the nearest
+            // stack's within 2 km, else below 0: the camera's)
+            let mut draw = |name: String, base: DVec3, rot: DMat3, scale: Vec3, color: [f32; 3], rock: [f32; 3]| {
                 let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
                 let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0, rock[0], rock[1], 0.0] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0], params: [0.0, rock[0], rock[1], rock[2]] } });
             };
             for a in &list {
                 let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
                 let (rot, scale) = a.frame();
-                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, if a.sea { [splash, 0.35] } else { [0.0; 2] });
+                let temp = stacks.iter().map(|s| (s.base.distance(a.base), s.temp)).filter(|s| s.0 < 2000.0).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(-1.0, |s| s.1);
+                draw(crate::arches::mesh_name(a.variant as usize, lod, a.sea), a.base, rot, scale, a.tint, if a.sea { [splash, 0.35, temp] } else { [0.0; 3] });
             }
             for s in &stacks {
                 let d = s.base.distance(cam);
                 let lod = if d < 700.0 { 0 } else { 1 };
                 let (rot, scale) = s.frame();
-                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint, [splash, s.guano()]);
+                draw(crate::seastacks::mesh_name(s.variant as usize, lod), s.base, rot, scale, s.tint, [splash, s.guano(), s.temp]);
                 // a thin rim of white water round its foot where the water shader has no surf for it
                 if d < 4000.0 && d > surf_reach {
-                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3], [0.0; 2]);
+                    draw(crate::seastacks::foam_name(s.variant as usize, lod), s.base, rot, Vec3::new(s.radius, 1.0, s.radius), [1.0; 3], [0.0; 3]);
                 }
             }
         }

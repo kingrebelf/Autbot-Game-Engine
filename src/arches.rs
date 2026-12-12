@@ -142,7 +142,7 @@ fn vnoise(p: Vec3, s: u32) -> f32 {
 /// entity colour (the region's rock), instead of the banded red sandstone of canyon country.
 pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let s = shape(v);
-    let (nx, k) = if lod == 0 { (160usize, 48usize) } else { (40, 14) };
+    let (nx, k) = if lod == 0 { (160usize, if neutral { 96usize } else { 48 }) } else { (40, if neutral { 20 } else { 14 }) };
     let seed = 0x5a17 + v as u32 * 131;
     // columns crowd where the opening's sides are
     let xs: Vec<f32> = (0..=nx)
@@ -162,10 +162,57 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
         let hh = 0.5 * (up_ - lo);
         let phi = j as f32 / k as f32 * std::f32::consts::TAU;
         let (c, sn) = (phi.cos(), phi.sin());
+        // (a sea arch is squarer in section: flat jointed walls and a flat top)
         let e = 0.32;
-        let cz = c.signum() * c.abs().powf(e);
-        let cy = sn.signum() * sn.abs().powf(e);
+        let (mut cz, mut cy) = (c.signum() * c.abs().powf(e), sn.signum() * sn.abs().powf(e));
+        if neutral {
+            // (a sea arch: a squarish section walked round at even steps, most of them up the two walls, so the
+            // beds and ledges there have rings to show on)
+            let u = j as f32 / k as f32;
+            let seg = [0.0f32, 0.40, 0.50, 0.90, 1.0];
+            let f = |a: f32, b: f32| ((u - a) / (b - a)).clamp(0.0, 1.0);
+            (cz, cy) = if u < seg[1] {
+                (1.0, -1.0 + 2.0 * f(seg[0], seg[1]))
+            } else if u < seg[2] {
+                (1.0 - 2.0 * f(seg[1], seg[2]), 1.0)
+            } else if u < seg[3] {
+                (-1.0, 1.0 - 2.0 * f(seg[2], seg[3]))
+            } else {
+                (-1.0 + 2.0 * f(seg[3], seg[4]), -1.0)
+            };
+            // (the arrises a little rounded)
+            cz *= 1.0 - 0.06 * smooth(0.85, 1.0, cy.abs());
+            cy *= 1.0 - 0.04 * smooth(0.85, 1.0, cz.abs());
+        }
+        let c = if neutral { cz } else { c };
         let y = mid + hh * cy;
+        if neutral {
+            // a sea arch in the stacks' shape language (seastacks.rs): beds that dip and wander, ledges over soft
+            // beds that pinch out along the fin, blocks between joints that step in and out on each wall, each
+            // group of beds its own, rounded erosion
+            // (massive beds, a fifth to a third of the height: the rings up the walls resolve each)
+            let nb = 3.5 + 2.0 * rnd(seed, 19);
+            let dip = (rnd(seed, 18) - 0.5) * 0.12;
+            let byt = (y + dip * x) * nb + 0.45 * vnoise(Vec3::new(x * 1.2, y * 2.0, 0.0), seed + 20);
+            let b = byt.floor();
+            let bf = byt - b;
+            let soft = rnd(seed + 21, b as i32 as u32 & 1023);
+            let pinch = smooth(-0.35, 0.35, vnoise(Vec3::new(x * 2.5, b * 0.7, c.signum()), seed + 22));
+            let ledge = 1.0 - 0.3 * smooth(0.4, 1.0, soft) * pinch * (1.0 - smooth(0.0, 0.5, bf));
+            let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed + b.div_euclid(4.0) as i32 as u32, 28))).floor();
+            let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed + g as i32 as u32, 26);
+            let blk = bx.floor() as i32 as u32;
+            let side = if c >= 0.0 { 1u32 } else { 2 };
+            let off = (rnd(seed + side * 977 + (blk & 1023) * 7 + (g as i32 as u32 & 255) * 131, 27) - 0.5) * 0.3;
+            let erode = 0.09 * vnoise(Vec3::new(x * 4.0, y * 5.0, cz * 2.0), seed + 1) + 0.04 * vnoise(Vec3::new(x * 15.0, y * 14.0, cz * 3.0), seed + 2);
+            let hw = s.half_w(x, y) * ledge * (1.0 + off * smooth(0.3, 0.8, cz.abs())) * (1.0 + erode);
+            // the top and the sloping ends in steps of whole beds (blocks fallen off them), flat treads and risers
+            let up = smooth(0.55, 0.95, cy);
+            let nt = 2.0 * nb;
+            let yq = ((y + dip * x) * nt - 0.4 - 0.5 * rnd(seed + 29, blk & 1023)).floor() / nt - dip * x;
+            let yy = if up > 0.0 && x.abs() > s.a * 0.9 { y + (yq.min(y) - y) * up } else { y };
+            return (Vec3::new(x, yy, hw * cz), cy, cz);
+        }
         // beds that weather back by turns, and lumps
         // beds about a ninth of the height thick: each stands out at its top and is worn back below
         let by = y * 9.0 + 0.35 * vnoise(Vec3::new(x * 3.0, 0.0, 0.0), seed);
@@ -185,6 +232,7 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let at = |i: usize, j: usize| ps[i * k + (j % k)].0;
     let mut m = Mesh::default();
     let mut normals = vec![];
+    let mut cols = vec![];
     for (i, &x) in xs.iter().enumerate() {
         for j in 0..k {
             let p = at(i, j);
@@ -215,8 +263,75 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
             let inside = if x.abs() < s.a && cy < 0.0 { (-cy).min(1.0) } else { 0.0 };
             let ao = 1.0 - 0.45 * inside - 0.15 * (1.0 - smooth(-0.1, 0.4, p.y));
             normals.push(n);
+            cols.push((col, ao));
             m.vert(p, n, col, 1.0, [x, p.y], MAT_SOLID, ao);
         }
+    }
+    if neutral {
+        // (a sea arch: flat shaded at its joints and ledges, as the stacks: each quad its own corners, a corner's
+        // normal smoothed only with the quads beside it that face nearly the same way)
+        let flat = m;
+        let fv = |i: usize, j: usize| &flat.vertices[i * k + (j % k)];
+        // (outward: the grid's own winding, turned once for the whole tube so that on the whole it faces away from
+        // the section's middle line; risers between steps face along the fin and keep the same winding)
+        let raw = |i: usize, j: usize| -> Vec3 {
+            let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+            (c - a).cross(d - b).normalize_or_zero()
+        };
+        let mut vote = 0.0f32;
+        for i in 0..nx {
+            for j in 0..k {
+                let ctr = (at(i, j) + at(i + 1, j + 1)) * 0.5;
+                let mid = Vec3::new(ctr.x, 0.5 * (s.top(xs[i]) + s.lower(xs[i])), 0.0);
+                vote += raw(i, j).dot(ctr - mid).signum();
+            }
+        }
+        let flip = if vote < 0.0 { -1.0 } else { 1.0 };
+        let qn = |i: usize, j: usize| -> Vec3 { raw(i, j) * flip };
+        let mut qns = vec![Vec3::ZERO; nx * k];
+        for i in 0..nx {
+            for j in 0..k {
+                qns[i * k + j] = qn(i, j);
+            }
+        }
+        let q = |i: isize, j: isize| -> Vec3 {
+            if i < 0 || i >= nx as isize {
+                return Vec3::ZERO;
+            }
+            qns[i as usize * k + j.rem_euclid(k as isize) as usize]
+        };
+        let mut out = Mesh::default();
+        for i in 0..nx {
+            for j in 0..k {
+                let me = qns[i * k + j];
+                if me == Vec3::ZERO {
+                    continue;
+                }
+                let mut idx = [0u32; 4];
+                for (n_, (di, dj)) in [(0usize, 0usize), (0, 1), (1, 1), (1, 0)].into_iter().enumerate() {
+                    let (vi, vj) = ((i + di) as isize, (j + dj) as isize);
+                    let mut sum = Vec3::ZERO;
+                    for (oi, oj) in [(-1isize, -1isize), (-1, 0), (0, -1), (0, 0)] {
+                        let o = q(vi + oi, vj + oj);
+                        if o.dot(me) > 0.8 {
+                            sum += o;
+                        }
+                    }
+                    let n = if sum == Vec3::ZERO { me } else { sum.normalize() };
+                    let src = fv(i + di, j + dj);
+                    let (col, ao) = cols[(i + di) * k + (j + dj) % k];
+                    idx[n_] = out.vert(Vec3::from(src.pos), n, col, 1.0, src.uv, MAT_SOLID, ao);
+                }
+                // (winding outwards, the same for every quad)
+                let (pa, pb, pc) = (at(nx / 2, k / 4), at(nx / 2, k / 4 + 1), at(nx / 2 + 1, k / 4 + 1));
+                if (pb - pa).cross(pc - pa).dot(raw(nx / 2, k / 4) * flip) < 0.0 {
+                    out.quad(idx[0], idx[3], idx[2], idx[1]);
+                } else {
+                    out.quad(idx[0], idx[1], idx[2], idx[3]);
+                }
+            }
+        }
+        return out;
     }
     for i in 0..nx {
         for j in 0..k {
@@ -526,10 +641,13 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
         }
     }
     let mut rocks: Vec<Arch> = vec![];
+    let mut stacks: Vec<crate::seastacks::Stack> = vec![];
     for k in keys {
-        rocks.extend(cell_rocks(k, cdepth, body, stamps).arches);
+        let c = cell_rocks(k, cdepth, body, stamps);
+        rocks.extend(c.arches);
+        stacks.extend(c.stacks);
     }
-    if rocks.is_empty() {
+    if rocks.is_empty() && stacks.is_empty() {
         return;
     }
     let to_body = |p: Vec3| geo.frame * p.as_dvec3() + geo.origin;
@@ -573,6 +691,35 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
             let lp = (inv * (d * (r + g as f64) - geo.origin)).as_vec3();
             let sc = crate::forest::Instance::quantize_scale((0.35 + 0.9 * rnd(id, 290 + k).powf(2.0)) * (0.6 + 0.02 * a.span).min(1.6));
             out.push(crate::forest::Instance::new(lp - Vec3::Y * 0.15 * sc, stone, rnd(id, 320 + k), sc));
+        }
+    }
+    // fallen blocks at the foot of each sea stack: a skirt of rubble on its platform where the water is shallow
+    // enough for them to break the surface or lie just under it, bigger and more of them round a bigger stack
+    for st in &stacks {
+        if (st.base.normalize() * r).distance(geo.origin) > tile + 3.0 * st.radius as f64 + 40.0 {
+            continue;
+        }
+        let id = (st.base.x.to_bits() ^ st.base.z.to_bits().rotate_left(21)) as u32 ^ 0x5eed;
+        let blocks = 8 + (st.radius * 1.2) as u32;
+        for k in 0..blocks.min(28) {
+            let ang = rnd(id, 400 + k) as f64 * std::f64::consts::TAU;
+            let dist = st.radius as f64 * (1.05 + 0.45 * rnd(id, 430 + k).powf(1.5) as f64) + 0.3;
+            let w = st.base + (st.ex * ang.cos() + st.ez * ang.sin()) * dist;
+            let d = w.normalize();
+            let g = body.height_dir(d, stamps);
+            let wd = body.sea_level - g;
+            if wd > 2.6 {
+                continue;
+            }
+            let tk = cell_of(d, depth);
+            if (tk.face, tk.x, tk.y) != (key.face, key.x, key.y) {
+                continue;
+            }
+            let lp = (inv * (d * (r + g as f64) - geo.origin)).as_vec3();
+            // (big enough in deeper water to break the surface, a pile of smaller ones in the shallows)
+            let size = ((wd.max(0.0) + 0.3) / 1.6).clamp(0.45, 1.5) * (0.7 + 0.4 * rnd(id, 460 + k)) * (0.8 + 0.02 * st.radius).min(1.2);
+            let sc = crate::forest::Instance::quantize_scale(size);
+            out.push(crate::forest::Instance::new(lp - Vec3::Y * 0.15 * sc, ARCH_BOULDER, rnd(id, 490 + k), sc));
         }
     }
 }
