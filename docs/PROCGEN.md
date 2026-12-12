@@ -150,7 +150,9 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   is strong (share over 0.6), high (700 m of mountains, 1200 m above the sea), no river cuts it, and the place is a
   hollow or a bench, not a spur or a summit (the ground 3 radii round it, at the first 4 octaves, is no lower than
   the middle on average and nowhere more than 2.5 radii below it). The water is level at the middle's height at the
-  first 4 octaves (the same at every distance) less 0.3 of the radius; the ground is a bowl under it, a rim a few
+  first 4 octaves (the same at every distance) less 0.3 of the radius, and only if the ground at full detail there
+  is no more than 12 m (`TARN_PERCH`) under that level: finer layers can cut the land far lower than the first
+  octaves show, and the water would then stand over it as a column (test `tarns_not_perched`); the ground is a bowl under it, a rim a few
   metres above it out to 1.3 radii, and blends back to the layers by 2.6 radii. `query_terrain` and `is_water` see
   the water (the node's water bit is set over it); it is drawn dark teal and clear in the shallows. Rare: a handful
   in a range. The CPU finds the lakes within 30 km of the camera (at most 48, `Terrain::tarns_near`) and hands them
@@ -167,7 +169,7 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   height). A summit crater (7 or 9% of the radius) with a small lip and a notch in the rim at a seeded bearing
   (`volcano_notch`); ribs and sharp-bedded gullies are value noise of the bearing round the middle (`volcano_rib`:
   14 and 40 cells to the turn; the lava tongues 6 and 12), so they run straight down the flanks. No cirque lake
-  lies on a volcano (`tarn_level`). The ground is shaded in terrain.wgsl (`volcano_surface`): grey ash over the
+  lies on a volcano (`tarn_level`). The ground is shaded in terrain.wgsl (`volcano_cone` gives how far out on a cone a pixel is): grey ash over the
   upper cone with the basalt of the lava field, snow taken off it but for a summit cap (none in an active crater)
   and the gully beds, no glacier ice and no far woods there. The
   climate's lava noise is raised near the top with tongues down the flanks, which picks the `lava_field` biome
@@ -175,7 +177,10 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   the crater floor, the walls lit by it, and glowing fissures down the upper flanks at night (`volcano_glow` in
   terrain.wgsl; shading only, no plume). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
   and tarns, only those whose summit can rise above the camera's horizon (each one costs every height the GPU
-  works out); the chunk bounds include the cones so nothing pops.
+  works out); the chunk bounds include the cones so nothing pops. Nodes no volcano reaches draw with terrain pipelines
+  built without the volcano code (`VOLC_CODE` made a constant, `renderer::VOLC_OFF`; bits 3 and 7 of a node's info,
+  see `Terrain::variant`), and above 15 m, where every node takes one pipeline, the frame does so unless a node is
+  near a volcano: code in the terrain shader costs even where it does not run (about 0.9 ms in cruise here).
 - **Glaciers** (shading only: `glacier_field` in planet.wgsl, applied in terrain.wgsl): bluish-white ice in the
   hollows and valleys of the alpine ranges where the place is cold (the ice reaches down to where the climate is as
   warm as tundra, 0.32; the firn is all white above where it is as cold as the ice sheet, 0.06; on a planet without

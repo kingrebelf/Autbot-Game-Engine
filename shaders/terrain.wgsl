@@ -2327,7 +2327,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in
     // the gully beds keep theirs, and no glacier lies on it.
     var vsf = vec3f(0.0);
-    if (g_volc.x < 1.0) {
+    if (VOLC_CODE && g_volc.x < 1.0) {
         let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x + 0.24 * (var1 - 0.5));
         let cap = (1.0 - smoothstep(0.16, 0.24, g_volc.x + 0.08 * (var1 - 0.5))) * g_volc.y;
         let streak = gul_w * smoothstep(0.15, 0.6, -gv) * (1.0 - smoothstep(0.45, 0.75, g_volc.x)) * smoothstep(0.15, 0.25, g_volc.x);
@@ -2694,7 +2694,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
     col *= 1.0 - 0.4 * far_shade;
     if (!LOWPOLY_CODE) { col += city_lights(j, hs, sea_w, dist); }
-    if (!LOWPOLY_CODE && g_volc.x < 0.5) { col += volcano_glow(j, dist); }
+    if (!LOWPOLY_CODE && VOLC_CODE && g_volc.x < 0.5) { col += volcano_glow(j, dist); }
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 

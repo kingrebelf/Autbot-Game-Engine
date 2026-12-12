@@ -13,7 +13,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   trees come back lower down, so it reads as a dark cone from cruise height and from orbit. One or so is active: a
   lava lake with a dark crust glows in its crater, lighting the walls, with glowing fissures down the upper flanks
   at night (the lake shows faintly by day). No cirque lake lies on a volcano any more (one left standing above the
-  new ground was drawn as a dark upright block). `query_terrain` reports a `volcano` (kind, active, radius, summit, crater) with rock `basalt`, and the
+  new ground was drawn as a dark upright block). Away from volcanoes too, a few cirque lakes judged on the coarse
+  ground stood far above the real ground and were drawn as tall dark columns of water; a lake now needs the ground
+  at full detail to be at its level. `query_terrain` reports a `volcano` (kind, active, radius, summit, crater) with rock `basalt`, and the
   bare ground as the `lava_field` biome. There is no steam plume yet.
 
 ### Autumn comes to each place in its own time

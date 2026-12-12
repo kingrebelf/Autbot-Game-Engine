@@ -472,10 +472,12 @@ const RIVER_BANK: f32 = 1.2;
 
 // Pipeline-overridable switches. The renderer builds lean terrain and water pipelines with them off and draws
 // with those the nodes that need none of it (bits 3 and 7 of a node's info, set on the CPU: no tributary, no
-// waterfall step can reach the node, and bit 3 also no volcano). A switch that is off takes its code out of the shader, which an
+// waterfall step, no volcano can reach the node; see Terrain::variant). A switch that is off takes its code out of the shader, which an
 // ordinary branch does not: the code a shader holds costs even where it does not run.
 override TRIB_CODE: bool = true;
 override STEP_CODE: bool = true;
+// (the terrain's pipelines without the volcanoes are built from modules with VOLC_CODE made a constant,
+// renderer::VOLC_OFF; the water's lean one sets it off as an override)
 override VOLC_CODE: bool = true;
 
 // Waterfalls: in the hills a river runs level for a stretch, then drops 7 m (times the relief) at once. Returns
@@ -1534,7 +1536,7 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }
-    var vl = 0.0;
+    var vl: f32;
     if (VOLC_CODE) { vl = volcano_lava(b, p); }
     return vec4f(clamp(tm.x, 0.0, 1.0), clamp(tm.y, 0.0, 1.0), fbm3(p, 7, 15u, 3u, seed ^ 0xc5u) - FAR_LAVA * far + vl, d2 - FAR_LOCAL * far);
 }

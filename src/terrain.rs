@@ -34,7 +34,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | no tributary on it << 3 | body << 4 (bits 4-6) | no waterfall step on it << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
+    /// face | no tributary and no volcano on it << 3 | body << 4 (bits 4-6) | no waterfall step on it (no volcano, without bit 3) << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | has_water << 31
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -253,12 +253,13 @@ impl Terrain {
         }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
-        // the shaders draw does and no volcano reaches it, 7 no waterfall step does; the last two pick the lean pipelines, see `variant`)
+        // the shaders draw does and no volcano reaches it, 7 no waterfall step does (without bit 3: no volcano reaches it);
+        // the last two pick the lean pipelines, see `variant`)
         let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | (steps_clear as u32) << 7 | (mclear as u32) << 13);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }
@@ -266,14 +267,16 @@ impl Terrain {
         b
     }
 
-    /// Which terrain pipeline draws a node: 0 the full shader, 1 without the tributaries (bit 3 of its info),
-    /// 2 without the tributaries and the waterfall steps (bits 3 and 7); both lean ones also without the volcanoes,
-    /// which bit 3 leaves out. See TRIB_CODE in planet.wgsl.
+    /// Which terrain pipeline draws a node: 0 the full shader, 1 without the tributaries and the volcanoes (bit 3 of
+    /// its info), 2 without those and the waterfall steps (bits 3 and 7), 3 without the volcanoes only (bit 7 without
+    /// bit 3: the full shader keeps the steps, so there bit 7 says no volcano reaches the node). See TRIB_CODE in
+    /// planet.wgsl and `node_bounds`.
     pub fn variant(n: &Node) -> usize {
         match (n.info & 8 != 0, n.info & 0x80 != 0) {
-            (false, _) => 0,
+            (false, false) => 0,
             (true, false) => 1,
             (true, true) => 2,
+            (false, true) => 3,
         }
     }
 
@@ -281,7 +284,7 @@ impl Terrain {
     /// [(variant, first, count)] for the groups that have any). One draw per group: drawing runs of the
     /// nearest-first order, switching pipelines between them, cost more than the lean pipelines saved.
     pub fn group_by_variant(nodes: &[Node]) -> (Vec<Node>, Vec<(usize, u32, u32)>) {
-        let mut groups: [Vec<Node>; 3] = Default::default();
+        let mut groups: [Vec<Node>; 4] = Default::default();
         for n in nodes {
             groups[Self::variant(n)].push(*n);
         }
@@ -303,7 +306,7 @@ impl Terrain {
         if wind > WHITECAP_WIND {
             return (nodes.to_vec(), nodes.len() as u32);
         }
-        let (mut full, lean): (Vec<Node>, Vec<Node>) = nodes.iter().partition(|n| Self::variant(n) < 2);
+        let (mut full, lean): (Vec<Node>, Vec<Node>) = nodes.iter().partition(|n| Self::variant(n) != 2);
         let n = full.len() as u32;
         full.extend(lean);
         (full, n)
