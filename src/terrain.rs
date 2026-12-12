@@ -34,7 +34,7 @@ pub struct Node {
     pub morph_start: f32,
     pub morph_end: f32,
     pub pos_i: [i32; 3],
-    /// face | no tributary and no volcano on it << 3 | body << 4 (bits 4-6) | no waterfall step on it (no volcano, without bit 3) << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | no river delta on it << 16 | has_water << 31 (on a shaped body bits 17-30 hold its place in the table of baked shape multipliers, see Renderer::slot_nodes)
+    /// face | no tributary and no volcano on it << 3 | body << 4 (bits 4-6) | no waterfall step on it (no volcano, without bit 3) << 7 | level << 8 | no river layer touches it << 14 | a river above the sea crosses it << 15 | no river delta on it << 16 | karst may reach it << 30 | has_water << 31 (on a shaped body bits 17-29 hold its place in the table of baked shape multipliers, see Renderer::slot_nodes)
     pub info: u32,
     pub pos_f: [f32; 3],
     pub cell: f32,
@@ -259,6 +259,15 @@ impl Terrain {
             volc = true;
             hi += (30.0 + 0.15 * arc as f32).min(220.0);
         }
+        // (and karst: towers up to 270 m high and pits 30 m deep, compiled with them too)
+        let (karst, towers) = d.karst_near(corners, &hts, arc);
+        if karst {
+            volc = true;
+            lo -= 30.0;
+            if towers {
+                hi += 270.0;
+            }
+        }
         // + canopy layer on top
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
         // the shaders draw does and no volcano or erg reaches it, 7 no waterfall step does (without bit 3: no volcano or erg reaches it);
@@ -269,7 +278,7 @@ impl Terrain {
         // (13: no alpine range and no crag on it)
         // (16: no river delta reaches it, see delta.rs)
         let dclear = clear || d.delta_clear(corners, &found, arc as f32);
-        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16);
+        let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16 | (karst as u32) << 30);
         if self.bounds.len() > 400_000 {
             self.bounds.clear();
         }

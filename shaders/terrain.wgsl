@@ -62,7 +62,7 @@ struct VOut {
     @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
     @location(13) glac: vec4f,                   // glaciers: glacier_field in planet.wgsl (w = 0: none here)
-    @location(14) de: vec3f,                     // x: how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl); yz: (ground agent) an erg here and how much of a dune (g_erg)
+    @location(14) de: vec3f,                     // x: how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl); yz: (ground agent) an erg here and how much of a dune (g_erg), or with y below 0 karst: -its share and how warm (g_karst)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -765,7 +765,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
             shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
             shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
-        if (q.cliff > 2.0 || q.dune > 0.0) {
+        // (karst: not near the camera's home site nor from 9 km, see karst_fade)
+        var extra = q.cliff > 2.0 || q.dune > 0.0;
+        if (KARST_CODE && VOLC_CODE && !extra && !g_karst_off && g_kq.x > 0.0) { extra = karst_fade(b, p0) * karst_home(b, p0) > 0.0; }
+        if (extra) {
             // (p0 last: g_cany and g_wall are then those of the vertex itself)
             let e1 = shape_extra(b, p1, q, cut.y, h.y);
             let e2 = shape_extra(b, p2, q, cut.z, h.z);
@@ -783,6 +786,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     g_delta_off = (node.info & 0x10000u) != 0u;
     g_trib_off = (node.info & 8u) != 0u;
     g_mtn_off = (node.info & 0x2000u) != 0u;
+    g_karst_off = (node.info & 0x40000000u) == 0u;
     let rot = body_rot(b);
     let g0 = vec2f(f32(vid % (GRID + 1u)), f32(vid / (GRID + 1u)));
     var g = g0;
@@ -885,7 +889,10 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     }
     var o: VOut;
     o.wl = g_wl;
-    o.de = vec3f(delta_ground(b, h), g_erg);
+    // (ground agent: ergs and karst never meet, one is dry and the other wet; y < 0 is karst)
+    var ek = g_erg;
+    if (g_karst.x > 0.0 && g_erg.x <= 0.0) { ek = vec2f(-g_karst.x, g_karst.y); }
+    o.de = vec3f(delta_ground(b, h), ek);
     g_delta = o.de.x;
     o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
     let slope = 1.0 - dot(n, gp.dir);
@@ -2348,6 +2355,25 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, water, pool_w);
         m.roughness = mix(m.roughness, mix(0.04, 0.30, pkm), pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);
+    }
+    // (ground agent) A cenote (shape_extra): the floor of a collapse sinkhole in warm karst is flooded, clear water,
+    // green-blue over the pale limestone at its middle and near black in the shade of the walls, mirroring the sky at a
+    // low angle.
+    if (KARST_CODE && VOLC_CODE && i.de.y < 0.0 && i.de.z > 0.1) {
+        let dc = karst_cell(wp, 7u, body_seed(b) ^ 0xca55u);
+        if (dc.w < 0.125 && dc.y < -0.8 * i.de.y) {
+            let x = dc.x / (0.12 + 0.2 * dc.z);
+            let cw = 1.0 - smoothstep(0.76, 0.8, x);
+            if (cw > 0.0) {
+                let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
+                let deep = mix(vec3f(0.035, 0.12, 0.10), vec3f(0.008, 0.035, 0.032), smoothstep(0.25, 0.7, x));
+                let water = mix(deep, vec3f(0.15, 0.20, 0.26), min(0.03 + 0.6 * fres, 1.0));
+                m.albedo = mix(m.albedo, water, cw);
+                m.roughness = mix(m.roughness, 0.03, cw);
+                m.ao = mix(m.ao, 1.0, cw);
+                pool_w = max(pool_w, cw);
+            }
+        }
     }
     // Puddles: after rain the flat low spots of open soil hold water, a dark film that mirrors the sky. They
     // grow while it rains and shrink as the ground dries (G.sky_fx.x, the rain now or lately); never on slopes,

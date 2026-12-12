@@ -420,6 +420,10 @@ pub struct Renderer {
     /// [with the volcanoes, without (VOLC_CODE off: no node of the cascade near one)][plain, shaped]
     /// (vegetation) and without the volcanoes but with the river deltas
     p_terrain_shadow: [[wgpu::RenderPipeline; 2]; 3],
+    /// (ground agent) the full terrain with the karst code (KARST_CODE) for the nodes karst can reach, [plain, shaped],
+    /// and its shadow
+    p_terrain_karst: [wgpu::RenderPipeline; 2],
+    p_terrain_shadow_karst: [wgpu::RenderPipeline; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
     p_veg_pre: wgpu::RenderPipeline,
@@ -475,6 +479,9 @@ pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_C
 /// unless one of them is near one (it cost about 0.9 ms in cruise).
 pub const VOLC_ON: &str = "override VOLC_CODE: bool = true;";
 pub const VOLC_OFF: &str = "const VOLC_CODE: bool = false;";
+/// (ground agent) The karst modules' switch (KARST_CODE in planet.wgsl; a const that is off in every other module).
+pub const KARST_OFF: &str = "const KARST_CODE: bool = false;";
+pub const KARST_ON: &str = "const KARST_CODE: bool = true;";
 /// (vegetation) The river deltas go with the volcanoes: the modules without the volcanoes have no delta code either.
 pub const DELTA_ON: &str = "override DELTA_CODE: bool = true;";
 pub const DELTA_OFF: &str = "const DELTA_CODE: bool = false;";
@@ -491,12 +498,12 @@ fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wg
 /// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).
 /// Used for frames in which a body has a `shape` block that needs it; see `FrameData::shaped`.
 fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderModule {
-    module_planet(device, name, src, true, true, true)
+    module_planet(device, name, src, true, true, true, false)
 }
 
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
-/// and the river deltas' or not (DELTA_OFF).
-fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool) -> wgpu::ShaderModule {
+/// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
+fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = include_str!("../shaders/planet.wgsl").to_string();
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -505,6 +512,10 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
     }
     if !delta {
         planet = planet.replace(DELTA_ON, DELTA_OFF);
+    }
+    assert!(planet.contains(KARST_OFF), "planet.wgsl lost its KARST_CODE switch");
+    if karst {
+        planet = planet.replace(KARST_OFF, KARST_ON);
     }
     if !shaped {
         let full = format!("{}
@@ -1038,9 +1049,10 @@ impl Renderer {
         let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
         let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
         let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
-        let m_terrain_nv = [false, true].map(|s| module_planet(&device, "terrain without volcanoes", include_str!("../shaders/terrain.wgsl"), s, false, false));
+        let m_terrain_nv = [false, true].map(|s| module_planet(&device, "terrain without volcanoes", include_str!("../shaders/terrain.wgsl"), s, false, false, false));
         // (vegetation) and without the volcanoes but with the river deltas, for the nodes a delta reaches (Terrain::variant 4 and 5)
-        let m_terrain_dl = [false, true].map(|s| module_planet(&device, "terrain with deltas", include_str!("../shaders/terrain.wgsl"), s, false, true));
+        let m_terrain_dl = [false, true].map(|s| module_planet(&device, "terrain with deltas", include_str!("../shaders/terrain.wgsl"), s, false, true, false));
+        let m_terrain_k = [false, true].map(|s| module_planet(&device, "terrain karst", include_str!("../shaders/terrain.wgsl"), s, true, true, true));
         // the low-poly art style's flat ground: the same shader with its `LOWPOLY_CODE` switched on
         const LP_OFF: &str = "const LOWPOLY_CODE: bool = false;";
         assert!(include_str!("../shaders/terrain.wgsl").contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
@@ -1122,6 +1134,8 @@ impl Renderer {
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
+        let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| render("terrain karst", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
+        let p_terrain_shadow_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| render("terrain shadow karst", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]));
         let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
@@ -1275,6 +1289,8 @@ impl Renderer {
             p_terrain,
             p_terrain_lean,
             p_terrain_shadow,
+            p_terrain_karst,
+            p_terrain_shadow_karst,
             p_veg,
             p_veg_shadow,
             p_veg_pre,
@@ -1405,7 +1421,7 @@ impl Renderer {
     }
 
     /// (ground agent) Give every node of a shaped body its place in the table of baked shape multipliers
-    /// (bits 17..30 of `info`; bit 16 is the river deltas', see Terrain::node_bounds) and collect the nodes that have to be baked this frame.
+    /// (bits 17..29 of `info`; bit 16 is the river deltas', bit 30 karst's, see Terrain::node_bounds) and collect the nodes that have to be baked this frame.
     fn slot_nodes(slots: &mut crate::shape::BakeSlots, planets: &[u8], nodes: &[Node], bake: &mut Vec<Node>) -> Vec<Node> {
         let mut out = nodes.to_vec();
         for n in &mut out {
@@ -1417,7 +1433,7 @@ impl Renderer {
             }
             let key = [n.info & 0xffff, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
             let (slot, new) = slots.slot(key).unwrap_or((crate::shape::BAKE_NO_SLOT, false));
-            n.info = (n.info & 0x8001_ffff) | slot << 17;
+            n.info = (n.info & 0xc001_ffff) | slot << 17;
             if new {
                 bake.push(*n);
             }
@@ -1776,8 +1792,64 @@ impl Renderer {
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
         // (one pipeline above 15 m: the full one, or, when no node is near a volcano, the full one without the volcanoes)
         // (and with the deltas when one of them is near one: variant 5)
-        let one = if self.lowpoly || f.nodes[..n_nodes].iter().any(|n| crate::terrain::Terrain::variant(n) == 0) { 0 } else if f.nodes[..n_nodes].iter().any(|n| crate::terrain::Terrain::variant(n) >= 4) { 5 } else { 3 };
-        let (terrain_sorted, terrain_runs) = if self.lowpoly || !f.lean_terrain { (f.nodes[..n_nodes].to_vec(), vec![(one, 0, n_nodes as u32)]) } else { crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]) };
+        // (ground agent: the nodes that need the full one, near a volcano, an erg or karst, are drawn with it and the rest
+        // with the one without the volcanoes, in runs that keep the nodes' order: karst is common, and one karst node put
+        // the whole frame on the full pipeline. Moving the full nodes to the front cost about 1 ms in lost early-z.)
+        // (the karst code is in a pipeline of its own, KARST_CODE, for the nodes karst can reach (bit 30, see
+        // Terrain::node_bounds): run kind 7. In the full one it cost about 1 ms even where no karst was drawn.)
+        let karst_of = |n: &Node| n.info & 0x4000_0000 != 0;
+        let (terrain_sorted, terrain_runs) = if self.lowpoly {
+            (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)])
+        } else if !f.lean_terrain {
+            let nodes = &f.nodes[..n_nodes];
+            let one = if nodes.iter().any(|n| crate::terrain::Terrain::variant(n) >= 4) { 5 } else { 3 };
+            let mut runs: Vec<(usize, u32, u32)> = vec![];
+            for (i, n) in nodes.iter().enumerate() {
+                let v = if crate::terrain::Terrain::variant(n) == 0 { if karst_of(n) { 7 } else { 0 } } else { one };
+                match runs.last_mut() {
+                    Some(r) if r.0 == v => r.2 += 1,
+                    _ => runs.push((v, i as u32, 1)),
+                }
+            }
+            (nodes.to_vec(), runs)
+        } else {
+            let (sorted, runs) = crate::terrain::Terrain::group_by_variant(&f.nodes[..n_nodes]);
+            // (the full pipeline's group split by karst, keeping its order)
+            let mut out: Vec<(usize, u32, u32)> = vec![];
+            for (v, first, count) in runs {
+                if v != 0 {
+                    out.push((v, first, count));
+                    continue;
+                }
+                for i in first..first + count {
+                    let k = if karst_of(&sorted[i as usize]) { 7 } else { 0 };
+                    match out.last_mut() {
+                        Some(r) if r.0 == k && r.1 + r.2 == i => r.2 += 1,
+                        _ => out.push((k, i, 1)),
+                    }
+                }
+            }
+            (sorted, out)
+        };
+        // (and the same in each shadow cascade: its nodes that need the full pipeline first, `shadow_full` of them, those
+        // karst can reach first among them, `shadow_karst` of them)
+        let mut shadow_full = [0usize; 4];
+        let mut shadow_karst = [0usize; 4];
+        let shadow_sorted: Vec<Node> = {
+            let mut v = f.shadow_nodes[..n_snodes].to_vec();
+            for c in 0..4 {
+                let a = (f.shadow_node_first[c] as usize).min(n_snodes);
+                let e = (a + f.shadow_node_counts[c] as usize).min(n_snodes);
+                let (full, rest): (Vec<Node>, Vec<Node>) = v[a..e].iter().partition(|n| crate::terrain::Terrain::variant(n) == 0);
+                let (kf, plain): (Vec<Node>, Vec<Node>) = full.into_iter().partition(|n| karst_of(n));
+                shadow_karst[c] = kf.len();
+                let full = [kf, plain].concat();
+                shadow_full[c] = full.len();
+                v[a..a + full.len()].copy_from_slice(&full);
+                v[a + full.len()..e].copy_from_slice(&rest);
+            }
+            v
+        };
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -1808,7 +1880,7 @@ impl Renderer {
             slotted = Some([
                 Self::slot_nodes(s, f.planets, &terrain_sorted, &mut bake),
                 Self::slot_nodes(s, f.planets, &water_sorted, &mut bake),
-                Self::slot_nodes(s, f.planets, &f.shadow_nodes[..n_snodes], &mut bake),
+                Self::slot_nodes(s, f.planets, &shadow_sorted, &mut bake),
             ]);
             if !bake.is_empty() {
                 // the list ends with a node without a place (see shape_bake.wgsl)
@@ -1821,7 +1893,7 @@ impl Renderer {
         }
         let (nodes_up, wnodes_up, snodes_up): (&[Node], &[Node], &[Node]) = match &slotted {
             Some(s) => (&s[0], &s[1], &s[2]),
-            None => (&terrain_sorted, &water_sorted, &f.shadow_nodes[..n_snodes]),
+            None => (&terrain_sorted, &water_sorted, &shadow_sorted),
         };
         if n_nodes > 0 {
             q.write_buffer(&self.nodes_buf, 0, bytemuck::cast_slice(nodes_up));
@@ -1963,13 +2035,28 @@ impl Renderer {
             if n_cnodes > 0 {
                 // (ground agent) without the volcano code when no node of the cascade is near one (see Terrain::variant)
                 // (vegetation: and without the river deltas' code when none is near one either, see Terrain::variant)
-                let cn = &f.shadow_nodes[first_cnode..first_cnode + n_cnodes];
-                let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else if cn.iter().all(|n| crate::terrain::Terrain::variant(n) != 0) { 2 } else { 0 };
-                pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
+                // (ground agent: the nodes that need the full pipeline come first in each cascade, drawn with it, see above)
+                let nf = shadow_full[c].min(n_cnodes);
+                let nk = shadow_karst[c].min(nf);
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
-                draws += 1;
+                if nk > 0 {
+                    pass.set_pipeline(&self.p_terrain_shadow_karst[f.shaped as usize]);
+                    pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + nk) as u32);
+                    draws += 1;
+                }
+                if nf > nk {
+                    pass.set_pipeline(&self.p_terrain_shadow[0][f.shaped as usize]);
+                    pass.draw_indexed(0..self.grid_index_count, 0, (first_cnode + nk) as u32..(first_cnode + nf) as u32);
+                    draws += 1;
+                }
+                if nf < n_cnodes {
+                    let cn = &shadow_sorted[first_cnode + nf..first_cnode + n_cnodes];
+                    let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else { 2 };
+                    pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
+                    pass.draw_indexed(0..self.grid_index_count, 0, (first_cnode + nf) as u32..(first_cnode + n_cnodes) as u32);
+                    draws += 1;
+                }
             }
             pass.set_bind_group(2, &self.bg_veg, &[]);
             pass.set_bind_group(3, &self.bg_vegtex, &[]);
@@ -2099,7 +2186,7 @@ impl Renderer {
                 let mut bound = usize::MAX;
                 for &(v, first, count) in &terrain_runs {
                     if v != bound {
-                        let p = if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
+                        let p = if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else if v == 7 { &self.p_terrain_karst[f.shaped as usize] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
                         pass.set_pipeline(p);
                         bound = v;
                     }

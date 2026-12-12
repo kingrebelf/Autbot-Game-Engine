@@ -3,7 +3,7 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -207,7 +207,9 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32,
     let st = (vn(vec2f(s * 2.2, yb * 0.15), 420u) * 0.5 + 0.5) * (vn(vec2f(s * 0.5, yb * 0.08), 421u) * 0.5 + 0.5);
     c *= 1.0 - 0.3 * smoothstep(0.3, 0.6, st) * (1.0 - flat_up);
     // grey and orange lichen above the spray, black lichen just over it, then the wet rock and the weed
-    let dry = smoothstep(splash + 1.5, splash + 4.0, y);
+    // (none of the lichen, lime or turf where no light reaches: a cave's passage is dark in its vertex colour)
+    let lit = smoothstep(0.03, 0.15, max(base.x, max(base.y, base.z)));
+    let dry = smoothstep(splash + 1.5, splash + 4.0, y) * lit;
     let grey = smoothstep(0.1, 0.5, vn(vec2f(s * 0.4, yb * 0.4), 431u)) * smoothstep(splash + 4.0, splash + 10.0, y);
     c = mix(c, vec3f(0.40, 0.41, 0.38), 0.3 * grey);
     let orange = smoothstep(0.45, 0.75, vn(vec2f(s * 1.3, yb * 1.3), 430u) + 0.3 * g) * dry * (1.0 - smoothstep(splash + 10.0, splash + 24.0, y));
@@ -223,7 +225,7 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32,
     let drip = col * smoothstep(1.0 - (0.3 + 0.7 * hashf(i32(floor(s * 1.6)), i32(bi), 442u)), 1.0, bf) * (1.0 - flat_up);
     // (in patches where the birds sit, not along every ledge)
     let roost = smoothstep(0.1, 0.5, vn(vec2f(s * 0.12, yb * 0.2), 443u));
-    let lime = guano * roost * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
+    let lime = lit * guano * roost * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
     c = mix(c, vec3f(0.74, 0.73, 0.66), clamp(lime, 0.0, 0.9));
     // turf on the flats, where the place is mild (the rock's own place; below 0: the camera's)
     let temp = select(temp_in, G.season_c.w, temp_in < 0.0);
@@ -232,6 +234,41 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32,
     c = mix(c, mix(vec3f(0.15, 0.18, 0.07), vec3f(0.24, 0.22, 0.10), smoothstep(0.6, 0.9, temp)), turf);
     var m = mt(c, 0.03 * g - 0.01 * parting - 0.04 * crack - 0.07 * rift, mix(mix(0.82, 0.3, wet), 0.95, turf));
     m.ao = 1.0 - 0.35 * max(parting, max(crack, rift));
+    return m;
+}
+
+// (ground agent) The rock of a cave mouth (params.y below 0): weathered grey limestone (or the canyon's sandstone, by
+// the tint) with no joints or beds drawn, only lumps, solution pits and patches of fresher rock; dark water stains
+// running down the faces from the brow and the top, a wet dark soffit under the overhang, moss and algae at the foot
+// and on the ledges by `wet`. `lp` is in metres in the mouth's frame, y up from its sill. The passage's darkness is in
+// the vertex colour (base): nothing grows or stains where no light reaches.
+fn cave_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, wet: f32) -> Mt {
+    let y = lp.y;
+    let s = select(lp.z, lp.x, abs(no.z) > abs(no.x));
+    let flat_up = smoothstep(0.55, 0.85, no.y);
+    let soffit = smoothstep(0.15, 0.6, -no.y);
+    let g = fbm_aa(vec2f(s, y) * 0.9, 4u, 460u, 0.9, fw);
+    let g2 = vn(vec2f(s * 0.35 + lp.z * 0.2, y * 0.3), 461u);
+    var c = base * (0.82 + 0.22 * g) * mix(vec3f(0.96, 0.97, 1.0), vec3f(1.1, 1.08, 1.04), smoothstep(0.2, 0.7, g2));
+    // solution pits and small hollows
+    let pit = smoothstep(0.3, 0.8, fbm_aa(vec2f(s, y) * 2.3 + vec2f(lp.z * 1.7, 0.0), 3u, 462u, 2.3, fw));
+    c *= 1.0 - 0.22 * pit;
+    // water stains: long wandering streaks down the faces, heavier in bands, from the brow and the top
+    // (wandering sideways as they run down, and starting and stopping, so no streak is a straight bar)
+    let sx = s * 2.2 + 0.6 * vn(vec2f(s * 0.6, y * 0.25), 463u) + 0.35 * vn(vec2f(s * 1.3, y * 0.7), 467u);
+    let st = smoothstep(-0.1, 0.5, vn(vec2f(sx, y * 0.08), 464u)) * smoothstep(-0.3, 0.3, vn(vec2f(sx * 0.27, 2.3), 465u))
+        * smoothstep(-0.4, 0.2, vn(vec2f(sx * 0.5, y * 0.22), 468u));
+    // (and the face as a whole greyer and darker downwards from the brow, where the water runs)
+    let run = 0.25 * smoothstep(0.0, 3.0, y) * (1.0 - smoothstep(4.0, 12.0, y));
+    let lit = smoothstep(0.02, 0.1, max(base.x, max(base.y, base.z)));
+    c *= 1.0 - (0.6 * st * (1.0 - flat_up) + run + 0.5 * soffit) * lit;
+    // moss and algae at the foot and on the ledges
+    let foot = 1.0 - smoothstep(0.2 + 0.5 * g, 1.2 + 1.0 * g + 1.5 * wet, y);
+    let moss = clamp(foot + 0.8 * flat_up, 0.0, 1.0) * smoothstep(-0.35, 0.15, vn(vec2f(lp.x, lp.z) * 0.8 + vec2f(y * 0.5), 466u) + 0.4 * wet - 0.2) * lit;
+    let mc = mix(vec3f(0.035, 0.06, 0.02), vec3f(0.08, 0.10, 0.035), 0.5 + 0.5 * g);
+    c = mix(c, mc, clamp(moss * (0.5 + 0.45 * wet), 0.0, 0.95));
+    var m = mt(c, 0.04 * g - 0.02 * pit, mix(0.86, 0.95, moss));
+    m.ao = 1.0 - 0.25 * pit - 0.2 * soffit;
     return m;
 }
 
@@ -985,6 +1022,14 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // sea rock: in the entity's own frame, metres
     let fwm = max(length(fwidth(i.rel)), 1e-4);
     let sea_rk = mid < 32u && e.params.y > 0.0;
+    let cave_rk = mid < 32u && e.params.y < 0.0;
+    if (cave_rk) {
+        let ax = normalize(e.model[0].xyz);
+        let ay = normalize(e.model[1].xyz);
+        let az = normalize(e.model[2].xyz);
+        let q = i.rel - e.model[3].xyz;
+        m = cave_rock(vec3f(dot(q, ax), dot(q, ay), dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.z);
+    }
     if (sea_rk) {
         let ax = normalize(e.model[0].xyz);
         let ay = normalize(e.model[1].xyz);
@@ -1036,8 +1081,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.albedo = i.color;
         s.n = n;
         s.rough = 0.65;
-        if (sea_rk) {
-            // (sea rock: bump from its own height, as the materials below)
+        if (sea_rk || cave_rk) {
+            // (sea rock and cave rock: bump from its own height, as the materials below)
             let r1 = cross(dpy, n);
             let r2 = cross(n, dpx);
             let det = dot(dpx, r1);
