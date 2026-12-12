@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Volcano polish
+- The gullies on a volcano wander and merge as they run down, a few are cut deep into barrancas, and one side of the
+  cone is older and more worn, with woods climbing higher on it. Small cinder cones stand on the apron, the scoria is
+  rusty red in places, and the snow cap is ragged with patches below it.
+- In the crater the walls show beds of ash and lava with talus at their foot, the floor is dark, and an active
+  crater's lava lake is a black crust broken into plates with bright cracks, visible by day too. At night thin dull
+  red cracks glow through the crust on some flanks instead of bright dashes.
+- A crater seen from its rim is no longer filled with a flat blue fog: there is no forest mist over a volcano's bare
+  cone.
+
 ### Volcanoes
 - Each planet with seas and ranges has a few rare volcanoes from its seed: up to three along the alpine belts, mostly
   steep stratovolcanoes, and up to two broad shield volcanoes rising out of the ocean as islands. Each has a summit

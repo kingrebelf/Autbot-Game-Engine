@@ -628,10 +628,74 @@ pub fn volcano_radial(p: WPos, c: WPos, up: Vec3, n: u32, seed: u32) -> f32 {
     }
 }
 
-/// The ribs and gullies down a cone at bearing `a` (about -1.1..1.3): broad ribs, and narrow gullies with sharp beds
-/// (where the finer noise crosses zero).
-pub fn volcano_rib(a: f32, seed: u32) -> f32 {
-    0.6 * volcano_oct(a, 14, seed) + 1.2 * (volcano_oct(a, 40, seed ^ 0x51).abs() - 0.45)
+/// Value noise of bearing `a` (`m` cells to the turn) and `y` (one cell a unit), -1..1.
+pub fn volcano_n2(a: f32, y: f32, m: i32, s: u32) -> f32 {
+    let u = a * m as f32;
+    let i = u.floor();
+    let f = u - i;
+    let i0 = (i as i32).rem_euclid(m);
+    let i1 = (i0 + 1) % m;
+    let j = y.floor();
+    let g = y - j;
+    let j0 = j as i32;
+    let v00 = hashf3(i0, j0, 0, s) * 2.0 - 1.0;
+    let v10 = hashf3(i1, j0, 0, s) * 2.0 - 1.0;
+    let v01 = hashf3(i0, j0 + 1, 0, s) * 2.0 - 1.0;
+    let v11 = hashf3(i1, j0 + 1, 0, s) * 2.0 - 1.0;
+    let (fs, gs) = (f * f * (3.0 - 2.0 * f), g * g * (3.0 - 2.0 * g));
+    let a0 = v00 + (v10 - v00) * fs;
+    let a1 = v01 + (v11 - v01) * fs;
+    a0 + (a1 - a0) * gs
+}
+
+/// How worn the cone is at bearing `a`, 0.1..1: one side, from the seed, is the old and wet one, more eroded (and
+/// greener lower down).
+pub fn volcano_side(a: f32, seed: u32) -> f32 {
+    0.55 + 0.45 * ((a - hashf3(4, 0, 0, seed ^ 0x0d)) * std::f32::consts::TAU).cos()
+}
+
+/// The ribs and gullies down a cone at bearing `a`, `x` foot radii out (about -2.5..1.5): the lines wander as they
+/// go down (the bearing is warped by a noise of both), fine rills high up give way to fewer, broader gullies lower
+/// down, so they seem to merge downhill; a few of those are cut deep into barrancas, and the worn side is cut deeper.
+pub fn volcano_rib(a: f32, x: f32, seed: u32) -> f32 {
+    let aw = a + 0.05 * volcano_n2(a, x * 5.0, 9, seed ^ 0x3c1) + 0.015 * volcano_n2(a, x * 12.0, 17, seed ^ 0x3c3) + 0.02 * volcano_oct(a, 23, seed ^ 0x3c2);
+    let fine = 1.2 * (volcano_oct(aw, 46, seed ^ 0x51).abs() - 0.45);
+    let midn = volcano_oct(aw, 21, seed ^ 0x52);
+    let mid = 1.2 * (midn.abs() - 0.45);
+    let wf = 1.0 - smoothstep(0.3, 0.6, x);
+    let barr = smoothstep(0.3, 0.7, volcano_oct(aw, 5, seed ^ 0x53)) * smoothstep(0.3, 0.6, x) * (1.0 - smoothstep(0.0, 0.1, midn.abs()));
+    let r = 0.6 * volcano_oct(aw, 9, seed) + mid + (fine - mid) * wf - 1.6 * barr;
+    r * (0.5 + 0.8 * volcano_side(a, seed))
+}
+
+/// Cinder cones on the apron of a cone of foot radius `r` and height `h`, at bearing `a` and `x` foot radii out:
+/// (the height they add, how much of a cone's flank the place is, 0..1). Up to five from the seed, 0.45 to 0.85 out,
+/// a few hundred metres across, each with a small crater.
+pub fn volcano_cinders(a: f32, x: f32, r: f32, h: f32, seed: u32) -> (f32, f32) {
+    let (mut t, mut m) = (0.0f32, 0.0f32);
+    if !(0.38..0.95).contains(&x) {
+        return (t, m);
+    }
+    for k in 0..5 {
+        let hk = hashf3(5, k, 0, seed ^ 0xc1d);
+        if hk > 0.8 {
+            continue;
+        }
+        let ak = hashf3(6, k, 0, seed ^ 0xc1d);
+        let xk = 0.45 + 0.4 * hashf3(7, k, 0, seed ^ 0xc1d);
+        let rk = r * (0.025 + 0.03 * hk);
+        let mut da = a - ak;
+        da -= da.round();
+        let dt = da * std::f32::consts::TAU * x * r;
+        let dx = (x - xk) * r;
+        let q = (dx * dx + dt * dt).sqrt() / rk;
+        if q < 1.0 {
+            let ht = (rk * 0.4).min(0.05 * h);
+            t += ht * ((1.0 - smoothstep(0.25, 1.0, q)) - 0.45 * (1.0 - smoothstep(0.0, 0.28, q)));
+            m = m.max(1.0 - smoothstep(0.7, 1.0, q));
+        }
+    }
+    (t, m)
 }
 
 /// The notch in the crater's rim at bearing `a`, 0..1 (a breach a few degrees wide, at a bearing from the seed).
@@ -653,10 +717,11 @@ pub fn volcano_shape(p: WPos, v: &Volcano, seed: u32, hraw: f32) -> Option<(f32,
     let mut t = v.base + volcano_profile(x, v.kind, v.h, xr);
     if let Some(a) = volcano_bearing(p, v.c, v.up) {
         let s = seed ^ VOLC_SEED;
-        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.7, 1.0, x));
+        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.75, 1.0, x));
         if env > 0.0 {
-            t += volcano_rib(a, s) * env * v.h * if v.kind == 0 { 0.04 } else { 0.012 };
+            t += volcano_rib(a, x, s) * env * v.h * if v.kind == 0 { 0.04 } else { 0.012 };
         }
+        t += volcano_cinders(a, x, v.r, v.h, s).0;
         let nd = smoothstep(0.5 * xr, xr, x) * (1.0 - smoothstep(xr, 3.0 * xr, x));
         if nd > 0.0 {
             t -= volcano_notch(a, s) * nd * 0.7 * volcano_depth(v.kind, v.h);
@@ -1238,9 +1303,11 @@ impl BodyData {
             }
         }
         // (the volcanoes: see volcano_shape)
+        // (no river's water stands on a cone: a crater cut below the level of a river the land had there held it as a lake)
         for v in &self.volcanoes {
             if let Some((t, w)) = volcano_shape(p, v, self.seed, s.h) {
                 tarn_blend(&mut s, t, w);
+                river.wl = river.wl.min(river.wl + (t - 30.0 - river.wl) * w);
             }
         }
         (s, river)

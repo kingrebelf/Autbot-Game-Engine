@@ -786,8 +786,64 @@ fn volcano_radial(p: WPos, c: WPos, up: vec3f, n: u32, s: u32) -> f32 {
     return volcano_oct(a, i32(n), s) + 0.5 * volcano_oct(a, 2 * i32(n), s ^ 0x9e37u);
 }
 
-fn volcano_rib(a: f32, s: u32) -> f32 {
-    return 0.6 * volcano_oct(a, 14, s) + 1.2 * (abs(volcano_oct(a, 40, s ^ 0x51u)) - 0.45);
+fn volcano_n2(a: f32, y: f32, m: i32, s: u32) -> f32 {
+    let u = a * f32(m);
+    let i = floor(u);
+    let f = u - i;
+    let i0 = ((i32(i) % m) + m) % m;
+    let i1 = (i0 + 1) % m;
+    let j = floor(y);
+    let g = y - j;
+    let j0 = i32(j);
+    let v00 = hashf3(vec3i(i0, j0, 0), s) * 2.0 - 1.0;
+    let v10 = hashf3(vec3i(i1, j0, 0), s) * 2.0 - 1.0;
+    let v01 = hashf3(vec3i(i0, j0 + 1, 0), s) * 2.0 - 1.0;
+    let v11 = hashf3(vec3i(i1, j0 + 1, 0), s) * 2.0 - 1.0;
+    let fs = f * f * (3.0 - 2.0 * f);
+    let gs = g * g * (3.0 - 2.0 * g);
+    let a0 = v00 + (v10 - v00) * fs;
+    let a1 = v01 + (v11 - v01) * fs;
+    return a0 + (a1 - a0) * gs;
+}
+
+fn volcano_side(a: f32, s: u32) -> f32 {
+    return 0.55 + 0.45 * cos((a - hashf3(vec3i(4, 0, 0), s ^ 0x0du)) * 6.2831853);
+}
+
+fn volcano_rib(a: f32, x: f32, s: u32) -> f32 {
+    let aw = a + 0.05 * volcano_n2(a, x * 5.0, 9, s ^ 0x3c1u) + 0.015 * volcano_n2(a, x * 12.0, 17, s ^ 0x3c3u) + 0.02 * volcano_oct(a, 23, s ^ 0x3c2u);
+    let fine = 1.2 * (abs(volcano_oct(aw, 46, s ^ 0x51u)) - 0.45);
+    let midn = volcano_oct(aw, 21, s ^ 0x52u);
+    let mid = 1.2 * (abs(midn) - 0.45);
+    let wf = 1.0 - smoothstep(0.3, 0.6, x);
+    let barr = smoothstep(0.3, 0.7, volcano_oct(aw, 5, s ^ 0x53u)) * smoothstep(0.3, 0.6, x) * (1.0 - smoothstep(0.0, 0.1, abs(midn)));
+    let r = 0.6 * volcano_oct(aw, 9, s) + mid + (fine - mid) * wf - 1.6 * barr;
+    return r * (0.5 + 0.8 * volcano_side(a, s));
+}
+
+// (the height the cinder cones add at bearing a, x foot radii out on a cone of radius r and height h; how much of a
+// cone's flank the place is)
+fn volcano_cinders(a: f32, x: f32, r: f32, h: f32, s: u32) -> vec2f {
+    var o = vec2f(0.0);
+    if (x < 0.38 || x >= 0.95) { return o; }
+    for (var k = 0; k < 5; k++) {
+        let hk = hashf3(vec3i(5, k, 0), s ^ 0xc1du);
+        if (hk > 0.8) { continue; }
+        let ak = hashf3(vec3i(6, k, 0), s ^ 0xc1du);
+        let xk = 0.45 + 0.4 * hashf3(vec3i(7, k, 0), s ^ 0xc1du);
+        let rk = r * (0.025 + 0.03 * hk);
+        var da = a - ak;
+        da -= round(da);
+        let dt = da * 6.2831853 * x * r;
+        let dx = (x - xk) * r;
+        let q = sqrt(dx * dx + dt * dt) / rk;
+        if (q < 1.0) {
+            let ht = min(rk * 0.4, 0.05 * h);
+            o.x += ht * ((1.0 - smoothstep(0.25, 1.0, q)) - 0.45 * (1.0 - smoothstep(0.0, 0.28, q)));
+            o.y = max(o.y, 1.0 - smoothstep(0.7, 1.0, q));
+        }
+    }
+    return o;
 }
 
 fn volcano_notch(a: f32, s: u32) -> f32 {
@@ -806,10 +862,11 @@ fn volcano_shape(p: WPos, v: Volc, s0: u32, hraw: f32) -> vec2f {
     let a = volcano_bearing(p, v.c, volc_up(v));
     if (a >= 0.0) {
         let s = s0 ^ VOLC_SEED;
-        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.7, 1.0, x));
+        let env = smoothstep(1.3 * xr, 2.5 * xr, x) * (1.0 - smoothstep(0.75, 1.0, x));
         if (env > 0.0) {
-            t += volcano_rib(a, s) * env * v.h * select(0.012, 0.04, v.kind == 0u);
+            t += volcano_rib(a, x, s) * env * v.h * select(0.012, 0.04, v.kind == 0u);
         }
+        t += volcano_cinders(a, x, v.r, v.h, s).x;
         let nd = smoothstep(0.5 * xr, xr, x) * (1.0 - smoothstep(xr, 3.0 * xr, x));
         if (nd > 0.0) {
             t -= volcano_notch(a, s) * nd * 0.7 * volcano_depth(v.kind, v.h);
@@ -845,7 +902,10 @@ fn volcano_apply(b: u32, p: WPos, s0: LayerSums) -> LayerSums {
     for (var i = r.x; i < r.y; i++) {
         if (stamps[i].ci.w != i32(b)) { continue; }
         let g = volcano_shape(p, volc_get(i), body_seed(b), s.h);
-        if (g.y > 0.0) { s = tarn_blend(s, g.x, g.y); }
+        if (g.y > 0.0) {
+            s = tarn_blend(s, g.x, g.y);
+            g_wl = min(g_wl, g_wl + (g.x - 30.0 - g_wl) * g.y);
+        }
     }
     return s;
 }

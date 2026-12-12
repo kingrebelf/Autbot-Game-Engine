@@ -707,6 +707,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         let w = vec3f(g0.y, g1.y, g2.y);
         let tg = vec3f(g0.x, g1.x, g2.x);
         if (all(w <= vec3f(0.0))) { continue; }
+        g_wl = min(g_wl, g_wl + (tg.x - 30.0 - g_wl) * w.x);
         let kp = 1.0 - w;
         h = h * kp + w * tg;
         s_hr = s_hr * kp + w * tg;
@@ -2326,13 +2327,39 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in
     // the gully beds keep theirs, and no glacier lies on it.
+    // Scoria in rusty reds in patches, on the cinder cones and round the crater; the snow cap ragged and patches of
+    // snow below it. Inside the crater the walls show beds of ash and lava, talus lies at their foot, the floor is
+    // dark, and little of the sky reaches down there; an active crater's lake is a black crust (its glow: volcano_glow).
     var vsf = vec3f(0.0);
     if (VOLC_CODE && g_volc.x < 1.0) {
-        let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x + 0.24 * (var1 - 0.5));
-        let cap = (1.0 - smoothstep(0.16, 0.24, g_volc.x + 0.08 * (var1 - 0.5))) * g_volc.y;
-        let streak = gul_w * smoothstep(0.15, 0.6, -gv) * (1.0 - smoothstep(0.45, 0.75, g_volc.x)) * smoothstep(0.15, 0.25, g_volc.x);
-        vsf = vec3f(vb, vb * (1.0 - max(cap, 0.9 * streak)), smoothstep(0.6, 1.0, i.clim.z));
-        m.albedo = mix(m.albedo, mix(vec3f(0.115, 0.108, 0.102), vec3f(0.034, 0.032, 0.031), vsf.z), vsf.x);
+        let v = volc_get(u32(g_volc.w));
+        let sv = body_seed(b) ^ VOLC_SEED;
+        let xv = g_volc.x;
+        let xr = v.crater / v.r;
+        let n1 = vnoise3(wp, 1, 8u, sv ^ 0x5a1u).x;
+        let n2 = vnoise3(wp, 1, 6u, sv ^ 0x5a2u).x;
+        let vb = volcano_bare(g_volc, b, 0.24 * (var1 - 0.5));
+        let cap = (1.0 - smoothstep(0.14, 0.26, xv + 0.09 * n1 + 0.04 * n2)) * g_volc.y;
+        let streak = gul_w * smoothstep(0.15, 0.6, -gv) * (1.0 - smoothstep(0.45, 0.75, xv)) * smoothstep(0.15, 0.25, xv);
+        let spot = smoothstep(0.25, 0.55, n1 + 0.5 * n2) * smoothstep(0.2, 0.28, xv) * (1.0 - smoothstep(0.35, 0.55, xv)) * (1.0 - smoothstep(0.25, 0.5, slope));
+        vsf = vec3f(vb, vb * (1.0 - max(cap, max(0.9 * streak, 0.85 * spot))), smoothstep(0.6, 1.0, i.clim.z));
+        var alb = mix(vec3f(0.115, 0.108, 0.102), vec3f(0.034, 0.032, 0.031), vsf.z);
+        var cin = 0.0;
+        if (g_volc.z >= 0.0) { cin = volcano_cinders(g_volc.z, xv, v.r, v.h, sv).y; }
+        let rust = max(max(0.55 * smoothstep(0.15, 0.6, 0.7 * n1 + 0.5 * n2), cin), 0.6 * (1.0 - smoothstep(xr, 2.2 * xr, xv)));
+        alb = mix(alb, vec3f(0.16, 0.07, 0.045), rust * (1.0 - 0.6 * vsf.z));
+        if (xv < 1.15 * xr) {
+            let xc = xv / xr;
+            let bed = fract((h - v.base) / 23.0 + 0.8 * n2 + 0.5 * n1);
+            let beds = (smoothstep(0.35, 0.5, bed) - smoothstep(0.75, 0.9, bed)) * smoothstep(-0.3, 0.3, vnoise3(wp, 1, 7u, sv ^ 0x5a3u).x);
+            let wall = smoothstep(0.15, 0.5, slope) * (1.0 - smoothstep(1.0, 1.15, xc));
+            alb = mix(alb, mix(vec3f(0.09, 0.08, 0.075), vec3f(0.15, 0.09, 0.06), beds), wall);
+            let talus = smoothstep(0.55, 0.72, xc) * (1.0 - smoothstep(0.8, 0.95, xc)) * (1.0 - wall);
+            alb = mix(alb, vec3f(0.13, 0.12, 0.11), 0.7 * talus);
+            alb = mix(alb, select(vec3f(0.03, 0.028, 0.027), vec3f(0.018, 0.016, 0.015), v.live), 1.0 - smoothstep(0.5, 0.65, xc));
+            m.ao *= mix(0.35, 1.0, smoothstep(0.6, 1.1, xc));
+        }
+        m.albedo = mix(m.albedo, alb, vsf.x);
         m.roughness = mix(m.roughness, 0.85, vsf.x);
     }
     // snow
@@ -2640,10 +2667,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
             }
         }
         // (no woods on the bare upper cone of a volcano, which the far blends above would put there)
-        g_volc = vec2f(9.0, 1.0);
+        g_volc = vec4f(9.0, 1.0, -1.0, 0.0);
         if (VOLC_CODE && volc_range().y > volc_range().x) {
             g_volc = volcano_cone(i.body, wpos_from_rel(i.body, i.rel));
-            let vb = 1.0 - smoothstep(0.55, 0.85, g_volc.x);
+            let vb = volcano_bare(g_volc, i.body, 0.0);
             j.density *= 1.0 - vb;
             j.canopy *= 1.0 - vb;
         }
@@ -2701,8 +2728,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
 // Where p lies on the volcanoes (see procgen::Volcano): x how far out on the nearest, in foot radii (9 on none), y 0
 // in an active crater and round it (warm ground), else 1. Distances along the ground: the pixel is up on the cone,
 // the middle on the datum sphere. Worked out once per pixel by fs, for terrain_material (g_volc).
-fn volcano_cone(b: u32, p: WPos) -> vec2f {
-    var o = vec2f(9.0, 1.0);
+// z: the bearing round it (-1 at the middle, see volcano_bearing), w: its index in the stamps.
+fn volcano_cone(b: u32, p: WPos) -> vec4f {
+    var o = vec4f(9.0, 1.0, -1.0, 0.0);
     let r = volc_range();
     for (var k = r.x; k < r.y; k++) {
         if (stamps[k].ci.w != i32(b)) { continue; }
@@ -2710,11 +2738,23 @@ fn volcano_cone(b: u32, p: WPos) -> vec2f {
         let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
         let vu = volc_up(v);
         let x = length(dv - vu * dot(dv, vu)) / v.r;
-        if (x < o.x) { o = vec2f(x, select(1.0, smoothstep(v.crater / v.r, 1.8 * v.crater / v.r, x), v.live)); }
+        if (x < o.x) { o = vec4f(x, select(1.0, smoothstep(v.crater / v.r, 1.8 * v.crater / v.r, x), v.live), 0.0, f32(k)); }
+    }
+    if (o.x < 9.0) {
+        let v = volc_get(u32(o.w));
+        o.z = volcano_bearing(p, v.c, volc_up(v));
     }
     return o;
 }
-var<private> g_volc: vec2f = vec2f(9.0, 1.0);
+var<private> g_volc: vec4f = vec4f(9.0, 1.0, -1.0, 0.0);
+
+// How bare of plants the cone is at g (see volcano_cone), 0..1: the upper cone, and less of it on the old, worn side
+// (volcano_side), where the woods climb higher. j: a jitter of the edge.
+fn volcano_bare(g: vec4f, b: u32, j: f32) -> f32 {
+    var sd = 0.55;
+    if (g.z >= 0.0) { sd = volcano_side(g.z, body_seed(b) ^ VOLC_SEED); }
+    return 1.0 - smoothstep(0.62 - 0.25 * sd, 0.9 - 0.2 * sd, g.x + j);
+}
 
 // An active volcano's crater on the night side: a lava lake on its floor with a dark crust broken into plates, its
 // lower walls lit by it, and a few glowing fissures down the upper flanks (see procgen::Volcano). The lake shows
@@ -2736,20 +2776,31 @@ fn volcano_glow(i: VOut, dist: f32) -> vec3f {
         if (xf > 0.5) { continue; }
         let xc = lt / v.crater;
         let xr = v.crater / v.r;
-        let near = 1.0 - smoothstep(2000.0, 8000.0, dist);
-        // the lake and the walls round it
-        let lake = 1.0 - smoothstep(0.38, 0.48, xc + 0.06 * vnoise3(p, 3, 6u, 0x7a1u).x * near);
-        let crust = smoothstep(-0.15, 0.45, vnoise3(p, 3, 4u, 0x7a2u).x * near + 0.3 * (1.0 - near));
-        let walls = 0.30 * (1.0 - smoothstep(0.45, 1.0, xc));
-        c += vec3f(1.0, 0.30, 0.06) * ((lake * (0.35 + 0.65 * crust) * 2.6 + walls) * max(dark, 0.2 * lake));
-        // fissures: thin cracks along the fall line on the upper flanks, broken into strings of bright lengths
+        let sv = body_seed(i.body) ^ VOLC_SEED;
+        // the lake: a black crust broken into plates, the lava bright in the cracks between them and along the shore;
+        // it reads by day too. The walls round it are lit at night.
+        if (xc < 0.6) {
+            let shore = 0.43 + 0.05 * vnoise3(p, 1, 7u, sv ^ 0x7a1u).x;
+            let lake = 1.0 - smoothstep(shore - 0.03, shore, xc);
+            let cn = vnoise3(p, 1, 4u, sv ^ 0x7a2u).x + 0.4 * vnoise3(p, 1, 2u, sv ^ 0x7a3u).x * (1.0 - smoothstep(300.0, 1500.0, dist));
+            let crack = 1.0 - smoothstep(0.0, 0.035 + 1.5e-5 * dist, abs(cn));
+            let edge = 1.0 - smoothstep(0.0, 0.04, shore - xc);
+            c += vec3f(1.0, 0.36, 0.07) * (lake * (0.03 + 4.0 * crack + 1.5 * edge) * mix(1.0, 2.0, dark));
+        }
+        c += vec3f(1.0, 0.30, 0.06) * (0.30 * smoothstep(0.4, 0.5, xc) * (1.0 - smoothstep(0.5, 1.0, xc)) * dark);
+        // fissures on the upper flanks at night: cracks that wander and branch (the zero lines of a noise), most of
+        // them hidden under the crust, dull red to orange, brighter in places; whole flanks have none
         let a = volcano_bearing(p, v.c, vu);
         if (a >= 0.0 && dark > 0.0) {
-            let band = smoothstep(1.4 * xr, 2.2 * xr, xf) * (1.0 - smoothstep(0.22, 0.40, xf));
-            let wdt = 0.02 + 5e-6 * dist;
-            let line = 1.0 - smoothstep(0.0, wdt, abs(volcano_oct(a, 7, body_seed(i.body) ^ VOLC_SEED ^ 0xf155u)));
-            let seg = smoothstep(0.15, 0.7, 0.5 + 0.5 * sin(xf * 80.0 + a * 37.0));
-            c += vec3f(1.0, 0.24, 0.04) * (line * seg * band * dark * 0.9);
+            let band = smoothstep(1.3 * xr, 2.0 * xr, xf) * (1.0 - smoothstep(0.2, 0.45, xf + 0.1 * volcano_oct(a, 9, sv ^ 0xf150u)));
+            let sect = smoothstep(0.1, 0.5, volcano_oct(a, 4, sv ^ 0xf151u));
+            if (band * sect > 0.0) {
+                let fz = vnoise3(p, 1, 7u, sv ^ 0xf152u).x + 0.35 * vnoise3(p, 1, 5u, sv ^ 0xf153u).x;
+                let crack = 1.0 - smoothstep(0.0, 0.05 + 3e-5 * dist, abs(fz));
+                let vis = smoothstep(-0.05, 0.4, vnoise3(p, 1, 8u, sv ^ 0xf154u).x);
+                let hot = 0.5 + 0.5 * vnoise3(p, 1, 6u, sv ^ 0xf155u).x;
+                c += mix(vec3f(0.45, 0.06, 0.01), vec3f(0.95, 0.32, 0.05), hot) * (crack * vis * sect * band * dark * (1.0 + 2.0 * hot));
+            }
         }
     }
     return c;
