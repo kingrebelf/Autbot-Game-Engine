@@ -177,11 +177,12 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   lies on a volcano (`tarn_level`). The ground is shaded in terrain.wgsl (`volcano_cone` gives how far out on a cone a pixel is): grey ash over the
   upper cone with the basalt of the lava field, snow taken off it but for a summit cap (none in an active crater)
   and the gully beds, ragged at its edge with patches of snow below it, rusty scoria in patches, on the cinder cones
-  and round the crater; inside the crater walls in beds of ash and lava with talus at their foot, a dark floor and
+  and round the crater; inside the crater grey to black walls in nearly level beds of lava and ash of uneven thickness, broken in places, with talus at their foot, a dark floor and
   less sky light; no glacier ice and no far woods there. The
   climate's lava noise is raised near the top with tongues down the flanks, which picks the `lava_field` biome
-  (basalt, no trees). About one in four is active (at least one per planet): a lava lake of black crust plates with
-  bright lava in the cracks between them and along the shore (it reads by day), the walls lit by it at night, and
+  (basalt, no trees). About one in four is active (at least one per planet): a lava lake of dark cooled crust plates with
+  thin glowing seams between them, most of each seam crusted over, a few brighter fresh patches and a shore that
+  glows in places (it reads by day), the foot of the walls lit faintly red by it, and
   on some flanks thin dull red to orange cracks glowing through the crust at night (the zero lines of a noise, most
   of them hidden) (`volcano_glow` in
   terrain.wgsl; shading only, no plume). The CPU hands the volcanoes to the shaders in the stamps buffer after the edits
@@ -347,20 +348,35 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   plains by a low 18 m step, and its higher parts by cliff-ringed tables 80 m and 140 m more. They keep off the
   shore and out of river cuts. The CPU and the GPU run the same code (the twin test covers it), so collision,
   `query_terrain` and `walkability` include them.
-- **Dunes.** A biome with `dunes` above 0 in `src/biomes.rs` (the hot desert: 1) gets dune fields from the same
-  step, weighted by how much of that biome's climate a place has, so they fade out across the biome border with
-  no step. Crests run across the wind (which blows from the equator to the pole), 160 to 370 m apart, 5 to 35 m
-  high; a long gentle windward side, a sharp crest and a slip face at the angle of repose that faces the pole.
-  Three noises shape them: one crowds and spreads the crests (crowded dunes are lower, so the slip face keeps
-  its angle), one makes each crest rise, fall and end, and where it is low it has run ahead downwind, so its
-  ends are horns (crescents); one bends the crest line. Fields thin out to bare flats with lone crescents, stay
-  off the shore and out of river cuts, and there are none within 5 km of the equator, where the facing would
-  flip. The renderer draws them out to about 7 km and fades them into their mean height by 14 km; far grids
-  widen the slip face to two of their cells. Collision always has the real thing. In a sand biome the terrain
-  shader keeps slopes sand (no scree, forest soil or rock below about 40 degrees), drops the hummock shading of
-  open ground and shades slip faces a little deeper; no stones are scattered on sand slopes. A biome-mix planet
-  with a dune biome gets a neutral shape block by itself so that this step runs: it then pays the per-node shape
-  lookup described under Cost. Planets without such a biome, and every single-biome planet, are untouched.
+- **Dunes and ergs.** A biome with `dunes` above 0 in `src/biomes.rs` (the hot desert: 1) gets dune seas (ergs)
+  from the same step, weighted by how much of that biome's climate a place has, so they fade out across the biome
+  border with no step. Ergs lie in regions of their own: a 65 km noise (`ergn`) picks them, so not every desert
+  has dunes; the rest is stony plain and sand sheet (the biome's variants). The sand supply rises from an erg's
+  margin, where the dunes thin out to lone crescents, to its heart. The wind of the region (two noises of 16 and
+  32 km) picks the kind of big dune under them, blended over a few kilometres:
+  - transverse ridges and crescents (one wind): crests across the wind, which blows from the equator to the pole,
+    160 to 370 m apart, 5 to 35 m high, with a long gentle windward side, a sharp crest and a slip face at the angle
+    of repose that faces the pole. Noises crowd and spread the crests (crowded dunes are lower, so the slip face
+    keeps its angle), make each rise, fall and end (a low one has run ahead downwind, so its ends are horns), bend
+    the line, and make neighbours merge and fork. Fields thin out to flats with lone crescents (barchans).
+  - linear (seif) dunes (two winds): sharp, sinuous crests along the wind, one to four kilometres apart and 40 to
+    110 m high, that rise and fall over kilometres and end or join their neighbours: the zero lines of a noise
+    stretched eightfold along the polar axis (`wind_stretch`), bent by a finer one.
+  - star dunes (winds from all round): great mounds some four kilometres apart, up to 200 m high, with steep
+    sharp arms (the zero lines of a 2 km noise) that wander out from the peak and join the next.
+  The transverse dunes cover the whole erg and ride the flanks of the linear and star megadunes (compound
+  dunes), so the crests stay crisp close up and the big forms show from afar. Dunes stay off the shore and out of river cuts, and there are none within 5 km of the equator. Far grids fade
+  each kind into its mean height once their cells are too coarse for it (the transverse ones from about 7 km, the
+  big linear and star dunes much further, so they read from cruise height and orbit); collision always has the
+  real thing. The terrain shader colours an erg by region (pale cream, golden or rusty orange-red over tens of
+  kilometres) and lays dark gravel or white salt pans (with the salt crust's polygons) on the flats between the
+  dunes (`g_erg`, the `erg` varying). In a sand biome slopes stay sand (no scree, forest soil or rock below about 40
+  degrees), slip faces are shaded a little deeper and no stones lie on sand slopes. `query_terrain` reports `erg`
+  (share, kind, supply). The dune code is compiled with the volcanoes' (VOLC_CODE): the terrain nodes no erg can
+  reach (`BodyData::erg_near`: no dune biome within a climate cell of their points, or the erg noise out of reach)
+  take the pipelines without it, so the rest of the planet pays nothing for it. A biome-mix planet with a dune
+  biome gets a neutral shape block by itself so that this step runs: it then pays the per-node shape lookup
+  described under Cost. Planets without such a biome, and every single-biome planet, are untouched.
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.

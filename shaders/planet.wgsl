@@ -455,6 +455,8 @@ var<private> g_mesa: f32 = 0.0;
 // is on one of the walls (set by shape_extra)
 var<private> g_cany: f32 = 0.0;
 var<private> g_wall: f32 = 0.0;
+// (ground agent) an erg here (its dune share, 0..1) and how much of a dune the point is on, 0..1 (shape_extra)
+var<private> g_erg: vec2f = vec2f(0.0);
 // Which way and how fast (0..1) that river runs there, body space; zero away from rivers.
 var<private> g_rflow: vec3f = vec3f(0.0);
 // Set by a shader that wants g_rflow (the water): the others skip the work for it.
@@ -477,7 +479,7 @@ const RIVER_BANK: f32 = 1.2;
 override TRIB_CODE: bool = true;
 override STEP_CODE: bool = true;
 // (the terrain's pipelines without the volcanoes are built from modules with VOLC_CODE made a constant,
-// renderer::VOLC_OFF; the water's lean one sets it off as an override)
+// renderer::VOLC_OFF; the water's lean one sets it off as an override. The ergs' dunes are behind it too.)
 override VOLC_CODE: bool = true;
 
 // Waterfalls: in the hills a river runs level for a stretch, then drops 7 m (times the relief) at once. Returns
@@ -1304,6 +1306,12 @@ fn shape_apply(b: u32, s: LayerSums, q: ShapeQ) -> f32 {
     return h;
 }
 
+// A point with its distance along the polar axis shrunk eightfold, for noises stretched along the meridian (the
+// linear dunes). Twin of shape::wind_stretch.
+fn wind_stretch(p: WPos) -> WPos {
+    return WPos(vec3i(p.i.x, p.i.y >> 3u, p.i.z), vec3f(p.f.x, (f32(p.i.y & 7) + p.f.y) * 0.125, p.f.z));
+}
+
 // What the field adds that depends on the place itself: the buttes of mesa country (cliffiness above 2) and
 // the dunes of the biomes that have them. cut = how far the river cuts lowered the land here (hr - h of the
 // sums), h = the height from shape_apply. Twin of Shape::field_extra (see there).
@@ -1311,6 +1319,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     var o = h;
     g_cany = f32(0);
     g_wall = f32(0);
+    g_erg = vec2f(f32(0));
     let a0 = h - zero_level(b);
     let seed = body_seed(b);
     if (q.cliff > 2.0) {
@@ -1346,32 +1355,65 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let hard = smoothstep(-0.5, 0.1, sin(floor(u) * 2.399 + 0.5));
         o += min(q.cliff - 2.0, 1.0) * 0.7 * hard * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - ub);
     }
-    if (q.dune > 0.0) {
+    // (ground agent) the ergs: dune seas in regions of their own, the dunes by the wind of the region (see field_extra).
+    // Compiled out of the pipelines of nodes no erg reaches (VOLC_CODE, see Terrain::node_bounds).
+    if (VOLC_CODE && q.dune > 0.0) {
         let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, abs(f32(p.i.y)));
         // (the noises are read at full detail whatever the distance: the dunes are faded as a whole below)
         let keep_l = g_lmin;
         g_lmin = f32(0);
-        let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11u, 2u, seed ^ 0xd00eu));
-        let w1 = vnoise3(p, 3, 12u, seed ^ 0xd11eu);
-        let cr = vnoise3(p, 3, 11u, seed ^ 0xd22eu);
-        let n3 = vnoise3(p, 3, 10u, seed ^ 0xd33eu);
+        let ergn = fbm3(p, 1, 16u, 2u, seed ^ 0xe760u);
+        let d = q.dune * open * smoothstep(-0.05, 0.1, ergn);
+        if (d > 0.0) {
+            let ea = smoothstep(-0.05, 0.45, ergn);
+            let star_w = smoothstep(0.2, 0.5, vnoise3(p, 1, 15u, seed ^ 0xe761u).x);
+            let lin_w = (1.0 - star_w) * smoothstep(-0.05, 0.25, vnoise3(p, 1, 14u, seed ^ 0xe762u).x);
+            var add = 0.0;
+            // (far grids cannot hold what is finer than two of their cells: each kind fades to its mean height there)
+            {
+                let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11u, 2u, seed ^ 0xd00eu)) * ea;
+                let w1 = vnoise3(p, 3, 12u, seed ^ 0xd11eu);
+                let cr = vnoise3(p, 3, 11u, seed ^ 0xd22eu);
+                let n3 = vnoise3(p, 3, 10u, seed ^ 0xd33eu);
+                let n4 = vnoise3(p, 1, 9u, seed ^ 0xd44eu);
+                let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
+                var south = 1.0;
+                if (p.i.y < 0) { south = -1.0; }
+                let u = south * (lattice(p, 4, 10u, vec3i(0)).f.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x - 0.6 * n4.x;
+                let t = u - floor(u);
+                let g = clamp(abs(south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z - 0.15 * n4.z), 0.7, 2.5);
+                let hh = d * (10.0 + 26.0 * amp) * crest / g;
+                var sf = clamp(hh * g * 0.0068, 0.03, 0.4);
+                sf = max(sf, min(keep_l / f32(128), f32(1) / f32(2)));
+                var x = (1.0 - t) / sf;
+                if (t < 1.0 - sf) { x = t / (1.0 - sf); }
+                var prof = max(x * x * (2.0 - x) - 0.35 * (1.0 - amp), 0.0);
+                if (keep_l > f32(0)) { prof = mix(amp / f32(3), prof, clamp(f32(110) / keep_l - f32(1), f32(0), f32(1))); }
+                add += hh * prof;
+            }
+            if (lin_w > 0.0) {
+                let ps = wind_stretch(p);
+                let l1 = vnoise3(ps, 1, 11u, seed ^ 0xe763u).x + 0.35 * vnoise3(ps, 1, 10u, seed ^ 0xe764u).x + 0.12 * vnoise3(p, 1, 9u, seed ^ 0xe765u).x;
+                let hl = d * (40.0 + 70.0 * ea) * smoothstep(-0.7, 0.4, vnoise3(ps, 1, 13u, seed ^ 0xe766u).x);
+                let sl = 1.0 - min(abs(l1) * (1.0 / 0.25), 1.0);
+                var s2 = sl * sl;
+                if (keep_l > f32(0)) { s2 = mix(f32(1) / f32(12), s2, clamp(f32(1000) / keep_l - f32(1), f32(0), f32(1))); }
+                add += lin_w * hl * s2;
+            }
+            if (star_w > 0.0) {
+                let sa = vnoise3(p, 1, 12u, seed ^ 0xe767u).x;
+                let sb = vnoise3(p, 1, 11u, seed ^ 0xe768u).x + 0.4 * vnoise3(p, 1, 10u, seed ^ 0xe769u).x;
+                let mound = smoothstep(-0.3, 0.6, sa);
+                let arm = 1.0 - min(abs(sb) * (1.0 / 0.45), 1.0);
+                var a2 = arm * arm;
+                if (keep_l > f32(0)) { a2 = mix(f32(1) / f32(7), a2, clamp(f32(1000) / keep_l - f32(1), f32(0), f32(1))); }
+                add += star_w * d * (50.0 + 150.0 * ea) * mound * (0.25 * mound + 0.75 * a2);
+            }
+            o += add;
+            // (for the ground's colour: an erg here, and how much of a dune; between them the flats)
+            g_erg = vec2f(d, clamp(add / f32(6), f32(0), f32(1)));
+        }
         g_lmin = keep_l;
-        let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
-        var south = 1.0;
-        if (p.i.y < 0) { south = -1.0; }
-        let u = south * (lattice(p, 4, 10u, vec3i(0)).f.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x;
-        let t = u - floor(u);
-        let g = clamp(abs(south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z), 0.7, 2.5);
-        let hh = q.dune * open * (10.0 + 26.0 * amp) * crest / g;
-        var sf = clamp(hh * g * 0.0068, 0.03, 0.4);
-        // (far grids cannot hold a slip face narrower than two of their cells: it widens with the distance)
-        sf = max(sf, min(keep_l / f32(128), f32(1) / f32(2)));
-        var x = (1.0 - t) / sf;
-        if (t < 1.0 - sf) { x = t / (1.0 - sf); }
-        var prof = max(x * x * (2.0 - x) - 0.35 * (1.0 - amp), 0.0);
-        // far terrain, whose grid is too coarse for a slip face, carries the dunes' mean height instead
-        if (keep_l > f32(0)) { prof = mix(amp / f32(3), prof, clamp(f32(110) / keep_l - f32(1), f32(0), f32(1))); }
-        o += hh * prof;
     }
     return o;
 }

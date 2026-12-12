@@ -528,38 +528,74 @@ impl Shape {
             o += (q.cliff - 2.0).min(1.0) * 0.7 * hard * ((u.floor() + smoothstep(0.30, 0.70, u - u.floor())) * 16.0 - ub);
         }
         if q.dune > 0.0 {
-            // transverse dunes about 256 m apart, crests across the wind (which blows along the meridian): a long
-            // windward slope, a sharp crest, a slip face near the angle of repose. `amp` gathers them into
-            // dune fields with flats between, where only the crests are left as lone crescents; `warp` bends
-            // the crest lines and `crest` makes each rise and fall along its length.
+            // Dune seas (ergs) lie in regions of their own, tens of kilometres across (`ergn`, a 65 km noise): the
+            // rest of the desert is stony plain and sand sheet without dunes. Inside, the wind of the region decides
+            // the dunes (two noises of 16 and 32 km): transverse ridges and crescents everywhere, alone where it blows one
+            // way, riding long linear (seif) megadunes where two winds meet and star megadunes where it turns all round. `ea` is the sand
+            // supply, low at an erg's margin, where the dunes thin out into lone crescents (barchans).
             // (the wind blows from the equator: slip faces look to the pole, away from the sun, on both halves
             // of the planet, and a belt along the equator has no dunes, so that the two halves never meet)
             let open = smoothstep(3.0, 14.0, a0) * (1.0 - smoothstep(0.5, 5.0, cut)) * smoothstep(1000.0, 5000.0, (p.i.y as f32).abs());
-            let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11, 2, seed ^ 0xd00e));
-            // `w1` crowds the crests together and spreads them (they are 160 to 370 m apart), `cr` makes each
-            // rise, fall and end along its length, `n3` bends it; where a crest is low it has run ahead, downwind, so its ends
-            // are horns: crescents. `g` is how crowded the crests are here: crowded dunes are lower, and all
-            // keep the same slip face.
-            let w1 = vnoise3(p, 3, 12, seed ^ 0xd11e);
-            let cr = vnoise3(p, 3, 11, seed ^ 0xd22e);
-            let n3 = vnoise3(p, 3, 10, seed ^ 0xd33e);
-            let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
-            let mut south = 1.0;
-            if p.i.y < 0 {
-                south = -1.0;
+            let ergn = fbm3(p, 1, 16, 2, seed ^ 0xe760);
+            let d = q.dune * open * smoothstep(-0.05, 0.1, ergn);
+            if d > 0.0 {
+                let ea = smoothstep(-0.05, 0.45, ergn);
+                let star_w = smoothstep(0.2, 0.5, vnoise3(p, 1, 15, seed ^ 0xe761).x);
+                let lin_w = (1.0 - star_w) * smoothstep(-0.05, 0.25, vnoise3(p, 1, 14, seed ^ 0xe762).x);
+                let mut add = 0.0;
+                {
+                    // transverse dunes about 256 m apart, crests across the wind: a long windward slope, a sharp
+                    // crest, a slip face near the angle of repose. `amp` gathers them into dune fields with flats
+                    // between, where only the crests are left as lone crescents. `w1` crowds the crests together and
+                    // spreads them (they are 160 to 370 m apart), `cr` makes each rise, fall and end along its length,
+                    // `n3` bends it and `n4` makes neighbours merge and fork; where a crest is low it has run ahead,
+                    // downwind, so its ends are horns: crescents. `g` is how crowded the crests are here: crowded
+                    // dunes are lower, and all keep the same slip face.
+                    let amp = smoothstep(-0.45, 0.15, fbm3(p, 1, 11, 2, seed ^ 0xd00e)) * ea;
+                    let w1 = vnoise3(p, 3, 12, seed ^ 0xd11e);
+                    let cr = vnoise3(p, 3, 11, seed ^ 0xd22e);
+                    let n3 = vnoise3(p, 3, 10, seed ^ 0xd33e);
+                    let n4 = vnoise3(p, 1, 9, seed ^ 0xd44e);
+                    let crest = 0.3 + 0.7 * smoothstep(-0.6, 0.5, cr.x);
+                    let mut south = 1.0;
+                    if p.i.y < 0 {
+                        south = -1.0;
+                    }
+                    let u = south * (lattice(p, 4, 10, glam::IVec3::ZERO).1.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x - 0.6 * n4.x;
+                    let t = u - u.floor();
+                    let g = (south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z - 0.15 * n4.z).abs().clamp(0.7, 2.5);
+                    // (the slip face is as wide as the dune's height asks for at the angle of repose)
+                    let hh = d * (10.0 + 26.0 * amp) * crest / g;
+                    let sf = (hh * g * 0.0068).clamp(0.03, 0.4);
+                    let mut x = (1.0 - t) / sf;
+                    if t < 1.0 - sf {
+                        x = t / (1.0 - sf);
+                    }
+                    let prof = (x * x * (2.0 - x) - 0.35 * (1.0 - amp)).max(0.0);
+                    // (on linear and star dunes they ride the big dune's flanks: compound dunes)
+                    add += hh * prof;
+                }
+                if lin_w > 0.0 {
+                    // linear dunes: sharp, sinuous crests along the wind, one to four kilometres apart and 40 to 110 m high, near the angle of repose by the crest, that rise and
+                    // fall over kilometres and end or join their neighbours (the zero lines of a noise stretched
+                    // eightfold along the meridian, bent by a finer one)
+                    let ps = wind_stretch(p);
+                    let l1 = vnoise3(ps, 1, 11, seed ^ 0xe763).x + 0.35 * vnoise3(ps, 1, 10, seed ^ 0xe764).x + 0.12 * vnoise3(p, 1, 9, seed ^ 0xe765).x;
+                    let hl = d * (40.0 + 70.0 * ea) * smoothstep(-0.7, 0.4, vnoise3(ps, 1, 13, seed ^ 0xe766).x);
+                    let sl = 1.0 - (l1.abs() * (1.0 / 0.25)).min(1.0);
+                    add += lin_w * hl * sl * sl;
+                }
+                if star_w > 0.0 {
+                    // star dunes: steep sharp arms (the zero lines of a 2 km noise) on broad mounds some four kilometres
+                    // apart, up to 200 m high: where arms cross on a mound they rise to a peak, and they wander out to the next
+                    let sa = vnoise3(p, 1, 12, seed ^ 0xe767).x;
+                    let sb = vnoise3(p, 1, 11, seed ^ 0xe768).x + 0.4 * vnoise3(p, 1, 10, seed ^ 0xe769).x;
+                    let mound = smoothstep(-0.3, 0.6, sa);
+                    let arm = 1.0 - (sb.abs() * (1.0 / 0.45)).min(1.0);
+                    add += star_w * d * (50.0 + 150.0 * ea) * mound * (0.25 * mound + 0.75 * arm * arm);
+                }
+                o += add;
             }
-            let u = south * (lattice(p, 4, 10, glam::IVec3::ZERO).1.y + 1.3 * w1.x) - 0.35 * (1.0 - crest) - 0.35 * n3.x;
-            let t = u - u.floor();
-            let g = (south * (1.0 + 0.244 * w1.z) + 0.08 * cr.z - 0.26 * n3.z).abs().clamp(0.7, 2.5);
-            // (the slip face is as wide as the dune's height asks for at the angle of repose)
-            let hh = q.dune * open * (10.0 + 26.0 * amp) * crest / g;
-            let sf = (hh * g * 0.0068).clamp(0.03, 0.4);
-            let mut x = (1.0 - t) / sf;
-            if t < 1.0 - sf {
-                x = t / (1.0 - sf);
-            }
-            let prof = (x * x * (2.0 - x) - 0.35 * (1.0 - amp)).max(0.0);
-            o += hh * prof;
         }
         o
     }
@@ -574,7 +610,71 @@ impl Shape {
     }
 }
 
+/// A point with its distance along the polar axis shrunk eightfold, for noises stretched along the meridian (the
+/// linear dunes, see `Shape::field_extra`). Twin of `wind_stretch` in planet.wgsl.
+pub fn wind_stretch(p: WPos) -> WPos {
+    WPos { i: glam::IVec3::new(p.i.x, p.i.y >> 3, p.i.z), f: Vec3::new(p.f.x, ((p.i.y & 7) as f32 + p.f.y) * 0.125, p.f.z) }
+}
+
 impl BodyData {
+    /// (ground agent) The erg at a place, if any (see `Shape::field_extra`): (its dune share 0..1, the kind of its
+    /// dunes, the sand supply 0..1, low at its margin, the height the dunes add here). For `query_terrain`.
+    pub fn erg_at(&self, p: WPos, up: Vec3) -> Option<(f32, &'static str, f32, f32)> {
+        let sh = self.shape.as_ref().filter(|s| s.field)?;
+        let s = self.height_layers(p, up, u32::MAX);
+        let q = sh.field_q(sh.field_cf(self, p, up, s.land()));
+        let ergn = fbm3(p, 1, 16, 2, self.seed ^ 0xe760);
+        let e = q.dune * smoothstep(-0.05, 0.1, ergn);
+        if e <= 0.0 {
+            return None;
+        }
+        let star = smoothstep(0.2, 0.5, vnoise3(p, 1, 15, self.seed ^ 0xe761).x);
+        let lin = (1.0 - star) * smoothstep(-0.05, 0.25, vnoise3(p, 1, 14, self.seed ^ 0xe762).x);
+        let kind = if star >= lin.max(1.0 - star - lin) { "star" } else if lin >= 1.0 - star - lin { "linear" } else { "transverse" };
+        let h0 = sh.field_apply(self.zero_level(), &s, &q);
+        let dh = sh.field_extra(self.seed, self.zero_level(), p, &q, s.hr - s.h, h0) - sh.field_extra(self.seed, self.zero_level(), p, &FieldQ { dune: 0.0, ..q }, s.hr - s.h, h0);
+        Some((e, kind, smoothstep(-0.05, 0.45, ergn), dh))
+    }
+
+    /// (ground agent) Whether the dunes of an erg may reach a terrain node (its nine points `dirs` and their heights
+    /// `hs`, `arc` its width in metres): the biome table has dunes within a cell of the climate at one of the points,
+    /// and the erg noise of `Shape::field_extra` comes within reach of its threshold. The nodes no erg reaches are
+    /// drawn by the pipelines without that code (VOLC_CODE off, see `Terrain::node_bounds`).
+    pub fn erg_near(&self, dirs: &[DVec3; 9], hs: &[f32; 9], arc: f64) -> bool {
+        let Some(sh) = &self.shape else { return false };
+        let Some(lut) = &sh.lut else { return false };
+        if !sh.field || !lut.iter().any(|c| c[7] > 0) {
+            return false;
+        }
+        if arc > 20000.0 {
+            return true;
+        }
+        let slack = 0.05 + 3.0 * arc as f32 / 65536.0;
+        let (mut dune, mut erg) = (false, false);
+        let g = GRID as i32;
+        for (i, d) in dirs.iter().enumerate() {
+            let p = WPos::from_d(*d * self.radius);
+            erg = erg || fbm3(p, 1, 16, 2, self.seed ^ 0xe760) > -0.05 - slack;
+            if !dune {
+                let cf = sh.field_cf(self, p, d.as_vec3(), hs[i]);
+                if cf[0] < 0.0 {
+                    return true;
+                }
+                let x0 = (cf[0] * GRID as f32 - 0.5).clamp(0.0, (GRID - 1) as f32).floor() as i32;
+                let y0 = (cf[1] * GRID as f32 - 0.5).clamp(0.0, (GRID - 1) as f32).floor() as i32;
+                for y in (y0 - 1).max(0)..=(y0 + 2).min(g - 1) {
+                    for x in (x0 - 1).max(0)..=(x0 + 2).min(g - 1) {
+                        dune = dune || lut[(y * g + x) as usize][7] > 0;
+                    }
+                }
+            }
+            if dune && erg {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Second step of a `shape` block, after `with_biomes`: the per-biome table (it needs to know
     /// which biome holds which climate cell) and the strength of the slope cap, measured on this planet.
     pub fn finish_shape(mut self) -> BodyData {
@@ -591,7 +691,7 @@ impl BodyData {
         }
         sh.field = sh.needs_field();
         if sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[7] > 0)) {
-            self.max_height += 30.0;
+            self.max_height += 220.0;
         }
         // (buttes on the tablelands of a canyon biome)
         if sh.cliff <= 2.0 && sh.lut.as_ref().is_some_and(|l| l.iter().any(|c| c[5] > quant(2.0))) {
@@ -900,7 +1000,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xda9a0cfdbf5e10ef), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
+        ("biomes", 0x711b398434242d03), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests)
     ];
 
     #[test]
