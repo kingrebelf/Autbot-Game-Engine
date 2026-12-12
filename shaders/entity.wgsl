@@ -3,7 +3,7 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z: sea rock's splash height and sea-bird lime (sea_rock)
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -180,7 +180,7 @@ fn weather(c: vec3f, uv: vec2f, fw: f32, seed: u32) -> vec3f {
 // sea-bird lime on the ledges and streaked down from them, and turf on the flats where the place is mild.
 // `lp`: metres in the entity's own frame (y up from the water line); `no`: the normal in that frame; `fw`: metres a
 // pixel; `splash`: how high the spray wets it (metres); `guano`: how much the birds whiten it.
-fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32) -> Mt {
+fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32, temp_in: f32) -> Mt {
     let y = lp.y;
     // across a face: the horizontal coordinate of the side it faces
     let s = select(lp.z, lp.x, abs(no.z) > abs(no.x));
@@ -197,11 +197,12 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32)
     // (about half the short joints are there at all, so the blocks do not read as masonry)
     let u = s / 2.4 + hashf(i32(bi), 3, 403u) * 0.7 + 0.3 * vn(vec2f(s * 0.3, yb * 0.5), 404u);
     let crack = (1.0 - joint(min(fract(u), 1.0 - fract(u)) * 2.4, 0.03, fw)) * step(0.5, hashf(i32(floor(u + 0.5)), i32(bi), 407u));
-    let u2 = s / 7.0 + 0.12 * vn(vec2f(s * 0.1, yb * 0.15), 405u);
-    let rift = 1.0 - joint(min(fract(u2), 1.0 - fract(u2)) * 7.0, 0.09, fw);
+    // (the long ones wander and break off: they run a few beds, then stop or jump aside)
+    let u2 = s / (6.0 + 4.0 * hashf(i32(floor(yb / 6.0)), 5, 408u)) + 0.35 * vn(vec2f(s * 0.1, yb * 0.25), 405u) + hashf(i32(floor(yb / 6.0)), 9, 409u);
+    let rift = (1.0 - joint(min(fract(u2), 1.0 - fract(u2)) * 7.0, 0.07, fw)) * smoothstep(-0.1, 0.3, vn(vec2f(floor(u2) * 3.7, yb * 0.3), 411u));
     let lam = (vn(vec2f(s * 0.7, yb * 9.0), 406u)) * (1.0 - smoothstep(0.03, 0.1, fw));
     var c = base * tone * (0.88 + 0.14 * g);
-    c *= 1.0 - 0.22 * parting - 0.35 * crack - 0.35 * rift - 0.06 * lam;
+    c *= 1.0 - 0.15 * parting - 0.35 * crack - 0.35 * rift - 0.06 * lam;
     // streaks run down the faces from the ledges
     let st = (vn(vec2f(s * 2.2, yb * 0.15), 420u) * 0.5 + 0.5) * (vn(vec2f(s * 0.5, yb * 0.08), 421u) * 0.5 + 0.5);
     c *= 1.0 - 0.3 * smoothstep(0.3, 0.6, st) * (1.0 - flat_up);
@@ -220,13 +221,16 @@ fn sea_rock(lp: vec3f, no: vec3f, base: vec3f, fw: f32, splash: f32, guano: f32)
     // sea-bird lime on the ledges and the top, and in streaks down from a bed's top
     let col = smoothstep(0.62, 0.85, vn(vec2f(s * 1.6, bi * 3.1), 441u) * 0.5 + 0.5);
     let drip = col * smoothstep(1.0 - (0.3 + 0.7 * hashf(i32(floor(s * 1.6)), i32(bi), 442u)), 1.0, bf) * (1.0 - flat_up);
-    let lime = guano * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
+    // (in patches where the birds sit, not along every ledge)
+    let roost = smoothstep(0.1, 0.5, vn(vec2f(s * 0.12, yb * 0.2), 443u));
+    let lime = guano * roost * (0.8 * flat_up * smoothstep(0.0, 0.5, g + 0.3) + 0.6 * drip) * smoothstep(splash + 2.0, splash + 6.0, y);
     c = mix(c, vec3f(0.74, 0.73, 0.66), clamp(lime, 0.0, 0.9));
-    // turf on the flats, where the place is mild (the camera's place: stacks are only drawn near it)
-    let mild = smoothstep(0.18, 0.32, G.season_c.w);
+    // turf on the flats, where the place is mild (the rock's own place; below 0: the camera's)
+    let temp = select(temp_in, G.season_c.w, temp_in < 0.0);
+    let mild = smoothstep(0.18, 0.32, temp);
     let turf = smoothstep(0.78, 0.92, no.y) * mild * smoothstep(-0.2, 0.3, vn(vec2f(lp.x, lp.z) * 0.4, 450u) + 0.25) * dry;
-    c = mix(c, mix(vec3f(0.15, 0.18, 0.07), vec3f(0.24, 0.22, 0.10), smoothstep(0.6, 0.9, G.season_c.w)), turf);
-    var m = mt(c, 0.03 * g - 0.02 * parting - 0.05 * crack - 0.08 * rift, mix(mix(0.82, 0.3, wet), 0.95, turf));
+    c = mix(c, mix(vec3f(0.15, 0.18, 0.07), vec3f(0.24, 0.22, 0.10), smoothstep(0.6, 0.9, temp)), turf);
+    var m = mt(c, 0.03 * g - 0.01 * parting - 0.04 * crack - 0.07 * rift, mix(mix(0.82, 0.3, wet), 0.95, turf));
     m.ao = 1.0 - 0.35 * max(parting, max(crack, rift));
     return m;
 }
@@ -986,7 +990,11 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let ay = normalize(e.model[1].xyz);
         let az = normalize(e.model[2].xyz);
         let q = i.rel - e.model[3].xyz;
-        m = sea_rock(vec3f(dot(q, ax), dot(q, ay), dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z);
+        // (a fallen block's origin is its middle: the colour's alpha carries how far that is over the water)
+        let ly = dot(q, ay) + e.color.a - 1.0;
+        m = sea_rock(vec3f(dot(q, ax), ly, dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z, e.params.w);
+        // (no snow lies on the rock the spray wets: none on a block in the surf or a ledge at the water line)
+        g_place_snow = G.season_c.y * smoothstep(0.5 * e.params.y, e.params.y, ly);
     }
     switch mid {
         case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }

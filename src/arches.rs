@@ -137,12 +137,47 @@ fn vnoise(p: Vec3, s: u32) -> f32 {
     l(x0, x1, u.z)
 }
 
+/// A sea arch's top and the slopes of its ends (unit space): the height `y` of a point on them, or high on a wall,
+/// worn down by an amount that wanders along the fin (the ends more, in hollows and spurs), then broken into steps of
+/// uneven height (each bed breaks at one or two levels: a fifth of a bed to a half) with sloping treads and rounded
+/// noses; `cz` across the fin, -1..1. Over the opening it takes no more than a third of the bridge's thickness.
+pub fn sea_top(v: usize, x: f32, y: f32, cz: f32) -> f32 {
+    let s = shape(v);
+    let seed = 0x5a17 + v as u32 * 131;
+    let nb = 3.5 + 2.0 * rnd(seed, 19);
+    let dip = (rnd(seed, 18) - 0.5) * 0.12;
+    let wear = 0.015 + 0.045 * (0.5 + 0.5 * vnoise(Vec3::new(x * 3.0, 0.3, 0.0), seed + 30)) + 0.015 * vnoise(Vec3::new(x * 11.0, cz * 1.5, 0.0), seed + 31);
+    // (the slopes of the ends eroded unevenly: hollows and spurs, so no two treads are alike)
+    let ends = smooth(s.flat * 0.9, s.flat + 0.1, x.abs());
+    let yr = y - wear - ends * (0.05 * (vnoise(Vec3::new(x * 6.0, 0.7, 0.0), seed + 37) + 0.6) + 0.02 * vnoise(Vec3::new(x * 17.0, cz * 2.0, 0.0), seed + 38));
+    // (the step edges wander across the fin)
+    let wob = 0.22 * vnoise(Vec3::new(x * 5.0, cz * 1.2, 0.0), seed + 32);
+    let u = (yr + dip * x) * nb + wob;
+    let b = u.floor();
+    let f = u - b;
+    let bi = b as i32 as u32 & 1023;
+    // (each bed breaks at one or two levels part way up: steps a fifth of a bed to a half, never a run alike)
+    let cut1 = 0.2 + 0.3 * rnd(seed + 34, bi);
+    let cut2 = if rnd(seed + 35, bi) < 0.6 { (cut1 + 0.2 + 0.25 * rnd(seed + 36, bi)).min(1.0) } else { 1.0 };
+    let (lo, hi) = if f < cut1 { (0.0, cut1) } else if f < cut2 { (cut1, cut2) } else { (cut2, 1.0) };
+    let t = (f - lo) / (hi - lo).max(1e-4);
+    // (treads that slope down outwards, rounded noses)
+    let q = b + lo + (hi - lo) * (0.3 * t + 0.7 * smooth(0.6, 1.0, t));
+    let yq = (q - wob) / nb - dip * x;
+    let most = 0.33 * (1.0 - s.ho) + (1.0 - 0.33 * (1.0 - s.ho)) * smooth(s.a * 0.9, s.a * 1.3, x.abs());
+    // (and never down through the rock under it, where the fin's ends thin into the ground)
+    let lower = s.lower(x);
+    let w = yq.max(y - most).max(lower + 0.6 * (y - lower)).min(y);
+    // (none where the ends flatten out under the water: there the steps would stand the wrong way round, teeth)
+    y + (w - y) * (1.0 - smooth(0.76, 0.86, x.abs()))
+}
+
 /// The rock of a fin in unit space: a tube of rings round the fin's cross-section, one per column
 /// along it. `lod` 0 is the near mesh, 1 the far one. `neutral`: grey beds for a sea arch, coloured by its
 /// entity colour (the region's rock), instead of the banded red sandstone of canyon country.
 pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let s = shape(v);
-    let (nx, k) = if lod == 0 { (160usize, 48usize) } else { (40, 14) };
+    let (nx, k) = if lod == 0 { (160usize, if neutral { 160usize } else { 48 }) } else { (40, if neutral { 24 } else { 14 }) };
     let seed = 0x5a17 + v as u32 * 131;
     // columns crowd where the opening's sides are
     let xs: Vec<f32> = (0..=nx)
@@ -162,10 +197,63 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
         let hh = 0.5 * (up_ - lo);
         let phi = j as f32 / k as f32 * std::f32::consts::TAU;
         let (c, sn) = (phi.cos(), phi.sin());
+        // (a sea arch is squarer in section: flat jointed walls and a flat top)
         let e = 0.32;
-        let cz = c.signum() * c.abs().powf(e);
-        let cy = sn.signum() * sn.abs().powf(e);
+        let (mut cz, mut cy) = (c.signum() * c.abs().powf(e), sn.signum() * sn.abs().powf(e));
+        if neutral {
+            // (a sea arch: a squarish section walked round at even steps, most of them up the two walls, so the
+            // beds and ledges there have rings to show on)
+            let u = j as f32 / k as f32;
+            let seg = [0.0f32, 0.40, 0.50, 0.90, 1.0];
+            let f = |a: f32, b: f32| ((u - a) / (b - a)).clamp(0.0, 1.0);
+            (cz, cy) = if u < seg[1] {
+                (1.0, -1.0 + 2.0 * f(seg[0], seg[1]))
+            } else if u < seg[2] {
+                (1.0 - 2.0 * f(seg[1], seg[2]), 1.0)
+            } else if u < seg[3] {
+                (-1.0, 1.0 - 2.0 * f(seg[2], seg[3]))
+            } else {
+                (-1.0 + 2.0 * f(seg[3], seg[4]), -1.0)
+            };
+            // (the arrises a little rounded, the top's the most: worn, not square-shouldered)
+            cz *= 1.0 - 0.06 * smooth(0.85, 1.0, cy.abs()) - 0.08 * smooth(0.6, 1.0, cy);
+            cy *= 1.0 - 0.04 * smooth(0.85, 1.0, cz.abs()) - 0.05 * smooth(0.0, 1.0, cy) * smooth(0.3, 1.0, cz.abs());
+        }
+        let c = if neutral { cz } else { c };
         let y = mid + hh * cy;
+        if neutral {
+            // a sea arch in the stacks' shape language (seastacks.rs): beds that dip and wander, ledges over soft
+            // beds that pinch out along the fin, blocks between joints that stand a little in or out on each wall,
+            // rounded erosion
+            // (massive beds, a fifth to a third of the height: the rings up the walls resolve each)
+            let nb = 3.5 + 2.0 * rnd(seed, 19);
+            let dip = (rnd(seed, 18) - 0.5) * 0.12;
+            let byt = (y + dip * x) * nb + 0.45 * vnoise(Vec3::new(x * 1.2, y * 2.0, 0.0), seed + 20);
+            let b = byt.floor();
+            let bf = byt - b;
+            // (every bed's foot is cut back, the soft ones deep: real ledges, wide enough to hold the snow)
+            let soft = rnd(seed + 21, b as i32 as u32 & 1023);
+            let pinch = 0.55 + 0.45 * smooth(-0.3, 0.3, vnoise(Vec3::new(x * 1.5, b * 0.7, c.signum()), seed + 22));
+            let ledge = 1.0 - (0.1 + 0.26 * smooth(0.3, 1.0, soft)) * pinch * (1.0 - smooth(0.0, 0.4, bf));
+            let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed + b.div_euclid(4.0) as i32 as u32, 28))).floor();
+            let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed + g as i32 as u32, 26);
+            let blk = bx.floor() as i32 as u32;
+            let side = if c >= 0.0 { 1u32 } else { 2 };
+            // (a block bulges out or in a little, eased into the next across the joint and to nothing at the bed's top and
+            // foot: no dark step down the wall and no little ledges, the joints are thin lines in the material,
+            // entity.wgsl sea_rock)
+            let offb = |bk: u32| (rnd(seed + side * 977 + (bk & 1023) * 7 + (g as i32 as u32 & 255) * 131, 27) - 0.5) * 0.08;
+            let off = (offb(blk) + (offb(blk.wrapping_add(1)) - offb(blk)) * smooth(0.8, 1.0, bx - bx.floor())) * smooth(0.0, 0.3, bf) * (1.0 - smooth(0.7, 1.0, bf));
+            let erode = 0.09 * vnoise(Vec3::new(x * 4.0, y * 5.0, cz * 2.0), seed + 1) + 0.04 * vnoise(Vec3::new(x * 15.0, y * 14.0, cz * 3.0), seed + 2);
+            let hw = s.half_w(x, y) * ledge * (1.0 + off * smooth(0.3, 0.8, cz.abs())) * (1.0 + erode);
+            // the top and the ends worn and broken in uneven steps (sea_top)
+            // (the top's drop carried down the wall's top part, over a band at least twice as deep as the drop, so the
+            // rings stay in order and nothing folds over)
+            let drop = up_ - sea_top(v, x, up_, cz);
+            let band = (2.0 * drop).max(0.05);
+            let yy = y - drop * smooth(up_ - band, up_, y);
+            return (Vec3::new(x, yy, hw * cz), cy, cz);
+        }
         // beds that weather back by turns, and lumps
         // beds about a ninth of the height thick: each stands out at its top and is worn back below
         let by = y * 9.0 + 0.35 * vnoise(Vec3::new(x * 3.0, 0.0, 0.0), seed);
@@ -185,6 +273,7 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
     let at = |i: usize, j: usize| ps[i * k + (j % k)].0;
     let mut m = Mesh::default();
     let mut normals = vec![];
+    let mut cols = vec![];
     for (i, &x) in xs.iter().enumerate() {
         for j in 0..k {
             let p = at(i, j);
@@ -215,8 +304,75 @@ pub fn mesh(v: usize, lod: u32, neutral: bool) -> Mesh {
             let inside = if x.abs() < s.a && cy < 0.0 { (-cy).min(1.0) } else { 0.0 };
             let ao = 1.0 - 0.45 * inside - 0.15 * (1.0 - smooth(-0.1, 0.4, p.y));
             normals.push(n);
+            cols.push((col, ao));
             m.vert(p, n, col, 1.0, [x, p.y], MAT_SOLID, ao);
         }
+    }
+    if neutral {
+        // (a sea arch: flat shaded at its joints and ledges, as the stacks: each quad its own corners, a corner's
+        // normal smoothed only with the quads beside it that face nearly the same way)
+        let flat = m;
+        let fv = |i: usize, j: usize| &flat.vertices[i * k + (j % k)];
+        // (outward: the grid's own winding, turned once for the whole tube so that on the whole it faces away from
+        // the section's middle line; risers between steps face along the fin and keep the same winding)
+        let raw = |i: usize, j: usize| -> Vec3 {
+            let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+            (c - a).cross(d - b).normalize_or_zero()
+        };
+        let mut vote = 0.0f32;
+        for i in 0..nx {
+            for j in 0..k {
+                let ctr = (at(i, j) + at(i + 1, j + 1)) * 0.5;
+                let mid = Vec3::new(ctr.x, 0.5 * (s.top(xs[i]) + s.lower(xs[i])), 0.0);
+                vote += raw(i, j).dot(ctr - mid).signum();
+            }
+        }
+        let flip = if vote < 0.0 { -1.0 } else { 1.0 };
+        let qn = |i: usize, j: usize| -> Vec3 { raw(i, j) * flip };
+        let mut qns = vec![Vec3::ZERO; nx * k];
+        for i in 0..nx {
+            for j in 0..k {
+                qns[i * k + j] = qn(i, j);
+            }
+        }
+        let q = |i: isize, j: isize| -> Vec3 {
+            if i < 0 || i >= nx as isize {
+                return Vec3::ZERO;
+            }
+            qns[i as usize * k + j.rem_euclid(k as isize) as usize]
+        };
+        let mut out = Mesh::default();
+        for i in 0..nx {
+            for j in 0..k {
+                let me = qns[i * k + j];
+                if me == Vec3::ZERO {
+                    continue;
+                }
+                let mut idx = [0u32; 4];
+                for (n_, (di, dj)) in [(0usize, 0usize), (0, 1), (1, 1), (1, 0)].into_iter().enumerate() {
+                    let (vi, vj) = ((i + di) as isize, (j + dj) as isize);
+                    let mut sum = Vec3::ZERO;
+                    for (oi, oj) in [(-1isize, -1isize), (-1, 0), (0, -1), (0, 0)] {
+                        let o = q(vi + oi, vj + oj);
+                        if o.dot(me) > 0.8 {
+                            sum += o;
+                        }
+                    }
+                    let n = if sum == Vec3::ZERO { me } else { sum.normalize() };
+                    let src = fv(i + di, j + dj);
+                    let (col, ao) = cols[(i + di) * k + (j + dj) % k];
+                    idx[n_] = out.vert(Vec3::from(src.pos), n, col, 1.0, src.uv, MAT_SOLID, ao);
+                }
+                // (winding outwards, the same for every quad)
+                let (pa, pb, pc) = (at(nx / 2, k / 4), at(nx / 2, k / 4 + 1), at(nx / 2 + 1, k / 4 + 1));
+                if (pb - pa).cross(pc - pa).dot(raw(nx / 2, k / 4) * flip) < 0.0 {
+                    out.quad(idx[0], idx[3], idx[2], idx[1]);
+                } else {
+                    out.quad(idx[0], idx[1], idx[2], idx[3]);
+                }
+            }
+        }
+        return out;
     }
     for i in 0..nx {
         for j in 0..k {
@@ -266,6 +422,11 @@ impl Arch {
         let s = self.shape();
         (s.half * self.span, s.h * self.span, s.thick * self.span)
     }
+    /// The top along the fin's middle line at x (unit): a sea arch's worn and stepped (`sea_top`).
+    pub fn top(&self, x: f32) -> f32 {
+        let t = self.shape().top(x);
+        if self.sea { sea_top(self.variant as usize, x, t, 0.0) } else { t }
+    }
     pub fn is_window(&self) -> bool {
         (self.variant as usize) < WINDOWS
     }
@@ -291,7 +452,7 @@ impl Arch {
             return None;
         }
         // (where the top is under the base, the ground is usually higher: the larger of the two counts)
-        let top = s.top(x);
+        let top = self.top(x);
         let yt = top * h;
         // a walker stands on the rock while their middle is over it (the top is rounded off at the edges)
         if l.z.abs() > s.half_w(x, top) * t + radius * 0.3 {
@@ -312,7 +473,7 @@ impl Arch {
             return (p, false);
         }
         let x = (l.x / hl).clamp(-1.0, 1.0);
-        let top = s.top(x) * h;
+        let top = self.top(x) * h;
         // standing on the rock, or above it
         if l.y >= top - STEP {
             return (p, false);
@@ -342,7 +503,7 @@ impl Arch {
         }
         // out past an end, to where the slope is low enough to step onto
         let mut xo = l.x.abs();
-        while xo < hl + r && s.top(xo / hl) * h > l.y + STEP {
+        while xo < hl + r && self.top((xo / hl).min(1.0)) * h > l.y + STEP {
             xo += 0.25;
         }
         let dx = (xo + r * 0.0 - l.x.abs()) * l.x.signum();
@@ -488,6 +649,8 @@ pub fn cell_arch(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) ->
 pub struct Cell {
     pub arches: Vec<Arch>,
     pub stacks: Vec<crate::seastacks::Stack>,
+    /// blocks fallen into the sea at the feet of the stacks and sea arches
+    pub blocks: Vec<crate::seastacks::Block>,
 }
 
 /// Everything a cell holds (the same every time for the same body and edits).
@@ -501,7 +664,7 @@ pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -
 /// Keep plants out of the rock: drop the trees, shrubs, stones and litter of a tile that stand in or under an arch
 /// (or a sea stack) and lay a few fallen blocks round its feet. `out` is in the tile's frame.
 pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<crate::forest::Instance>) {
-    use crate::treegen::{ARCH_BOULDER, ARCH_DRYBOULDER, ARCH_FAUNA};
+    use crate::treegen::{ARCH_DRYBOULDER, ARCH_FAUNA};
     if body.climate.is_none() {
         return;
     }
@@ -550,10 +713,14 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
         if before == out.len() && (a.base.normalize() * r).distance(geo.origin) > tile * 1.0 + hl as f64 {
             continue;
         }
-        // fallen blocks round the feet of the fin, where they lie in this tile
+        // fallen blocks round the feet of the fin, where they lie in this tile (a sea arch's lie in the water: they
+        // are placed with it, seastacks.rs)
+        if a.sea {
+            continue;
+        }
         let s = a.shape();
         let id = (a.base.x.to_bits() ^ a.base.z.to_bits().rotate_left(21)) as u32;
-        let stone = if a.sea { ARCH_BOULDER } else { ARCH_DRYBOULDER };
+        let stone = ARCH_DRYBOULDER;
         let blocks = 6 + (a.span / 6.0) as u32;
         for k in 0..blocks.min(24) {
             let side = if rnd(id, 200 + k) < 0.5 { -1.0 } else { 1.0 };
@@ -687,6 +854,11 @@ impl Arches {
         self.cells.values().flat_map(|c| c.stacks.iter()).filter(|s| s.base.distance(p) < dist + s.radius as f64 * 2.0).copied().collect()
     }
 
+    /// The fallen sea blocks within `dist` metres of `p` (body frame).
+    pub fn near_blocks(&self, p: DVec3, dist: f64) -> Vec<crate::seastacks::Block> {
+        self.cells.values().flat_map(|c| c.blocks.iter()).filter(|b| b.centre.distance(p) < dist).copied().collect()
+    }
+
     pub fn count(&self) -> usize {
         self.cells.values().map(|c| c.arches.len()).sum()
     }
@@ -750,6 +922,17 @@ mod tests {
         let xf = (0..1000).map(|i| i as f32 / 1000.0).find(|&x| s.top(x) * h < 1.0).unwrap();
         let foot = DVec3::new((hl * xf) as f64, 1000.0 + (s.top(xf) * h) as f64 - 0.3, 0.0);
         assert!(a.floor(foot, 0.4).is_some());
+        // a sea arch: the walker stands on the worn, stepped top as it is drawn, not on the smooth fin
+        let sa = Arch { sea: true, ..arch(6, 20.0) };
+        let (hl, h, _) = sa.dims();
+        for i in 0..40 {
+            let x = -0.9 + 1.8 * i as f32 / 39.0;
+            let t = sa.top(x);
+            assert!(t <= sa.shape().top(x) + 1e-6 && t > sa.shape().lower(x));
+            let p = DVec3::new((x * hl) as f64, 1000.0 + (t * h) as f64 + 0.1, 0.0);
+            let f = sa.floor(p, 0.4).expect("stands on the sea arch's top");
+            assert!((f + 0.1).abs() < 1e-3, "x {x}: {f}");
+        }
     }
 
     #[test]
@@ -810,6 +993,10 @@ mod tests {
                     n += 1;
                     let (x, z) = xz(st.base);
                     println!("stack v{} r {:.1} h {:.1} at {:.0},{:.0} tint {:?}", st.variant, st.radius, st.height, x, z, st.tint);
+                }
+                if !c.blocks.is_empty() {
+                    let (x, z) = xz(c.blocks[0].centre);
+                    println!("  {} fallen blocks, first at {:.0},{:.0}, tops {:?}", c.blocks.len(), x, z, c.blocks.iter().map(|b| (b.above + b.half.y * 10.0).round() / 10.0).collect::<Vec<_>>());
                 }
             }
         }
