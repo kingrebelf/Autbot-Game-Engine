@@ -104,6 +104,33 @@ on the side the river's own winding picks (it changes every few kilometres along
 It is narrower than the river and only ever cuts down, so it opens into the river's channel without filling it, and
 it rises at a source where it fades out. Its water level follows the same land as the river's, so the two meet level.
 
+**Gullies.** Bodies with a river layer have gullies cut into the hillsides (`src/gully.rs`, twin `gully` in
+planet.wgsl, applied once after the layer loop in all three copies of it, before the broken crests): four orders, 128, 64, 32
+and 16 m apart, each a stripe noise that runs down the slope of the ground as it stands with the coarser orders in it,
+so a finer gully turns down the wall of a coarser one and ends in its bed. The network branches uphill and joins
+downhill, and the joined gullies are the deeper ones (each order is 0.6 as deep as the one above it, and a sixth of its
+spacing on a slope of one in five). The slope they follow is that of the erosion layers' octaves 256 m and wider
+(`erosion3g`), so the gullies follow the hills, not every knoll; there are none on ground flatter than about one in
+fifty, in the 60 m above the sea (so that a gully never cuts a dry pit below sea level), on an alpine range, under a slope cap (`max_slope`, which could not hold them; as for the broken crests), or on bodies without a river layer. They scale with the relief like every other height (the river layer carries the relief knob), and the shape field counts them as rugged ground: the ruggedness knob takes hold of them, and the broad land that picks a place's biome does not see them. Each order is a phasor noise on a square lattice in the plane
+of the cube face (the four corners round a place each give a wave across the slope with a random phase and strength, and
+the place takes the phase of their weighted sum), blended over 300 m at the cube's edges, so the stripes stay whole and
+no lattice shows. The bed is narrow and the ribs between broad and round. They are scaled by one minus the rivers'
+share of the place, so a gully runs down into a river valley and dies out on its floor. The terrain's vertex shader carries no copy of the gully: code that is only
+present there costs even where it does not run, so `const GULLY_INLINE` in planet.wgsl is swapped to false for
+the terrain and water modules (`renderer::planet_for`). Instead `gully_bake.wgsl` bakes each order's height and bed
+once per node on the node's own 33 x 33 grid (the full recipe, as the CPU has it), when the node is new; only nodes
+with cells up to 70 m get a place (`GULLY_SLOTS` = 1536, about 27 MB; farther nodes have no gullies, the gullies'
+reach being 8 km), and the vertex reads its point (`gully_at` in terrain.wgsl), fades out orders finer than twice its
+detail limit, and takes the gully's slope from the grid for the normal's two neighbours. The 16 m order is left out
+within 55 m of the camera (in full from 80 m): grass hides it at eye height, and steep rills underfoot cost the walk
+most. The CPU leaves that order out everywhere, so the walker, the grass and everything near stand on the ground as
+drawn; things farther off may sit up to about half a metre from it. The ground's material takes
+its slope without the gully walls (`VOut::slow.z`): steep gully walls made it lay soil, scree and rock close up,
+which cost more than the gullies themselves; the light keeps the full normal. The water's bed has none (none reach
+the sea, and the rivers cut them away). The CPU and every other shader apply them inline. The
+vertex hands on how much of a gully bed it is (`de.w`), and the ground makes the beds ranker, stonier or darker and the
+ribs drier.
+
 Things to know: a river is one layer with one water level per place; the water level rises and falls with the broad
 land, so a river can have a low stretch between two higher ones; where the real ground is far below the river's level (a hollow, a lake basin)
 the river stops and the hollow keeps its own shape; a river beside a lake or the sea can spill into it over a short

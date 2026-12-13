@@ -31,6 +31,68 @@ fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
     return shape_q(b, cf.xyz);
 }
 
+// (vegetation) The gullies (gully in planet.wgsl) are baked per node, order by order, on the node's own 33 x 33 grid
+// (gully_bake.wgsl; the renderer hands out the places, see Renderer::gully_slots), so the vertex reads them instead of
+// working out four stripe noises. gully_data holds first each drawn node's place (the terrain's nodes, then the
+// shadows', four to an entry, GULLY_NO_SLOT for a node too far off to show any), then the places' texels: the four
+// orders' heights (two f32, two f16) and their beds (8 bits each).
+@group(2) @binding(2) var<storage, read> gully_data: array<vec4u>;
+const GULLY_ROW: u32 = 33u;
+const GULLY_TEXELS: u32 = 1089u;
+const GULLY_TEXELS_AT: u32 = 4096u;
+const GULLY_NO_SLOT: u32 = 0xffffffffu;
+var<private> g_gslot: u32 = 0xffffffffu;
+// (the gullies at the vertex, as gully_at gives them: height, then its slope per metre along the ground)
+var<private> g_gully_at: vec4f = vec4f(0.0);
+// (what terrain_height3 added for the gullies at the vertex and its two neighbours, and how much steeper they made
+// the ground there: the ground's material does not see that, see VOut::slow)
+var<private> g_gully_d3: vec3f = vec3f(0.0);
+var<private> g_gully_ds: f32 = 0.0;
+fn gully_slot(ni: u32, shadow: bool) -> u32 {
+    let i = ni + select(0u, 8192u, shadow);
+    return gully_data[i >> 2u][i & 3u];
+}
+// (one texel: the orders faded as the vertex draws them, summed; and the bed share)
+fn gully_texel(a: u32, fade: vec4f) -> vec2f {
+    let t = gully_data[GULLY_TEXELS_AT + a];
+    let h = vec4f(bitcast<f32>(t.x), bitcast<f32>(t.y), unpack2x16float(t.z));
+    let bd = unpack4x8unorm(t.w) * fade;
+    return vec2f(dot(h, fade), max(max(bd.x, bd.y), max(bd.z, bd.w)));
+}
+// The baked gullies at grid position g of the node (between its points), with their slope per metre in body space;
+// sets g_gbed. gp: the grid point at g.
+fn gully_at(node: Node, gp: GridPoint, g: vec2f) -> vec4f {
+    g_gbed = 0.0;
+    // (the 16 m order is left out within 55 m of the camera, and in full from 80 m: grass hides it at eye height, and
+    // steep rills underfoot cost the walk most. The CPU leaves it out everywhere, so the walker stands on what is
+    // drawn; see Body::height_layers_raw)
+    var fade = gully_fade();
+    fade.w *= smoothstep(55.0, 80.0, g_lmin * 128.0);
+    if (g_gslot == GULLY_NO_SLOT || all(fade <= vec4f(0.0))) {
+        return vec4f(0.0);
+    }
+    let i = min(vec2u(clamp(g, vec2f(0.0), vec2f(32.0))), vec2u(31u));
+    // (the overlap strip at a node's edge reaches 0.04 of a cell past its grid)
+    let f = g - vec2f(i);
+    let a = g_gslot * GULLY_TEXELS + i.y * GULLY_ROW + i.x;
+    let c00 = gully_texel(a, fade);
+    let c10 = gully_texel(a + 1u, fade);
+    let c01 = gully_texel(a + GULLY_ROW, fade);
+    let c11 = gully_texel(a + GULLY_ROW + 1u, fade);
+    let h = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    g_gbed = h.y;
+    // the slope: per grid step along the node's two axes, then per metre along the ground (G.e1 = dx, G.e2 = dy)
+    let dx = mix(c10.x - c00.x, c11.x - c01.x, f.y);
+    let dy = mix(c01.x - c00.x, c11.x - c10.x, f.x);
+    let e1 = node_grid(node, g + vec2f(1.0, 0.0)).off - gp.off;
+    let e2 = node_grid(node, g + vec2f(0.0, 1.0)).off - gp.off;
+    let m11 = dot(e1, e1);
+    let m12 = dot(e1, e2);
+    let m22 = dot(e2, e2);
+    let det = max(m11 * m22 - m12 * m12, 1e-12);
+    return vec4f(h.x, ((dx * m22 - dy * m12) * e1 + (dy * m11 - dx * m12) * e2) / det);
+}
+
 // The height of a node's vertex from the recipe's sums there.
 fn node_height(b: u32, slot: u32, s: LayerSums, g: vec2f, k: f32, p: WPos) -> f32 {
     var h = s.h;
@@ -58,11 +120,11 @@ struct VOut {
     @location(7) conif: f32,
     @location(8) clim: vec4f,                    // climate at the vertex (bodies with biomes): temperature, moisture, lava, local
     @location(9) @interpolate(flat) lp: vec4f,   // low-poly art style: the facet's colour, w = 1 + tree cover (0 = not used)
-    @location(10) slow: vec2f,                   // the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts
+    @location(10) slow: vec3f,                   // xy: the fields that place woods (km) and clearings (170 m), -1..1: the far field's drifts; z: (vegetation) how much the gullies steepen the ground (g_gully_ds)
     @location(12) mesa: vec4f,                   // x: canyon country here, 0..1 (g_mesa in planet.wgsl): its rock is sandstone; y: alpine range here (g_alp); z: on a canyon wall (g_wall); w: how far down in a canyon (g_cany)
     @location(11) wl: f32,                       // the water level here: the sea, or the river that runs here (g_wl in planet.wgsl)
     @location(13) glac: vec4f,                   // glaciers: glacier_field in planet.wgsl (w = 0: none here)
-    @location(14) de: vec3f,                     // x: how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl); yz: (ground agent) an erg here and how much of a dune (g_erg), or with y below 0 karst: -its share and how warm (g_karst)
+    @location(14) de: vec4f,                     // x: how much of a river delta's fan this is, 0..1 (g_delta in planet.wgsl); yz: (ground agent) an erg here and how much of a dune (g_erg), or with y below 0 karst: -its share and how warm (g_karst); w: how much of a gully's bed (g_gbed)
 };
 
 // The low-poly art style's ground is compiled into a second set of terrain pipelines (the renderer
@@ -433,6 +495,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var e1 = vec4f(0.0);
     var e2 = vec4f(0.0);
     var em_set = false;
+    // (the river layer's relief, for the gullies: see terrain_layers in planet.wgsl)
+    var gks = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     g_delta = 0.0;
@@ -498,6 +562,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (op == 3u) {
             // a river (see terrain_layers in planet.wgsl); the water level kept in g_wl is that of p0
             reg[i] = vec3f(0.0);
+            if (gks == 0.0) { gks = l.x.x; }
             if (g_river_off) { continue; }
             let land = s_hr - s_mtn_r - s_rug_r - s_carve_r;
             // (and a delta at the river's mouth, see delta_reach in planet.wgsl: the coast's field is 32 km across, so the
@@ -687,6 +752,22 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             }
         }
     }
+    // the gullies (gully in planet.wgsl) after the rivers, as the vertex read them from its node's bake (g_gully_at,
+    // see gully_at); the neighbours take them along their slope
+    let gbed = g_gbed;
+    g_gbed = 0.0;
+    if (gks > 0.0 && gully_on(b)) {
+        let gu = g_gully_at;
+        let o1 = vec3f(p1.i - p0.i) + (p1.f - p0.f);
+        let o2 = vec3f(p2.i - p0.i) + (p2.f - p0.f);
+        let gd = vec3f(gu.x, gu.x + dot(gu.yzw, o1), gu.x + dot(gu.yzw, o2)) * gks * (1.0 - rcut) * (1.0 - clamp(g_alp, 0.0, 1.0)) * smoothstep(vec3f(sea), vec3f(sea + 60.0 * gks), h);
+        g_gbed = gbed * (1.0 - rcut.x);
+        g_gully_d3 = gd;
+        h += gd;
+        s_hr += gd;
+        s_rug += gd;
+        s_rug_r += gd;
+    }
     // (the broken crests: see crest_breakup in planet.wgsl)
     let ck = crest_k(b);
     if (ck > 0.0 && any(s_mtn > vec3f(300.0 * ck)) && any(h > vec3f(sea + 100.0 * ck))) {
@@ -811,6 +892,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var k = 0.0;
     var n = gp.dir;
     let slot = node_slot(node);
+    g_gslot = gully_slot(ni, is_shadow);
     if (is_shadow) {
         var s = terrain_layers(b, gp.wp, gp.dir);
         h = node_height(b, slot, s, g, 0.0, gp.wp);
@@ -837,6 +919,17 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
             s = terrain_layers(b, gp.wp, gp.dir);
             h = node_height(b, slot, s, g + edge * 0.04, k, gp.wp);
         }
+        // (the gullies the last terrain_layers left out, once, into its sums as it would have put them, and the
+        // height from those again: the shape field and the stamps must take them as the main pass's do, or the
+        // shadow map lies above the ground)
+        if (g_gully_k > 0.0) {
+            let gd = gully_at(node, gp, select(g, g + edge * 0.04, is_edge)).x * g_gully_k;
+            s.h += gd;
+            s.hr += gd;
+            s.rug += gd;
+            s.rug_r += gd;
+            h = node_height(b, slot, s, select(g, g + edge * 0.04, is_edge), k, gp.wp);
+        }
         n = gp.dir;
     } else {
         // The height and its two neighbours for the normal are evaluated together (see
@@ -852,6 +945,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         let upr = rot * gp.dir;
         let hd = x0 - upr * dot(x0, upr);
         if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
+            g_gully_at = gully_at(node, gp, g);
             h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, 0.0);
             h = h3.x;
         } else {
@@ -872,12 +966,18 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
                 t2 = cross(gp.dir, t1);
             }
             eps = max(node.cell * (1.0 + k), 0.5);
+            g_gully_at = gully_at(node, gp, g);
             h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
             h = h3.x;
         }
         let hx1 = h3.y;
         let hz1 = h3.z;
         n = normalize(gp.dir * eps + t1 * (h - hx1) + t2 * (h - hz1));
+        // (the normal without the gullies, for the ground's material: a gully wall steep enough for soil, scree or
+        // rock made the ground shader lay all of them close up, which cost 1.8 ms on the walk; the light keeps them)
+        let gd3 = g_gully_d3;
+        let n0 = normalize(gp.dir * eps + t1 * ((h - gd3.x) - (hx1 - gd3.y)) + t2 * ((h - gd3.x) - (hz1 - gd3.z)));
+        g_gully_ds = dot(n0, gp.dir) - dot(n, gp.dir);
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
             // normal instead of evaluating the whole terrain recipe again.
@@ -892,7 +992,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     // (ground agent: ergs and karst never meet, one is dry and the other wet; y < 0 is karst)
     var ek = g_erg;
     if (g_karst.x > 0.0 && g_erg.x <= 0.0) { ek = vec2f(-g_karst.x, g_karst.y); }
-    o.de = vec3f(delta_ground(b, h), ek);
+    o.de = vec4f(delta_ground(b, h), ek, g_gbed);
     g_delta = o.de.x;
     o.mesa = vec4f(g_mesa, g_alp, g_wall, g_cany);
     let slope = 1.0 - dot(n, gp.dir);
@@ -939,7 +1039,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     o.conif = conif;
     o.clim = cp;
     // (the noise that places the woods and their clearings, see g_forest_fields: the far field's drifts)
-    o.slow = g_forest_fields;
+    o.slow = vec3f(g_forest_fields, g_gully_ds);
     o.lp = vec4f(0.0);
     if (lp_on) {
         // every facet near the eye a slightly different tone (from its own height: stable from frame to
@@ -1305,7 +1405,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // the season of this place: the hemisphere's, fading out towards the tropics (common.wgsl)
     let sin_lat = (up * rot).y;
     season_set(sin_lat, place_temp(biome_mode(b), i.clim.x, sin_lat));
-    let slope = 1.0 - dot(geo_n, up);
+    // (the slope of the ground without the gullies' walls, see VOut::slow)
+    let slope = 1.0 - dot(geo_n, up) - i.slow.z;
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
     let flags = body_flags(b);
@@ -1467,42 +1568,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let tree_l = PL.bodies[b].biome0.zw;
     let snow_l = PL.bodies[b].biome1.zw;
     let alp = smoothstep(tree_l.x, snow_l.x, hc);
-    // Gullies: the far mesh is too coarse to carry them, so a hillside was a smooth cone. A noise
-    // field is read at a point pushed along the fall line to the foot of the slope (for a cone:
-    // every point of one fall line reads the same place), which draws it out into lines running
-    // downhill: -1 in the bed of a gully, +1 on the rib between two.
-    // (not on an alpine range: its mesh carries its own ribs and gullies, and on so uneven a face the fall line
-    // turns from pixel to pixel, which drew the field out into swirls like the grain of wood)
-    let gul_w = smoothstep(300.0, 1300.0, dist) * smoothstep(0.045, 0.15, slope) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - smoothstep(0.0, 0.4, i.mesa.y));
-    var gv = 0.0;
-    var gul_g = vec3f(0.0);   // its gradient along the contour (body space)
-    if (gul_w > 0.0) {
-        let upb = up * rot;
-        let nb = geo_n * rot;
-        let cs = dot(nb, upb);
-        let hz = nb - upb * cs;
-        let sn = max(length(hz), 1e-3);
-        let dn = hz / sn;
-        let hr = (h - wl) * 0.8;
-        // ravines 256 m apart, and the gullies between them (93 m) for as long as they are a few pixels wide
-        let q = wpos_add(wp, dn * (hr * min(cs / sn, 2.2)) - upb * hr);
-        let g0 = vnoise3(q, 4, 10u, 0x74u);
-        let ct = cross(upb, dn);
-        gv = abs(g0.x) * 2.0 - 1.0;
-        var gg = dot(g0.yzw, ct) * sign(g0.x) * 2.0;
-        let fine = 1.0 - smoothstep(12.0, 30.0, fpx);
-        if (fine > 0.0) {
-            let g1 = vnoise3(q, 11, 10u, 0x73u);
-            gv = mix(gv, gv * 0.55 + (abs(g1.x) * 2.0 - 1.0) * 0.45, fine);
-            gg = mix(gg, gg * 0.55 + dot(g1.yzw, ct) * sign(g1.x) * 2.0 * 0.45 * 2.75, fine);
-        }
-        gul_g = ct * gg;
-    }
+    // Gullies: the mesh carries them now (gully in planet.wgsl: a network that branches uphill and joins downhill);
+    // the vertex hands on how much of a gully's bed it is (de.w), and the ground takes it from there: -1 in the bed
+    // of a gully, about +0.3 on the rib between two. Darker, ranker or stonier beds and drier ribs read from far off,
+    // and a little close up. (not on an alpine range or in canyon country: their own ribs and gullies)
+    let gul_w = (0.6 + 0.4 * smoothstep(300.0, 1300.0, dist)) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - smoothstep(0.0, 0.4, i.mesa.y));
+    let gv = 0.3 - 1.3 * i.de.w;
+    let gul_g = vec3f(0.0);
     // earth banks far away read as overgrown, but not above the trees or in the bed of a gully
     let bare_far = clamp(alp * 0.9 + gul_w * smoothstep(0.0, 0.8, -gv) * 0.5, 0.0, 1.0);
     // far slopes are smoother in the mesh than they are: bedrock shows a little sooner there, in
     // gully beds first, and sooner still above the trees
-    let far_rk = gul_w * (0.03 + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.22 + 0.08 * (patch_n - 0.5)) + i.mesa.z * 0.36;
+    let far_rk = gul_w * (0.03 * smoothstep(300.0, 1300.0, dist) + 0.07 * smoothstep(0.0, 0.8, -gv)) + alp * (0.12 + 0.08 * (patch_n - 0.5)) + i.mesa.y * (0.22 + 0.08 * (patch_n - 0.5)) + i.mesa.z * 0.36;
 
     // The weights of the layers that are laid further down, needed here already: the relief is
     // traced through whichever of them covers this spot.

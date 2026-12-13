@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Gully networks
+- Hillsides have real gullies in the ground that drain as a network: they branch uphill and join downhill, the joined
+  ones deeper, from main gullies about 130 m apart down to rills 16 m apart. They run down into river valleys and end
+  on the valley floor. You can walk down a gully bed and climb the rib beside it.
+- From far off the gully beds read as ranker or stonier ground and the ribs as drier. The old far-field gully pattern,
+  scattered grooves that never joined up, is gone.
+
 ### Karst and caves
 - Limestone country with enough rain is karst: the ground is pitted with dolines, smooth bowls 30 to 80 m across, and
   a few collapse sinkholes with sheer walls. In warm karst those are cenotes, flooded shafts of clear green-blue water.

@@ -5,6 +5,7 @@ mod arches;
 mod caves;
 mod seastacks;
 mod delta;
+mod gully;
 mod architect;
 mod api;
 mod culling;
