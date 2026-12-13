@@ -115,14 +115,16 @@ fifty, in the 60 m above the sea (so that a gully never cuts a dry pit below sea
 of the cube face (the four corners round a place each give a wave across the slope with a random phase and strength, and
 the place takes the phase of their weighted sum), blended over 300 m at the cube's edges, so the stripes stay whole and
 no lattice shows. The bed is narrow and the ribs between broad and round. They are scaled by one minus the rivers'
-share of the place, so a gully runs down into a river valley and dies out on its floor. The terrain vertex works the gullies out once and gives the two
-neighbours it reads for the normal the gully's own gradient; it fades out orders finer than twice its detail limit.
-Code size matters more than work here: each copy of the gully in the terrain's vertex shader costs even where it does
-not run. So `terrain_layers` leaves the gullies out when `g_gully_defer` is set and keeps the slope and share they need;
-the shadow path of the terrain vertex then adds them once into the last sums and takes the height from those again
-(shape field and stamps included, or the shadow map lies above the ground and the gully beds go dotted dark), and the
-water's bed has none (none reach the sea, and the rivers cut them away). The CPU and every other shader apply them
-inline. The
+share of the place, so a gully runs down into a river valley and dies out on its floor. The terrain's vertex shader carries no copy of the gully: code that is only
+present there costs even where it does not run, so `const GULLY_INLINE` in planet.wgsl is swapped to false for
+the terrain and water modules (`renderer::planet_for`). Instead `gully_bake.wgsl` bakes each order's height and bed
+once per node on the node's own 33 x 33 grid (the full recipe, as the CPU has it), when the node is new; only nodes
+with cells up to 70 m get a place (`GULLY_SLOTS` = 1536, about 27 MB; farther nodes have no gullies, the gullies'
+reach being 8 km), and the vertex reads its point (`gully_at` in terrain.wgsl), fades out orders finer than twice its
+detail limit, and takes the gully's slope from the grid for the normal's two neighbours. The ground's material takes
+its slope without the gully walls (`VOut::slow.z`): steep gully walls made it lay soil, scree and rock close up,
+which cost more than the gullies themselves; the light keeps the full normal. The water's bed has none (none reach
+the sea, and the rivers cut them away). The CPU and every other shader apply them inline. The
 vertex hands on how much of a gully bed it is (`de.w`), and the ground makes the beds ranker, stonier or darker and the
 ribs drier.
 

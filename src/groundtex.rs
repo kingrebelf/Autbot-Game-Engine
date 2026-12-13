@@ -646,7 +646,7 @@ mod tests {
         let common = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
         let cull = format!("{}
 {}", include_str!("../shaders/cull_shared.wgsl"), include_str!("../shaders/cull.wgsl"));
-        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("grass", include_str!("../shaders/grass.wgsl")), ("veg", include_str!("../shaders/veg.wgsl")), ("water", include_str!("../shaders/water.wgsl")), ("sky", include_str!("../shaders/sky.wgsl")), ("cull", cull.as_str())] {
+        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("grass", include_str!("../shaders/grass.wgsl")), ("veg", include_str!("../shaders/veg.wgsl")), ("water", include_str!("../shaders/water.wgsl")), ("sky", include_str!("../shaders/sky.wgsl")), ("gully_bake", include_str!("../shaders/gully_bake.wgsl")), ("shape_bake", include_str!("../shaders/shape_bake.wgsl")), ("cull", cull.as_str())] {
             let full = format!("{common}\n{src}");
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&full)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
@@ -676,6 +676,8 @@ mod tests {
             assert!(pl.contains(crate::renderer::KARST_OFF), "planet.wgsl lost its KARST_CODE switch");
             let ka = pl.replace(crate::renderer::KARST_OFF, crate::renderer::KARST_ON);
             for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, ka.as_str(), [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("terrain", terrain, dl.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
+                // (vegetation: their modules take no gullies inline, see renderer::planet_for)
+                let plv = plv.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF);
                 let full = format!("{}
 {plv}
 {}

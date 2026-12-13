@@ -17,12 +17,12 @@ use glam::{Vec2, Vec3};
 /// Seed of the gully lattices (xor the body's seed).
 pub const GULLY_SEED: u32 = 0x6a11e5;
 
-/// The gullies at p: (metres to add to the height, the gradient of that per metre, body space, along the ground).
-/// `g`: the slope of the land so far (metres per metre, along the ground: `erosion3g` of the hill layers),
-/// `lmin`: the detail limit (0: every order; orders whose spacing is under twice it fade out).
-/// Twin of gully in planet.wgsl.
+/// The gullies at p, order by order (128, 64, 32 and 16 m apart): metres to add to the height. `g`: the slope of the
+/// land so far, divided by the relief (metres per metre, along the ground: `erosion3g` of the hill layers). The terrain
+/// draws far orders faded out (see gully_fade in planet.wgsl) and bakes them per node (gully_bake.wgsl); the orders
+/// do not depend on that fade, so the bake does not depend on the camera. Twin of gully in planet.wgsl.
 #[allow(clippy::unreadable_literal)]
-pub fn gully(p: WPos, up: Vec3, g: Vec3, lmin: f32, seed: u32) -> (f32, Vec3) {
+pub fn gully(p: WPos, up: Vec3, g: Vec3, seed: u32) -> [f32; 4] {
     #[cfg(test)]
     if tests::OFF.load(std::sync::atomic::Ordering::Relaxed) {
         return Default::default();
@@ -31,14 +31,13 @@ pub fn gully(p: WPos, up: Vec3, g: Vec3, lmin: f32, seed: u32) -> (f32, Vec3) {
     // (none on level ground; full from a slope of one in ten, and no deeper past one in five)
     let st = smoothstep(0.02, 0.1, s) * s.min(0.2);
     if st <= 0.0 {
-        return (0.0, Vec3::ZERO);
+        return Default::default();
     }
     let ax = up.abs();
     let mx = ax.x.max(ax.y).max(ax.z);
     let rr = p.i.as_vec3().length();
     let mut sum = 0.0f32;
-    let mut dh = 0.0f32;
-    let mut dg = Vec3::splat(0.0);
+    let mut dh = [0.0f32; 4];
     for j in [0usize, 1, 2] {
         let wj = smoothstep(-300.0, 0.0, (ax[j] - mx) * rr);
         if wj <= 0.0 {
@@ -46,19 +45,10 @@ pub fn gully(p: WPos, up: Vec3, g: Vec3, lmin: f32, seed: u32) -> (f32, Vec3) {
         }
         let (a, b) = ((j + 1) % 3, (j + 2) % 3);
         let mut gg = Vec2::new(g[a], g[b]);
-        let mut hj = 0.0f32;
-        let mut gj = Vec2::splat(0.0);
         let mut qo = 1.0;
         for o in [0u32, 1, 2, 3] {
             let n = 7 - o;
             let cs = (1u32 << n) as f32;
-            let mut wo = 1.0;
-            if lmin > 0.0 {
-                wo = (cs / lmin - 2.0).clamp(0.0, 1.0);
-            }
-            if wo <= 0.0 {
-                break;
-            }
             let (c3, f3) = crate::procgen::lattice(p, 1, n, glam::IVec3::ZERO);
             let c = glam::IVec2::new(c3[a], c3[b]);
             let f = Vec2::new(f3[a], f3[b]);
@@ -79,27 +69,15 @@ pub fn gully(p: WPos, up: Vec3, g: Vec3, lmin: f32, seed: u32) -> (f32, Vec3) {
             // (a narrow bed and broad round ribs: the root of the wave, from 0 in the bed to 1 on the rib)
             let r = (0.5 + 0.5 * acc.x / m + 0.08).sqrt();
             // (depth: a sixth of the spacing on a slope of one in five, each order 0.6 of the one before)
-            let d = 0.5 * cs * st * wo * qo;
+            let d = 0.5 * cs * st * qo;
             qo *= 0.6;
-            hj += d * (2.0 * r - 1.3);
-            let go = dir * (-6.2831853 * d * acc.y / (m * cs * 2.0 * r));
-            gj += go;
-            gg += go;
+            dh[o as usize] += wj * d * (2.0 * r - 1.3);
+            // (the next order runs down the slope with this one in it)
+            gg += dir * (-6.2831853 * d * acc.y / (m * cs * 2.0 * r));
         }
         sum += wj;
-        dh += wj * hj;
-        dg += wj * back(gj, a, b);
     }
-    let dg = dg / sum;
-    (dh / sum, dg - up * dg.dot(up))
-}
-
-/// The face plane's two components back in 3D (gully_back in planet.wgsl).
-fn back(v: Vec2, a: usize, b: usize) -> Vec3 {
-    let mut e = Vec3::ZERO;
-    e[a] = v.x;
-    e[b] = v.y;
-    e
+    dh.map(|h| h / sum)
 }
 
 #[cfg(test)]

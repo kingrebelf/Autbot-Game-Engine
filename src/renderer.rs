@@ -20,6 +20,15 @@ pub const MAX_STAMPS: usize = 128;
 pub const VARY_SIZE: u64 = (8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4 * 16) as u64;
 pub const PLANETS_SIZE: u64 = 8 * 272 + 96 * 64 + 64 + 16 + 8 * (crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4 * 16) as u64 + (crate::biomes::GRID * crate::biomes::GRID * 16) as u64; // (ground agent) + climate fields per body, the biome table, the terrain shape fields and one per-biome shape table
 const MAX_NODES: usize = 8192;
+/// (vegetation) The gully bake (gully_bake.wgsl): nodes kept at a time, texels a node (its 33 x 33 grid), where the
+/// texels start in the table (after a place for each of MAX_NODES terrain and MAX_NODES shadow nodes, four to an
+/// entry), and the largest grid cell of a node that gets them: a node with wider cells is drawn too far off for any
+/// gully to show (gully_fade in planet.wgsl: none from 8 km; a node 32 cells wide is drawn from 3 widths away).
+const GULLY_SLOTS: usize = 1536;
+const GULLY_TEXELS: usize = 33 * 33;
+const GULLY_TEXELS_AT: usize = 2 * MAX_NODES / 4;
+const GULLY_NO_SLOT: u32 = u32::MAX;
+const GULLY_MAX_CELL: f32 = 70.0;
 const MAX_GLYPHS: usize = 16384;
 /// side of the minimap texture: the most cells a minimap can have
 pub const MINIMAP_TEX: u32 = 192;
@@ -380,6 +389,13 @@ pub struct Renderer {
     bake_nodes_buf: wgpu::Buffer,
     bg_shape_bake: Option<wgpu::BindGroup>,
     shape_slots: crate::shape::BakeSlots,
+    // (vegetation) the gullies baked per node, see gully_bake.wgsl and Renderer::gully_slot_nodes
+    gully_data: wgpu::Buffer,
+    gbake_nodes_buf: wgpu::Buffer,
+    gbake_slots_buf: wgpu::Buffer,
+    bg_gully_bake: wgpu::BindGroup,
+    p_gully_bake: wgpu::ComputePipeline,
+    gully_slots: crate::shape::BakeSlots,
     // grass
     tuft_buf: wgpu::Buffer,
     bg_grass_r: wgpu::BindGroup,
@@ -487,11 +503,26 @@ pub const DELTA_ON: &str = "override DELTA_CODE: bool = true;";
 pub const DELTA_OFF: &str = "const DELTA_CODE: bool = false;";
 pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("DELTA_CODE", 0.0), ("WATER_FX", 0.0)];
 
+/// (vegetation) planet.wgsl for a module of `src`: the terrain's and the water's take no gullies inline (GULLY_INLINE
+/// made a const false, which removes the code): the terrain reads them baked per node (gully_bake.wgsl), the water's
+/// bed has none.
+pub const GULLY_INLINE_ON: &str = "const GULLY_INLINE: bool = true;";
+pub const GULLY_INLINE_OFF: &str = "const GULLY_INLINE: bool = false;";
+fn planet_for(src: &str) -> String {
+    let planet = include_str!("../shaders/planet.wgsl");
+    assert!(planet.contains(GULLY_INLINE_ON), "planet.wgsl lost its GULLY_INLINE switch");
+    if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") {
+        planet.replace(GULLY_INLINE_ON, GULLY_INLINE_OFF)
+    } else {
+        planet.to_string()
+    }
+}
+
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
     let full = if with_common { format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -505,7 +536,7 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
-    let mut planet = include_str!("../shaders/planet.wgsl").to_string();
+    let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
     if !volc {
         planet = planet.replace(VOLC_ON, VOLC_OFF);
@@ -960,13 +991,19 @@ impl Renderer {
         let bgl_storage_w = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("storage w"), entries: &[storage_entry(0, false, cs)] });
         let one = |b: &wgpu::Buffer, l: &wgpu::BindGroupLayout| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
         // (ground agent) terrain and water nodes come with the table of baked shape multipliers (a stand-in until a shaped body is drawn)
-        let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX)] });
+        let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX), storage_entry(2, true, wgpu::ShaderStages::VERTEX)] });
+        // (vegetation) the gullies baked per node (gully_at in terrain.wgsl): the drawn nodes' places, then the texels
+        let gully_data = buf(&device, "gully bake", ((GULLY_TEXELS_AT + GULLY_SLOTS * GULLY_TEXELS) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let bgl_gully_bake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gully bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs)] });
+        let gbake_nodes_buf = buf(&device, "gully bake nodes", ((GULLY_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let gbake_slots_buf = buf(&device, "gully bake slots", ((GULLY_SLOTS + 1) * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let bg_gully_bake = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("gully bake bg"), layout: &bgl_gully_bake, entries: &[wgpu::BindGroupEntry { binding: 0, resource: gbake_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: gbake_slots_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 2, resource: gully_data.as_entire_binding() }] });
         let bgl_shape_bake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shape bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, false, cs)] });
         let bake_nodes_buf = buf(&device, "bake nodes", ((crate::shape::BAKE_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let shape_stand_in = buf(&device, "shape bake (none)", 64, wgpu::BufferUsages::STORAGE);
-        let bg_terrain = Self::nodes_bg(&device, &bgl_nodes, &nodes_buf, &shape_stand_in);
-        let bg_terrain_shadow = Self::nodes_bg(&device, &bgl_nodes, &shadow_nodes_buf, &shape_stand_in);
-        let bg_water = Self::nodes_bg(&device, &bgl_nodes, &water_nodes_buf, &shape_stand_in);
+        let bg_terrain = Self::nodes_bg(&device, &bgl_nodes, &nodes_buf, &shape_stand_in, &gully_data);
+        let bg_terrain_shadow = Self::nodes_bg(&device, &bgl_nodes, &shadow_nodes_buf, &shape_stand_in, &gully_data);
+        let bg_water = Self::nodes_bg(&device, &bgl_nodes, &water_nodes_buf, &shape_stand_in, &gully_data);
 
         // --- grass
         let tuft_cap = 600 * 600;
@@ -1082,6 +1119,8 @@ impl Renderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
         };
         let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
+        let m_gully_bake = module(&device, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true);
+        let p_gully_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_gully_bake)]), &m_gully_bake, "bake");
         let p_grass_prep = [compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep"), compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass_s, "prep")];
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
@@ -1261,6 +1300,12 @@ impl Renderer {
             bake_nodes_buf,
             bg_shape_bake: None,
             shape_slots: crate::shape::BakeSlots::new(crate::shape::BAKE_SLOTS),
+            gully_data,
+            gbake_nodes_buf,
+            gbake_slots_buf,
+            bg_gully_bake,
+            p_gully_bake,
+            gully_slots: crate::shape::BakeSlots::new(GULLY_SLOTS),
             tuft_buf,
             bg_grass_r,
             bg_grass_w,
@@ -1416,8 +1461,49 @@ impl Renderer {
         })
     }
 
-    fn nodes_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nodes bg"), layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nodes.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: shape.as_entire_binding() }] })
+    fn nodes_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nodes bg"), layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nodes.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: shape.as_entire_binding() }, wgpu::BindGroupEntry { binding: 2, resource: gully.as_entire_binding() }] })
+    }
+
+    /// (vegetation) Everything a node's bake depends on: the bodies without the parts that follow the camera (centre,
+    /// rotation, camera position), the layers, the biome and shape tables (as the shape bake keys them).
+    fn bake_state(planets: &[u8]) -> u64 {
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        for b in 0..8 {
+            let body = &planets[b * 272..(b + 1) * 272];
+            for o in [12, 28, 44, 60, 76, 92] {
+                std::hash::Hash::hash(&body[o..o + 4], &mut hs);
+            }
+            std::hash::Hash::hash(&body[96..], &mut hs);
+        }
+        let after_bodies = 8 * 272;
+        let layers_end = after_bodies + 96 * 64;
+        std::hash::Hash::hash(&planets[after_bodies..layers_end], &mut hs);
+        std::hash::Hash::hash(&planets[layers_end + 64 + 16..], &mut hs);
+        std::hash::Hasher::finish(&hs) | 1
+    }
+
+    /// (vegetation) The places of `nodes` in the gully bake (gully_at in terrain.wgsl): the near nodes, where a gully
+    /// can show, get one; the new ones go to `bake`.
+    fn gully_slot_nodes(slots: &mut crate::shape::BakeSlots, nodes: &[Node], bake: &mut Vec<(Node, u32)>) -> Vec<u32> {
+        nodes
+            .iter()
+            .map(|n| {
+                if n.cell > GULLY_MAX_CELL {
+                    return GULLY_NO_SLOT;
+                }
+                let key = [n.info & 0xffff, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
+                match slots.slot(key) {
+                    Some((slot, new)) => {
+                        if new {
+                            bake.push((*n, slot));
+                        }
+                        slot
+                    }
+                    None => GULLY_NO_SLOT,
+                }
+            })
+            .collect()
     }
 
     /// (ground agent) Give every node of a shaped body its place in the table of baked shape multipliers
@@ -1856,9 +1942,9 @@ impl Renderer {
         if f.shaped && f.planets.len() as u64 == PLANETS_SIZE {
             if self.bg_shape_bake.is_none() {
                 let table = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("shape bake"), size: (crate::shape::BAKE_SLOTS * crate::shape::BAKE_ROW * crate::shape::BAKE_ROW * 16) as u64, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-                self.bg_terrain = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.nodes_buf, &table);
-                self.bg_terrain_shadow = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.shadow_nodes_buf, &table);
-                self.bg_water = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.water_nodes_buf, &table);
+                self.bg_terrain = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.nodes_buf, &table, &self.gully_data);
+                self.bg_terrain_shadow = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.shadow_nodes_buf, &table, &self.gully_data);
+                self.bg_water = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.water_nodes_buf, &table, &self.gully_data);
                 self.bg_shape_bake = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shape bake bg"), layout: &self.bgl_shape_bake, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.bake_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: table.as_entire_binding() }] }));
             }
             // everything the multipliers depend on: the bodies without the parts that follow the camera
@@ -1900,6 +1986,28 @@ impl Renderer {
         }
         if n_wnodes > 0 {
             q.write_buffer(&self.water_nodes_buf, 0, bytemuck::cast_slice(wnodes_up));
+        }
+        // (vegetation) the near nodes' places in the gully bake (terrain's, then shadows'), and those to bake this frame
+        let mut gbake: Vec<(Node, u32)> = vec![];
+        if f.planets.len() as u64 == PLANETS_SIZE {
+            self.gully_slots.begin_frame(Self::bake_state(f.planets));
+            let t = Self::gully_slot_nodes(&mut self.gully_slots, &nodes_up[..n_nodes], &mut gbake);
+            let sh = Self::gully_slot_nodes(&mut self.gully_slots, &snodes_up[..n_snodes], &mut gbake);
+            if !t.is_empty() {
+                q.write_buffer(&self.gully_data, 0, bytemuck::cast_slice(&t));
+            }
+            if !sh.is_empty() {
+                q.write_buffer(&self.gully_data, (MAX_NODES * 4) as u64, bytemuck::cast_slice(&sh));
+            }
+            if !gbake.is_empty() {
+                // (the list ends with a node without a place, see gully_bake.wgsl)
+                let mut nodes: Vec<Node> = gbake.iter().map(|b| b.0).collect();
+                let mut slots: Vec<u32> = gbake.iter().map(|b| b.1).collect();
+                nodes.push(nodes[0]);
+                slots.push(GULLY_NO_SLOT);
+                q.write_buffer(&self.gbake_nodes_buf, 0, bytemuck::cast_slice(&nodes));
+                q.write_buffer(&self.gbake_slots_buf, 0, bytemuck::cast_slice(&slots));
+            }
         }
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
@@ -2008,6 +2116,13 @@ impl Renderer {
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(1, bg, &[]);
                 cpass.dispatch_workgroups((bake.len() * crate::shape::BAKE_ROW * crate::shape::BAKE_ROW).div_ceil(64) as u32, 1, 1);
+            }
+            // (vegetation) the gullies of the near nodes that are new this frame (counted with "grass prep" too)
+            if !gbake.is_empty() {
+                cpass.set_pipeline(&self.p_gully_bake);
+                cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                cpass.set_bind_group(1, &self.bg_gully_bake, &[]);
+                cpass.dispatch_workgroups((gbake.len() * GULLY_TEXELS).div_ceil(64) as u32, 1, 1);
             }
         }
         // shadow cascades

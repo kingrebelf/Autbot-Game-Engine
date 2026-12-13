@@ -1741,7 +1741,7 @@ impl BodyData {
         // as rugged ground for the shape field (so the broad land and the biomes do not see them), and like the broken
         // crests there are none under a slope cap, which could not hold them.
         if gks > 0.0 && cap >= 3 && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
-            let (gd, _) = crate::gully::gully(p, up, gs / gks, 0.0, self.seed ^ crate::gully::GULLY_SEED);
+            let gd: f32 = crate::gully::gully(p, up, gs / gks, self.seed ^ crate::gully::GULLY_SEED).iter().sum();
             let d = gks * gd * (1.0 - rcut) * (1.0 - alp.clamp(0.0, 1.0)) * smoothstep(self.sea_level, self.sea_level + 60.0 * gks, h);
             h += d;
             s.hr += d;

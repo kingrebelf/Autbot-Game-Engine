@@ -725,15 +725,19 @@ fn broad_slope(first: u32, upto: u32, p: WPos) -> vec3f {
 // ----------------------------------------------------------------- gullies
 // Gullies that drain as a network: four orders from 128 m apart to 16 m, each a phasor stripe noise across the
 // slope of the ground as it stands with the orders before it, so a finer gully turns down the wall of a coarser one
-// and ends in its bed. See src/gully.rs. Returns (metres to add, its gradient per metre along the ground).
-// `g`: the slope of the hill layers so far (erosion3g). Orders under twice the detail limit (g_lmin) fade out.
-// Twin of gully::gully.
+// and ends in its bed. See src/gully.rs. Returns the metres each order adds (h) and how much of each order's bed the
+// place is (bed, 0..1, for the ground's colour). `g`: the slope of the hill layers so far over the relief (erosion3g).
+// Twin of gully::gully. The terrain's vertex shader does not hold it: it reads the orders baked per node
+// (gully_bake.wgsl, GULLY_INLINE off in its modules); everything else works them out here.
 const GULLY_SEED: u32 = 0x6a11e5u;
-// (how much of a gully's bed the place is, 0..1, the strongest order's, for the ground's colour: set by gully, which
-// does not clear it; GPU only)
+// (made `const GULLY_INLINE: bool = false;` in the modules of the terrain and the water by renderer::module_planet:
+// a const, not an override, so that the code is not there at all)
+const GULLY_INLINE: bool = true;
+struct GullyOut { h: vec4f, bed: vec4f };
+// (how much of a gully's bed the place is, 0..1, for the ground's colour: set by the terrain's vertex; GPU only)
 var<private> g_gbed: f32 = 0.0;
-// (the terrain's vertex shader sets g_gully_defer: terrain_layers then leaves the gullies out and keeps what they need,
-// the slope g_gully_g and the share g_gully_k, for gully_late, so that its shadow path holds one copy of them, not three)
+// (g_gully_defer, set by the gully bake: terrain_layers then leaves the gullies out and keeps the slope they need,
+// g_gully_g; in the modules without GULLY_INLINE it always does. Either way it keeps their share g_gully_k)
 var<private> g_gully_defer: bool = false;
 var<private> g_gully_g: vec3f = vec3f(0.0);
 var<private> g_gully_k: f32 = 0.0;
@@ -742,45 +746,40 @@ fn gully_on(b: u32) -> bool {
     let sc = PL.bodies[b].shape0;
     return !(sc.x != 0.0 && sc.w < 15.9);
 }
+// (how much of each order is drawn: those under twice the detail limit fade out)
+fn gully_fade() -> vec4f {
+    if (g_lmin <= 0.0) { return vec4f(1.0); }
+    return clamp(vec4f(128.0, 64.0, 32.0, 16.0) / g_lmin - 2.0, vec4f(0.0), vec4f(1.0));
+}
 fn gully_bed(r: f32, st: f32) -> f32 { return (1.0 - smoothstep(0.35, 0.75, r)) * smoothstep(0.01, 0.04, st); }
 // (the face's two axes without indexing a vector by a variable, which a GPU may do through memory: face j's axes
 // are the two after it, (j+1)%3 and (j+2)%3)
 fn gully_ax(v: vec3f, j: u32) -> f32 { return select(select(v.z, v.y, j == 1u), v.x, j == 0u); }
 fn gully_uv(v: vec3f, j: u32) -> vec2f { return select(select(v.xy, v.zx, j == 1u), v.yz, j == 0u); }
 fn gully_uvi(v: vec3i, j: u32) -> vec2i { return select(select(v.xy, v.zx, j == 1u), v.yz, j == 0u); }
-fn gully_back(v: vec2f, j: u32) -> vec3f { return select(select(vec3f(v, 0.0), vec3f(v.y, 0.0, v.x), j == 1u), vec3f(0.0, v), j == 0u); }
-fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> vec4f {
+fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> GullyOut {
     let s = length(g);
     // (none on level ground; full from a slope of one in ten, and no deeper past one in five)
     let st = smoothstep(0.02, 0.1, s) * min(s, 0.2);
     if (st <= 0.0) {
-        return vec4f(0.0);
+        return GullyOut();
     }
     let ax = abs(up);
     let mx = max(max(ax.x, ax.y), ax.z);
     let rr = length(vec3f(p.i));
     var sum = 0.0;
-    var dh = 0.0;
-    var dg = vec3f(0.0);
+    var dh = vec4f(0.0);
+    var bd: vec4f;
     for (var j = 0u; j < 3u; j++) {
         let wj = smoothstep(-300.0, 0.0, (gully_ax(ax, j) - mx) * rr);
         if (wj <= 0.0) {
             continue;
         }
         var gg = gully_uv(g, j);
-        var hj = 0.0;
-        var gj = vec2f(0.0);
         var qo = 1.0;
         for (var o = 0u; o < 4u; o++) {
             let n = 7u - o;
             let cs = f32(1u << n);
-            var wo = 1.0;
-            if (g_lmin > 0.0) {
-                wo = clamp(cs / g_lmin - 2.0, 0.0, 1.0);
-            }
-            if (wo <= 0.0) {
-                break;
-            }
             let lt = lattice(p, 1, n, vec3i(0));
             let c = gully_uvi(lt.c, j);
             let f = gully_uv(lt.f, j);
@@ -801,21 +800,17 @@ fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> vec4f {
             let m = max(length(acc), 0.5);
             // (a narrow bed and broad round ribs: the root of the wave, from 0 in the bed to 1 on the rib)
             let r = sqrt(0.5 + 0.5 * acc.x / m + 0.08);
+            bd[o] = max(bd[o], gully_bed(r, st) * qo);
             // (depth: a sixth of the spacing on a slope of one in five, each order 0.6 of the one before)
-            g_gbed = max(g_gbed, gully_bed(r, st) * qo * wo);
-            let d = 0.5 * cs * st * wo * qo;
+            let d = 0.5 * cs * st * qo;
             qo *= 0.6;
-            hj += d * (2.0 * r - 1.3);
-            let go = dir * (-6.2831853 * d * acc.y / (m * cs * 2.0 * r));
-            gj += go;
-            gg += go;
+            dh[o] += wj * d * (2.0 * r - 1.3);
+            // (the next order runs down the slope with this one in it)
+            gg += dir * (-6.2831853 * d * acc.y / (m * cs * 2.0 * r));
         }
         sum += wj;
-        dh += wj * hj;
-        dg += wj * gully_back(gj, j);
     }
-    dg = dg / sum;
-    return vec4f(dh / sum, dg - up * dot(dg, up));
+    return GullyOut(dh / sum, bd);
 }
 
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
@@ -1409,17 +1404,18 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     // the gullies (gully), after the rivers and under their share; not on an alpine range, nor under the sea, nor under
     // a slope cap; scaled by the relief (gks) and counted as rugged ground (see height_layers_raw in procgen.rs)
     g_gully_k = 0.0;
+    g_gully_g = vec3f(0.0);
     if (gks > 0.0 && g_octcap >= 3u && gully_on(b)) {
-        let gk = gks * (1.0 - rcut) * (1.0 - clamp(g_alp, 0.0, 1.0)) * smoothstep(sea, sea + 60.0 * gks, h);
-        if (g_gully_defer) {
-            g_gully_g = gs / gks;
-            g_gully_k = gk;
-        } else {
-            let gd = gully(p, up, gs / gks, body_seed(b) ^ GULLY_SEED).x * gk;
-            h += gd;
-            s.hr += gd;
-            s.rug += gd;
-            s.rug_r += gd;
+        g_gully_k = gks * (1.0 - rcut) * (1.0 - clamp(g_alp, 0.0, 1.0)) * smoothstep(sea, sea + 60.0 * gks, h);
+        g_gully_g = gs / gks;
+        if (GULLY_INLINE) {
+            if (!g_gully_defer) {
+                let gd = dot(gully(p, up, g_gully_g, body_seed(b) ^ GULLY_SEED).h, gully_fade()) * g_gully_k;
+                h += gd;
+                s.hr += gd;
+                s.rug += gd;
+                s.rug_r += gd;
+            }
         }
     }
     // (the broken crests: see crest_breakup)
