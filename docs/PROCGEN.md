@@ -180,7 +180,7 @@ near) takes the same lean pipeline built from a module with the deltas but witho
 4 to 6; one near a volcano too takes the full one), and so do its shadow cascades; its water takes the full water
 pipeline; the terrain works the fan out at a vertex only and pulls the two neighbours it reads for the normal to the
 same height (one call instead of three: the code cost even where it did not run); the plume is worked out only for
-the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info (since karst, 17 to 29: bit 30 marks the nodes karst can reach). Lake deltas: where a river enters a lake (the broad land under the sea's level, so the lake's bed; lakes share the sea's level) the same code builds the fan at lake level from the river layer's ground (`delta_reach`'s `h`) instead of the broad land: a fan a third as long (`wk` 0.3), its bars standing 0.45 ks higher (no tide; the reeds stand on them) and only a quarter of the plume. `delta_clear` accepts a node in the lake band too (`River::hpre` near the water), and a delta river's reach is at least 360 m. Not done: a lake fan takes mangroves in the tropics (the biome code has no lake flag), a lowland river near lake level can get a narrow marsh ribbon, lake fans are small (a few hundred metres), a fan where the river line runs along
+the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info (since karst, 17 to 29: bit 30 marks the nodes karst can reach). Lake deltas: where a river enters a lake (the broad land under the sea's level, so the lake's bed; lakes share the sea's level) the same code builds the fan at lake level from the river layer's ground (`delta_reach`'s `h`) instead of the broad land: a narrower fan (`wk` 0.3; on a likely big lake, where the broad land is low, 8 to 24 ks above the water, up to 0.57, and its apex up to 5 ks above the water instead of 2.5, so the fan is about twice the area; `lb` in `delta_reach`), its bars standing 0.45 ks higher (no tide; the reeds stand on them) and only a quarter of the plume. `delta_clear` accepts a node in the lake band too (`River::hpre` near the water), and a delta river's reach is at least 540 m. Not done: a lake fan takes mangroves in the tropics (the biome code has no lake flag), a lowland river near lake level can get a narrow marsh ribbon, lake fans are still small (a few hundred metres; the lake's size is guessed from the broad land, not measured), a fan where the river line runs along
 the coast is still a long narrow strip (its sides now sway and fray), the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
@@ -431,8 +431,11 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
     110 m high, that rise and fall over kilometres and end or join their neighbours: the zero lines of a noise
     stretched eightfold along the polar axis (`wind_stretch`), bent by a finer one. One side of each crest is
     drawn in to under half the other's width, a steep slip face under the crest (which side changes from dune to dune).
-  - star dunes (winds from all round): great mounds some four kilometres apart, up to 200 m high, with steep
-    sharp arms (the zero lines of a 2 km noise) that wander out from the peak and join the next.
+  - star dunes (winds from all round): great mounds some four kilometres apart, up to 250 m high, with steep
+    sharp arms (the zero lines of two 2 km noises, which cross, so arms meet in peaks) that wander out from the peak
+    and join the next. Each arm is a ridge with a slip face, as the linear dunes have (one side drawn in to under
+    half the other's width), and the arms carry the height down the mound's flanks, so a star dune is a peaked star
+    of sharp crests rather than a dome. The terrain nodes an erg reaches allow for 250 m of dune.
   The transverse dunes cover the whole erg and ride the flanks of the linear and star megadunes (compound
   dunes), so the crests stay crisp close up and the big forms show from afar. Dunes stay off the shore and out of river cuts, and there are none within 5 km of the equator. Far grids fade
   each kind into its mean height once their cells are too coarse for it (the transverse ones from about 7 km, the

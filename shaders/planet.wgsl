@@ -594,11 +594,18 @@ fn delta_ground(b: u32, h: f32) -> f32 {
 fn delta_reach(l: Layer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, seed: u32, umax: f32) -> vec3f {
     let ks = l.x.x;
     let u0 = (sea + 5.0 * ks - land) / (12.6 * ks);
-    // (a lake's fan, on its own shore: see delta.rs)
+    // (a lake's fan, on its own shore, from where the ground stands above the water to where the lake bed lies 5 ks under it.
+    // `lb`: how big the lake is likely to be, see delta.rs: where the broad land is low, 8 to 24 ks above the water.
+    // A big lake's fan begins up to 5 ks above the water and is up to 855 m wide (under 880 m: delta_cut tells a lake's fan by it)
     let lk = u0 < -0.05;
-    let u = select(u0, (sea + 2.5 * ks - h) / (7.5 * ks), lk);
-    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest)
-    let wk = select(1.8, 0.3, lk);
+    let lb = 1.0 - smoothstep(8.0, 24.0, (land - sea) / ks);
+    let u = select(u0, (sea + (2.5 + 2.5 * lb) * ks - h) / ((7.5 + 2.5 * lb) * ks), lk);
+    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest; a lake's
+    // 150 to 450 m, or to 855 m on a big lake)
+    var wk = 1.8;
+    if (lk) {
+        wk = 0.3 + 0.27 * lb;
+    }
     if (!DELTA_CODE || g_delta_off || mf <= 0.0 || l.v.x <= 0.0 || u < -0.05 || u > umax) {
         return vec3f(0.0, 0.0, u);
     }
@@ -621,9 +628,9 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
         let off = max(u - 0.6, 0.0);
         // (the plume keeps its width from before the sea's fans were widened, see delta.rs)
         var wp = wm;
-        if (wm >= 480.0) { wp = wm / 1.8; }
+        if (wm >= 880.0) { wp = wm / 1.8; }
         ap = sd0 - drift * wp * 1.2 * off;
-        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * f32(wm < 480.0));
+        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * f32(wm < 880.0));
     }
     if (abs(side) > 1.0e8) {
         return vec4f(0.0, h, ap, plume);
@@ -660,7 +667,7 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
     let levee = smoothstep(wcl, 1.5 * wcl, dm) * (1.0 - smoothstep(1.5 * wcl, 4.0 * wcl, dm));
     let old = vnoise_d(vec2f(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27u).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
-    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * clamp(u, 0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * f32(wm < 480.0));
+    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * clamp(u, 0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * f32(wm < 880.0));
     let tgt = bar + (sea - 1.8 * ks - bar) * ch;
     return vec4f(fan, tgt, ap, plume);
 }
@@ -1736,13 +1743,21 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
                 add += lin_w * hl * s2;
             }
             if (star_w > 0.0) {
+                // (vegetation) two crossing sets of arms, each a ridge with a slip face, see field_extra
                 let sa = vnoise3(p, 1, 12u, seed ^ 0xe767u).x;
                 let sb = vnoise3(p, 1, 11u, seed ^ 0xe768u).x + 0.4 * vnoise3(p, 1, 10u, seed ^ 0xe769u).x;
+                let sc = vnoise3(p, 1, 11u, seed ^ 0xe76au).x;
                 let mound = smoothstep(-0.3, 0.6, sa);
-                let arm = 1.0 - min(abs(sb) * (1.0 / 0.45), 1.0);
+                var ab = sb * 0.8;
+                if (sb > 0.0) { ab = sb * 1.8; }
+                var ac = sc * 0.8;
+                if (sc < 0.0) { ac = sc * 1.8; }
+                let a1 = 1.0 - min(abs(ab) * (1.0 / 0.3), 1.0);
+                let a3 = 1.0 - min(abs(ac) * (1.0 / 0.3), 1.0);
+                let arm = max(a1, 0.85 * a3);
                 var a2 = arm * arm;
                 if (keep_l > f32(0)) { a2 = mix(f32(1) / f32(7), a2, clamp(f32(1000) / keep_l - f32(1), f32(0), f32(1))); }
-                add += star_w * d * (50.0 + 150.0 * ea) * mound * (0.25 * mound + 0.75 * a2);
+                add += star_w * d * (60.0 + 190.0 * ea) * mound * (2.0 - mound) * (0.15 + 0.85 * a2);
             }
             o += add;
             // (for the ground's colour: an erg here, and how much of a dune; between them the flats)

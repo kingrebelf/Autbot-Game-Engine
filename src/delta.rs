@@ -19,12 +19,19 @@ pub fn delta_reach(l: &GpuLayer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, 
     let ks = l.x[0];
     let u0 = (sea + 5.0 * ks - land) / (12.6 * ks);
     // a lake: the broad land stands above where a sea's fan begins, but the ground itself comes down to the water
-    // (the lakes share the sea's level): a fan a third as wide on the lake's own shore, from where the ground stands
-    // two and a half ks above the water to where the lake bed lies 5 ks under it
+    // (the lakes share the sea's level): a narrower fan on the lake's own shore, from where the ground stands
+    // two and a half ks above the water to where the lake bed lies 5 ks under it. `lb`: how big the lake is likely
+    // to be: where the broad land is low, 8 to 24 ks above the water, the ground dips under the water over a wide area.
+    // A big lake's fan begins up to 5 ks above the water and is up to 855 m wide (under 880 m: delta_cut tells a lake's fan by it)
     let lk = u0 < -0.05;
-    let u = if lk { (sea + 2.5 * ks - h) / (7.5 * ks) } else { u0 };
-    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest)
-    let wk = if !lk { 1.8 } else { 0.3 };
+    let lb = 1.0 - smoothstep(8.0, 24.0, (land - sea) / ks);
+    let u = if lk { (sea + (2.5 + 2.5 * lb) * ks - h) / ((7.5 + 2.5 * lb) * ks) } else { u0 };
+    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest; a lake's
+    // 150 to 450 m, or to 855 m on a big lake)
+    let mut wk = 1.8;
+    if lk {
+        wk = 0.3 + 0.27 * lb;
+    }
     if mf <= 0.0 || l.v[0] <= 0.0 || u < -0.05 || u > umax {
         return (0.0, 0.0, u);
     }
@@ -49,9 +56,9 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let drift = (2.0 * vnoise3(p, 1, 14, seed ^ 0xde28).x).clamp(-1.0, 1.0);
     let off = (u - 0.6).max(0.0);
     // (the plume keeps the width it had before the sea's fans were widened: its reach sets the nodes' bounds)
-    let wp = if wm >= 480.0 { wm / 1.8 } else { wm };
+    let wp = if wm >= 880.0 { wm / 1.8 } else { wm };
     let ap = sd0 - drift * wp * 1.2 * off;
-    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * ((wm < 480.0) as i32 as f32)) * pres;
+    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * ((wm < 880.0) as i32 as f32)) * pres;
     if side.abs() > 1.0e8 {
         return (0.0, h, ap, plume);
     }
@@ -112,7 +119,7 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     let old = crate::noise::vnoise_d(glam::Vec2::new(c * 7.0 + 0.6 * b1 + 1.2 * o2, u * 2.6 + 0.2 * b1), seed ^ 0xde27).x;
     let lag = smoothstep(0.35, 0.6, old + 0.2 * b2) * (1.0 - ch) * smoothstep(0.15, 0.35, u);
     // (a lake's bars stand a little higher: no tide, the reeds stand on them)
-    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * ((wm < 480.0) as i32 as f32));
+    let bar = sea + ks * (0.55 + 0.2 * b1 + 0.12 * b2 - 0.35 * u.clamp(0.0, 1.0) + 0.3 * levee - 1.5 * lag + 0.45 * ((wm < 880.0) as i32 as f32));
     let tgt = bar + (sea - 1.8 * ks - bar) * ch;
     (fan, tgt, ap, plume)
 }
@@ -160,7 +167,7 @@ mod tests {
                 found.push((lat, lon, 1.0));
                 let cp = body.climate.as_ref().map(|c| c.point(&body, p, d.as_vec3(), sea + 0.5));
                 let name = body.biome_name(p, d.as_vec3(), h, 0.0);
-                println!("delta {lat:.4},{lon:.4} h {:.2} {name} temp {:.2} moist {:.2}", h - sea, cp.map_or(0.0, |c| c.temp), cp.map_or(0.0, |c| c.moist));
+                println!("delta {lat:.4},{lon:.4} h {:.2} land {:.1} {name} temp {:.2} moist {:.2}", h - sea, rv.land - sea, cp.map_or(0.0, |c| c.temp), cp.map_or(0.0, |c| c.moist));
             }
         }
         for f in &found {

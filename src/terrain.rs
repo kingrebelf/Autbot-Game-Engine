@@ -253,11 +253,11 @@ impl Terrain {
                 lo = lo.min(v.base - 0.16 * v.h - 20.0);
             }
         }
-        // (an erg's dunes may reach the node: they stand up to 200 m between the nine points; and its pipelines
+        // (an erg's dunes may reach the node: they stand up to 250 m between the nine points (star dunes); and its pipelines
         // keep the dune code, which is compiled with the volcanoes')
         if d.erg_near(corners, &hts, arc) {
             volc = true;
-            hi += (30.0 + 0.15 * arc as f32).min(220.0);
+            hi += (30.0 + 0.15 * arc as f32).min(270.0);
         }
         // (and karst: towers up to 270 m high and pits 30 m deep, compiled with them too)
         let (karst, towers) = d.karst_near(corners, &hts, arc);
