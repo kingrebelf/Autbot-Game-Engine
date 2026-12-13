@@ -11,6 +11,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - From far off the gully beds read as ranker or stonier ground and the ribs as drier. The old far-field gully pattern,
   scattered grooves that never joined up, is gone.
 
+### Karst and caves
+- Limestone country with enough rain is karst: the ground is pitted with dolines, smooth bowls 30 to 80 m across, and
+  a few collapse sinkholes with sheer walls. In warm karst those are cenotes, flooded shafts of clear green-blue water.
+- In warm wet limestone, groups of steep limestone towers 70 to 220 m high with domed, wooded tops rise from the
+  plain.
+- Cave mouths: dark openings under an overhanging brow at the foot of cliffs, sinkhole and canyon walls and karst
+  towers, in limestone and in canyon-country sandstone: weathered grey rock with dark water stains down from the
+  brow and moss at the foot, a lopsided opening, the buttress flaring back into the wall. They are seen from outside; you
+  cannot walk in yet.
+- `query_terrain` reports `karst` (share, towers, the feature at the point and its relief) and `cave_mouths` within a
+  kilometre (position, facing, width, height, rock) for queries of up to 16 points.
+
 ### Collision as drawn and lake deltas
 - The fallen blocks round sea stacks and sea arches are solid: you stop at them, walk round them and can climb onto
   and stand on their tops.

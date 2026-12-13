@@ -770,6 +770,8 @@ pub struct Cell {
     pub stacks: Vec<crate::seastacks::Stack>,
     /// blocks fallen into the sea at the feet of the stacks and sea arches
     pub blocks: Vec<crate::seastacks::Block>,
+    /// (ground agent) cave mouths at the feet of the walls (caves.rs)
+    pub caves: Vec<crate::caves::Cave>,
 }
 
 /// Everything a cell holds (the same every time for the same body and edits).
@@ -777,6 +779,7 @@ pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -
     let mut c = Cell::default();
     c.arches.extend(cell_arch(key, depth, body, stamps));
     crate::seastacks::cell_coast(key, depth, body, stamps, &mut c);
+    crate::caves::cell_caves(key, depth, body, stamps, &mut c.caves);
     c
 }
 
@@ -807,15 +810,45 @@ pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stam
             }
         }
     }
-    let mut rocks: Vec<Arch> = vec![];
-    for k in keys {
-        rocks.extend(cell_rocks(k, cdepth, body, stamps).arches);
+    // (ground agent) nothing grows in the water of a cenote (shape.rs, field_extra): where the tile is in warm karst,
+    // the plants whose spot is on one's floor go
+    let up = geo.frame.col(1);
+    if let Some((k, t, _, _)) = body.karst_at(WPos::from_d(up * r), up.as_vec3()) {
+        if t > 0.1 {
+            let seed = body.seed ^ 0xca55;
+            out.retain(|inst| {
+                let p = WPos::from_d(geo.frame * Vec3::from(inst.pos).as_dvec3() + geo.origin);
+                let dc = crate::shape::karst_cell(p, 7, seed);
+                !(dc.w < 0.125 && dc.y < 0.8 * k && dc.x < 0.9 * (0.12 + 0.2 * dc.z))
+            });
+        }
     }
-    if rocks.is_empty() {
+    let mut rocks: Vec<Arch> = vec![];
+    let mut caves: Vec<crate::caves::Cave> = vec![];
+    for k in keys {
+        let c = cell_rocks(k, cdepth, body, stamps);
+        rocks.extend(c.arches);
+        caves.extend(c.caves);
+    }
+    if rocks.is_empty() && caves.is_empty() {
         return;
     }
     let to_body = |p: Vec3| geo.frame * p.as_dvec3() + geo.origin;
     let inv = geo.frame.transpose();
+    // (no plant grows out of a cave mouth's buttress or in front of its opening)
+    for c in &caves {
+        let (_, _, f) = c.dims();
+        // (the buttress flares to about 2 widths across where it runs into the wall)
+        let half_x = 2.0 * c.w + 1.0;
+        out.retain(|inst| {
+            if inst.arch() == ARCH_FAUNA {
+                return true;
+            }
+            let d = to_body(Vec3::from(inst.pos)) - c.base;
+            let (x, z) = (d.dot(c.ex) as f32, d.dot(c.ez) as f32);
+            !(x.abs() < half_x && z > -1.5 * c.w && z < f + 2.0 + 0.3 * c.w)
+        });
+    }
     for a in &rocks {
         let (hl, h, t) = a.dims();
         let apron = 2.5 + 0.06 * a.span;
@@ -976,6 +1009,11 @@ impl Arches {
     /// The fallen sea blocks within `dist` metres of `p` (body frame).
     pub fn near_blocks(&self, p: DVec3, dist: f64) -> Vec<crate::seastacks::Block> {
         self.cells.values().flat_map(|c| c.blocks.iter()).filter(|b| b.centre.distance(p) < dist).copied().collect()
+    }
+
+    /// (ground agent) The cave mouths within `dist` metres of `p` (body frame).
+    pub fn near_caves(&self, p: DVec3, dist: f64) -> Vec<crate::caves::Cave> {
+        self.cells.values().flat_map(|c| c.caves.iter()).filter(|c| c.base.distance(p) < dist).copied().collect()
     }
 
     pub fn count(&self) -> usize {

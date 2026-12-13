@@ -673,7 +673,9 @@ mod tests {
             assert!(pl.contains(crate::renderer::VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
             let dl = pl.replace(crate::renderer::VOLC_ON, crate::renderer::VOLC_OFF);
             let nv = dl.replace(crate::renderer::DELTA_ON, crate::renderer::DELTA_OFF);
-            for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("terrain", terrain, dl.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
+            assert!(pl.contains(crate::renderer::KARST_OFF), "planet.wgsl lost its KARST_CODE switch");
+            let ka = pl.replace(crate::renderer::KARST_OFF, crate::renderer::KARST_ON);
+            for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, ka.as_str(), [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("terrain", terrain, dl.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
                 let full = format!("{}
 {plv}
 {}
@@ -695,7 +697,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, 18);
+        assert_eq!(checked, 20);
     }
 
     /// The shader keeps its own copy of the relief table: it must be the one above, and the height

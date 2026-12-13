@@ -171,7 +171,7 @@ near) takes the same lean pipeline built from a module with the deltas but witho
 4 to 6; one near a volcano too takes the full one), and so do its shadow cascades; its water takes the full water
 pipeline; the terrain works the fan out at a vertex only and pulls the two neighbours it reads for the normal to the
 same height (one call instead of three: the code cost even where it did not run); the plume is worked out only for
-the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info. Lake deltas: where a river enters a lake (the broad land under the sea's level, so the lake's bed; lakes share the sea's level) the same code builds the fan at lake level from the river layer's ground (`delta_reach`'s `h`) instead of the broad land: a fan a third as long (`wk` 0.3), its bars standing 0.45 ks higher (no tide; the reeds stand on them) and only a quarter of the plume. `delta_clear` accepts a node in the lake band too (`River::hpre` near the water), and a delta river's reach is at least 360 m. Not done: a lake fan takes mangroves in the tropics (the biome code has no lake flag), a lowland river near lake level can get a narrow marsh ribbon, lake fans are small (a few hundred metres), a fan where the river line runs along
+the water's colour pass. On a shaped body the bake slots moved to bits 17 to 30 of a node's info (since karst, 17 to 29: bit 30 marks the nodes karst can reach). Lake deltas: where a river enters a lake (the broad land under the sea's level, so the lake's bed; lakes share the sea's level) the same code builds the fan at lake level from the river layer's ground (`delta_reach`'s `h`) instead of the broad land: a fan a third as long (`wk` 0.3), its bars standing 0.45 ks higher (no tide; the reeds stand on them) and only a quarter of the plume. `delta_clear` accepts a node in the lake band too (`River::hpre` near the water), and a delta river's reach is at least 360 m. Not done: a lake fan takes mangroves in the tropics (the biome code has no lake flag), a lowland river near lake level can get a narrow marsh ribbon, lake fans are small (a few hundred metres), a fan where the river line runs along
 the coast is still a long narrow strip (its sides now sway and fray), the fan's shape follows the land's contours, so on a ragged coast it is ragged too.
 
 A typical recipe has one or two very large layers for continents, a `mask` layer that marks mountain regions,
@@ -436,6 +436,47 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   take the pipelines without it, so the rest of the planet pays nothing for it. A biome-mix planet with a dune
   biome gets a neutral shape block by itself so that this step runs: it then pays the per-node shape lookup
   described under Cost. Planets without such a biome, and every single-biome planet, are untouched.
+- **Karst and caves.** On a planet with the per-biome table, limestone country (the second weight of the rock map,
+  `shape::limestone`, twin of `BodyData::rock_kind`) dissolves where the climate is wet and not frozen (`FieldQ::karst`,
+  from moisture 0.3 to 0.5 and temperature 0.12 to 0.25), in regions of a 16 km noise and away from the shore and
+  the river cuts:
+  - dolines, smooth bowls 30 to 80 m across and a third as deep, in most 128 m cells (`karst_cell`, one feature per
+    cell); one in eight is a collapse sinkhole with walls sheer from the rim, 14 to 26 m deep, and where the karst
+    is warm that one is a cenote: its floor is flooded, drawn by the terrain shader as clear water, green-blue over
+    the middle and near black under the walls, mirroring the sky at a low angle (shading only: it is not water to
+    `is_water` or the swimmer). No plants grow on a cenote's floor (`arches::clear_tile`).
+  - tower karst where it is warm and wet too (`FieldQ::tower`, temperature 0.62 to 0.78 and moisture 0.5 to 0.7), in
+    groups by a 4 km noise: a tower in most 256 m cells, 80 to 150 m across and 70 to 220 m high, near-sheer sides
+    under a domed top, frayed in plan by a 32 m noise, with a scree toe. Plants grow on their tops and toes; the walls
+    show the limestone of the rock map.
+  - cave mouths (`src/caves.rs`): placed rock like the arches, on their 1 km cells. A cell of limestone (more in
+    karst, up to two in tower karst) or of canyon country (sandstone) may hold one, at a spot found from the height
+    field by rule: level ground at the foot of a wall that rises 8 m within 14 m and 12 m within 16 m (tower feet,
+    sinkhole and canyon walls, cliffs). A mouth is a buttress of rock 3.5 to 10 m wide set against the foot of the
+    wall, standing out of it by about half its width, low at the front and flaring and rising behind into the wall,
+    which swallows its back: an opening under an overhanging brow, lopsided (one shoulder higher and squarer, the
+    top leaning over, a ragged rim; `caves::SKEW`), and a short passage behind it that darkens to black, in the four
+    shapes of `caves::SHAPES`, drawn with the entities to 4 km. Its rock (entity.wgsl `cave_rock`, entity params.y
+    below 0) is weathered grey limestone (or the canyon's sandstone) with no joints or beds drawn: lumps, solution
+    pits, patches of fresher rock, dark water stains running down the faces and darker downwards from the brow, a wet
+    dark soffit under the overhang, moss and algae at the foot and on the ledges by how wet the place is. The passage
+    stays in front of the wall: a tower's wall is near sheer and the height field hides anything behind it.
+    The walker is kept out of it by a sphere (nobody walks in yet). The cells are kept once found.
+  The land round a showcase's or a home forest's home site keeps out of the karst (`Shape::karst_home`, to 14 to 17 km), so
+  the spawn stays as it was. `query_terrain` reports `karst` (share, towers, the feature at the point: tower, cenote,
+  sinkhole or doline, and the relief it adds) and, for queries of up to 16 points, `cave_mouths` within a kilometre
+  (x, z, y of the sill's middle, facing in degrees from north, width, height, rock). The karst code is in terrain
+  pipelines of its own (KARST_CODE, `Renderer::p_terrain_karst` and its shadow), the full pipeline with it, for the
+  nodes karst can reach: `BodyData::karst_near` (a wet enough climate at their points, the rock-map and region noises
+  in reach, away from the home site, a node under 2.5 km wide) sets bit 30 of the node's info (the bake slots are
+  bits 17 to 29; test `bake_slots_fit_their_bits`). Every other pipeline, the full one included, has none of it: KARST_CODE is a const that only the karst modules switch on
+  (`renderer::KARST_ON`); as an override left off it still cost about 1 ms of terrain at cruise. The pits and towers fade out by the camera's distance between 4.5 and 9 km (`karst_fade`,
+  the same for the terrain, the trees and the water, so trees stay on the ground and far trees do no karst work);
+  beyond, karst is level limestone ground. The budget did not allow more: a full-pipeline node costs far more
+  than a lean one. Above 15 m the terrain is drawn in runs that keep the nodes' order (moving them cost early-z):
+  the nodes that need the full pipeline (near a volcano, an erg or a delta) with it, those karst can reach with the
+  karst one, and the rest with the one without the volcanoes; each shadow cascade is drawn the same way, karst nodes
+  first (it was one pipeline for the whole frame, the full one as soon as one node needed it).
 - **Shaped land changes the climate a little.** Lower mountains are warmer and throw less rain shadow, so biome
   borders move with `relief` and `mountain_height`.
 - A new shape rebuilds terrain and vegetation like any recipe change: entities are not moved.
