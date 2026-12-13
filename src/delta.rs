@@ -2,7 +2,7 @@
 //! (distributaries) with low bars of sand and mud between them, instead of one straight mouth. The fan lies in
 //! the river layer's band of the coast: from where the broad land stands 5 ks above the sea (the apex) out to
 //! where the sea bed lies 7.6 ks under it (the lobed front), so it is as long as the shelf there is gentle,
-//! and it widens from the river's own width to 0.5-1.5 km on either side of the line. Its sides are frayed and
+//! and it widens from the river's own width to 0.9-2.7 km on either side of the line. Its sides are frayed and
 //! its front lobed by noise; the channels split three times along it, unevenly and not everywhere, and wander;
 //! the bars between them stand 0-1 m (times the relief) above the sea, lower towards the front, with lagoons
 //! where they dip under it. Only some coasts have deltas (a third of them, a 32 km field), the same for both sides of a river.
@@ -23,7 +23,8 @@ pub fn delta_reach(l: &GpuLayer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, 
     // two and a half ks above the water to where the lake bed lies 5 ks under it
     let lk = u0 < -0.05;
     let u = if lk { (sea + 2.5 * ks - h) / (7.5 * ks) } else { u0 };
-    let wk = if !lk { 1.0 } else { 0.3 };
+    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest)
+    let wk = if !lk { 1.8 } else { 0.3 };
     if mf <= 0.0 || l.v[0] <= 0.0 || u < -0.05 || u > umax {
         return (0.0, 0.0, u);
     }
@@ -47,8 +48,10 @@ pub fn delta_cut(l: &GpuLayer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32,
     // 16 km field), spreading as it goes and fading out to sea
     let drift = (2.0 * vnoise3(p, 1, 14, seed ^ 0xde28).x).clamp(-1.0, 1.0);
     let off = (u - 0.6).max(0.0);
-    let ap = sd0 - drift * wm * 1.2 * off;
-    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * ((wm < 480.0) as i32 as f32)) * pres;
+    // (the plume keeps the width it had before the sea's fans were widened: its reach sets the nodes' bounds)
+    let wp = if wm >= 480.0 { wm / 1.8 } else { wm };
+    let ap = sd0 - drift * wp * 1.2 * off;
+    let plume = (1.0 - smoothstep(0.45, 1.0, ap.abs() / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * ((wm < 480.0) as i32 as f32)) * pres;
     if side.abs() > 1.0e8 {
         return (0.0, h, ap, plume);
     }

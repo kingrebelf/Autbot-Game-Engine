@@ -146,7 +146,9 @@ slot through them. It costs nothing per frame: the region is worked out for the 
 (`src/delta.rs`, twins `delta_reach` and `delta_cut` in planet.wgsl, called from the river layer in all three
 copies of the layer loop). The fan runs from where the broad land stands 5 ks above the sea (the apex) out to where
 the sea bed lies 7.6 ks under it (a lobed front), so it is as long as the shelf there is gentle, and widens from the
-river's own width to 0.5 to 1.5 km either side of the line, with frayed sides. The fan and its channels follow the
+river's own width to 0.9 to 2.7 km either side of the line (a lake's fan a sixth of that), with frayed sides, so a
+sea's fan is about as wide as it is long; its silt plume keeps the width it had at a third less (its reach sets the
+nodes' bounds). The fan and its channels follow the
 river's line with its bends damped down the fan (the bends wind so much that lines beside the river close into
 rings, which drew round pools, round holes in the fan and ring channels), and the whole fan sways from side to side
 down its length with a 1 km noise, so a straight river line gives no straight strip. Its sides fade out with noise
@@ -169,7 +171,9 @@ towards its edges (water.wgsl: the streaks are drawn in the plume's own frame, m
 out, from `g_plume_c`); it also makes the water cloudy. On the fan's channels the silt varies along the channel in patches (60 m and 15 m
 noises), and there is no surf-line foam on their still water (it drew evenly spaced white dashes down each channel,
 like a road's centre line). A fan holds little snow, winter cover or snow line: its wet mud and reeds read as mud
-flat and marsh, not as a white crust. Cost: the delta and plume code is compiled out of the
+flat and marsh, not as a white crust. From a few hundred metres off the fan's fine relief gives way to the
+ground's own normal and its wet sheen spreads (rougher), and so do pools and the wet band anywhere: each tiny bump
+or pool caught the sun alike and a mud flat glittered with white specks. Cost: the delta and plume code is compiled out of the
 lean terrain and water pipelines with the volcanoes' (`DELTA_CODE`, renderer::DELTA_OFF). A node a fan or plume may
 reach (bit 16 of its info clear, `BodyData::delta_clear`: broad land in the band, the coast's field, a river's line
 near) takes the same lean pipeline built from a module with the deltas but without the volcanoes (`Terrain::variant`
@@ -425,7 +429,8 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
     the line, and make neighbours merge and fork. Fields thin out to flats with lone crescents (barchans).
   - linear (seif) dunes (two winds): sharp, sinuous crests along the wind, one to four kilometres apart and 40 to
     110 m high, that rise and fall over kilometres and end or join their neighbours: the zero lines of a noise
-    stretched eightfold along the polar axis (`wind_stretch`), bent by a finer one.
+    stretched eightfold along the polar axis (`wind_stretch`), bent by a finer one. One side of each crest is
+    drawn in to under half the other's width, a steep slip face under the crest (which side changes from dune to dune).
   - star dunes (winds from all round): great mounds some four kilometres apart, up to 200 m high, with steep
     sharp arms (the zero lines of a 2 km noise) that wander out from the peak and join the next.
   The transverse dunes cover the whole erg and ride the flanks of the linear and star megadunes (compound
@@ -433,8 +438,12 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   each kind into its mean height once their cells are too coarse for it (the transverse ones from about 7 km, the
   big linear and star dunes much further, so they read from cruise height and orbit); collision always has the
   real thing. The terrain shader colours an erg by region (pale cream, golden or rusty orange-red over tens of
-  kilometres) and lays dark gravel or white salt pans (with the salt crust's polygons) on the flats between the
-  dunes (`g_erg`, the `erg` varying). In a sand biome slopes stay sand (no scree, forest soil or rock below about 40
+  kilometres, lighter and warmer than the stony desert round it, so a sand sea reads as one from orbit) and lays dark gravel or white salt pans (with the salt crust's polygons) on the flats between the
+  dunes (`g_erg`, the `erg` varying). Where the mesh no longer holds the dunes (from about 2 to 6 km out) the ground
+  draws their pattern itself with the same noises at the same places: the linear dunes' ridges, the star dunes' arms
+  and the transverse crests while they cover a few pixels, crests light and slip faces and flats darker, and the
+  flats a narrow share of the sand, so an erg has a grain from 30 to 300 km up (only in the pipelines with the
+  dune code, `VOLC_CODE`). In a sand biome slopes stay sand (no scree, forest soil or rock below about 40
   degrees), slip faces are shaded a little deeper and no stones lie on sand slopes. `query_terrain` reports `erg`
   (share, kind, supply). The dune code is compiled with the volcanoes' (VOLC_CODE): the terrain nodes no erg can
   reach (`BodyData::erg_near`: no dune biome within a climate cell of their points, or the erg noise out of reach)

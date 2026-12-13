@@ -597,7 +597,8 @@ fn delta_reach(l: Layer, sea: f32, land: f32, h: f32, mf: f32, p: WPos, seed: u3
     // (a lake's fan, on its own shore: see delta.rs)
     let lk = u0 < -0.05;
     let u = select(u0, (sea + 2.5 * ks - h) / (7.5 * ks), lk);
-    let wk = select(1.0, 0.3, lk);
+    // (a sea's fan is as wide as it is long, or nearly: 0.9 to 2.7 km on either side of the line at its widest)
+    let wk = select(1.8, 0.3, lk);
     if (!DELTA_CODE || g_delta_off || mf <= 0.0 || l.v.x <= 0.0 || u < -0.05 || u > umax) {
         return vec3f(0.0, 0.0, u);
     }
@@ -618,8 +619,11 @@ fn delta_cut(l: Layer, sea: f32, h: f32, side: f32, sd0: f32, pres: f32, wm: f32
     if (g_plume_on) {
         let drift = clamp(2.0 * vnoise3(p, 1, 14u, seed ^ 0xde28u).x, -1.0, 1.0);
         let off = max(u - 0.6, 0.0);
-        ap = sd0 - drift * wm * 1.2 * off;
-        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wm * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * f32(wm < 480.0));
+        // (the plume keeps its width from before the sea's fans were widened, see delta.rs)
+        var wp = wm;
+        if (wm >= 480.0) { wp = wm / 1.8; }
+        ap = sd0 - drift * wp * 1.2 * off;
+        plume *= (1.0 - smoothstep(0.45, 1.0, abs(ap) / (wp * (0.35 + 0.8 * off)) + 0.25 * o2)) * smoothstep(0.2, 0.5, u) * (1.0 - smoothstep(0.9, 1.5, u + 0.2 * o1)) * (1.0 - 0.75 * f32(wm < 480.0));
     }
     if (abs(side) > 1.0e8) {
         return vec4f(0.0, h, ap, plume);
@@ -1723,7 +1727,10 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
                 let ps = wind_stretch(p);
                 let l1 = vnoise3(ps, 1, 11u, seed ^ 0xe763u).x + 0.35 * vnoise3(ps, 1, 10u, seed ^ 0xe764u).x + 0.12 * vnoise3(p, 1, 9u, seed ^ 0xe765u).x;
                 let hl = d * (40.0 + 70.0 * ea) * smoothstep(-0.7, 0.4, vnoise3(ps, 1, 13u, seed ^ 0xe766u).x);
-                let sl = 1.0 - min(abs(l1) * (1.0 / 0.25), 1.0);
+                // (vegetation) a slip face on one side of the crest, see field_extra
+                var la = l1 * 0.8;
+                if (l1 > 0.0) { la = l1 * 1.8; }
+                let sl = 1.0 - min(abs(la) * (1.0 / 0.25), 1.0);
                 var s2 = sl * sl;
                 if (keep_l > f32(0)) { s2 = mix(f32(1) / f32(12), s2, clamp(f32(1000) / keep_l - f32(1), f32(0), f32(1))); }
                 add += lin_w * hl * s2;
