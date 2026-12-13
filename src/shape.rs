@@ -606,13 +606,27 @@ impl Shape {
                     add += lin_w * hl * sl * sl;
                 }
                 if star_w > 0.0 {
-                    // star dunes: steep sharp arms (the zero lines of a 2 km noise) on broad mounds some four kilometres
-                    // apart, up to 200 m high: where arms cross on a mound they rise to a peak, and they wander out to the next
+                    // star dunes: steep sharp arms (the zero lines of two 2 km noises, which cross) on broad mounds some four kilometres
+                    // apart, up to 250 m high: where arms cross on a mound they rise to a peak, and they wander out to the next.
+                    // (vegetation) Each arm is a ridge with a slip face, as the linear dunes have: one side drawn in to under half
+                    // the width of the other, so the crest is sharp and stands over a steep lee face
                     let sa = vnoise3(p, 1, 12, seed ^ 0xe767).x;
                     let sb = vnoise3(p, 1, 11, seed ^ 0xe768).x + 0.4 * vnoise3(p, 1, 10, seed ^ 0xe769).x;
+                    let sc = vnoise3(p, 1, 11, seed ^ 0xe76a).x;
                     let mound = smoothstep(-0.3, 0.6, sa);
-                    let arm = 1.0 - (sb.abs() * (1.0 / 0.45)).min(1.0);
-                    add += star_w * d * (50.0 + 150.0 * ea) * mound * (0.25 * mound + 0.75 * arm * arm);
+                    let mut ab = sb * 0.8;
+                    if sb > 0.0 {
+                        ab = sb * 1.8;
+                    }
+                    let mut ac = sc * 0.8;
+                    if sc < 0.0 {
+                        ac = sc * 1.8;
+                    }
+                    let a1 = 1.0 - (ab.abs() * (1.0 / 0.3)).min(1.0);
+                    let a3 = 1.0 - (ac.abs() * (1.0 / 0.3)).min(1.0);
+                    let arm = a1.max(0.85 * a3);
+                    // (the arms carry the height out down the mound's flanks, so the dune is a peaked star and not a dome)
+                    add += star_w * d * (60.0 + 190.0 * ea) * mound * (2.0 - mound) * (0.15 + 0.85 * arm * arm);
                 }
                 o += add;
             }
@@ -1213,7 +1227,7 @@ mod tests {
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0x80bb454f4df4c17d), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces)
+        ("biomes", 0xb67aaabd45794bc6), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces; and with the star dunes' arms and the bigger lake fans)
     ];
 
     #[test]

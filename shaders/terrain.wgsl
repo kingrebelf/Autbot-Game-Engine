@@ -1455,7 +1455,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     let star_w = smoothstep(0.2, 0.5, vnoise3(wp, 1, 15u, se ^ 0xe761u).x);
                     let lin_w = (1.0 - star_w) * smoothstep(-0.05, 0.25, vnoise3(wp, 1, 14u, se ^ 0xe762u).x);
                     let sb = vnoise3(wp, 1, 11u, se ^ 0xe768u).x + 0.4 * vnoise3(wp, 1, 10u, se ^ 0xe769u).x;
-                    let arm = 1.0 - min(abs(sb) * (1.0 / 0.45), 1.0);
+                    var ab = sb * 0.8;
+                    if (sb > 0.0) { ab = sb * 1.8; }
+                    let arm = 1.0 - min(abs(ab) * (1.0 / 0.3), 1.0);
                     var tr = 0.0;
                     let tw = 1.0 - smoothstep(60.0, 160.0, erg_px);
                     if (tw > 0.0) {

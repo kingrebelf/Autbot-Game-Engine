@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Star dunes, bigger lake deltas
+- Star dunes are peaked stars of sharp-crested arms with steep slip faces, up to 250 m high, instead of broad
+  ridged domes.
+- River deltas on big lakes spread about twice as far.
+
 ### Sand seas from afar, wider deltas
 - Dune seas read as sand seas from cruise height and orbit: lighter and warmer than the stony desert round them,
   with the grain of their big dunes (long linear ridges, star dunes' arms, transverse crests) drawn in the ground
