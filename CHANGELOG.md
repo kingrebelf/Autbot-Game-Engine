@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sand seas from afar, wider deltas
+- Dune seas read as sand seas from cruise height and orbit: lighter and warmer than the stony desert round them,
+  with the grain of their big dunes (long linear ridges, star dunes' arms, transverse crests) drawn in the ground
+  where the mesh can no longer hold them.
+- Linear megadunes have a steep slip face under the crest on one side, so they read as sharp-crested dunes, not
+  broad swells.
+- River deltas at the sea fan out nearly twice as wide, so a fan is about as wide as it is long.
+- Delta mud flats, marsh pools and wet sand no longer glitter with white specks from a few hundred metres off.
+
 ### Gully networks
 - Hillsides have real gullies in the ground that drain as a network: they branch uphill and join downhill, the joined
   ones deeper, from main gullies about 130 m apart down to rills 16 m apart. They run down into river valleys and end

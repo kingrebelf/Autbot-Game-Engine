@@ -596,7 +596,13 @@ impl Shape {
                     let ps = wind_stretch(p);
                     let l1 = vnoise3(ps, 1, 11, seed ^ 0xe763).x + 0.35 * vnoise3(ps, 1, 10, seed ^ 0xe764).x + 0.12 * vnoise3(p, 1, 9, seed ^ 0xe765).x;
                     let hl = d * (40.0 + 70.0 * ea) * smoothstep(-0.7, 0.4, vnoise3(ps, 1, 13, seed ^ 0xe766).x);
-                    let sl = 1.0 - (l1.abs() * (1.0 / 0.25)).min(1.0);
+                    // (vegetation) a slip face: one side of the crest is drawn in to under half the width of the other,
+                    // so the crest stands over a steep lee face (the side changes from dune to dune, as on seifs)
+                    let mut la = l1 * 0.8;
+                    if l1 > 0.0 {
+                        la = l1 * 1.8;
+                    }
+                    let sl = 1.0 - (la.abs() * (1.0 / 0.25)).min(1.0);
                     add += lin_w * hl * sl * sl;
                 }
                 if star_w > 0.0 {
@@ -1202,12 +1208,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x2161922e8c45cab4), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks)
+        ("earthlike", 0x494255be4e55d373), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks; and with the wider sea fans)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xbadfa73bad1813ec), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks)
+        ("biomes", 0x80bb454f4df4c17d), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces)
     ];
 
     #[test]

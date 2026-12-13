@@ -1419,6 +1419,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // ground below into steppe, tundra, desert and the rest. bio is false on other bodies.
     var bs = BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0));
     let bio = biome_mode(b);
+    // (vegetation: the pixel's footprint for the ergs' far dune grain below, taken where derivatives work)
+    let erg_px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
     if (bio) {
         // (from far off the borders between biomes are soft blends, not the lines of the coarse terrain grid)
         g_eco = 0.25 * smoothstep(12000.0, 80000.0, dist);
@@ -1434,9 +1436,41 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let ef = clamp(i.de.y, 0.0, 1.0);
             let se = body_seed(b);
             let rt = vnoise3(wp, 1, 15u, se ^ 0xe770u).x + 0.4 * vnoise3(wp, 1, 13u, se ^ 0xe771u).x;
-            var sc = mix(vec3f(0.60, 0.47, 0.31), vec3f(0.55, 0.30, 0.15), smoothstep(-0.2, 0.7, rt));
-            sc = mix(sc, vec3f(0.66, 0.60, 0.48), 1.0 - smoothstep(-0.8, -0.4, rt));
-            let inter = 1.0 - smoothstep(0.1, 0.5, i.de.z);
+            // (vegetation: lighter and warmer than the stony desert round it, so a sand sea reads as one from orbit)
+            var sc = mix(vec3f(0.95, 0.64, 0.32), vec3f(0.90, 0.45, 0.18), smoothstep(-0.2, 0.7, rt));
+            sc = mix(sc, vec3f(0.96, 0.80, 0.54), 1.0 - smoothstep(-0.8, -0.4, rt));
+            var inter = 1.0 - smoothstep(0.1, 0.5, i.de.z);
+            // (vegetation) The dunes' grain from afar: where the mesh no longer holds the dunes (shape_extra fades them to
+            // their mean height), the ground draws their pattern itself, the same noises at the same places: the linear
+            // dunes' ridges, the star dunes' arms and the transverse crests while they cover a few pixels. Crests and
+            // windward sand are light, slip faces and the flats between darker, so an erg has a grain from 30 to 300 km.
+            if (VOLC_CODE) {
+                let gfar = smoothstep(1500.0, 6000.0, dist);
+                if (gfar > 0.0) {
+                    let ps = wind_stretch(wp);
+                    let l1 = vnoise3(ps, 1, 11u, se ^ 0xe763u).x + 0.35 * vnoise3(ps, 1, 10u, se ^ 0xe764u).x;
+                    var la = l1 * 0.8;
+                    if (l1 > 0.0) { la = l1 * 1.8; }
+                    let sl = 1.0 - min(abs(la) * 4.0, 1.0);
+                    let star_w = smoothstep(0.2, 0.5, vnoise3(wp, 1, 15u, se ^ 0xe761u).x);
+                    let lin_w = (1.0 - star_w) * smoothstep(-0.05, 0.25, vnoise3(wp, 1, 14u, se ^ 0xe762u).x);
+                    let sb = vnoise3(wp, 1, 11u, se ^ 0xe768u).x + 0.4 * vnoise3(wp, 1, 10u, se ^ 0xe769u).x;
+                    let arm = 1.0 - min(abs(sb) * (1.0 / 0.45), 1.0);
+                    var tr = 0.0;
+                    let tw = 1.0 - smoothstep(60.0, 160.0, erg_px);
+                    if (tw > 0.0) {
+                        var south = 1.0;
+                        if (wp.i.y < 0) { south = -1.0; }
+                        let tt = fract(south * (lattice(wp, 4, 10u, vec3i(0)).f.y + 1.3 * vnoise3(wp, 3, 12u, se ^ 0xd11eu).x));
+                        // (a long windward slope up to the crest, a slip face down from it: light, then dark)
+                        tr = tw * select(0.75 * tt / 0.8, -0.6, tt > 0.8);
+                    }
+                    let ridge = max(max(lin_w * sl * sl, star_w * arm * arm), 0.0);
+                    sc *= mix(1.0, 0.74 + 0.48 * ridge + 0.32 * tr, gfar);
+                    // (a sand sea is mostly sand: the gravel between its big dunes is a narrow share of it from afar)
+                    inter = mix(inter, 0.3 * (1.0 - smoothstep(0.0, 0.4, ridge)) * (lin_w + star_w), gfar);
+                }
+            }
             let pan = smoothstep(0.4, 0.65, vnoise3(wp, 1, 12u, se ^ 0xe772u).x + 0.3 * vnoise3(wp, 1, 9u, se ^ 0xe773u).x);
             let flat_c = mix(vec3f(0.24, 0.19, 0.14), vec3f(0.64, 0.61, 0.55), pan);
             let fw = 0.75 * inter;
@@ -2415,7 +2449,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
-        m.roughness = mix(m.roughness, 0.10, wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
         m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), wet_band * wet_band * bare_g * (0.05 + 0.45 * fres));
@@ -2430,7 +2464,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let pkm = smoothstep(3000.0, 15000.0, dist);
         let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + 0.30 * pfar * (1.0 - pkm), 1.0));
         m.albedo = mix(m.albedo, water, pool_w);
-        m.roughness = mix(m.roughness, mix(0.04, 0.30, pkm), pool_w);
+        // (vegetation: and rougher from a few hundred metres off, where a pool is a few pixels: every pool lies level,
+        // so a smooth one each caught the sun alike and a mud flat full of them glittered like broken glass)
+        m.roughness = mix(m.roughness, mix(0.04, 0.30, max(pkm, smoothstep(40.0, 500.0, dist))), pool_w);
         m.ao = mix(m.ao, 1.0, pool_w);
     }
     // (ground agent) A cenote (shape_extra): the floor of a collapse sinkhole in warm karst is flooded, clear water,
@@ -2641,6 +2677,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     // (and while it rains, rings spread on them from the drops)
     if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 25.0) { n = normalize(n + rain_rings_fine(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(8.0, 25.0, dist)))); }
+    // (vegetation) A delta's wet mud from a few hundred metres off: its fine relief is far below a pixel there, and with
+    // the wet sheen each bump caught the sun, a glitter of white specks over the whole fan. The fine normal gives way to
+    // the ground's own and the sheen spreads.
+    if (i.de.x > 0.0) {
+        let fd = i.de.x * smoothstep(60.0, 400.0, dist);
+        n = normalize(mix(n, geo_n, 0.7 * fd));
+        m.roughness = mix(m.roughness, max(m.roughness, 0.6), fd);
+    }
     // ice is smooth but for its crevasses (no rock or soil texture under it)
     if (ice_w > 0.0) { n = normalize(mix(n, geo_n, ice_w * 0.85)); }
     m.normal = n;
