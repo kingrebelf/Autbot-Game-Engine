@@ -243,19 +243,30 @@ fn ridged3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
 }
 
+// (and the slope it gives, per metre along the ground, in g_erog: see erosion3g in procgen.rs; the gullies run down it)
+var<private> g_erog: vec3f = vec3f(0.0);
 fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> f32 {
     var a = 0.0;
     var b = 1.0;
     var d = vec3f(0.0);
+    var gm = vec3f(0.0);
     for (var o = 0u; o < octaves; o++) {
         let w = octave_weight(k, n, o);
         if (w <= 0.0) { break; }
         let nz = noise_octave(p, k, n, o, s) * w;
         let g = nz.yzw;
         d += g - up * dot(g, up);
-        a += b * nz.x / (1.0 + dot(d, d));
+        let dm = 1.0 + dot(d, d);
+        a += b * nz.x / dm;
+        var ko = k;
+        var no = 0u;
+        if (n >= o) { no = n - o; } else { ko = k << (o - n); }
+        // (octaves 256 m and wider only: the gullies follow the slope of the hills, not of every knoll)
+        let wl = f32(1u << no) / f32(ko);
+        gm += g * (b * f32(wl >= 256.0) / (wl * dm));
         b *= 0.5;
     }
+    g_erog = gm - up * dot(gm, up);
     return a;
 }
 
@@ -702,6 +713,102 @@ fn broad_slope(first: u32, upto: u32, p: WPos) -> vec3f {
     return gl;
 }
 
+// ----------------------------------------------------------------- gullies
+// Gullies that drain as a network: four orders from 128 m apart to 16 m, each a phasor stripe noise across the
+// slope of the ground as it stands with the orders before it, so a finer gully turns down the wall of a coarser one
+// and ends in its bed. See src/gully.rs. Returns (metres to add, its gradient per metre along the ground).
+// `g`: the slope of the hill layers so far (erosion3g). Orders under twice the detail limit (g_lmin) fade out.
+// Twin of gully::gully.
+const GULLY_SEED: u32 = 0x6a11e5u;
+// (how much of a gully's bed the place is, 0..1, the strongest order's, for the ground's colour: set by gully, which
+// does not clear it; GPU only)
+var<private> g_gbed: f32 = 0.0;
+// (the terrain's vertex shader sets g_gully_defer: terrain_layers then leaves the gullies out and keeps what they need,
+// the slope g_gully_g and the share g_gully_k, for gully_late, so that its shadow path holds one copy of them, not three)
+var<private> g_gully_defer: bool = false;
+var<private> g_gully_g: vec3f = vec3f(0.0);
+var<private> g_gully_k: f32 = 0.0;
+// (no gullies under a slope cap, which could not hold them: as for the broken crests, see crest_k)
+fn gully_on(b: u32) -> bool {
+    let sc = PL.bodies[b].shape0;
+    return !(sc.x != 0.0 && sc.w < 15.9);
+}
+fn gully_bed(r: f32, st: f32) -> f32 { return (1.0 - smoothstep(0.35, 0.75, r)) * smoothstep(0.01, 0.04, st); }
+// (the face's two axes without indexing a vector by a variable, which a GPU may do through memory: face j's axes
+// are the two after it, (j+1)%3 and (j+2)%3)
+fn gully_ax(v: vec3f, j: u32) -> f32 { return select(select(v.z, v.y, j == 1u), v.x, j == 0u); }
+fn gully_uv(v: vec3f, j: u32) -> vec2f { return select(select(v.xy, v.zx, j == 1u), v.yz, j == 0u); }
+fn gully_uvi(v: vec3i, j: u32) -> vec2i { return select(select(v.xy, v.zx, j == 1u), v.yz, j == 0u); }
+fn gully_back(v: vec2f, j: u32) -> vec3f { return select(select(vec3f(v, 0.0), vec3f(v.y, 0.0, v.x), j == 1u), vec3f(0.0, v), j == 0u); }
+fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> vec4f {
+    let s = length(g);
+    // (none on level ground; full from a slope of one in ten, and no deeper past one in five)
+    let st = smoothstep(0.02, 0.1, s) * min(s, 0.2);
+    if (st <= 0.0) {
+        return vec4f(0.0);
+    }
+    let ax = abs(up);
+    let mx = max(max(ax.x, ax.y), ax.z);
+    let rr = length(vec3f(p.i));
+    var sum = 0.0;
+    var dh = 0.0;
+    var dg = vec3f(0.0);
+    for (var j = 0u; j < 3u; j++) {
+        let wj = smoothstep(-300.0, 0.0, (gully_ax(ax, j) - mx) * rr);
+        if (wj <= 0.0) {
+            continue;
+        }
+        var gg = gully_uv(g, j);
+        var hj = 0.0;
+        var gj = vec2f(0.0);
+        var qo = 1.0;
+        for (var o = 0u; o < 4u; o++) {
+            let n = 7u - o;
+            let cs = f32(1u << n);
+            var wo = 1.0;
+            if (g_lmin > 0.0) {
+                wo = clamp(cs / g_lmin - 2.0, 0.0, 1.0);
+            }
+            if (wo <= 0.0) {
+                break;
+            }
+            let lt = lattice(p, 1, n, vec3i(0));
+            let c = gully_uvi(lt.c, j);
+            let f = gully_uv(lt.f, j);
+            // across the slope as it stands now (the coarser orders included)
+            let dir = vec2f(-gg.y, gg.x) / max(length(gg), 1e-4);
+            let u = f * f * (3.0 - 2.0 * f);
+            var acc = vec2f(0.0);
+            for (var k = 0; k < 4; k++) {
+                let ci = k & 1;
+                let cj = k >> 1u;
+                let w = select(1.0 - u.x, u.x, ci == 1) * select(1.0 - u.y, u.y, cj == 1);
+                let ph = f32(hash3(vec3i(c.x + ci, c.y + cj, i32(j)), seed + o) >> 8u) * (1.0 / 16777216.0);
+                let t = 6.2831853 * (dot(f - vec2f(f32(ci), f32(cj)), dir) + ph);
+                // (and its own strength: some gullies die out, so they do not run on side by side like a comb)
+                let am = 0.25 + 1.5 * min(fract(ph * 7.0), 0.5);
+                acc += (w * am) * vec2f(cos(t), sin(t));
+            }
+            let m = max(length(acc), 0.5);
+            // (a narrow bed and broad round ribs: the root of the wave, from 0 in the bed to 1 on the rib)
+            let r = sqrt(0.5 + 0.5 * acc.x / m + 0.08);
+            // (depth: a sixth of the spacing on a slope of one in five, each order 0.6 of the one before)
+            g_gbed = max(g_gbed, gully_bed(r, st) * qo * wo);
+            let d = 0.5 * cs * st * wo * qo;
+            qo *= 0.6;
+            hj += d * (2.0 * r - 1.3);
+            let go = dir * (-6.2831853 * d * acc.y / (m * cs * 2.0 * r));
+            gj += go;
+            gg += go;
+        }
+        sum += wj;
+        dh += wj * hj;
+        dg += wj * gully_back(gj, j);
+    }
+    dg = dg / sum;
+    return vec4f(dh / sum, dg - up * dot(dg, up));
+}
+
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
 // up = normalize(p). Twin of BodyData::height_layers.
 // ----------------------------------------------------------------- glaciers
@@ -1035,6 +1142,10 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     var spur = 0.0;
     var em = vec4f(0.0);
     var em_set = false;
+    // the slope of the hill layers (erosion3g): the gullies run down it; a body has them if it has rivers (gks: see
+    // height_layers_reg)
+    var gs = vec3f(0.0);
+    var gks = 0.0;
     g_wl = sea;
     g_alp = 0.0;
     g_delta = 0.0;
@@ -1096,6 +1207,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (op == 3u) {
             // a river: a blend whose share and target come from the distance to the river's line
             reg[i] = 0.0;
+            if (gks == 0.0) { gks = l.x.x; }
             if (g_octcap < 3u || g_river_off) { continue; }
             // (most places are settled early: nothing to change here, or the line too far off even with
             // the bends still to come, which move it by at most 300, 160 and 45 m)
@@ -1219,6 +1331,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
             continue;
         }
         var v = 0.0;
+        g_erog = vec3f(0.0);
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
@@ -1227,10 +1340,16 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
         else if (noise == 6u) { v = em.x; }
         else if (noise == 7u) { v = em.w; }
         else { v = fbm3(p, k, n, oct, sd); }
+        // (the remap's slope, for the gullies' slope: plain and unit remaps only)
+        var dr = select(0.0, 1.0, remap == 0u);
+        if (remap == 2u) { dr = f32(v * 0.5 + 0.5 > 0.0) * 0.5; }
         if (remap == 1u) { v = smoothstep(l.v.y, l.v.z, v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, 0.0); }
         else if (remap == 3u) { v = 1.0 - smoothstep(l.v.y, l.v.z, abs(v)); }
-        if (l.v.w != 1.0) { v = pow(max(v, 0.0), l.v.w); }
+        if (l.v.w != 1.0) {
+            dr *= min(l.v.w * pow(max(v, 0.001), l.v.w - 1.0), 8.0);
+            v = pow(max(v, 0.0), l.v.w);
+        }
         if (op == 1u) {
             reg[i] = v * mf;
         } else if (op == 2u) {
@@ -1253,6 +1372,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
         } else {
             reg[i] = v;
             var d = l.v.x * (v + l.w.x) * mf;
+            gs += g_erog * (l.v.x * mf * dr);
             // (an alpine range stands in place of a share of the mountains before it)
             // (its valleys go down to the land the mountains stand on, not below it)
             if (noise == 4u) {
@@ -1275,6 +1395,22 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 s.carve_r += d;
                 s.pc += abs(l.v.x * mf) * l.x.w;
             }
+        }
+    }
+    // the gullies (gully), after the rivers and under their share; not on an alpine range, nor under the sea, nor under
+    // a slope cap; scaled by the relief (gks) and counted as rugged ground (see height_layers_raw in procgen.rs)
+    g_gully_k = 0.0;
+    if (gks > 0.0 && g_octcap >= 3u && gully_on(b)) {
+        let gk = gks * (1.0 - rcut) * (1.0 - clamp(g_alp, 0.0, 1.0)) * smoothstep(sea, sea + 60.0 * gks, h);
+        if (g_gully_defer) {
+            g_gully_g = gs / gks;
+            g_gully_k = gk;
+        } else {
+            let gd = gully(p, up, gs / gks, body_seed(b) ^ GULLY_SEED).x * gk;
+            h += gd;
+            s.hr += gd;
+            s.rug += gd;
+            s.rug_r += gd;
         }
     }
     // (the broken crests: see crest_breakup)

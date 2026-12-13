@@ -117,6 +117,8 @@ fn surf_lift(depth: f32, along: f32) -> f32 {
 // with_bed: the colour pass wants the depth of the water everywhere. The depth pre-pass (vs_depth) does
 // not, and so reads no terrain at all on nodes without a river: that is most of the water's cost.
 fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
+    // (the bed without the gullies: none reach the sea, and the rivers cut them away; see g_gully_defer in planet.wgsl)
+    g_gully_defer = true;
     let node = nodes[ni];
     let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;

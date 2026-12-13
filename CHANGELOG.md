@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Gully networks
+- Hillsides have real gullies in the ground that drain as a network: they branch uphill and join downhill, the joined
+  ones deeper, from main gullies about 130 m apart down to rills 16 m apart. They run down into river valleys and end
+  on the valley floor. You can walk down a gully bed and climb the rib beside it.
+- From far off the gully beds read as ranker or stonier ground and the ribs as drier. The old far-field gully pattern,
+  scattered grooves that never joined up, is gone.
+
 ### Collision as drawn and lake deltas
 - The fallen blocks round sea stacks and sea arches are solid: you stop at them, walk round them and can climb onto
   and stand on their tops.

@@ -104,6 +104,28 @@ on the side the river's own winding picks (it changes every few kilometres along
 It is narrower than the river and only ever cuts down, so it opens into the river's channel without filling it, and
 it rises at a source where it fades out. Its water level follows the same land as the river's, so the two meet level.
 
+**Gullies.** Bodies with a river layer have gullies cut into the hillsides (`src/gully.rs`, twin `gully` in
+planet.wgsl, applied once after the layer loop in all three copies of it, before the broken crests): four orders, 128, 64, 32
+and 16 m apart, each a stripe noise that runs down the slope of the ground as it stands with the coarser orders in it,
+so a finer gully turns down the wall of a coarser one and ends in its bed. The network branches uphill and joins
+downhill, and the joined gullies are the deeper ones (each order is 0.6 as deep as the one above it, and a sixth of its
+spacing on a slope of one in five). The slope they follow is that of the erosion layers' octaves 256 m and wider
+(`erosion3g`), so the gullies follow the hills, not every knoll; there are none on ground flatter than about one in
+fifty, in the 60 m above the sea (so that a gully never cuts a dry pit below sea level), on an alpine range, under a slope cap (`max_slope`, which could not hold them; as for the broken crests), or on bodies without a river layer. They scale with the relief like every other height (the river layer carries the relief knob), and the shape field counts them as rugged ground: the ruggedness knob takes hold of them, and the broad land that picks a place's biome does not see them. Each order is a phasor noise on a square lattice in the plane
+of the cube face (the four corners round a place each give a wave across the slope with a random phase and strength, and
+the place takes the phase of their weighted sum), blended over 300 m at the cube's edges, so the stripes stay whole and
+no lattice shows. The bed is narrow and the ribs between broad and round. They are scaled by one minus the rivers'
+share of the place, so a gully runs down into a river valley and dies out on its floor. The terrain vertex works the gullies out once and gives the two
+neighbours it reads for the normal the gully's own gradient; it fades out orders finer than twice its detail limit.
+Code size matters more than work here: each copy of the gully in the terrain's vertex shader costs even where it does
+not run. So `terrain_layers` leaves the gullies out when `g_gully_defer` is set and keeps the slope and share they need;
+the shadow path of the terrain vertex then adds them once into the last sums and takes the height from those again
+(shape field and stamps included, or the shadow map lies above the ground and the gully beds go dotted dark), and the
+water's bed has none (none reach the sea, and the rivers cut them away). The CPU and every other shader apply them
+inline. The
+vertex hands on how much of a gully bed it is (`de.w`), and the ground makes the beds ranker, stonier or darker and the
+ribs drier.
+
 Things to know: a river is one layer with one water level per place; the water level rises and falls with the broad
 land, so a river can have a low stretch between two higher ones; where the real ground is far below the river's level (a hollow, a lake basin)
 the river stops and the hollow keeps its own shape; a river beside a lake or the sea can spill into it over a short

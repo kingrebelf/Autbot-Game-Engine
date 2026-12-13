@@ -368,6 +368,28 @@ pub fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32, up: Vec3) -> f
     a
 }
 
+/// erosion3 with the slope it gives, per metre along the ground: each octave's gradient over the same damping (the
+/// damping's own change left out). The gullies run down it (`gully::gully`). Twin of erosion3g in planet.wgsl.
+pub fn erosion3g(p: WPos, k: i32, n: u32, octaves: u32, seed: u32, up: Vec3) -> (f32, Vec3) {
+    let mut a = 0.0;
+    let mut b = 1.0;
+    let mut d = Vec3::ZERO;
+    let mut gm = Vec3::ZERO;
+    for o in 0..octaves {
+        let nz = noise_octave(p, k, n, o, seed);
+        let g = Vec3::new(nz.y, nz.z, nz.w);
+        d += g - up * g.dot(up);
+        let dm = 1.0 + d.dot(d);
+        a += b * nz.x / dm;
+        let (ko, no) = if n >= o { (k, n - o) } else { (k << (o - n), 0) };
+        // (octaves 256 m and wider only: the gullies follow the slope of the hills, not of every knoll)
+        let wl = (1u32 << no) as f32 / ko as f32;
+        gm += g * (b * ((wl >= 256.0) as i32 as f32) / (wl * dm));
+        b *= 0.5;
+    }
+    (a, gm - up * gm.dot(up))
+}
+
 /// Alpine ranges, 0..1: a ridged multifractal on a warped domain. The crest lines of the first
 /// octave are the ranges (the warp bends and forks them); each further octave is weighted by what
 /// the ones before it left, so crests are sharp and carry spurs and horns while the valleys between
@@ -1454,6 +1476,10 @@ impl BodyData {
         let mut spur = 0.0f32;
         // the Earth map here, read once (layers of the earth kinds)
         let mut em: Option<[f32; 4]> = None;
+        // the slope of the hill layers, per metre (erosion3g): the gullies run down it; a body has them if it has rivers
+        // (gks: the river layer's relief, 0 without one)
+        let mut gs = Vec3::ZERO;
+        let mut gks = 0.0f32;
         for (i, l) in self.layers.iter().enumerate() {
             let noise = l.u[0] & 0xff;
             let remap = (l.u[0] >> 8) & 0xff;
@@ -1476,6 +1502,9 @@ impl BodyData {
             }
             if mf == 0.0 || noise == 5 && mf <= 0.0 || noise == 4 && mf <= -ALPINE_JOIN {
                 continue;
+            }
+            if op == 3 && gks == 0.0 {
+                gks = l.x[0];
             }
             if noise == 4 || noise == 5 {
                 // (the broad shape of the land, cap 2, has neither: the climate reads the old mountains)
@@ -1615,8 +1644,13 @@ impl BodyData {
                 s.hr += d;
                 continue;
             }
+            let mut eg = Vec3::ZERO;
             let mut v = match noise {
-                1 => erosion3(p, k, n, oct, seed, up),
+                1 => {
+                    let (v, g) = erosion3g(p, k, n, oct, seed, up);
+                    eg = g;
+                    v
+                }
                 2 => ridged3(p, k, n, oct, seed),
                 3 => craters3(p, k, n, oct, seed),
                 // (the main crest: across the belt the ridges are 40% higher, on its axis 110% and the ground between
@@ -1631,6 +1665,12 @@ impl BodyData {
                 7 => em.get_or_insert_with(|| crate::earth::sample(up))[3],
                 _ => fbm3(p, k, n, oct, seed),
             };
+            // (the remap's slope, for the gullies' slope: plain and unit remaps only)
+            let mut dr = match remap {
+                0 => 1.0,
+                2 => ((v * 0.5 + 0.5 > 0.0) as i32 as f32) * 0.5,
+                _ => 0.0,
+            };
             v = match remap {
                 1 => smoothstep(l.v[1], l.v[2], v),
                 2 => (v * 0.5 + 0.5).max(0.0),
@@ -1638,6 +1678,7 @@ impl BodyData {
                 _ => v,
             };
             if l.v[3] != 1.0 {
+                dr *= (l.v[3] * v.max(0.001).powf(l.v[3] - 1.0)).min(8.0);
                 v = v.max(0.0).powf(l.v[3]);
             }
             match op {
@@ -1667,6 +1708,7 @@ impl BodyData {
                 _ => {
                     reg[i] = v;
                     let mut d = l.v[0] * (v + l.w[0]) * mf;
+                    gs += eg * (l.v[0] * mf * dr);
                     if noise == 4 {
                         // an alpine range stands in place of a share (`target`) of the mountains before it, not on top of them
                         // (its valleys go down to the land the mountains stand on, not below it)
@@ -1693,6 +1735,18 @@ impl BodyData {
                     }
                 }
             }
+        }
+        // the gullies (gully.rs), after the rivers and under their share: they end on a river valley's floor; not on an
+        // alpine range, nor under the sea. They scale with the relief (gks, see river_cut) as every height does, count
+        // as rugged ground for the shape field (so the broad land and the biomes do not see them), and like the broken
+        // crests there are none under a slope cap, which could not hold them.
+        if gks > 0.0 && cap >= 3 && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+            let (gd, _) = crate::gully::gully(p, up, gs / gks, 0.0, self.seed ^ crate::gully::GULLY_SEED);
+            let d = gks * gd * (1.0 - rcut) * (1.0 - alp.clamp(0.0, 1.0)) * smoothstep(self.sea_level, self.sea_level + 60.0 * gks, h);
+            h += d;
+            s.hr += d;
+            s.rug += d;
+            s.rug_r += d;
         }
         // (the broken crests: see crest_breakup)
         if cap >= 3 && self.crest > 0.0 && s.mtn > 300.0 * self.crest && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
@@ -2356,6 +2410,9 @@ mod tests {
             let (a, b) = (numbers(dcpu, &format!("pub {f}"), "\n}\n"), numbers(wgsl, f, "\n}\n"));
             assert!(a.len() > 5 && a == b, "{f} differs between delta.rs and planet.wgsl:\n{a:?}\n{b:?}");
         }
+        // and the gullies (gully.rs)
+        let (a, b) = (numbers(include_str!("gully.rs"), "pub fn gully(", "\n}\n"), numbers(wgsl, "fn gully(", "\n}\n"));
+        assert!(a.len() > 5 && a == b, "gully differs between gully.rs and planet.wgsl:\n{a:?}\n{b:?}");
         // the three bend noises and the reach are the same in all three copies of the layer loop
         let squash = |s: &str| s.replace([' ', '\n'], "");
         for s in [cpu, wgsl, terrain] {
