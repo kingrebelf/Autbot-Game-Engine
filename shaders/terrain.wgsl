@@ -63,7 +63,11 @@ fn gully_texel(a: u32, fade: vec4f) -> vec2f {
 // sets g_gbed. gp: the grid point at g.
 fn gully_at(node: Node, gp: GridPoint, g: vec2f) -> vec4f {
     g_gbed = 0.0;
-    let fade = gully_fade();
+    // (the 16 m order is left out within 55 m of the camera, and in full from 80 m: grass hides it at eye height, and
+    // steep rills underfoot cost the walk most. The CPU leaves it out everywhere, so the walker stands on what is
+    // drawn; see Body::height_layers_raw)
+    var fade = gully_fade();
+    fade.w *= smoothstep(55.0, 80.0, g_lmin * 128.0);
     if (g_gslot == GULLY_NO_SLOT || all(fade <= vec4f(0.0))) {
         return vec4f(0.0);
     }

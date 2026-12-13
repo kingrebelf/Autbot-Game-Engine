@@ -121,7 +121,10 @@ the terrain and water modules (`renderer::planet_for`). Instead `gully_bake.wgsl
 once per node on the node's own 33 x 33 grid (the full recipe, as the CPU has it), when the node is new; only nodes
 with cells up to 70 m get a place (`GULLY_SLOTS` = 1536, about 27 MB; farther nodes have no gullies, the gullies'
 reach being 8 km), and the vertex reads its point (`gully_at` in terrain.wgsl), fades out orders finer than twice its
-detail limit, and takes the gully's slope from the grid for the normal's two neighbours. The ground's material takes
+detail limit, and takes the gully's slope from the grid for the normal's two neighbours. The 16 m order is left out
+within 55 m of the camera (in full from 80 m): grass hides it at eye height, and steep rills underfoot cost the walk
+most. The CPU leaves that order out everywhere, so the walker, the grass and everything near stand on the ground as
+drawn; things farther off may sit up to about half a metre from it. The ground's material takes
 its slope without the gully walls (`VOut::slow.z`): steep gully walls made it lay soil, scree and rock close up,
 which cost more than the gullies themselves; the light keeps the full normal. The water's bed has none (none reach
 the sea, and the rivers cut them away). The CPU and every other shader apply them inline. The
