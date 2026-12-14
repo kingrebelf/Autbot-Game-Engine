@@ -23,6 +23,8 @@ actions (`interact`, `reload`, `open_map`...) and read them from scripts; agents
 | screenshot / hud | `F2` / `F3` | |
 | quicksave / quickload | `F5` / `F9` | |
 | fullscreen | `F11` | |
+| vehicle (get in or out, see [VEHICLES.md](VEHICLES.md)) | `V` | d-pad up |
+| vehicle_reset (repair the car you drive) | `R` | |
 
 In the menu the gamepad's d-pad moves and changes values, `A` chooses, `B` or `Start` closes.
 Gamepads are found when they are plugged in; `get_bindings` lists the connected ones. On Linux the engine needs
