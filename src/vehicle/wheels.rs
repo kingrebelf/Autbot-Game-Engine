@@ -80,6 +80,7 @@ fn beam(a: usize, b: usize, p: &BeamP, group: &str) -> BeamDef {
         deform_limit: f64::INFINITY,
         deform_limit_expansion: f64::INFINITY,
         break_group: String::new(),
+        break_group_passive: false,
         deform_group: String::new(),
         name: group.to_string(),
     }

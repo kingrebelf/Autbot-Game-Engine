@@ -715,6 +715,7 @@ fn beam_from(r: &Map<String, Value>, a: usize, bn: usize) -> BeamDef {
         deform_limit: lim("deformLimit"),
         deform_limit_expansion: lim("deformLimitExpansion"),
         break_group: groups(r.get("breakGroup")).join(","),
+        break_group_passive: f(r, "breakGroupType", 0.0) >= 1.0,
         deform_group: s(r, "deformGroup"),
         name: s(r, "name"),
     }

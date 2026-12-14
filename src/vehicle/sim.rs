@@ -118,6 +118,8 @@ pub struct Beam {
     pub deform_limit_exp: f64,
     pub broken: bool,
     pub group: u32,
+    /// breaking this beam does not break its group (breakGroupType 1)
+    pub passive: bool,
     /// the last force (N, positive = pulled), for stress reports
     pub force: f32,
 }
@@ -357,6 +359,7 @@ impl Sim {
                     deform_limit_exp: bd.deform_limit_expansion,
                     broken: false,
                     group,
+                    passive: bd.break_group_passive,
                     force: 0.0,
                 }
             })
@@ -636,6 +639,7 @@ impl Sim {
             let (l, dir) = len_or(x[ib] - x[ia]);
             let vr = (v[ib] - v[ia]).dot(dir);
             let stretch = l - b.rest;
+            let mut dampf = 0.0;
             let force = match b.kind {
                 BeamKind::Normal | BeamKind::Pressured | BeamKind::Hydro => b.k * stretch + b.c * vr,
                 BeamKind::Anisotropic => {
@@ -654,6 +658,7 @@ impl Sim {
                         b.c_reb * b.split / vr + b.c_reb_fast * (vr - b.split) / vr
                     };
                     let mut fo = b.k * stretch + damp * vr;
+                    dampf = damp * vr;
                     if l < b.short {
                         fo += b.lim_k * (l - b.short) + b.lim_c * vr.min(0.0) + b.lim_c_reb * vr.max(0.0) * 0.0;
                         if vr > 0.0 {
@@ -683,7 +688,9 @@ impl Sim {
                     // as an earlier version did, stored the crash and bounced the car back at a third of its speed)
                 }
             }
-            if force.abs() > b.strength {
+            // a shock absorber's damping does not snap it (only its spring and its stops count), or a car that
+            // drops onto its rear wheels after a front crash would shed them
+            if (force - dampf).abs() > b.strength {
                 b.broken = true;
             }
             b.force = force as f32;
@@ -704,8 +711,12 @@ impl Sim {
     fn on_break(&mut self, bi: usize) {
         self.damage.broken += 1;
         let g = self.beams[bi].group as usize;
-        if g > 0 && !self.group_broken[g] {
+        if g > 0 && !self.group_broken[g] && !self.beams[bi].passive {
             self.group_broken[g] = true;
+            if std::env::var_os("AUTBOT_VEH_DEBUG").is_some() {
+                let b = &self.beams[bi];
+                eprintln!("group {} broken by beam {}-{} {:?} force {} strength {} rest {:.3}/{:.3} len {:.3} t {:.3}", self.groups[g], b.a, b.b, b.kind, b.force, b.strength, b.rest, b.rest0, (self.x[b.b as usize]-self.x[b.a as usize]).length(), self.time);
+            }
             for b in self.beams.iter_mut() {
                 if b.group as usize == g && !b.broken {
                     b.broken = true;

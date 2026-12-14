@@ -67,6 +67,8 @@ pub struct BeamDef {
     pub deform_limit: f64,
     pub deform_limit_expansion: f64,
     pub break_group: String,
+    /// breakGroupType 1: broken when its group breaks, but its own breaking leaves the group whole
+    pub break_group_passive: bool,
     pub deform_group: String,
     pub name: String,
 }

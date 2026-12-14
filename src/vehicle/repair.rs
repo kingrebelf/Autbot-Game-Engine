@@ -60,7 +60,7 @@ fn mount_loose(d: &mut VehicleDef) {
             near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
             for &(_, j) in near.iter().take(3) {
                 let mut b = d.beams.first().cloned().unwrap_or_else(|| blank(i, j));
-                b = BeamDef { a: i, b: j, kind: BeamKind::Normal, spring: k, damp: (k * 0.002).max(50.0), deform: f64::MAX, strength: f64::MAX, name: "mount".into(), break_group: String::new(), deform_group: String::new(), ..b };
+                b = BeamDef { a: i, b: j, kind: BeamKind::Normal, spring: k, damp: (k * 0.002).max(50.0), deform: f64::MAX, strength: f64::MAX, name: "mount".into(), break_group: String::new(), break_group_passive: false, deform_group: String::new(), ..b };
                 b.precompression = 1.0;
                 b.precompression_range = 0.0;
                 d.beams.push(b);
@@ -101,6 +101,7 @@ fn blank(a: usize, b: usize) -> BeamDef {
         deform_limit: f64::INFINITY,
         deform_limit_expansion: f64::INFINITY,
         break_group: String::new(),
+        break_group_passive: false,
         deform_group: String::new(),
         name: String::new(),
     }
