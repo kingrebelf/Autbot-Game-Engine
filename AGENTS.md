@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 117 tools. They are available three ways, with the same names and
+You control a running game engine through 118 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -72,7 +72,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Input actions:** what the player does is a named action bound to keys, mouse and gamepad (`get_bindings`,
   `set_bindings`). `define_action {name: "interact", bindings: ["key:e", "pad:west"]}` adds a game action; scripts read it
   with `action_down("interact")`, agents get `action` events and hold it with `set_input {actions: ["interact"]}`.
+  Xbox, PlayStation (DualSense, DualShock 4) and Nintendo pads work natively.
   See [docs/INPUT.md](docs/INPUT.md).
+- **Button prompts:** UI text may hold tokens such as `{interact}`, `{jump}` or `{move}`; they are drawn as the key or
+  pad button for the device in use (a key cap, a green A, a blue cross) and switch when the player changes device.
+  `prompt_text {text}` reads it as the player sees it; scripts use `ui_prompt(id, action, text)` and `action_label(name)`.
 - **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees), all
   procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
   gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
@@ -190,8 +194,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     time() rand() log(text) print(value) cmd(console_command) emit(name,data)
     get_mass(id) get_weight(id) get_velocity(id) set_velocity(id,x,y,z) apply_impulse(id,x,y,z)
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
-    time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name)
-    play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds)
+    time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name) action_label(name) input_device()
+    play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds) ui_prompt(id,action,text)
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()

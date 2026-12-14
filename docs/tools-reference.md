@@ -1301,11 +1301,11 @@ Returns: `{autosave_minutes}`
 
 ### `get_bindings`
 
-Every input action (built-in and game-defined) with its key, mouse and gamepad bindings, whether it is held now, the look options and the connected gamepads.
+Every input action (built-in and game-defined) with its key, mouse and gamepad bindings, whether it is held now, the button the player is shown for it (prompt), the look options, the connected gamepads and their kind (xbox, playstation, nintendo), and the device in use.
 
 No parameters.
 
-Returns: `{actions: [{action, bindings, default, builtin, doc, down}], mouse_sensitivity, invert_y, pad_look_speed, deadzone, gamepads}`
+Returns: `{actions: [{action, bindings, default, builtin, doc, down, prompt}], mouse_sensitivity, invert_y, pad_look_speed, deadzone, gamepads, gamepad_details: [{name, family, vendor_id, product_id, mapping}], device, prompts, prompt_style}`
 
 ### `set_bindings`
 
@@ -1318,10 +1318,22 @@ Rebind actions and change look options. Bindings are 'key:w', 'key:space', 'key:
 | `invert_y` | boolean | no | Invert vertical look. |
 | `pad_look_speed` | number | no | Gamepad turn speed at full stick, degrees per second. Range 10 to 1000. |
 | `deadzone` | number | no | Gamepad stick dead zone, 0..0.9. Range 0 to 0.9. |
+| `prompts` | string | no | Button prompts: auto (follow the device in use, the default), keyboard, xbox, playstation or nintendo. One of: auto, keyboard, xbox, playstation, nintendo. |
 | `reset` | string | no | 'all' or an action name: back to the defaults (applied before the other changes). |
 | `save` | boolean | no | Also write the player's settings file (default false). |
 
 Returns: `{actions, warnings}`
+
+### `prompt_text`
+
+Read game UI text the way the player sees it: tokens such as {jump}, {interact}, {move} or {pad:south} become the key or button for the device in use, or for the style you pass. Example: {text: "Press {interact} to open", style: "playstation"} gives "Press [Square] to open".
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `text` | string | yes | Text with {action} tokens. |
+| `style` | string | no | keyboard, xbox, playstation or nintendo (default: what the player sees now). One of: keyboard, xbox, playstation, nintendo. |
+
+Returns: `{text, style}`
 
 ### `define_action`
 

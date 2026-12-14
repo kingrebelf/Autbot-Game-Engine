@@ -261,25 +261,47 @@ const DIM: u32 = 0xffc8_d2d2;
 const YELLOW: u32 = 0xff60_e0ff;
 const GREEN: u32 = 0xff90_f0a0;
 
+/// Rows of the controls screen: an action (or `move` / `look`) and what it does. The keys or
+/// buttons are drawn for the device in use, so the screen changes when the player picks up a pad.
 pub const CONTROLS: &[(&str, &str)] = &[
-    ("W A S D", "move"),
-    ("Mouse", "look around"),
-    ("Shift", "run (fly: 6x speed)"),
-    ("Space", "jump, swim up (fly: up)"),
-    ("Ctrl or C", "dive (fly: down)"),
-    ("Left click", "chop the tree in front (axe)"),
-    ("Mouse wheel", "fly speed"),
-    ("F", "fly on/off"),
-    ("N", "noclip on/off"),
-    ("Esc", "menu and settings"),
-    ("F1 or H", "this screen"),
-    ("` or T", "console"),
-    ("F2", "save a screenshot"),
-    ("F3", "stats HUD on/off"),
-    ("F5 / F9", "quicksave / quickload"),
-    ("F11", "fullscreen on/off"),
-    ("Gamepad", "sticks, A jump, RT axe, Start menu"),
+    ("move", "move"),
+    ("look", "look around"),
+    ("run", "run (fly: 6x speed)"),
+    ("jump", "jump, swim up (fly: up)"),
+    ("crouch", "dive (fly: down)"),
+    ("primary", "chop the tree in front (axe)"),
+    ("", "fly speed"),
+    ("fly", "fly on/off"),
+    ("noclip", "noclip on/off"),
+    ("minimap", "minimap on/off"),
+    ("menu", "menu and settings"),
+    ("help", "this screen"),
+    ("console", "console"),
+    ("screenshot", "save a screenshot"),
+    ("hud", "stats HUD on/off"),
+    ("quicksave", "quicksave"),
+    ("quickload", "quickload"),
+    ("fullscreen", "fullscreen on/off"),
 ];
+
+/// The controls rows for this device: each with its button pictures (none: plain text in `.1`).
+fn control_rows(map: &crate::input::InputMap, fam: crate::prompts::Family) -> Vec<(Vec<crate::prompts::Badge>, String, &'static str)> {
+    let mut out = vec![];
+    for (a, d) in CONTROLS {
+        if a.is_empty() {
+            // the mouse wheel is not an action
+            if !fam.is_pad() {
+                out.push((vec![], "Wheel".to_string(), *d));
+            }
+            continue;
+        }
+        let b = crate::prompts::badges_of(map, a, fam, 2);
+        if !b.is_empty() {
+            out.push((b, String::new(), *d));
+        }
+    }
+    out
+}
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("help", "list every command"),
@@ -290,7 +312,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("preset ultra", "quality level"),
     ("set fov 90", "change any setting"),
     ("spawn cube", "place an object"),
-    ("flatten 30", "flatten the ground here"),
+    ("flatten 30", "flatten ground here"),
     ("seed 42", "make a new world"),
     ("save my.json", "save the scene"),
     ("load my.json", "load a scene"),
@@ -298,15 +320,22 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("quit", "exit"),
 ];
 
-fn draw_help(e: &Engine, w: u32, h: u32, c: &mut Canvas) {
+fn draw_help(map: &crate::input::InputMap, menu_open: bool, w: u32, h: u32, c: &mut Canvas) {
+    let fam = map.prompt_family();
     let scale = text_scale(h);
     let lh = 10.0 * scale;
     let cw = c.cw;
+    let rows_k = control_rows(map, fam);
+    // rows with button pictures are taller than text rows
+    let bh = crate::prompts::badge_height(cw);
+    let row_h = (bh + cw * 0.25).max(lh);
     let cols = 80.0f32.min((w as f32 / cw).floor() - 2.0).max(40.0);
     let two_col = cols >= 77.0;
-    let rows = if two_col { CONTROLS.len().max(COMMANDS.len()) } else { CONTROLS.len() + COMMANDS.len() + 2 };
+    let keys_h = rows_k.len() as f32 * row_h + lh * 1.4;
+    let cmds_h = COMMANDS.len() as f32 * lh + lh * 1.4;
+    let body = if two_col { keys_h.max(cmds_h) } else { keys_h + cmds_h + lh };
     let width = cols * cw;
-    let height = lh * (rows as f32 + 9.5);
+    let height = body + lh * 8.5;
     let x = ((w as f32 - width) * 0.5).max(0.0);
     let y = ((h as f32 - height) * 0.5).max(0.0);
     c.panel(0.0, 0.0, w as f32, h as f32, 0x9000_0000);
@@ -314,16 +343,35 @@ fn draw_help(e: &Engine, w: u32, h: u32, c: &mut Canvas) {
     c.panel(x, y, width, lh * 2.2, 0xff30_2820);
     c.text(x + cw * 2.0, y + lh * 0.7, "AUTBOT ENGINE - CONTROLS", YELLOW);
     let top = y + lh * 3.4;
-    let key_w = 14.0 * cw;
-    c.text(x + cw * 2.0, top, "KEYS", GREEN);
-    for (i, (k, d)) in CONTROLS.iter().enumerate() {
-        let yy = top + lh * (i as f32 + 1.4);
-        c.text(x + cw * 2.0, yy, k, WHITE);
-        c.text(x + cw * 2.0 + key_w, yy, d, DIM);
+    let key_w = 11.0 * cw;
+    let title = match fam {
+        crate::prompts::Family::Keyboard => "KEYBOARD AND MOUSE",
+        crate::prompts::Family::Xbox => "GAMEPAD",
+        crate::prompts::Family::PlayStation => "GAMEPAD (PLAYSTATION)",
+        crate::prompts::Family::Nintendo => "GAMEPAD (NINTENDO)",
+    };
+    c.text(x + cw * 2.0, top, title, GREEN);
+    for (i, (badges, text, d)) in rows_k.iter().enumerate() {
+        let ry = top + lh * 1.4 + row_h * i as f32;
+        let mut bx = x + cw * 2.0;
+        if badges.is_empty() {
+            c.text(bx, ry + (row_h - cw) * 0.5, text, WHITE);
+        }
+        for (j, b) in badges.iter().enumerate() {
+            if j > 0 {
+                // a second binding only if it fits before the description
+                if bx + cw * 0.4 + b.width(bh) > x + cw * 2.0 + key_w - cw * 0.5 {
+                    break;
+                }
+                bx += cw * 0.4;
+            }
+            bx += b.draw(bx, ry + (row_h - bh) * 0.5, bh, c.g);
+        }
+        c.text(x + cw * 2.0 + key_w, ry + (row_h - cw) * 0.5, d, DIM);
     }
-    let (cx, cy) = if two_col { (x + cw * 38.0, top) } else { (x + cw * 2.0, top + lh * (CONTROLS.len() as f32 + 2.4)) };
-    c.text(cx, cy, "CONSOLE COMMANDS (press ` or T first)", GREEN);
-    let cmd_w = 16.0 * cw;
+    let (cx, cy) = if two_col { (x + cw * 43.0, top) } else { (x + cw * 2.0, top + keys_h + lh) };
+    c.text(cx, cy, "CONSOLE COMMANDS (` or T first)", GREEN);
+    let cmd_w = 14.0 * cw;
     for (i, (k, d)) in COMMANDS.iter().enumerate() {
         let yy = cy + lh * (i as f32 + 1.4);
         c.text(cx, yy, k, WHITE);
@@ -332,7 +380,12 @@ fn draw_help(e: &Engine, w: u32, h: u32, c: &mut Canvas) {
     let foot = y + height - lh * 3.3;
     let agent = "Agents: use MCP (autbot mcp) or HTTP JSON-RPC. See AGENTS.md.";
     c.text(x + cw * 2.0, foot, &agent.chars().take(cols as usize - 4).collect::<String>(), DIM);
-    let close = if e.ui.menu_open { "Press Esc, Enter or click to go back to the menu" } else { "Press any key or click to play.  F1 or H shows this again." };
+    let close = match (menu_open, fam.is_pad()) {
+        (true, false) => "Press Esc, Enter or click to go back to the menu",
+        (true, true) => "Press any button to go back to the menu",
+        (false, false) => "Press any key or click to play.  F1 or H shows this again.",
+        (false, true) => "Press any button to play.",
+    };
     c.text(x + cw * 2.0, foot + lh * 1.5, close, YELLOW);
 }
 
@@ -360,7 +413,14 @@ fn draw_menu(e: &Engine, w: u32, h: u32, c: &mut Canvas) {
         }
     }
     let foot = l.first_row_y + l.row_h * ROWS.len() as f32 + l.lh * 0.6;
-    c.text(l.x + l.cw * 2.0, foot, "Arrows select/change  Enter choose  Esc resume", DIM);
+    let fam = e.input_map.prompt_family();
+    if fam.is_pad() {
+        // the pad drives the menu with fixed buttons (main.rs, poll_gamepads)
+        let segs = crate::prompts::parse("{pad:up} {pad:down} select {pad:left} {pad:right} change {pad:south} choose {pad:east} back", &e.input_map, fam);
+        crate::prompts::draw(&segs, l.x + l.cw * 2.0, foot - l.lh * 0.4, l.lh * 1.8, l.cw, DIM, false, None, c.g);
+    } else {
+        c.text(l.x + l.cw * 2.0, foot, "Arrows select/change  Enter choose  Esc resume", DIM);
+    }
 }
 
 /// Append the overlays that are open to the HUD glyph list.
@@ -374,7 +434,7 @@ pub fn draw(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
         draw_menu(e, w, h, &mut c);
     }
     if e.ui.help_open {
-        draw_help(e, w, h, &mut c);
+        draw_help(&e.input_map, e.ui.menu_open, w, h, &mut c);
     }
 }
 
@@ -436,11 +496,57 @@ mod tests {
         }
     }
 
+    /// Renders the controls screen and some game UI prompts in every style with the real HUD shader:
+    /// VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json AUTBOT_PROMPT_PREVIEW=<folder> cargo test preview_prompts -- --ignored
+    #[test]
+    #[ignore]
+    fn preview_prompts() {
+        use crate::prompts::Family;
+        let dir = std::path::PathBuf::from(std::env::var("AUTBOT_PROMPT_PREVIEW").unwrap_or("target/prompt-preview".into()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (1920u32, 1080u32);
+        let bg = std::env::var("AUTBOT_PROMPT_BG").ok().and_then(|p| image::open(p).ok()).map(|i| image::imageops::resize(&i.into_rgba8(), w, h, image::imageops::FilterType::Triangle))
+            .unwrap_or_else(|| image::RgbaImage::from_fn(w, h, |_, y| image::Rgba([60, 90 + (y / 30) as u8, 110, 255])));
+        let mut sheet = vec![];
+        for f in [Family::Keyboard, Family::Xbox, Family::PlayStation, Family::Nintendo] {
+            let mut map = crate::input::InputMap::new(crate::input::InputConfig { prompts: f.name().into(), ..Default::default() });
+            map.define("interact", &["key:e".into(), "pad:west".into()], "").unwrap();
+            // the controls screen
+            let mut g = vec![];
+            let mut c = Canvas { g: &mut g, cw: 8.0 * text_scale(h) };
+            draw_help(&map, false, w, h, &mut c);
+            let img = crate::renderer::hud_preview(&bg, &g, None, [0.0; 4]);
+            img.save(dir.join(format!("controls_{}.png", f.name()))).unwrap();
+            // game UI with prompts
+            let mut ui = crate::game_ui::GameUi::default();
+            ui.show("door", &serde_json::json!({"anchor": "bottom", "offset": [0, -200], "text": "{interact} Open the door", "background": "#000000a0", "scale": 1.2})).unwrap();
+            ui.show("help", &serde_json::json!({"anchor": "top_left", "offset": [30, 30], "background": "#000000a0",
+                "text": "{move} walk   {look} look   {jump} jump\n{run} run   {primary} chop   {crouch} dive\n{fly} fly   {minimap} map   {menu} menu"})).unwrap();
+            ui.show("hp", &serde_json::json!({"kind": "bar", "anchor": "bottom_left", "offset": [30, -30], "size": [360, 30], "value": 70, "max": 100, "text": "Health", "color": "#c03030"})).unwrap();
+            let mut g = vec![];
+            ui.glyphs(w, h, &map, &mut g);
+            let img = crate::renderer::hud_preview(&bg, &g, None, [0.0; 4]);
+            img.save(dir.join(format!("game_ui_{}.png", f.name()))).unwrap();
+            sheet.push(img);
+        }
+        // the four game UI shots in one 2x2 sheet
+        let mut all = image::RgbaImage::new(w, h);
+        for (i, img) in sheet.iter().enumerate() {
+            let small = image::imageops::resize(img, w / 2, h / 2, image::imageops::FilterType::Triangle);
+            image::imageops::replace(&mut all, &small, (i as i64 % 2) * (w as i64 / 2), (i as i64 / 2) * (h as i64 / 2));
+        }
+        all.save(dir.join("game_ui_all.png")).unwrap();
+        println!("previews in {}", dir.display());
+    }
+
     #[test]
     fn help_text_is_ascii_and_fits_the_columns() {
-        for (k, d) in CONTROLS.iter().chain(COMMANDS) {
+        for (_, d) in CONTROLS {
+            assert!(d.is_ascii() && d.len() <= 29, "{d} is too long for its column");
+        }
+        for (k, d) in COMMANDS {
             assert!(k.is_ascii() && d.is_ascii(), "the HUD font only has ASCII: {k} / {d}");
-            assert!(k.len() <= 15 && d.len() <= 40, "{k} / {d} is too long for its column");
+            assert!(k.len() <= 13 && d.len() <= 23, "{k} / {d} is too long for its column");
         }
     }
 }
