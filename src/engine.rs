@@ -176,6 +176,8 @@ pub struct Engine {
     pub game_ui: crate::game_ui::GameUi,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
+    pub vehicles: crate::vehicle::world::Vehicles,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -294,6 +296,7 @@ impl Engine {
             saves: Default::default(),
             game_ui: Default::default(),
             anims: Default::default(),
+            vehicles: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
             lights_drawn: 0,
@@ -764,9 +767,13 @@ impl Engine {
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
         let t = crate::perf::Stopwatch::new();
-        self.player.update(dt, input, &env);
+        if self.vehicles.driving.is_none() {
+            self.player.update(dt, input, &env);
+        }
         self.renderer.perf.cpu("sim player", t.ms());
         self.step_entities(dt as f64);
+        // (the chase camera moves the player, so this comes after the player's own update)
+        crate::vehicle::world::step(self, dt as f64);
 
         // scripts
         {
@@ -1478,6 +1485,9 @@ impl Engine {
             let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
             ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
         }
+        if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+            crate::vehicle::world::draw(self, b2r, center, &mut ents);
+        }
         if !regen.is_empty() {
             // drawn from the next frame on
             self.renderer.add_entity_meshes(&regen);
@@ -1836,6 +1846,7 @@ impl Engine {
         }
         let moved = self.renderer.remove_entity_meshes(&gone);
         self.anims.remap(&moved);
+        crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
 
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
@@ -2509,6 +2520,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" => crate::input::console(self, &cmd, args),
@@ -2562,6 +2574,7 @@ impl Engine {
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
+            "vehicles": crate::vehicle::world::save(self),
         })
     }
 
@@ -2753,6 +2766,11 @@ impl Engine {
         }
         if let Some(d) = v.get("destruction") {
             if let Err(e) = crate::destruction::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("vehicles") {
+            if let Err(e) = crate::vehicle::world::load(self, d) {
                 warnings.push(e);
             }
         }

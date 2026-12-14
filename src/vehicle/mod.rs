@@ -10,11 +10,14 @@ pub mod assemble;
 pub mod dae;
 pub mod def;
 pub mod drivetrain;
+pub mod flex;
 pub mod jbeam;
+pub mod materials;
 pub mod repair;
 pub mod sim;
 pub mod vfs;
 pub mod wheels;
+pub mod world;
 
 #[cfg(test)]
 mod tests {
@@ -88,5 +91,117 @@ mod tests {
             println!("10 s simulated in {:?}", t.elapsed());
             println!("missing: {:?}\nsubstitutes: {:#?}\nwarnings: {:?}", d.missing, d.substitutes, d.warnings.iter().take(20).collect::<Vec<_>>());
         }
+    }
+
+    /// Read the meshes of a real mod: `AUTBOT_TEST_MOD=... cargo test load_real_meshes -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn load_real_meshes() {
+        let path = std::env::var("AUTBOT_TEST_MOD").expect("set AUTBOT_TEST_MOD");
+        let mut v = super::vfs::Vfs::default();
+        v.mount(std::path::Path::new(&path)).unwrap();
+        for m in v.models() {
+            let d = super::assemble::assemble(&v, &m, &Default::default()).unwrap();
+            let wanted: std::collections::HashSet<String> = d.flexbodies.iter().map(|f| f.mesh.clone()).chain(d.props.iter().map(|p| p.mesh.clone())).collect();
+            println!("mesh files {:?} materials {:?}", d.mesh_files, d.material_files);
+            for f in &d.mesh_files {
+                let t = std::time::Instant::now();
+                let Ok(text) = v.read_text(f) else { println!("cannot read {f}"); continue };
+                let meshes = super::dae::load(&text, Some(&wanted)).unwrap();
+                let verts: usize = meshes.iter().map(|m| m.vertices()).sum();
+                let tris: usize = meshes.iter().flat_map(|m| m.parts.iter()).map(|p| p.idx.len() / 3).sum();
+                println!("{f}: {} meshes, {verts} verts, {tris} tris in {:?}", meshes.len(), t.elapsed());
+                let found: std::collections::HashSet<_> = meshes.iter().map(|m| m.name.clone()).collect();
+                let mut miss: Vec<_> = wanted.iter().filter(|w| !found.contains(*w)).collect();
+                miss.sort();
+                println!("  not found: {miss:?}");
+                // winding against the given normals: positive = counter-clockwise seen from where the normal points
+                let (mut agree, mut disagree) = (0usize, 0usize);
+                for m in &meshes {
+                    for p in &m.parts {
+                        for t in p.idx.chunks(3) {
+                            let (a, b, c) = (p.pos[t[0] as usize], p.pos[t[1] as usize], p.pos[t[2] as usize]);
+                            let n = p.nrm[t[0] as usize] + p.nrm[t[1] as usize] + p.nrm[t[2] as usize];
+                            if (b - a).cross(c - a).dot(n) > 0.0 { agree += 1 } else { disagree += 1 }
+                        }
+                    }
+                }
+                println!("  winding agrees with normals: {agree}, disagrees: {disagree}");
+                let mut mats: std::collections::BTreeMap<String, usize> = Default::default();
+                for p in meshes.iter().flat_map(|m| m.parts.iter()) { *mats.entry(p.material.clone()).or_default() += p.idx.len() / 3; }
+                println!("  materials: {mats:?}");
+            }
+        }
+    }
+
+    /// The drawn vehicle: `AUTBOT_TEST_MOD=... cargo test build_real_visual -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn build_real_visual() {
+        let path = std::env::var("AUTBOT_TEST_MOD").expect("set AUTBOT_TEST_MOD");
+        let mut v = super::vfs::Vfs::default();
+        v.mount(std::path::Path::new(&path)).unwrap();
+        let m = v.models()[0].clone();
+        let d = super::assemble::assemble(&v, &m, &Default::default()).unwrap();
+        let t = std::time::Instant::now();
+        let mut vis = super::flex::build(&v, &d, &[[0.03, 0.12, 0.55, 1.0]]);
+        println!("built in {:?}: {} tris, {} chunks", t.elapsed(), vis.triangles, vis.chunks.len());
+        let cfg = super::sim::PhysicsCfg::default();
+        let sim = super::sim::Sim::new(&d, glam::DVec3::ZERO, 0.7, &cfg);
+        let (fwd, up, left) = sim.axes();
+        let f = glam::DMat3::from_cols(-left, up, -fwd);
+        let o = sim.x[sim.refn[0]];
+        let local: Vec<glam::Vec3> = sim.x.iter().map(|x| (f.transpose() * (*x - o)).as_vec3()).collect();
+        let out = super::flex::update(&mut vis, &local, 0.0);
+        {
+            // settle on flat ground for 2 s and see how far nodes and vertices move in the car's frame
+            let mut sim2 = super::sim::Sim::new(&d, glam::DVec3::ZERO, 0.7, &cfg);
+            let low = sim2.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+            sim2.translate(glam::DVec3::new(0.0, 0.05 - low, 0.0));
+            sim2.ground = super::sim::Ground::build(0.0, 0.0, 1.0, 200, &|_, _| 0.0);
+            sim2.controls.handbrake = 1.0;
+            for _ in 0..120 { sim2.advance(1.0 / 60.0, &cfg); }
+            let (fwd, up, left) = sim2.axes();
+            let f2 = glam::DMat3::from_cols(-left, up, -fwd);
+            let o2 = sim2.x[sim2.refn[0]];
+            let local2: Vec<glam::Vec3> = sim2.x.iter().map(|x| (f2.transpose() * (*x - o2)).as_vec3()).collect();
+            let mut dn: Vec<(f32, usize)> = local.iter().zip(local2.iter()).enumerate().map(|(i, (a, b))| ((*a - *b).length(), i)).collect();
+            dn.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            println!("node displacement after settling: max {:.3} m ({}), 10th {:.3}, median {:.3}", dn[0].0, d.nodes[dn[0].1].id, dn[10].0, dn[dn.len() / 2].0);
+            for c in vis.chunks.iter_mut() { c.dirty = true; }
+            let out2 = super::flex::update(&mut vis, &local2, 0.0);
+            for ((ch, (_, a)), (_, b)) in vis.chunks.iter().zip(out.iter()).zip(out2.iter()) {
+                let mut m = 0.0f32;
+                let mut sum = 0.0f32;
+                for (x, y) in a.iter().zip(b.iter()) { let dd = (glam::Vec3::from(x.pos) - glam::Vec3::from(y.pos)).length(); m = m.max(dd); sum += dd; }
+                let maxc = ch.binds.iter().map(|b| b.c.iter().fold(0.0f32, |m, x| m.max(x.abs()))).fold(0.0f32, f32::max);
+                if m > 0.02 { println!("  moved {:40} max {:.3} mean {:.3}  max coefficient {:.1}", ch.name, m, sum / a.len().max(1) as f32, maxc); }
+            }
+        }
+        // triangles keep their shape at rest (edge lengths against the mesh as built)
+        for (ch, (_, verts)) in vis.chunks.iter().zip(out.iter()) {
+            let mut worst = 0.0f32;
+            let first = ch.first as usize;
+            let n = verts.len();
+            for t in vis.mesh.indices.chunks(3) {
+                let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+                if a < first || a >= first + n { continue; }
+                for (i, j) in [(a, b), (b, c), (c, a)] {
+                    let l0 = (glam::Vec3::from(vis.mesh.vertices[i].pos) - glam::Vec3::from(vis.mesh.vertices[j].pos)).length();
+                    let l1 = (glam::Vec3::from(verts[i - first].pos) - glam::Vec3::from(verts[j - first].pos)).length();
+                    worst = worst.max((l1 - l0).abs());
+                }
+            }
+            if worst > 0.005 { println!("  shape changed at rest: {} by {:.3} m", ch.name, worst); }
+        }
+        for (ch, (_, verts)) in vis.chunks.iter().zip(out.iter()) {
+            let n = verts.len();
+            let mut lo = glam::Vec3::splat(f32::MAX);
+            let mut hi = glam::Vec3::splat(f32::MIN);
+            for x in verts { lo = lo.min(glam::Vec3::from(x.pos)); hi = hi.max(glam::Vec3::from(x.pos)); }
+            println!("  {:40} {:6} verts  box {:?} .. {:?}", ch.name, n, (lo * 100.0).round() / 100.0, (hi * 100.0).round() / 100.0);
+        }
+        // the flexbody list of the configuration
+        for fl in &d.flexbodies { if !vis.chunks.iter().any(|c| c.name == fl.mesh) { println!("  not drawn: {} ({})", fl.mesh, fl.part); } }
     }
 }

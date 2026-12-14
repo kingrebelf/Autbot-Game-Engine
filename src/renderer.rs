@@ -1715,6 +1715,9 @@ impl Renderer {
         }
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
+        // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
+        // the parts that moved, so a rebuild must not bring back their first pose)
+        self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
     }
 
     fn font_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {

@@ -505,11 +505,12 @@ impl Sim {
         let [r, b, l, u] = self.refn;
         let back = (self.x[b] - self.x[r]).normalize_or(DVec3::Z);
         let left0 = (self.x[l] - self.x[r]).normalize_or(-DVec3::X);
-        let mut up = back.cross(left0).normalize_or(DVec3::Y);
+        // (left x back = up and back x up = left in a right-handed frame)
+        let mut up = left0.cross(back).normalize_or(DVec3::Y);
         if r != u && (self.x[u] - self.x[r]).dot(up) < 0.0 {
             up = -up;
         }
-        let left = up.cross(back).normalize_or(left0);
+        let left = back.cross(up).normalize_or(left0);
         (-back, up, left)
     }
 

@@ -1068,6 +1068,29 @@ fn fs(i: VOut) -> @location(0) vec4f {
         case 56u: { m = green_roof(uv, base * 0.7, fw); }
         case 57u: { m = crop(uv, fw, layer, base); }
         case 58u: { m = hedge(uv, base, fw); }
+        // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
+        case 59u: {
+            let r = f32(layer) / 255.0;
+            m = mt(base, 0.0, max(r, 0.05));
+            // a glossy clear coat reflects a little more
+            m.f0 = mix(0.06, 0.04, smoothstep(0.15, 0.4, r));
+        }
+        case 60u: {
+            // car glass: dark, smooth, the sky's reflection does the rest
+            m = mt(base, 0.0, 0.03);
+            m.f0 = 0.06;
+        }
+        case 61u: {
+            let r = f32(layer) / 255.0;
+            m = mt(base * 0.35, 0.0, max(r, 0.08));
+            m.f0 = 0.55;
+        }
+        case 62u: {
+            // lamp lenses and bulbs glow while the lights are on (params.w)
+            m = mt(base, 0.0, 0.1);
+            m.f0 = 0.05;
+            m.emit = base * e.params.w * 6.0;
+        }
         default: {}
     }
     if (wall) {

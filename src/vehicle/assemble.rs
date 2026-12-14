@@ -285,7 +285,11 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
         }
         if !parts.contains_key(&pname) {
             // look in the other models that are mounted (a mod reusing another mod's or the game's parts)
-            for m in vfs.models() {
+            // (likely owners first: "etk_engine_i6" lives with the etk cars, common parts in "common")
+            let mut models = vfs.models();
+            let pre = pname.split('_').next().unwrap_or("").to_lowercase();
+            models.sort_by_key(|m| (!(m == "common" || (!pre.is_empty() && m.starts_with(&pre))), m.clone()));
+            for m in models {
                 if m != model && searched.insert(m.clone()) {
                     let mut errs = vec![];
                     load_parts(vfs, &[format!("vehicles/{m}")], &mut parts, &mut errs);

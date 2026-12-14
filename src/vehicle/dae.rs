@@ -22,6 +22,8 @@ pub struct DaeMesh {
     pub name: String,
     /// the node's transform (already applied to `parts`)
     pub world: DMat4,
+    /// the document's unit and up-axis correction (part of `world`)
+    pub fix: DMat4,
     pub parts: Vec<Part>,
 }
 
@@ -127,7 +129,7 @@ pub fn load(text: &str, wanted: Option<&std::collections::HashSet<String>>) -> R
                 bind.insert(sym, mat_name.get(tgt).cloned().unwrap_or_else(|| tgt.to_string()));
             }
             let parts = geometry(*g, &bind, world)?;
-            out.push(DaeMesh { name, world, parts });
+            out.push(DaeMesh { name, world, fix, parts });
         }
     }
     Ok(out)
@@ -242,7 +244,8 @@ fn geometry(g: roxmltree::Node, bind: &HashMap<String, String>, world: DMat4) ->
             }
         };
         let part = &mut parts[pi];
-        let mut weld: HashMap<(u32, u32, u32), u32> = HashMap::new();
+        // (welded by value: exporters often give every corner its own normal and uv index)
+        let mut weld: HashMap<(u32, [i16; 3], [i32; 2]), u32> = HashMap::new();
         let ndata = nrm_src.as_ref().and_then(|s| src.get(s));
         let tdata = uv_src.as_ref().and_then(|s| src.get(s));
         for (idx, n) in polys {
@@ -256,7 +259,15 @@ fn geometry(g: roxmltree::Node, bind: &HashMap<String, String>, world: DMat4) ->
                 let vi = idx[base + ov];
                 let ni = off_n.map(|o| idx[base + o]).unwrap_or(vi);
                 let ti = off_t.map(|o| idx[base + o]).unwrap_or(vi);
-                let key = (vi, ni, ti);
+                let nkey = ndata.map(|(nd, ns)| {
+                    let k = ni as usize * ns;
+                    if k + 2 < nd.len() { [(nd[k] * 1000.0) as i16, (nd[k + 1] * 1000.0) as i16, (nd[k + 2] * 1000.0) as i16] } else { [0; 3] }
+                }).unwrap_or([0; 3]);
+                let tkey = tdata.map(|(td, ts)| {
+                    let k = ti as usize * ts;
+                    if k + 1 < td.len() { [(td[k] * 8192.0) as i32, (td[k + 1] * 8192.0) as i32] } else { [0; 2] }
+                }).unwrap_or([0; 2]);
+                let key = (vi, nkey, tkey);
                 let id = match weld.get(&key) {
                     Some(&i) => i,
                     None => {
