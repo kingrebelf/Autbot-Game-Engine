@@ -678,8 +678,9 @@ impl Sim {
                     if b.rest0 > 0.0 && ((b.rest0 - b.rest) / b.rest0 > b.deform_limit || (b.rest - b.rest0) / b.rest0 > b.deform_limit_exp) {
                         b.broken = true;
                     }
-                    // stiffen as it bends, so a dent holds its shape (BeamNG raises beamDeform as beams yield too)
-                    b.deform = b.deform.max(fs.abs());
+                    // perfectly plastic: the yield force stays where it was, so a crumpled zone keeps only the
+                    // elastic energy of its yield force and does not spring back (raising it to the peak force,
+                    // as an earlier version did, stored the crash and bounced the car back at a third of its speed)
                 }
             }
             if force.abs() > b.strength {
