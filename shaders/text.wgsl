@@ -8,12 +8,17 @@
 //   pad1 = cells across the image in the texture.
 // ch = ARROW: a navigation arrow pointing up, rotated by pad0 (f32 radians, clockwise),
 //   filled with the colour and outlined in white.
+// ch = ICON: a button-prompt icon (src/prompts.rs) in the colour, anti-aliased. pad0 = which icon
+//   (1 cross, 2 circle, 3 square, 4 triangle, 5 d-pad, 6 mouse, 7 menu lines, 8 view squares),
+//   pad1 = its variant (d-pad: the arm lit, 0 up 1 right 2 down 3 left; mouse: the button lit,
+//   0 left 1 right 2 middle).
 //
 // Colours are sRGB; when the output is an sRGB surface they are decoded first, so a colour
 // shows as written (the hardware encodes on write).
 
 const MINIMAP: u32 = 0xFFFFFF01u;
 const ARROW: u32 = 0xFFFFFF02u;
+const ICON: u32 = 0xFFFFFF03u;
 
 struct Glyph { pos: vec2f, size: vec2f, ch: u32, color: u32, pad0: u32, pad1: u32 };
 // mini: how the minimap on screen maps onto its image: shift (u, v) of the player from the
@@ -77,6 +82,78 @@ fn shape_cov(i: VOut) -> f32 {
     return cov;
 }
 
+fn sd_seg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+/// equilateral triangle pointing up the screen, half-side r, centred on its centroid (y down)
+fn sd_tri(q: vec2f, r: f32) -> f32 {
+    let k = sqrt(3.0);
+    var p = vec2f(abs(q.x) - r, -q.y + r / k);
+    if (p.x + k * p.y > 0.0) {
+        p = vec2f(p.x - k * p.y, -k * p.x - p.y) / 2.0;
+    }
+    p.x = p.x - clamp(p.x, -2.0 * r, 0.0);
+    return -length(p) * sign(p.y);
+}
+
+/// signed distance to a prompt icon; p is -1..1 across the glyph's shorter side, y down
+fn icon_sd(id: u32, v: u32, p: vec2f) -> f32 {
+    switch id {
+        case 1u: {
+            return min(sd_seg(p, vec2f(-0.55, -0.55), vec2f(0.55, 0.55)), sd_seg(p, vec2f(-0.55, 0.55), vec2f(0.55, -0.55))) - 0.12;
+        }
+        case 2u: {
+            return abs(length(p) - 0.56) - 0.12;
+        }
+        case 3u: {
+            return abs(sd_round_rect(p, vec2f(0.52), 0.06)) - 0.11;
+        }
+        case 4u: {
+            return abs(sd_tri(p - vec2f(0.0, 0.1), 0.66)) - 0.11;
+        }
+        case 5u: {
+            let plus = min(sd_round_rect(p, vec2f(0.3, 0.92), 0.08), sd_round_rect(p, vec2f(0.92, 0.3), 0.08));
+            var d = abs(plus) - 0.06;
+            if (v < 4u) {
+                let dirs = array<vec2f, 4>(vec2f(0.0, -0.6), vec2f(0.6, 0.0), vec2f(0.0, 0.6), vec2f(-0.6, 0.0));
+                let arm = sd_round_rect(p - dirs[v], vec2f(0.33), 0.0);
+                d = min(d, max(plus, arm));
+            }
+            return d;
+        }
+        case 6u: {
+            let body = sd_round_rect(p, vec2f(0.6, 0.92), 0.55);
+            var d = abs(body) - 0.07;
+            d = min(d, max(sd_seg(p, vec2f(-0.6, -0.15), vec2f(0.6, -0.15)) - 0.05, body));
+            d = min(d, sd_seg(p, vec2f(0.0, -0.92), vec2f(0.0, -0.15)) - 0.05);
+            if (v == 0u) { d = min(d, max(body, max(p.x, p.y + 0.15))); }
+            if (v == 1u) { d = min(d, max(body, max(-p.x, p.y + 0.15))); }
+            if (v == 2u) { d = min(d, sd_round_rect(p - vec2f(0.0, -0.52), vec2f(0.11, 0.22), 0.11)); }
+            return d;
+        }
+        case 7u: {
+            var d = 1e9;
+            for (var k = -1; k <= 1; k = k + 1) {
+                let y = f32(k) * 0.45;
+                d = min(d, sd_seg(p, vec2f(-0.62, y), vec2f(0.62, y)) - 0.1);
+            }
+            return d;
+        }
+        case 8u: {
+            let front = sd_round_rect(p - vec2f(0.2, 0.2), vec2f(0.45), 0.1);
+            let back = sd_round_rect(p + vec2f(0.2, 0.2), vec2f(0.45), 0.1);
+            return min(abs(front) - 0.09, max(abs(back) - 0.09, -(front + 0.09)));
+        }
+        default: {
+            return 1e9;
+        }
+    }
+}
+
 fn font(t: vec2i) -> f32 {
     if (t.y < 0 || t.y > 7) { return 0.0; }
     return textureLoad(atlas, t, 0).r;
@@ -124,6 +201,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
         if (outer <= 0.0) { discard; }
         let edge = vec3f(1.0);
         return vec4f(mix(edge, i.color.rgb, inner), outer * i.color.a);
+    }
+    if (i.ch == ICON) {
+        let s = min(i.size.x, i.size.y) * 0.5;
+        let d = icon_sd(i.p0, i.p1, (i.uv - 0.5) * i.size / s);
+        let cov = clamp(0.5 - d * s, 0.0, 1.0);
+        if (cov <= 0.0) { discard; }
+        return vec4f(i.color.rgb, i.color.a * cov);
     }
     // font
     let fx = i32(i.ch) * 8;
