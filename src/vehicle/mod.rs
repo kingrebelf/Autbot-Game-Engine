@@ -204,4 +204,48 @@ mod tests {
         // the flexbody list of the configuration
         for fl in &d.flexbodies { if !vis.chunks.iter().any(|c| c.name == fl.mesh) { println!("  not drawn: {} ({})", fl.mesh, fl.part); } }
     }
+
+    /// A crash into a wall: `AUTBOT_TEST_MOD=... cargo test crash_real_mod -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn crash_real_mod() {
+        let path = std::env::var("AUTBOT_TEST_MOD").expect("set AUTBOT_TEST_MOD");
+        let speed: f64 = std::env::var("AUTBOT_TEST_SPEED").ok().and_then(|x| x.parse().ok()).unwrap_or(20.0);
+        let mut v = super::vfs::Vfs::default();
+        v.mount(std::path::Path::new(&path)).unwrap();
+        let m = v.models()[0].clone();
+        let d = super::assemble::assemble(&v, &m, &Default::default()).unwrap();
+        let cfg = super::sim::PhysicsCfg::default();
+        // facing east (yaw 90), wall 6 m ahead
+        let mut sim = super::sim::Sim::new(&d, glam::DVec3::ZERO, std::f64::consts::FRAC_PI_2, &cfg);
+        let low = sim.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+        sim.translate(glam::DVec3::new(0.0, 0.05 - low, 0.0));
+        sim.ground = super::sim::Ground::build(0.0, 0.0, 1.0, 200, &|_, _| 0.0);
+        for _ in 0..60 { sim.advance(1.0 / 60.0, &cfg); }
+        let front = sim.x.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+        sim.boxes = vec![super::sim::Obb { center: glam::DVec3::new(front + 1.0 + 0.5, 1.5, 0.0), axes: [glam::DVec3::X, glam::DVec3::Y, glam::DVec3::Z], half: glam::DVec3::new(0.5, 1.5, 7.0) }];
+        for i in 0..sim.v.len() { sim.v[i].x += speed; }
+        for w in sim.wheels.iter_mut() { w.omega = speed / w.def.radius * w.fwd.signum(); }
+        let ke = |s: &super::sim::Sim| (0..s.x.len()).map(|i| 0.5 * s.m[i] * s.v[i].length_squared()).sum::<f64>();
+        println!("start KE {:.0} J", ke(&sim));
+        for k in 0..40 {
+            for _ in 0..6 { sim.advance(1.0 / 60.0, &cfg); }
+            let fastest = (0..sim.x.len()).max_by(|&a, &b| sim.v[a].length().partial_cmp(&sim.v[b].length()).unwrap()).unwrap();
+            let highest = (0..sim.x.len()).max_by(|&a, &b| sim.x[a].y.partial_cmp(&sim.x[b].y).unwrap()).unwrap();
+            println!("t {:.1} com {:.2} {:.2} {:.2} vcom {:.2} {:.2} KE {:.0} broken {} deformed {} fastest {} {:.1} m/s highest {} {:.2}",
+                (k + 1) as f64 * 0.1, sim.com.x, sim.com.y, sim.com.z, sim.com_v.x, sim.com_v.y, ke(&sim), sim.damage.broken, sim.deformed(), d.nodes[fastest].id, sim.v[fastest].length(), d.nodes[highest].id, sim.x[highest].y);
+        }
+        let fastest = std::env::var("AUTBOT_TEST_NODE").ok().and_then(|n| d.nodes.iter().position(|x| x.id == n)).unwrap_or_else(|| (0..sim.x.len()).max_by(|&a, &b| sim.v[a].length().partial_cmp(&sim.v[b].length()).unwrap()).unwrap());
+        println!("in slides: {} hydros: {} torsion: {} aero: {} wheel arms: {:?}", d.slides.iter().any(|s| s.node == fastest || s.rail.contains(&fastest)), d.hydros.iter().any(|h| { let b = &d.beams[h.beam]; b.a == fastest || b.b == fastest }), d.torsion.iter().any(|t| t.n.contains(&fastest)), d.triangles.iter().filter(|t| t.n.contains(&fastest)).count(), d.wheels.iter().map(|w| (w.name.clone(), w.arm.map(|a| d.nodes[a].id.clone()), w.torque_arm.map(|a| d.nodes[a].id.clone()), d.nodes[w.node1].id.clone(), d.nodes[w.node2].id.clone())).collect::<Vec<_>>());
+        println!("fastest {} mass {:.2} at {:?} v {:?} punctured {:?}", d.nodes[fastest].id, sim.m[fastest], sim.x[fastest], sim.v[fastest], sim.wheels.iter().map(|w| (w.def.name.clone(), w.punctured, w.broken_axle)).collect::<Vec<_>>());
+        for b in sim.beams.iter().filter(|b| b.a as usize == fastest || b.b as usize == fastest) {
+            let o = if b.a as usize == fastest { b.b } else { b.a } as usize;
+            println!("   beam to {} {:?} k {:.0} c {:.1} rest {:.3}/{:.3} len {:.3} force {:.0} broken {}", d.nodes[o].id, b.kind, b.k, b.c, b.rest, b.rest0, (sim.x[o] - sim.x[fastest]).length(), b.force, b.broken);
+        }
+        // kinetic energy per node group over 0.5 s at rest
+        let mut by: std::collections::BTreeMap<String, f64> = Default::default();
+        for i in 0..sim.x.len() { let g = d.nodes[i].id.chars().take(3).collect::<String>(); *by.entry(g).or_default() += 0.5 * sim.m[i] * sim.v[i].length_squared(); }
+        let mut v: Vec<_> = by.into_iter().collect(); v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        println!("KE by node prefix: {:?}", &v[..v.len().min(8)]);
+    }
 }

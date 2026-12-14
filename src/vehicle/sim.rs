@@ -12,6 +12,7 @@ use glam::DVec3;
 
 /// Simulation rate, steps per second (BeamNG's physics runs at 2000 Hz too).
 pub const RATE: f64 = 2000.0;
+const MAX_NODE_SPEED: f64 = 150.0;
 const PSI: f64 = 6894.757;
 
 /// How a game wants its vehicles to behave (`set_vehicle_physics`).
@@ -130,6 +131,8 @@ pub struct Torsion {
     rest: f64,
     last: f64,
     broken: bool,
+    /// lengths of its three arms at spawn
+    arms: [f64; 3],
 }
 
 pub struct Wheel {
@@ -284,6 +287,10 @@ pub struct Sim {
     pub spawn_local: Vec<DVec3>,
     pub cfg_damage: bool,
     pub cfg_breaking: bool,
+    /// which wheel each tyre or hub node belongs to (-1: none)
+    node_wheel: Vec<i32>,
+    /// air volume of each tyre at spawn (m^3)
+    tyre_volume0: Vec<f64>,
 }
 
 fn len_or(v: DVec3) -> (f64, DVec3) {
@@ -398,8 +405,8 @@ impl Sim {
         // softened just enough: k * dt^2 / m and c * dt / m stay inside the stable range. At 2000 Hz this only
         // touches beams far stiffer than anything a driver can feel.
         let mut stabilised = 0;
-        let kscale: Vec<f64> = (0..n).map(|i| (2.4 * m[i] / (dt * dt * ksum[i].max(1e-9))).min(1.0)).collect();
-        let cscale: Vec<f64> = (0..n).map(|i| (0.9 * m[i] / (dt * csum[i].max(1e-9))).min(1.0)).collect();
+        let kscale: Vec<f64> = (0..n).map(|i| (1.6 * m[i] / (dt * dt * ksum[i].max(1e-9))).min(1.0)).collect();
+        let cscale: Vec<f64> = (0..n).map(|i| (0.6 * m[i] / (dt * csum[i].max(1e-9))).min(1.0)).collect();
         stabilised += (0..n).filter(|&i| kscale[i] < 1.0 || cscale[i] < 1.0).count();
         for b in beams.iter_mut() {
             let (ia, ib) = (b.a as usize, b.b as usize);
@@ -409,6 +416,12 @@ impl Sim {
                 b.k *= ks;
                 b.k_exp *= ks;
                 b.lim_k *= ks;
+                // a softened beam yields at the same stretch the stiff one would, so it does not store more spring
+                // energy than the original (a crash then crumples instead of bouncing back); it still breaks at the
+                // same force, or wheels would come off under full throttle
+                if b.deform.is_finite() {
+                    b.deform *= ks;
+                }
             }
             if cs < 1.0 {
                 b.c *= cs;
@@ -439,7 +452,7 @@ impl Sim {
                 let phi = dihedral(x[t.n[0]], x[t.n[1]], x[t.n[2]], x[t.n[3]]);
                 let ks = t.n.iter().map(|&i| kscale[i]).fold(1.0, f64::min);
                 let cs = t.n.iter().map(|&i| cscale[i]).fold(1.0, f64::min);
-                Torsion { n, k: t.spring * ks, c: t.damp * cs, deform: if cfg.damage { t.deform * dmg } else { f64::MAX }, strength: if cfg.breaking { t.strength * dmg } else { f64::MAX }, rest: phi, last: phi, broken: false }
+                Torsion { n, k: t.spring * ks, c: t.damp * cs, deform: if cfg.damage { t.deform * dmg } else { f64::MAX }, strength: if cfg.breaking { t.strength * dmg } else { f64::MAX }, rest: phi, last: phi, broken: false, arms: [(x[n[1] as usize] - x[n[0] as usize]).length(), (x[n[2] as usize] - x[n[1] as usize]).length(), (x[n[3] as usize] - x[n[2] as usize]).length()] }
             })
             .collect();
         let hydros = d.hydros.iter().map(|h| (h.clone(), 0.0)).collect();
@@ -482,6 +495,16 @@ impl Sim {
             spawn_local: d.nodes.iter().map(|nd| nd.pos).collect(),
             cfg_damage: cfg.damage,
             cfg_breaking: cfg.breaking,
+            node_wheel: {
+                let mut v = vec![-1; n];
+                for (wi, w) in d.wheels.iter().enumerate() {
+                    for &i in w.tire_nodes.iter().chain(w.hub_nodes.iter()) {
+                        v[i] = wi as i32;
+                    }
+                }
+                v
+            },
+            tyre_volume0: d.wheels.iter().map(|w| tyre_volume(&x, &w.pressure_tris)).collect(),
             x,
             m,
         };
@@ -588,6 +611,11 @@ impl Sim {
         // integrate (semi-implicit Euler)
         for i in 0..n {
             self.v[i] += self.f[i] * (self.inv_m[i] * h);
+            // a safety net: nothing on a car outruns a bullet; a node that does has met a numerical spike
+            let v2 = self.v[i].length_squared();
+            if v2 > MAX_NODE_SPEED * MAX_NODE_SPEED {
+                self.v[i] *= MAX_NODE_SPEED / v2.sqrt();
+            }
             self.x[i] += self.v[i] * h;
         }
         self.time += h;
@@ -599,6 +627,7 @@ impl Sim {
         let v = &self.v;
         let f = &mut self.f;
         let mut broke: Vec<u32> = vec![];
+        let mut plastic = 0.0;
         for (bi, b) in self.beams.iter_mut().enumerate() {
             if b.broken {
                 continue;
@@ -644,6 +673,8 @@ impl Sim {
                 if fs.abs() > b.deform {
                     let shift = (fs.abs() - b.deform) / kk * fs.signum();
                     b.rest += shift;
+                    // work done bending it: the yield force over the distance it gave
+                    plastic += b.deform * shift.abs();
                     if b.rest0 > 0.0 && ((b.rest0 - b.rest) / b.rest0 > b.deform_limit || (b.rest - b.rest0) / b.rest0 > b.deform_limit_exp) {
                         b.broken = true;
                     }
@@ -663,6 +694,7 @@ impl Sim {
             f[ia] += fv;
             f[ib] -= fv;
         }
+        self.damage.energy += plastic;
         for bi in broke {
             self.on_break(bi as usize);
         }
@@ -683,6 +715,17 @@ impl Sim {
             self.damage.groups.push(name.clone());
             self.news.push(format!("broke:{name}"));
         }
+        let (na, nb) = (self.beams[bi].a as usize, self.beams[bi].b as usize);
+        let (wa, wb) = (self.node_wheel.get(na).copied().unwrap_or(-1), self.node_wheel.get(nb).copied().unwrap_or(-1));
+        if wa >= 0 && wa == wb {
+            let w = &mut self.wheels[wa as usize];
+            if !w.punctured && w.def.tire_nodes.contains(&na) | w.def.tire_nodes.contains(&nb) {
+                w.punctured = true;
+                let name = w.def.name.clone();
+                self.damage.punctured.push(name.clone());
+                self.news.push(format!("puncture:{name}"));
+            }
+        }
         for w in self.wheels.iter_mut() {
             if !w.broken_axle && w.axle_beams.contains(&(bi as u32)) {
                 w.broken_axle = true;
@@ -698,6 +741,17 @@ impl Sim {
             }
             let [a, b, c, d] = t.n.map(|i| i as usize);
             let (p1, p2, p3, p4) = (self.x[a], self.x[b], self.x[c], self.x[d]);
+            // torn apart (its nodes no longer near each other): it breaks; nearly straight (no angle to speak
+            // of): it pauses, as the angle's gradient is unbounded there
+            let ls = [(p2 - p1).length(), (p3 - p2).length(), (p4 - p3).length()];
+            if (0..3).any(|k| ls[k] > t.arms[k] * 1.6 + 0.05) {
+                t.broken = true;
+                continue;
+            }
+            let (s1, s2) = ((p2 - p1).cross(p3 - p2).length() / (ls[0] * ls[1]).max(1e-9), (p3 - p2).cross(p4 - p3).length() / (ls[1] * ls[2]).max(1e-9));
+            if s1 < 0.1 || s2 < 0.1 {
+                continue;
+            }
             let phi = dihedral(p1, p2, p3, p4);
             let mut dphi = phi - t.rest;
             while dphi > std::f64::consts::PI {
@@ -757,10 +811,24 @@ impl Sim {
     }
 
     fn pressure_step(&mut self) {
-        for w in &self.wheels {
+        for wi in 0..self.wheels.len() {
+            let w = &self.wheels[wi];
             if w.punctured || w.def.pressure_psi <= 0.0 {
                 continue;
             }
+            // a tyre crushed flat or torn open loses its air (and its pressure would only push it apart)
+            if self.steps % 16 == 0 {
+                let v0 = self.tyre_volume0.get(wi).copied().unwrap_or(0.0);
+                let v = tyre_volume(&self.x, &w.def.pressure_tris);
+                if v0 > 0.0 && (v < v0 * 0.35 || v > v0 * 2.0) {
+                    let name = w.def.name.clone();
+                    self.wheels[wi].punctured = true;
+                    self.damage.punctured.push(name.clone());
+                    self.news.push(format!("puncture:{name}"));
+                    continue;
+                }
+            }
+            let w = &self.wheels[wi];
             let p = w.def.pressure_psi * PSI;
             for t in &w.def.pressure_tris {
                 let (a, b, c) = (self.x[t[0]], self.x[t[1]], self.x[t[2]]);
@@ -814,6 +882,9 @@ impl Sim {
             // spin of the hub ring about the axle
             let mut om = 0.0;
             let mut cnt = 0.0;
+            // and the hub's moment of inertia about it (the tyre's is left out: a brake that stops the hub alone
+            // in one step can never overshoot, however torn the tyre is)
+            let mut inertia = 0.0;
             for &i in &w.def.hub_nodes {
                 let r = self.x[i] - c;
                 let r = r - a * r.dot(a);
@@ -821,10 +892,20 @@ impl Sim {
                 if r2 > 1e-6 {
                     om += (self.v[i] - vc).dot(a.cross(r)) / r2;
                     cnt += 1.0;
+                    inertia += self.m[i] * r2;
                 }
             }
             let omega = if cnt > 0.0 { om / cnt } else { 0.0 } * w.fwd;
             w.omega = omega;
+            // a wheel torn off the car (its torque arm no longer next to it) gets neither drive nor brakes
+            if let Some(arm) = w.def.torque_arm.or(w.def.arm) {
+                if (self.x[arm] - c).length() > 1.2 {
+                    w.drive = 0.0;
+                    w.brake = 0.0;
+                    w.broken_axle = true;
+                    continue;
+                }
+            }
             w.drive = if w.broken_axle { 0.0 } else { drive_torques.get(wi).copied().unwrap_or(0.0) };
             // brakes: torque against the spin, eased in near standstill so it does not chatter
             let ctl = &self.drivetrain.applied;
@@ -833,17 +914,26 @@ impl Sim {
                 bt = w.def.brake_torque * ctl.handbrake * 0.6;
             }
             w.brake = bt;
-            let brake = -bt * (omega / 1.5).clamp(-1.0, 1.0);
+            // the torque that would stop the hub this step, no more than the brake can give: stable at any
+            // brake strength and still holds a parked car on a slope
+            let brake = (-omega * inertia / h * 0.5).clamp(-bt, bt);
             let torque = (w.drive + brake) * w.fwd;
             if torque == 0.0 {
                 continue;
             }
-            let k = torque / w.def.hub_nodes.len() as f64;
+            // (only hub nodes still about where a hub's rim should be: a wheel torn apart in a crash gets none)
+            let hr = w.def.hub_radius.max(0.05);
+            let (rmin2, rmax2) = ((hr * 0.4).powi(2), (hr * 2.5).powi(2));
+            let ok = w.def.hub_nodes.iter().filter(|&&i| { let r = self.x[i] - c; let r2 = (r - a * r.dot(a)).length_squared(); r2 > rmin2 && r2 < rmax2 }).count();
+            if ok * 2 < w.def.hub_nodes.len() {
+                continue;
+            }
+            let k = torque / ok as f64;
             for &i in &w.def.hub_nodes {
                 let r = self.x[i] - c;
                 let r = r - a * r.dot(a);
                 let r2 = r.length_squared();
-                if r2 > 1e-6 {
+                if r2 > rmin2 && r2 < rmax2 {
                     self.f[i] += a.cross(r) * (k / r2);
                 }
             }
@@ -852,7 +942,7 @@ impl Sim {
                 let r = self.x[arm] - c;
                 let r = r - a * r.dot(a);
                 let r2 = r.length_squared();
-                if r2 > 1e-4 {
+                if r2 > 0.0025 {
                     let fa = a.cross(r) * (-torque / r2);
                     self.f[arm] += fa;
                     self.f[n1] -= fa * 0.5;
@@ -871,15 +961,7 @@ impl Sim {
             w.load = 0.0;
             w.slip = 0.0;
         }
-        let mut wheel_of: Vec<i32> = vec![-1; 0];
-        if wheel_of.is_empty() {
-            wheel_of = vec![-1; n];
-            for (wi, w) in self.wheels.iter().enumerate() {
-                for &i in w.def.tire_nodes.iter().chain(w.def.hub_nodes.iter()) {
-                    wheel_of[i] = wi as i32;
-                }
-            }
-        }
+        let wheel_of = std::mem::take(&mut self.node_wheel);
         let sea = self.ground.sea;
         for i in 0..n {
             if !self.collide[i] {
@@ -950,6 +1032,7 @@ impl Sim {
                 self.contact(i, nrm, depth, h, 0.7, &wheel_of);
             }
         }
+        self.node_wheel = wheel_of;
     }
 
     /// Contact of node `i` with a surface (normal `nrm`, `depth` into it), as forces: a spring and damper
@@ -962,8 +1045,7 @@ impl Sim {
         let w0 = 0.35 / h; // contact frequency, rad/s
         let mut v = self.v[i];
         if depth > 0.06 {
-            // too deep: put it back on the surface and stop it going further in
-            self.x[i] += nrm * (depth - 0.06);
+            // too deep: stop it going further in (moving it out at once would stretch its beams and fling it)
             let vn = v.dot(nrm);
             if vn < 0.0 {
                 v -= nrm * vn;
@@ -982,7 +1064,7 @@ impl Sim {
         let mu = mu_surface * if vts < 0.3 { self.fric[i] } else { self.sfric[i] + (self.fric[i] - self.sfric[i]) * (-(vts - 0.3) / 1.5).exp() };
         let cap = mu * fnorm;
         // the friction that would stop the sliding this step and cancel the push along the surface
-        let want = -vt * (m / h * 0.9) - ft_ext;
+        let want = -vt * (m / h * 0.5) - ft_ext;
         let wl = want.length();
         let ft = if wl <= cap || wl < 1e-12 { want } else { want * (cap / wl) };
         self.f[i] += nrm * fnorm + ft;
@@ -1036,6 +1118,15 @@ impl Sim {
     pub fn report(&self) -> String {
 format!("{} nodes, {} beams, {:.0} kg, {} nodes with softened beams", self.x.len(), self.beams.len(), self.mass, self.stabilised)
     }
+}
+
+/// Volume enclosed by a closed, outward-facing triangle surface.
+fn tyre_volume(x: &[DVec3], tris: &[[usize; 3]]) -> f64 {
+    if tris.is_empty() {
+        return 0.0;
+    }
+    let o = x[tris[0][0]];
+    tris.iter().map(|t| (x[t[0]] - o).dot((x[t[1]] - o).cross(x[t[2]] - o))).sum::<f64>() / 6.0
 }
 
 /// Dihedral angle of the chain p1-p2-p3-p4 about p2-p3.

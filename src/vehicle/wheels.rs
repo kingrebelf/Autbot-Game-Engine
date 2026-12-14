@@ -137,7 +137,8 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
         let tire_group = s(r, "group");
         let hub_mass = fo(r, "hubWeight").map(|w| w / (2 * rays) as f64).unwrap_or(f(r, "hubNodeWeight", 0.5));
         let tire_mass = if generic {
-            (tire_w.max(0.15) * radius * 30.0) / (2 * rays) as f64
+            // a 245/40 R18 tyre weighs about 10 kg; others by their size
+            (10.0 * (tire_w.max(0.12) / 0.245) * (radius / 0.327).powi(2)) / (2 * rays) as f64
         } else {
             fo(r, "tireWeight").map(|w| w / (2 * rays) as f64).unwrap_or(f(r, "nodeWeight", 0.3))
         };
