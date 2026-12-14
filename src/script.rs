@@ -41,6 +41,9 @@ pub struct ScriptCtx {
     pub destroy_profile: String,
     /// Input actions held this frame and how far (sticks), from the input map.
     pub actions: std::collections::BTreeMap<String, f32>,
+    /// The style of button prompts in use (keyboard, xbox, playstation, nintendo) and each action's prompt.
+    pub input_device: String,
+    pub action_labels: std::collections::BTreeMap<String, String>,
     /// Sounds scripts asked for: name and an optional site-frame position.
     pub sound_requests: Vec<(String, Option<[f64; 3]>)>,
     /// Game UI requests from scripts: (show|update|remove|toast, id, fields).
@@ -136,6 +139,9 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("ui_bar", 4, "ui_bar(id, label, value, max): show or change a bar such as health or stamina"),
     ("ui_remove", 1, "ui_remove(id): take a widget off the screen"),
     ("ui_toast", 2, "ui_toast(text, seconds): a short message that fades"),
+    ("ui_prompt", 3, "ui_prompt(id, action, text): a button prompt at the bottom of the screen, e.g. ui_prompt(\"door\", \"interact\", \"Open\") shows [E] Open, or [Square] Open on a PlayStation pad"),
+    ("action_label", 1, "action_label(name) -> the key or button for an action on the device in use: \"E\", \"A\", \"Cross\"..."),
+    ("input_device", 0, "input_device() -> \"keyboard\", \"xbox\", \"playstation\" or \"nintendo\": what the player is using (button prompts follow it)"),
     ("play_sound_at", 4, "play_sound_at(name, x, y, z): a sound at a place; it is panned and fades with distance"),
     ("action_down", 1, "action_down(name) -> bool: an input action (\"jump\", or one added with define_action) is held"),
     ("action_value", 1, "action_value(name) -> 0..1: how far an action is held (gamepad sticks give fractions)"),
@@ -675,6 +681,21 @@ impl Scripts {
             }
         });
         let c = ctx.clone();
+        r.register_fn("ui_prompt", move |id: &str, action: &str, text: &str| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                let t = if text.is_empty() { format!("{{{action}}}") } else { format!("{{{action}}} {text}") };
+                c.ui_requests.push(("prompt".into(), id.to_string(), serde_json::json!({"text": t})));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("action_label", move |name: &str| -> String { c.borrow().action_labels.get(name).cloned().unwrap_or_default() });
+        let c = ctx.clone();
+        r.register_fn("input_device", move || -> String {
+            let d = c.borrow().input_device.clone();
+            if d.is_empty() { "keyboard".into() } else { d }
+        });
+        let c = ctx.clone();
         r.register_fn("action_down", move |name: &str| -> bool { c.borrow().actions.get(name).is_some_and(|v| *v > 0.0) });
         let c = ctx.clone();
         r.register_fn("action_value", move |name: &str| -> f64 { c.borrow().actions.get(name).copied().unwrap_or(0.0) as f64 });
@@ -1039,6 +1060,8 @@ mod tests {
                 "ui_bar" => vec!["\"a\"", "\"b\"", "1.0", "2.0"],
                 "ui_remove" => vec!["\"a\""],
                 "ui_toast" => vec!["\"a\"", "2.0"],
+                "ui_prompt" => vec!["\"a\"", "\"jump\"", "\"Jump\""],
+                "action_label" => vec!["\"jump\""],
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],

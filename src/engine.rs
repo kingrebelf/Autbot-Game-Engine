@@ -1748,7 +1748,7 @@ impl Engine {
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
-        self.game_ui.glyphs(width, height, &mut glyphs);
+        self.game_ui.glyphs(width, height, &self.input_map, &mut glyphs);
         let mut minimap = None;
         if with_hud {
             minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
@@ -2523,7 +2523,7 @@ impl Engine {
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
-            "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" => crate::input::console(self, &cmd, args),
+            "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -2803,12 +2803,25 @@ impl Engine {
     pub fn poll_actions(&mut self) -> (Vec<String>, Vec<String>) {
         let (pressed, released) = self.input_map.update(&mut self.input_raw);
         let t = self.time;
+        if std::mem::take(&mut self.input_map.device_changed) {
+            self.agent.emit(t, "input_device", json!({"device": self.input_map.device.name(), "prompt_style": self.input_map.prompt_family().name()}));
+        }
         for (list, down) in [(&pressed, true), (&released, false)] {
             for a in list.iter().filter(|a| self.input_map.custom.contains_key(*a)) {
                 self.agent.emit(t, "action", json!({"action": a, "pressed": down}));
             }
         }
-        self.scripts.ctx.borrow_mut().actions = self.input_map.now.clone();
+        let mut ctx = self.scripts.ctx.borrow_mut();
+        ctx.actions = self.input_map.now.clone();
+        let fam = self.input_map.prompt_family();
+        if ctx.input_device != fam.name() || ctx.action_labels.len() != self.input_map.actions().len() || self.input_map.dirty {
+            ctx.input_device = fam.name().to_string();
+            ctx.action_labels = self.input_map.actions().into_iter().map(|a| {
+                let l = crate::prompts::action_label(&self.input_map, &a, fam);
+                (a, l)
+            }).collect();
+        }
+        drop(ctx);
         (pressed, released)
     }
 
@@ -3953,6 +3966,7 @@ quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
 volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
 bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
+prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
@@ -3971,7 +3985,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action).
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

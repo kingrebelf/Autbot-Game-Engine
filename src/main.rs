@@ -60,6 +60,7 @@ mod anim;
 mod vehicle;
 mod particles;
 mod lights;
+mod prompts;
 
 use engine::Engine;
 use player::Mode;
@@ -849,17 +850,56 @@ impl WinState {
         let Some(g) = self.gilrs.as_mut() else { return };
         let mut events = vec![];
         while let Some(ev) = g.next_event() {
-            events.push(ev.event);
+            let pad = g.gamepad(ev.id);
+            events.push((ev.event, prompts::pad_family(pad.vendor_id(), pad.name()), pad.name().to_string()));
         }
-        if !events.is_empty() || self.engine.input_map.gamepads.is_empty() {
-            self.engine.input_map.gamepads = g.gamepads().filter(|(_, p)| p.is_connected()).map(|(_, p)| p.name().to_string()).collect();
+        let list_changed = events.iter().any(|(e, _, _)| matches!(e, gilrs::EventType::Connected | gilrs::EventType::Disconnected));
+        if list_changed || (self.engine.input_map.gamepads.is_empty() && !events.is_empty()) || self.engine.input_map.pad_info.len() != self.engine.input_map.gamepads.len() {
+            let pads: Vec<input::PadInfo> = g
+                .gamepads()
+                .filter(|(_, p)| p.is_connected())
+                .map(|(_, p)| input::PadInfo {
+                    name: p.name().to_string(),
+                    family: prompts::pad_family(p.vendor_id(), p.name()).name().to_string(),
+                    vendor_id: p.vendor_id(),
+                    product_id: p.product_id(),
+                    mapping: match p.mapping_source() {
+                        gilrs::MappingSource::SdlMappings => "sdl",
+                        gilrs::MappingSource::Driver => "driver",
+                        gilrs::MappingSource::None => "none",
+                    }
+                    .to_string(),
+                })
+                .collect();
+            for p in &pads {
+                if !self.engine.input_map.gamepads.contains(&p.name) {
+                    let note = if p.mapping == "none" { " - its buttons are unknown: put a gamecontrollerdb.txt with a line for it next to the engine (docs/INPUT.md)" } else { "" };
+                    self.engine.console.print(format!("gamepad connected: {} ({}){note}", p.name, p.family));
+                }
+            }
+            self.engine.input_map.gamepads = pads.iter().map(|p| p.name.clone()).collect();
+            self.engine.input_map.pad_info = pads;
         }
         let dz = self.engine.input_map.cfg.deadzone;
-        for ev in events {
+        for (ev, fam, pad_name) in events {
             use gilrs::EventType as E;
+            if self.engine.input_map.pad_echo {
+                let line = match ev {
+                    E::ButtonPressed(b, _) => Some(format!("{}: {} pressed ({})", pad_name, pad_button(b).unwrap_or("?"), prompts::label(&format!("pad:{}", pad_button(b).unwrap_or("?")), fam))),
+                    E::ButtonReleased(b, _) => Some(format!("{}: {} released", pad_name, pad_button(b).unwrap_or("?"))),
+                    E::AxisChanged(a, v, _) if v.abs() > 0.5 => Some(format!("{pad_name}: axis {a:?} {v:+.2}")),
+                    E::Connected => Some(format!("{pad_name}: connected")),
+                    E::Disconnected => Some(format!("{pad_name}: disconnected")),
+                    _ => None,
+                };
+                if let Some(l) = line {
+                    self.engine.console.print(format!("padtest {l}"));
+                }
+            }
             match ev {
                 E::ButtonPressed(b, _) => {
                     let Some(name) = pad_button(b) else { continue };
+                    self.engine.input_map.note_device(fam);
                     if self.splash.is_some() {
                         if let Some(s) = self.splash.as_mut() {
                             s.skip();
@@ -888,6 +928,13 @@ impl WinState {
                         self.engine.input_raw.release(&format!("pad:{name}"));
                     }
                 }
+                // the triggers are analog: action_value gives how far they are pulled
+                E::ButtonChanged(b @ (gilrs::Button::LeftTrigger2 | gilrs::Button::RightTrigger2), v, _) => {
+                    let src = format!("pad:{}", pad_button(b).unwrap_or("lt"));
+                    if self.engine.input_raw.held.contains_key(&src) && v.is_finite() {
+                        self.engine.input_raw.held.insert(src, v.clamp(0.05, 1.0));
+                    }
+                }
                 E::AxisChanged(a, v, _) => {
                     let name = match a {
                         gilrs::Axis::LeftStickX => "lx",
@@ -896,6 +943,9 @@ impl WinState {
                         gilrs::Axis::RightStickY => "ry",
                         _ => continue,
                     };
+                    if v.abs() > 0.5 {
+                        self.engine.input_map.note_device(fam);
+                    }
                     if self.engine.ui.captures_input() || self.engine.console.open {
                         continue;
                     }
@@ -1120,13 +1170,7 @@ impl App {
             last: Instant::now(),
             captured: false,
             focused: true,
-            gilrs: match gilrs::Gilrs::new() {
-                Ok(g) => Some(g),
-                Err(e) => {
-                    log::warn!("gamepads are off: {e}");
-                    None
-                }
-            },
+            gilrs: start_gamepads(),
             kbd_active: false,
             cursor: (0.0, 0.0),
             cfg: b.cfg,
@@ -1145,6 +1189,9 @@ impl App {
 
     fn key(&mut self, el: &ActiveEventLoop, code: KeyCode, pressed: bool, repeat: bool, text: Option<&str>) {
         let Some(st) = self.state.as_mut() else { return };
+        if pressed {
+            st.engine.input_map.note_device(prompts::Family::Keyboard);
+        }
         // --- splash: a key skips to its fade-out once the logo has been shown
         if let Some(s) = st.splash.as_mut() {
             if pressed && !repeat {
@@ -1358,6 +1405,11 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: DeviceEvent) {
         let Some(st) = self.state.as_mut() else { return };
         if let DeviceEvent::MouseMotion { delta } = event
+            && st.focused
+        {
+            st.engine.input_map.note_mouse(delta.0, delta.1);
+        }
+        if let DeviceEvent::MouseMotion { delta } = event
             && st.splash.is_none()
             && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let m = &st.engine.input_map.cfg;
@@ -1392,6 +1444,7 @@ impl ApplicationHandler for App {
                     }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                st.engine.input_map.note_device(prompts::Family::Keyboard);
                 if let Some(s) = st.splash.as_mut() {
                     s.skip();
                 } else if st.engine.ui.help_open {
@@ -1577,6 +1630,35 @@ fn main() {
     if let Err(e) = run(o) {
         eprintln!("\nerror: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Start the gamepad service. Besides the built-in controller database (Xbox, PlayStation 3/4/5,
+/// Switch Pro and hundreds more), lines from a `gamecontrollerdb.txt` next to the engine, or in the
+/// working folder, teach it pads it does not know (SDL format; SDL_GAMECONTROLLERCONFIG works too).
+fn start_gamepads() -> Option<gilrs::Gilrs> {
+    let mut b = gilrs::GilrsBuilder::new();
+    let mut places = vec![std::path::PathBuf::from("gamecontrollerdb.txt")];
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        places.push(dir.join("gamecontrollerdb.txt"));
+    }
+    for p in places {
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            log::info!("gamepad mappings from {}", p.display());
+            b = b.add_mappings(&text);
+            break;
+        }
+    }
+    match b.build() {
+        Ok(g) => Some(g),
+        Err(gilrs::Error::NotImplemented(g)) => {
+            log::warn!("gamepads are not supported on this system");
+            Some(g)
+        }
+        Err(e) => {
+            log::warn!("gamepads are off: {e}");
+            None
+        }
     }
 }
 

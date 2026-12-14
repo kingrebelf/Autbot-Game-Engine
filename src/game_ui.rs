@@ -176,17 +176,22 @@ impl GameUi {
         }
     }
 
-    pub fn glyphs(&self, width: u32, height: u32, out: &mut Vec<Glyph>) {
+    /// Glyphs for every visible widget. Tokens such as `{jump}` in their text become button
+    /// pictures for the device the player is using (see prompts.rs).
+    pub fn glyphs(&self, width: u32, height: u32, input: &crate::input::InputMap, out: &mut Vec<Glyph>) {
         let k = height as f32 / 1080.0;
+        let fam = input.prompt_family();
         let start = out.len();
         let mut list: Vec<&Widget> = self.widgets.values().filter(|w| w.visible).collect();
         list.sort_by_key(|w| w.layer);
         for w in list {
             let cw = (crate::ui::text_scale(height) * 8.0 * w.scale).round().max(4.0);
             let lh = cw * 1.25;
-            let lines: Vec<&str> = w.text.lines().collect();
-            let text_w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * cw;
-            let text_h = lines.len() as f32 * lh;
+            let lines: Vec<Vec<crate::prompts::Seg>> = w.text.lines().map(|l| crate::prompts::parse(l, input, fam)).collect();
+            // a line with button pictures is taller
+            let line_h: Vec<f32> = lines.iter().map(|l| if crate::prompts::has_badges(l) { lh.max(crate::prompts::badge_height(cw) + cw * 0.3) } else { lh }).collect();
+            let text_w = lines.iter().map(|l| crate::prompts::width(l, cw)).fold(0.0f32, f32::max);
+            let text_h = line_h.iter().sum::<f32>();
             let pad = cw * 0.5;
             let (bw, bh) = match w.kind.as_str() {
                 "text" => (text_w + pad * 2.0, text_h + pad * 2.0 - (lh - cw)),
@@ -227,20 +232,12 @@ impl GameUi {
                 _ => (x + pad, y + pad),
             };
             let tcol = if w.kind == "bar" { 0xffff_ffff } else { fg };
-            for (li, line) in lines.iter().enumerate() {
-                for (i, ch) in line.chars().enumerate() {
-                    let c = ch as u32;
-                    if c == 32 || !(33..128).contains(&c) {
-                        continue;
-                    }
-                    let pos = [tx + i as f32 * cw, ty + li as f32 * lh];
-                    if w.kind == "bar" {
-                        // a dark shadow keeps the label readable on any fill
-                        let o = (cw / 8.0).max(1.0);
-                        out.push(Glyph { pos: [pos[0] + o, pos[1] + o], size: [cw, cw], ch: c, color: 0xc000_0000, _pad: [0; 2] });
-                    }
-                    out.push(Glyph { pos, size: [cw, cw], ch: c, color: tcol, _pad: [0; 2] });
-                }
+            // a bar's label gets a dark shadow, which keeps it readable on any fill
+            let shadow = (w.kind == "bar").then_some(0xc000_0000);
+            let mut ly = ty - (lh - cw) * 0.5;
+            for (line, h) in lines.iter().zip(&line_h) {
+                crate::prompts::draw(line, tx, ly, *h, cw, tcol, false, shadow, out);
+                ly += h;
             }
         }
         // leave room for the engine's own HUD in the glyph buffer
@@ -336,6 +333,16 @@ pub fn script_requests(e: &mut Engine) {
                 e.game_ui.widgets.remove(&id);
                 Ok(())
             }
+            // a prompt: created at the bottom centre the first time, then only its text changes
+            "prompt" => {
+                if e.game_ui.widgets.contains_key(&id) {
+                    e.game_ui.update(&id, &p)
+                } else {
+                    let mut q = json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -200.0], "background": "#000000a0", "layer": 50});
+                    q["text"] = p["text"].clone();
+                    e.game_ui.show(&id, &q)
+                }
+            }
             "toast" => e.game_ui.toast(p["text"].as_str().unwrap_or(""), p["seconds"].as_f64().unwrap_or(3.0) as f32).map(|_| ()),
             _ => Ok(()),
         };
@@ -389,7 +396,7 @@ mod tests {
             ui.show("p", &json!({"kind": "panel", "anchor": a, "offset": [0, 0], "size": [200, 100], "background": "#000000"})).unwrap();
             for (w, h) in [(1920u32, 1080u32), (1280, 720), (3840, 2160)] {
                 let mut g = vec![];
-                ui.glyphs(w, h, &mut g);
+                ui.glyphs(w, h, &crate::input::InputMap::default(), &mut g);
                 let b = g[0];
                 assert!(b.pos[0] >= -0.01 && b.pos[1] >= -0.01 && b.pos[0] + b.size[0] <= w as f32 + 0.01 && b.pos[1] + b.size[1] <= h as f32 + 0.01, "{a} {w}x{h}: {:?} {:?}", b.pos, b.size);
             }
@@ -401,7 +408,7 @@ mod tests {
         let mut ui = GameUi::default();
         ui.show("b", &json!({"kind": "bar", "size": [200, 20], "value": 25, "max": 100})).unwrap();
         let mut g = vec![];
-        ui.glyphs(1920, 1080, &mut g);
+        ui.glyphs(1920, 1080, &crate::input::InputMap::default(), &mut g);
         let (back, fill) = (g[0], g[1]);
         let inner = back.size[0] - 2.0 * (back.size[1] * 0.12).max(1.0);
         assert!((fill.size[0] - inner * 0.25).abs() < 0.5);

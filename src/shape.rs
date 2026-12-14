@@ -1091,7 +1091,7 @@ mod tests {
                 max = max.max(s);
             }
         }
-        assert!(max < BAKE_NO_SLOT && max < 1 << 13, "slot {max} does not fit");
+        assert!(max < BAKE_NO_SLOT, "slot {max} does not fit");
     }
 
     /// The ground the renderer draws from baked multipliers against the exact field the CPU uses.

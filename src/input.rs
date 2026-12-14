@@ -201,12 +201,28 @@ pub struct InputConfig {
     /// Gamepad turn speed at full stick, degrees per second.
     pub pad_look_speed: f32,
     pub deadzone: f32,
+    /// Button prompts: "auto" follows the device last used; "keyboard", "xbox", "playstation" or
+    /// "nintendo" always draws that style.
+    pub prompts: String,
 }
 
 impl Default for InputConfig {
     fn default() -> Self {
-        InputConfig { bindings: BTreeMap::new(), mouse_sensitivity: 1.0, invert_y: false, pad_look_speed: 160.0, deadzone: 0.18 }
+        InputConfig { bindings: BTreeMap::new(), mouse_sensitivity: 1.0, invert_y: false, pad_look_speed: 160.0, deadzone: 0.18, prompts: "auto".into() }
     }
+}
+
+/// A connected gamepad as main.rs found it.
+#[derive(Clone, Debug, Serialize)]
+pub struct PadInfo {
+    pub name: String,
+    /// xbox, playstation or nintendo
+    pub family: String,
+    pub vendor_id: Option<u16>,
+    pub product_id: Option<u16>,
+    /// How its buttons are known: "driver" (the system's own gamepad support, e.g. Xbox pads on
+    /// Windows), "sdl" (the SDL controller database, e.g. PlayStation pads on Windows) or "none".
+    pub mapping: String,
 }
 
 #[derive(Clone, Debug)]
@@ -227,6 +243,16 @@ pub struct InputMap {
     prev: BTreeMap<String, f32>,
     /// Connected gamepads (names), filled in by main.rs.
     pub gamepads: Vec<String>,
+    /// The same pads with their kind and how their buttons are known.
+    pub pad_info: Vec<PadInfo>,
+    /// The device the player used last (keyboard and mouse, or a kind of pad), for button prompts.
+    pub device: crate::prompts::Family,
+    /// The device changed since the engine last looked (it raises an `input_device` event).
+    pub device_changed: bool,
+    /// How far the mouse moved (counts) since a pad was last used.
+    mouse_travel: f32,
+    /// `padtest`: print every gamepad button and stick movement to the console.
+    pub pad_echo: bool,
     /// The player changed bindings or options; main.rs writes the settings file.
     pub dirty: bool,
 }
@@ -255,7 +281,35 @@ impl InputMap {
         c.mouse_sensitivity = if c.mouse_sensitivity.is_finite() { c.mouse_sensitivity.clamp(0.05, 10.0) } else { 1.0 };
         c.pad_look_speed = if c.pad_look_speed.is_finite() { c.pad_look_speed.clamp(10.0, 1000.0) } else { 160.0 };
         c.deadzone = if c.deadzone.is_finite() { c.deadzone.clamp(0.0, 0.9) } else { 0.18 };
+        if !crate::prompts::STYLES.contains(&c.prompts.as_str()) {
+            notes.push(format!("input: prompts '{}' is not one of {}", c.prompts, crate::prompts::STYLES.join(", ")));
+            c.prompts = "auto".into();
+        }
         notes
+    }
+
+    /// The player just used this device (a key or the mouse, or a pad of some kind).
+    pub fn note_device(&mut self, d: crate::prompts::Family) {
+        self.mouse_travel = 0.0;
+        if self.device != d {
+            self.device = d;
+            self.device_changed = true;
+        }
+    }
+
+    /// The mouse moved. A deliberate push (not a nudge of the desk) switches the prompts back to keyboard and mouse.
+    pub fn note_mouse(&mut self, dx: f64, dy: f64) {
+        if self.device.is_pad() {
+            self.mouse_travel += (dx.abs() + dy.abs()) as f32;
+            if self.mouse_travel > 60.0 {
+                self.note_device(crate::prompts::Family::Keyboard);
+            }
+        }
+    }
+
+    /// The style button prompts are drawn in now: the `prompts` option, or the device last used.
+    pub fn prompt_family(&self) -> crate::prompts::Family {
+        crate::prompts::Family::from_name(&self.cfg.prompts).unwrap_or(self.device)
     }
 
     pub fn is_action(&self, a: &str) -> bool {
@@ -409,8 +463,18 @@ impl InputMap {
                        "doc": doc(a), "down": self.down(a)})
             })
             .collect();
+        let fam = self.prompt_family();
+        let actions: Vec<Value> = actions
+            .into_iter()
+            .map(|mut v| {
+                let a = v["action"].as_str().unwrap_or("").to_string();
+                v["prompt"] = json!(crate::prompts::action_label(self, &a, fam));
+                v
+            })
+            .collect();
         json!({"actions": actions, "mouse_sensitivity": self.cfg.mouse_sensitivity, "invert_y": self.cfg.invert_y,
-               "pad_look_speed": self.cfg.pad_look_speed, "deadzone": self.cfg.deadzone, "gamepads": self.gamepads})
+               "pad_look_speed": self.cfg.pad_look_speed, "deadzone": self.cfg.deadzone, "gamepads": self.gamepads,
+               "gamepad_details": self.pad_info, "device": self.device.name(), "prompts": self.cfg.prompts, "prompt_style": fam.name()})
     }
 }
 
@@ -419,8 +483,8 @@ impl InputMap {
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{arr, boolean, num, obj, string, Tool};
     vec![
-        Tool::new("get_bindings", "input", "Every input action (built-in and game-defined) with its key, mouse and gamepad bindings, whether it is held now, the look options and the connected gamepads.")
-            .returns("{actions: [{action, bindings, default, builtin, doc, down}], mouse_sensitivity, invert_y, pad_look_speed, deadzone, gamepads}")
+        Tool::new("get_bindings", "input", "Every input action (built-in and game-defined) with its key, mouse and gamepad bindings, whether it is held now, the button the player is shown for it (prompt), the look options, the connected gamepads and their kind (xbox, playstation, nintendo), and the device in use.")
+            .returns("{actions: [{action, bindings, default, builtin, doc, down, prompt}], mouse_sensitivity, invert_y, pad_look_speed, deadzone, gamepads, gamepad_details: [{name, family, vendor_id, product_id, mapping}], device, prompts, prompt_style}")
             .run(|e, _| Ok(e.input_map.describe())),
         Tool::new("set_bindings", "input", "Rebind actions and change look options. Bindings are 'key:w', 'key:space', 'key:f5', 'mouse:left', 'pad:south' (A), 'pad:rt', 'pad:ly+' (left stick up)... An empty list unbinds. Applies at once; with save: true it is also written to the player's settings file.")
             .param(obj("bindings", "{action: [binding, ...]} for each action to change."))
@@ -428,10 +492,22 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("invert_y", "Invert vertical look."))
             .param(num("pad_look_speed", "Gamepad turn speed at full stick, degrees per second.").range(10.0, 1000.0))
             .param(num("deadzone", "Gamepad stick dead zone, 0..0.9.").range(0.0, 0.9))
+            .param(string("prompts", "Button prompts: auto (follow the device in use, the default), keyboard, xbox, playstation or nintendo.").choices(crate::prompts::STYLES))
             .param(string("reset", "'all' or an action name: back to the defaults (applied before the other changes)."))
             .param(boolean("save", "Also write the player's settings file (default false)."))
             .returns("{actions, warnings}")
             .run(set_bindings),
+        Tool::new("prompt_text", "input", "Read game UI text the way the player sees it: tokens such as {jump}, {interact}, {move} or {pad:south} become the key or button for the device in use, or for the style you pass. Example: {text: \"Press {interact} to open\", style: \"playstation\"} gives \"Press [Square] to open\".")
+            .param(string("text", "Text with {action} tokens.").req())
+            .param(string("style", "keyboard, xbox, playstation or nintendo (default: what the player sees now).").choices(&crate::prompts::STYLES[1..]))
+            .returns("{text, style}")
+            .run(|e, p| {
+                let f = match p["style"].as_str() {
+                    Some(s) => crate::prompts::Family::from_name(s).ok_or(format!("style must be one of {}", crate::prompts::STYLES[1..].join(", ")))?,
+                    None => e.input_map.prompt_family(),
+                };
+                Ok(json!({"text": crate::prompts::plain(p["text"].as_str().unwrap_or(""), &e.input_map, f), "style": f.name()}))
+            }),
         Tool::new("define_action", "input", "Add a game action (for example 'interact' on key:e and pad:west). Scripts read it with action_down(name) and action_value(name); agents get 'action' events when it is pressed and released; set_input {actions: [name]} holds it.")
             .param(string("name", "Lower-case letters, digits and '_'.").req())
             .param(arr("bindings", "Bindings, for example [\"key:e\", \"pad:west\"].").req())
@@ -479,6 +555,12 @@ fn set_bindings(e: &mut crate::engine::Engine, p: &Value) -> Result<Value, Strin
     if let Some(x) = p["deadzone"].as_f64() {
         m.cfg.deadzone = x as f32;
     }
+    if let Some(x) = p["prompts"].as_str() {
+        if !crate::prompts::STYLES.contains(&x) {
+            return Err(format!("prompts must be one of {}", crate::prompts::STYLES.join(", ")));
+        }
+        m.cfg.prompts = x.to_string();
+    }
     e.input_map.cfg = m.cfg;
     e.input_map.custom = m.custom;
     if p["save"].as_bool() == Some(true) {
@@ -524,6 +606,27 @@ pub fn console(e: &mut crate::engine::Engine, cmd: &str, args: &[&str]) -> Resul
                 e.input_map.dirty = true;
             }
             Ok(format!("mouse sensitivity {}", e.input_map.cfg.mouse_sensitivity))
+        }
+        "prompts" => {
+            if let Some(a) = args.first() {
+                let a = a.to_ascii_lowercase();
+                let a = if a == "auto" { a } else { crate::prompts::Family::from_name(&a).map(|f| f.name().to_string()).ok_or(format!("usage: prompts {}", crate::prompts::STYLES.join("|")))? };
+                e.input_map.cfg.prompts = a;
+                e.input_map.dirty = true;
+            }
+            Ok(format!("button prompts: {} (showing {}; last device {})", e.input_map.cfg.prompts, e.input_map.prompt_family().name(), e.input_map.device.name()))
+        }
+        "padtest" => {
+            e.input_map.pad_echo = !e.input_map.pad_echo;
+            Ok(format!("gamepad test {}: {}", if e.input_map.pad_echo { "on" } else { "off" },
+                if e.input_map.pad_echo { "close the console and press buttons; open it again (` or T) to read what came in. padtest again stops" } else { "stopped" }))
+        }
+        "pads" | "gamepads" => {
+            if e.input_map.pad_info.is_empty() {
+                return Ok("no gamepad connected".into());
+            }
+            Ok(e.input_map.pad_info.iter().map(|p| format!("{} ({}, buttons from {}{})", p.name, p.family, p.mapping,
+                p.vendor_id.map(|v| format!(", usb {v:04x}:{:04x}", p.product_id.unwrap_or(0))).unwrap_or_default())).collect::<Vec<_>>().join("\n"))
         }
         "invert" => {
             e.input_map.cfg.invert_y = !e.input_map.cfg.invert_y;

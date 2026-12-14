@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### PlayStation and Xbox controllers, button prompts
+- The engine tells Xbox, PlayStation (DualSense, DualShock 4) and Nintendo pads apart and shows their own buttons:
+  a blue cross and a pink square on a DualSense, a green A on an Xbox pad.
+- Prompts follow the device you use: press a key or move the mouse and they show keys; touch a pad and they show its
+  buttons. The controls screen (F1) and the pause menu's hints change with them.
+- Games write `{interact}`, `{jump}` or `{move}` in any UI text and get the right key or button drawn in its place;
+  scripts have `ui_prompt`, `action_label` and `input_device`, agents `prompt_text`.
+- The triggers are analog (`action_value`). `pads` lists the connected pads, `padtest` prints every button, and a
+  `gamecontrollerdb.txt` next to the engine teaches it pads it does not know.
+- `prompts playstation` (or `xbox`, `nintendo`, `keyboard`) fixes the style; `auto` is the default.
+
 ### Star dunes, bigger lake deltas
 - Star dunes are peaked stars of sharp-crested arms with steep slip faces, up to 250 m high, instead of broad
   ridged domes.
