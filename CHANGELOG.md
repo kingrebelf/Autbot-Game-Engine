@@ -4,6 +4,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### A new interface, and a film-style grade
+- All text is set in real typefaces (Inter, and JetBrains Mono for the console and statistics) instead of an
+  8x8 pixel font: sharp and anti-aliased at any size and resolution, drawn from a distance-field atlas.
+- The pause menu is a card with sections (display, world and sound, interface), sliders for field of view, time
+  of day and volume, switches for on/off settings and a clear highlight on the selected row. It scales with the
+  window and always fits it. Sliders can be clicked and dragged with the mouse; clicking the left half of a
+  choice steps it back, the right half forward.
+- The pause menu, the controls screen and the console now show even when the statistics HUD is off (before,
+  turning the HUD off in the menu made the menu itself invisible).
+- The controls screen, the statistics HUD (frame rate large, green, yellow or red by how smooth it is), the
+  console, the crosshair, key caps and pad buttons, game UI panels, bars and toasts, minimap labels and the
+  labels on drawn maps all use the same look: dark translucent surfaces, soft shadows, the Autbot green as accent.
+- Game UI text with no background gets a soft dark halo, so it stays readable over any scenery.
+- Picture: contrast above 1 is now a smooth S-curve (deeper shadows, highlights that roll off, nothing clipped),
+  muted colours gain a little more than vivid ones, shadows lean cool and highlights warm. Default sharpening is
+  gentler (0.4), which removes halos round leaves and branches.
+
 ### Vehicles: BeamNG mods with soft-body physics
 - BeamNG.drive vehicle mods load as they are: drop the `.zip` in `mods/` (BeamNG's own mods folder and installation
   are found too). The engine reads the jbeam parts, `.pc` configurations, Collada meshes, materials and paint.

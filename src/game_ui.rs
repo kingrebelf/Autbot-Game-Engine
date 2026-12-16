@@ -5,6 +5,7 @@
 
 use crate::engine::Engine;
 use crate::renderer::Glyph;
+use crate::uikit;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -157,7 +158,7 @@ impl GameUi {
         self.toast_n = self.toast_n.wrapping_add(1);
         let id = format!("toast.{}", self.toast_n);
         let live = self.widgets.keys().filter(|k| k.starts_with("toast.")).count() as f32;
-        self.show(&id, &json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -120.0 - live * 34.0], "text": text, "background": "#000000a0", "seconds": seconds.max(0.1), "layer": 100}))?;
+        self.show(&id, &json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -120.0 - live * 44.0], "text": text, "background": "#0c1118d8", "seconds": seconds.max(0.1), "layer": 100}))?;
         Ok(id)
     }
 
@@ -193,8 +194,9 @@ impl GameUi {
             let text_w = lines.iter().map(|l| crate::prompts::width(l, cw)).fold(0.0f32, f32::max);
             let text_h = line_h.iter().sum::<f32>();
             let pad = cw * 0.5;
+            let pad_x = if w.kind == "text" && !w.background.is_empty() { cw * 0.8 } else { pad };
             let (bw, bh) = match w.kind.as_str() {
-                "text" => (text_w + pad * 2.0, text_h + pad * 2.0 - (lh - cw)),
+                "text" => (text_w + pad_x * 2.0, text_h + pad * 2.0 - (lh - cw)),
                 // a bar keeps its size; a panel grows to fit its text
                 "bar" => (w.size[0] * k, w.size[1] * k),
                 _ => ((w.size[0] * k).max(text_w + pad * 2.0), (w.size[1] * k).max(text_h + pad * 2.0)),
@@ -214,29 +216,37 @@ impl GameUi {
             let x = width as f32 * ax - bw * ax + w.offset[0] * k;
             let y = height as f32 * ay - bh * ay + w.offset[1] * k;
             let fg = color(&w.color).unwrap_or(0xffff_ffff);
+            // rounded corners, a hairline edge, and bars filled with a gentle top-to-bottom shade
+            let radius = if w.kind == "bar" { bh * 0.32 } else { (cw * 0.6).min(bh * 0.5) };
+            let edge = (height as f32 / 1080.0).max(1.0);
             if !w.background.is_empty() {
-                out.push(Glyph { pos: [x, y], size: [bw, bh], ch: 0, color: color(&w.background).unwrap_or(0), _pad: [0; 2] });
+                out.push(Glyph { pos: [x, y], size: [bw, bh], ch: 0, color: color(&w.background).unwrap_or(0), _pad: [radius.to_bits(), 0f32.to_bits()] });
+                if w.kind != "bar" {
+                    uikit::ring(out, x, y, bw, bh, radius, edge, 0x1cff_ffff);
+                }
             }
             if w.kind == "bar" {
                 let f = if w.max > 0.0 { (w.value / w.max).clamp(0.0, 1.0) } else { 0.0 };
                 if w.background.is_empty() {
-                    out.push(Glyph { pos: [x, y], size: [bw, bh], ch: 0, color: 0x8000_0000, _pad: [0; 2] });
+                    out.push(Glyph { pos: [x, y], size: [bw, bh], ch: 0, color: 0x9010_0c08, _pad: [radius.to_bits(), 0f32.to_bits()] });
                 }
                 let inset = (bh * 0.12).max(1.0);
-                out.push(Glyph { pos: [x + inset, y + inset], size: [((bw - inset * 2.0) * f).max(0.0), bh - inset * 2.0], ch: 0, color: fg, _pad: [0; 2] });
+                let (fw, fh) = (((bw - inset * 2.0) * f).max(0.0), bh - inset * 2.0);
+                out.push(Glyph { pos: [x + inset, y + inset], size: [fw, fh], ch: uikit::CH_GRADIENT, color: lighten(fg, 0.28), _pad: [(radius - inset).max(0.0).to_bits(), fg] });
+                uikit::ring(out, x, y, bw, bh, radius, edge, 0x30ff_ffff);
             }
             let (tx, ty) = match w.kind.as_str() {
-                "text" => (x + pad, y + pad),
+                "text" => (x + pad_x, y + pad),
                 // a bar's label sits inside it, a panel's at its top-left
                 "bar" => (x + pad, y + (bh - cw) * 0.5),
                 _ => (x + pad, y + pad),
             };
             let tcol = if w.kind == "bar" { 0xffff_ffff } else { fg };
-            // a bar's label gets a dark shadow, which keeps it readable on any fill
-            let shadow = (w.kind == "bar").then_some(0xc000_0000);
+            // a bar's label, and text with nothing behind it, get a soft dark halo: readable on anything
+            let shadow = (w.kind == "bar" || w.background.is_empty()).then_some(uikit::theme::HALO);
             let mut ly = ty - (lh - cw) * 0.5;
             for (line, h) in lines.iter().zip(&line_h) {
-                crate::prompts::draw(line, tx, ly, *h, cw, tcol, false, shadow, out);
+                crate::prompts::draw(line, tx, ly, *h, cw, tcol, w.kind == "bar", shadow, out);
                 ly += h;
             }
         }
@@ -246,6 +256,15 @@ impl GameUi {
 }
 
 // ------------------------------------------------------------------ tools
+
+/// A colour moved `t` of the way to white (alpha kept).
+fn lighten(c: u32, t: f32) -> u32 {
+    let ch = |shift: u32| {
+        let v = ((c >> shift) & 0xff) as f32;
+        ((v + (255.0 - v) * t) as u32).min(255) << shift
+    };
+    (c & 0xff00_0000) | ch(16) | ch(8) | ch(0)
+}
 
 fn id_of(p: &Value) -> Result<String, String> {
     p["id"].as_str().map(|s| s.to_string()).ok_or("id required".into())

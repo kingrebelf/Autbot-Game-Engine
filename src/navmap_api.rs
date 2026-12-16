@@ -1194,17 +1194,14 @@ fn quad(pos: [f32; 2], size: [f32; 2], color: u32, radius: f32, ring: f32) -> Gl
 const CH_MINIMAP: u32 = 0xFFFF_FF01;
 const CH_ARROW: u32 = 0xFFFF_FF02;
 
-/// Smooth text (any size) centred on `c`, `ch` pixels tall.
+/// Font size of a label whose capitals are about `chh` pixels tall.
+fn label_size(chh: f32) -> f32 {
+    chh * 1.3
+}
+
+/// Label text centred on `c`, capitals about `chh` pixels tall.
 fn smooth_text(g: &mut Vec<Glyph>, c: [f32; 2], text: &str, chh: f32, color: u32) {
-    let adv = chh * 0.92;
-    let tw = text.chars().count() as f32 * adv;
-    for (k, chr) in text.chars().enumerate() {
-        let code = chr as u32;
-        if code == ' ' as u32 || code >= 128 {
-            continue;
-        }
-        g.push(Glyph { pos: [c[0] - tw * 0.5 + k as f32 * adv, c[1] - chh * 0.5], size: [chh, chh], ch: code, color, _pad: [1, 0] });
-    }
+    crate::uikit::text_centre(g, c[0], c[1], text, crate::uikit::Style::new(crate::uikit::Font::Sans, label_size(chh), color).bold(0.45));
 }
 
 /// Draws the minimap into the HUD glyphs (colours 0xAABBGGRR, sRGB) and returns its image
@@ -1318,7 +1315,7 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
             }
             let sz = if l.big { (chh * 1.2).round() } else { chh };
             let q = to_px(l.at);
-            let tw = l.text.chars().count() as f32 * sz * 0.92;
+            let tw = crate::uikit::width(&l.text, crate::uikit::Font::Sans, label_size(sz));
             let dot = if l.accent.is_some() { sz * 0.55 + pad * 0.5 } else { 0.0 };
             let (bw, bh) = (tw + pad * 2.0 + dot, sz + pad * 1.4);
             // the building itself stays visible: the label sits just above it

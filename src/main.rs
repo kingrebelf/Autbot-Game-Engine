@@ -1,6 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
 mod agent;
+mod uikit;
 mod arches;
 mod caves;
 mod seastacks;
@@ -1439,8 +1440,15 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 st.cursor = (position.x as f32, position.y as f32);
                 if st.engine.ui.menu_open && !st.engine.ui.help_open
-                    && let Some((row, _)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
-                        st.engine.ui.menu_sel = row;
+                    {
+                        if st.engine.ui.dragging {
+                            // a held slider follows the mouse, wherever the cursor wanders
+                            let l = ui::menu_layout(st.config.width, st.config.height);
+                            let f = ((st.cursor.0 - l.value_x) / (l.value_w - ui::SLIDER_NUM * l.k)).clamp(0.0, 1.0);
+                            ui::set_slider(&mut st.engine, f);
+                        } else if let Some((row, _)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                            st.engine.ui.menu_sel = row;
+                        }
                     }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
@@ -1450,11 +1458,17 @@ impl ApplicationHandler for App {
                 } else if st.engine.ui.help_open {
                     st.close_overlays_and_play();
                 } else if st.engine.ui.menu_open {
-                    if let Some((row, left)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                    if let Some((row, back)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
                         st.engine.ui.menu_sel = row;
                         // value rows: click the label to step forward, the value's left side to step back
                         let has_value = !matches!(ui::ROWS[row], ui::Row::Resume | ui::Row::Controls | ui::Row::Quit);
-                        ui::activate(&mut st.engine, if has_value && !left { -1 } else { 0 });
+                        let on_track = ui::slider_at(st.config.width, st.config.height, st.cursor.0).filter(|_| ui::is_slider(ui::ROWS[row]));
+                        if let Some(f) = on_track {
+                            ui::set_slider(&mut st.engine, f);
+                            st.engine.ui.dragging = true;
+                        } else {
+                            ui::activate(&mut st.engine, if has_value && back { -1 } else { 0 });
+                        }
                         if !st.engine.ui.captures_input() {
                             st.set_capture(true);
                         }
@@ -1477,6 +1491,9 @@ impl ApplicationHandler for App {
                     MouseButton::Forward => "forward",
                     _ => return,
                 };
+                if state == ElementState::Released && button == MouseButton::Left {
+                    st.engine.ui.dragging = false;
+                }
                 if state == ElementState::Released {
                     st.engine.input_raw.release(&format!("mouse:{name}"));
                 } else if st.captured && !st.engine.console.open && !st.engine.ui.captures_input() && st.splash.is_none() {

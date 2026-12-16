@@ -20,6 +20,7 @@
 
 use crate::input::InputMap;
 use crate::renderer::Glyph;
+use crate::uikit::{self, Font, Style};
 
 /// The `ch` of an icon glyph (see shaders/text.wgsl); `_pad[0]` is the icon, `_pad[1]` its variant.
 pub const ICON: u32 = 0xFFFF_FF03;
@@ -279,10 +280,13 @@ pub struct Badge {
 const fn rgba(r: u32, g: u32, b: u32, a: u32) -> u32 {
     (a << 24) | (b << 16) | (g << 8) | r
 }
-const CAP: u32 = rgba(0x2a, 0x2e, 0x35, 0xf0);
-const CAP_EDGE: u32 = rgba(0xd8, 0xdd, 0xe4, 0xff);
-const DISC: u32 = rgba(0x1b, 0x1e, 0x23, 0xf0);
-const DISC_EDGE: u32 = rgba(0x9a, 0xa0, 0xaa, 0xff);
+const CAP: u32 = rgba(0x2b, 0x31, 0x3b, 0xf6);
+const CAP_TOP: u32 = rgba(0x4a, 0x52, 0x60, 0xf6);
+const CAP_LIP: u32 = rgba(0x10, 0x13, 0x18, 0xf6);
+const CAP_EDGE: u32 = rgba(0xc9, 0xd1, 0xdc, 0x8c);
+const DISC: u32 = rgba(0x16, 0x19, 0x1e, 0xf4);
+const DISC_TOP: u32 = rgba(0x30, 0x35, 0x3e, 0xf4);
+const DISC_EDGE: u32 = rgba(0x9a, 0xa0, 0xaa, 0xe0);
 const WHITE: u32 = 0xffff_ffff;
 
 fn badge(binding: &str, f: Family) -> Option<Badge> {
@@ -405,11 +409,11 @@ pub fn badges_of(map: &InputMap, action: &str, f: Family, max: usize) -> Vec<Bad
 impl Badge {
     /// Width when drawn `h` pixels tall.
     pub fn width(&self, h: f32) -> f32 {
-        let cw = (h * 0.5).round().max(4.0);
+        let tw = |t: &str, size: f32| uikit::width(t, Font::Sans, size);
         match &self.shape {
-            Shape::Key(t) => (t.chars().count() as f32 * cw + h * 0.5).max(h),
-            Shape::Shoulder(t, _) => (t.chars().count() as f32 * cw + h * 0.6).max(h * 1.4),
-            Shape::Pill(t) => t.chars().count() as f32 * (h * 0.4).round().max(4.0) + h * 0.7,
+            Shape::Key(t) => (tw(t, h * KEY_TEXT) + h * 0.62).round().max(h),
+            Shape::Shoulder(t, _) => (tw(t, h * 0.56) + h * 0.7).round().max(h * 1.4),
+            Shape::Pill(t) => (tw(t, h * 0.5) + h * 0.8).round(),
             Shape::Mouse(_) => h * 0.8,
             _ => h,
         }
@@ -419,41 +423,36 @@ impl Badge {
     pub fn draw(&self, x: f32, y: f32, h: f32, out: &mut Vec<Glyph>) -> f32 {
         let w = self.width(h);
         let edge = (h * 0.07).max(1.0);
-        let cw = (h * 0.5).round().max(4.0);
         match &self.shape {
             Shape::Key(t) => {
-                rect(out, x, y, w, h, h * 0.18, 0.0, CAP);
-                rect(out, x, y, w, h, h * 0.18, edge, CAP_EDGE);
-                centred_text(out, x, y, w, h, cw, t, WHITE);
+                key_cap(out, x, y, w, h, edge);
+                centred_text(out, x, y - h * 0.03, w, h, h * KEY_TEXT, t, WHITE);
             }
             Shape::KeyArrow(a) => {
-                rect(out, x, y, w, h, h * 0.18, 0.0, CAP);
-                rect(out, x, y, w, h, h * 0.18, edge, CAP_EDGE);
+                key_cap(out, x, y, w, h, edge);
                 let s = h * 0.5;
-                out.push(Glyph { pos: [x + (w - s) * 0.5, y + (h - s) * 0.5], size: [s, s], ch: ARROW, color: WHITE, _pad: [a.to_bits(), 0] });
+                out.push(Glyph { pos: [x + (w - s) * 0.5, y + (h - s) * 0.5 - h * 0.03], size: [s, s], ch: ARROW, color: WHITE, _pad: [a.to_bits(), 0] });
             }
             Shape::Mouse(v) => icon(out, x, y, w, h, IC_MOUSE, *v, WHITE),
             Shape::Face { icon: ic, letter, color } => {
-                rect(out, x, y, h, h, h * 0.5, 0.0, DISC);
-                rect(out, x, y, h, h, h * 0.5, edge, DISC_EDGE);
+                disc(out, x, y, h, h, h * 0.5, edge);
                 if *ic != 0 {
                     let s = h * 0.7;
                     icon(out, x + (h - s) * 0.5, y + (h - s) * 0.5, s, s, *ic, 0, *color);
                 } else {
-                    centred_text(out, x, y, h, h, (h * 0.55).round().max(4.0), letter, *color);
+                    centred_text(out, x, y, h, h, h * 0.66, letter, *color);
                 }
             }
             Shape::Shoulder(t, trigger) => {
                 let r = if *trigger { h * 0.45 } else { h * 0.22 };
-                rect(out, x, y, w, h, r, 0.0, DISC);
-                rect(out, x, y, w, h, r, edge, DISC_EDGE);
-                centred_text(out, x, y, w, h, (h * 0.45).round().max(4.0), t, WHITE);
+                disc(out, x, y, w, h, r, edge);
+                centred_text(out, x, y, w, h, h * 0.56, t, WHITE);
             }
             Shape::Stick(t, dir) => {
                 rect(out, x, y, h, h, h * 0.5, 0.0, DISC);
                 rect(out, x, y, h, h, h * 0.5, edge * 1.6, CAP_EDGE);
                 // one letter (L, R) big, two (L3, LS) smaller so they fit in the ring
-                let tc = (h * if t.chars().count() > 1 { 0.32 } else { 0.42 }).round().max(4.0);
+                let tc = h * if t.chars().count() > 1 { 0.4 } else { 0.52 };
                 centred_text(out, x, y, h, h, tc, t, WHITE);
                 if let Some(a) = dir {
                     // a small arrow just inside the rim, pointing the way the stick is pushed
@@ -468,40 +467,48 @@ impl Badge {
                 icon(out, x + (h - s) * 0.5, y + (h - s) * 0.5, s, s, IC_DPAD, *v, WHITE);
             }
             Shape::Round(ic) => {
-                rect(out, x, y, h, h, h * 0.5, 0.0, DISC);
-                rect(out, x, y, h, h, h * 0.5, edge, DISC_EDGE);
+                disc(out, x, y, h, h, h * 0.5, edge);
                 let s = h * 0.58;
                 icon(out, x + (h - s) * 0.5, y + (h - s) * 0.5, s, s, *ic, 0, WHITE);
             }
             Shape::Pill(t) => {
-                rect(out, x, y, w, h, h * 0.5, 0.0, DISC);
-                rect(out, x, y, w, h, h * 0.5, edge, DISC_EDGE);
-                centred_text(out, x, y, w, h, (h * 0.4).round().max(4.0), t, WHITE);
+                disc(out, x, y, w, h, h * 0.5, edge);
+                centred_text(out, x, y, w, h, h * 0.5, t, WHITE);
             }
         }
         w
     }
 }
 
+/// Font size of a key's label, as a share of the key's height.
+const KEY_TEXT: f32 = 0.6;
+
 fn rect(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, radius: f32, ring: f32, color: u32) {
     out.push(Glyph { pos: [x, y], size: [w, h], ch: 0, color, _pad: [radius.max(0.01).to_bits(), ring.to_bits()] });
+}
+
+/// A keyboard key: a raised cap with a darker lip under it, lit from above.
+fn key_cap(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, edge: f32) {
+    let r = h * 0.22;
+    rect(out, x, y, w, h, r, 0.0, CAP_LIP);
+    let lip = (h * 0.09).max(1.0);
+    uikit::gradient(out, x, y, w, h - lip, r, CAP_TOP, CAP);
+    rect(out, x, y, w, h - lip, r, edge, CAP_EDGE);
+}
+
+/// A pad button: a dark body lit from above, with a rim.
+fn disc(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, r: f32, edge: f32) {
+    uikit::gradient(out, x, y, w, h, r, DISC_TOP, DISC);
+    rect(out, x, y, w, h, r, edge, DISC_EDGE);
 }
 
 fn icon(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, id: u32, var: u32, color: u32) {
     out.push(Glyph { pos: [x, y], size: [w, h], ch: ICON, color, _pad: [id, var] });
 }
 
-/// Smoothed text centred in a box.
-fn centred_text(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, cw: f32, t: &str, color: u32) {
-    let n = t.chars().count() as f32;
-    let x0 = x + (w - n * cw) * 0.5;
-    let y0 = y + (h - cw) * 0.5 + cw * 0.06;
-    for (i, ch) in t.chars().enumerate() {
-        let c = ch as u32;
-        if (33..128).contains(&c) {
-            out.push(Glyph { pos: [x0 + i as f32 * cw, y0], size: [cw, cw], ch: c, color, _pad: [1, 0] });
-        }
-    }
+/// Bold text of font size `size`, centred in a box.
+fn centred_text(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, size: f32, t: &str, color: u32) {
+    uikit::text_centre(out, x + w * 0.5, y + h * 0.5, t, Style::new(Font::Sans, size, color).bold(0.3));
 }
 
 // ------------------------------------------------------------------ text with tokens
@@ -557,6 +564,11 @@ pub fn has_badges(segs: &[Seg]) -> bool {
     segs.iter().any(|s| matches!(s, Seg::Badges(_)))
 }
 
+/// Font size of text whose layout unit is `cw` (the capitals come out about `cw` tall).
+pub fn text_size(cw: f32) -> f32 {
+    cw * 1.3
+}
+
 /// How tall the button pictures are next to text `cw` pixels high.
 pub fn badge_height(cw: f32) -> f32 {
     (cw * 1.7).round()
@@ -567,35 +579,25 @@ pub fn width(segs: &[Seg], cw: f32) -> f32 {
     let bh = badge_height(cw);
     segs.iter()
         .map(|s| match s {
-            Seg::Text(t) => t.chars().count() as f32 * cw,
+            Seg::Text(t) => uikit::width(t, Font::Sans, text_size(cw)),
             Seg::Badges(b) => b.iter().map(|b| b.width(bh)).sum::<f32>() + (b.len().saturating_sub(1)) as f32 * cw * 0.3,
         })
         .sum()
 }
 
 /// Draw a line of segments. `y` is the top of the line, `line_h` its height; text and pictures are
-/// centred on it. `smooth` draws the text smoothed. Returns the width.
+/// centred on it. `smooth` draws the text a little bolder, `shadow` puts a soft halo of that colour behind it. Returns the width.
 pub fn draw(segs: &[Seg], x: f32, y: f32, line_h: f32, cw: f32, color: u32, smooth: bool, shadow: Option<u32>, out: &mut Vec<Glyph>) -> f32 {
     let bh = badge_height(cw);
     let mut cx = x;
     for s in segs {
         match s {
             Seg::Text(t) => {
-                let ty = y + (line_h - cw) * 0.5;
-                for (i, ch) in t.chars().enumerate() {
-                    let c = ch as u32;
-                    if !(33..128).contains(&c) {
-                        continue;
-                    }
-                    let pos = [cx + i as f32 * cw, ty];
-                    let pad = [smooth as u32, 0];
-                    if let Some(sc) = shadow {
-                        let o = (cw / 8.0).max(1.0);
-                        out.push(Glyph { pos: [pos[0] + o, pos[1] + o], size: [cw, cw], ch: c, color: sc, _pad: pad });
-                    }
-                    out.push(Glyph { pos, size: [cw, cw], ch: c, color, _pad: pad });
+                let mut st = Style::new(Font::Sans, text_size(cw), color).bold(if smooth { 0.35 } else { 0.0 });
+                if let Some(sc) = shadow {
+                    st = st.halo(sc);
                 }
-                cx += t.chars().count() as f32 * cw;
+                cx += uikit::text_mid(out, cx, y + line_h * 0.5, t, st);
             }
             Seg::Badges(list) => {
                 for (i, b) in list.iter().enumerate() {
@@ -710,7 +712,8 @@ mod tests {
                     let mut g = vec![];
                     let w = b.draw(10.0, 20.0, 32.0, &mut g);
                     assert!(w >= 25.0 && (w - b.width(32.0)).abs() < 0.01, "{a} {f:?}");
-                    for gl in &g {
+                    // (a letter's quad is its whole atlas cell, which is larger than the letter)
+                    for gl in g.iter().filter(|gl| !(32..128).contains(&gl.ch)) {
                         assert!(gl.pos[0] >= 9.9 && gl.pos[0] + gl.size[0] <= 10.0 + w + 0.1, "{a} {f:?} {gl:?}");
                         assert!(gl.pos[1] >= 19.9 && gl.pos[1] + gl.size[1] <= 52.1, "{a} {f:?} {gl:?}");
                     }
