@@ -628,6 +628,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     e.renderer.perf.reset();
     let mut times = vec![];
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
+    let mut ground_baked = 0u64;
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
@@ -665,6 +666,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
         pending_max = pending_max.max(p);
         pending_sum += p;
         uploads += e.renderer.stats.tiles_uploaded as u64;
+        ground_baked += e.renderer.stats.ground_baked as u64;
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
@@ -702,7 +704,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     let st = &e.renderer.stats;
     let top = st.terrain_levels.iter().rposition(|&c| c > 0).map_or(0, |i| i + 1);
     println!(
-        "  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}; terrain nodes {} by level {:?} (by pipeline {:?}, river layer off {}), in shadow cascades {:?}",
+        "  streaming: {:.0} m/s, tiles uploaded {}, pending avg {:.1} max {}, resident tiles {}; terrain nodes {} by level {:?} (by pipeline {:?}, river layer off {}), in shadow cascades {:?}; ground cache baked {:.1} nodes a frame",
         speed,
         uploads,
         pending_sum as f32 / o.frames.max(1) as f32,
@@ -712,7 +714,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
         &st.terrain_levels[..top],
         &st.terrain_pipelines[..7],
         st.terrain_pipelines[7],
-        st.shadow_nodes
+        st.shadow_nodes,
+        ground_baked as f32 / o.frames.max(1) as f32
     );
     println!(
         "  drawn (last frame): camera {} instances {:.2} M tris (tree LODs {:?}); cascades {:?} instances, {:?} k tris",

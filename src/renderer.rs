@@ -25,6 +25,16 @@ const MAX_NODES: usize = 8192;
 /// entry), and the largest grid cell of a node that gets them: a node with wider cells is drawn too far off for any
 /// gully to show (gully_fade in planet.wgsl: none from 8 km; a node 32 cells wide is drawn from 3 widths away).
 const GULLY_SLOTS: usize = 1536;
+/// The ground cache (terrain.wgsl): nodes kept at most, vertices a node, bytes a vertex (9 vec4f).
+const VC_SLOTS: usize = 2048;
+const VC_VERTS: usize = 33 * 33;
+const VC_VERT_BYTES: usize = 9 * 16;
+const VC_NO_SLOT: u32 = u32::MAX;
+/// A node's kept vertices are worked out again when the camera has moved this share of the distance to it (the
+/// noise detail a vertex drops with distance has then changed by as much) ...
+const VC_MOVE_DIST: f32 = 0.03;
+/// ... or this share of the width of the node's CDLOD morph band (the morph has then changed by as much).
+const VC_MOVE_MORPH: f32 = 0.06;
 const GULLY_TEXELS: usize = 33 * 33;
 const GULLY_TEXELS_AT: usize = 2 * MAX_NODES / 4;
 const GULLY_NO_SLOT: u32 = u32::MAX;
@@ -396,6 +406,27 @@ pub struct Renderer {
     bg_gully_bake: wgpu::BindGroup,
     p_gully_bake: wgpu::ComputePipeline,
     gully_slots: crate::shape::BakeSlots,
+    // the ground cache: each node's vertices kept between frames (see terrain.wgsl)
+    vc_buf: wgpu::Buffer,
+    vc_index_buf: wgpu::Buffer,
+    vc_jobs_buf: wgpu::Buffer,
+    vc_job_nodes_buf: wgpu::Buffer,
+    bgl_vbake: wgpu::BindGroupLayout,
+    bg_vbake: wgpu::BindGroup,
+    bg_terrain_vc: wgpu::BindGroup,
+    bg_terrain_shadow_vc: wgpu::BindGroup,
+    /// by kind (0 the full pipeline, 1..=6 the lean ones as `Terrain::variant` numbers them, 7 karst), plain and shaped
+    p_vbake: Vec<[wgpu::ComputePipeline; 2]>,
+    p_terrain_vc: Vec<[wgpu::RenderPipeline; 2]>,
+    p_terrain_shadow_vc: wgpu::RenderPipeline,
+    vc_slots: crate::shape::BakeSlots,
+    /// per place: the node's centre from the camera when it was baked (render frame), and the frame
+    vc_meta: Vec<([f32; 3], u64)>,
+    vc_frame: u64,
+    /// bumped by whatever changes the ground under the nodes (terrain edits): everything is baked again
+    vc_gen: std::cell::Cell<u64>,
+    /// the terrain edits, cirque lakes and volcanoes handed to the shaders, as a sum of hashes
+    vc_stamps: std::cell::Cell<u64>,
     // grass
     tuft_buf: wgpu::Buffer,
     bg_grass_r: wgpu::BindGroup,
@@ -478,6 +509,8 @@ pub struct RenderStats {
     pub resident_instances: u32,
     pub draw_calls: u32,
     pub tiles_uploaded: u32,
+    /// terrain nodes whose kept vertices were worked out this frame (the ground cache)
+    pub ground_baked: u32,
     /// Vegetation instances / triangles drawn per view (0 = camera, 1..=4 = shadow cascades),
     /// read back from the GPU a few frames late.
     pub veg_instances: [u32; NUM_VIEWS],
@@ -992,6 +1025,17 @@ impl Renderer {
         let one = |b: &wgpu::Buffer, l: &wgpu::BindGroupLayout| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
         // (ground agent) terrain and water nodes come with the table of baked shape multipliers (a stand-in until a shaped body is drawn)
         let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX), storage_entry(2, true, wgpu::ShaderStages::VERTEX)] });
+        // the ground cache: as many places as one binding may hold (a software renderer allows 128 MB)
+        let vc_n = VC_SLOTS.min((device.limits().max_storage_buffer_binding_size as usize / (VC_VERTS * VC_VERT_BYTES)).saturating_sub(1));
+        let vc_buf = buf(&device, "ground cache", (vc_n.max(1) * VC_VERTS * VC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE);
+        let vc_index_buf = buf(&device, "ground cache index", (2 * MAX_NODES * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let vc_jobs_buf = buf(&device, "ground cache jobs", ((VC_SLOTS + 1) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let vc_job_nodes_buf = buf(&device, "ground cache job nodes", ((VC_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let bgl_nodes_vc = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes cached"), entries: &[storage_entry(0, true, vf), storage_entry(3, true, wgpu::ShaderStages::VERTEX), storage_entry(4, true, wgpu::ShaderStages::VERTEX)] });
+        let bgl_vbake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground cache bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, true, cs), storage_entry(5, false, cs), storage_entry(6, true, cs)] });
+        let vc_bg = |nodes: &wgpu::Buffer| device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nodes cached bg"), layout: &bgl_nodes_vc, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nodes.as_entire_binding() }, wgpu::BindGroupEntry { binding: 3, resource: vc_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 4, resource: vc_index_buf.as_entire_binding() }] });
+        let bg_terrain_vc = vc_bg(&nodes_buf);
+        let bg_terrain_shadow_vc = vc_bg(&shadow_nodes_buf);
         // (vegetation) the gullies baked per node (gully_at in terrain.wgsl): the drawn nodes' places, then the texels
         let gully_data = buf(&device, "gully bake", ((GULLY_TEXELS_AT + GULLY_SLOTS * GULLY_TEXELS) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bgl_gully_bake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gully bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs)] });
@@ -1004,6 +1048,7 @@ impl Renderer {
         let bg_terrain = Self::nodes_bg(&device, &bgl_nodes, &nodes_buf, &shape_stand_in, &gully_data);
         let bg_terrain_shadow = Self::nodes_bg(&device, &bgl_nodes, &shadow_nodes_buf, &shape_stand_in, &gully_data);
         let bg_water = Self::nodes_bg(&device, &bgl_nodes, &water_nodes_buf, &shape_stand_in, &gully_data);
+        let bg_vbake = Self::vbake_bg(&device, &bgl_vbake, &vc_job_nodes_buf, &shape_stand_in, &gully_data, &vc_buf, &vc_jobs_buf);
 
         // --- grass
         let tuft_cap = 600 * 600;
@@ -1078,29 +1123,52 @@ impl Renderer {
         // --- pipelines
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
         let cull_shared = include_str!("../shaders/cull_shared.wgsl");
-        let m_cull = module(&device, "cull", &format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl")), true);
-        let m_cull_tiles = module(&device, "cull tiles", &format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl")), true);
-        let m_sky = module(&device, "sky", include_str!("../shaders/sky.wgsl"), true);
-        let m_terrain = module(&device, "terrain", include_str!("../shaders/terrain.wgsl"), true);
-        let m_veg = module(&device, "veg", include_str!("../shaders/veg.wgsl"), true);
-        let m_grass = module(&device, "grass", include_str!("../shaders/grass.wgsl"), true);
-        let m_water = module(&device, "water", include_str!("../shaders/water.wgsl"), true);
-        let m_terrain_s = module_shaped(&device, "terrain shaped", include_str!("../shaders/terrain.wgsl"));
-        let m_terrain_nv = [false, true].map(|s| module_planet(&device, "terrain without volcanoes", include_str!("../shaders/terrain.wgsl"), s, false, false, false));
-        // (vegetation) and without the volcanoes but with the river deltas, for the nodes a delta reaches (Terrain::variant 4 and 5)
-        let m_terrain_dl = [false, true].map(|s| module_planet(&device, "terrain with deltas", include_str!("../shaders/terrain.wgsl"), s, false, true, false));
-        let m_terrain_k = [false, true].map(|s| module_planet(&device, "terrain karst", include_str!("../shaders/terrain.wgsl"), s, true, true, true));
+        // (the shader modules are parsed and checked on all cores: the terrain's alone is 300 KB of WGSL, ten times over)
+        use rayon::prelude::*;
+        let terrain_src = include_str!("../shaders/terrain.wgsl");
         // the low-poly art style's flat ground: the same shader with its `LOWPOLY_CODE` switched on
         const LP_OFF: &str = "const LOWPOLY_CODE: bool = false;";
-        assert!(include_str!("../shaders/terrain.wgsl").contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
-        let terrain_lp = include_str!("../shaders/terrain.wgsl").replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
-        let m_terrain_lp = module(&device, "terrain low-poly", &terrain_lp, true);
-        let m_terrain_lp_s = module_shaped(&device, "terrain low-poly shaped", &terrain_lp);
-        let m_grass_s = module_shaped(&device, "grass shaped", include_str!("../shaders/grass.wgsl"));
-        let m_water_s = module_shaped(&device, "water shaped", include_str!("../shaders/water.wgsl"));
-        let m_ent = module(&device, "entity", include_str!("../shaders/entity.wgsl"), true);
-        let m_particle = module(&device, "particle", include_str!("../shaders/particle.wgsl"), true);
-        let m_text = module(&device, "text", include_str!("../shaders/text.wgsl"), false);
+        assert!(terrain_src.contains(LP_OFF), "terrain.wgsl lost its LOWPOLY_CODE switch");
+        let terrain_lp = terrain_src.replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
+        let dev = &device;
+        let cull_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl"));
+        let cull_tiles_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl"));
+        type ModJob<'a> = Box<dyn Fn() -> wgpu::ShaderModule + Send + Sync + 'a>;
+        let mods: Vec<wgpu::ShaderModule> = {
+        let mod_jobs: Vec<ModJob> = vec![
+            Box::new(|| module(dev, "cull", &cull_src, true)),
+            Box::new(|| module(dev, "cull tiles", &cull_tiles_src, true)),
+            Box::new(|| module(dev, "sky", include_str!("../shaders/sky.wgsl"), true)),
+            Box::new(|| module(dev, "terrain", terrain_src, true)),
+            Box::new(|| module(dev, "veg", include_str!("../shaders/veg.wgsl"), true)),
+            Box::new(|| module(dev, "grass", include_str!("../shaders/grass.wgsl"), true)),
+            Box::new(|| module(dev, "water", include_str!("../shaders/water.wgsl"), true)),
+            Box::new(|| module_shaped(dev, "terrain shaped", terrain_src)),
+            Box::new(|| module_planet(dev, "terrain without volcanoes", terrain_src, false, false, false, false)),
+            Box::new(|| module_planet(dev, "terrain without volcanoes", terrain_src, true, false, false, false)),
+            // (vegetation) and without the volcanoes but with the river deltas, for the nodes a delta reaches (Terrain::variant 4 and 5)
+            Box::new(|| module_planet(dev, "terrain with deltas", terrain_src, false, false, true, false)),
+            Box::new(|| module_planet(dev, "terrain with deltas", terrain_src, true, false, true, false)),
+            Box::new(|| module_planet(dev, "terrain karst", terrain_src, false, true, true, true)),
+            Box::new(|| module_planet(dev, "terrain karst", terrain_src, true, true, true, true)),
+            Box::new(|| module(dev, "terrain low-poly", &terrain_lp, true)),
+            Box::new(|| module_shaped(dev, "terrain low-poly shaped", &terrain_lp)),
+            Box::new(|| module_shaped(dev, "grass shaped", include_str!("../shaders/grass.wgsl"))),
+            Box::new(|| module_shaped(dev, "water shaped", include_str!("../shaders/water.wgsl"))),
+            Box::new(|| module(dev, "entity", include_str!("../shaders/entity.wgsl"), true)),
+            Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
+            Box::new(|| module(dev, "text", include_str!("../shaders/text.wgsl"), false)),
+            Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
+        ];
+        mod_jobs.par_iter().map(|j| j()).collect()
+        };
+        let mut mods = mods.into_iter();
+        let mut next = || mods.next().unwrap();
+        let (m_cull, m_cull_tiles, m_sky, m_terrain, m_veg, m_grass, m_water, m_terrain_s) = (next(), next(), next(), next(), next(), next(), next(), next());
+        let m_terrain_nv = [next(), next()];
+        let m_terrain_dl = [next(), next()];
+        let m_terrain_k = [next(), next()];
+        let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake) = (next(), next(), next(), next(), next(), next(), next(), next());
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
@@ -1119,9 +1187,7 @@ impl Renderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
         };
         let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
-        let m_gully_bake = module(&device, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true);
         let p_gully_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_gully_bake)]), &m_gully_bake, "bake");
-        let p_grass_prep = [compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass, "prep"), compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), &m_grass_s, "prep")];
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
         let l_nodes = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes)]);
@@ -1172,30 +1238,65 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
-        let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| render("terrain karst", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]));
-        let p_terrain_shadow_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| render("terrain shadow karst", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]));
-        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
+        // (the terrain's and the water's pipelines are compiled on all cores: there are some sixty of them on the two
+        // largest shaders, and one after another they were most of what the engine did before its first frame)
+        macro_rules! join_all {
+            ($a:expr) => { $a() };
+            ($a:expr, $($rest:expr),+) => { rayon::join($a, || join_all!($($rest),+)) };
+        }
+        fn par_arr<T: Sync, R: Send, const N: usize>(a: [T; N], f: impl Fn(&T) -> R + Sync + Send) -> [R; N] {
+            let v: Vec<R> = a.par_iter().map(f).collect();
+            v.try_into().ok().unwrap()
+        }
+        let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
+        // (ground agent) lean pipelines for the nodes that need no tributaries, no waterfall steps or no white water
+        // (TRIB_CODE in planet.wgsl, Terrain::variant): the same modules with switches off
+        let lean = [(&m_terrain_nv, TERRAIN_LEAN[0]), (&m_terrain_nv, TERRAIN_LEAN[1]), (&m_terrain_nv, TERRAIN_LEAN[2]), (&m_terrain_dl, TERRAIN_LEAN[1]), (&m_terrain_dl, TERRAIN_LEAN[2]), (&m_terrain_dl, TERRAIN_LEAN[0])];
+        // the ground cache: per kind of node the pipeline that bakes its vertices and the one that draws from them
+        // (the same fragment shaders as the uncached ones), and one for all the shadows
+        let l_terrain_vc = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes_vc), Some(&bgl_groundtex)]);
+        let l_nodes_vc = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes_vc)]);
+        let l_vbake = layout(&[Some(&bgl_globals), None, Some(&bgl_vbake)]);
+        let mut vc_kinds: Vec<(usize, [&wgpu::ShaderModule; 2], Vec<(&str, f64)>)> = vec![(0, [&m_terrain, &m_terrain_s], vec![])];
+        for (ms, c) in &lean {
+            vc_kinds.push((vc_kinds.len(), [&ms[0], &ms[1]], c.to_vec()));
+        }
+        vc_kinds.push((vc_kinds.len(), [&m_terrain_k[0], &m_terrain_k[1]], vec![]));
+        let back = wgpu::Face::Back;
+        let eq = wgpu::CompareFunction::Equal;
+        let (p_terrain, (p_terrain_karst, (p_terrain_shadow_karst, (p_terrain_shadow, (p_terrain_lean, (p_vbake, (p_terrain_vc, (p_terrain_shadow_vc, (p_water_pre, (p_water, (p_water_pre_lean, (p_water_lean, p_grass_prep)))))))))))) = join_all!(
+            || par_arr([&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s], |m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[])),
+            || par_arr([&m_terrain_k[0], &m_terrain_k[1]], |m| render("terrain karst", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[])),
+            || par_arr([&m_terrain_k[0], &m_terrain_k[1]], |m| render("terrain shadow karst", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])),
+            || par_arr([[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]], |ms| par_arr(*ms, |m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]))),
+            || par_arr(lean, |(ms, c)| par_arr([&ms[0], &ms[1]], |m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))),
+            || vc_kinds
+                .par_iter()
+                .map(|(kind, ms, c)| {
+                    let mut cb = c.clone();
+                    cb.push(("VC_KIND", *kind as f64));
+                    par_arr(*ms, |m| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("ground cache bake"), layout: Some(&l_vbake), module: m, entry_point: Some("vc_bake"), compilation_options: wgpu::PipelineCompilationOptions { constants: &cb, ..Default::default() }, cache: None }))
+                })
+                .collect::<Vec<_>>(),
+            || vc_kinds.par_iter().map(|(_, ms, c)| par_arr(*ms, |m| render("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect::<Vec<_>>(),
+            || render("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]),
+            // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
+            // although neighbouring nodes overlap a little at their edges
+            || par_arr([&m_water, &m_water_s], |m| render("water depth", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[])),
+            || par_arr([&m_water, &m_water_s], |m| render("water", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), &[])),
+            || par_arr([&m_water, &m_water_s], |m| render("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN)),
+            || par_arr([&m_water, &m_water_s], |m| render("water lean", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN)),
+            || par_arr([&m_grass, &m_grass_s], |m| compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), m, "prep"))
+        );
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
-        let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
         let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]);
         let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
-        // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
-        // although neighbouring nodes overlap a little at their edges
-        let p_water_pre = [render("water depth", &l_nodes, &m_water, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[]), render("water depth", &l_nodes, &m_water_s, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[])];
-        let p_water = [render("water", &l_nodes, &m_water, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]), render("water", &l_nodes, &m_water_s, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[])];
-        // (ground agent) lean pipelines for the nodes that need no tributaries, no waterfall steps or no white water
-        // (TRIB_CODE in planet.wgsl, Terrain::variant): the same modules with switches off
-        let lean = [(&m_terrain_nv, TERRAIN_LEAN[0]), (&m_terrain_nv, TERRAIN_LEAN[1]), (&m_terrain_nv, TERRAIN_LEAN[2]), (&m_terrain_dl, TERRAIN_LEAN[1]), (&m_terrain_dl, TERRAIN_LEAN[2]), (&m_terrain_dl, TERRAIN_LEAN[0])];
-        let p_terrain_lean = lean.map(|(ms, c)| [&ms[0], &ms[1]].map(|m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), c)));
-        let p_water_pre_lean = [&m_water, &m_water_s].map(|m| render("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN));
-        let p_water_lean = [&m_water, &m_water_s].map(|m| render("water lean", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), WATER_LEAN));
         let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
@@ -1306,6 +1407,22 @@ impl Renderer {
             bg_gully_bake,
             p_gully_bake,
             gully_slots: crate::shape::BakeSlots::new(GULLY_SLOTS),
+            vc_buf,
+            vc_index_buf,
+            vc_jobs_buf,
+            vc_job_nodes_buf,
+            bgl_vbake,
+            bg_vbake,
+            bg_terrain_vc,
+            bg_terrain_shadow_vc,
+            p_vbake,
+            p_terrain_vc,
+            p_terrain_shadow_vc,
+            vc_slots: crate::shape::BakeSlots::new(vc_n),
+            vc_meta: vec![([0.0; 3], 0); vc_n],
+            vc_frame: 0,
+            vc_gen: std::cell::Cell::new(1),
+            vc_stamps: std::cell::Cell::new(0),
             tuft_buf,
             bg_grass_r,
             bg_grass_w,
@@ -1459,6 +1576,13 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
             ],
         })
+    }
+
+    fn vbake_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer, vc: &wgpu::Buffer, jobs: &wgpu::Buffer) -> wgpu::BindGroup {
+        fn e(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground cache bake bg"), layout, entries: &[e(0, nodes), e(1, shape), e(2, gully), e(5, vc), e(6, jobs)] })
     }
 
     fn nodes_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer) -> wgpu::BindGroup {
@@ -1634,6 +1758,15 @@ impl Renderer {
         if n > 0 {
             self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&stamps[..n]));
         }
+        // (when the set of them changes the ground under them may: the kept vertices are worked out again. The set, not
+        // the order: the cirque lakes come nearest first and change places as the camera moves.)
+        let mut sum = n as u64;
+        for st in &stamps[..n] {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(bytemuck::bytes_of(st), &mut hs);
+            sum = sum.wrapping_add(std::hash::Hasher::finish(&hs));
+        }
+        self.vc_stamps.set(sum);
     }
 
     /// Register a mesh for entities (glTF import or generated).
@@ -1766,6 +1899,8 @@ impl Renderer {
             self.prev_cam = prev_cam;
             self.hiz.rebase(rot, prev_cam);
             self.sky_center = Vec3::splat(1e9);
+            // (the ground cache measures how far the camera has moved in the old axes)
+            self.vc_gen.set(self.vc_gen.get() + 1);
             // (the animals forget: a re-anchor only happens far from where they were scared)
             self.scare.clear();
         }
@@ -1934,6 +2069,7 @@ impl Renderer {
                 self.bg_terrain = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.nodes_buf, &table, &self.gully_data);
                 self.bg_terrain_shadow = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.shadow_nodes_buf, &table, &self.gully_data);
                 self.bg_water = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.water_nodes_buf, &table, &self.gully_data);
+                self.bg_vbake = Self::vbake_bg(&self.device, &self.bgl_vbake, &self.vc_job_nodes_buf, &table, &self.gully_data, &self.vc_buf, &self.vc_jobs_buf);
                 self.bg_shape_bake = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shape bake bg"), layout: &self.bgl_shape_bake, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.bake_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: table.as_entire_binding() }] }));
             }
             // everything the multipliers depend on: the bodies without the parts that follow the camera
@@ -1978,10 +2114,12 @@ impl Renderer {
         }
         // (vegetation) the near nodes' places in the gully bake (terrain's, then shadows'), and those to bake this frame
         let mut gbake: Vec<(Node, u32)> = vec![];
+        let mut vc_gully: (Vec<u32>, Vec<u32>) = (vec![], vec![]);
         if f.planets.len() as u64 == PLANETS_SIZE {
             self.gully_slots.begin_frame(Self::bake_state(f.planets));
             let t = Self::gully_slot_nodes(&mut self.gully_slots, &nodes_up[..n_nodes], &mut gbake);
             let sh = Self::gully_slot_nodes(&mut self.gully_slots, &snodes_up[..n_snodes], &mut gbake);
+            vc_gully = (t.clone(), sh.clone());
             if !t.is_empty() {
                 q.write_buffer(&self.gully_data, 0, bytemuck::cast_slice(&t));
             }
@@ -1998,6 +2136,82 @@ impl Renderer {
                 q.write_buffer(&self.gbake_slots_buf, 0, bytemuck::cast_slice(&slots));
             }
         }
+        // The ground cache: every drawn node's place among the kept vertices, and the nodes to work out this frame
+        // (new ones, and those the camera has moved against: see VC_MOVE_DIST). `vc_kinds`: which bake pipelines run.
+        let mut vc_on = f.cull.ground_cache && !self.lowpoly && !self.vc_meta.is_empty() && f.planets.len() as u64 == PLANETS_SIZE;
+        let mut vc_jobs: Vec<[u32; 4]> = vec![];
+        let mut vc_kinds = 0u32;
+        if vc_on {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
+            std::hash::Hash::hash(&self.vc_gen.get(), &mut hs);
+            std::hash::Hash::hash(&self.vc_stamps.get(), &mut hs);
+            // (what the vertex reads of the globals: radius, water level, seed and stamp count; tree distance; canopy height; art style)
+            for v in [f.globals.world[0], f.globals.world[1], f.globals.world[2], f.globals.world[3], f.globals.lod[3], f.globals.misc[0], f.globals.style[0]] {
+                std::hash::Hash::hash(&v.to_bits(), &mut hs);
+            }
+            std::hash::Hash::hash(&f.shaped, &mut hs);
+            self.vc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
+            self.vc_frame += 1;
+            let frame = self.vc_frame;
+            let mut index = vec![VC_NO_SLOT; MAX_NODES + n_snodes];
+            let mut job_nodes: Vec<Node> = vec![];
+            let lists: [(&[Node], usize); 2] = [(&nodes_up[..n_nodes], 0), (&snodes_up[..n_snodes], MAX_NODES)];
+            'lists: for (list, at) in lists {
+                for (i, n) in list.iter().enumerate() {
+                    let key = [n.info & 0xffff, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
+                    let Some((slot, new)) = self.vc_slots.slot(key) else {
+                        // more nodes this frame than places: this frame is drawn the old way
+                        vc_on = false;
+                        break 'lists;
+                    };
+                    index[at + i] = slot;
+                    let m = &mut self.vc_meta[slot as usize];
+                    if m.1 == frame {
+                        continue; // in both lists: baked (or checked) once
+                    }
+                    let c = Vec3::from(n.center_rel);
+                    let stale = new || m.1 == 0 || {
+                        let size = n.cell * crate::terrain::GRID as f32;
+                        let tol = (VC_MOVE_DIST * c.length().max(2.0 * size)).min(VC_MOVE_MORPH * (n.morph_end - n.morph_start).max(size));
+                        c.distance_squared(Vec3::from(m.0)) > tol * tol
+                    };
+                    if stale {
+                        m.0 = n.center_rel;
+                        let v = crate::terrain::Terrain::variant(n);
+                        let kind = if v == 0 { if karst_of(n) { 7 } else { 0 } } else { v as u32 };
+                        vc_kinds |= 1 << kind;
+                        // (the node's place in the gully bake, as its vertex shader reads it)
+                        let gslot = if at == 0 { vc_gully.0.get(i) } else { vc_gully.1.get(i) }.copied().unwrap_or(GULLY_NO_SLOT);
+                        vc_jobs.push([slot, gslot, kind, 0]);
+                        job_nodes.push(*n);
+                    }
+                    // (kept as "seen this frame"; 0 means never baked)
+                    m.1 = frame;
+                }
+            }
+            if vc_on {
+                q.write_buffer(&self.vc_index_buf, 0, bytemuck::cast_slice(&index[..n_nodes.max(1)]));
+                if n_snodes > 0 {
+                    q.write_buffer(&self.vc_index_buf, (MAX_NODES * 4) as u64, bytemuck::cast_slice(&index[MAX_NODES..]));
+                }
+                if !vc_jobs.is_empty() {
+                    // (the list ends with a job without a place, see vc_bake)
+                    job_nodes.push(job_nodes[0]);
+                    vc_jobs.push([VC_NO_SLOT, 0, 0, 0]);
+                    q.write_buffer(&self.vc_job_nodes_buf, 0, bytemuck::cast_slice(&job_nodes));
+                    q.write_buffer(&self.vc_jobs_buf, 0, bytemuck::cast_slice(&vc_jobs));
+                    vc_jobs.pop();
+                }
+            } else {
+                // (what was marked for baking was not baked)
+                for j in &vc_jobs {
+                    self.vc_meta[j[0] as usize].1 = 0;
+                }
+                vc_jobs.clear();
+            }
+        }
+        self.stats.ground_baked = vc_jobs.len() as u32;
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
         }
@@ -2113,6 +2327,18 @@ impl Renderer {
                 cpass.set_bind_group(1, &self.bg_gully_bake, &[]);
                 cpass.dispatch_workgroups((gbake.len() * GULLY_TEXELS).div_ceil(64) as u32, 1, 1);
             }
+            // the ground cache: the vertices of the nodes that are new or that the camera has moved against
+            self.perf.gpu_mark_cp(&mut cpass, "ground bake");
+            if !vc_jobs.is_empty() {
+                cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                cpass.set_bind_group(2, &self.bg_vbake, &[]);
+                for kind in 0..self.p_vbake.len() {
+                    if vc_kinds & (1 << kind) != 0 {
+                        cpass.set_pipeline(&self.p_vbake[kind][f.shaped as usize]);
+                        cpass.dispatch_workgroups((vc_jobs.len() * VC_VERTS).div_ceil(64) as u32, 1, 1);
+                    }
+                }
+            }
         }
         // shadow cascades
         for c in 0..4 {
@@ -2136,7 +2362,14 @@ impl Renderer {
             pass.set_bind_group(1, &self.bg_pass, &[((c + 1) as u64 * PASS_STRIDE) as u32]);
             let first_cnode = (f.shadow_node_first[c] as usize).min(n_snodes);
             let n_cnodes = (f.shadow_node_counts[c] as usize).min(n_snodes - first_cnode);
-            if n_cnodes > 0 {
+            if n_cnodes > 0 && vc_on {
+                // from the kept vertices: one small pipeline for every node
+                pass.set_bind_group(2, &self.bg_terrain_shadow_vc, &[]);
+                pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_pipeline(&self.p_terrain_shadow_vc);
+                pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
+                draws += 1;
+            } else if n_cnodes > 0 {
                 // (ground agent) without the volcano code when no node of the cascade is near one (see Terrain::variant)
                 // (vegetation: and without the river deltas' code when none is near one either, see Terrain::variant)
                 // (ground agent: the nodes that need the full pipeline come first in each cascade, drawn with it, see above)
@@ -2284,13 +2517,13 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
-                pass.set_bind_group(2, &self.bg_terrain, &[]);
+                pass.set_bind_group(2, if vc_on { &self.bg_terrain_vc } else { &self.bg_terrain }, &[]);
                 pass.set_bind_group(3, &self.bg_groundtex, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 let mut bound = usize::MAX;
                 for &(v, first, count) in &terrain_runs {
                     if v != bound {
-                        let p = if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else if v == 7 { &self.p_terrain_karst[f.shaped as usize] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
+                        let p = if vc_on { &self.p_terrain_vc[v][f.shaped as usize] } else if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else if v == 7 { &self.p_terrain_karst[f.shaped as usize] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
                         pass.set_pipeline(p);
                         bound = v;
                     }

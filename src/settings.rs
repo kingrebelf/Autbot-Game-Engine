@@ -106,6 +106,8 @@ pub struct Settings {
     pub lod_jitter: f32,
     /// Hi-Z occlusion culling of vegetation against last frame's depth.
     pub occlusion_culling: bool,
+    /// Keep each ground patch's vertices between frames instead of working them out again every frame.
+    pub ground_cache: bool,
     /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
     pub tree_thin_pixels: f32,
     pub tree_thin_min_keep: f32,
@@ -186,6 +188,7 @@ impl Default for Settings {
             shadow_min_texels: 2.0,
             lod_jitter: 0.12,
             occlusion_culling: true,
+            ground_cache: true,
             tree_thin_pixels: 4.0,
             tree_thin_min_keep: 0.08,
             depth_prepass_lods: 3,
@@ -450,6 +453,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_min_texels", 0.0, 32.0, "texels", Scope::Quality, "Casters smaller than this in the shadow map are skipped."),
     info("lod_jitter", 0.0, 0.5, "", Scope::Quality, "Random spread of each plant's LOD switch distance."),
     info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
+    info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against (the same picture, far less work). Off works every vertex out again every frame."),
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),

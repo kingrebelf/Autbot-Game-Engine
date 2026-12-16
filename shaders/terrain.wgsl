@@ -859,9 +859,98 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
 }
 
+// ------------------------------------------------------------------ the ground cache
+// What `vs_eval` works out for a vertex (the whole terrain recipe, three times over for the normal, the climate,
+// the woods) does not depend on where the camera looks and hardly on where it stands: only the fades with distance
+// (the noise detail a far vertex drops, the CDLOD morph, the far canopy) follow the camera. Working it out for
+// every vertex of every node in every pass of every frame was most of the frame (terrain 28 ms and most of the
+// shadows' 11 ms at any resolution on a V100). So the renderer keeps each node's vertices (Renderer::vc_slots):
+// `vc_bake` fills a node's place when it is new, or when the camera has moved far enough against the node's
+// distance for one of those fades to have changed by a few percent, and `vs_cached` and `vs_cached_shadow` draw
+// from the kept vertices. Everything is kept in the body's frame, relative to the node's centre.
+const VC_VERTS: u32 = 1089u;     // (GRID + 1)^2
+const VC_STRIDE: u32 = 9u;       // vec4f per vertex
+const VC_NO_SLOT: u32 = 0xffffffffu;
+@group(2) @binding(3) var<storage, read> vc_in: array<vec4f>;
+// (each drawn node's place: the terrain's nodes, then from 8192 the shadows')
+@group(2) @binding(4) var<storage, read> vc_index: array<u32>;
+@group(2) @binding(5) var<storage, read_write> vc_out: array<vec4f>;
+// (per node to bake, in step with `nodes`: its place, its place in the gully bake, the pipeline kind that bakes it)
+@group(2) @binding(6) var<storage, read> vc_jobs: array<vec4u>;
+override VC_KIND: u32 = 0u;
+
+@compute @workgroup_size(64)
+fn vc_bake(@builtin(global_invocation_id) gid: vec3u) {
+    let j = gid.x / VC_VERTS;
+    let job = vc_jobs[j];
+    // (the list ends with a job without a place: the last workgroup runs past the end. And every kind of
+    // pipeline is run over the whole list, each baking its own nodes.)
+    if (job.x == VC_NO_SLOT || job.z != VC_KIND) { return; }
+    let vid = gid.x % VC_VERTS;
+    let node = nodes[j];
+    let o = vs_eval(node, vid, job.y, false);
+    let rot = body_rot((node.info >> 4u) & 7u);
+    let a = (job.x * VC_VERTS + vid) * VC_STRIDE;
+    // (v * rot: by the transpose, render frame -> body frame)
+    vc_out[a] = vec4f((o.rel - node.center_rel) * rot, o.height);
+    vc_out[a + 1u] = vec4f(o.normal * rot, o.canopy);
+    vc_out[a + 2u] = vec4f(o.up * rot, o.density);
+    vc_out[a + 3u] = o.clim;
+    vc_out[a + 4u] = vec4f(o.slow, o.conif);
+    vc_out[a + 5u] = o.mesa;
+    vc_out[a + 6u] = o.glac;
+    vc_out[a + 7u] = o.de;
+    vc_out[a + 8u] = vec4f(o.wl, 0.0, 0.0, 0.0);
+}
+
+@vertex
+fn vs_cached(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
+    let node = nodes[ni];
+    let b = (node.info >> 4u) & 7u;
+    let rot = body_rot(b);
+    let a = (vc_index[ni] * VC_VERTS + vid) * VC_STRIDE;
+    let v0 = vc_in[a];
+    let v1 = vc_in[a + 1u];
+    let v2 = vc_in[a + 2u];
+    let v4 = vc_in[a + 4u];
+    var o: VOut;
+    o.rel = node.center_rel + rot * v0.xyz;
+    o.clip = P.view_proj * vec4f(o.rel, 1.0);
+    o.height = v0.w;
+    o.normal = rot * v1.xyz;
+    o.canopy = v1.w;
+    o.up = rot * v2.xyz;
+    o.density = v2.w;
+    o.clim = vc_in[a + 3u];
+    o.slow = v4.xyz;
+    o.conif = v4.w;
+    o.mesa = vc_in[a + 5u];
+    o.glac = vc_in[a + 6u];
+    o.de = vc_in[a + 7u];
+    o.wl = vc_in[a + 8u].x;
+    o.body = b;
+    o.lp = vec4f(0.0);
+    return o;
+}
+
+@vertex
+fn vs_cached_shadow(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> @builtin(position) vec4f {
+    let node = nodes[ni];
+    let rot = body_rot((node.info >> 4u) & 7u);
+    let a = (vc_index[ni + 8192u] * VC_VERTS + vid) * VC_STRIDE;
+    return P.view_proj * vec4f(node.center_rel + rot * vc_in[a].xyz, 1.0);
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
-    let node = nodes[ni];
+    let is_shadow = P.params.y == 1u;
+    var o = vs_eval(nodes[ni], vid, gully_slot(ni, is_shadow), is_shadow);
+    o.clip = P.view_proj * vec4f(o.rel, 1.0);
+    return o;
+}
+
+// One vertex of a node (`gslot`: the node's place in the gully bake), everything but its place on the screen.
+fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
     g_delta_off = (node.info & 0x10000u) != 0u;
@@ -882,7 +971,6 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     // function of position only, so neighbouring nodes agree on shared edges).
     g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
     g_tribd = g_lmin * 128.0;
-    let is_shadow = P.params.y == 1u;
     // Border vertices reach a little into the neighbouring node. Neighbours compute the
     // shared edge from different origins, so without the overlap rounding leaves hairline
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
@@ -892,7 +980,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     var k = 0.0;
     var n = gp.dir;
     let slot = node_slot(node);
-    g_gslot = gully_slot(ni, is_shadow);
+    g_gslot = gslot;
     if (is_shadow) {
         var s = terrain_layers(b, gp.wp, gp.dir);
         h = node_height(b, slot, s, g, 0.0, gp.wp);
@@ -1028,7 +1116,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
         canopy = dens * cf;
         rel += rot * (gp.dir * (canopy * mix(15.0, 20.0, conif) * G.misc.x));
     }
-    o.clip = P.view_proj * vec4f(rel, 1.0);
+    o.clip = vec4f(0.0);
     o.rel = rel;
     o.normal = rot * n;
     o.up = rot * gp.dir;
