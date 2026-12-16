@@ -133,7 +133,7 @@ These are personal taste. The player's choice is remembered.
 | `tonemap` | `agx` | `agx` or `aces` | Tone curve: AgX (filmic, keeps colour in bright areas) or ACES (more contrast). |
 | `bloom` | 0.05 | 0 to 0.3 | Glow around very bright areas. |
 | `contrast` | 1.06 | 0.5 to 2 | Image contrast. 1 is neutral. |
-| `sharpen` | 0.5 | 0 to 1 | Sharpening after anti-aliasing. |
+| `sharpen` | 0.4 | 0 to 1 | Sharpening after anti-aliasing. |
 | `vignette` | 0.25 | 0 to 1 | Darkening towards the corners. |
 | `white_balance` | 0.15 | -1 to 1 | Colour temperature: -1 cool, +1 warm. |
 | `exposure_speed` | 1.5 /s | 0.05 to 20 | How fast the automatic exposure adapts. |

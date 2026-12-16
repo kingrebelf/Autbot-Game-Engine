@@ -35,6 +35,8 @@ pub struct Ui {
     /// Result of the last save or load from the menu, shown beside those rows.
     pub save_status: String,
     pub load_status: String,
+    /// The mouse button went down on a slider and is still held: moving the mouse drags it.
+    pub dragging: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,7 +57,10 @@ pub enum Row {
     Quit,
 }
 
-pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::TimeOfDay, Row::Fov, Row::Vsync, Row::Hud, Row::Volume, Row::HelpAtStart, Row::Controls, Row::Quit];
+pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::Vsync, Row::Fov, Row::TimeOfDay, Row::Volume, Row::Hud, Row::HelpAtStart, Row::Controls, Row::Quit];
+
+/// The menu's sections: the row each starts at, and its heading ("" = only a dividing line).
+const GROUPS: &[(usize, &str)] = &[(3, "DISPLAY"), (8, "WORLD AND SOUND"), (10, "INTERFACE"), (13, "")];
 
 const RESOLUTIONS: &[(u32, u32)] = &[(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
@@ -78,6 +83,7 @@ impl Ui {
             return;
         }
         self.menu_open = false;
+        self.dragging = false;
         agent.paused = self.was_paused;
     }
 
@@ -100,7 +106,7 @@ fn row_text(e: &Engine, row: Row) -> (&'static str, String) {
     let s = &e.settings;
     match row {
         Row::Resume => ("Resume", String::new()),
-        Row::SaveGame => ("Quicksave (F5)", e.ui.save_status.clone()),
+        Row::SaveGame => ("Quicksave", e.ui.save_status.clone()),
         Row::LoadGame => ("Load last save", if e.ui.load_status.is_empty() { e.saves.last_slot.clone().unwrap_or_default() } else { e.ui.load_status.clone() }),
         Row::Preset => ("Quality", s.preset_name().unwrap_or("custom").to_string()),
         Row::Resolution => ("Resolution", if e.ui.fullscreen { format!("{}x{} (fullscreen)", e.ui.window_size.0, e.ui.window_size.1) } else { format!("{}x{}", e.ui.window_size.0, e.ui.window_size.1) }),
@@ -111,7 +117,7 @@ fn row_text(e: &Engine, row: Row) -> (&'static str, String) {
         Row::Hud => ("Stats HUD", on_off(s.hud).to_string()),
         Row::Volume => ("Volume", format!("{:.0}%", s.volume * 100.0)),
         Row::HelpAtStart => ("Show controls at startup", on_off(e.ui.show_help_on_start).to_string()),
-        Row::Controls => ("Controls and commands...", String::new()),
+        Row::Controls => ("Controls and commands", String::new()),
         Row::Quit => ("Quit", String::new()),
     }
 }
@@ -126,6 +132,37 @@ fn step_resolution(cur: (u32, u32), monitor: (u32, u32), dir: i32) -> (u32, u32)
     let exact = fits[nearest] == cur;
     let i = if exact || dir == 0 { (nearest as i32 + dir.signum()).rem_euclid(fits.len() as i32) as usize } else { nearest };
     fits[i]
+}
+
+/// For the cursor at `mx` on a slider's row: the position 0..1 on its track, None beside the track.
+pub fn slider_at(w: u32, h: u32, mx: f32) -> Option<f32> {
+    let l = menu_layout(w, h);
+    let track = l.value_w - SLIDER_NUM * l.k;
+    let slack = 10.0 * l.k;
+    (mx >= l.value_x - slack && mx <= l.value_x + track + slack).then(|| ((mx - l.value_x) / track).clamp(0.0, 1.0))
+}
+
+/// Whether a row is a slider (it can be dragged with the mouse).
+pub fn is_slider(row: Row) -> bool {
+    matches!(row, Row::Fov | Row::Volume | Row::TimeOfDay)
+}
+
+/// Put the selected row's slider at `f` (0..1). Does nothing on other rows.
+pub fn set_slider(e: &mut Engine, f: f32) {
+    let row = ROWS[e.ui.menu_sel.min(ROWS.len() - 1)];
+    let before = e.settings.clone();
+    let f = f.clamp(0.0, 1.0);
+    match row {
+        Row::Fov => e.settings.fov = (40.0 + 80.0 * f).round(),
+        Row::Volume => e.settings.volume = (f * 20.0).round() / 20.0,
+        // quarter hours, and never quite midnight again (the slider does not wrap)
+        Row::TimeOfDay => e.settings.time_of_day = ((f * 96.0).round() / 4.0).min(23.75),
+        _ => return,
+    }
+    if e.settings.fov != before.fov || e.settings.volume != before.volume || e.settings.time_of_day != before.time_of_day {
+        e.apply_settings_change(&before);
+        e.ui.actions.push(UiAction::SaveSettings);
+    }
 }
 
 /// Act on the selected row. `dir` is -1 (left), +1 (right) or 0 (Enter / click).
@@ -193,16 +230,39 @@ pub fn activate(e: &mut Engine, dir: i32) {
 
 // ---------------------------------------------------------------- drawing
 
+/// Where the pause menu is on screen. Everything is in pixels.
 pub struct Layout {
-    pub cw: f32,
-    pub lh: f32,
+    /// interface scale (1 at 1080p, smaller when the window is too small for the menu)
+    pub k: f32,
     pub x: f32,
     pub y: f32,
     pub width: f32,
+    pub height: f32,
     pub row_h: f32,
     pub first_row_y: f32,
+    /// left edge and width of the part of a row that shows its value
+    pub value_x: f32,
+    pub value_w: f32,
 }
 
+impl Layout {
+    /// Top of row `i`.
+    pub fn row_y(&self, i: usize) -> f32 {
+        let gaps: f32 = GROUPS.iter().filter(|(at, _)| *at <= i).map(|(_, name)| if name.is_empty() { GAP_PLAIN } else { GAP_TITLED }).sum();
+        self.first_row_y + self.row_h * i as f32 + gaps * self.k
+    }
+}
+
+const GAP_TITLED: f32 = 34.0;
+const GAP_PLAIN: f32 = 17.0;
+const MENU_W: f32 = 620.0;
+const MENU_HEAD: f32 = 92.0;
+const MENU_FOOT: f32 = 64.0;
+const ROW_H: f32 = 40.0;
+/// Width kept for a slider's number, right of its track.
+pub const SLIDER_NUM: f32 = 62.0;
+
+/// Old integer text scale; game UI widgets still size themselves from it.
 pub fn text_scale(h: u32) -> f32 {
     if h >= 1300 {
         3.0
@@ -214,52 +274,62 @@ pub fn text_scale(h: u32) -> f32 {
 }
 
 pub fn menu_layout(w: u32, h: u32) -> Layout {
-    let scale = text_scale(h);
-    let cw = 8.0 * scale;
-    let lh = 10.0 * scale;
-    let width = (cw * 50.0).min(w as f32 - 8.0);
-    let row_h = lh * 1.5;
-    let height = lh * 3.5 + row_h * ROWS.len() as f32 + lh * 2.5;
-    let x = ((w as f32 - width) * 0.5).max(0.0);
-    let y = ((h as f32 - height) * 0.5).max(0.0);
-    Layout { cw, lh, x, y, width, row_h, first_row_y: y + lh * 3.5 }
+    let gaps: f32 = GROUPS.iter().map(|(_, name)| if name.is_empty() { GAP_PLAIN } else { GAP_TITLED }).sum();
+    let full_h = MENU_HEAD + ROW_H * ROWS.len() as f32 + gaps + MENU_FOOT;
+    // the menu always fits the window
+    let k = uikit::ui_scale(h).min(h as f32 / (full_h + 24.0)).min(w as f32 / (MENU_W + 24.0)).max(0.05);
+    let (width, height) = (MENU_W * k, full_h * k);
+    let x = ((w as f32 - width) * 0.5).max(0.0).round();
+    let y = ((h as f32 - height) * 0.5).max(0.0).round();
+    let value_w = 230.0 * k;
+    Layout { k, x, y, width, height, row_h: ROW_H * k, first_row_y: y + MENU_HEAD * k, value_x: x + width - 28.0 * k - value_w, value_w }
 }
 
-/// Which menu row is under the cursor, and whether it is on the left half of the value area.
+/// Which menu row is under the cursor, and whether the cursor is on the "less" half of its value
+/// (a click there steps the value back).
 pub fn menu_hit(w: u32, h: u32, mx: f32, my: f32) -> Option<(usize, bool)> {
     let l = menu_layout(w, h);
-    if mx < l.x || mx > l.x + l.width || my < l.first_row_y {
+    if mx < l.x || mx > l.x + l.width {
         return None;
     }
-    let i = ((my - l.first_row_y) / l.row_h) as usize;
-    (i < ROWS.len()).then_some((i, mx < l.x + l.width * 0.75))
-}
-
-struct Canvas<'a> {
-    g: &'a mut Vec<Glyph>,
-    cw: f32,
-}
-
-impl Canvas<'_> {
-    fn text(&mut self, x: f32, y: f32, s: &str, color: u32) {
-        for (i, ch) in s.chars().enumerate() {
-            let c = ch as u32;
-            if c == 32 || c >= 128 {
-                continue;
-            }
-            self.g.push(Glyph { pos: [x + i as f32 * self.cw, y], size: [self.cw, self.cw], ch: c, color, _pad: [0; 2] });
-        }
-    }
-    fn panel(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) {
-        self.g.push(Glyph { pos: [x, y], size: [w, h], ch: 0, color, _pad: [0; 2] });
-    }
+    let i = (0..ROWS.len()).find(|&i| my >= l.row_y(i) && my < l.row_y(i) + l.row_h)?;
+    Some((i, mx >= l.value_x && mx < l.value_x + l.value_w * 0.5))
 }
 
 // colours are 0xAABBGGRR
-const WHITE: u32 = 0xffff_ffff;
-const DIM: u32 = 0xffc8_d2d2;
-const YELLOW: u32 = 0xff60_e0ff;
-const GREEN: u32 = 0xff90_f0a0;
+use crate::uikit::{self, Font, Style, theme};
+
+fn sans(size: f32, color: u32) -> Style {
+    Style::new(Font::Sans, size, color)
+}
+
+/// What a row's value looks like.
+#[derive(Clone, Copy)]
+enum Control {
+    /// nothing, or a short status text
+    Action,
+    /// a choice stepped with left and right
+    Choice,
+    /// an on/off switch
+    Switch(bool),
+    /// a slider, 0..1
+    Slider(f32),
+}
+
+fn control(e: &Engine, row: Row) -> Control {
+    let s = &e.settings;
+    match row {
+        Row::Resume | Row::SaveGame | Row::LoadGame | Row::Controls | Row::Quit => Control::Action,
+        Row::Preset | Row::Resolution => Control::Choice,
+        Row::Fullscreen => Control::Switch(e.ui.fullscreen),
+        Row::Vsync => Control::Switch(s.vsync),
+        Row::Hud => Control::Switch(s.hud),
+        Row::HelpAtStart => Control::Switch(e.ui.show_help_on_start),
+        Row::Fov => Control::Slider((s.fov - 40.0) / 80.0),
+        Row::Volume => Control::Slider(s.volume),
+        Row::TimeOfDay => Control::Slider(s.time_of_day / 24.0),
+    }
+}
 
 /// Rows of the controls screen: an action (or `move` / `look`) and what it does. The keys or
 /// buttons are drawn for the device in use, so the screen changes when the player picks up a pad.
@@ -320,107 +390,191 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("quit", "exit"),
 ];
 
-fn draw_help(map: &crate::input::InputMap, menu_open: bool, w: u32, h: u32, c: &mut Canvas) {
+/// The dimmed, darkened world behind an overlay.
+fn scrim(g: &mut Vec<Glyph>, w: u32, h: u32) {
+    uikit::gradient(g, 0.0, 0.0, w as f32, h as f32, 0.0, theme::alpha(theme::SCRIM, 0x80), theme::alpha(theme::SCRIM, 0xc8));
+}
+
+/// The header every overlay shares: a title, with the engine's name small on the right.
+fn header(g: &mut Vec<Glyph>, x: f32, y: f32, width: f32, k: f32, title: &str) {
+    let pad = 28.0 * k;
+    uikit::rect(g, x + pad, y + 30.0 * k, 5.0 * k, 34.0 * k, 2.5 * k, theme::ACCENT);
+    uikit::text_mid(g, x + pad + 18.0 * k, y + 47.0 * k, title, sans(34.0 * k, theme::TEXT).bold(0.4));
+    uikit::text_right(g, x + width - pad, y + 47.0 * k, "AUTBOT ENGINE", sans(13.0 * k, theme::TEXT_FAINT).bold(0.5));
+    uikit::rect(g, x + pad, y + 78.0 * k, width - pad * 2.0, k.max(1.0), 0.0, theme::HAIRLINE);
+}
+
+fn draw_help(map: &crate::input::InputMap, menu_open: bool, w: u32, h: u32, g: &mut Vec<Glyph>) {
     let fam = map.prompt_family();
-    let scale = text_scale(h);
-    let lh = 10.0 * scale;
-    let cw = c.cw;
     let rows_k = control_rows(map, fam);
-    // rows with button pictures are taller than text rows
-    let bh = crate::prompts::badge_height(cw);
-    let row_h = (bh + cw * 0.25).max(lh);
-    let cols = 80.0f32.min((w as f32 / cw).floor() - 2.0).max(40.0);
-    let two_col = cols >= 77.0;
-    let keys_h = rows_k.len() as f32 * row_h + lh * 1.4;
-    let cmds_h = COMMANDS.len() as f32 * lh + lh * 1.4;
-    let body = if two_col { keys_h.max(cmds_h) } else { keys_h + cmds_h + lh };
-    let width = cols * cw;
-    let height = body + lh * 8.5;
-    let x = ((w as f32 - width) * 0.5).max(0.0);
-    let y = ((h as f32 - height) * 0.5).max(0.0);
-    c.panel(0.0, 0.0, w as f32, h as f32, 0x9000_0000);
-    c.panel(x, y, width, height, 0xf018_1410);
-    c.panel(x, y, width, lh * 2.2, 0xff30_2820);
-    c.text(x + cw * 2.0, y + lh * 0.7, "AUTBOT ENGINE - CONTROLS", YELLOW);
-    let top = y + lh * 3.4;
-    let key_w = 11.0 * cw;
+    let n = rows_k.len().max(COMMANDS.len()) as f32;
+    const W: f32 = 1180.0;
+    const ROW: f32 = 34.0;
+    let full_h = 92.0 + 44.0 + ROW * n + 92.0;
+    let k = uikit::ui_scale(h).min(h as f32 / (full_h + 24.0)).min(w as f32 / (W + 24.0)).max(0.05);
+    let (width, height) = (W * k, full_h * k);
+    let x = ((w as f32 - width) * 0.5).max(0.0).round();
+    let y = ((h as f32 - height) * 0.5).max(0.0).round();
+    let pad = 28.0 * k;
+    scrim(g, w, h);
+    uikit::card(g, x, y, width, height, 18.0 * k, k);
+    header(g, x, y, width, k, "Controls");
+    let top = y + 92.0 * k;
+    let row_h = ROW * k;
     let title = match fam {
         crate::prompts::Family::Keyboard => "KEYBOARD AND MOUSE",
         crate::prompts::Family::Xbox => "GAMEPAD",
         crate::prompts::Family::PlayStation => "GAMEPAD (PLAYSTATION)",
         crate::prompts::Family::Nintendo => "GAMEPAD (NINTENDO)",
     };
-    c.text(x + cw * 2.0, top, title, GREEN);
+    let head = sans(13.0 * k, theme::ACCENT).bold(0.6);
+    uikit::text_mid(g, x + pad, top + 14.0 * k, title, head);
+    let bh = (26.0 * k).round();
+    let key_w = 150.0 * k;
+    let body = sans(17.0 * k, theme::TEXT_DIM);
     for (i, (badges, text, d)) in rows_k.iter().enumerate() {
-        let ry = top + lh * 1.4 + row_h * i as f32;
-        let mut bx = x + cw * 2.0;
+        let ry = top + 44.0 * k + row_h * i as f32;
+        let mid = ry + row_h * 0.5;
+        if i % 2 == 0 {
+            uikit::rect(g, x + pad - 10.0 * k, ry, 560.0 * k, row_h, 8.0 * k, theme::alpha(theme::RAISED, 0x05));
+        }
+        let mut bx = x + pad;
         if badges.is_empty() {
-            c.text(bx, ry + (row_h - cw) * 0.5, text, WHITE);
+            uikit::text_mid(g, bx, mid, text, sans(17.0 * k, theme::TEXT).bold(0.4));
         }
         for (j, b) in badges.iter().enumerate() {
             if j > 0 {
                 // a second binding only if it fits before the description
-                if bx + cw * 0.4 + b.width(bh) > x + cw * 2.0 + key_w - cw * 0.5 {
+                if bx + 6.0 * k + b.width(bh) > x + pad + key_w - 8.0 * k {
                     break;
                 }
-                bx += cw * 0.4;
+                bx += 6.0 * k;
             }
-            bx += b.draw(bx, ry + (row_h - bh) * 0.5, bh, c.g);
+            bx += b.draw(bx, (mid - bh * 0.5).round(), bh, g);
         }
-        c.text(x + cw * 2.0 + key_w, ry + (row_h - cw) * 0.5, d, DIM);
+        uikit::text_mid(g, x + pad + key_w, mid, d, body);
     }
-    let (cx, cy) = if two_col { (x + cw * 43.0, top) } else { (x + cw * 2.0, top + keys_h + lh) };
-    c.text(cx, cy, "CONSOLE COMMANDS (` or T first)", GREEN);
-    let cmd_w = 14.0 * cw;
-    for (i, (k, d)) in COMMANDS.iter().enumerate() {
-        let yy = cy + lh * (i as f32 + 1.4);
-        c.text(cx, yy, k, WHITE);
-        c.text(cx + cmd_w, yy, d, DIM);
+    // console commands, in the right-hand column
+    let cx = x + width * 0.5 + 20.0 * k;
+    uikit::rect(g, cx - 24.0 * k, top + 6.0 * k, k.max(1.0), ROW * n * k + 30.0 * k, 0.0, theme::HAIRLINE);
+    let cw = uikit::text_mid(g, cx, top + 14.0 * k, "CONSOLE COMMANDS", head);
+    let hint = crate::prompts::parse("open with {console}", map, crate::prompts::Family::Keyboard);
+    crate::prompts::draw(&hint, cx + cw + 14.0 * k, top, 28.0 * k, 10.0 * k, theme::TEXT_FAINT, false, None, g);
+    let cmd_w = 190.0 * k;
+    for (i, (c, d)) in COMMANDS.iter().enumerate() {
+        let ry = top + 44.0 * k + row_h * i as f32;
+        let mid = ry + row_h * 0.5;
+        let tw = uikit::width(c, Font::Mono, 15.0 * k);
+        uikit::rect(g, cx, mid - 12.0 * k, tw + 16.0 * k, 24.0 * k, 6.0 * k, theme::RAISED);
+        uikit::text_mid(g, cx + 8.0 * k, mid, c, Style::new(Font::Mono, 15.0 * k, theme::TEXT));
+        uikit::text_mid(g, cx + cmd_w, mid, d, body);
     }
-    let foot = y + height - lh * 3.3;
-    let agent = "Agents: use MCP (autbot mcp) or HTTP JSON-RPC. See AGENTS.md.";
-    c.text(x + cw * 2.0, foot, &agent.chars().take(cols as usize - 4).collect::<String>(), DIM);
+    let foot = y + height - 64.0 * k;
+    uikit::rect(g, x + pad, foot, width - pad * 2.0, k.max(1.0), 0.0, theme::HAIRLINE);
     let close = match (menu_open, fam.is_pad()) {
-        (true, false) => "Press Esc, Enter or click to go back to the menu",
-        (true, true) => "Press any button to go back to the menu",
-        (false, false) => "Press any key or click to play.  F1 or H shows this again.",
-        (false, true) => "Press any button to play.",
+        (true, false) => "{key:escape} back to the menu",
+        (true, true) => "{pad:east} back to the menu",
+        (false, false) => "Press any key or click to play.   {help} shows this again",
+        (false, true) => "Press any button to play",
     };
-    c.text(x + cw * 2.0, foot + lh * 1.5, close, YELLOW);
+    let segs = crate::prompts::parse(close, map, fam);
+    crate::prompts::draw(&segs, x + pad, foot + 12.0 * k, 40.0 * k, 13.0 * k, theme::TEXT, false, None, g);
+    uikit::text_right(g, x + width - pad, foot + 32.0 * k, "Agents: MCP (autbot mcp) or HTTP JSON-RPC. See AGENTS.md.", sans(14.0 * k, theme::TEXT_FAINT));
 }
 
-fn draw_menu(e: &Engine, w: u32, h: u32, c: &mut Canvas) {
+fn draw_menu(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
+    let rows: Vec<MenuRow> = ROWS.iter().map(|r| { let (label, value) = row_text(e, *r); (*r, label, value, control(e, *r)) }).collect();
+    draw_menu_rows(&rows, e.ui.menu_sel, &e.input_map, w, h, g);
+}
+
+type MenuRow = (Row, &'static str, String, Control);
+
+fn draw_menu_rows(rows: &[MenuRow], menu_sel: usize, input_map: &crate::input::InputMap, w: u32, h: u32, g: &mut Vec<Glyph>) {
     let l = menu_layout(w, h);
-    let height = l.first_row_y - l.y + l.row_h * ROWS.len() as f32 + l.lh * 2.5;
-    c.panel(0.0, 0.0, w as f32, h as f32, 0x8000_0000);
-    c.panel(l.x, l.y, l.width, height, 0xf018_1410);
-    c.panel(l.x, l.y, l.width, l.lh * 2.2, 0xff30_2820);
-    c.text(l.x + l.cw * 2.0, l.y + l.lh * 0.7, "PAUSED", YELLOW);
-    for (i, row) in ROWS.iter().enumerate() {
-        let y = l.first_row_y + l.row_h * i as f32;
-        let sel = i == e.ui.menu_sel;
+    let k = l.k;
+    let pad = 28.0 * k;
+    scrim(g, w, h);
+    uikit::card(g, l.x, l.y, l.width, l.height, 18.0 * k, k);
+    header(g, l.x, l.y, l.width, k, "Paused");
+    for (at, name) in GROUPS {
+        let gy = l.row_y(*at);
+        if name.is_empty() {
+            uikit::rect(g, l.x + pad, gy - GAP_PLAIN * k * 0.5, l.width - pad * 2.0, k.max(1.0), 0.0, theme::HAIRLINE);
+        } else {
+            uikit::text_mid(g, l.x + pad, gy - 13.0 * k, name, sans(12.0 * k, theme::TEXT_FAINT).bold(0.6));
+        }
+    }
+    for (i, (row, label, value, ctl)) in rows.iter().enumerate() {
+        let y = l.row_y(i);
+        let mid = y + l.row_h * 0.5;
+        let sel = i == menu_sel;
         if sel {
-            c.panel(l.x + l.cw, y - l.lh * 0.2, l.width - l.cw * 2.0, l.row_h - l.lh * 0.1, 0xff50_4030);
+            let (rx, rw) = (l.x + pad - 14.0 * k, l.width - pad * 2.0 + 28.0 * k);
+            uikit::rect(g, rx, y + k, rw, l.row_h - 2.0 * k, 9.0 * k, theme::SELECT);
+            uikit::ring(g, rx, y + k, rw, l.row_h - 2.0 * k, 9.0 * k, k.max(1.0), theme::alpha(theme::ACCENT, 0x70));
         }
-        let (label, value) = row_text(e, *row);
-        let col = if sel { WHITE } else { DIM };
-        c.text(l.x + l.cw * 2.0, y + l.lh * 0.1, if sel { ">" } else { " " }, YELLOW);
-        c.text(l.x + l.cw * 4.0, y + l.lh * 0.1, label, col);
-        if !value.is_empty() {
-            let shown = format!("< {value} >");
-            let vx = l.x + l.width - l.cw * (shown.len() as f32 + 2.0);
-            c.text(vx, y + l.lh * 0.1, &shown, if sel { YELLOW } else { DIM });
+        let col = match (sel, *row == Row::Quit) {
+            (true, _) => theme::TEXT,
+            (false, true) => theme::BAD,
+            (false, false) => theme::TEXT_DIM,
+        };
+        uikit::text_mid(g, l.x + pad, mid, label, sans(18.0 * k, col).bold(if sel { 0.45 } else { 0.0 }));
+        let right = l.x + l.width - pad;
+        let vcol = if sel { theme::TEXT } else { theme::TEXT_DIM };
+        let vstyle = sans(16.0 * k, vcol);
+        match *ctl {
+            Control::Action => {
+                if *row == Row::Controls {
+                    uikit::icon(g, right - 16.0 * k, mid - 8.0 * k, 16.0 * k, 16.0 * k, uikit::IC_CHEVRON_RIGHT, 0, vcol);
+                } else if !value.is_empty() {
+                    let ok = value == "saved";
+                    let c = if ok { theme::ACCENT } else if value.starts_with("failed") || value.starts_with("no ") { theme::WARN } else { theme::TEXT_FAINT };
+                    let v = uikit::fit(value, Font::Sans, 15.0 * k, l.width * 0.55);
+                    let tw = uikit::text_right(g, right, mid, &v, sans(15.0 * k, c));
+                    if ok {
+                        uikit::icon(g, right - tw - 22.0 * k, mid - 8.0 * k, 16.0 * k, 16.0 * k, uikit::IC_CHECK, 0, c);
+                    }
+                }
+            }
+            Control::Choice => {
+                let a = 14.0 * k;
+                let ac = if sel { theme::ACCENT } else { theme::TEXT_FAINT };
+                uikit::icon(g, l.value_x, mid - a * 0.5, a, a, uikit::IC_CHEVRON_LEFT, 0, ac);
+                uikit::icon(g, right - a, mid - a * 0.5, a, a, uikit::IC_CHEVRON_RIGHT, 0, ac);
+                let v = uikit::fit(value, Font::Sans, 16.0 * k, l.value_w - a * 2.0 - 12.0 * k);
+                uikit::text_centre(g, l.value_x + l.value_w * 0.5, mid, &v, vstyle.bold(if sel { 0.4 } else { 0.0 }));
+            }
+            Control::Switch(on) => {
+                let (sw, sh) = (46.0 * k, 24.0 * k);
+                let sx = right - sw;
+                uikit::rect(g, sx, mid - sh * 0.5, sw, sh, sh * 0.5, if on { theme::ACCENT_DEEP } else { theme::TRACK });
+                let kd = sh - 6.0 * k;
+                let kx = if on { sx + sw - kd - 3.0 * k } else { sx + 3.0 * k };
+                uikit::shadow(g, kx, mid - kd * 0.5, kd, kd, kd * 0.5, 3.0 * k, 1.0 * k, theme::SHADOW_SOFT);
+                uikit::rect(g, kx, mid - kd * 0.5, kd, kd, kd * 0.5, if on { theme::TEXT } else { theme::TEXT_DIM });
+                uikit::text_right(g, sx - 12.0 * k, mid, if on { "On" } else { "Off" }, vstyle);
+            }
+            Control::Slider(f) => {
+                let f = f.clamp(0.0, 1.0);
+                let num_w = SLIDER_NUM * k;
+                let (tx, tw, th) = (l.value_x, l.value_w - num_w, 6.0 * k);
+                uikit::rect(g, tx, mid - th * 0.5, tw, th, th * 0.5, theme::TRACK);
+                uikit::gradient(g, tx, mid - th * 0.5, (tw * f).max(th), th, th * 0.5, theme::ACCENT, theme::ACCENT_DEEP);
+                let kd = 16.0 * k;
+                let kx = tx + (tw - kd) * f;
+                uikit::shadow(g, kx, mid - kd * 0.5, kd, kd, kd * 0.5, 4.0 * k, 1.5 * k, theme::SHADOW_SOFT);
+                uikit::rect(g, kx, mid - kd * 0.5, kd, kd, kd * 0.5, theme::TEXT);
+                uikit::text_right(g, right, mid, value, vstyle);
+            }
         }
     }
-    let foot = l.first_row_y + l.row_h * ROWS.len() as f32 + l.lh * 0.6;
-    let fam = e.input_map.prompt_family();
-    if fam.is_pad() {
-        // the pad drives the menu with fixed buttons (main.rs, poll_gamepads)
-        let segs = crate::prompts::parse("{pad:up} {pad:down} select {pad:left} {pad:right} change {pad:south} choose {pad:east} back", &e.input_map, fam);
-        crate::prompts::draw(&segs, l.x + l.cw * 2.0, foot - l.lh * 0.4, l.lh * 1.8, l.cw, DIM, false, None, c.g);
-    } else {
-        c.text(l.x + l.cw * 2.0, foot, "Arrows select/change  Enter choose  Esc resume", DIM);
-    }
+    let foot = l.y + l.height - MENU_FOOT * k;
+    uikit::rect(g, l.x + pad, foot + 8.0 * k, l.width - pad * 2.0, k.max(1.0), 0.0, theme::HAIRLINE);
+    let fam = input_map.prompt_family();
+    // (the pad drives the menu with fixed buttons: main.rs, poll_gamepads)
+    let hint = if fam.is_pad() { "{pad:up}{pad:down} select   {pad:left}{pad:right} change   {pad:south} choose   {pad:east} back" } else { "{key:up}{key:down} select   {key:left}{key:right} change   {key:enter} choose   {key:escape} resume" };
+    let segs = crate::prompts::parse(hint, input_map, fam);
+    crate::prompts::draw(&segs, l.x + pad, foot + 16.0 * k, 36.0 * k, 11.0 * k, theme::TEXT_DIM, false, None, g);
 }
 
 /// Append the overlays that are open to the HUD glyph list.
@@ -428,13 +582,10 @@ pub fn draw(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
     if !e.ui.captures_input() {
         return;
     }
-    let cw = 8.0 * text_scale(h);
-    let mut c = Canvas { g, cw };
-    if e.ui.menu_open {
-        draw_menu(e, w, h, &mut c);
-    }
     if e.ui.help_open {
-        draw_help(&e.input_map, e.ui.menu_open, w, h, &mut c);
+        draw_help(&e.input_map, e.ui.menu_open, w, h, g);
+    } else if e.ui.menu_open {
+        draw_menu(e, w, h, g);
     }
 }
 
@@ -458,6 +609,19 @@ mod tests {
         // closing twice is harmless
         ui.close_menu(&mut agent);
         assert!(agent.paused);
+    }
+
+    #[test]
+    fn slider_track_maps_to_zero_one() {
+        let (w, h) = (1920, 1080);
+        let l = menu_layout(w, h);
+        let track = l.value_w - SLIDER_NUM * l.k;
+        assert_eq!(slider_at(w, h, l.value_x), Some(0.0));
+        assert_eq!(slider_at(w, h, l.value_x + track), Some(1.0));
+        assert!((slider_at(w, h, l.value_x + track * 0.25).unwrap() - 0.25).abs() < 1e-4);
+        assert_eq!(slider_at(w, h, l.x + 5.0), None, "the label is not the slider");
+        assert_eq!(slider_at(w, h, l.x + l.width - 5.0), None, "nor is the number");
+        assert!(is_slider(Row::Fov) && is_slider(Row::Volume) && !is_slider(Row::Vsync));
     }
 
     #[test]
@@ -485,14 +649,18 @@ mod tests {
         for (w, h) in [(1280u32, 720u32), (2560, 1440), (640, 480), (320, 200)] {
             let l = menu_layout(w, h);
             assert!(l.x >= 0.0 && l.y >= 0.0 && l.width <= w as f32);
+            assert!(l.height <= h as f32, "{w}x{h}: the menu fits the window");
             for i in 0..ROWS.len() {
-                let y = l.first_row_y + l.row_h * (i as f32 + 0.5);
-                assert_eq!(menu_hit(w, h, l.x + 10.0, y), Some((i, true)), "{w}x{h} row {i}");
-                assert_eq!(menu_hit(w, h, l.x + l.width - 10.0, y), Some((i, false)));
+                let y = l.row_y(i) + l.row_h * 0.5;
+                assert_eq!(menu_hit(w, h, l.x + 2.0, y), Some((i, false)), "{w}x{h} row {i}");
+                assert_eq!(menu_hit(w, h, l.value_x + l.value_w * 0.25, y), Some((i, true)), "the left half of a value steps back");
+                assert_eq!(menu_hit(w, h, l.value_x + l.value_w * 0.75, y), Some((i, false)));
             }
-            assert_eq!(menu_hit(w, h, l.x + 10.0, l.first_row_y - 1.0), None);
-            assert_eq!(menu_hit(w, h, l.x + 10.0, l.first_row_y + l.row_h * ROWS.len() as f32 + 1.0), None);
+            assert_eq!(menu_hit(w, h, l.x + 2.0, l.first_row_y - 1.0), None);
+            assert_eq!(menu_hit(w, h, l.x + 2.0, l.row_y(ROWS.len() - 1) + l.row_h + 1.0), None);
             assert_eq!(menu_hit(w, h, l.x - 5.0, l.first_row_y + 1.0), None);
+            // the gap above a section heading belongs to no row
+            assert_eq!(menu_hit(w, h, l.x + 2.0, l.row_y(GROUPS[0].0) - 1.0), None);
         }
     }
 
@@ -513,10 +681,35 @@ mod tests {
             map.define("interact", &["key:e".into(), "pad:west".into()], "").unwrap();
             // the controls screen
             let mut g = vec![];
-            let mut c = Canvas { g: &mut g, cw: 8.0 * text_scale(h) };
-            draw_help(&map, false, w, h, &mut c);
+            draw_help(&map, false, w, h, &mut g);
             let img = crate::renderer::hud_preview(&bg, &g, None, [0.0; 4]);
             img.save(dir.join(format!("controls_{}.png", f.name()))).unwrap();
+            // the pause menu, with example values
+            let rows: Vec<MenuRow> = ROWS
+                .iter()
+                .map(|r| {
+                    let (label, value, c) = match r {
+                        Row::Resume => ("Resume", "", Control::Action),
+                        Row::SaveGame => ("Quicksave", "saved", Control::Action),
+                        Row::LoadGame => ("Load last save", "quicksave", Control::Action),
+                        Row::Preset => ("Quality", "ultra", Control::Choice),
+                        Row::Resolution => ("Resolution", "2560x1440 (fullscreen)", Control::Choice),
+                        Row::Fullscreen => ("Fullscreen", "on", Control::Switch(true)),
+                        Row::Vsync => ("VSync", "off", Control::Switch(false)),
+                        Row::Fov => ("Field of view", "75", Control::Slider(0.44)),
+                        Row::TimeOfDay => ("Time of day", "16:30", Control::Slider(0.69)),
+                        Row::Volume => ("Volume", "80%", Control::Slider(0.8)),
+                        Row::Hud => ("Stats HUD", "on", Control::Switch(true)),
+                        Row::HelpAtStart => ("Show controls at startup", "off", Control::Switch(false)),
+                        Row::Controls => ("Controls and commands", "", Control::Action),
+                        Row::Quit => ("Quit", "", Control::Action),
+                    };
+                    (*r, label, value.to_string(), c)
+                })
+                .collect();
+            let mut g = vec![];
+            draw_menu_rows(&rows, 7, &map, w, h, &mut g);
+            crate::renderer::hud_preview(&bg, &g, None, [0.0; 4]).save(dir.join(format!("menu_{}.png", f.name()))).unwrap();
             // game UI with prompts
             let mut ui = crate::game_ui::GameUi::default();
             ui.show("door", &serde_json::json!({"anchor": "bottom", "offset": [0, -200], "text": "{interact} Open the door", "background": "#000000a0", "scale": 1.2})).unwrap();

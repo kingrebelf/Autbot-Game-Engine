@@ -1743,6 +1743,9 @@ impl Engine {
         if with_hud {
             minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
             glyphs.extend(self.hud_glyphs(width, height));
+        } else if !self.nav.capturing && (self.console.open || self.ui.captures_input()) {
+            // the statistics HUD is off, but a menu or the console must still be seen
+            glyphs.extend(self.overlay_glyphs(width, height));
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
@@ -1916,24 +1919,49 @@ impl Engine {
 
     // ------------------------------------------------------------------ HUD
 
-    fn hud_glyphs(&self, w: u32, h: u32) -> Vec<Glyph> {
+    /// The console: the last lines of its log and the input line, along the bottom of the window.
+    fn console_glyphs(&self, w: u32, h: u32, g: &mut Vec<Glyph>) {
+        use crate::uikit::{self, Font, Style, theme};
+        let k = uikit::ui_scale(h);
+        let mono = |color: u32| Style::new(Font::Mono, 15.0 * k, color);
+        let lh = (21.0 * k).round();
+        let rows = 14usize;
+        let ch = lh * (rows as f32 + 1.0) + 30.0 * k;
+        let top = h as f32 - ch;
+        uikit::gradient(g, 0.0, top, w as f32, ch, 0.0, theme::alpha(theme::SURFACE_TOP, 0xe0), theme::alpha(theme::SURFACE, 0xf2));
+        uikit::rect(g, 0.0, top, w as f32, (2.0 * k).max(1.0), 0.0, theme::alpha(theme::ACCENT, 0xa0));
+        let start = self.console.log.len().saturating_sub(rows);
+        for (i, l) in self.console.log[start..].iter().enumerate() {
+            let l = uikit::fit(l, Font::Mono, 15.0 * k, w as f32 - 32.0 * k);
+            uikit::text(g, 16.0 * k, top + 10.0 * k + i as f32 * lh, &l, mono(theme::TEXT_DIM));
+        }
+        // the input line: a prompt mark, the text and a blinking caret
+        let iy = h as f32 - lh - 12.0 * k;
+        uikit::rect(g, 8.0 * k, iy - 5.0 * k, w as f32 - 16.0 * k, lh + 8.0 * k, 7.0 * k, theme::RAISED);
+        uikit::icon(g, 16.0 * k, iy + (lh - 12.0 * k) * 0.5 - 1.0 * k, 12.0 * k, 12.0 * k, uikit::IC_CHEVRON_RIGHT, 0, theme::ACCENT);
+        let tx = 36.0 * k;
+        let tw = uikit::text(g, tx, iy + (lh - 15.0 * k) * 0.5 - 1.0 * k, &self.console.input, mono(theme::TEXT));
+        if (self.time * 2.0) as i64 % 2 == 0 {
+            uikit::rect(g, tx + tw + 2.0 * k, iy + 1.0 * k, (2.0 * k).max(1.0), lh - 4.0 * k, 0.0, theme::ACCENT);
+        }
+    }
+
+    /// What must show even with the statistics HUD off: the console, the pause menu and the controls screen.
+    fn overlay_glyphs(&self, w: u32, h: u32) -> Vec<Glyph> {
         let mut g = vec![];
-        let scale = if h >= 1300 { 3.0 } else { 2.0 };
-        let cw = 8.0 * scale;
-        let lh = 10.0 * scale;
-        let text = |x: f32, y: f32, s: &str, col: u32, g: &mut Vec<Glyph>| {
-            for (i, ch) in s.chars().enumerate() {
-                let c = ch as u32;
-                if c == 32 || c >= 128 {
-                    continue;
-                }
-                g.push(Glyph { pos: [x + i as f32 * cw, y], size: [cw, cw], ch: c, color: col, _pad: [0; 2] });
-            }
-        };
-        let panel = |x: f32, y: f32, pw: f32, ph: f32, col: u32, g: &mut Vec<Glyph>| g.push(Glyph { pos: [x, y], size: [pw, ph], ch: 0, color: col, _pad: [0; 2] });
-        let white = 0xffff_ffffu32;
-        let dim = 0xffc8_d2d2u32;
-        let yellow = 0xff60_e0ffu32;
+        if self.console.open {
+            self.console_glyphs(w, h, &mut g);
+        }
+        crate::ui::draw(self, w, h, &mut g);
+        g
+    }
+
+    fn hud_glyphs(&self, w: u32, h: u32) -> Vec<Glyph> {
+        use crate::uikit::{self, Font, Style, theme};
+        let mut g = vec![];
+        let k = uikit::ui_scale(h);
+        let mono = |color: u32| Style::new(Font::Mono, 15.0 * k, color);
+        let lh = (21.0 * k).round();
         let p = self.player_local();
         let (lat, lon) = universe::latlon_from_dir(self.player.pos);
         let mode = match self.player.mode {
@@ -1955,7 +1983,7 @@ impl Engine {
             None => (self.fps, self.frame_ms),
         };
         let mut lines = vec![
-            format!("AUTBOT ENGINE {VERSION}  {:.0} FPS  {:.2} ms{}", fps, frame_ms, if self.agent.paused { "  PAUSED" } else { "" }),
+            String::new(),
             format!("pos {:.0} {:.0} {:.0}  {}  speed {:.1} m/s", p.x, p.y, p.z, mode, self.player.vel.length()),
             format!("{}  lat {:.3} lon {:.3}  alt {:.0} m  time {:02}:{:02}  trees to {:.1} km", self.cosmos.bodies[self.frame_body].def.name, lat, lon, p.y, tod as u32, ((tod.fract()) * 60.0) as u32, self.forest.layer_radius(0) / 1000.0),
             format!("tiles {}  instances {}  nodes {}  draws {}", self.forest.resident_tiles(), self.forest.instance_count(), self.renderer.stats.terrain_nodes, self.renderer.stats.draw_calls),
@@ -1968,7 +1996,7 @@ impl Engine {
             let mut line = String::from(tag);
             for (k, ms) in list {
                 let item = format!("  {k} {ms:.2}");
-                if line.len() + item.len() > 60 {
+                if line.len() + item.len() > 72 {
                     lines.push(std::mem::replace(&mut line, String::from("   ")));
                 }
                 line.push_str(&item);
@@ -1977,28 +2005,42 @@ impl Engine {
                 lines.push(line);
             }
         }
-        panel(6.0, 6.0, cw * 76.0, lh * lines.len() as f32 + 8.0, 0x8000_0000, &mut g);
-        for (i, l) in lines.iter().enumerate() {
-            text(12.0, 12.0 + i as f32 * lh, l, if i == 0 { yellow } else { white }, &mut g);
+        // statistics: a plate in the top-left corner, the frame rate large and coloured by how smooth it is
+        let pad = 14.0 * k;
+        let head_h = 34.0 * k;
+        let body_w = lines[1..].iter().map(|l| uikit::width(l, Font::Mono, 15.0 * k)).fold(0.0f32, f32::max);
+        let pw = (body_w + pad * 2.0).max(420.0 * k).min(w as f32 - 24.0 * k);
+        let (px, py) = (12.0 * k, 12.0 * k);
+        uikit::plate(&mut g, px, py, pw, head_h + lh * (lines.len() - 1) as f32 + pad * 1.4, 12.0 * k, k);
+        let fps_col = if fps >= 55.0 { theme::ACCENT } else if fps >= 30.0 { theme::WARN } else { theme::BAD };
+        let mid = py + pad + 11.0 * k;
+        let mut x = px + pad;
+        x += uikit::text_mid(&mut g, x, mid, &format!("{fps:.0}"), Style::new(Font::Mono, 24.0 * k, fps_col).bold(0.5));
+        x += uikit::text_mid(&mut g, x + 5.0 * k, mid + 3.0 * k, "FPS", Style::new(Font::Sans, 12.0 * k, fps_col).bold(0.6)) + 16.0 * k;
+        x += uikit::text_mid(&mut g, x, mid + 2.0 * k, &format!("{frame_ms:.2} ms"), mono(theme::TEXT_DIM)) + 14.0 * k;
+        if self.agent.paused {
+            let tw = uikit::width("PAUSED", Font::Sans, 12.0 * k);
+            uikit::rect(&mut g, x, mid - 9.0 * k, tw + 14.0 * k, 20.0 * k, 10.0 * k, theme::alpha(theme::WARN, 0x38));
+            uikit::text_mid(&mut g, x + 7.0 * k, mid + 1.0 * k, "PAUSED", Style::new(Font::Sans, 12.0 * k, theme::WARN).bold(0.6));
+        }
+        uikit::text_right(&mut g, px + pw - pad, mid + 1.0 * k, &format!("AUTBOT ENGINE {VERSION}"), Style::new(Font::Sans, 12.0 * k, theme::TEXT_FAINT).bold(0.5));
+        uikit::rect(&mut g, px + pad, py + head_h + 4.0 * k, pw - pad * 2.0, k.max(1.0), 0.0, theme::HAIRLINE);
+        for (i, l) in lines.iter().enumerate().skip(1) {
+            let l = uikit::fit(l, Font::Mono, 15.0 * k, pw - pad * 2.0);
+            uikit::text(&mut g, px + pad, py + head_h + pad * 0.7 + (i - 1) as f32 * lh, &l, mono(if i <= 2 { theme::TEXT } else { theme::TEXT_DIM }));
         }
         if !self.console.open {
-            let hint = "F1 help   Esc menu   ` console   F fly   F2 screenshot   F3 hud";
-            text(12.0, h as f32 - lh - 6.0, hint, dim, &mut g);
+            // the keys worth knowing, as key caps along the bottom edge
+            let fam = self.input_map.prompt_family();
+            let segs = crate::prompts::parse("{help} help   {menu} menu   {console} console   {fly} fly   {screenshot} screenshot   {hud} stats", &self.input_map, fam);
+            crate::prompts::draw(&segs, 16.0 * k, h as f32 - 44.0 * k, 32.0 * k, 11.0 * k, theme::TEXT, false, Some(theme::HALO), &mut g);
         } else {
-            let rows = 14usize;
-            let top = h as f32 - lh * (rows as f32 + 2.0) - 12.0;
-            panel(0.0, top, w as f32, h as f32 - top, 0xc010_0c08, &mut g);
-            let start = self.console.log.len().saturating_sub(rows);
-            for (i, l) in self.console.log[start..].iter().enumerate() {
-                let max = ((w as f32 / cw) as usize).saturating_sub(2);
-                let l: String = l.chars().take(max).collect();
-                text(10.0, top + 6.0 + i as f32 * lh, &l, dim, &mut g);
-            }
-            let caret = if (self.time * 2.0) as i64 % 2 == 0 { "_" } else { " " };
-            text(10.0, h as f32 - lh - 8.0, &format!("> {}{}", self.console.input, caret), yellow, &mut g);
+            self.console_glyphs(w, h, &mut g);
         }
-        // crosshair
-        text(w as f32 * 0.5 - cw * 0.5, h as f32 * 0.5 - cw * 0.5, "+", 0xa0ff_ffff, &mut g);
+        // crosshair: a small dot with a dark rim, readable on any background
+        let (cx, cy, r) = (w as f32 * 0.5, h as f32 * 0.5, (2.5 * k).max(1.5));
+        uikit::rect(&mut g, cx - r - 1.5, cy - r - 1.5, (r + 1.5) * 2.0, (r + 1.5) * 2.0, r + 1.5, 0x7000_0000);
+        uikit::rect(&mut g, cx - r, cy - r, r * 2.0, r * 2.0, r, 0xe0ff_ffff);
         // help overlay and pause menu
         crate::ui::draw(self, w, h, &mut g);
         g

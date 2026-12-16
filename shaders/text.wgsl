@@ -1,7 +1,8 @@
 // HUD / console text and shapes: instanced quads.
 //
-// ch > 0 and < 128: a character from the 8x8 bitmap font atlas. pad0 = 1 draws it smoothed
-//   (bilinear + threshold) so it scales to any size, otherwise as hard pixels.
+// ch 32..127: a character from the distance-field font atlas (src/uikit.rs). The quad is the glyph's
+//   whole atlas cell. pad0 bits 0-7 = the face (1 Inter, 2 monospaced), bits 8-15 = extra weight
+//   (0 = as designed, 255 = bold). pad1 = colour of a soft halo behind the text (alpha 0 = none).
 // ch = 0: a solid panel. pad0 = corner radius in pixels (f32 bits; half the size = a disc),
 //   pad1 = outline width in pixels (f32 bits; 0 = filled). Edges are anti-aliased.
 // ch = MINIMAP: the minimap image (binding 3), with the same corner radius as panels.
@@ -10,8 +11,13 @@
 //   filled with the colour and outlined in white.
 // ch = ICON: a button-prompt icon (src/prompts.rs) in the colour, anti-aliased. pad0 = which icon
 //   (1 cross, 2 circle, 3 square, 4 triangle, 5 d-pad, 6 mouse, 7 menu lines, 8 view squares),
+//   9 chevron left, 10 chevron right, 11 check mark),
 //   pad1 = its variant (d-pad: the arm lit, 0 up 1 right 2 down 3 left; mouse: the button lit,
 //   0 left 1 right 2 middle).
+// ch = SHADOW: the soft shadow of a rounded rectangle. The quad is the rectangle grown by the blur
+//   on every side; pad0 = corner radius, pad1 = blur in pixels (both f32 bits).
+// ch = GRADIENT: a rounded rectangle whose colour runs from the colour (top) to pad1 (bottom,
+//   a packed colour). pad0 = corner radius (f32 bits).
 //
 // Colours are sRGB; when the output is an sRGB surface they are decoded first, so a colour
 // shows as written (the hardware encodes on write).
@@ -19,6 +25,12 @@
 const MINIMAP: u32 = 0xFFFFFF01u;
 const ARROW: u32 = 0xFFFFFF02u;
 const ICON: u32 = 0xFFFFFF03u;
+const SHADOW: u32 = 0xFFFFFF04u;
+const GRADIENT: u32 = 0xFFFFFF05u;
+// the font atlas: 16 x 12 cells of 64 px, the distance field reaching 6 px each way
+const FONT_CELL: f32 = 64.0;
+const FONT_SPREAD: f32 = 6.0;
+const FONT_EM: f32 = 40.0;
 
 struct Glyph { pos: vec2f, size: vec2f, ch: u32, color: u32, pad0: u32, pad1: u32 };
 // mini: how the minimap on screen maps onto its image: shift (u, v) of the player from the
@@ -148,15 +160,25 @@ fn icon_sd(id: u32, v: u32, p: vec2f) -> f32 {
             let back = sd_round_rect(p + vec2f(0.2, 0.2), vec2f(0.45), 0.1);
             return min(abs(front) - 0.09, max(abs(back) - 0.09, -(front + 0.09)));
         }
+        case 9u: {
+            return min(sd_seg(p, vec2f(0.28, -0.62), vec2f(-0.3, 0.0)), sd_seg(p, vec2f(-0.3, 0.0), vec2f(0.28, 0.62))) - 0.13;
+        }
+        case 10u: {
+            return min(sd_seg(p, vec2f(-0.28, -0.62), vec2f(0.3, 0.0)), sd_seg(p, vec2f(0.3, 0.0), vec2f(-0.28, 0.62))) - 0.13;
+        }
+        case 11u: {
+            return min(sd_seg(p, vec2f(-0.62, 0.02), vec2f(-0.2, 0.46)), sd_seg(p, vec2f(-0.2, 0.46), vec2f(0.64, -0.46))) - 0.14;
+        }
         default: {
             return 1e9;
         }
     }
 }
 
-fn font(t: vec2i) -> f32 {
-    if (t.y < 0 || t.y > 7) { return 0.0; }
-    return textureLoad(atlas, t, 0).r;
+fn unpack_colour(c: u32) -> vec4f {
+    var v = unpack4x8unorm(c);
+    if (screen.flags.x > 0.5) { v = vec4f(to_linear(v.rgb), v.a); }
+    return v;
 }
 
 @fragment
@@ -165,6 +187,23 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let cov = select(1.0, shape_cov(i), i.p0 != 0u || i.p1 != 0u);
         if (cov <= 0.0) { discard; }
         return vec4f(i.color.rgb, i.color.a * cov);
+    }
+    if (i.ch == SHADOW) {
+        let blur = bitcast<f32>(i.p1);
+        let half = i.size * 0.5 - vec2f(blur);
+        let r = min(bitcast<f32>(i.p0), min(half.x, half.y));
+        let d = sd_round_rect((i.uv - 0.5) * i.size, half, max(r, 0.0));
+        let a = 1.0 - smoothstep(-blur, blur, d);
+        if (a <= 0.0) { discard; }
+        return vec4f(i.color.rgb, i.color.a * a * a);
+    }
+    if (i.ch == GRADIENT) {
+        let half = i.size * 0.5;
+        let r = min(bitcast<f32>(i.p0), min(half.x, half.y));
+        let cov = clamp(0.5 - sd_round_rect((i.uv - 0.5) * i.size, half, max(r, 0.0)), 0.0, 1.0);
+        if (cov <= 0.0) { discard; }
+        let c = mix(i.color, unpack_colour(i.p1), smoothstep(0.0, 1.0, i.uv.y));
+        return vec4f(c.rgb, c.a * cov);
     }
     if (i.ch == MINIMAP) {
         let cov = shape_cov(i);
@@ -209,28 +248,30 @@ fn fs(i: VOut) -> @location(0) vec4f {
         if (cov <= 0.0) { discard; }
         return vec4f(i.color.rgb, i.color.a * cov);
     }
-    // font
-    let fx = i32(i.ch) * 8;
-    if (i.p0 == 1u) {
-        // smoothed: bilinear over the 8x8 cell, threshold with a pixel-wide ramp
-        let s = i.uv * 8.0 - 0.5;
-        let b = floor(s);
-        let f = s - b;
-        let x0 = clamp(i32(b.x), -1, 8);
-        let y0 = i32(b.y);
-        var v = 0.0;
-        let c00 = select(0.0, font(vec2i(fx + x0, y0)), x0 >= 0 && x0 <= 7);
-        let c10 = select(0.0, font(vec2i(fx + x0 + 1, y0)), x0 + 1 >= 0 && x0 + 1 <= 7);
-        let c01 = select(0.0, font(vec2i(fx + x0, y0 + 1)), x0 >= 0 && x0 <= 7);
-        let c11 = select(0.0, font(vec2i(fx + x0 + 1, y0 + 1)), x0 + 1 >= 0 && x0 + 1 <= 7);
-        v = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-        let w = clamp(8.0 / i.size.y, 0.15, 0.5);
-        let a = smoothstep(0.5 - w, 0.5 + w, v);
-        if (a <= 0.0) { discard; }
-        return vec4f(i.color.rgb, i.color.a * a);
+    // text: one cell of the distance-field atlas
+    if (i.ch < 32u || i.ch > 127u) { discard; }
+    let idx = i.ch - 32u;
+    let face = max(i.p0 & 0xffu, 1u) - 1u;
+    let cell = vec2f(f32(idx % 16u), f32(idx / 16u + min(face, 1u) * 6u));
+    let dims = vec2f(textureDimensions(atlas));
+    let inner = clamp(i.uv, vec2f(0.5 / FONT_CELL), vec2f(1.0 - 0.5 / FONT_CELL));
+    let sd = textureSampleLevel(atlas, lin, (cell + inner) * FONT_CELL / dims, 0.0).r;
+    // signed distance to the outline in screen pixels (positive inside)
+    let scale = i.size.y / FONT_CELL;
+    let em = FONT_EM * scale;
+    let weight = f32((i.p0 >> 8u) & 0xffu) / 255.0;
+    // small text gets a little extra weight, which keeps thin strokes from fading
+    let d = (sd - 0.5) * 2.0 * FONT_SPREAD * scale + weight * 0.045 * em + clamp((18.0 - em) * 0.012, 0.0, 0.1);
+    let a = clamp(d + 0.5, 0.0, 1.0);
+    let halo = unpack_colour(i.p1);
+    if (halo.a > 0.0) {
+        let reach = max(FONT_SPREAD * scale, 1.0);
+        let ha = halo.a * smoothstep(0.0, 1.0, clamp(1.0 + (d - 0.5) / reach, 0.0, 1.0));
+        let ta = a * i.color.a;
+        let alpha = ta + (1.0 - ta) * ha;
+        if (alpha <= 0.0) { discard; }
+        return vec4f((i.color.rgb * ta + halo.rgb * ha * (1.0 - ta)) / max(alpha, 1e-4), alpha);
     }
-    let texel = vec2i(fx + min(i32(i.uv.x * 8.0), 7), min(i32(i.uv.y * 8.0), 7));
-    let a = textureLoad(atlas, texel, 0).r;
-    if (a < 0.5) { discard; }
-    return i.color;
+    if (a <= 0.0) { discard; }
+    return vec4f(i.color.rgb, i.color.a * a);
 }
