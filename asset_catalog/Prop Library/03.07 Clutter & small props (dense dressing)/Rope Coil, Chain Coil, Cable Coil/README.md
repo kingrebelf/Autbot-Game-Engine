@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: QUEUED
+- Status: - Status: BUILT v1.2 (modern). Damaged reel bent flange is placeholder quality. Hanging chain hero reads thin by nature. Package on Max: Prop Library/03.07 Clutter & small props (dense dressing)/Rope Coil, Chain Coil, Cable Coil/modern/
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,

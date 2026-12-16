@@ -142,7 +142,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 121 | Cutlery, Cookware, Pots, Pans | P2 |  | 03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans | BUILT pots and pans (modern v1.2: stainless stockpot, saucepan, seasoned frying pan; damaged snapped handle placeholder); cutlery + utensils PARKED (fix list in package README) |
 | 122 | Clothing Pile, Hanging Clothes | P2 |  | 03.07 Clutter & small props (dense dressing)/Clothing Pile, Hanging Clothes | PARKED (modern v1.0 cloth-sim trial: pile reads as spiky/ribbon cloth, hung garments flat and paper-like, no visible weave; rail frame and folded stack OK; fix list in clothing_modern/package/README.md) |
 | 123 | Trash, Debris, Rubble Piles | P2 |  | 03.07 Clutter & small props (dense dressing)/Trash, Debris, Rubble Piles | queued |
-| 124 | Rope Coil, Chain Coil, Cable Coil | P2 |  | 03.07 Clutter & small props (dense dressing)/Rope Coil, Chain Coil, Cable Coil | queued |
+| 124 | Rope Coil, Chain Coil, Cable Coil | P2 |  | 03.07 Clutter & small props (dense dressing)/Rope Coil, Chain Coil, Cable Coil | BUILT v1.2 (modern): rope, chain, cable coils + reel; damaged reel flange placeholder |
 | 125 | Bones, Skull | P2 |  | 03.07 Clutter & small props (dense dressing)/Bones, Skull | waits for image-to-3D (Moon-Pie when idle): sculpted organic form |
 | 126 | Coins, Gems, Treasure Pile | P2 |  | 03.07 Clutter & small props (dense dressing)/Coins, Gems, Treasure Pile | queued |
 | 127 | Vent, Grate, Duct | P2 | yes | 03.08 Utilities & infrastructure/Vent, Grate, Duct | queued |
