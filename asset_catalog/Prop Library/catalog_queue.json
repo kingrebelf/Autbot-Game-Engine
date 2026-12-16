@@ -2274,7 +2274,7 @@
   "wave": 3,
   "queue": 134,
   "folder": "03.09 Hazards/Steam Vent",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2291,7 +2291,7 @@
   "wave": 3,
   "queue": 135,
   "folder": "03.09 Hazards/Collapsing Floor Section",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2308,7 +2308,7 @@
   "wave": 3,
   "queue": 136,
   "folder": "04.01 Inputs - interactables/Valve Wheel",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2325,7 +2325,7 @@
   "wave": 3,
   "queue": 137,
   "folder": "04.01 Inputs - interactables/Crank, Winch Handle",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2342,7 +2342,7 @@
   "wave": 3,
   "queue": 138,
   "folder": "04.01 Inputs - interactables/Keypad, Card Reader, Scanner",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2359,7 +2359,7 @@
   "wave": 3,
   "queue": 139,
   "folder": "04.01 Inputs - interactables/Dial, Combination Lock",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2376,7 +2376,7 @@
   "wave": 3,
   "queue": 140,
   "folder": "04.01 Inputs - interactables/Rotary, Slider Console",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2393,7 +2393,7 @@
   "wave": 3,
   "queue": 141,
   "folder": "04.02 Transport & movement mechanisms/Drawbridge",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2410,7 +2410,7 @@
   "wave": 3,
   "queue": 142,
   "folder": "04.02 Transport & movement mechanisms/Conveyor Belt",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {
@@ -2427,7 +2427,7 @@
   "wave": 3,
   "queue": 143,
   "folder": "04.02 Transport & movement mechanisms/Cable Car, Gondola",
-  "status": "queued",
+  "status": "assigned to own thread 2026-12-16",
   "first_style": "modern"
  },
  {

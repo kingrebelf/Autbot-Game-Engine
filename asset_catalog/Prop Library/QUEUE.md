@@ -152,16 +152,16 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 131 | Water Tank, Fuel Tank, Silo | P2 |  | 03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo | queued |
 | 132 | Electric Hazard | P2 |  | 03.09 Hazards/Electric Hazard | queued |
 | 133 | Toxic, Acid Puddle Host, Leaking Barrel | P2 |  | 03.09 Hazards/Toxic, Acid Puddle Host, Leaking Barrel | queued |
-| 134 | Steam Vent | P2 | yes | 03.09 Hazards/Steam Vent | queued |
-| 135 | Collapsing Floor Section | P2 |  | 03.09 Hazards/Collapsing Floor Section | queued |
-| 136 | Valve Wheel | P2 | yes | 04.01 Inputs - interactables/Valve Wheel | queued |
-| 137 | Crank, Winch Handle | P2 | yes | 04.01 Inputs - interactables/Crank, Winch Handle | queued |
-| 138 | Keypad, Card Reader, Scanner | P2 |  | 04.01 Inputs - interactables/Keypad, Card Reader, Scanner | queued |
-| 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | queued |
-| 140 | Rotary, Slider Console | P2 | yes | 04.01 Inputs - interactables/Rotary, Slider Console | queued |
-| 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | queued |
-| 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | queued |
-| 143 | Cable Car, Gondola | P2 | yes | 04.02 Transport & movement mechanisms/Cable Car, Gondola | queued |
+| 134 | Steam Vent | P2 | yes | 03.09 Hazards/Steam Vent | assigned to own thread 2026-12-16 |
+| 135 | Collapsing Floor Section | P2 |  | 03.09 Hazards/Collapsing Floor Section | assigned to own thread 2026-12-16 |
+| 136 | Valve Wheel | P2 | yes | 04.01 Inputs - interactables/Valve Wheel | assigned to own thread 2026-12-16 |
+| 137 | Crank, Winch Handle | P2 | yes | 04.01 Inputs - interactables/Crank, Winch Handle | assigned to own thread 2026-12-16 |
+| 138 | Keypad, Card Reader, Scanner | P2 |  | 04.01 Inputs - interactables/Keypad, Card Reader, Scanner | assigned to own thread 2026-12-16 |
+| 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | assigned to own thread 2026-12-16 |
+| 140 | Rotary, Slider Console | P2 | yes | 04.01 Inputs - interactables/Rotary, Slider Console | assigned to own thread 2026-12-16 |
+| 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | assigned to own thread 2026-12-16 |
+| 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | assigned to own thread 2026-12-16 |
+| 143 | Cable Car, Gondola | P2 | yes | 04.02 Transport & movement mechanisms/Cable Car, Gondola | assigned to own thread 2026-12-16 |
 | 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | queued |
 | 145 | Escalator, Travelator | P2 | yes | 04.02 Transport & movement mechanisms/Escalator, Travelator | queued |
 | 146 | Dumbwaiter, Freight Hoist | P2 | yes | 04.02 Transport & movement mechanisms/Dumbwaiter, Freight Hoist | queued |
