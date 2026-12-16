@@ -35,6 +35,8 @@ pub struct Ui {
     /// Result of the last save or load from the menu, shown beside those rows.
     pub save_status: String,
     pub load_status: String,
+    /// The mouse button went down on a slider and is still held: moving the mouse drags it.
+    pub dragging: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +83,7 @@ impl Ui {
             return;
         }
         self.menu_open = false;
+        self.dragging = false;
         agent.paused = self.was_paused;
     }
 
@@ -129,6 +132,37 @@ fn step_resolution(cur: (u32, u32), monitor: (u32, u32), dir: i32) -> (u32, u32)
     let exact = fits[nearest] == cur;
     let i = if exact || dir == 0 { (nearest as i32 + dir.signum()).rem_euclid(fits.len() as i32) as usize } else { nearest };
     fits[i]
+}
+
+/// For the cursor at `mx` on a slider's row: the position 0..1 on its track, None beside the track.
+pub fn slider_at(w: u32, h: u32, mx: f32) -> Option<f32> {
+    let l = menu_layout(w, h);
+    let track = l.value_w - SLIDER_NUM * l.k;
+    let slack = 10.0 * l.k;
+    (mx >= l.value_x - slack && mx <= l.value_x + track + slack).then(|| ((mx - l.value_x) / track).clamp(0.0, 1.0))
+}
+
+/// Whether a row is a slider (it can be dragged with the mouse).
+pub fn is_slider(row: Row) -> bool {
+    matches!(row, Row::Fov | Row::Volume | Row::TimeOfDay)
+}
+
+/// Put the selected row's slider at `f` (0..1). Does nothing on other rows.
+pub fn set_slider(e: &mut Engine, f: f32) {
+    let row = ROWS[e.ui.menu_sel.min(ROWS.len() - 1)];
+    let before = e.settings.clone();
+    let f = f.clamp(0.0, 1.0);
+    match row {
+        Row::Fov => e.settings.fov = (40.0 + 80.0 * f).round(),
+        Row::Volume => e.settings.volume = (f * 20.0).round() / 20.0,
+        // quarter hours, and never quite midnight again (the slider does not wrap)
+        Row::TimeOfDay => e.settings.time_of_day = ((f * 96.0).round() / 4.0).min(23.75),
+        _ => return,
+    }
+    if e.settings.fov != before.fov || e.settings.volume != before.volume || e.settings.time_of_day != before.time_of_day {
+        e.apply_settings_change(&before);
+        e.ui.actions.push(UiAction::SaveSettings);
+    }
 }
 
 /// Act on the selected row. `dir` is -1 (left), +1 (right) or 0 (Enter / click).
@@ -225,6 +259,8 @@ const MENU_W: f32 = 620.0;
 const MENU_HEAD: f32 = 92.0;
 const MENU_FOOT: f32 = 64.0;
 const ROW_H: f32 = 40.0;
+/// Width kept for a slider's number, right of its track.
+pub const SLIDER_NUM: f32 = 62.0;
 
 /// Old integer text scale; game UI widgets still size themselves from it.
 pub fn text_scale(h: u32) -> f32 {
@@ -520,7 +556,7 @@ fn draw_menu_rows(rows: &[MenuRow], menu_sel: usize, input_map: &crate::input::I
             }
             Control::Slider(f) => {
                 let f = f.clamp(0.0, 1.0);
-                let num_w = 62.0 * k;
+                let num_w = SLIDER_NUM * k;
                 let (tx, tw, th) = (l.value_x, l.value_w - num_w, 6.0 * k);
                 uikit::rect(g, tx, mid - th * 0.5, tw, th, th * 0.5, theme::TRACK);
                 uikit::gradient(g, tx, mid - th * 0.5, (tw * f).max(th), th, th * 0.5, theme::ACCENT, theme::ACCENT_DEEP);
@@ -573,6 +609,19 @@ mod tests {
         // closing twice is harmless
         ui.close_menu(&mut agent);
         assert!(agent.paused);
+    }
+
+    #[test]
+    fn slider_track_maps_to_zero_one() {
+        let (w, h) = (1920, 1080);
+        let l = menu_layout(w, h);
+        let track = l.value_w - SLIDER_NUM * l.k;
+        assert_eq!(slider_at(w, h, l.value_x), Some(0.0));
+        assert_eq!(slider_at(w, h, l.value_x + track), Some(1.0));
+        assert!((slider_at(w, h, l.value_x + track * 0.25).unwrap() - 0.25).abs() < 1e-4);
+        assert_eq!(slider_at(w, h, l.x + 5.0), None, "the label is not the slider");
+        assert_eq!(slider_at(w, h, l.x + l.width - 5.0), None, "nor is the number");
+        assert!(is_slider(Row::Fov) && is_slider(Row::Volume) && !is_slider(Row::Vsync));
     }
 
     #[test]

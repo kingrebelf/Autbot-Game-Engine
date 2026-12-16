@@ -24,7 +24,6 @@ const FIRST: u32 = 32;
 const COUNT: usize = 96;
 
 /// Glyph codes of shapes (see shaders/text.wgsl).
-pub const CH_ARROW: u32 = 0xFFFF_FF02;
 pub const CH_ICON: u32 = 0xFFFF_FF03;
 pub const CH_SHADOW: u32 = 0xFFFF_FF04;
 pub const CH_GRADIENT: u32 = 0xFFFF_FF05;
@@ -261,10 +260,6 @@ impl Style {
         self.halo = c;
         self
     }
-    pub const fn color(mut self, c: u32) -> Self {
-        self.color = c;
-        self
-    }
 }
 
 /// Draw `s` with its left edge at `x`, capitals centred on the line `cy`. Returns the width.
@@ -391,9 +386,10 @@ pub fn plate(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, radius: f32, 
     ring(out, x, y, w, h, radius, k.max(1.0), theme::EDGE);
 }
 
-/// Interface scale for a window `h` pixels tall: 1 at 1080p, never so small that text is unreadable.
+/// Interface scale for a window `h` pixels tall: 1 at 1080p, never so small that text is unreadable
+/// (a 720p window gets 0.75, which keeps the smallest text at 11 px).
 pub fn ui_scale(h: u32) -> f32 {
-    (h as f32 / 1080.0).clamp(0.6, 3.0)
+    (h as f32 / 1080.0).clamp(0.75, 3.0)
 }
 
 /// The engine's colours (0xAABBGGRR, sRGB), from the Autbot splash: brand green on deep navy.
@@ -407,7 +403,6 @@ pub mod theme {
     }
     pub const ACCENT: u32 = rgba(0xb8, 0xf0, 0x7a, 0xff);
     pub const ACCENT_DEEP: u32 = rgba(0x6f, 0xc2, 0x4a, 0xff);
-    pub const ON_ACCENT: u32 = rgba(0x0c, 0x16, 0x0a, 0xff);
     pub const TEXT: u32 = rgba(0xf2, 0xf5, 0xf8, 0xff);
     pub const TEXT_DIM: u32 = rgba(0xa9, 0xb4, 0xc2, 0xff);
     pub const TEXT_FAINT: u32 = rgba(0x73, 0x7f, 0x8f, 0xff);
