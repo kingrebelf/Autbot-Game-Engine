@@ -136,7 +136,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 115 | Tank Trap, Hedgehog, Spike Barrier | P2 |  | 03.05 Barriers & cover/Tank Trap, Hedgehog, Spike Barrier | BUILT (modern v1.1: Czech hedgehog, precast dragon's tooth, road spike strip; damaged placeholder) |
 | 116 | Notice Board, Poster Wall | P2 |  | 03.06 Signage & information/Notice Board, Poster Wall | BUILT (modern v1.1b: cork notice board, lockable outdoor case with door clips, paste-up poster wall; damaged board + poster wall placeholder) |
 | 117 | Map Table, Wall Map | P2 |  | 03.06 Signage & information/Map Table, Wall Map | BUILT (modern v1.1b: steel-framed planning table with fictional topo map + counters/tools, rail-hung city wall map with pins and strings, map tube + rolled maps; damaged tube placeholder) |
-| 118 | Direction Signpost | P2 |  | 03.06 Signage & information/Direction Signpost | queued |
+| 118 | Direction Signpost | P2 |  | 03.06 Signage & information/Direction Signpost | BUILT (modern v1.1: galvanised street fingerpost with 4 clamped arrow blades, wayfinding totem with fictional district map, wall-mounted arrow; Inter (OFL) sign text; all states) |
 | 119 | Screen, Monitor, Display | P2 |  | 03.06 Signage & information/Screen, Monitor, Display | queued |
 | 120 | Tools Scatter | P2 |  | 03.07 Clutter & small props (dense dressing)/Tools Scatter | queued |
 | 121 | Cutlery, Cookware, Pots, Pans | P2 |  | 03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans | queued |
