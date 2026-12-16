@@ -134,7 +134,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 113 | Traffic Cone, Bollard, Stanchion | P2 |  | 03.05 Barriers & cover/Traffic Cone, Bollard, Stanchion | BUILT (modern v1.1: 750 mm PVC road cone, steel bollard fixed + removable, retractable-belt stanchion; damaged placeholder) |
 | 114 | Barbed Wire, Razor Wire | P2 |  | 03.05 Barriers & cover/Barbed Wire, Razor Wire | BUILT (modern v1.1: concertina razor-wire segment, 4-strand barbed fence run, wire roll; all states) |
 | 115 | Tank Trap, Hedgehog, Spike Barrier | P2 |  | 03.05 Barriers & cover/Tank Trap, Hedgehog, Spike Barrier | BUILT (modern v1.1: Czech hedgehog, precast dragon's tooth, road spike strip; damaged placeholder) |
-| 116 | Notice Board, Poster Wall | P2 |  | 03.06 Signage & information/Notice Board, Poster Wall | queued |
+| 116 | Notice Board, Poster Wall | P2 |  | 03.06 Signage & information/Notice Board, Poster Wall | BUILT (modern v1.1: cork notice board, lockable outdoor case with door clips, paste-up poster wall; damaged board + poster wall placeholder) |
 | 117 | Map Table, Wall Map | P2 |  | 03.06 Signage & information/Map Table, Wall Map | queued |
 | 118 | Direction Signpost | P2 |  | 03.06 Signage & information/Direction Signpost | queued |
 | 119 | Screen, Monitor, Display | P2 |  | 03.06 Signage & information/Screen, Monitor, Display | queued |
