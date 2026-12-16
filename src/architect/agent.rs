@@ -40,6 +40,25 @@ impl Ground for EngineGround<'_> {
         let (h, wl) = d.height_water_dir(dir, &e.body_stamps[b]);
         (h, wl.max(e.water_level()))
     }
+    /// The same values as `height_water` at every grid point, on all cores (the terrain is plain data).
+    fn fill_grid(&self, origin: Vec2, cell: f32, n: usize, h: &mut [f32], w: &mut [f32]) {
+        use rayon::prelude::*;
+        let e = self.0;
+        let b = e.frame_body;
+        let d = &e.cosmos.bodies[b].data;
+        let (site, stamps, sea) = (&e.sites[b], &e.body_stamps[b], e.water_level());
+        h.par_chunks_mut(n).zip(w.par_chunks_mut(n)).enumerate().for_each(|(j, (hr, wr))| {
+            for i in 0..n {
+                let dir = site.dir((origin.x + i as f32 * cell) as f64, (origin.y + j as f32 * cell) as f64);
+                (hr[i], wr[i]) = if d.has_water {
+                    let (h, wl) = d.height_water_dir(dir, stamps);
+                    (h, wl.max(sea))
+                } else {
+                    (d.height_dir(dir, stamps), sea)
+                };
+            }
+        });
+    }
 }
 
 struct Stored {

@@ -18,6 +18,16 @@ pub trait Ground {
     fn is_water(&self, x: f32, z: f32) -> bool {
         self.height(x, z) < self.water_at(x, z)
     }
+    /// Fill a square grid of `n` x `n` points (row-major, `cell` apart from `origin`) with height and water
+    /// level. Grounds that can be evaluated from several threads override this: a town's grid is up to
+    /// 1.4 million terrain evaluations, by far the largest part of planning one.
+    fn fill_grid(&self, origin: Vec2, cell: f32, n: usize, h: &mut [f32], w: &mut [f32]) {
+        for j in 0..n {
+            for i in 0..n {
+                (h[j * n + i], w[j * n + i]) = self.height_water(origin.x + i as f32 * cell, origin.y + j as f32 * cell);
+            }
+        }
+    }
     fn slope_deg(&self, x: f32, z: f32) -> f32 {
         let e = 1.0;
         let dx = (self.height(x + e, z) - self.height(x - e, z)) / (2.0 * e);
@@ -82,12 +92,7 @@ impl HeightCache {
         let origin = centre - Vec2::splat(half);
         let mut h = vec![0.0; n * n];
         let mut w = vec![0.0; n * n];
-        for j in 0..n {
-            for i in 0..n {
-                let (x, z) = (origin.x + i as f32 * cell, origin.y + j as f32 * cell);
-                (h[j * n + i], w[j * n + i]) = g.height_water(x, z);
-            }
-        }
+        g.fill_grid(origin, cell, n, &mut h, &mut w);
         HeightCache { origin, cell, nx: n, nz: n, h, water: g.water_level(), w }
     }
     pub fn contains(&self, p: Vec2) -> bool {
