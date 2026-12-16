@@ -151,7 +151,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 130 | Fuse Box, Breaker Panel | P2 | yes | 03.08 Utilities & infrastructure/Fuse Box, Breaker Panel | BUILT v1.1 (modern): breaker panel, isolator, ceramic fuse board; damaged cracked holder placeholder |
 | 131 | Water Tank, Fuel Tank, Silo | P2 |  | 03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo | queued |
 | 132 | Electric Hazard | P2 |  | 03.09 Hazards/Electric Hazard | BUILT v1.2 (junction box, transformer, cable drop); puddle PARKED |
-| 133 | Toxic, Acid Puddle Host, Leaking Barrel | P2 |  | 03.09 Hazards/Toxic, Acid Puddle Host, Leaking Barrel | queued |
+| 133 | Toxic, Acid Puddle Host, Leaking Barrel | P2 |  | 03.09 Hazards/Toxic, Acid Puddle Host, Leaking Barrel | BUILT v1.2 (modern): steel drum, HDPE drum, spill pallet, toxic + acid puddles; damaged placeholder |
 | 134 | Steam Vent | P2 | yes | 03.09 Hazards/Steam Vent | BUILT v1.0 (modern): floor grate, wall valve with handwheel, broken flange joint x clean/worn/damaged |
 | 135 | Collapsing Floor Section | P2 |  | 03.09 Hazards/Collapsing Floor Section | assigned to own thread 2026-12-16 |
 | 136 | Valve Wheel | P2 | yes | 04.01 Inputs - interactables/Valve Wheel | assigned to own thread 2026-12-16 |
