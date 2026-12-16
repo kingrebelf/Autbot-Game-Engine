@@ -416,9 +416,11 @@ pub struct Renderer {
     bg_terrain_vc: wgpu::BindGroup,
     bg_terrain_shadow_vc: wgpu::BindGroup,
     /// by kind (0 the full pipeline, 1..=6 the lean ones as `Terrain::variant` numbers them, 7 karst), plain and shaped
-    p_vbake: Vec<[wgpu::ComputePipeline; 2]>,
-    p_terrain_vc: Vec<[wgpu::RenderPipeline; 2]>,
-    p_terrain_shadow_vc: wgpu::RenderPipeline,
+    p_vbake: Vec<[Lazy<wgpu::ComputePipeline>; 2]>,
+    p_terrain_vc: Vec<[Lazy<wgpu::RenderPipeline>; 2]>,
+    p_terrain_shadow_vc: Lazy<wgpu::RenderPipeline>,
+    /// bit per set of lazy pipelines whose rest is being made in the background (see `warm_pipelines`)
+    warmed: std::cell::Cell<u8>,
     vc_slots: crate::shape::BakeSlots,
     /// per place: the node's centre from the camera when it was baked (render frame), and the frame
     vc_meta: Vec<([f32; 3], u64)>,
@@ -457,20 +459,20 @@ pub struct Renderer {
     p_finalize: wgpu::ComputePipeline,
     p_skybake: wgpu::ComputePipeline,
     // (ground agent) the five pipelines that read terrain heights exist twice: [without, with] the shape field
-    p_grass_prep: [wgpu::ComputePipeline; 2],
+    p_grass_prep: [Lazy<wgpu::ComputePipeline>; 2],
     /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
-    p_terrain: [wgpu::RenderPipeline; 4],
+    p_terrain: [Lazy<wgpu::RenderPipeline>; 4],
     /// (ground agent) the terrain without the tributaries, and without them and the waterfall steps, [plain, shaped]
     /// (vegetation) and three with the river deltas (without the tributaries and steps, with both, without the
     /// tributaries): Terrain::variant less one
-    p_terrain_lean: [[wgpu::RenderPipeline; 2]; 6],
+    p_terrain_lean: [[Lazy<wgpu::RenderPipeline>; 2]; 6],
     /// [with the volcanoes, without (VOLC_CODE off: no node of the cascade near one)][plain, shaped]
     /// (vegetation) and without the volcanoes but with the river deltas
-    p_terrain_shadow: [[wgpu::RenderPipeline; 2]; 3],
+    p_terrain_shadow: [[Lazy<wgpu::RenderPipeline>; 2]; 3],
     /// (ground agent) the full terrain with the karst code (KARST_CODE) for the nodes karst can reach, [plain, shaped],
     /// and its shadow
-    p_terrain_karst: [wgpu::RenderPipeline; 2],
-    p_terrain_shadow_karst: [wgpu::RenderPipeline; 2],
+    p_terrain_karst: [Lazy<wgpu::RenderPipeline>; 2],
+    p_terrain_shadow_karst: [Lazy<wgpu::RenderPipeline>; 2],
     p_veg: wgpu::RenderPipeline,
     p_veg_shadow: wgpu::RenderPipeline,
     p_veg_pre: wgpu::RenderPipeline,
@@ -479,11 +481,11 @@ pub struct Renderer {
     p_grass: wgpu::RenderPipeline,
     p_grass_card: wgpu::RenderPipeline,
     p_sky: wgpu::RenderPipeline,
-    p_water_pre: [wgpu::RenderPipeline; 2],
-    p_water: [wgpu::RenderPipeline; 2],
+    p_water_pre: [Lazy<wgpu::RenderPipeline>; 2],
+    p_water: [Lazy<wgpu::RenderPipeline>; 2],
     /// (ground agent) the water without tributaries, waterfall steps and white water, [plain, shaped]
-    p_water_pre_lean: [wgpu::RenderPipeline; 2],
-    p_water_lean: [wgpu::RenderPipeline; 2],
+    p_water_pre_lean: [Lazy<wgpu::RenderPipeline>; 2],
+    p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
@@ -522,6 +524,29 @@ pub struct RenderStats {
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
 /// tributaries, without them and the waterfall steps, and with both; all three are built from the modules without the
 /// volcanoes (VOLC_OFF). The water without all of those and its white water.
+/// A pipeline made the first time it is drawn with (see `Renderer::warm_pipelines`). Clones share the one pipeline.
+pub struct Lazy<P>(std::sync::Arc<(std::sync::OnceLock<P>, Box<dyn Fn() -> P + Send + Sync>)>);
+
+impl<P> Clone for Lazy<P> {
+    fn clone(&self) -> Self {
+        Lazy(self.0.clone())
+    }
+}
+
+impl<P: Send + Sync + 'static> Lazy<P> {
+    fn new(make: impl Fn() -> P + Send + Sync + 'static) -> Self {
+        Lazy(std::sync::Arc::new((std::sync::OnceLock::new(), Box::new(make))))
+    }
+    pub fn get(&self) -> &P {
+        self.0 .0.get_or_init(|| (self.0 .1)())
+    }
+    /// Something that makes the pipeline when called, unless it exists already.
+    fn maker(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        let l = self.clone();
+        self.0 .0.get().is_none().then(|| Box::new(move || drop(l.get())) as Box<dyn Fn() + Send + Sync>)
+    }
+}
+
 pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)], &[]];
 /// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. It also holds the ergs'
 /// dunes (shape_extra). Nodes no volcano and no erg reaches draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
@@ -1238,16 +1263,6 @@ impl Renderer {
         };
         let ms1 = wgpu::MultisampleState::default();
         let ge = wgpu::CompareFunction::GreaterEqual;
-        // (the terrain's and the water's pipelines are compiled on all cores: there are some sixty of them on the two
-        // largest shaders, and one after another they were most of what the engine did before its first frame)
-        macro_rules! join_all {
-            ($a:expr) => { $a() };
-            ($a:expr, $($rest:expr),+) => { rayon::join($a, || join_all!($($rest),+)) };
-        }
-        fn par_arr<T: Sync, R: Send, const N: usize>(a: [T; N], f: impl Fn(&T) -> R + Sync + Send) -> [R; N] {
-            let v: Vec<R> = a.par_iter().map(f).collect();
-            v.try_into().ok().unwrap()
-        }
         let hdr_nowrite = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::empty() })];
         // (ground agent) lean pipelines for the nodes that need no tributaries, no waterfall steps or no white water
         // (TRIB_CODE in planet.wgsl, Terrain::variant): the same modules with switches off
@@ -1264,30 +1279,63 @@ impl Renderer {
         vc_kinds.push((vc_kinds.len(), [&m_terrain_k[0], &m_terrain_k[1]], vec![]));
         let back = wgpu::Face::Back;
         let eq = wgpu::CompareFunction::Equal;
-        let (p_terrain, (p_terrain_karst, (p_terrain_shadow_karst, (p_terrain_shadow, (p_terrain_lean, (p_vbake, (p_terrain_vc, (p_terrain_shadow_vc, (p_water_pre, (p_water, (p_water_pre_lean, (p_water_lean, p_grass_prep)))))))))))) = join_all!(
-            || par_arr([&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s], |m| render("terrain", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[])),
-            || par_arr([&m_terrain_k[0], &m_terrain_k[1]], |m| render("terrain karst", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[])),
-            || par_arr([&m_terrain_k[0], &m_terrain_k[1]], |m| render("terrain shadow karst", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])),
-            || par_arr([[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]], |ms| par_arr(*ms, |m| render("terrain shadow", &l_nodes, m, "vs", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]))),
-            || par_arr(lean, |(ms, c)| par_arr([&ms[0], &ms[1]], |m| render("terrain lean", &l_terrain, m, "vs", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))),
-            || vc_kinds
-                .par_iter()
-                .map(|(kind, ms, c)| {
-                    let mut cb = c.clone();
-                    cb.push(("VC_KIND", *kind as f64));
-                    par_arr(*ms, |m| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("ground cache bake"), layout: Some(&l_vbake), module: m, entry_point: Some("vc_bake"), compilation_options: wgpu::PipelineCompilationOptions { constants: &cb, ..Default::default() }, cache: None }))
+        // The terrain's, the water's and the grass's pipelines are made when first drawn with (`Lazy`), and those a
+        // frame needs are made together on all cores (`warm_pipelines`). There are some eighty of them on the two
+        // largest shaders, and a world uses under half: either with the shape field or without it, and either from
+        // the ground cache or without it. Making them all cost most of the start and some gigabytes of memory.
+        let lazy = |label: &'static str,
+                    l: &wgpu::PipelineLayout,
+                    m: &wgpu::ShaderModule,
+                    vs: &'static str,
+                    fs_entry: Option<&'static str>,
+                    targets: &[Option<wgpu::ColorTargetState>],
+                    primitive: wgpu::PrimitiveState,
+                    depth: Option<wgpu::DepthStencilState>,
+                    ms: wgpu::MultisampleState,
+                    constants: &[(&'static str, f64)]| {
+            let (device, l, m, targets, constants) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec());
+            Lazy::new(move || {
+                let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&l),
+                    vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: co(), buffers: &[] },
+                    primitive,
+                    depth_stencil: depth.clone(),
+                    multisample: ms,
+                    fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
+                    multiview_mask: None,
+                    cache: None,
                 })
-                .collect::<Vec<_>>(),
-            || vc_kinds.par_iter().map(|(_, ms, c)| par_arr(*ms, |m| render("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &[], &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect::<Vec<_>>(),
-            || render("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]),
-            // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
-            // although neighbouring nodes overlap a little at their edges
-            || par_arr([&m_water, &m_water_s], |m| render("water depth", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[])),
-            || par_arr([&m_water, &m_water_s], |m| render("water", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), &[])),
-            || par_arr([&m_water, &m_water_s], |m| render("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &[], &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN)),
-            || par_arr([&m_water, &m_water_s], |m| render("water lean", &l_nodes, m, "vs", Some("fs"), &[], &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN)),
-            || par_arr([&m_grass, &m_grass_s], |m| compute(&layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]), m, "prep"))
-        );
+            })
+        };
+        let lazy_compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str, constants: &[(&'static str, f64)]| {
+            let (device, l, m, constants) = (device.clone(), l.clone(), m.clone(), constants.to_vec());
+            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: None }))
+        };
+        let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| lazy("terrain", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
+        let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain karst", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
+        let p_terrain_shadow_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain shadow karst", &l_nodes, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]));
+        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| lazy("terrain shadow", &l_nodes, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
+        let p_terrain_lean = lean.map(|(ms, c)| [&ms[0], &ms[1]].map(|m| lazy("terrain lean", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c)));
+        let p_vbake: Vec<_> = vc_kinds
+            .iter()
+            .map(|(kind, ms, c)| {
+                let mut cb = c.clone();
+                cb.push(("VC_KIND", *kind as f64));
+                ms.map(|m| lazy_compute(&l_vbake, m, "vc_bake", &cb))
+            })
+            .collect();
+        let p_terrain_vc: Vec<_> = vc_kinds.iter().map(|(_, ms, c)| ms.map(|m| lazy("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect();
+        let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
+        // although neighbouring nodes overlap a little at their edges
+        let p_water_pre = [&m_water, &m_water_s].map(|m| lazy("water depth", &l_nodes, m, "vs_depth", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[]));
+        let p_water = [&m_water, &m_water_s].map(|m| lazy("water", &l_nodes, m, "vs", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), &[]));
+        let p_water_pre_lean = [&m_water, &m_water_s].map(|m| lazy("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN));
+        let p_water_lean = [&m_water, &m_water_s].map(|m| lazy("water lean", &l_nodes, m, "vs", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN));
+        let l_grass_prep = layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]);
+        let p_grass_prep = [&m_grass, &m_grass_s].map(|m| lazy_compute(&l_grass_prep, m, "prep", &[]));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -1418,6 +1466,7 @@ impl Renderer {
             p_vbake,
             p_terrain_vc,
             p_terrain_shadow_vc,
+            warmed: std::cell::Cell::new(0),
             vc_slots: crate::shape::BakeSlots::new(vc_n),
             vc_meta: vec![([0.0; 3], 0); vc_n],
             vc_frame: 0,
@@ -1870,6 +1919,52 @@ impl Renderer {
         tex.create_view(&Default::default())
     }
 
+    /// Make the lazy pipelines this frame draws with, together on all cores, and the first time a set is used
+    /// (with or without the shape field, from the ground cache or not) start making the rest of that set on a
+    /// thread of its own, so that a kind of ground met later (a delta, karst) does not stop a frame to compile.
+    /// `draw` and `bake`: bit per kind of terrain node drawn and baked this frame.
+    fn warm_pipelines(&self, shaped: bool, vc_on: bool, draw: u32, bake: u32) {
+        use rayon::prelude::*;
+        let sh = shaped as usize;
+        let mut now: Vec<Option<Box<dyn Fn() + Send + Sync>>> = vec![];
+        let mut later: Vec<Option<Box<dyn Fn() + Send + Sync>>> = vec![];
+        for l in [&self.p_water_pre[sh], &self.p_water[sh], &self.p_water_pre_lean[sh], &self.p_water_lean[sh]] {
+            now.push(l.maker());
+        }
+        now.push(self.p_grass_prep[sh].maker());
+        if vc_on {
+            now.push(self.p_terrain_shadow_vc.maker());
+            for k in 0..self.p_vbake.len() {
+                if draw >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_terrain_vc[k][sh].maker());
+                if bake >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_vbake[k][sh].maker());
+            }
+        } else {
+            now.push(self.p_terrain[sh | (self.lowpoly as usize) << 1].maker());
+            now.push(self.p_terrain_karst[sh].maker());
+            now.push(self.p_terrain_shadow_karst[sh].maker());
+            for p in &self.p_terrain_shadow {
+                now.push(p[sh].maker());
+            }
+            for p in &self.p_terrain_lean {
+                now.push(p[sh].maker());
+            }
+        }
+        let now: Vec<_> = now.into_iter().flatten().collect();
+        if !now.is_empty() {
+            let t0 = std::time::Instant::now();
+            now.par_iter().for_each(|m| m());
+            log::info!("made {} pipeline(s) in {:.2}s", now.len(), t0.elapsed().as_secs_f32());
+        }
+        let set = 1u8 << (sh | (vc_on as usize) << 1);
+        if self.warmed.get() & set == 0 {
+            self.warmed.set(self.warmed.get() | set);
+            let later: Vec<_> = later.into_iter().flatten().collect();
+            if !later.is_empty() {
+                let _ = std::thread::Builder::new().name("pipelines".into()).spawn(move || later.iter().for_each(|m| m()));
+            }
+        }
+    }
+
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
@@ -2212,6 +2307,7 @@ impl Renderer {
             }
         }
         self.stats.ground_baked = vc_jobs.len() as u32;
+        self.warm_pipelines(f.shaped, vc_on, terrain_runs.iter().fold(0, |m, r| m | 1 << r.0), vc_kinds);
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
         }
@@ -2308,7 +2404,7 @@ impl Renderer {
 
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 {
-                cpass.set_pipeline(&self.p_grass_prep[f.shaped as usize]);
+                cpass.set_pipeline(self.p_grass_prep[f.shaped as usize].get());
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
                 cpass.dispatch_workgroups(n_tufts.div_ceil(64).min(65535), n_tufts.div_ceil(64 * 65535).max(1), 1);
@@ -2334,7 +2430,7 @@ impl Renderer {
                 cpass.set_bind_group(2, &self.bg_vbake, &[]);
                 for kind in 0..self.p_vbake.len() {
                     if vc_kinds & (1 << kind) != 0 {
-                        cpass.set_pipeline(&self.p_vbake[kind][f.shaped as usize]);
+                        cpass.set_pipeline(self.p_vbake[kind][f.shaped as usize].get());
                         cpass.dispatch_workgroups((vc_jobs.len() * VC_VERTS).div_ceil(64) as u32, 1, 1);
                     }
                 }
@@ -2366,7 +2462,7 @@ impl Renderer {
                 // from the kept vertices: one small pipeline for every node
                 pass.set_bind_group(2, &self.bg_terrain_shadow_vc, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.set_pipeline(&self.p_terrain_shadow_vc);
+                pass.set_pipeline(self.p_terrain_shadow_vc.get());
                 pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
                 draws += 1;
             } else if n_cnodes > 0 {
@@ -2378,19 +2474,19 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_terrain_shadow, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 if nk > 0 {
-                    pass.set_pipeline(&self.p_terrain_shadow_karst[f.shaped as usize]);
+                    pass.set_pipeline(self.p_terrain_shadow_karst[f.shaped as usize].get());
                     pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + nk) as u32);
                     draws += 1;
                 }
                 if nf > nk {
-                    pass.set_pipeline(&self.p_terrain_shadow[0][f.shaped as usize]);
+                    pass.set_pipeline(self.p_terrain_shadow[0][f.shaped as usize].get());
                     pass.draw_indexed(0..self.grid_index_count, 0, (first_cnode + nk) as u32..(first_cnode + nf) as u32);
                     draws += 1;
                 }
                 if nf < n_cnodes {
                     let cn = &shadow_sorted[first_cnode + nf..first_cnode + n_cnodes];
                     let novolc = if cn.iter().all(|n| matches!(crate::terrain::Terrain::variant(n), 1..=3)) { 1 } else { 2 };
-                    pass.set_pipeline(&self.p_terrain_shadow[novolc][f.shaped as usize]);
+                    pass.set_pipeline(self.p_terrain_shadow[novolc][f.shaped as usize].get());
                     pass.draw_indexed(0..self.grid_index_count, 0, (first_cnode + nf) as u32..(first_cnode + n_cnodes) as u32);
                     draws += 1;
                 }
@@ -2523,7 +2619,7 @@ impl Renderer {
                 let mut bound = usize::MAX;
                 for &(v, first, count) in &terrain_runs {
                     if v != bound {
-                        let p = if vc_on { &self.p_terrain_vc[v][f.shaped as usize] } else if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else if v == 7 { &self.p_terrain_karst[f.shaped as usize] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] };
+                        let p = (if vc_on { &self.p_terrain_vc[v][f.shaped as usize] } else if v == 0 { &self.p_terrain[f.shaped as usize | (self.lowpoly as usize) << 1] } else if v == 7 { &self.p_terrain_karst[f.shaped as usize] } else { &self.p_terrain_lean[v - 1][f.shaped as usize] }).get();
                         pass.set_pipeline(p);
                         bound = v;
                     }
@@ -2554,7 +2650,7 @@ impl Renderer {
                 // come from the same pipeline, for the colour pass draws at depth-equal.)
                 let sh = f.shaped as usize;
                 let n_full = n_wfull.min(n_wnodes as u32);
-                for (full, lean) in [(&self.p_water_pre[sh], &self.p_water_pre_lean[sh]), (&self.p_water[sh], &self.p_water_lean[sh])] {
+                for (full, lean) in [(self.p_water_pre[sh].get(), self.p_water_pre_lean[sh].get()), (self.p_water[sh].get(), self.p_water_lean[sh].get())] {
                     if n_full > 0 {
                         pass.set_pipeline(full);
                         pass.draw_indexed(0..self.grid_index_count, 0, 0..n_full);
