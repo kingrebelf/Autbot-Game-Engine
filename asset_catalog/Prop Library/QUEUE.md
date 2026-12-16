@@ -159,7 +159,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 138 | Keypad, Card Reader, Scanner | P2 |  | 04.01 Inputs - interactables/Keypad, Card Reader, Scanner | assigned to own thread 2026-12-16 |
 | 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | assigned to own thread 2026-12-16 |
 | 140 | Rotary, Slider Console | P2 | yes | 04.01 Inputs - interactables/Rotary, Slider Console | assigned to own thread 2026-12-16 |
-| 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | assigned to own thread 2026-12-16 |
+| 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | BUILT (modern: bascule leaf + ped lift bridge v1.0; damaged state placeholder) |
 | 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | BUILT v1.0 (modern): straight 2m, curve 90, incline, drive end, idler end, legs 850/1250; damaged placeholder |
 | 143 | Cable Car, Gondola | P2 | yes | 04.02 Transport & movement mechanisms/Cable Car, Gondola | assigned to own thread 2026-12-16 |
 | 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | assigned to own thread 2026-12-16 |
