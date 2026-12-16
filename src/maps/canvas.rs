@@ -209,42 +209,26 @@ impl Canvas {
         self.polyline(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], w, c, alpha, None, 0.0, 0);
     }
 
-    pub fn text_width(s: &str, scale: f32) -> f32 {
-        s.chars().count() as f32 * 8.0 * scale
+    /// Font size for a text `scale` (1 = small print, about 10 px).
+    fn font_size(scale: f32) -> f32 {
+        scale.max(0.5) * 10.5
     }
 
-    /// Bitmap text (8x8 font scaled), with an optional halo for legibility.
+    pub fn text_width(s: &str, scale: f32) -> f32 {
+        crate::uikit::width(s, crate::uikit::Font::Sans, Self::font_size(scale))
+    }
+
+    /// Text in the interface typeface with its top-left at (x, y) (the line is `8 * scale` tall),
+    /// with an optional halo for legibility.
     pub fn text(&mut self, x: f32, y: f32, s: &str, scale: f32, c: Rgb, halo: Option<Rgb>) {
-        use font8x8::UnicodeFonts;
-        let scale = scale.max(0.5);
-        let draw = |cv: &mut Canvas, ox: f32, oy: f32, col: Rgb, a: f32| {
-            for (i, ch) in s.chars().enumerate() {
-                let g = font8x8::BASIC_FONTS.get(ch).unwrap_or([0; 8]);
-                let gx = ox + i as f32 * 8.0 * scale;
-                for (row, bits) in g.iter().enumerate() {
-                    for col_i in 0..8 {
-                        if bits & (1 << col_i) != 0 {
-                            let (px0, py0) = (gx + col_i as f32 * scale, oy + row as f32 * scale);
-                            let (px1, py1) = (px0 + scale, py0 + scale);
-                            for yy in py0.floor() as i32..py1.ceil() as i32 {
-                                for xx in px0.floor() as i32..px1.ceil() as i32 {
-                                    let cx = ((xx as f32 + 1.0).min(px1) - (xx as f32).max(px0)).max(0.0);
-                                    let cy = ((yy as f32 + 1.0).min(py1) - (yy as f32).max(py0)).max(0.0);
-                                    cv.blend(xx, yy, col, cx * cy * a);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
+        let size = Self::font_size(scale);
+        let cy = y + 4.0 * scale.max(0.5);
+        // two passes, so that one letter's halo never covers its neighbour
         if let Some(hc) = halo {
-            let o = scale.max(1.0);
-            for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o), (-o, -o), (o, o), (-o, o), (o, -o)] {
-                draw(self, x + dx, y + dy, hc, 0.85);
-            }
+            let reach = (size * 0.11).max(1.2);
+            crate::uikit::raster(x, cy, s, crate::uikit::Font::Sans, size, 0.35, reach, &mut |px, py, _, h| self.blend(px, py, hc, h * 0.85));
         }
-        draw(self, x, y, c, 1.0);
+        crate::uikit::raster(x, cy, s, crate::uikit::Font::Sans, size, 0.35, 0.0, &mut |px, py, f, _| self.blend(px, py, c, f));
     }
 
     pub fn text_centered(&mut self, cx: f32, cy: f32, s: &str, scale: f32, c: Rgb, halo: Option<Rgb>) {

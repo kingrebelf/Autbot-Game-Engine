@@ -212,7 +212,7 @@ have no usable graphics card, so the GPU tests only run in an optional second jo
 | `rhai` | Scripting language |
 | `gltf` | glTF / GLB import |
 | `image` | PNG output for screenshots |
-| `font8x8` | HUD and console font |
+| `fontdue` | Reads the interface fonts (Inter, JetBrains Mono in `assets/fonts/`) into the text atlas |
 | `serde`, `serde_json` | Settings, scenes, API messages |
 | `tiny_http` | Local HTTP server for the agent API |
 | `pollster` | Blocking on wgpu's async start-up calls |

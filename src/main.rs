@@ -1,6 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
 mod agent;
+mod uikit;
 mod arches;
 mod caves;
 mod seastacks;
@@ -1449,11 +1450,11 @@ impl ApplicationHandler for App {
                 } else if st.engine.ui.help_open {
                     st.close_overlays_and_play();
                 } else if st.engine.ui.menu_open {
-                    if let Some((row, left)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
+                    if let Some((row, back)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
                         st.engine.ui.menu_sel = row;
                         // value rows: click the label to step forward, the value's left side to step back
                         let has_value = !matches!(ui::ROWS[row], ui::Row::Resume | ui::Row::Controls | ui::Row::Quit);
-                        ui::activate(&mut st.engine, if has_value && !left { -1 } else { 0 });
+                        ui::activate(&mut st.engine, if has_value && back { -1 } else { 0 });
                         if !st.engine.ui.captures_input() {
                             st.set_capture(true);
                         }

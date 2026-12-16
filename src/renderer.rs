@@ -1049,7 +1049,7 @@ impl Renderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: fs,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
                 storage_entry(1, true, wgpu::ShaderStages::VERTEX),
@@ -1717,24 +1717,13 @@ impl Renderer {
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
     }
 
+    /// The distance-field font atlas (src/uikit.rs).
     fn font_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-        use font8x8::UnicodeFonts;
-        let mut px = vec![0u8; 128 * 8 * 8];
-        for c in 0..128u32 {
-            let glyph = char::from_u32(c).and_then(|ch| font8x8::BASIC_FONTS.get(ch)).unwrap_or([0; 8]);
-            for (row, bits) in glyph.iter().enumerate() {
-                for col in 0..8 {
-                    if bits & (1 << col) != 0 {
-                        px[row * 1024 + c as usize * 8 + col] = 255;
-                    }
-                }
-            }
-        }
         let tex = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("font"),
-                size: wgpu::Extent3d { width: 1024, height: 8, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: crate::uikit::ATLAS_W as u32, height: crate::uikit::ATLAS_H as u32, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -1743,7 +1732,7 @@ impl Renderer {
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &px,
+            crate::uikit::atlas(),
         );
         tex.create_view(&Default::default())
     }

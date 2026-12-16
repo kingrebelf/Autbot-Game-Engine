@@ -530,10 +530,31 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // contrast around mid grey, then saturation
     let ct = G.light2.y;
     c = pow(c, vec3f(1.0 / 2.2));
-    c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
+    let dk = G.style.y;
+    if (ct > 1.0) {
+        // more contrast as a smooth S-curve: shadows deepen and highlights roll off without
+        // clipping either end (a straight line through mid grey crushes both)
+        let sc = (ct - 1.0) * 4.67;
+        c = mix(c, c * c * (3.0 - 2.0 * c), min(sc, 1.0));
+        c = clamp((c - 0.5) * (1.0 + max(sc - 1.0, 0.0) * 0.25) + 0.5, vec3f(0.0), vec3f(1.0));
+    } else {
+        c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
+    }
+    if (style == 0) {
+        // the photoreal look: muted colours gain more than vivid ones (foliage does not go neon),
+        // shadows lean a little cool and highlights a little warm, as on film
+        let day = 1.0 - dk;
+        let mx = max(c.r, max(c.g, c.b));
+        let mn = min(c.r, min(c.g, c.b));
+        let sat = (mx - mn) / max(mx, 1e-4);
+        let l0 = luma(c);
+        c = l0 + (c - l0) * (1.0 + 0.22 * day * (1.0 - sat));
+        let sh = pow(1.0 - l0, 3.0);
+        let hi = l0 * l0 * l0;
+        c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.016, 0.006, -0.014)), vec3f(0.0), vec3f(1.0));
+    }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue
-    let dk = G.style.y;
     c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * dk));
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), dk);
     // rain: three layers of thin streaks falling at a slant, nearer ones longer, faster and brighter

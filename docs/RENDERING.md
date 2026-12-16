@@ -150,7 +150,7 @@ taps, the cross-fade between tree levels of detail and the leaf alpha edges.
    image after a moment. `exposure` multiplies the result.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
-4. **Grading:** `contrast`, `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding.
+4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
 5. HUD, menu and console text.
 
 ## Terrain, water, vegetation, grass, entities

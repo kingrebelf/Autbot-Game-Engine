@@ -10,7 +10,6 @@ anyhow = "1.0.105"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 env_logger = "0.11.12"
-font8x8 = "0.3.1"
 glam = { version = "0.34.3", features = ["bytemuck"] }
 cpal = "0.18.2"
 hound = "3.5.1"
@@ -27,6 +26,7 @@ tiny_http = "0.12.0"
 wgpu = "30.0.2"
 winit = "0.30.13"
 rapier3d-f64 = "0.36.1"
+fontdue = "0.9.5"
 
 [build-dependencies]
 winresource = "0.1.34"
