@@ -162,16 +162,16 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | assigned to own thread 2026-12-16 |
 | 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | assigned to own thread 2026-12-16 |
 | 143 | Cable Car, Gondola | P2 | yes | 04.02 Transport & movement mechanisms/Cable Car, Gondola | assigned to own thread 2026-12-16 |
-| 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | queued |
-| 145 | Escalator, Travelator | P2 | yes | 04.02 Transport & movement mechanisms/Escalator, Travelator | queued |
-| 146 | Dumbwaiter, Freight Hoist | P2 | yes | 04.02 Transport & movement mechanisms/Dumbwaiter, Freight Hoist | queued |
-| 147 | Zipline Anchor + Trolley | P2 | yes | 04.02 Transport & movement mechanisms/Zipline Anchor + Trolley | queued |
-| 148 | Piston, Hydraulic Press | P2 | yes | 04.03 Industrial machines/Piston, Hydraulic Press | queued |
-| 149 | Crane | P2 | yes | 04.03 Industrial machines/Crane | queued |
-| 150 | Robotic Arm | P2 | yes | 04.03 Industrial machines/Robotic Arm | queued |
-| 151 | Forklift | P2 | yes | 04.03 Industrial machines/Forklift | queued |
-| 152 | Water Wheel, Windmill, Wind Turbine | P2 | yes | 04.03 Industrial machines/Water Wheel, Windmill, Wind Turbine | queued |
-| 153 | Forge | P2 | yes | 04.03 Industrial machines/Forge | queued |
+| 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | assigned to own thread 2026-12-16 |
+| 145 | Escalator, Travelator | P2 | yes | 04.02 Transport & movement mechanisms/Escalator, Travelator | assigned to own thread 2026-12-16 |
+| 146 | Dumbwaiter, Freight Hoist | P2 | yes | 04.02 Transport & movement mechanisms/Dumbwaiter, Freight Hoist | assigned to own thread 2026-12-16 |
+| 147 | Zipline Anchor + Trolley | P2 | yes | 04.02 Transport & movement mechanisms/Zipline Anchor + Trolley | assigned to own thread 2026-12-16 |
+| 148 | Piston, Hydraulic Press | P2 | yes | 04.03 Industrial machines/Piston, Hydraulic Press | assigned to own thread 2026-12-16 |
+| 149 | Crane | P2 | yes | 04.03 Industrial machines/Crane | assigned to own thread 2026-12-16 |
+| 150 | Robotic Arm | P2 | yes | 04.03 Industrial machines/Robotic Arm | assigned to own thread 2026-12-16 |
+| 151 | Forklift | P2 | yes | 04.03 Industrial machines/Forklift | assigned to own thread 2026-12-16 |
+| 152 | Water Wheel, Windmill, Wind Turbine | P2 | yes | 04.03 Industrial machines/Water Wheel, Windmill, Wind Turbine | assigned to own thread 2026-12-16 |
+| 153 | Forge | P2 | yes | 04.03 Industrial machines/Forge | assigned to own thread 2026-12-16 |
 | 154 | Printing Press, Loom, Spinning Wheel | P2 | yes | 04.03 Industrial machines/Printing Press, Loom, Spinning Wheel | queued |
 | 155 | Drill Rig, Oil Pumpjack | P2 | yes | 04.03 Industrial machines/Drill Rig, Oil Pumpjack | queued |
 | 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | queued |
