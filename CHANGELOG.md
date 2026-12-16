@@ -16,6 +16,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The controls screen, the statistics HUD (frame rate large, green, yellow or red by how smooth it is), the
   console, the crosshair, key caps and pad buttons, game UI panels, bars and toasts, minimap labels and the
   labels on drawn maps all use the same look: dark translucent surfaces, soft shadows, the Autbot green as accent.
+- The pause menu fades in and rises into place when it opens; toasts fade and sink away at the end of their time.
 - Game UI text with no background gets a soft dark halo, so it stays readable over any scenery.
 - Picture: contrast above 1 is now a smooth S-curve (deeper shadows, highlights that roll off, nothing clipped),
   muted colours gain a little more than vivid ones, shadows lean cool and highlights warm. Default sharpening is

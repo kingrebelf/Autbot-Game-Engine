@@ -37,6 +37,8 @@ pub struct Ui {
     pub load_status: String,
     /// The mouse button went down on a slider and is still held: moving the mouse drags it.
     pub dragging: bool,
+    /// When the menu or the controls screen last opened, for the short fade-in (None: fully shown).
+    pub opened: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +72,7 @@ impl Ui {
             return;
         }
         self.menu_open = true;
+        self.opened = Some(std::time::Instant::now());
         self.help_open = false;
         self.menu_sel = 0;
         self.save_status.clear();
@@ -253,6 +256,8 @@ impl Layout {
     }
 }
 
+/// How long an overlay takes to fade in.
+const OPEN_SECONDS: f32 = 0.18;
 const GAP_TITLED: f32 = 34.0;
 const GAP_PLAIN: f32 = 17.0;
 const MENU_W: f32 = 620.0;
@@ -582,10 +587,19 @@ pub fn draw(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
     if !e.ui.captures_input() {
         return;
     }
+    let first = g.len();
     if e.ui.help_open {
         draw_help(&e.input_map, e.ui.menu_open, w, h, g);
     } else if e.ui.menu_open {
         draw_menu(e, w, h, g);
+    }
+    // the menu fades in and rises a few pixels as it opens
+    if let Some(t) = e.ui.opened.map(|t| t.elapsed().as_secs_f32() / OPEN_SECONDS).filter(|t| *t < 1.0) {
+        let a = uikit::ease(t);
+        // (the first glyph is the full-screen scrim, which only fades)
+        let (scrim, card) = g[first..].split_at_mut(1);
+        uikit::fade(scrim, a, 0.0, 0.0);
+        uikit::fade(card, a, 0.0, (1.0 - a) * 14.0 * uikit::ui_scale(h));
     }
 }
 

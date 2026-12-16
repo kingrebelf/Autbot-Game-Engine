@@ -371,6 +371,28 @@ pub fn icon(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, id: u32, varia
     out.push(Glyph { pos: [x, y], size: [w, h], ch: CH_ICON, color, _pad: [id, variant] });
 }
 
+/// Fade glyphs to `a` of their opacity and shift them by (`dx`, `dy`): for things that appear and
+/// go away smoothly.
+pub fn fade(glyphs: &mut [Glyph], a: f32, dx: f32, dy: f32) {
+    let a = a.clamp(0.0, 1.0);
+    let scale = |c: u32| (c & 0x00ff_ffff) | ((((c >> 24) as f32 * a) as u32) << 24);
+    for g in glyphs {
+        g.pos[0] += dx;
+        g.pos[1] += dy;
+        g.color = scale(g.color);
+        // a second colour rides in pad1: a letter's halo, a gradient's lower end
+        if (32..128).contains(&g.ch) || g.ch == CH_GRADIENT {
+            g._pad[1] = scale(g._pad[1]);
+        }
+    }
+}
+
+/// Smooth start and stop for a 0..1 animation.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+}
+
 /// A surface for interface content: shadow, dark translucent body, a hairline edge and a faint
 /// highlight along the top.
 pub fn card(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, radius: f32, k: f32) {
@@ -460,6 +482,23 @@ mod tests {
                 assert!(inside > 8, "font {fi} glyph {} is empty", (FIRST + i as u32) as u8 as char);
             }
         }
+    }
+
+    #[test]
+    fn fade_scales_alpha_and_moves() {
+        let mut g = vec![];
+        rect(&mut g, 10.0, 10.0, 5.0, 5.0, 1.0, 0x80ff_ffff);
+        text(&mut g, 0.0, 0.0, "a", Style::new(Font::Sans, 20.0, 0xff00_ff00).halo(0xc000_0000));
+        gradient(&mut g, 0.0, 0.0, 5.0, 5.0, 0.0, 0xff11_2233, 0xff44_5566);
+        fade(&mut g, 0.5, 2.0, -3.0);
+        assert_eq!(g[0].pos, [12.0, 7.0]);
+        assert_eq!(g[0].color, 0x40ff_ffff);
+        assert_eq!(g[0]._pad[0], 1.0f32.to_bits(), "a shape's radius is not a colour");
+        assert_eq!((g[1].color >> 24, g[1]._pad[1] >> 24), (0x7f, 0x60));
+        assert_eq!(g[2]._pad[1], 0x7f44_5566);
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert!(ease(0.5) > 0.5);
     }
 
     #[test]
