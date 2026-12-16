@@ -146,7 +146,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 125 | Bones, Skull | P2 |  | 03.07 Clutter & small props (dense dressing)/Bones, Skull | waits for image-to-3D (Moon-Pie when idle): sculpted organic form |
 | 126 | Coins, Gems, Treasure Pile | P2 |  | 03.07 Clutter & small props (dense dressing)/Coins, Gems, Treasure Pile | BUILT v1.2 (modern): coins, stacks, gems, quartz, goblet, ingots, pile; damaged coins/goblet/ingot placeholder |
 | 127 | Vent, Grate, Duct | P2 | yes | 03.08 Utilities & infrastructure/Vent, Grate, Duct | queued |
-| 128 | Water Source | P2 | yes | 03.08 Utilities & infrastructure/Water Source | queued |
+| 128 | Water Source | P2 | yes | 03.08 Utilities & infrastructure/Water Source | BUILT v1.2 (modern): hand pump + well cap, yard hydrant, wall tap + hose, drinking fountain; damaged placeholder |
 | 129 | Generator, Power Source | P2 | yes | 03.08 Utilities & infrastructure/Generator, Power Source | BUILT v1.2 (modern): portable, enclosed diesel, battery bank; damaged tank dent/battery crust placeholder |
 | 130 | Fuse Box, Breaker Panel | P2 | yes | 03.08 Utilities & infrastructure/Fuse Box, Breaker Panel | queued |
 | 131 | Water Tank, Fuel Tank, Silo | P2 |  | 03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo | queued |
