@@ -2070,7 +2070,7 @@
   "wave": 3,
   "queue": 122,
   "folder": "03.07 Clutter & small props (dense dressing)/Clothing Pile, Hanging Clothes",
-  "status": "queued",
+  "status": "PARKED (modern v1.0 cloth-sim trial: pile reads as spiky/ribbon cloth, hung garments flat and paper-like, no visible weave; rail frame and folded stack OK; fix list in clothing_modern/package/README.md)",
   "first_style": "modern"
  },
  {
