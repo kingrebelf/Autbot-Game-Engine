@@ -139,7 +139,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 118 | Direction Signpost | P2 |  | 03.06 Signage & information/Direction Signpost | BUILT (modern v1.1: galvanised street fingerpost with 4 clamped arrow blades, wayfinding totem with fictional district map, wall-mounted arrow; Inter (OFL) sign text; all states) |
 | 119 | Screen, Monitor, Display | P2 |  | 03.06 Signage & information/Screen, Monitor, Display | BUILT (modern v1.1: 27in monitor on adjustable stand, 55in wall display on tilting bracket, beige CRT; emissive on/off screens; damaged CRT placeholder) |
 | 120 | Tools Scatter | P2 |  | 03.07 Clutter & small props (dense dressing)/Tools Scatter | queued |
-| 121 | Cutlery, Cookware, Pots, Pans | P2 |  | 03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans | queued |
+| 121 | Cutlery, Cookware, Pots, Pans | P2 |  | 03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans | BUILT pots and pans (modern v1.2: stainless stockpot, saucepan, seasoned frying pan; damaged snapped handle placeholder); cutlery + utensils PARKED (fix list in package README) |
 | 122 | Clothing Pile, Hanging Clothes | P2 |  | 03.07 Clutter & small props (dense dressing)/Clothing Pile, Hanging Clothes | PARKED (modern v1.0 cloth-sim trial: pile reads as spiky/ribbon cloth, hung garments flat and paper-like, no visible weave; rail frame and folded stack OK; fix list in clothing_modern/package/README.md) |
 | 123 | Trash, Debris, Rubble Piles | P2 |  | 03.07 Clutter & small props (dense dressing)/Trash, Debris, Rubble Piles | queued |
 | 124 | Rope Coil, Chain Coil, Cable Coil | P2 |  | 03.07 Clutter & small props (dense dressing)/Rope Coil, Chain Coil, Cable Coil | queued |
