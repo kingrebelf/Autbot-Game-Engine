@@ -105,10 +105,17 @@ pub struct BodyView<'a> {
     pub max_dist: f64,
 }
 
+type TarnCache = std::sync::Mutex<HashMap<(u32, glam::IVec3), Option<(crate::procgen::TarnSite, f32)>>>;
+
 pub struct Terrain {
-    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, u32)>,
+    /// a node's height bounds and flags (`node_bounds`), with the `select` that last asked for them
+    bounds: HashMap<(u32, u8, u8, u32, u32), ((f32, f32, u32), u32)>,
+    selects: u32,
     /// the cirque lake of a body's lattice cell, if any: its place and water level (see `procgen::tarn_site`)
-    tarns: HashMap<(u32, glam::IVec3), Option<(crate::procgen::TarnSite, f32)>>,
+    tarns: TarnCache,
+    /// how many nodes new to the view `node_bounds` may still work out itself in this walk of the tree, and those left for `select`
+    miss_budget: u32,
+    pending: Vec<((u32, u8, u8, u32, u32), [DVec3; 9], f64)>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
     /// the cirque lakes handed to the shaders (`tarns_near`): body id, camera cell (1 km), the lakes nearest first
@@ -134,12 +141,12 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), tarns: HashMap::new(), sphere_log: None, near_tarns: None }
+        Terrain { bounds: HashMap::new(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, near_tarns: None }
     }
 
     pub fn clear_cache(&mut self) {
         self.bounds.clear();
-        self.tarns.clear();
+        self.tarns.lock().unwrap().clear();
         self.near_tarns = None;
     }
 
@@ -166,7 +173,7 @@ impl Terrain {
                             if (mid - cp).length() > r + 1800.0 || (mid.length() - d.radius).abs() > 1800.0 + 400.0 {
                                 continue;
                             }
-                            let t = *self.tarns.entry(key).or_insert_with(|| {
+                            let t = *self.tarns.get_mut().unwrap().entry(key).or_insert_with(|| {
                                 crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)))
                             });
                             if let Some((t, l)) = t {
@@ -186,12 +193,42 @@ impl Terrain {
         &self.near_tarns.as_ref().unwrap().2
     }
 
-    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
+    /// A node's height bounds and flags, from the cache. A node new to the view is worked out here for the first few
+    /// of a `select` (`miss_budget`); after that it is put on `pending` and None is returned: `select` works those
+    /// out together on all cores and walks the tree again. (One after another they cost a third of a millisecond
+    /// each, and a frame that met many, the first one or a fast flight's, stopped for 50 to 100 ms.)
+    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> Option<(f32, f32, u32)> {
         let key = (c.v.id, face as u8, level as u8, ix, iy);
-        if let Some(b) = self.bounds.get(&key) {
-            return *b;
+        let now = self.selects;
+        if let Some(b) = self.bounds.get_mut(&key) {
+            b.1 = now;
+            return Some(b.0);
         }
-        let d = c.v.data;
+        if self.miss_budget == 0 {
+            self.pending.push((key, *corners, arc));
+            return None;
+        }
+        self.miss_budget -= 1;
+        let b = Self::bounds_compute(&self.tarns, c.v, corners, arc);
+        self.bounds_insert(key, b);
+        Some(b)
+    }
+
+    fn bounds_insert(&mut self, key: (u32, u8, u8, u32, u32), b: (f32, f32, u32)) {
+        let now = self.selects;
+        if self.bounds.len() > 400_000 {
+            // (the nodes not asked for lately go, not all of them: emptied, every node in view was worked out again
+            // in one frame, which took over half a second)
+            self.bounds.retain(|_, b| now.wrapping_sub(b.1) < 512);
+            if self.bounds.len() > 300_000 {
+                self.bounds.clear();
+            }
+        }
+        self.bounds.insert(key, (b, now));
+    }
+
+    fn bounds_compute(tarns_cache: &TarnCache, v: &BodyView, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
+        let d = v.data;
         let mut lo = f32::MAX;
         let mut hi = f32::MIN;
         // a river that runs above the sea crosses the node: one of the nine points is nearer to its
@@ -200,7 +237,7 @@ impl Terrain {
         let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0, delta: 0.0, land: 0.0 }; 9];
         let mut hts = [0.0f32; 9];
         for (i, dir) in corners.iter().enumerate() {
-            let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
+            let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), v.stamps);
             found[i] = r;
             hts[i] = h;
             lo = lo.min(h);
@@ -222,10 +259,17 @@ impl Terrain {
             for cz in cell(a.z)..=cell(b.z) {
                 for cy in cell(a.y)..=cell(b.y) {
                     for cx in cell(a.x)..=cell(b.x) {
-                        let key = (c.v.id, glam::IVec3::new(cx, cy, cz));
-                        let t = *self.tarns.entry(key).or_insert_with(|| {
-                            crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)))
-                        });
+                        let key = (v.id, glam::IVec3::new(cx, cy, cz));
+                        // (worked out outside the lock: other nodes are being worked out on other cores)
+                        let kept = tarns_cache.lock().unwrap().get(&key).copied();
+                        let t = match kept {
+                            Some(t) => t,
+                            None => {
+                                let t = crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)));
+                                tarns_cache.lock().unwrap().insert(key, t);
+                                t
+                            }
+                        };
                         if let Some((t, l)) = t {
                             if (t.c.to_d() - cpos).length() < arc * 0.75 + 2.6 * t.r0 as f64 {
                                 tarn = true;
@@ -237,8 +281,9 @@ impl Terrain {
                     }
                 }
             }
-            if self.tarns.len() > 200_000 {
-                self.tarns.clear();
+            let mut tc = tarns_cache.lock().unwrap();
+            if tc.len() > 200_000 {
+                tc.clear();
             }
         }
         // (a volcano near the node: its summit may stand between the nine points, and its blend may take the land down)
@@ -279,10 +324,6 @@ impl Terrain {
         // (16: no river delta reaches it, see delta.rs)
         let dclear = clear || d.delta_clear(corners, &found, arc as f32);
         let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16 | (karst as u32) << 30);
-        if self.bounds.len() > 400_000 {
-            self.bounds.clear();
-        }
-        self.bounds.insert(key, b);
         b
     }
 
@@ -383,6 +424,7 @@ impl Terrain {
 
     /// Select the nodes of one body. Appends to `out`.
     pub fn select(&mut self, v: &BodyView, out: &mut Vec<Node>, max_nodes: usize) {
+        self.selects = self.selects.wrapping_add(1);
         let d = v.data;
         let levels = levels_for(d.radius);
         let cam_r = v.cam.length();
@@ -397,8 +439,31 @@ impl Terrain {
             cam_r,
             occluder: if cam_r > floor + 1.0 { floor } else { 0.0 },
         };
-        for face in 0..6 {
-            self.visit(&c, face, c.root, 0, 0, out, max_nodes);
+        let (out0, log0) = (out.len(), self.sphere_log.as_ref().map_or(0, |l| l.len()));
+        loop {
+            self.miss_budget = 3;
+            self.pending.clear();
+            for face in 0..6 {
+                self.visit(&c, face, c.root, 0, 0, out, max_nodes);
+            }
+            if self.pending.is_empty() {
+                break;
+            }
+            // the nodes this walk could not pass: worked out together, then the tree is walked again from the top
+            // (their children may be new too: once more per level of new nodes, a few times at most)
+            let pending = std::mem::take(&mut self.pending);
+            let done: Vec<(f32, f32, u32)> = {
+                use rayon::prelude::*;
+                let tarns = &self.tarns;
+                crate::engine::frame_pool().install(|| pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect())
+            };
+            for ((key, _, _), b) in pending.iter().zip(done) {
+                self.bounds_insert(*key, b);
+            }
+            out.truncate(out0);
+            if let Some(l) = &mut self.sphere_log {
+                l.truncate(log0);
+            }
         }
     }
 
@@ -419,7 +484,7 @@ impl Terrain {
             k += 1;
         }
         let arc = c.leaf_arc * (1u64 << level) as f64;
-        let (lo, hi, rbits) = self.node_bounds(c, face, level, ix, iy, &pts, arc);
+        let Some((lo, hi, rbits)) = self.node_bounds(c, face, level, ix, iy, &pts, arc) else { return };
         let river = rbits & 0x8000 != 0;
         let (lo, hi) = (lo as f64, hi as f64);
         // A node with water draws the water's surface too, which lies above a deep bed: the box must

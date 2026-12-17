@@ -453,7 +453,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_min_texels", 0.0, 32.0, "texels", Scope::Quality, "Casters smaller than this in the shadow map are skipped."),
     info("lod_jitter", 0.0, 0.5, "", Scope::Quality, "Random spread of each plant's LOD switch distance."),
     info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
-    info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against (the same picture, far less work). Off works every vertex out again every frame."),
+    info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),

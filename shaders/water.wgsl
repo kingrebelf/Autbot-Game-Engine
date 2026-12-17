@@ -116,8 +116,21 @@ fn surf_lift(depth: f32, along: f32) -> f32 {
 
 // with_bed: the colour pass wants the depth of the water everywhere. The depth pre-pass (vs_depth) does
 // not, and so reads no terrain at all on nodes without a river: that is most of the water's cost.
-fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
-    let node = nodes[ni];
+// What a vertex of the water reads of the ground under it: the dear part of the water's vertex shader (the whole
+// stack of the planet's layers per vertex, in both of the water's passes). The renderer keeps it per node between
+// frames, as it does the ground's vertices (terrain.wgsl, "the ground cache"): `wc_bake` fills a node's place and
+// `vs_cached` / `vs_depth_cached` draw from it; the swell and the surf, which move, are worked out every frame.
+struct WBed {
+    g: vec2f,       // the vertex's place on the node's grid, after the morph and the edge overlap
+    k: f32,         // the morph
+    bed: f32,
+    wl: f32,
+    flow: vec3f,
+    fall: vec2f,
+    silt: vec4f,
+}
+
+fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     let b = (node.info >> 4u) & 7u;
     g_river_off = (node.info & 0x4000u) != 0u;
     g_delta_off = (node.info & 0x10000u) != 0u;
@@ -146,46 +159,63 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     // the depth pre-pass, which needs no bed, stays as cheap as it was.)
     // (the tributaries are worked out only near the camera, as the terrain does: see trib_near)
     g_tribd = length(node.center_rel + rot * gp.off);
-    var bed = 0.0;
-    var wl = sea;
-    var flow = vec3f(0.0);
+    var w: WBed;
+    w.g = g;
+    w.k = k;
+    w.bed = 0.0;
+    w.wl = sea;
+    w.flow = vec3f(0.0);
     // (the colour pass wants a delta's plume, which reaches further out than its fan)
     g_plume_on = with_bed;
-    var fall = vec2f(0.0);
+    w.fall = vec2f(0.0);
     if ((node.info & 0x8000u) != 0u) {
         g_flow_on = true;
         if (shape_on(b)) {
-            bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+            w.bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
         } else {
-            bed = terrain_height(b, gp.wp, gp.dir);
+            w.bed = terrain_height(b, gp.wp, gp.dir);
         }
-        wl = g_wl;
-        flow = g_rflow;
-        fall = vec2f(g_rfall, g_rpool);
+        w.wl = g_wl;
+        w.flow = g_rflow;
+        w.fall = vec2f(g_rfall, g_rpool);
     } else if (with_bed || dist0 < SWELL_FAR) {
         if (shape_on(b)) {
-            bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
+            w.bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
         } else {
-            bed = terrain_height(b, gp.wp, gp.dir);
+            w.bed = terrain_height(b, gp.wp, gp.dir);
         }
     }
+    w.silt = vec4f(g_plume, g_plume_c, g_delta);
+    return w;
+}
+
+// The vertex from what it reads of the bed: its place with the swell and the surf, and what the fragment wants.
+fn water_out(node: Node, vid: u32, w: WBed) -> VOut {
+    let b = (node.info >> 4u) & 7u;
+    let rot = body_rot(b);
+    let sea = body_sea(b);
+    let gp0 = node_grid(node, vec2f(f32(vid % 33u), f32(vid / 33u)));
+    let dist0 = length(node.center_rel + rot * (gp0.off + gp0.dir * sea));
+    let gp = node_grid(node, w.g);
+    let bed = w.bed;
+    let wl = w.wl;
     // the swell and the surf (not on a river, which runs above the sea; the same in both passes)
     var lift = 0.0;
     if (dist0 < SWELL_FAR && wl - sea < 0.01) {
         let fade = 1.0 - smoothstep(0.6 * SWELL_FAR, SWELL_FAR, dist0);
-        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + k)).x + surf_lift(wl - bed, surf_along(gp.wp))) * fade;
+        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp))) * fade;
     }
     let rel = node.center_rel + rot * (gp.off + gp.dir * (wl + lift));
     var o: VOut;
-    o.wave = vec4f(wl - bed, lift, fall);
+    o.wave = vec4f(wl - bed, lift, w.fall);
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.up = rot * gp.dir;
     o.depth = wl - bed + lift;
-    o.flow = flow;
+    o.flow = w.flow;
     o.warm = 0.0;
     o.tarn = smoothstep(400.0, 800.0, wl - sea);
-    o.silt = vec4f(g_plume, g_plume_c, g_delta);
+    o.silt = w.silt;
     if (biome_mode(b)) {
         o.warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[b].az2.z - pow(abs(gp.dir.y), 1.4) * 1.02 * climate_gradient(b));
     }
@@ -193,11 +223,63 @@ fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
     return o;
 }
 
+fn water_vs(vid: u32, ni: u32, with_bed: bool) -> VOut {
+    let node = nodes[ni];
+    return water_out(node, vid, water_bed(node, vid, with_bed));
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, true); }
 
 @vertex
 fn vs_depth(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_vs(vid, ni, false); }
+
+const WC_VERTS: u32 = 1089u;     // (GRID + 1)^2
+const WC_STRIDE: u32 = 4u;       // vec4f per vertex
+const WC_NO_SLOT: u32 = 0xffffffffu;
+@group(2) @binding(3) var<storage, read> wc_in: array<vec4f>;
+// (each drawn water node's place)
+@group(2) @binding(4) var<storage, read> wc_index: array<u32>;
+@group(2) @binding(5) var<storage, read_write> wc_out: array<vec4f>;
+// (per node to bake, in step with `nodes`: its place, and the pipeline kind that bakes it: 0 full, 1 lean)
+@group(2) @binding(6) var<storage, read> wc_jobs: array<vec4u>;
+override WC_KIND: u32 = 0u;
+
+@compute @workgroup_size(64)
+fn wc_bake(@builtin(global_invocation_id) gid: vec3u) {
+    let j = gid.x / WC_VERTS;
+    let job = wc_jobs[j];
+    // (the list ends with a job without a place; every kind of pipeline is run over the whole list)
+    if (job.x == WC_NO_SLOT || job.y != WC_KIND) { return; }
+    let vid = gid.x % WC_VERTS;
+    let w = water_bed(nodes[j], vid, true);
+    let a = (job.x * WC_VERTS + vid) * WC_STRIDE;
+    wc_out[a] = vec4f(w.g, w.bed, w.wl);
+    wc_out[a + 1u] = vec4f(w.flow, w.k);
+    wc_out[a + 2u] = vec4f(w.fall, 0.0, 0.0);
+    wc_out[a + 3u] = w.silt;
+}
+
+fn water_cached(vid: u32, ni: u32) -> VOut {
+    let a = (wc_index[ni] * WC_VERTS + vid) * WC_STRIDE;
+    let v0 = wc_in[a];
+    let v1 = wc_in[a + 1u];
+    var w: WBed;
+    w.g = v0.xy;
+    w.bed = v0.z;
+    w.wl = v0.w;
+    w.flow = v1.xyz;
+    w.k = v1.w;
+    w.fall = wc_in[a + 2u].xy;
+    w.silt = wc_in[a + 3u];
+    return water_out(nodes[ni], vid, w);
+}
+
+@vertex
+fn vs_cached(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_cached(vid, ni); }
+
+@vertex
+fn vs_depth_cached(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut { return water_cached(vid, ni); }
 
 // Foam's own texture, 0..1: a lace of bubbles with soft holes. Three value noises on lattices of
 // different sizes (3, 5 and 7 cells per 2^n m, so their cells never line up) and the finer two

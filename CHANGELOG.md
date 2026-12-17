@@ -12,6 +12,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The generated textures are kept in `cache/` beside the executable, so only the first start after a new build
   makes them.
 - Shader pipelines are made when first used, which shortens the first start on a new driver and lowers memory use.
+- Towns cost less: the ground height under each building is kept instead of being worked out every frame, and
+  buildings a view cannot see (behind the camera, outside a shadow cascade) are not sent to be drawn.
+- The grass's tufts are worked out again only when the camera has moved a step (0.42 m), not every frame.
+- The bed under lakes, rivers and the sea is kept between frames like the ground (`ground_cache`).
+- Fewer stops: ground patches new to the view are worked out together on all cores (the first frame and fast
+  flights stopped for 50 to 100 ms), and the rock arch and sea stack meshes are made in the background instead of
+  in the frame that first comes near one (a 1.2 s stop).
 
 ### A new interface, and a film-style grade
 - All text is set in real typefaces (Inter, and JetBrains Mono for the console and statistics) instead of an

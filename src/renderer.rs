@@ -29,6 +29,9 @@ const GULLY_SLOTS: usize = 1536;
 const VC_SLOTS: usize = 2048;
 const VC_VERTS: usize = 33 * 33;
 const VC_VERT_BYTES: usize = 9 * 16;
+/// places in the water's bed cache, and the bytes of a vertex there (4 vec4f)
+const WC_SLOTS: usize = 1024;
+const WC_VERT_BYTES: usize = 64;
 const VC_NO_SLOT: u32 = u32::MAX;
 /// A node's kept vertices are worked out again when the camera has moved this share of the distance to it (the
 /// noise detail a vertex drops with distance has then changed by as much) ...
@@ -217,14 +220,19 @@ pub struct EntityDraw {
     pub gpu: EntGpu,
 }
 
-/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i).
-fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw]) -> u32 {
+/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i). Only the
+/// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
+fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool]) -> u32 {
     let mut draws = 0;
     let mut i = 0;
     while i < ents.len() {
+        if !seen[i] {
+            i += 1;
+            continue;
+        }
         let m = ents[i].mesh;
         let mut j = i + 1;
-        while j < ents.len() && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
+        while j < ents.len() && seen[j] && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
             j += 1;
         }
         pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
@@ -415,6 +423,20 @@ pub struct Renderer {
     bg_vbake: wgpu::BindGroup,
     bg_terrain_vc: wgpu::BindGroup,
     bg_terrain_shadow_vc: wgpu::BindGroup,
+    // The water's bed, kept the same way (water.wgsl, `wc_bake`): four vec4 per vertex per place.
+    wc_index_buf: wgpu::Buffer,
+    wc_jobs_buf: wgpu::Buffer,
+    wc_job_nodes_buf: wgpu::Buffer,
+    wc_buf: wgpu::Buffer,
+    bg_wbake: wgpu::BindGroup,
+    bg_water_vc: wgpu::BindGroup,
+    /// [full, lean][plain, shaped]
+    p_wbake: [[Lazy<wgpu::ComputePipeline>; 2]; 2],
+    /// [depth, colour, depth lean, colour lean][plain, shaped]
+    p_water_vc: [[Lazy<wgpu::RenderPipeline>; 2]; 4],
+    wc_slots: crate::shape::BakeSlots,
+    wc_meta: Vec<([f32; 3], u64)>,
+    wc_frame: u64,
     /// by kind (0 the full pipeline, 1..=6 the lean ones as `Terrain::variant` numbers them, 7 karst), plain and shaped
     p_vbake: Vec<[Lazy<wgpu::ComputePipeline>; 2]>,
     p_terrain_vc: Vec<[Lazy<wgpu::RenderPipeline>; 2]>,
@@ -427,6 +449,9 @@ pub struct Renderer {
     vc_frame: u64,
     /// bumped by whatever changes the ground under the nodes (terrain edits): everything is baked again
     vc_gen: std::cell::Cell<u64>,
+    /// what the grass's tufts were last worked out for, and how many frames ago (see the grass prep in `render`)
+    grass_key: u64,
+    grass_age: u32,
     /// the terrain edits, cirque lakes and volcanoes handed to the shaders, as a sum of hashes
     vc_stamps: std::cell::Cell<u64>,
     // grass
@@ -440,6 +465,9 @@ pub struct Renderer {
     ent_vbuf: wgpu::Buffer,
     ent_ibuf: wgpu::Buffer,
     ent_mesh_cpu: Mesh,
+    /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
+    /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
+    ent_reach: HashMap<(u32, i32), f32>,
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
@@ -1061,6 +1089,12 @@ impl Renderer {
         let vc_bg = |nodes: &wgpu::Buffer| device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nodes cached bg"), layout: &bgl_nodes_vc, entries: &[wgpu::BindGroupEntry { binding: 0, resource: nodes.as_entire_binding() }, wgpu::BindGroupEntry { binding: 3, resource: vc_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 4, resource: vc_index_buf.as_entire_binding() }] });
         let bg_terrain_vc = vc_bg(&nodes_buf);
         let bg_terrain_shadow_vc = vc_bg(&shadow_nodes_buf);
+        let wc_n = WC_SLOTS.min((device.limits().max_storage_buffer_binding_size as usize / (VC_VERTS * WC_VERT_BYTES)).saturating_sub(1));
+        let wc_buf = buf(&device, "water bed cache", (wc_n.max(1) * VC_VERTS * WC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE);
+        let wc_index_buf = buf(&device, "water bed cache index", (MAX_NODES * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let wc_jobs_buf = buf(&device, "water bed cache jobs", ((WC_SLOTS + 1) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let wc_job_nodes_buf = buf(&device, "water bed cache job nodes", ((WC_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let bg_water_vc = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water cached bg"), layout: &bgl_nodes_vc, entries: &[wgpu::BindGroupEntry { binding: 0, resource: water_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 3, resource: wc_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 4, resource: wc_index_buf.as_entire_binding() }] });
         // (vegetation) the gullies baked per node (gully_at in terrain.wgsl): the drawn nodes' places, then the texels
         let gully_data = buf(&device, "gully bake", ((GULLY_TEXELS_AT + GULLY_SLOTS * GULLY_TEXELS) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bgl_gully_bake = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gully bake"), entries: &[storage_entry(0, true, cs), storage_entry(1, true, cs), storage_entry(2, false, cs)] });
@@ -1074,6 +1108,7 @@ impl Renderer {
         let bg_terrain_shadow = Self::nodes_bg(&device, &bgl_nodes, &shadow_nodes_buf, &shape_stand_in, &gully_data);
         let bg_water = Self::nodes_bg(&device, &bgl_nodes, &water_nodes_buf, &shape_stand_in, &gully_data);
         let bg_vbake = Self::vbake_bg(&device, &bgl_vbake, &vc_job_nodes_buf, &shape_stand_in, &gully_data, &vc_buf, &vc_jobs_buf);
+        let bg_wbake = Self::vbake_bg(&device, &bgl_vbake, &wc_job_nodes_buf, &shape_stand_in, &gully_data, &wc_buf, &wc_jobs_buf);
 
         // --- grass
         let tuft_cap = 600 * 600;
@@ -1334,6 +1369,14 @@ impl Renderer {
         let p_water = [&m_water, &m_water_s].map(|m| lazy("water", &l_nodes, m, "vs", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), &[]));
         let p_water_pre_lean = [&m_water, &m_water_s].map(|m| lazy("water depth lean", &l_nodes, m, "vs_depth", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN));
         let p_water_lean = [&m_water, &m_water_s].map(|m| lazy("water lean", &l_nodes, m, "vs", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN));
+        let lean_k: Vec<(&'static str, f64)> = WATER_LEAN.iter().copied().chain([("WC_KIND", 1.0)]).collect();
+        let p_wbake = [[&m_water, &m_water_s].map(|m| lazy_compute(&l_vbake, m, "wc_bake", &[("WC_KIND", 0.0)])), [&m_water, &m_water_s].map(|m| lazy_compute(&l_vbake, m, "wc_bake", &lean_k))];
+        let p_water_vc = [
+            [&m_water, &m_water_s].map(|m| lazy("water depth cached", &l_nodes_vc, m, "vs_depth_cached", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[])),
+            [&m_water, &m_water_s].map(|m| lazy("water cached", &l_nodes_vc, m, "vs_cached", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), &[])),
+            [&m_water, &m_water_s].map(|m| lazy("water depth lean cached", &l_nodes_vc, m, "vs_depth_cached", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN)),
+            [&m_water, &m_water_s].map(|m| lazy("water lean cached", &l_nodes_vc, m, "vs_cached", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN)),
+        ];
         let l_grass_prep = layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]);
         let p_grass_prep = [&m_grass, &m_grass_s].map(|m| lazy_compute(&l_grass_prep, m, "prep", &[]));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
@@ -1463,6 +1506,17 @@ impl Renderer {
             bg_vbake,
             bg_terrain_vc,
             bg_terrain_shadow_vc,
+            wc_index_buf,
+            wc_jobs_buf,
+            wc_job_nodes_buf,
+            wc_buf,
+            bg_wbake,
+            bg_water_vc,
+            p_wbake,
+            p_water_vc,
+            wc_slots: crate::shape::BakeSlots::new(wc_n),
+            wc_meta: vec![([0.0; 3], 0); wc_n],
+            wc_frame: 0,
             p_vbake,
             p_terrain_vc,
             p_terrain_shadow_vc,
@@ -1471,6 +1525,8 @@ impl Renderer {
             vc_meta: vec![([0.0; 3], 0); vc_n],
             vc_frame: 0,
             vc_gen: std::cell::Cell::new(1),
+            grass_key: 0,
+            grass_age: 0,
             vc_stamps: std::cell::Cell::new(0),
             tuft_buf,
             bg_grass_r,
@@ -1481,6 +1537,7 @@ impl Renderer {
             ent_vbuf,
             ent_ibuf,
             ent_mesh_cpu,
+            ent_reach: HashMap::new(),
             ent_meshes,
             ent_buf,
             bg_ent,
@@ -1859,6 +1916,7 @@ impl Renderer {
         if gone.is_empty() || !gone.iter().any(|g| self.ent_meshes.contains_key(g)) {
             return moved;
         }
+        self.ent_reach.clear(); // the ranges move
         // ranges in buffer order (animated entities share one range under several names)
         let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
         ranges.sort_by_key(|r| r.first_index);
@@ -1895,6 +1953,7 @@ impl Renderer {
         if start + verts.len() > self.ent_mesh_cpu.vertices.len() {
             return;
         }
+        self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
     }
@@ -1923,13 +1982,22 @@ impl Renderer {
     /// (with or without the shape field, from the ground cache or not) start making the rest of that set on a
     /// thread of its own, so that a kind of ground met later (a delta, karst) does not stop a frame to compile.
     /// `draw` and `bake`: bit per kind of terrain node drawn and baked this frame.
-    fn warm_pipelines(&self, shaped: bool, vc_on: bool, draw: u32, bake: u32) {
+    fn warm_pipelines(&self, shaped: bool, vc_on: bool, draw: u32, bake: u32, wc_on: bool, wbake: u32) {
         use rayon::prelude::*;
         let sh = shaped as usize;
         let mut now: Vec<Option<Box<dyn Fn() + Send + Sync>>> = vec![];
         let mut later: Vec<Option<Box<dyn Fn() + Send + Sync>>> = vec![];
-        for l in [&self.p_water_pre[sh], &self.p_water[sh], &self.p_water_pre_lean[sh], &self.p_water_lean[sh]] {
-            now.push(l.maker());
+        if wc_on {
+            for l in &self.p_water_vc {
+                now.push(l[sh].maker());
+            }
+            for (k, l) in self.p_wbake.iter().enumerate() {
+                if wbake >> k & 1 != 0 { &mut now } else { &mut later }.push(l[sh].maker());
+            }
+        } else {
+            for l in [&self.p_water_pre[sh], &self.p_water[sh], &self.p_water_pre_lean[sh], &self.p_water_lean[sh]] {
+                now.push(l.maker());
+            }
         }
         now.push(self.p_grass_prep[sh].maker());
         if vc_on {
@@ -2165,6 +2233,7 @@ impl Renderer {
                 self.bg_terrain_shadow = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.shadow_nodes_buf, &table, &self.gully_data);
                 self.bg_water = Self::nodes_bg(&self.device, &self.bgl_nodes, &self.water_nodes_buf, &table, &self.gully_data);
                 self.bg_vbake = Self::vbake_bg(&self.device, &self.bgl_vbake, &self.vc_job_nodes_buf, &table, &self.gully_data, &self.vc_buf, &self.vc_jobs_buf);
+                self.bg_wbake = Self::vbake_bg(&self.device, &self.bgl_vbake, &self.wc_job_nodes_buf, &table, &self.gully_data, &self.wc_buf, &self.wc_jobs_buf);
                 self.bg_shape_bake = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shape bake bg"), layout: &self.bgl_shape_bake, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.bake_nodes_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: table.as_entire_binding() }] }));
             }
             // everything the multipliers depend on: the bodies without the parts that follow the camera
@@ -2307,7 +2376,69 @@ impl Renderer {
             }
         }
         self.stats.ground_baked = vc_jobs.len() as u32;
-        self.warm_pipelines(f.shaped, vc_on, terrain_runs.iter().fold(0, |m, r| m | 1 << r.0), vc_kinds);
+        // The water's bed, kept the same way (water.wgsl, wc_bake): each water node's place, and the nodes to work out
+        // this frame. The full pipeline's nodes come first (group_water); a node that changes kind is another node.
+        // (`wc_want`: which of the water's pipelines to have ready, also in a frame without water or one drawn the old way)
+        let wc_want = f.cull.ground_cache && !self.wc_meta.is_empty() && f.planets.len() as u64 == PLANETS_SIZE;
+        let mut wc_on = wc_want && n_wnodes > 0;
+        let mut wc_jobs: Vec<[u32; 4]> = vec![];
+        let mut wc_kinds = 0u32;
+        if wc_on {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped), &mut hs);
+            for v in f.globals.world {
+                std::hash::Hash::hash(&v.to_bits(), &mut hs);
+            }
+            self.wc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
+            self.wc_frame += 1;
+            let frame = self.wc_frame;
+            let n_full = (n_wfull as usize).min(n_wnodes);
+            let mut index = vec![VC_NO_SLOT; n_wnodes];
+            let mut job_nodes: Vec<Node> = vec![];
+            for (i, n) in wnodes_up[..n_wnodes].iter().enumerate() {
+                let kind = (i >= n_full) as u32;
+                let key = [n.info & 0xffff | kind << 16, n.uv0[0].to_bits(), n.uv0[1].to_bits(), n.half.to_bits()];
+                let Some((slot, new)) = self.wc_slots.slot(key) else {
+                    // more water nodes this frame than places: this frame's water is drawn the old way
+                    wc_on = false;
+                    break;
+                };
+                index[i] = slot;
+                let m = &mut self.wc_meta[slot as usize];
+                if m.1 == frame {
+                    continue;
+                }
+                let c = Vec3::from(n.center_rel);
+                let stale = new || m.1 == 0 || {
+                    let size = n.cell * crate::terrain::GRID as f32;
+                    let tol = (VC_MOVE_DIST * c.length().max(2.0 * size)).min(VC_MOVE_MORPH * (n.morph_end - n.morph_start).max(size));
+                    c.distance_squared(Vec3::from(m.0)) > tol * tol
+                };
+                if stale {
+                    m.0 = n.center_rel;
+                    wc_kinds |= 1 << kind;
+                    wc_jobs.push([slot, kind, 0, 0]);
+                    job_nodes.push(*n);
+                }
+                m.1 = frame;
+            }
+            if wc_on {
+                q.write_buffer(&self.wc_index_buf, 0, bytemuck::cast_slice(&index));
+                if !wc_jobs.is_empty() {
+                    job_nodes.push(job_nodes[0]);
+                    wc_jobs.push([VC_NO_SLOT, 0, 0, 0]);
+                    q.write_buffer(&self.wc_job_nodes_buf, 0, bytemuck::cast_slice(&job_nodes));
+                    q.write_buffer(&self.wc_jobs_buf, 0, bytemuck::cast_slice(&wc_jobs));
+                    wc_jobs.pop();
+                }
+            } else {
+                for j in &wc_jobs {
+                    self.wc_meta[j[0] as usize].1 = 0;
+                }
+                wc_jobs.clear();
+            }
+        }
+        self.warm_pipelines(f.shaped, vc_on, terrain_runs.iter().fold(0, |m, r| m | 1 << r.0), vc_kinds, wc_want, wc_kinds);
         if f.planets.len() as u64 == PLANETS_SIZE {
             q.write_buffer(&self.planets_buf, 0, f.planets);
         }
@@ -2339,6 +2470,36 @@ impl Renderer {
         if n_ents > 0 {
             let data: Vec<EntGpu> = f.entities[..n_ents].iter().map(|e| e.gpu).collect();
             q.write_buffer(&self.ent_buf, 0, bytemuck::cast_slice(&data));
+        }
+        // Which entities each view can see: a sphere round each (its mesh's reach from its origin, scaled) against
+        // the view's planes. A town is thousands of meshes, each a draw call in the main view and three cascades;
+        // most are behind the camera or outside a cascade.
+        let mut ents_seen: [Vec<bool>; 4] = Default::default();
+        if n_ents > 0 {
+            let mut spheres: Vec<(Vec3, f32)> = Vec::with_capacity(n_ents);
+            let mut last: Option<((u32, i32), f32)> = None;
+            for e in &f.entities[..n_ents] {
+                let key = (e.mesh.first_index, e.mesh.base_vertex);
+                let reach = match last {
+                    Some((k, r)) if k == key => r,
+                    _ => {
+                        let (cpu, m) = (&self.ent_mesh_cpu, e.mesh);
+                        let r = *self.ent_reach.entry(key).or_insert_with(|| {
+                            let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                            idx.iter().map(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).map_or(f32::INFINITY, |v| Vec3::from(v.pos).length_squared())).fold(0.0, f32::max).sqrt()
+                        });
+                        last = Some((key, r));
+                        r
+                    }
+                };
+                let c = &e.gpu.model;
+                let scale = (0..3).map(|k| Vec3::new(c[k][0], c[k][1], c[k][2]).length_squared()).fold(0.0, f32::max).sqrt();
+                spheres.push((Vec3::new(c[3][0], c[3][1], c[3][2]), reach * scale * 1.01 + 0.01));
+            }
+            for (v, seen) in ents_seen.iter_mut().enumerate() {
+                let planes = &f.cull_planes[v];
+                *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
+            }
         }
         {
             // local lights: a count, then the lights (always written, so last frame's never linger)
@@ -2374,6 +2535,35 @@ impl Renderer {
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
+        // The tufts are worked out again only when the camera has entered another cell of the grass lattice (0.42 m)
+        // or something they read has changed: they are stored against the anchor, not the camera, so a camera that
+        // stands, turns or moves within a cell draws the same tufts. Every eighth frame they are redone regardless (and every frame with `ground_cache` off).
+        let grass_prep = {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            if f.planets.len() as u64 == PLANETS_SIZE {
+                std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
+                // (the lattice's node without its camera-relative centre, and its origin cell)
+                let at = 8 * 272 + 96 * 64;
+                std::hash::Hash::hash(&f.planets[at + 12..at + 64 + 16], &mut hs);
+            }
+            std::hash::Hash::hash(&(self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
+            let g = &f.globals;
+            for v in g.world.iter().chain(&[g.misc[1], g.style[0]]) {
+                std::hash::Hash::hash(&v.to_bits(), &mut hs);
+            }
+            // (the seasons move with the clock every frame, by less than the tufts' own steps of them: in steps of 1/1024)
+            for v in g.season_n.iter().chain(&g.season_s).chain(&g.season_x) {
+                std::hash::Hash::hash(&((v * 1024.0).round() as i32), &mut hs);
+            }
+            let key = std::hash::Hasher::finish(&hs) | 1;
+            self.grass_age += 1;
+            let run = key != self.grass_key || self.grass_age >= 8 || f.planets.len() as u64 != PLANETS_SIZE || !f.cull.ground_cache;
+            if run {
+                self.grass_key = key;
+                self.grass_age = 0;
+            }
+            run
+        };
         let mut draws = 0u32;
         let args_live = if self.lowpoly { &self.args_template_lp } else { &self.args_template };
         let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
@@ -2403,7 +2593,7 @@ impl Renderer {
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
-            if n_tufts > 0 {
+            if n_tufts > 0 && grass_prep {
                 cpass.set_pipeline(self.p_grass_prep[f.shaped as usize].get());
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
@@ -2432,6 +2622,17 @@ impl Renderer {
                     if vc_kinds & (1 << kind) != 0 {
                         cpass.set_pipeline(self.p_vbake[kind][f.shaped as usize].get());
                         cpass.dispatch_workgroups((vc_jobs.len() * VC_VERTS).div_ceil(64) as u32, 1, 1);
+                    }
+                }
+            }
+            // and the water's bed under the water nodes that are new or that the camera has moved against
+            if !wc_jobs.is_empty() {
+                cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                cpass.set_bind_group(2, &self.bg_wbake, &[]);
+                for kind in 0..2 {
+                    if wc_kinds & (1 << kind) != 0 {
+                        cpass.set_pipeline(self.p_wbake[kind][f.shaped as usize].get());
+                        cpass.dispatch_workgroups((wc_jobs.len() * VC_VERTS).div_ceil(64) as u32, 1, 1);
                     }
                 }
             }
@@ -2514,7 +2715,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1]);
             }
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
@@ -2609,7 +2810,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0]);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
@@ -2644,13 +2845,15 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.perf.gpu_mark_rp(&mut pass, "water");
             if n_wnodes > 0 {
-                pass.set_bind_group(2, &self.bg_water, &[]);
+                pass.set_bind_group(2, if wc_on { &self.bg_water_vc } else { &self.bg_water }, &[]);
                 pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 // (the full pipeline's nodes first, then the lean one's: see group_water. Both passes of a node must
                 // come from the same pipeline, for the colour pass draws at depth-equal.)
                 let sh = f.shaped as usize;
                 let n_full = n_wfull.min(n_wnodes as u32);
-                for (full, lean) in [(self.p_water_pre[sh].get(), self.p_water_pre_lean[sh].get()), (self.p_water[sh].get(), self.p_water_lean[sh].get())] {
+                let wp = &self.p_water_vc;
+                let passes = if wc_on { [(wp[0][sh].get(), wp[2][sh].get()), (wp[1][sh].get(), wp[3][sh].get())] } else { [(self.p_water_pre[sh].get(), self.p_water_pre_lean[sh].get()), (self.p_water[sh].get(), self.p_water_lean[sh].get())] };
+                for (full, lean) in passes {
                     if n_full > 0 {
                         pass.set_pipeline(full);
                         pass.draw_indexed(0..self.grid_index_count, 0, 0..n_full);
