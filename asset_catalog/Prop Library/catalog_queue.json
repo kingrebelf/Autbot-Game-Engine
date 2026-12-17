@@ -2665,7 +2665,7 @@
   "wave": 3,
   "queue": 157,
   "folder": "04.03 Industrial machines/Assembly Line Station",
-  "status": "queued",
+  "status": "BUILT v1.1 (modern): extrusion workstation + conveyor section, clean/worn/damaged",
   "first_style": "modern"
  },
  {
