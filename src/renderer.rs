@@ -2433,8 +2433,12 @@ impl Renderer {
             }
             std::hash::Hash::hash(&(self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
             let g = &f.globals;
-            for v in g.world.iter().chain(&g.season_n).chain(&g.season_s).chain(&g.season_c).chain(&g.season_x).chain(&[g.misc[1], g.style[0]]) {
+            for v in g.world.iter().chain(&[g.misc[1], g.style[0]]) {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
+            }
+            // (the seasons move with the clock every frame, by less than the tufts' own steps of them: in steps of 1/1024)
+            for v in g.season_n.iter().chain(&g.season_s).chain(&g.season_x) {
+                std::hash::Hash::hash(&((v * 1024.0).round() as i32), &mut hs);
             }
             let key = std::hash::Hasher::finish(&hs) | 1;
             self.grass_age += 1;
