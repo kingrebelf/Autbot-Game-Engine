@@ -177,7 +177,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | BUILT v1.1 (modern): basket centrifuge, stainless mixing tank, hammer grinder; damaged placeholder |
 | 157 | Assembly Line Station | P2 | yes | 04.03 Industrial machines/Assembly Line Station | BUILT v1.1 (modern): extrusion workstation + conveyor section, clean/worn/damaged |
 | 158 | Mounted Machine Gun | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mounted Machine Gun | BUILT v1.1 (modern): sandbag MG nest + shielded pintle mount, generic fictional HMG; damaged placeholder |
-| 159 | Cannon | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Cannon | queued |
+| 159 | Cannon | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Cannon | BUILT v1.1 (black-powder era ~1750-1860): bronze field cannon + iron garrison cannon behind stone parapet |
 | 160 | Ballista, Catapult, Trebuchet | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet | queued |
 | 161 | Mortar, Artillery Piece | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mortar, Artillery Piece | queued |
 | 162 | Anti-air Gun, Flak | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Anti-air Gun, Flak | queued |
