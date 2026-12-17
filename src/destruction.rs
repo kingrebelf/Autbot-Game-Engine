@@ -257,6 +257,10 @@ pub struct Destruction {
     /// the body whose records the forest holds (None = not given yet)
     edits_body: Option<String>,
     sweep: f32,
+    /// What the last sweep looked at (number of records, the profile's days, the length of a day, when), and the
+    /// time before which no record can come due: until then, with these unchanged, there is nothing to look for.
+    sweep_seen: (usize, f32, f32, f64, f64),
+    sweep_due: f64,
     pub cool: f32,
 }
 
@@ -743,11 +747,23 @@ fn sweep(e: &mut Engine) {
     let now = e.utime();
     let day = e.cosmos.clock_day().max(1.0);
     let cfg = e.destroy.cfg.clone();
+    // A town clears tens of thousands of trees, and every one is a record: going through them all took 11 ms every
+    // two seconds. Nothing can have come due before the earliest time the last pass found, as long as no record
+    // came or went, the profile's days and the day's length are the same and the clock has not been set back.
+    // (a record that changes without the count changing is a damaged or lying tree: while there is one, every
+    // sweep looks, as before)
+    let seen = (e.destroy.changes.len(), cfg.regrow_days, cfg.stump_days, day, now);
+    let last = e.destroy.sweep_seen;
+    if (seen.0, seen.1, seen.2, seen.3) == (last.0, last.1, last.2, last.3) && now >= last.4 && now < e.destroy.sweep_due {
+        return;
+    }
     let lying: Vec<ChangeKey> = e.destroy.fallers.iter().map(|f| f.change.clone()).collect();
     let mut regrow = vec![];
     let mut rot = vec![];
+    let mut due = f64::INFINITY;
     for (k, c) in e.destroy.changes.iter() {
         if c.state == TreeState::Damaged || lying.contains(k) {
+            due = now;
             continue;
         }
         let age = (now - c.time) / day;
@@ -755,8 +771,21 @@ fn sweep(e: &mut Engine) {
             regrow.push(k.clone());
         } else if c.state == TreeState::Felled && cfg.stump_days > 0.0 && age > cfg.stump_days as f64 {
             rot.push(k.clone());
+        } else {
+            if cfg.regrow_days > 0.0 {
+                due = due.min(c.time + cfg.regrow_days as f64 * day);
+            }
+            if c.state == TreeState::Felled && cfg.stump_days > 0.0 {
+                due = due.min(c.time + cfg.stump_days as f64 * day);
+            }
         }
     }
+    // (what this pass changes is looked at again by the next)
+    if !regrow.is_empty() || !rot.is_empty() {
+        due = now;
+    }
+    e.destroy.sweep_seen = seen;
+    e.destroy.sweep_due = due;
     let name = body_name(e);
     let mut rebuild = false;
     for k in rot {
