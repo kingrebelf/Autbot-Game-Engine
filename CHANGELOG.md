@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Faster: ground cache, shorter loading
+- The ground is drawn from kept vertices instead of being worked out again every frame (`ground_cache`, on by
+  default). On a Tesla V100S at 2560x1440 `high`, a cruise over the default planet went from 67 ms to 30 ms a frame
+  with the same picture; the ground's shadows cost a fifth of what they did.
+- The showcase world loads in about a third of the time: its towns are built on all cores.
+- The generated textures are kept in `cache/` beside the executable, so only the first start after a new build
+  makes them.
+- Shader pipelines are made when first used, which shortens the first start on a new driver and lowers memory use.
+
 ### A new interface, and a film-style grade
 - All text is set in real typefaces (Inter, and JetBrains Mono for the console and statistics) instead of an
   8x8 pixel font: sharp and anti-aliased at any size and resolution, drawn from a distance-field atlas.

@@ -94,6 +94,7 @@ first second after start is not representative.
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
 | Terrain level of detail | Six quadtrees on the cube-sphere; patch size grows with distance. | |
+| Ground cache | The ground's shape is worked out in the vertex shader from the planet's recipe, which costs far more than drawing it. Each ground patch's finished vertices are kept on the GPU between frames; only new patches, and those the camera has moved against by a few percent of their distance, are worked out again. The main view and all four shadow maps read the same kept vertices. On a Tesla V100S at 2560x1440 `high` this took a cruise from 67 ms to 30 ms a frame with the same picture. | `ground_cache` |
 
 Details of the vegetation path are in [VEGETATION.md](VEGETATION.md), of the passes in [RENDERING.md](RENDERING.md).
 
@@ -131,3 +132,15 @@ On the test machine the engine is ready about 1.5 seconds after launch: about 0.
 0.5 s to bake the tree impostors, the rest for meshes and GPU set-up. Vegetation around the start position then
 streams in over the next second or two. The first launch after a build or a driver update takes longer while
 the driver compiles shaders.
+
+Three things keep the start short:
+
+- **The generated textures are kept on disk.** They depend on the engine's build alone, so they are written to
+  `cache/textures-<build>.bin` beside the executable (about 1.3 GB) and read back on the next start. A new build
+  makes new ones and removes the old file. `AUTBOT_TEXTURE_CACHE=0` in the environment turns this off;
+  `AUTBOT_CACHE_DIR` moves the folder. Deleting the folder is always safe.
+- **Shader pipelines are made when first used.** A world draws with under half of the terrain and water
+  pipelines (with or without the shape field, from the ground cache or without it). The ones a frame needs are
+  made together on all cores, the rest of the set in use on a background thread.
+- **Towns are built on all cores.** Clearing the trees from a town's ground and reading its height grid were most
+  of the time a scene's `build` list took.
