@@ -217,14 +217,19 @@ pub struct EntityDraw {
     pub gpu: EntGpu,
 }
 
-/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i).
-fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw]) -> u32 {
+/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i). Only the
+/// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
+fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool]) -> u32 {
     let mut draws = 0;
     let mut i = 0;
     while i < ents.len() {
+        if !seen[i] {
+            i += 1;
+            continue;
+        }
         let m = ents[i].mesh;
         let mut j = i + 1;
-        while j < ents.len() && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
+        while j < ents.len() && seen[j] && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
             j += 1;
         }
         pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
@@ -440,6 +445,9 @@ pub struct Renderer {
     ent_vbuf: wgpu::Buffer,
     ent_ibuf: wgpu::Buffer,
     ent_mesh_cpu: Mesh,
+    /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
+    /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
+    ent_reach: HashMap<(u32, i32), f32>,
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
@@ -1481,6 +1489,7 @@ impl Renderer {
             ent_vbuf,
             ent_ibuf,
             ent_mesh_cpu,
+            ent_reach: HashMap::new(),
             ent_meshes,
             ent_buf,
             bg_ent,
@@ -1859,6 +1868,7 @@ impl Renderer {
         if gone.is_empty() || !gone.iter().any(|g| self.ent_meshes.contains_key(g)) {
             return moved;
         }
+        self.ent_reach.clear(); // the ranges move
         // ranges in buffer order (animated entities share one range under several names)
         let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
         ranges.sort_by_key(|r| r.first_index);
@@ -1895,6 +1905,7 @@ impl Renderer {
         if start + verts.len() > self.ent_mesh_cpu.vertices.len() {
             return;
         }
+        self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
     }
@@ -2340,6 +2351,36 @@ impl Renderer {
             let data: Vec<EntGpu> = f.entities[..n_ents].iter().map(|e| e.gpu).collect();
             q.write_buffer(&self.ent_buf, 0, bytemuck::cast_slice(&data));
         }
+        // Which entities each view can see: a sphere round each (its mesh's reach from its origin, scaled) against
+        // the view's planes. A town is thousands of meshes, each a draw call in the main view and three cascades;
+        // most are behind the camera or outside a cascade.
+        let mut ents_seen: [Vec<bool>; 4] = Default::default();
+        if n_ents > 0 {
+            let mut spheres: Vec<(Vec3, f32)> = Vec::with_capacity(n_ents);
+            let mut last: Option<((u32, i32), f32)> = None;
+            for e in &f.entities[..n_ents] {
+                let key = (e.mesh.first_index, e.mesh.base_vertex);
+                let reach = match last {
+                    Some((k, r)) if k == key => r,
+                    _ => {
+                        let (cpu, m) = (&self.ent_mesh_cpu, e.mesh);
+                        let r = *self.ent_reach.entry(key).or_insert_with(|| {
+                            let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                            idx.iter().map(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).map_or(f32::INFINITY, |v| Vec3::from(v.pos).length_squared())).fold(0.0, f32::max).sqrt()
+                        });
+                        last = Some((key, r));
+                        r
+                    }
+                };
+                let c = &e.gpu.model;
+                let scale = (0..3).map(|k| Vec3::new(c[k][0], c[k][1], c[k][2]).length_squared()).fold(0.0, f32::max).sqrt();
+                spheres.push((Vec3::new(c[3][0], c[3][1], c[3][2]), reach * scale * 1.01 + 0.01));
+            }
+            for (v, seen) in ents_seen.iter_mut().enumerate() {
+                let planes = &f.cull_planes[v];
+                *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
+            }
+        }
         {
             // local lights: a count, then the lights (always written, so last frame's never linger)
             let n = f.lights.len().min(MAX_LIGHTS);
@@ -2514,7 +2555,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1]);
             }
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
@@ -2609,7 +2650,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents]);
+                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0]);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {

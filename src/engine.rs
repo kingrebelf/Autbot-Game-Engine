@@ -112,6 +112,10 @@ pub struct Engine {
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
+    /// Where each entity that rests on the ground stands (body frame), with the position, body and ground it was
+    /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
+    /// time there. Emptied when the ground changes (`compile_stamps`).
+    snap_pos: std::sync::Mutex<std::collections::HashMap<u32, ([f32; 3], usize, usize, DVec3)>>,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
     /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
     tile_aux: Vec<(DVec3, [f32; 16])>,
@@ -254,6 +258,7 @@ impl Engine {
             stamps: vec![],
             body_stamps: vec![Arc::new(vec![]); n],
             tree_normals: Default::default(),
+            snap_pos: Default::default(),
             tile_aux: vec![],
             tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
@@ -458,6 +463,7 @@ impl Engine {
         }
         self.body_stamps = per.into_iter().map(Arc::new).collect();
         self.tree_normals.clear(); // the ground may have changed under them
+        self.snap_pos.lock().unwrap().clear();
         self.terrain.clear_cache();
         self.forest.invalidate();
     }
@@ -1008,9 +1014,22 @@ impl Engine {
         let site = &self.sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if e.snap_to_ground {
+            // (kept per entity; the ground is the same one while its data and stamps are the same allocations)
+            let ground = std::sync::Arc::as_ptr(&self.cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&self.body_stamps[b]) as usize).rotate_left(17);
+            let mut kept = self.snap_pos.lock().unwrap();
+            if let Some((at, body, g, p)) = kept.get(&e.id)
+                && *at == e.position && *body == b && *g == ground {
+                    return *p;
+                }
             let dir = site.dir(x, z);
             let h = self.cosmos.bodies[b].data.height_dir(dir, &self.body_stamps[b]) as f64;
-            dir * (site.radius + h + y)
+            let p = dir * (site.radius + h + y);
+            // (entities come and go: start again rather than keep the places of those that are gone)
+            if kept.len() > 200_000 {
+                kept.clear();
+            }
+            kept.insert(e.id, (e.position, b, ground, p));
+            p
         } else {
             site.to_body(DVec3::new(x, y, z))
         }
