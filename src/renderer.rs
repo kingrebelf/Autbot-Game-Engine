@@ -432,6 +432,9 @@ pub struct Renderer {
     vc_frame: u64,
     /// bumped by whatever changes the ground under the nodes (terrain edits): everything is baked again
     vc_gen: std::cell::Cell<u64>,
+    /// what the grass's tufts were last worked out for, and how many frames ago (see the grass prep in `render`)
+    grass_key: u64,
+    grass_age: u32,
     /// the terrain edits, cirque lakes and volcanoes handed to the shaders, as a sum of hashes
     vc_stamps: std::cell::Cell<u64>,
     // grass
@@ -1479,6 +1482,8 @@ impl Renderer {
             vc_meta: vec![([0.0; 3], 0); vc_n],
             vc_frame: 0,
             vc_gen: std::cell::Cell::new(1),
+            grass_key: 0,
+            grass_age: 0,
             vc_stamps: std::cell::Cell::new(0),
             tuft_buf,
             bg_grass_r,
@@ -2415,6 +2420,31 @@ impl Renderer {
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
+        // The tufts are worked out again only when the camera has entered another cell of the grass lattice (0.42 m)
+        // or something they read has changed: they are stored against the anchor, not the camera, so a camera that
+        // stands, turns or moves within a cell draws the same tufts. Every eighth frame they are redone regardless (and every frame with `ground_cache` off).
+        let grass_prep = {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            if f.planets.len() as u64 == PLANETS_SIZE {
+                std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
+                // (the lattice's node without its camera-relative centre, and its origin cell)
+                let at = 8 * 272 + 96 * 64;
+                std::hash::Hash::hash(&f.planets[at + 12..at + 64 + 16], &mut hs);
+            }
+            std::hash::Hash::hash(&(self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
+            let g = &f.globals;
+            for v in g.world.iter().chain(&g.season_n).chain(&g.season_s).chain(&g.season_c).chain(&g.season_x).chain(&[g.misc[1], g.style[0]]) {
+                std::hash::Hash::hash(&v.to_bits(), &mut hs);
+            }
+            let key = std::hash::Hasher::finish(&hs) | 1;
+            self.grass_age += 1;
+            let run = key != self.grass_key || self.grass_age >= 8 || f.planets.len() as u64 != PLANETS_SIZE || !f.cull.ground_cache;
+            if run {
+                self.grass_key = key;
+                self.grass_age = 0;
+            }
+            run
+        };
         let mut draws = 0u32;
         let args_live = if self.lowpoly { &self.args_template_lp } else { &self.args_template };
         let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
@@ -2444,7 +2474,7 @@ impl Renderer {
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
-            if n_tufts > 0 {
+            if n_tufts > 0 && grass_prep {
                 cpass.set_pipeline(self.p_grass_prep[f.shaped as usize].get());
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);

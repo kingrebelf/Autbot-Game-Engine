@@ -119,7 +119,7 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
 | `taa` | true | | Temporal anti-aliasing. |
 | `occlusion_culling` | true | | Skip vegetation hidden behind what was drawn last frame. |
-| `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against. The same picture for far less work; off works every vertex out again every frame. |
+| `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against, and the grass's tufts until the camera has moved a step. The same picture for far less work; off works them all out again every frame. |
 | `depth_prepass_lods` | 3 | 0 to 4 | Depth pre-pass for this many of the nearest vegetation LODs. 0 = off. |
 | `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. |
 | `msaa` | 4 | 1 or 4 | Anti-aliasing samples. **Takes effect after a restart.** |

@@ -106,7 +106,9 @@ pub struct BodyView<'a> {
 }
 
 pub struct Terrain {
-    bounds: HashMap<(u32, u8, u8, u32, u32), (f32, f32, u32)>,
+    /// a node's height bounds and flags (`node_bounds`), with the `select` that last asked for them
+    bounds: HashMap<(u32, u8, u8, u32, u32), ((f32, f32, u32), u32)>,
+    selects: u32,
     /// the cirque lake of a body's lattice cell, if any: its place and water level (see `procgen::tarn_site`)
     tarns: HashMap<(u32, glam::IVec3), Option<(crate::procgen::TarnSite, f32)>>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
@@ -134,7 +136,7 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), tarns: HashMap::new(), sphere_log: None, near_tarns: None }
+        Terrain { bounds: HashMap::new(), selects: 0, tarns: HashMap::new(), sphere_log: None, near_tarns: None }
     }
 
     pub fn clear_cache(&mut self) {
@@ -188,8 +190,10 @@ impl Terrain {
 
     fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
         let key = (c.v.id, face as u8, level as u8, ix, iy);
-        if let Some(b) = self.bounds.get(&key) {
-            return *b;
+        let now = self.selects;
+        if let Some(b) = self.bounds.get_mut(&key) {
+            b.1 = now;
+            return b.0;
         }
         let d = c.v.data;
         let mut lo = f32::MAX;
@@ -199,8 +203,13 @@ impl Terrain {
         let mut river = false;
         let mut found = [crate::procgen::River { wl: 0.0, d: 0.0, rise: 0.0, hpre: 0.0, w: 0.0, wmax: 0.0, mf: 0.0, fall: 0.0, delta: 0.0, land: 0.0 }; 9];
         let mut hts = [0.0f32; 9];
-        for (i, dir) in corners.iter().enumerate() {
-            let (h, r) = d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps);
+        // (the nine heights on nine cores: a node new to the view cost about half a millisecond one after another,
+        // and a frame that meets many of them, the first one or a fast flight's, stopped for as many)
+        let at: Vec<(f32, crate::procgen::River)> = {
+            use rayon::prelude::*;
+            corners.par_iter().map(|dir| d.height_river(WPos::from_d(*dir * d.radius), dir.as_vec3(), c.v.stamps)).collect()
+        };
+        for (i, &(h, r)) in at.iter().enumerate() {
             found[i] = r;
             hts[i] = h;
             lo = lo.min(h);
@@ -280,9 +289,14 @@ impl Terrain {
         let dclear = clear || d.delta_clear(corners, &found, arc as f32);
         let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16 | (karst as u32) << 30);
         if self.bounds.len() > 400_000 {
-            self.bounds.clear();
+            // (the nodes not asked for lately go, not all of them: emptied, every node in view was worked out again
+            // in one frame, which took over half a second)
+            self.bounds.retain(|_, b| now.wrapping_sub(b.1) < 512);
+            if self.bounds.len() > 300_000 {
+                self.bounds.clear();
+            }
         }
-        self.bounds.insert(key, b);
+        self.bounds.insert(key, (b, now));
         b
     }
 
@@ -383,6 +397,7 @@ impl Terrain {
 
     /// Select the nodes of one body. Appends to `out`.
     pub fn select(&mut self, v: &BodyView, out: &mut Vec<Node>, max_nodes: usize) {
+        self.selects = self.selects.wrapping_add(1);
         let d = v.data;
         let levels = levels_for(d.radius);
         let cam_r = v.cam.length();
