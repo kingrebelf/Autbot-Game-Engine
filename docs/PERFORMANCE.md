@@ -93,6 +93,7 @@ first second after start is not representative.
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
+| Water bed cache | The water's vertices read the ground under them (depth, river level and flow) in both of the water's passes. That is kept per water patch like the ground's vertices; the swell and surf, which move, are still worked out every frame. | `ground_cache` |
 | Entity culling | Entities (a town is thousands of building parts) are tested against the main view and each shadow cascade on the CPU; only those a view can see are drawn in it. | |
 | Grass prep on the move only | The grass's tufts are stored against the world, so they are worked out again only when the camera enters another cell of the grass lattice. | `ground_cache` |
 | Terrain level of detail | Six quadtrees on the cube-sphere; patch size grows with distance. | |
