@@ -155,7 +155,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 134 | Steam Vent | P2 | yes | 03.09 Hazards/Steam Vent | BUILT v1.0 (modern): floor grate, wall valve with handwheel, broken flange joint x clean/worn/damaged |
 | 135 | Collapsing Floor Section | P2 |  | 03.09 Hazards/Collapsing Floor Section | BUILT v1.1 (modern): concrete slab BUILT (14 chunks, ribbed rebar in craters, rust bleed); timber floor PARKED (close-up splinters, fix list in README); damaged texture-only placeholder |
 | 136 | Valve Wheel | P2 | yes | 04.01 Inputs - interactables/Valve Wheel | assigned to own thread 2026-12-16 |
-| 137 | Crank, Winch Handle | P2 | yes | 04.01 Inputs - interactables/Crank, Winch Handle | assigned to own thread 2026-12-16 |
+| 137 | Crank, Winch Handle | P2 | yes | 04.01 Inputs - interactables/Crank, Winch Handle | BUILT v1.0 (modern): wall crank, hand winch (cable drum, ratchet + pawl, hook), worm gearbox crank; clean/worn/damaged, LOD0-2, UCX, Autbot |
 | 138 | Keypad, Card Reader, Scanner | P2 |  | 04.01 Inputs - interactables/Keypad, Card Reader, Scanner | assigned to own thread 2026-12-16 |
 | 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | assigned to own thread 2026-12-16 |
 | 140 | Rotary, Slider Console | P2 | yes | 04.01 Inputs - interactables/Rotary, Slider Console | assigned to own thread 2026-12-16 |
