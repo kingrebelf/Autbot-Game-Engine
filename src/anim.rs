@@ -436,8 +436,10 @@ impl Anims {
 }
 
 fn is_model(mesh: &str) -> bool {
-    let m = mesh.to_ascii_lowercase();
-    m.ends_with(".gltf") || m.ends_with(".glb")
+    // (asked of every entity every frame: no copy of the name is made for it)
+    let b = mesh.as_bytes();
+    let ends = |suffix: &[u8]| b.len() >= suffix.len() && b[b.len() - suffix.len()..].eq_ignore_ascii_case(suffix);
+    ends(b".gltf") || ends(b".glb")
 }
 
 /// Every frame: advance the clips of animated entities and upload their skinned vertices.
