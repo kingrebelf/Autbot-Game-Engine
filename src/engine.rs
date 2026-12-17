@@ -115,7 +115,7 @@ pub struct Engine {
     /// Where each entity that rests on the ground stands (body frame), with the position, body and ground it was
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
-    snap_pos: std::sync::Mutex<std::collections::HashMap<u32, ([f32; 3], usize, usize, DVec3)>>,
+    snap_pos: SnapPos,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
     /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
     tile_aux: Vec<(DVec3, [f32; 16])>,
@@ -241,6 +241,37 @@ fn v3(v: DVec3) -> [f64; 3] {
 
 fn round3(v: DVec3) -> [f64; 3] {
     [(v.x * 1000.0).round() / 1000.0, (v.y * 1000.0).round() / 1000.0, (v.z * 1000.0).round() / 1000.0]
+}
+
+type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, ([f32; 3], usize, usize, DVec3)>>;
+
+/// The meshes of the sandstone arches, sea arches, sea stacks and their fallen blocks: every variant at both levels
+/// of detail. Making them takes over a second on one core, and it used to happen in the frame that first came near
+/// one (a 1.2 s stop in a fast flight). They are made once per process, on all cores, on a thread started with the
+/// first frame; a frame that needs them before they are done waits for that thread.
+fn rock_meshes() -> &'static Vec<(String, crate::treegen::Mesh)> {
+    static MESHES: std::sync::OnceLock<Vec<(String, crate::treegen::Mesh)>> = std::sync::OnceLock::new();
+    MESHES.get_or_init(|| {
+        use rayon::prelude::*;
+        type Job = Box<dyn Fn() -> (String, crate::treegen::Mesh) + Send + Sync>;
+        let mut jobs: Vec<Job> = vec![];
+        for l in 0..2 {
+            for v in 0..crate::arches::VARIANTS {
+                jobs.push(Box::new(move || (crate::arches::mesh_name(v, l, false), crate::arches::mesh(v, l, false))));
+            }
+            for v in crate::arches::SEA_VARIANTS {
+                jobs.push(Box::new(move || (crate::arches::mesh_name(v, l, true), crate::arches::mesh(v, l, true))));
+            }
+            for v in 0..crate::seastacks::VARIANTS {
+                jobs.push(Box::new(move || (crate::seastacks::mesh_name(v, l), crate::seastacks::mesh(v, l))));
+                jobs.push(Box::new(move || (crate::seastacks::foam_name(v, l), crate::seastacks::foam_mesh(v, l))));
+            }
+        }
+        for v in 0..crate::seastacks::BLOCKS {
+            jobs.push(Box::new(move || (crate::seastacks::block_name(v), crate::seastacks::block_mesh(v))));
+        }
+        jobs.par_iter().map(|j| j()).collect()
+    })
 }
 
 impl Engine {
@@ -463,7 +494,7 @@ impl Engine {
         }
         self.body_stamps = per.into_iter().map(Arc::new).collect();
         self.tree_normals.clear(); // the ground may have changed under them
-        self.snap_pos.lock().unwrap().clear();
+        self.snap_pos.write().unwrap().clear();
         self.terrain.clear_cache();
         self.forest.invalidate();
     }
@@ -1011,19 +1042,24 @@ impl Engine {
 
     /// Position of an entity in the frame of body `b` (the body it is on).
     fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
-        let site = &self.sites[b];
+        Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
+    fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Vec<Stamp>>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
+        let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if e.snap_to_ground {
             // (kept per entity; the ground is the same one while its data and stamps are the same allocations)
-            let ground = std::sync::Arc::as_ptr(&self.cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&self.body_stamps[b]) as usize).rotate_left(17);
-            let mut kept = self.snap_pos.lock().unwrap();
-            if let Some((at, body, g, p)) = kept.get(&e.id)
+            let ground = std::sync::Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&stamps[b]) as usize).rotate_left(17);
+            if let Some((at, body, g, p)) = snap_pos.read().unwrap().get(&e.id)
                 && *at == e.position && *body == b && *g == ground {
                     return *p;
                 }
             let dir = site.dir(x, z);
-            let h = self.cosmos.bodies[b].data.height_dir(dir, &self.body_stamps[b]) as f64;
+            let h = cosmos.bodies[b].data.height_dir(dir, &stamps[b]) as f64;
             let p = dir * (site.radius + h + y);
+            let mut kept = snap_pos.write().unwrap();
             // (entities come and go: start again rather than keep the places of those that are gone)
             if kept.len() > 200_000 {
                 kept.clear();
@@ -1104,6 +1140,12 @@ impl Engine {
     }
 
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
+        {
+            static START: std::sync::Once = std::sync::Once::new();
+            START.call_once(|| {
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+            });
+        }
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
@@ -1441,61 +1483,119 @@ impl Engine {
         let list: Vec<Entity> = std::mem::take(&mut self.scripts.ctx.borrow_mut().entities);
         let mut extra = vec![];
         let mut regen: Vec<(String, crate::treegen::Mesh)> = vec![];
-        for e in &list {
-            let bi = self.body_or_home(&e.body);
-            let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
-            let wp = self.entity_body_pos(e, bi);
-            if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
-                let (ex, eu, ez) = self.sites[bi].axes_at(wp);
-                let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
-                let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
-            }
-            if let Some(sp) = e.mesh.strip_prefix("tree:") {
-                if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
-                    if bi == fb {
-                        let lp = (site_frame.transpose() * (wp - site_origin)).as_vec3();
-                        // Entities resting on the ground follow its slope (cached: recomputed only when moved).
-                        let mut tilt = glam::Vec2::ZERO;
-                        if e.snap_to_ground {
-                            let n = match self.tree_normals.get(&e.id) {
-                                Some((at, n)) if *at == e.position => *n,
-                                _ => {
-                                    let n = self.cosmos.bodies[bi].data.normal_dir(wp.normalize(), &self.body_stamps[bi], 1.0);
-                                    self.tree_normals.insert(e.id, (e.position, n));
-                                    n
-                                }
-                            };
-                            let nl = (site_frame.transpose() * n.as_dvec3()).as_vec3();
-                            tilt = glam::Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
-                        }
-                        extra.push(crate::forest::Instance::tilted(lp, ai as u32, (e.rotation[0] / 360.0).rem_euclid(1.0), e.scale[1], tilt));
+        // Most entities are plain placed meshes (a town is tens of thousands of building parts): where each stands
+        // and its matrix are worked out on all cores; the others (trees, meshes not made yet) one by one after.
+        enum Quick {
+            Skip,
+            Slow,
+            Draw(Option<renderer::LightGpu>, EntityDraw),
+        }
+        let quick: Vec<Quick> = {
+            use rayon::prelude::*;
+            let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
+            let frames = &frames;
+            list.par_iter()
+                .with_min_len(256)
+                .map(|e| {
+                    if e.mesh.starts_with("tree:") {
+                        return Quick::Slow;
                     }
-                    continue;
+                    let mesh = match anim.get(&e.id) {
+                        Some(i) if i.mesh == e.mesh => i.range,
+                        _ => match meshes.get(&e.mesh) {
+                            Some(m) => *m,
+                            None => return Quick::Slow,
+                        },
+                    };
+                    let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
+                    let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
+                    let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
+                    let (ex, eu, ez) = sites[bi].axes_at(wp);
+                    let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                        let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                        let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                        crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
+                    });
+                    let rel = (b2r * wp + center).as_vec3();
+                    if rel.length() > 400_000.0 {
+                        // (too far to draw; its light still counts, as before)
+                        return match light {
+                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0 }, gpu: EntGpu::zeroed() }),
+                            None => Quick::Skip,
+                        };
+                    }
+                    let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                    let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
+                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } })
+                })
+                .collect()
+        };
+        for (e, q) in list.iter().zip(quick) {
+            match q {
+                Quick::Skip => {}
+                Quick::Draw(light, draw) => {
+                    lights.extend(light);
+                    if draw.mesh.index_count > 0 {
+                        ents.push(draw);
+                    }
                 }
-            }
-            let mesh = match self.anims.inst.get(&e.id) {
-                Some(i) if i.mesh == e.mesh => i.range,
-                _ => {
-                    let Some(m) = self.mesh_for(&e.mesh) else {
-                        if e.mesh.starts_with("arch:") && !regen.iter().any(|(n, _)| *n == e.mesh) && regen.len() < 256 {
-                            if let Some(m) = crate::architect::kit::from_data(&e.data) {
-                                regen.push((e.mesh.clone(), m));
+                Quick::Slow => {
+                let bi = self.body_or_home(&e.body);
+                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
+                let wp = self.entity_body_pos(e, bi);
+                if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                    let (ex, eu, ez) = self.sites[bi].axes_at(wp);
+                    let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                    lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if let Some(sp) = e.mesh.strip_prefix("tree:") {
+                    if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
+                        if bi == fb {
+                            let lp = (site_frame.transpose() * (wp - site_origin)).as_vec3();
+                            // Entities resting on the ground follow its slope (cached: recomputed only when moved).
+                            let mut tilt = glam::Vec2::ZERO;
+                            if e.snap_to_ground {
+                                let n = match self.tree_normals.get(&e.id) {
+                                    Some((at, n)) if *at == e.position => *n,
+                                    _ => {
+                                        let n = self.cosmos.bodies[bi].data.normal_dir(wp.normalize(), &self.body_stamps[bi], 1.0);
+                                        self.tree_normals.insert(e.id, (e.position, n));
+                                        n
+                                    }
+                                };
+                                let nl = (site_frame.transpose() * n.as_dvec3()).as_vec3();
+                                tilt = glam::Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
                             }
+                            extra.push(crate::forest::Instance::tilted(lp, ai as u32, (e.rotation[0] / 360.0).rem_euclid(1.0), e.scale[1], tilt));
                         }
                         continue;
-                    };
-                    m
+                    }
                 }
-            };
-            let rel = (b2r * wp + center).as_vec3();
-            if rel.length() > 400_000.0 {
-                continue;
+                let mesh = match self.anims.inst.get(&e.id) {
+                    Some(i) if i.mesh == e.mesh => i.range,
+                    _ => {
+                        let Some(m) = self.mesh_for(&e.mesh) else {
+                            if e.mesh.starts_with("arch:") && !regen.iter().any(|(n, _)| *n == e.mesh) && regen.len() < 256 {
+                                if let Some(m) = crate::architect::kit::from_data(&e.data) {
+                                    regen.push((e.mesh.clone(), m));
+                                }
+                            }
+                            continue;
+                        };
+                        m
+                    }
+                };
+                let rel = (b2r * wp + center).as_vec3();
+                if rel.length() > 400_000.0 {
+                    continue;
+                }
+                let (ex, eu, ez) = self.sites[bi].axes_at(wp);
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+                }
             }
-            let (ex, eu, ez) = self.sites[bi].axes_at(wp);
-            let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-            let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-            ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -1552,23 +1652,9 @@ impl Engine {
                 self.renderer.add_entity_meshes(&meshes);
             }
             if (!list.is_empty() || !stacks.is_empty()) && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0, false)) {
-                let mut meshes: Vec<(String, crate::treegen::Mesh)> = vec![];
-                for l in 0..2 {
-                    for v in 0..crate::arches::VARIANTS {
-                        meshes.push((crate::arches::mesh_name(v, l, false), crate::arches::mesh(v, l, false)));
-                    }
-                    for v in crate::arches::SEA_VARIANTS {
-                        meshes.push((crate::arches::mesh_name(v, l, true), crate::arches::mesh(v, l, true)));
-                    }
-                    for v in 0..crate::seastacks::VARIANTS {
-                        meshes.push((crate::seastacks::mesh_name(v, l), crate::seastacks::mesh(v, l)));
-                        meshes.push((crate::seastacks::foam_name(v, l), crate::seastacks::foam_mesh(v, l)));
-                    }
-                }
-                for v in 0..crate::seastacks::BLOCKS {
-                    meshes.push((crate::seastacks::block_name(v), crate::seastacks::block_mesh(v)));
-                }
-                self.renderer.add_entity_meshes(&meshes);
+                // (made on a thread of their own since the first frame: see rock_meshes)
+                let meshes = rock_meshes();
+                self.renderer.add_entity_meshes(meshes);
             }
             // (the surf round the stacks, water.wgsl: the nearest, with the piers of the sea arches; and how high the
             // spray wets the rock, with the wind that raises the swell)
