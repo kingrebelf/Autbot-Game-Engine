@@ -60,6 +60,9 @@ impl Default for Widget {
     }
 }
 
+/// Seconds over which a timed widget fades away at the end of its time.
+const FADE_OUT: f32 = 0.35;
+
 #[derive(Default)]
 pub struct GameUi {
     pub widgets: BTreeMap<String, Widget>,
@@ -186,6 +189,7 @@ impl GameUi {
         let mut list: Vec<&Widget> = self.widgets.values().filter(|w| w.visible).collect();
         list.sort_by_key(|w| w.layer);
         for w in list {
+            let first = out.len();
             let cw = (crate::ui::text_scale(height) * 8.0 * w.scale).round().max(4.0);
             let lh = cw * 1.25;
             let lines: Vec<Vec<crate::prompts::Seg>> = w.text.lines().map(|l| crate::prompts::parse(l, input, fam)).collect();
@@ -248,6 +252,11 @@ impl GameUi {
             for (line, h) in lines.iter().zip(&line_h) {
                 crate::prompts::draw(line, tx, ly, *h, cw, tcol, w.kind == "bar", shadow, out);
                 ly += h;
+            }
+            // something on a timer (a toast) fades and sinks a little as it goes
+            if w.seconds > 0.0 && w.seconds < FADE_OUT {
+                let t = uikit::ease(w.seconds / FADE_OUT);
+                uikit::fade(&mut out[first..], t, 0.0, (1.0 - t) * cw * 0.6);
             }
         }
         // leave room for the engine's own HUD in the glyph buffer
