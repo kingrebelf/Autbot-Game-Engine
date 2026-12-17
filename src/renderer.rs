@@ -2793,10 +2793,12 @@ impl Renderer {
                     self.perf.gpu_mark_rp(&mut pass, "veg far");
                 }
                 pass.set_pipeline([&self.p_veg_pre, &self.p_veg_equal, &self.p_veg][stage]);
-                for a in 0..self.lod_ranges.len() {
-                    for l in 0..self.lod_ranges[a].len() {
+                // (the nearest level of every kind first, then the next: roughly front to back, so the depth test
+                // throws out most of what lies behind before its cut-out is read; the picture does not depend on the order)
+                for l in 0..4 {
+                    for a in 0..self.lod_ranges.len() {
                         let slot = a * 4 + l;
-                        if args_live[slot * 5] == 0 || (l < pre) != (stage < 2) {
+                        if l >= self.lod_ranges[a].len() || args_live[slot * 5] == 0 || (l < pre) != (stage < 2) {
                             continue;
                         }
                         pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
