@@ -2682,7 +2682,7 @@
   "wave": 3,
   "queue": 158,
   "folder": "04.04 Defensive - weapon emplacements (no operator)/Mounted Machine Gun",
-  "status": "parked: guns (awaiting Ben)",
+  "status": "queued",
   "first_style": "modern"
  },
  {
@@ -2699,7 +2699,7 @@
   "wave": 3,
   "queue": 159,
   "folder": "04.04 Defensive - weapon emplacements (no operator)/Cannon",
-  "status": "parked: guns (awaiting Ben)",
+  "status": "queued",
   "first_style": "modern"
  },
  {
@@ -2733,7 +2733,7 @@
   "wave": 3,
   "queue": 161,
   "folder": "04.04 Defensive - weapon emplacements (no operator)/Mortar, Artillery Piece",
-  "status": "parked: guns (awaiting Ben)",
+  "status": "queued",
   "first_style": "modern"
  },
  {
@@ -2750,7 +2750,7 @@
   "wave": 3,
   "queue": 162,
   "folder": "04.04 Defensive - weapon emplacements (no operator)/Anti-air Gun, Flak",
-  "status": "parked: guns (awaiting Ben)",
+  "status": "queued",
   "first_style": "modern"
  },
  {
@@ -2767,7 +2767,7 @@
   "wave": 3,
   "queue": 163,
   "folder": "04.04 Defensive - weapon emplacements (no operator)/Missile Launcher Pod",
-  "status": "parked: guns (awaiting Ben)",
+  "status": "queued",
   "first_style": "modern"
  },
  {
