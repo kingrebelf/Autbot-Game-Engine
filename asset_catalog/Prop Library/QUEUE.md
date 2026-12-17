@@ -157,7 +157,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 136 | Valve Wheel | P2 | yes | 04.01 Inputs - interactables/Valve Wheel | assigned to own thread 2026-12-16 |
 | 137 | Crank, Winch Handle | P2 | yes | 04.01 Inputs - interactables/Crank, Winch Handle | BUILT v1.0 (modern): wall crank, hand winch (cable drum, ratchet + pawl, hook), worm gearbox crank; clean/worn/damaged, LOD0-2, UCX, Autbot |
 | 138 | Keypad, Card Reader, Scanner | P2 |  | 04.01 Inputs - interactables/Keypad, Card Reader, Scanner | assigned to own thread 2026-12-16 |
-| 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | assigned to own thread 2026-12-16 |
+| 139 | Dial, Combination Lock | P2 | yes | 04.01 Inputs - interactables/Dial, Combination Lock | BUILT v1.0 (modern): safe dial + 3-spoke handle, 3-wheel combination padlock, door plate dial + lever; clean/worn/damaged, LOD0-2, UCX, Autbot; damaged placeholder |
 | 140 | Rotary, Slider Console | P2 | yes | 04.01 Inputs - interactables/Rotary, Slider Console | assigned to own thread 2026-12-16 |
 | 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | BUILT (modern: bascule leaf + ped lift bridge v1.0; damaged state placeholder) |
 | 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | BUILT v1.0 (modern): straight 2m, curve 90, incline, drive end, idler end, legs 850/1250; damaged placeholder |
