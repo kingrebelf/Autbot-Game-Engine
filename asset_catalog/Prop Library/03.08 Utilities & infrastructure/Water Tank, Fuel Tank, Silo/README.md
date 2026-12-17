@@ -6,7 +6,7 @@
 - Animated: no
 - First style to build: modern (then medieval / modern / scifi_hard as needed)
 - States to consider: clean, worn, damaged, destroyed (debris), open/closed, on/off, lit/unlit - whichever apply
-- Status: QUEUED
+- Status: Water tank, fuel tank + bund, silo and IBC BUILT v1.2 (modern), damaged state is a placeholder (fix notes in the package README). Package on Max: Prop Library/03.08 Utilities Prop Library/<folder>/modern/ infrastructure/Water Tank, Fuel Tank, Silo/modern/
 
 ## Folder layout when built
 `<style>/` per style tag, e.g. `modern/`, each with: `<id>.glb` (full PBR), `<id>_LOD1.glb`, `<id>_LOD2.glb`,

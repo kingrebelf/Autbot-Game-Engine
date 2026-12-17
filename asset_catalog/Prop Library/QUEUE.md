@@ -149,7 +149,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 128 | Water Source | P2 | yes | 03.08 Utilities & infrastructure/Water Source | BUILT v1.2 (modern): hand pump + well cap, yard hydrant, wall tap + hose, drinking fountain; damaged placeholder |
 | 129 | Generator, Power Source | P2 | yes | 03.08 Utilities & infrastructure/Generator, Power Source | BUILT v1.2 (modern): portable, enclosed diesel, battery bank; damaged tank dent/battery crust placeholder |
 | 130 | Fuse Box, Breaker Panel | P2 | yes | 03.08 Utilities & infrastructure/Fuse Box, Breaker Panel | BUILT v1.1 (modern): breaker panel, isolator, ceramic fuse board; damaged cracked holder placeholder |
-| 131 | Water Tank, Fuel Tank, Silo | P2 |  | 03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo | queued |
+| 131 | Water Tank, Fuel Tank, Silo | P2 |  | 03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo | BUILT v1.2 (modern): water tank, fuel tank + bund, silo, IBC; damaged placeholder |
 | 132 | Electric Hazard | P2 |  | 03.09 Hazards/Electric Hazard | BUILT v1.2 (junction box, transformer, cable drop); puddle PARKED |
 | 133 | Toxic, Acid Puddle Host, Leaking Barrel | P2 |  | 03.09 Hazards/Toxic, Acid Puddle Host, Leaking Barrel | BUILT v1.2 (modern): steel drum, HDPE drum, spill pallet, toxic + acid puddles; damaged placeholder |
 | 134 | Steam Vent | P2 | yes | 03.09 Hazards/Steam Vent | BUILT v1.0 (modern): floor grate, wall valve with handwheel, broken flange joint x clean/worn/damaged |

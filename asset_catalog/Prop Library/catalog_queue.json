@@ -2223,7 +2223,7 @@
   "wave": 3,
   "queue": 131,
   "folder": "03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo",
-  "status": "queued",
+  "status": "BUILT v1.2 (modern): water tank, fuel tank + bund, silo, IBC; damaged placeholder",
   "first_style": "modern"
  },
  {
