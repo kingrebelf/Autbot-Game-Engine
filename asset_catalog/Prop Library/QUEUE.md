@@ -162,7 +162,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 141 | Drawbridge | P2 | yes | 04.02 Transport & movement mechanisms/Drawbridge | BUILT (modern: bascule leaf + ped lift bridge v1.0; damaged state placeholder) |
 | 142 | Conveyor Belt | P2 | yes | 04.02 Transport & movement mechanisms/Conveyor Belt | BUILT v1.0 (modern): straight 2m, curve 90, incline, drive end, idler end, legs 850/1250; damaged placeholder |
 | 143 | Cable Car, Gondola | P2 | yes | 04.02 Transport & movement mechanisms/Cable Car, Gondola | assigned to own thread 2026-12-16 |
-| 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | assigned to own thread 2026-12-16 |
+| 144 | Mine Cart + Rails | P2 | yes | 04.02 Transport & movement mechanisms/Mine Cart + Rails | BUILT v1.0 (modern): cart, straight 2m/1m, curve L/R, switch L/R with lever, buffer stop; damaged rails placeholder |
 | 145 | Escalator, Travelator | P2 | yes | 04.02 Transport & movement mechanisms/Escalator, Travelator | assigned to own thread 2026-12-16 |
 | 146 | Dumbwaiter, Freight Hoist | P2 | yes | 04.02 Transport & movement mechanisms/Dumbwaiter, Freight Hoist | assigned to own thread 2026-12-16 |
 | 147 | Zipline Anchor + Trolley | P2 | yes | 04.02 Transport & movement mechanisms/Zipline Anchor + Trolley | assigned to own thread 2026-12-16 |
