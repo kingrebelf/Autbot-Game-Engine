@@ -40,7 +40,11 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup) {
+/// The five packed texture arrays: bark and other surfaces, leaves, ground, impostors, impostor depth.
+type Packed = [TexArray; 5];
+
+/// Generate every procedural texture and pack it for upload (some 300 core-seconds).
+fn generate(archs: &[Archetype]) -> Packed {
     let t0 = std::time::Instant::now();
     let ((surf_layers, leaf_layers), ground_layers) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE)), || crate::groundtex::build_ground(1024));
     let t1 = t0.elapsed().as_secs_f32();
@@ -63,6 +67,118 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         t2 - t1,
         t0.elapsed().as_secs_f32() - t2
     );
+    [surf, leaf, ground, imp, impc]
+}
+
+/// The packed textures on disk. They depend on the engine's source alone (no setting, no seed), and generating
+/// them is most of the engine's start-up (12 s on 36 busy cores), so they are kept in `cache/` beside the
+/// executable under a name that carries a fingerprint of the source (build.rs): a new build makes new ones and
+/// removes the old file. `AUTBOT_TEXTURE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
+mod cache {
+    use super::{Packed, TexArray};
+    use std::io::{Read, Write};
+    use std::path::PathBuf;
+
+    const MAGIC: &[u8; 8] = b"AUTBTEX1";
+
+    fn dir() -> Option<PathBuf> {
+        if std::env::var("AUTBOT_TEXTURE_CACHE").is_ok_and(|v| v == "0") || std::env::var("AUTBOT_DUMP_TEXTURES").is_ok() || cfg!(test) {
+            return None;
+        }
+        if let Ok(d) = std::env::var("AUTBOT_CACHE_DIR") {
+            return Some(PathBuf::from(d));
+        }
+        Some(std::env::current_exe().ok()?.parent()?.join("cache"))
+    }
+
+    fn file(dir: &std::path::Path) -> PathBuf {
+        dir.join(format!("textures-{}.bin", env!("AUTBOT_SRC_HASH")))
+    }
+
+    pub fn load() -> Option<std::sync::Arc<Packed>> {
+        let mut f = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(file(&dir()?)).ok()?);
+        let mut head = [0u8; 8];
+        f.read_exact(&mut head).ok()?;
+        if &head != MAGIC {
+            return None;
+        }
+        let u32s = |f: &mut dyn Read| -> Option<u32> {
+            let mut b = [0u8; 4];
+            f.read_exact(&mut b).ok()?;
+            Some(u32::from_le_bytes(b))
+        };
+        let mut out = vec![];
+        for _ in 0..5 {
+            let (size, layers, mips, la, lb) = (u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)? as usize, u32s(&mut f)? as usize);
+            // (a damaged file must not ask for the machine's memory)
+            if la > 1 << 30 || lb > 1 << 30 {
+                return None;
+            }
+            let (mut a, mut b) = (vec![0u8; la], vec![0u8; lb]);
+            f.read_exact(&mut a).ok()?;
+            f.read_exact(&mut b).ok()?;
+            out.push(TexArray { size, layers, mips, a, b });
+        }
+        // (the end mark: a file cut short by a full disk or a killed engine is not used)
+        let mut tail = [0u8; 8];
+        f.read_exact(&mut tail).ok()?;
+        if &tail != MAGIC {
+            return None;
+        }
+        Some(std::sync::Arc::new(out.try_into().ok()?))
+    }
+
+    /// Written on a thread of its own, to a temporary name first: the engine does not wait for the disk.
+    pub fn save(t: std::sync::Arc<Packed>) {
+        let Some(dir) = dir() else { return };
+        std::thread::spawn(move || {
+            let write = || -> std::io::Result<()> {
+                std::fs::create_dir_all(&dir)?;
+                // older builds' textures, and what a killed engine left behind
+                for e in std::fs::read_dir(&dir)?.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with("textures-") && (name.ends_with(".bin") || name.ends_with(".tmp")) {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+                let dst = file(&dir);
+                let tmp = dst.with_extension(format!("{}.tmp", std::process::id()));
+                let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+                f.write_all(MAGIC)?;
+                for x in t.iter() {
+                    for v in [x.size, x.layers, x.mips, x.a.len() as u32, x.b.len() as u32] {
+                        f.write_all(&v.to_le_bytes())?;
+                    }
+                    f.write_all(&x.a)?;
+                    f.write_all(&x.b)?;
+                }
+                f.write_all(MAGIC)?;
+                f.flush()?;
+                drop(f);
+                std::fs::rename(&tmp, &dst)
+            };
+            match write() {
+                Ok(()) => log::info!("procedural textures kept in {}", file(&dir).display()),
+                Err(e) => log::info!("procedural textures not kept ({e}); they will be generated again next time"),
+            }
+        });
+    }
+}
+
+pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let t0 = std::time::Instant::now();
+    let packed: std::sync::Arc<Packed> = match cache::load() {
+        Some(t) => {
+            log::info!("procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; read from the cache in {:.2}s", t[0].layers, t[1].layers, t[2].layers, t[3].layers, t0.elapsed().as_secs_f32());
+            t
+        }
+        None => {
+            let t = std::sync::Arc::new(generate(archs));
+            cache::save(t.clone());
+            t
+        }
+    };
+    let [surf, leaf, ground, imp, impc] = &*packed;
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("veg aniso"),
         address_mode_u: wgpu::AddressMode::Repeat,

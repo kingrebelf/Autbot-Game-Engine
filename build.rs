@@ -1,7 +1,36 @@
 //! Gives the Windows executable the Autbot icon and file details. A missing resource compiler only
 //! costs the icon in Explorer; the build carries on.
 
+/// A fingerprint of the engine's source, for caches of what it generates (the procedural textures): FNV-1a over
+/// every file under src/, in name order.
+fn source_hash() -> u64 {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else { out.push(p) }
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(std::path::Path::new("src"), &mut files);
+    files.sort();
+    let mut h: u64 = 0xcbf29ce484222325;
+    for f in files {
+        for b in f.to_string_lossy().replace('\\', "/").bytes().chain(std::fs::read(&f).unwrap_or_default()) {
+            // (line endings differ between checkouts of the same source)
+            if b == b'\r' {
+                continue;
+            }
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    h
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rustc-env=AUTBOT_SRC_HASH={:016x}", source_hash());
     println!("cargo:rerun-if-changed=assets/branding/autbot.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();

@@ -374,28 +374,35 @@ pub fn find_trees_in(e: &Engine, circles: &[(DVec3, f64)]) -> Vec<Found> {
             }
         }
     }
-    let mut out = vec![];
-    for (key, near) in tiles {
-        let geo = e.forest.geo_of(key);
-        let tile = e.forest.tile_now(key, &data, &stamps);
-        for inst in tile.iter() {
-            let arch = inst.arch();
-            if !choppable(e, arch) {
-                continue;
+    // (each tile is generated from the terrain: the tiles are independent, so they go over all cores.
+    // Clearing the ground of a town touches thousands of them and was most of the time to build one.)
+    use rayon::prelude::*;
+    let (forest, archs) = (&e.forest, &e.archetypes);
+    let tiles: Vec<(TileKey, Vec<usize>)> = tiles.into_iter().collect();
+    let per_tile: Vec<Vec<Found>> = tiles
+        .par_iter()
+        .map(|(key, near)| {
+            let key = *key;
+            let geo = forest.geo_of(key);
+            let tile = forest.tile_now(key, &data, &stamps);
+            let mut out = vec![];
+            for inst in tile.iter() {
+                let arch = inst.arch();
+                let Some(sp) = archs.get(arch as usize).map(|a| &a.species).filter(|sp| sp.form.is_tree() && sp.form != Form::Pads) else { continue };
+                let pos = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
+                let hit = near.iter().map(|ci| circles[*ci]).find_map(|(center, radius)| {
+                    let up = center.normalize_or_zero();
+                    let d = pos - center;
+                    let dist = (d - up * d.dot(up)).length();
+                    (dist <= radius).then_some(dist)
+                });
+                let Some(dist) = hit else { continue };
+                out.push(Found { key, q: qpos(inst.pos), inst: *inst, pos, dist, species: sp.name.to_string(), trunk_r: sp.trunk_radius * inst.scale(), height: sp.height * inst.scale() });
             }
-            let pos = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
-            let hit = near.iter().map(|ci| circles[*ci]).find_map(|(center, radius)| {
-                let up = center.normalize_or_zero();
-                let d = pos - center;
-                let dist = (d - up * d.dot(up)).length();
-                (dist <= radius).then_some(dist)
-            });
-            let Some(dist) = hit else { continue };
-            let sp = &e.archetypes[arch as usize].species;
-            out.push(Found { key, q: qpos(inst.pos), inst: *inst, pos, dist, species: sp.name.to_string(), trunk_r: sp.trunk_radius * inst.scale(), height: sp.height * inst.scale() });
-        }
-    }
-    out
+            out
+        })
+        .collect();
+    per_tile.into_iter().flatten().collect()
 }
 
 pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<Found> {
