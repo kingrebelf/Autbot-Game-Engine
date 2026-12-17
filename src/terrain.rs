@@ -455,7 +455,7 @@ impl Terrain {
             let done: Vec<(f32, f32, u32)> = {
                 use rayon::prelude::*;
                 let tarns = &self.tarns;
-                pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect()
+                crate::engine::frame_pool().install(|| pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect())
             };
             for ((key, _, _), b) in pending.iter().zip(done) {
                 self.bounds_insert(*key, b);

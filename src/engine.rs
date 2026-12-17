@@ -245,10 +245,21 @@ fn round3(v: DVec3) -> [f64; 3] {
 
 type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, ([f32; 3], usize, usize, DVec3)>>;
 
+/// The frame's own worker threads. Work the frame waits for runs here and not on rayon's shared pool: a thread that
+/// waits there takes other queued jobs meanwhile (a forest tile, a town's ground: tens of milliseconds), and the frame
+/// stops for as long as that job takes.
+pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+    })
+}
+
 /// The meshes of the sandstone arches, sea arches, sea stacks and their fallen blocks: every variant at both levels
 /// of detail. Making them takes over a second on one core, and it used to happen in the frame that first came near
 /// one (a 1.2 s stop in a fast flight). They are made once per process, on all cores, on a thread started with the
-/// first frame; a frame that needs them before they are done waits for that thread.
+/// engine; a frame that needs them before they are done waits for that thread.
 fn rock_meshes() -> &'static Vec<(String, crate::treegen::Mesh)> {
     static MESHES: std::sync::OnceLock<Vec<(String, crate::treegen::Mesh)>> = std::sync::OnceLock::new();
     MESHES.get_or_init(|| {
@@ -278,6 +289,14 @@ impl Engine {
     /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
     /// anyway; otherwise the default world (`Universe::new_world`).
     pub fn new(renderer: Renderer, settings: Settings, archetypes: Vec<Archetype>, forest: Forest, plain: bool) -> Self {
+        {
+            // (the rock meshes, see rock_meshes: started here, before the start scene is built, so that they are
+            // ready long before the first flight reaches an arch)
+            static START: std::sync::Once = std::sync::Once::new();
+            START.call_once(|| {
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+            });
+        }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
         let universe = if plain { Universe::default_system(s, r) } else { Universe::new_world(s, r, settings.water_level) };
         let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
@@ -1140,12 +1159,6 @@ impl Engine {
     }
 
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
-        {
-            static START: std::sync::Once = std::sync::Once::new();
-            START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
-            });
-        }
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
@@ -1494,7 +1507,7 @@ impl Engine {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
-            list.par_iter()
+            frame_pool().install(|| list.par_iter()
                 .with_min_len(256)
                 .map(|e| {
                     if e.mesh.starts_with("tree:") {
@@ -1528,7 +1541,7 @@ impl Engine {
                     let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
                     Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } })
                 })
-                .collect()
+                .collect())
         };
         for (e, q) in list.iter().zip(quick) {
             match q {
