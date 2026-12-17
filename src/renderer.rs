@@ -1956,6 +1956,9 @@ impl Renderer {
         self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
+        // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
+        // the parts that moved, so a rebuild must not bring back their first pose)
+        self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
     }
 
     /// The distance-field font atlas (src/uikit.rs).

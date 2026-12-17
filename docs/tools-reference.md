@@ -1246,6 +1246,126 @@ No parameters.
 
 Returns: `{result}`
 
+## vehicles
+
+### `vehicle_list`
+
+Vehicle models the mounted BeamNG mods offer (with their configurations) and the vehicles spawned. Mods are found in mods/ and vehicles/ beside the engine, BeamNG's own mods folder and a BeamNG installation (for the stock parts mods use).
+
+No parameters.
+
+Returns: `{models: [{model, name, brand, type, configs, default_config}], mounted, spawned, driving}`
+
+### `vehicle_mount`
+
+Mount BeamNG content: a mod .zip, an unpacked vehicle folder, a folder of mods, or a BeamNG installation folder (its content/vehicles supplies the stock parts, tyres and textures mods rely on).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | File or folder on this machine. |
+
+Returns: `{files_added, models}`
+
+### `vehicle_spawn`
+
+Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configuration and simulated as a soft body (nodes and beams) under the vehicle physics profile. Default: the first model, its default configuration, 7 m in front of the player.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. |
+| `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
+| `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
+| `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
+| `name` | string | no | A name for it. |
+| `drive` | boolean | no | Put the player in the driver's seat. |
+
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}`
+
+### `vehicle_info`
+
+What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
+
+### `vehicle_state`
+
+Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one; with several and none driven, all of them). |
+
+### `vehicle_control`
+
+Drive a vehicle as an agent: pedals, steering and gear. Values stay until changed. Controlling the player's car takes it over.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `throttle` | number | no | 0-1. Range 0 to 1. |
+| `brake` | number | no | 0-1. Held at a standstill with automatic gears, it selects reverse. Range 0 to 1. |
+| `steer` | number | no | -1 (left) to 1 (right). Range -1 to 1. |
+| `handbrake` | number | no | 0-1. Range 0 to 1. |
+| `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
+| `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+
+Returns: `{id, controls}`
+
+### `vehicle_drive`
+
+Put the player in the driver's seat of a vehicle (the nearest within 12 m by default) with a chase camera, or get out with exit. Keys: W/S throttle and brake, A/D steer, Space handbrake, V in and out, R reset.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `exit` | boolean | no | Get out. |
+
+### `vehicle_reset`
+
+Repair a vehicle (every dent and break undone) and stand it upright where it is, or where it was spawned with here: false.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `here` | boolean | no | true (default): where it is; false: where it was spawned. |
+
+### `vehicle_remove`
+
+Remove a vehicle, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `all` | boolean | no | Every vehicle. |
+
+### `set_vehicle_physics`
+
+Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, bending, parts breaking off, burst tyres), durable (same handling, no damage), arcade (no damage, more grip, assists) or off; and/or change any field.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `profile` | string | no | softbody, durable, arcade or off. One of: softbody, durable, arcade, off. |
+| `damage` | boolean | no | Beams bend for good when pushed past their limit (dents). |
+| `breaking` | boolean | no | Beams snap (parts come off, wheels break away). |
+| `damage_scale` | number | no | Multiplies the force it takes to dent and to break: 2 = twice as tough. Range 0.01 to 100. |
+| `grip` | number | no | Multiplies tyre friction. Range 0.1 to 5. |
+| `abs` | boolean | no | Anti-lock brakes. |
+| `tcs` | boolean | no | Traction control. |
+| `auto_gearbox` | boolean | no | Automatic gear changes. |
+| `steering_assist` | boolean | no | Less steering lock and slower steering at speed (as BeamNG does for keyboards). |
+| `ground_friction` | number | no | Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1). Range 0.01 to 3. |
+| `aero` | number | no | Multiplies air drag and lift. Range 0 to 10. |
+| `rate` | number | no | Simulation steps per second (2000 like BeamNG). Range 500 to 8000. |
+
+### `describe_vehicle_physics`
+
+The active vehicle physics profile and every profile with its settings.
+
+No parameters.
+
 ## saves
 
 ### `save_game`

@@ -38,6 +38,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   muted colours gain a little more than vivid ones, shadows lean cool and highlights warm. Default sharpening is
   gentler (0.4), which removes halos round leaves and branches.
 
+### Vehicles: BeamNG mods with soft-body physics
+- BeamNG.drive vehicle mods load as they are: drop the `.zip` in `mods/` (BeamNG's own mods folder and installation
+  are found too). The engine reads the jbeam parts, `.pc` configurations, Collada meshes, materials and paint.
+- Cars are soft bodies like BeamNG's (nodes and beams at 2000 Hz): panels dent, parts snap off, tyres burst. Handling
+  comes from the mod's own tyres, suspension, engine and gearbox.
+- Each game picks a vehicle physics profile: `softbody` (default), `durable` (no damage), `arcade` or `off`.
+- Console `cars`, `car`, `drive`; V gets in and out, R repairs. Agents get 11 `vehicle_*` tools. See docs/VEHICLES.md.
+
 ### PlayStation and Xbox controllers, button prompts
 - The engine tells Xbox, PlayStation (DualSense, DualShock 4) and Nintendo pads apart and shows their own buttons:
   a blue cross and a pink square on a DualSense, a green A on an Xbox pad.

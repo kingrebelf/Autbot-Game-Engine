@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 118 tools. They are available three ways, with the same names and
+You control a running game engine through 129 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -169,6 +169,18 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `restore {all}`. The player chops with the left mouse button (tool `swing`). Felled trees leave stumps and logs
   that stay after you leave the area and are saved with scenes. Events `tree_felled`, `tree_landed`, `tree_limbed`.
 - Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
+
+## Vehicles (BeamNG mods, soft-body physics)
+- BeamNG vehicle mods load as they are: put the `.zip` in `mods/` (BeamNG's own mods folder and installation are found
+  too, or `vehicle_mount {path}`). `vehicle_list` shows models and configurations; `vehicle_spawn {model?, config?,
+  position?, yaw?, paint?}` builds one from its jbeam parts, `.pc` configuration, Collada meshes and materials.
+- Vehicles are soft bodies like BeamNG's (nodes and beams at 2000 Hz): panels dent, parts snap off, tyres burst.
+  `set_vehicle_physics {profile}` picks `softbody` (default), `durable` (no damage), `arcade` or `off`, plus any field
+  (`damage_scale`, `grip`, `abs`, `tcs`, `auto_gearbox`...). The profile is saved with scenes.
+- Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
+  `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
+  `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- Details: [docs/VEHICLES.md](docs/VEHICLES.md).
 
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time

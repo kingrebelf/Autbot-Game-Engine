@@ -23,6 +23,8 @@ actions (`interact`, `reload`, `open_map`...) and read them from scripts; agents
 | screenshot / hud | `F2` / `F3` | |
 | quicksave / quickload | `F5` / `F9` | |
 | fullscreen | `F11` | |
+| vehicle (get in or out, see [VEHICLES.md](VEHICLES.md)) | `V` | d-pad up |
+| vehicle_reset (repair the car you drive) | `R` | |
 
 In the menu the gamepad's d-pad moves and changes values, `A` / Cross chooses, `B` / Circle or `Menu` / Options
 closes. The triggers are analog: `action_value("primary")` gives how far `RT` / R2 is pulled.

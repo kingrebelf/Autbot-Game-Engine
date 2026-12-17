@@ -1,0 +1,951 @@
+//! Vehicles in the running engine: finding mods, spawning, stepping the soft-body simulation against the
+//! world (ground, water, tree trunks, collider entities), driving with the player's controls, the chase
+//! camera, drawing, events, and the tools and console commands.
+
+use super::assemble::{self, Options};
+use super::def::VehicleDef;
+use super::flex::{self, Visual};
+use super::sim::{Controls, Ground, Obb, PhysicsCfg, Sim, Trunk, PROFILES};
+use super::vfs::Vfs;
+use crate::engine::Engine;
+use crate::renderer::{EntGpu, EntityDraw, MeshRange};
+use glam::{DMat3, DVec3, Mat3, Mat4, Vec3};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub struct Vehicle {
+    pub id: u32,
+    pub name: String,
+    pub model: String,
+    pub config: String,
+    pub body: usize,
+    pub def: Arc<VehicleDef>,
+    pub sim: Sim,
+    pub vis: Visual,
+    pub mesh_name: String,
+    pub range: Option<MeshRange>,
+    pub spawn_at: DVec3,
+    pub spawn_yaw: f64,
+    /// trees near the vehicle (the sim's trunks are these, in order)
+    trees: Vec<crate::destruction::Found>,
+    tree_age: f64,
+    box_age: f64,
+    ground_version: usize,
+    last_energy: f64,
+    pub paints: Vec<[f32; 4]>,
+}
+
+pub struct Vehicles {
+    pub list: Vec<Vehicle>,
+    pub cfg: PhysicsCfg,
+    pub vfs: Vfs,
+    pub mounted: Vec<String>,
+    scanned: bool,
+    pub next_id: u32,
+    pub driving: Option<u32>,
+    cam_yaw: Option<DVec3>,
+    defs: HashMap<String, Arc<VehicleDef>>,
+}
+
+impl Default for Vehicles {
+    fn default() -> Self {
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new() }
+    }
+}
+
+impl Vehicles {
+    pub fn get(&self, id: u32) -> Option<&Vehicle> {
+        self.list.iter().find(|v| v.id == id)
+    }
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Vehicle> {
+        self.list.iter_mut().find(|v| v.id == id)
+    }
+
+    /// Mount a mod zip, a vehicle folder, a folder of mods (BeamNG's `mods` folder) or a BeamNG installation.
+    pub fn mount(&mut self, path: &Path) -> Result<usize, String> {
+        let label = path.display().to_string();
+        if self.mounted.contains(&label) {
+            return Ok(0);
+        }
+        let mut added = 0;
+        if path.is_dir() && !path.join("vehicles").is_dir() && !looks_like_vehicle_dir(path) {
+            // a folder of mods, or a BeamNG installation (content/vehicles/*.zip), or a mods folder with
+            // repo/ and unpacked/
+            let mut dirs = vec![path.to_path_buf()];
+            for sub in ["content/vehicles", "repo", "unpacked"] {
+                if path.join(sub).is_dir() {
+                    dirs.push(path.join(sub));
+                }
+            }
+            for d in dirs {
+                let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for p in entries {
+                    let is_zip = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"));
+                    let is_mod_dir = p.is_dir() && (p.join("vehicles").is_dir() || looks_like_vehicle_dir(&p));
+                    if is_zip || is_mod_dir {
+                        match self.vfs.mount(&p) {
+                            Ok(n) => added += n,
+                            Err(e) => log::warn!("vehicle mod {}: {e}", p.display()),
+                        }
+                    }
+                }
+            }
+        } else {
+            added += self.vfs.mount(path)?;
+        }
+        self.mounted.push(label);
+        self.defs.clear();
+        Ok(added)
+    }
+
+    /// Mount the places mods are kept, once: `mods/` and `vehicles/` beside the engine, the paths in
+    /// `AUTBOT_VEHICLE_MODS` (separated like PATH), and BeamNG's own mods folder and installation if found.
+    pub fn scan(&mut self) {
+        if self.scanned {
+            return;
+        }
+        self.scanned = true;
+        let mut places: Vec<PathBuf> = vec![PathBuf::from("mods"), PathBuf::from("vehicles")];
+        if let Ok(v) = std::env::var("AUTBOT_VEHICLE_MODS") {
+            places.extend(std::env::split_paths(&v));
+        }
+        places.extend(beamng_places());
+        for p in places {
+            if p.exists() {
+                if let Err(e) = self.mount(&p) {
+                    log::warn!("vehicle mods at {}: {e}", p.display());
+                }
+            }
+        }
+    }
+
+    fn def(&mut self, model: &str, config: &str) -> Result<Arc<VehicleDef>, String> {
+        let key = format!("{model}|{config}");
+        if let Some(d) = self.defs.get(&key) {
+            return Ok(d.clone());
+        }
+        let opts = Options { config: (!config.is_empty()).then(|| config.to_string()), ..Default::default() };
+        let d = Arc::new(assemble::assemble(&self.vfs, model, &opts)?);
+        self.defs.insert(key, d.clone());
+        Ok(d)
+    }
+}
+
+fn looks_like_vehicle_dir(p: &Path) -> bool {
+    std::fs::read_dir(p).map(|rd| rd.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("jbeam")))).unwrap_or(false)
+}
+
+/// Where BeamNG keeps mods and its own vehicles on this machine.
+fn beamng_places() -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut user_roots: Vec<PathBuf> = vec![];
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        user_roots.push(PathBuf::from(&l).join("BeamNG").join("BeamNG.drive"));
+        user_roots.push(PathBuf::from(l).join("BeamNG.drive"));
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        let h = PathBuf::from(h);
+        user_roots.push(h.join(".local/share/BeamNG/BeamNG.drive"));
+        user_roots.push(h.join(".local/share/BeamNG.drive"));
+        user_roots.push(h.join("Library/Application Support/BeamNG.drive"));
+    }
+    for r in user_roots {
+        // versioned folders (0.32, 0.33...) and "current"
+        if r.join("mods").is_dir() {
+            out.push(r.join("mods"));
+        }
+        if let Ok(rd) = std::fs::read_dir(&r) {
+            let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join("mods").is_dir()).map(|p| p.join("mods")).collect();
+            v.sort();
+            // the newest version's mods only
+            if let Some(last) = v.pop() {
+                out.push(last);
+            }
+        }
+    }
+    let mut installs: Vec<PathBuf> = vec![];
+    if let Ok(p) = std::env::var("BEAMNG_HOME") {
+        installs.push(PathBuf::from(p));
+    }
+    for steam in ["C:/Program Files (x86)/Steam/steamapps/common/BeamNG.drive", "C:/Program Files/Steam/steamapps/common/BeamNG.drive", "D:/SteamLibrary/steamapps/common/BeamNG.drive", "E:/SteamLibrary/steamapps/common/BeamNG.drive"] {
+        installs.push(PathBuf::from(steam));
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        installs.push(PathBuf::from(h).join(".steam/steam/steamapps/common/BeamNG.drive"));
+    }
+    for i in installs {
+        if i.join("content/vehicles").is_dir() {
+            out.push(i);
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ spawning
+
+fn parse_paint(v: &Value) -> Option<[f32; 4]> {
+    if let Some(s) = v.as_str() {
+        let s = s.trim_start_matches('#');
+        if s.len() == 6 {
+            let c = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok().map(|x| srgb(x as f32 / 255.0));
+            return Some([c(0)?, c(2)?, c(4)?, 1.0]);
+        }
+        return named_paint(s);
+    }
+    let a = v.as_array()?;
+    (a.len() >= 3).then(|| [a[0].as_f64().unwrap_or(0.5) as f32, a[1].as_f64().unwrap_or(0.5) as f32, a[2].as_f64().unwrap_or(0.5) as f32, 1.0])
+}
+
+fn srgb(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn named_paint(s: &str) -> Option<[f32; 4]> {
+    let c = match s.to_lowercase().as_str() {
+        "red" => [0.55, 0.02, 0.02],
+        "blue" => [0.02, 0.08, 0.45],
+        "bayside blue" => [0.03, 0.12, 0.55],
+        "black" => [0.012, 0.012, 0.014],
+        "white" => [0.8, 0.8, 0.8],
+        "silver" => [0.45, 0.46, 0.48],
+        "grey" | "gray" => [0.18, 0.18, 0.19],
+        "yellow" => [0.75, 0.55, 0.02],
+        "green" => [0.03, 0.25, 0.05],
+        "orange" => [0.8, 0.2, 0.01],
+        "purple" => [0.2, 0.03, 0.35],
+        _ => return None,
+    };
+    Some([c[0], c[1], c[2], 1.0])
+}
+
+/// The models the mounted mods offer: {model, name, configs, source}.
+pub fn list_models(e: &mut Engine) -> Vec<Value> {
+    e.vehicles.scan();
+    let vfs = &e.vehicles.vfs;
+    vfs.models()
+        .into_iter()
+        .filter(|m| m != "common")
+        .filter(|m| !assemble::configs(vfs, m).is_empty() || vfs.list(&format!("vehicles/{m}")).iter().any(|f| f.ends_with(".jbeam")))
+        .map(|m| {
+            let info = vfs.read_text(&format!("vehicles/{m}/info.json")).ok().and_then(|t| super::jbeam::parse(&t).ok()).unwrap_or(Value::Null);
+            let name = info.get("Name").and_then(|x| x.as_str()).unwrap_or(&m).to_string();
+            json!({"model": m, "name": name, "brand": info.get("Brand"), "type": info.get("Type"), "configs": assemble::configs(vfs, &m), "default_config": info.get("default_pc")})
+        })
+        .collect()
+}
+
+fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
+    let rt = &e.cosmos.bodies[b];
+    let (site, data, stamps) = (e.sites[b], rt.data.clone(), e.body_stamps[b].clone());
+    move |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64
+}
+
+pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    e.vehicles.scan();
+    let models: Vec<String> = e.vehicles.vfs.models().into_iter().filter(|m| m != "common").collect();
+    if models.is_empty() {
+        return Err("no vehicle mods are mounted: put BeamNG mod zips in the engine's mods/ folder or call vehicle_mount {path}".into());
+    }
+    let want = p.get("model").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let model = if want.is_empty() {
+        models[0].clone()
+    } else {
+        models.iter().find(|m| **m == want).or_else(|| models.iter().find(|m| m.contains(&want))).cloned().ok_or_else(|| format!("no vehicle model '{want}' (mounted: {})", models.join(", ")))?
+    };
+    let config = p.get("config").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let config = if config.is_empty() {
+        String::new()
+    } else {
+        let cs = assemble::configs(&e.vehicles.vfs, &model);
+        cs.iter().find(|c| **c == config).or_else(|| cs.iter().find(|c| c.contains(&config))).cloned().ok_or_else(|| format!("model '{model}' has no configuration '{config}' (configurations: {})", cs.join(", ")))?
+    };
+    let def = e.vehicles.def(&model, &config)?;
+    let fb = e.frame_body;
+    let site = e.sites[fb];
+    // where: [x, z] or in front of the player
+    let (x, z, yaw) = match p.get("position").and_then(Value::as_array) {
+        Some(a) if a.len() >= 2 => {
+            let x = a[0].as_f64().unwrap_or(0.0);
+            let z = if a.len() >= 3 { a[2].as_f64().unwrap_or(0.0) } else { a[1].as_f64().unwrap_or(0.0) };
+            (x, z, p.get("yaw").and_then(Value::as_f64).unwrap_or(0.0))
+        }
+        _ => {
+            let feet = site.to_local(e.player.pos);
+            let (ex, _, ez) = site.axes_at(e.player.pos);
+            let h = e.player.heading;
+            let (hx, hz) = (h.dot(ex), h.dot(ez));
+            let yaw_p = hx.atan2(-hz).to_degrees();
+            (feet.x + hx * 7.0, feet.z + hz * 7.0, p.get("yaw").and_then(Value::as_f64).unwrap_or(yaw_p + 90.0))
+        }
+    };
+    let mut paints = def.paints.clone();
+    if let Some(pv) = p.get("paint") {
+        let list: Vec<Value> = match pv {
+            Value::Array(a) if a.first().is_some_and(|x| !x.is_number()) => a.clone(),
+            other => vec![other.clone()],
+        };
+        let ps: Vec<[f32; 4]> = list.iter().filter_map(parse_paint).collect();
+        if ps.is_empty() {
+            return Err("paint: give '#rrggbb', a colour name (red, bayside blue, black, white, silver...), [r, g, b] in 0-1, or a list of those".into());
+        }
+        paints = ps;
+    }
+    if paints.is_empty() {
+        paints = vec![[0.03, 0.12, 0.55, 1.0]];
+    }
+    let t = std::time::Instant::now();
+    let vis = flex::build(&e.vehicles.vfs, &def, &paints);
+    let build_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let cfg = e.vehicles.cfg.clone();
+    let yaw_r = yaw.to_radians();
+    let mut sim = Sim::new(&def, DVec3::new(x, 0.0, z), yaw_r, &cfg);
+    // stand it on the ground (lowest node 5 cm up)
+    let ground = site_ground(e, fb);
+    let gap = sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
+    sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
+    // parked: handbrake on until someone drives it
+    sim.controls.handbrake = 1.0;
+    let spawn_at = DVec3::new(x, 0.05 - gap, z);
+    let id = e.vehicles.next_id;
+    e.vehicles.next_id += 1;
+    let mesh_name = format!("vehicle:{id}");
+    let range = Some(e.renderer.add_entity_mesh(&mesh_name, &vis.mesh));
+    let name = p.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("{} {id}", def.name));
+    let out = json!({
+        "id": id, "name": name, "model": model, "config": def.config, "title": def.name,
+        "position": [x, spawn_at.y, z], "yaw": yaw,
+        "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
+        "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
+        "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(),
+    });
+    e.vehicles.list.push(Vehicle {
+        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
+        trees: vec![], tree_age: 1e9, box_age: 1e9, ground_version: 0, last_energy: 0.0, paints,
+    });
+    let now = e.time;
+    e.agent.emit(now, "vehicle_spawned", json!({"id": id, "model": out["model"], "config": out["config"]}));
+    Ok(out)
+}
+
+pub fn remove(e: &mut Engine, id: u32) -> Result<(), String> {
+    let i = e.vehicles.list.iter().position(|v| v.id == id).ok_or_else(|| format!("no vehicle {id}"))?;
+    let v = e.vehicles.list.remove(i);
+    if e.vehicles.driving == Some(id) {
+        exit(e);
+    }
+    let gone: std::collections::HashSet<String> = [v.mesh_name].into_iter().collect();
+    let moved = e.renderer.remove_entity_meshes(&gone);
+    e.anims.remap(&moved);
+    remap(&mut e.vehicles, &moved);
+    Ok(())
+}
+
+/// Entity meshes were compacted: follow the ranges.
+pub fn remap(vs: &mut Vehicles, moved: &HashMap<u32, MeshRange>) {
+    for v in vs.list.iter_mut() {
+        if let Some(r) = v.range.as_mut() {
+            if let Some(n) = moved.get(&r.first_index) {
+                *r = *n;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the simulation each frame
+
+pub fn step(e: &mut Engine, dt: f64) {
+    if e.vehicles.list.is_empty() || dt <= 0.0 {
+        return;
+    }
+    let cfg = e.vehicles.cfg.clone();
+    if cfg.profile == "off" {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let fb = e.frame_body;
+    let driving = e.vehicles.driving;
+    let input = if e.console.open { crate::player::Input::default() } else { e.input };
+    let mut list = std::mem::take(&mut e.vehicles.list);
+    let mut events: Vec<(&'static str, Value)> = vec![];
+    let mut tree_hits: Vec<(crate::destruction::Found, f64, DVec3)> = vec![];
+    for v in list.iter_mut().filter(|v| v.body == fb) {
+        let rt = &e.cosmos.bodies[fb];
+        let site = e.sites[fb];
+        let com = v.sim.com;
+        // the ground under it: a grid of heights, rebuilt when the car nears its edge or the terrain changes
+        let version = Arc::as_ptr(&e.body_stamps[fb]) as usize;
+        if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
+            let ground = site_ground(e, fb);
+            let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground);
+            g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
+            v.sim.ground = g;
+            v.ground_version = version;
+        }
+        // gravity from the body's mass, and its air
+        let r = rt.def.radius + com.y;
+        v.sim.gravity = crate::universe::G_CONST * rt.mass * e.settings.gravity_scale as f64 / (r * r);
+        v.sim.air_density = crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64 * (-(com.y.max(0.0)) / 8500.0).exp();
+        // trees and collider entities nearby, refreshed a few times a second
+        let speed = v.sim.com_v.length();
+        v.tree_age += dt;
+        if v.tree_age > 0.2 {
+            v.tree_age = 0.0;
+            let reach = 8.0 + speed * 0.5;
+            v.trees = crate::destruction::find_trees(e, site.to_body(com), reach, 48);
+            v.sim.trunks = v
+                .trees
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let l = site.to_local(f.pos);
+                    Trunk { x: l.x, z: l.z, base: l.y, radius: f.trunk_r as f64, height: f.height as f64, id: i as u64 }
+                })
+                .collect();
+            v.sim.trunk_hits = vec![0.0; v.sim.trunks.len()];
+        }
+        v.box_age += dt;
+        if v.box_age > 0.25 {
+            v.box_age = 0.0;
+            let reach2 = (12.0 + speed * 0.5).powi(2);
+            let c = e.scripts.ctx.borrow();
+            v.sim.boxes = c
+                .entities
+                .iter()
+                .filter(|en| en.collider && !en.dynamic && !en.mesh.starts_with("tree:") && en.body.is_empty() == (fb == e.cosmos.home))
+                .filter_map(|en| {
+                    let mut pos = DVec3::new(en.position[0] as f64, en.position[1] as f64, en.position[2] as f64);
+                    if (pos.x - com.x).powi(2) + (pos.z - com.z).powi(2) > reach2 {
+                        return None;
+                    }
+                    if en.snap_to_ground {
+                        pos.y += e.ground_on(fb, pos.x, pos.z) as f64;
+                    }
+                    let q = en.rotation_quat().as_dquat();
+                    let half = DVec3::new(en.scale[0] as f64, en.scale[1] as f64, en.scale[2] as f64).abs() * 0.5;
+                    Some(Obb { center: pos, axes: [q * DVec3::X, q * DVec3::Y, q * DVec3::Z], half })
+                })
+                .take(256)
+                .collect();
+        }
+        if driving == Some(v.id) {
+            v.sim.controls = Controls {
+                throttle: input.forward.max(0.0) as f64,
+                brake: (-input.forward).max(0.0) as f64,
+                steer: input.right.clamp(-1.0, 1.0) as f64,
+                handbrake: if input.jump { 1.0 } else { 0.0 },
+                clutch: 0.0,
+            };
+        }
+        v.sim.advance(dt, &cfg);
+        // trunks it hit hard enough: the energy goes into the tree's cut
+        for (i, &j) in v.sim.trunk_hits.iter().enumerate() {
+            if j > 500.0 {
+                if let Some(f) = v.trees.get(i) {
+                    let dir = site.to_body(com + v.sim.com_v.normalize_or_zero()) - site.to_body(com);
+                    tree_hits.push((f.clone(), j, dir));
+                }
+            }
+        }
+        for h in v.sim.trunk_hits.iter_mut() {
+            *h = 0.0;
+        }
+        for n in std::mem::take(&mut v.sim.news) {
+            events.push(("vehicle_part_broken", json!({"id": v.id, "what": n})));
+        }
+        let energy = v.sim.damage.energy;
+        if energy - v.last_energy > 2000.0 {
+            events.push(("vehicle_damage", json!({"id": v.id, "energy_j": (energy - v.last_energy).round(), "total_j": energy.round(), "broken_beams": v.sim.damage.broken, "deformed_beams": v.sim.deformed(), "speed": (speed * 10.0).round() / 10.0})));
+            v.last_energy = energy;
+        }
+    }
+    e.vehicles.list = list;
+    for (f, j, dir) in tree_hits {
+        let _ = crate::destruction::hit_tree(e, &f, j as f32, "vehicle", Some(dir), false);
+    }
+    let now = e.time;
+    for (k, d) in events {
+        e.agent.emit(now, k, d);
+    }
+    if let Some(id) = driving {
+        chase_camera(e, id, dt);
+    }
+    e.renderer.perf.cpu("sim vehicles", t0.elapsed().as_secs_f32() * 1000.0);
+}
+
+/// The car's frame: right, up, back (columns) and its origin, in the site frame.
+fn car_frame(s: &Sim) -> (DMat3, DVec3) {
+    let (fwd, up, left) = s.axes();
+    (DMat3::from_cols(-left, up, -fwd), s.x[s.refn[0]])
+}
+
+fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
+    let Some(v) = e.vehicles.get(id) else { return };
+    let site = e.sites[v.body];
+    let (fwd, up, _) = v.sim.axes();
+    let com = v.sim.com;
+    // the camera swings round behind the car, a little behind its turning
+    let flat = DVec3::new(fwd.x, 0.0, fwd.z).normalize_or(DVec3::NEG_Z);
+    let moving_back = v.sim.speed() < -2.0;
+    let want = if moving_back { -flat } else { flat };
+    let cur = e.vehicles.cam_yaw.unwrap_or(want);
+    let k = 1.0 - (-dt * 3.0).exp();
+    let dir = (cur + (want - cur) * k).normalize_or(want);
+    let dist = v.def.camera.get("distance").and_then(Value::as_f64).unwrap_or(5.2).clamp(2.0, 30.0);
+    let height = v.def.camera.get("offset").and_then(|o| o.get("z")).and_then(Value::as_f64).unwrap_or(0.8) + 0.9;
+    let body = v.body;
+    e.vehicles.cam_yaw = Some(dir);
+    let target = com + up * 0.6;
+    let mut cam = target - dir * dist + DVec3::Y * height;
+    // never under the ground
+    let g = e.ground_on(body, cam.x, cam.z) as f64;
+    cam.y = cam.y.max(g + 0.5);
+    let eye_h = e.player.eye_height as f64;
+    let cam_b = site.to_body(cam);
+    let (ex, eu, ez) = site.axes_at(cam_b);
+    let to = target - cam;
+    let h = DVec3::new(to.x, 0.0, to.z);
+    let heading = (ex * h.x + ez * h.z).normalize_or(ex);
+    e.player.up = eu;
+    e.player.pos = cam_b - eu * eye_h;
+    e.player.heading = heading;
+    e.player.pitch = (to.y.atan2(h.length())) as f32;
+    e.player.vel = DVec3::ZERO;
+}
+
+// ------------------------------------------------------------------ drawing
+
+/// Rewrite the parts that moved and add a draw for every vehicle on the body in view.
+pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
+    let fb = e.frame_body;
+    let site = e.sites[fb];
+    let mut list = std::mem::take(&mut e.vehicles.list);
+    for v in list.iter_mut().filter(|v| v.body == fb) {
+        let Some(range) = v.range else { continue };
+        let (f, o) = car_frame(&v.sim);
+        let ft = f.transpose();
+        let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
+        for (first, verts) in flex::update(&mut v.vis, &local, 0.0008) {
+            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32 };
+            e.renderer.write_entity_vertices(r, &verts);
+        }
+        let wp = site.to_body(o);
+        let rel = (b2r * wp + center).as_vec3();
+        if rel.length() > 5000.0 {
+            continue;
+        }
+        let (ex, eu, ez) = site.axes_at(wp);
+        let rot: Mat3 = (b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3();
+        let model = Mat4::from_translation(rel) * Mat4::from_mat3(rot);
+        ents.push(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, 0.0] } });
+    }
+    e.vehicles.list = list;
+}
+
+// ------------------------------------------------------------------ driving
+
+pub fn enter(e: &mut Engine, id: Option<u32>) -> Result<u32, String> {
+    let id = match id {
+        Some(i) => i,
+        None => {
+            let site = e.sites[e.frame_body];
+            let me = site.to_local(e.player.pos);
+            e.vehicles
+                .list
+                .iter()
+                .filter(|v| v.body == e.frame_body)
+                .min_by(|a, b| a.sim.com.distance(me).partial_cmp(&b.sim.com.distance(me)).unwrap())
+                .filter(|v| v.sim.com.distance(me) < 12.0)
+                .map(|v| v.id)
+                .ok_or("no vehicle within 12 m: spawn one with vehicle_spawn, or pass its id")?
+        }
+    };
+    if e.vehicles.get(id).is_none() {
+        return Err(format!("no vehicle {id}"));
+    }
+    e.vehicles.driving = Some(id);
+    e.vehicles.cam_yaw = None;
+    e.player.mode = crate::player::Mode::Walk;
+    Ok(id)
+}
+
+pub fn exit(e: &mut Engine) {
+    let Some(id) = e.vehicles.driving.take() else { return };
+    if let Some(v) = e.vehicles.get(id) {
+        // step out on the driver's side
+        let (_, _, left) = v.sim.axes();
+        let mut p = v.sim.com + DVec3::new(left.x, 0.0, left.z).normalize_or(DVec3::X) * 1.8;
+        let b = v.body;
+        p.y = e.ground_on(b, p.x, p.z) as f64 + 0.05;
+        let site = e.sites[b];
+        let pb = site.to_body(p);
+        e.player.pos = pb;
+        e.player.up = site.axes_at(pb).1;
+        e.player.pitch = 0.0;
+    }
+    if let Some(v) = e.vehicles.get_mut(id) {
+        v.sim.controls = Controls { brake: 0.0, handbrake: 1.0, ..Default::default() };
+    }
+}
+
+// ------------------------------------------------------------------ state
+
+pub fn state(v: &Vehicle) -> Value {
+    let s = &v.sim;
+    let a = &s.drivetrain.applied;
+    let (fwd, up, _) = s.axes();
+    let heading = fwd.x.atan2(-fwd.z).to_degrees().rem_euclid(360.0);
+    let pitch = fwd.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let roll = (-s.axes().2.y).clamp(-1.0, 1.0).asin().to_degrees();
+    json!({
+        "id": v.id, "name": v.name, "model": v.model, "config": v.config,
+        "position": ([s.com.x, s.com.y, s.com.z].map(|x| (x * 100.0).round() / 100.0)),
+        "heading": heading.round(), "pitch": pitch.round(), "roll": roll.round(), "upside_down": up.y < 0.0,
+        "speed_ms": (s.speed() * 100.0).round() / 100.0, "speed_kmh": (s.speed() * 3.6 * 10.0).round() / 10.0,
+        "gear": a.gear, "rpm": a.rpm.round(), "throttle": a.throttle, "brake": a.brake, "clutch": (a.clutch * 100.0).round() / 100.0,
+        "steering": (s.steer_now * 100.0).round() / 100.0, "tcs_active": a.tcs,
+        "controls": s.controls,
+        "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle})).collect::<Vec<_>>(),
+        "damage": {"energy_j": s.damage.energy.round(), "broken_beams": s.damage.broken, "deformed_beams": s.deformed(), "broken_groups": s.damage.groups, "punctured": s.damage.punctured},
+        "in_water": s.ground.sea.is_some_and(|sea| s.com.y < sea),
+    })
+}
+
+fn id_of(e: &Engine, p: &Value) -> Result<u32, String> {
+    if let Some(i) = p.get("id").and_then(Value::as_u64) {
+        return Ok(i as u32);
+    }
+    if let Some(d) = e.vehicles.driving {
+        return Ok(d);
+    }
+    match e.vehicles.list.len() {
+        0 => Err("no vehicles: spawn one with vehicle_spawn".into()),
+        1 => Ok(e.vehicles.list[0].id),
+        _ => Err(format!("several vehicles: pass id ({})", e.vehicles.list.iter().map(|v| v.id.to_string()).collect::<Vec<_>>().join(", "))),
+    }
+}
+
+// ------------------------------------------------------------------ tools
+
+fn t_list(e: &mut Engine, _p: &Value) -> Result<Value, String> {
+    let models = list_models(e);
+    Ok(json!({"models": models, "mounted": e.vehicles.mounted, "spawned": e.vehicles.list.iter().map(|v| json!({"id": v.id, "name": v.name, "model": v.model, "config": v.config})).collect::<Vec<_>>(), "driving": e.vehicles.driving}))
+}
+
+fn t_mount(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let path = p.get("path").and_then(Value::as_str).ok_or("path is required")?;
+    e.vehicles.scan();
+    let n = e.vehicles.mount(Path::new(path))?;
+    let models = list_models(e);
+    Ok(json!({"files_added": n, "models": models}))
+}
+
+fn t_spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let out = spawn(e, p)?;
+    if p.get("drive").and_then(Value::as_bool).unwrap_or(false) {
+        enter(e, out["id"].as_u64().map(|x| x as u32))?;
+    }
+    Ok(out)
+}
+
+fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let id = id_of(e, p)?;
+    let v = e.vehicles.get(id).ok_or_else(|| format!("no vehicle {id}"))?;
+    let d = &v.def;
+    Ok(json!({
+        "id": id, "title": d.name, "model": d.model, "config": d.config, "mass_kg": d.mass().round(),
+        "nodes": d.nodes.len(), "beams": d.beams.len(), "hydros": d.hydros.len(), "torsion_bars": d.torsion.len(), "triangles": d.triangles.len(),
+        "wheels": d.wheels.iter().map(|w| json!({"name": w.name, "radius": w.radius, "width": w.width, "pressure_psi": w.pressure_psi, "brake_torque": w.brake_torque})).collect::<Vec<_>>(),
+        "powertrain": d.devices.iter().map(|x| format!("{} {} <- {}", x.kind, x.name, x.input)).collect::<Vec<_>>(),
+        "engine": {"idle_rpm": v.sim.drivetrain.idle_rpm, "max_rpm": v.sim.drivetrain.max_rpm, "gears": v.sim.drivetrain.top_gear()},
+        "parts": d.parts.iter().map(|(s, p)| format!("{s}: {p}")).collect::<Vec<_>>(),
+        "missing_parts": d.missing, "stand_ins": d.substitutes, "warnings": d.warnings.iter().take(40).collect::<Vec<_>>(),
+        "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures},
+        "solver": v.sim.report(),
+    }))
+}
+
+fn t_state(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    if p.get("id").is_none() && e.vehicles.driving.is_none() && e.vehicles.list.len() != 1 {
+        return Ok(json!({"vehicles": e.vehicles.list.iter().map(state).collect::<Vec<_>>(), "driving": e.vehicles.driving}));
+    }
+    let id = id_of(e, p)?;
+    let v = e.vehicles.get(id).ok_or_else(|| format!("no vehicle {id}"))?;
+    let mut s = state(v);
+    s["driven_by_player"] = json!(e.vehicles.driving == Some(id));
+    Ok(s)
+}
+
+fn t_control(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let id = id_of(e, p)?;
+    if e.vehicles.driving == Some(id) && p.get("id").is_some() {
+        // an agent steering the player's car takes it over
+        e.vehicles.driving = None;
+    }
+    let v = e.vehicles.get_mut(id).ok_or_else(|| format!("no vehicle {id}"))?;
+    let c = &mut v.sim.controls;
+    let g = |k: &str| p.get(k).and_then(Value::as_f64);
+    if let Some(x) = g("throttle") { c.throttle = x.clamp(0.0, 1.0); }
+    if let Some(x) = g("brake") { c.brake = x.clamp(0.0, 1.0); }
+    if let Some(x) = g("steer") { c.steer = x.clamp(-1.0, 1.0); }
+    if let Some(x) = g("handbrake") {
+        c.handbrake = x.clamp(0.0, 1.0);
+    } else if g("throttle").is_some_and(|t| t > 0.0) {
+        // driving off releases the parking brake
+        c.handbrake = 0.0;
+    }
+    if let Some(x) = g("clutch") { c.clutch = x.clamp(0.0, 1.0); }
+    if let Some(gear) = p.get("gear") {
+        match gear {
+            Value::String(s) if s == "auto" => v.sim.drivetrain.shift(None),
+            Value::String(s) if s == "R" || s == "r" => v.sim.drivetrain.shift(Some(-1)),
+            Value::String(s) if s == "N" || s == "n" => v.sim.drivetrain.shift(Some(0)),
+            Value::Number(n) => v.sim.drivetrain.shift(Some(n.as_i64().unwrap_or(0) as i32)),
+            _ => return Err("gear: a number (-1 reverse, 0 neutral, 1..), 'R', 'N' or 'auto'".into()),
+        }
+    }
+    Ok(json!({"id": id, "controls": v.sim.controls}))
+}
+
+fn t_drive(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    if p.get("exit").and_then(Value::as_bool).unwrap_or(false) {
+        exit(e);
+        return Ok(json!({"driving": null}));
+    }
+    let id = enter(e, p.get("id").and_then(Value::as_u64).map(|x| x as u32))?;
+    Ok(json!({"driving": id, "controls": "W/S throttle and brake (S at a standstill reverses), A/D steer, Space handbrake, V get out, R reset"}))
+}
+
+fn t_reset(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let id = id_of(e, p)?;
+    let fb = e.frame_body;
+    let ground = site_ground(e, fb);
+    let here = p.get("here").and_then(Value::as_bool).unwrap_or(true);
+    let v = e.vehicles.list.iter_mut().find(|v| v.id == id).ok_or_else(|| format!("no vehicle {id}"))?;
+    // repaired, upright, where it is now (or where it was spawned)
+    let (at, yaw) = if here {
+        let (fwd, _, _) = v.sim.axes();
+        (DVec3::new(v.sim.com.x, 0.0, v.sim.com.z), fwd.x.atan2(-fwd.z))
+    } else {
+        (v.spawn_at, v.spawn_yaw)
+    };
+    v.sim.repair(DVec3::new(at.x, 0.0, at.z), yaw);
+    let gap = v.sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
+    v.sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
+    v.sim.drivetrain.shift(None);
+    v.last_energy = 0.0;
+    for c in v.vis.chunks.iter_mut() {
+        c.dirty = true;
+    }
+    Ok(json!({"id": id, "repaired": true}))
+}
+
+fn t_remove(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    if p.get("all").and_then(Value::as_bool).unwrap_or(false) {
+        let ids: Vec<u32> = e.vehicles.list.iter().map(|v| v.id).collect();
+        for id in &ids {
+            remove(e, *id)?;
+        }
+        return Ok(json!({"removed": ids}));
+    }
+    let id = id_of(e, p)?;
+    remove(e, id)?;
+    Ok(json!({"removed": [id]}))
+}
+
+pub fn describe_physics(e: &Engine) -> Value {
+    let profiles: Vec<Value> = PROFILES.iter().map(|n| json!({"name": n, "settings": PhysicsCfg::profile(n), "about": profile_about(n)})).collect();
+    json!({"active": e.vehicles.cfg, "about": profile_about(&e.vehicles.cfg.profile), "profiles": profiles})
+}
+
+pub fn profile_about(n: &str) -> &'static str {
+    match n {
+        "softbody" => "BeamNG-style: every node and beam simulated at 2000 Hz, panels dent, parts bend and snap off, tyres can burst",
+        "durable" => "the same handling and suspension, but nothing dents or breaks",
+        "arcade" => "no damage, more grip, traction control and ABS",
+        "off" => "vehicles are not simulated (they stay where they are)",
+        _ => "",
+    }
+}
+
+fn t_physics(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let mut cfg = match p.get("profile").and_then(Value::as_str) {
+        Some(n) => PhysicsCfg::profile(n).ok_or_else(|| format!("unknown profile '{n}' (profiles: {})", PROFILES.join(", ")))?,
+        None => e.vehicles.cfg.clone(),
+    };
+    let b = |k: &str| p.get(k).and_then(Value::as_bool);
+    let f = |k: &str| p.get(k).and_then(Value::as_f64);
+    if let Some(x) = b("damage") { cfg.damage = x; }
+    if let Some(x) = b("breaking") { cfg.breaking = x; }
+    if let Some(x) = f("damage_scale") { cfg.damage_scale = x; }
+    if let Some(x) = f("grip") { cfg.grip = x; }
+    if let Some(x) = b("abs") { cfg.abs = x; }
+    if let Some(x) = b("tcs") { cfg.tcs = x; }
+    if let Some(x) = b("auto_gearbox") { cfg.auto_gearbox = x; }
+    if let Some(x) = b("steering_assist") { cfg.steering_assist = x; }
+    if let Some(x) = f("ground_friction") { cfg.ground_friction = x; }
+    if let Some(x) = f("aero") { cfg.aero = x; }
+    if let Some(x) = f("rate") { cfg.rate = x; }
+    e.vehicles.cfg = cfg;
+    Ok(describe_physics(e))
+}
+
+fn t_describe_physics(e: &mut Engine, _p: &Value) -> Result<Value, String> {
+    Ok(describe_physics(e))
+}
+
+pub fn tools() -> Vec<crate::tools::Tool> {
+    use crate::tools::{any, boolean, int, num, string, vec2, Tool};
+    vec![
+        Tool::new("vehicle_list", "vehicles", "Vehicle models the mounted BeamNG mods offer (with their configurations) and the vehicles spawned. Mods are found in mods/ and vehicles/ beside the engine, BeamNG's own mods folder and a BeamNG installation (for the stock parts mods use).")
+            .returns("{models: [{model, name, brand, type, configs, default_config}], mounted, spawned, driving}")
+            .run(t_list),
+        Tool::new("vehicle_mount", "vehicles", "Mount BeamNG content: a mod .zip, an unpacked vehicle folder, a folder of mods, or a BeamNG installation folder (its content/vehicles supplies the stock parts, tyres and textures mods rely on).")
+            .param(string("path", "File or folder on this machine.").req())
+            .returns("{files_added, models}")
+            .run(t_mount),
+        Tool::new("vehicle_spawn", "vehicles", "Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configuration and simulated as a soft body (nodes and beams) under the vehicle physics profile. Default: the first model, its default configuration, 7 m in front of the player.")
+            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough."))
+            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default."))
+            .param(vec2("position", "[x, z] in the site frame (height comes from the ground)."))
+            .param(num("yaw", "Heading in degrees (0 north, 90 east).").range(-720.0, 720.0))
+            .param(any("paint", "'#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's."))
+            .param(string("name", "A name for it."))
+            .param(boolean("drive", "Put the player in the driver's seat."))
+            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}")
+            .run(t_spawn),
+        Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.")
+            .param(int("id", "Vehicle id (default: the one driven, or the only one)."))
+            .run(t_info),
+        Tool::new("vehicle_state", "vehicles", "Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).")
+            .param(int("id", "Vehicle id (default: the one driven, or the only one; with several and none driven, all of them)."))
+            .run(t_state),
+        Tool::new("vehicle_control", "vehicles", "Drive a vehicle as an agent: pedals, steering and gear. Values stay until changed. Controlling the player's car takes it over.")
+            .param(int("id", "Vehicle id."))
+            .param(num("throttle", "0-1.").range(0.0, 1.0))
+            .param(num("brake", "0-1. Held at a standstill with automatic gears, it selects reverse.").range(0.0, 1.0))
+            .param(num("steer", "-1 (left) to 1 (right).").range(-1.0, 1.0))
+            .param(num("handbrake", "0-1.").range(0.0, 1.0))
+            .param(num("clutch", "0-1 (1 = pedal down); 0 lets the automatic clutch work.").range(0.0, 1.0))
+            .param(any("gear", "-1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic."))
+            .returns("{id, controls}")
+            .run(t_control),
+        Tool::new("vehicle_drive", "vehicles", "Put the player in the driver's seat of a vehicle (the nearest within 12 m by default) with a chase camera, or get out with exit. Keys: W/S throttle and brake, A/D steer, Space handbrake, V in and out, R reset.")
+            .param(int("id", "Vehicle id."))
+            .param(boolean("exit", "Get out."))
+            .run(t_drive),
+        Tool::new("vehicle_reset", "vehicles", "Repair a vehicle (every dent and break undone) and stand it upright where it is, or where it was spawned with here: false.")
+            .param(int("id", "Vehicle id."))
+            .param(boolean("here", "true (default): where it is; false: where it was spawned."))
+            .run(t_reset),
+        Tool::new("vehicle_remove", "vehicles", "Remove a vehicle, or all of them.")
+            .param(int("id", "Vehicle id."))
+            .param(boolean("all", "Every vehicle."))
+            .run(t_remove),
+        Tool::new("set_vehicle_physics", "vehicles", "Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, bending, parts breaking off, burst tyres), durable (same handling, no damage), arcade (no damage, more grip, assists) or off; and/or change any field.")
+            .param(string("profile", "softbody, durable, arcade or off.").choices(PROFILES))
+            .param(boolean("damage", "Beams bend for good when pushed past their limit (dents)."))
+            .param(boolean("breaking", "Beams snap (parts come off, wheels break away)."))
+            .param(num("damage_scale", "Multiplies the force it takes to dent and to break: 2 = twice as tough.").range(0.01, 100.0))
+            .param(num("grip", "Multiplies tyre friction.").range(0.1, 5.0))
+            .param(boolean("abs", "Anti-lock brakes."))
+            .param(boolean("tcs", "Traction control."))
+            .param(boolean("auto_gearbox", "Automatic gear changes."))
+            .param(boolean("steering_assist", "Less steering lock and slower steering at speed (as BeamNG does for keyboards)."))
+            .param(num("ground_friction", "Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1).").range(0.01, 3.0))
+            .param(num("aero", "Multiplies air drag and lift.").range(0.0, 10.0))
+            .param(num("rate", "Simulation steps per second (2000 like BeamNG).").range(500.0, 8000.0))
+            .run(t_physics),
+        Tool::new("describe_vehicle_physics", "vehicles", "The active vehicle physics profile and every profile with its settings.")
+            .run(t_describe_physics),
+    ]
+}
+
+/// Console: `vehicles`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`.
+pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, String> {
+    match cmd {
+        "vehicles" | "cars" => {
+            let m = list_models(e);
+            Ok(m.iter().map(|x| format!("{} ({}): {}", x["model"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or(""), x["configs"].as_array().map(|a| a.len()).unwrap_or(0))).collect::<Vec<_>>().join("\n") + format!("\nspawned: {}", e.vehicles.list.len()).as_str())
+        }
+        "car" | "spawncar" => {
+            let mut p = json!({"drive": true});
+            if let Some(m) = args.first() {
+                p["model"] = json!(m);
+            }
+            if args.len() > 1 {
+                p["config"] = json!(args[1..].join(" "));
+            }
+            let r = spawn(e, &p)?;
+            let id = r["id"].as_u64().unwrap_or(0) as u32;
+            enter(e, Some(id))?;
+            Ok(format!("{} ({} kg, {} nodes, {} beams): you are driving it. W/S, A/D, Space handbrake, V out, R reset", r["title"].as_str().unwrap_or(""), r["mass_kg"], r["nodes"], r["beams"]))
+        }
+        "drive" | "vehicle" => {
+            if e.vehicles.driving.is_some() {
+                exit(e);
+                Ok("out of the vehicle".into())
+            } else {
+                let id = enter(e, None)?;
+                Ok(format!("driving vehicle {id}"))
+            }
+        }
+        "exitcar" => {
+            exit(e);
+            Ok("out of the vehicle".into())
+        }
+        "carreset" | "resetcar" => {
+            let r = t_reset(e, &json!({}))?;
+            Ok(format!("vehicle {} repaired", r["id"]))
+        }
+        "carphysics" => {
+            let mut p = json!({});
+            if let Some(n) = args.first() {
+                p["profile"] = json!(n);
+            }
+            let r = t_physics(e, &p)?;
+            Ok(format!("vehicle physics: {} ({})", r["active"]["profile"].as_str().unwrap_or(""), r["about"].as_str().unwrap_or("")))
+        }
+        _ => Err(format!("unknown command '{cmd}'")),
+    }
+}
+
+/// Saved with scenes: the profile and the vehicles (model, config, paint, where they are).
+pub fn save(e: &Engine) -> Value {
+    json!({
+        "physics": e.vehicles.cfg,
+        "mounted": e.vehicles.mounted,
+        "list": e.vehicles.list.iter().map(|v| {
+            let (fwd, _, _) = v.sim.axes();
+            json!({"model": v.model, "config": v.config, "name": v.name, "paint": v.paints.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(), "position": [v.sim.com.x, v.sim.com.z], "yaw": fwd.x.atan2(-fwd.z).to_degrees()})
+        }).collect::<Vec<_>>(),
+    })
+}
+
+pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
+    if let Some(c) = v.get("physics") {
+        if let Ok(cfg) = serde_json::from_value::<PhysicsCfg>(c.clone()) {
+            e.vehicles.cfg = cfg;
+        }
+    }
+    if let Some(m) = v.get("mounted").and_then(Value::as_array) {
+        for p in m.iter().filter_map(Value::as_str) {
+            let _ = e.vehicles.mount(Path::new(p));
+        }
+    }
+    let ids: Vec<u32> = e.vehicles.list.iter().map(|v| v.id).collect();
+    for id in ids {
+        remove(e, id)?;
+    }
+    if let Some(list) = v.get("list").and_then(Value::as_array) {
+        for item in list {
+            if let Err(err) = spawn(e, item) {
+                e.console.print(format!("vehicle not restored: {err}"));
+            }
+        }
+    }
+    Ok(())
+}
