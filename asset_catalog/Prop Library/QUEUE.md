@@ -172,7 +172,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 151 | Forklift | P2 | yes | 04.03 Industrial machines/Forklift | assigned to own thread 2026-12-16 |
 | 152 | Water Wheel, Windmill, Wind Turbine | P2 | yes | 04.03 Industrial machines/Water Wheel, Windmill, Wind Turbine | assigned to own thread 2026-12-16 |
 | 153 | Forge | P2 | yes | 04.03 Industrial machines/Forge | assigned to own thread 2026-12-16 |
-| 154 | Printing Press, Loom, Spinning Wheel | P2 | yes | 04.03 Industrial machines/Printing Press, Loom, Spinning Wheel | queued |
+| 154 | Printing Press, Loom, Spinning Wheel | P2 | yes | 04.03 Industrial machines/Printing Press, Loom, Spinning Wheel | BUILT v1.1 (craft-workshop era): platen press, 4-shaft floor loom, Saxony wheel; damaged placeholder |
 | 155 | Drill Rig, Oil Pumpjack | P2 | yes | 04.03 Industrial machines/Drill Rig, Oil Pumpjack | queued |
 | 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | queued |
 | 157 | Assembly Line Station | P2 | yes | 04.03 Industrial machines/Assembly Line Station | queued |
