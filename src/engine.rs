@@ -1660,12 +1660,14 @@ impl Engine {
             let stacks = self.arches.near_stacks(cam, self.arches.reach);
             // (ground agent) cave mouths, the near meshes within 400 m, none past 4 km
             let caves = self.arches.near_caves(cam, 4000.0);
-            if !caves.is_empty() && !self.renderer.ent_meshes.contains_key(&crate::caves::mesh_name(0, 0)) {
+            if !self.renderer.ent_meshes.contains_key(&crate::caves::mesh_name(0, 0)) {
                 let meshes: Vec<(String, crate::treegen::Mesh)> = (0..2).flat_map(|l| (0..crate::caves::VARIANTS).map(move |v| (crate::caves::mesh_name(v, l), crate::caves::mesh(v, l)))).collect();
                 self.renderer.add_entity_meshes(&meshes);
             }
-            if (!list.is_empty() || !stacks.is_empty()) && !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0, false)) {
-                // (made on a thread of their own since the first frame: see rock_meshes)
+            // (handed to the renderer with the first frame, whether or not any rock is near: adding meshes writes the
+            // whole entity mesh buffer again, a third of a second with towns loaded, which is a stop in mid flight
+            // and nothing while the world is still loading; made on a thread of their own, see rock_meshes)
+            if !self.renderer.ent_meshes.contains_key(&crate::arches::mesh_name(0, 0, false)) {
                 let meshes = rock_meshes();
                 self.renderer.add_entity_meshes(meshes);
             }
