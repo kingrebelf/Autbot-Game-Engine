@@ -174,7 +174,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 153 | Forge | P2 | yes | 04.03 Industrial machines/Forge | assigned to own thread 2026-12-16 |
 | 154 | Printing Press, Loom, Spinning Wheel | P2 | yes | 04.03 Industrial machines/Printing Press, Loom, Spinning Wheel | BUILT v1.1 (craft-workshop era): platen press, 4-shaft floor loom, Saxony wheel; damaged placeholder |
 | 155 | Drill Rig, Oil Pumpjack | P2 | yes | 04.03 Industrial machines/Drill Rig, Oil Pumpjack | BUILT v1.1 (modern): beam pumpjack + compact top-drive drill rig, clean/worn/damaged |
-| 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | queued |
+| 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | BUILT v1.1 (modern): basket centrifuge, stainless mixing tank, hammer grinder; damaged placeholder |
 | 157 | Assembly Line Station | P2 | yes | 04.03 Industrial machines/Assembly Line Station | queued |
 | 158 | Mounted Machine Gun | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mounted Machine Gun | queued |
 | 159 | Cannon | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Cannon | queued |
