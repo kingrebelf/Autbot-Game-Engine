@@ -176,12 +176,12 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 155 | Drill Rig, Oil Pumpjack | P2 | yes | 04.03 Industrial machines/Drill Rig, Oil Pumpjack | queued |
 | 156 | Centrifuge, Mixer, Grinder | P2 | yes | 04.03 Industrial machines/Centrifuge, Mixer, Grinder | queued |
 | 157 | Assembly Line Station | P2 | yes | 04.03 Industrial machines/Assembly Line Station | queued |
-| 158 | Mounted Machine Gun | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mounted Machine Gun | queued |
-| 159 | Cannon | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Cannon | queued |
+| 158 | Mounted Machine Gun | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mounted Machine Gun | parked: guns (awaiting Ben) |
+| 159 | Cannon | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Cannon | parked: guns (awaiting Ben) |
 | 160 | Ballista, Catapult, Trebuchet | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet | queued |
-| 161 | Mortar, Artillery Piece | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mortar, Artillery Piece | queued |
-| 162 | Anti-air Gun, Flak | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Anti-air Gun, Flak | queued |
-| 163 | Missile Launcher Pod | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Missile Launcher Pod | queued |
+| 161 | Mortar, Artillery Piece | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Mortar, Artillery Piece | parked: guns (awaiting Ben) |
+| 162 | Anti-air Gun, Flak | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Anti-air Gun, Flak | parked: guns (awaiting Ben) |
+| 163 | Missile Launcher Pod | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Missile Launcher Pod | parked: guns (awaiting Ben) |
 | 164 | Dart, Arrow Wall Trap | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Dart, Arrow Wall Trap | queued |
 | 165 | Crushing Wall, Ceiling | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Crushing Wall, Ceiling | queued |
 | 166 | Rolling Boulder + Track | P2 |  | 04.05 Traps (dungeon - puzzle - stealth)/Rolling Boulder + Track | queued |
