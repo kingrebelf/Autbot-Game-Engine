@@ -2034,6 +2034,7 @@ impl Renderer {
     }
 
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        let rt = crate::perf::Stopwatch::new();
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
         // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
@@ -2113,6 +2114,8 @@ impl Renderer {
         globals.sky_vp = sky_vp.to_cols_array_2d();
         globals.sky_occ = [SKY_MAP_HALF, if sky_on { 1.0 } else { 0.0 }, texel, globals.sky_occ[3]];
         q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
+        self.perf.cpu("re temporal", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // pass uniforms: 0 = main, 1..4 = cascades
         let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
         for i in 0..6 {
@@ -2160,6 +2163,8 @@ impl Renderer {
         let n_nodes = f.nodes.len().min(MAX_NODES);
         let n_wnodes = f.water_nodes.len().min(MAX_NODES);
         let n_snodes = f.shadow_nodes.len().min(MAX_NODES);
+        self.perf.cpu("re lods", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // (ground agent) the lean pipelines (TRIB_CODE in planet.wgsl): the water's nodes for the full one first,
         // and the terrain's grouped by pipeline, each group nearest first
         let (water_sorted, n_wfull) = crate::terrain::Terrain::group_water(&f.water_nodes[..n_wnodes], f.globals.fog[3]);
@@ -2223,6 +2228,8 @@ impl Renderer {
             }
             v
         };
+        self.perf.cpu("re node sort", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // (ground agent) on a shaped planet the nodes carry their place in the table of baked shape multipliers
         let mut bake: Vec<Node> = vec![];
         let mut slotted: Option<[Vec<Node>; 3]> = None;
@@ -2300,6 +2307,8 @@ impl Renderer {
                 q.write_buffer(&self.gbake_slots_buf, 0, bytemuck::cast_slice(&slots));
             }
         }
+        self.perf.cpu("re bake slots", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // The ground cache: every drawn node's place among the kept vertices, and the nodes to work out this frame
         // (new ones, and those the camera has moved against: see VC_MOVE_DIST). `vc_kinds`: which bake pipelines run.
         let mut vc_on = f.cull.ground_cache && !self.lowpoly && !self.vc_meta.is_empty() && f.planets.len() as u64 == PLANETS_SIZE;
@@ -2637,6 +2646,8 @@ impl Renderer {
                 }
             }
         }
+        self.perf.cpu("re compute", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // shadow cascades
         for c in 0..4 {
             if !f.cull.views[c + 1].active {
@@ -2696,8 +2707,12 @@ impl Renderer {
             pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            self.perf.gpu_mark_rp(&mut pass, ["s0 veg opaque", "s1 veg opaque", "s2 veg opaque", "s3 veg opaque"][c]);
             // opaque meshes first, without a fragment shader; cut-out foliage after
             for cutout in [false, true] {
+                if cutout {
+                    self.perf.gpu_mark_rp(&mut pass, ["s0 veg cutout", "s1 veg cutout", "s2 veg cutout", "s3 veg cutout"][c]);
+                }
                 pass.set_pipeline(if cutout { &self.p_veg_shadow } else { &self.p_veg_shadow_opaque });
                 for a in 0..self.lod_ranges.len() {
                     for l in 0..self.lod_ranges[a].len() {
@@ -2710,6 +2725,7 @@ impl Renderer {
                     }
                 }
             }
+            self.perf.gpu_mark_rp(&mut pass, ["s0 ents", "s1 ents", "s2 ents", "s3 ents"][c]);
             if n_ents > 0 && c < 3 {
                 pass.set_pipeline(&self.p_ent_shadow);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
@@ -2718,6 +2734,8 @@ impl Renderer {
                 draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1]);
             }
         }
+        self.perf.cpu("re shadows", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
         if sky_redraw {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2750,6 +2768,8 @@ impl Renderer {
                 }
             }
         }
+        self.perf.cpu("re skyocc", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // main pass
         self.perf.gpu_mark(&mut enc, "main begin");
         {
@@ -2876,6 +2896,8 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        self.perf.cpu("re main", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
         // depth pyramid for next frame's occlusion culling
         if f.cull.occlusion {
             self.perf.gpu_mark(&mut enc, "hi-z");
@@ -2910,7 +2932,13 @@ impl Renderer {
         }
         self.perf.gpu_end(&mut enc);
         self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
-        self.queue.submit(Some(enc.finish()));
+        self.perf.cpu("re post", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
+        let cb = enc.finish();
+        self.perf.cpu("re finish", rt.ms());
+        let rt = crate::perf::Stopwatch::new();
+        self.queue.submit(Some(cb));
+        self.perf.cpu("re submit", rt.ms());
         self.postfx.end_frame();
         self.perf.gpu_after_submit(&self.device);
         self.args_peek.after_submit();

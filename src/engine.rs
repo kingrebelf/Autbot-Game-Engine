@@ -1159,6 +1159,7 @@ impl Engine {
     }
 
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
+        let bt = crate::perf::Stopwatch::new();
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
@@ -1240,6 +1241,8 @@ impl Engine {
             cull_planes[c + 1] = renderer::frustum_planes(&cascades[c], true, false);
         }
 
+        self.renderer.perf.cpu("bf setup", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // bodies handed to the GPU: the frame body first, then the nearest others
         let mut order: Vec<usize> = (0..pos.len()).filter(|&i| i != fb && self.cosmos.bodies[i].def.kind != BodyKind::Star).collect();
         order.sort_by(|&x, &y| (pos[x] - cam_sys).length_squared().partial_cmp(&(pos[y] - cam_sys).length_squared()).unwrap());
@@ -1344,13 +1347,17 @@ impl Engine {
                 gpu_stamps.push(GpuStamp { ci: [st.center.i.x, st.center.i.y, st.center.i.z, gi as i32], cf: [st.center.f.x, st.center.f.y, st.center.f.z, st.radius], p: [st.height, st.kind, st.falloff, 0.0] });
             }
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
+            let st = crate::perf::Stopwatch::new();
             self.terrain.select(&view, &mut nodes, 8192);
+            self.renderer.perf.cpu("bf select main", st.ms());
             if i == fb {
                 // shadow casters: everything near the camera, sorted so each cascade draws a prefix
                 view.max_dist = sd as f64 * 1.1;
                 view.planes = None;
                 self.terrain.sphere_log = Some(vec![]);
+                let st = crate::perf::Stopwatch::new();
                 self.terrain.select(&view, &mut shadow_nodes, 8192);
+                self.renderer.perf.cpu("bf select shadow", st.ms());
                 let spheres = self.terrain.sphere_log.take().unwrap_or_default();
                 let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
                 // (ground agent) each node travels with its bounding sphere, so that every cascade can
@@ -1393,6 +1400,8 @@ impl Engine {
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
 
+        self.renderer.perf.cpu("bf bodies", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // the grass lattice: cells on the camera's cube face, origin snapped so it rarely moves
         let data = self.cosmos.bodies[fb].data.clone();
         let mut grass = Node::zeroed();
@@ -1424,6 +1433,8 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
+        self.renderer.perf.cpu("bf grass", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
         for (slot, geo) in self.forest.tiles() {
@@ -1489,6 +1500,8 @@ impl Engine {
             vec![]
         };
 
+        self.renderer.perf.cpu("bf tiles", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
@@ -1620,6 +1633,8 @@ impl Engine {
             let added = std::mem::replace(&mut ctx.entities, list);
             ctx.entities.extend(added);
         }
+        self.renderer.perf.cpu("bf entities", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
             Some(&(_, b2r, center)) if !self.particles.emitters.is_empty() => {
@@ -1652,6 +1667,8 @@ impl Engine {
         };
         let lights = crate::lights::pick(lights);
         self.lights_drawn = lights.len();
+        self.renderer.perf.cpu("bf particles", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
@@ -1738,6 +1755,8 @@ impl Engine {
                 draw(crate::seastacks::block_name(b.variant as usize), b.centre, rot, scale, b.tint, [splash, 0.0, b.temp], b.above);
             }
         }
+        self.renderer.perf.cpu("bf arches", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
         if self.settings.view != "first"
             && let Some(mesh) = self.mesh_for("cylinder")
@@ -1857,6 +1876,8 @@ impl Engine {
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
+        self.renderer.perf.cpu("bf season", bt.ms());
+        let bt = crate::perf::Stopwatch::new();
         // the game's own widgets, under the engine HUD and in screenshots too
         self.game_ui.glyphs(width, height, &self.input_map, &mut glyphs);
         let mut minimap = None;
