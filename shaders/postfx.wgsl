@@ -536,12 +536,15 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     if (ct > 1.0) {
         // more contrast as a smooth S-curve: shadows deepen and highlights roll off without
         // clipping either end (a straight line through mid grey crushes both)
-        let sc = (ct - 1.0) * 4.67;
+        let sc = (ct - 1.0) * 4.67 * (1.0 - 0.7 * dk);
         c = mix(c, c * c * (3.0 - 2.0 * c), min(sc, 1.0));
         c = clamp((c - 0.5) * (1.0 + max(sc - 1.0, 0.0) * 0.25) + 0.5, vec3f(0.0), vec3f(1.0));
     } else {
         c = clamp((c - 0.5) * ct + 0.5, vec3f(0.0), vec3f(1.0));
     }
+    // at night the eye's own toe: what moonlight shows sits in the bottom few percent, where a
+    // display curve crushes it to black. Lift only the darkest tones; the sky and moonlit cloud stay put.
+    c = c + dk * 1.5 * c * pow(1.0 - c, vec3f(8.0));
     if (style == 0) {
         // the photoreal look: muted colours gain more than vivid ones (foliage does not go neon),
         // shadows lean a little cool and highlights a little warm, as on film
