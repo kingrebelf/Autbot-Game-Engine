@@ -195,7 +195,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 174 | Metal Detector Arch, X-ray Scanner | P2 | yes | 04.06 Security & surveillance/Metal Detector Arch, X-ray Scanner | BUILT v1.1 (modern): walk-through metal detector arch, X-ray baggage scanner with belt + curtains, tray trolley; damaged placeholder |
 | 175 | Drone | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Drone | BUILT v1.1 (modern): consumer quad, carbon survey hexacopter, armoured ducted combat quad; rotor + hover clips; damaged placeholder |
 | 176 | Robot Arm on Rail, Ceiling Gantry | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Robot Arm on Rail, Ceiling Gantry | BUILT v1.2 (modern): 6-axis industrial robot on floor rail, XYZ aluminium gantry with vacuum tool, safety cell (fence, door, light curtain, pendant, stack light); pick_place/estop/door clips; damaged placeholder |
-| 177 | Cleaning Bot, Roomba-type | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Cleaning Bot, Roomba-type | queued |
+| 177 | Cleaning Bot, Roomba-type | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Cleaning Bot, Roomba-type | BUILT v1.1 (modern): robot vacuum + auto-empty dock, commercial floor-scrubber bot, window-cleaning bot + pool crawler; drive/bump/dock/scrub/climb/stuck clips; damaged placeholder |
 | 178 | Delivery Bot | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Delivery Bot | queued |
 | 179 | Spider, Crawler Mine-bot | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Spider, Crawler Mine-bot | queued |
 | 180 | Flag, Banner | P2 | yes | 04.08 Ambient motion props (bring scenes to life)/Flag, Banner | queued |

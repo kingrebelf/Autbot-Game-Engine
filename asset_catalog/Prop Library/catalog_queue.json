@@ -3005,7 +3005,7 @@
   "wave": 3,
   "queue": 177,
   "folder": "04.07 Non-humanoid mechanical units (props, not characters)/Cleaning Bot, Roomba-type",
-  "status": "queued",
+  "status": "BUILT v1.1 (modern): robot vacuum + auto-empty dock, commercial floor-scrubber bot, window-cleaning bot + pool crawler; drive/bump/dock/scrub/climb/stuck clips; damaged placeholder",
   "first_style": "modern"
  },
  {
