@@ -229,6 +229,9 @@ fn tree_snow(lying: f32, n_up: f32, sky: f32) -> f32 {
 // Winter snow lying at the place being lit, 0..1; below 0: the camera's (G.season_c.y). The terrain sets it.
 var<private> g_place_snow: f32 = -1.0;
 
+/// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
+const NIGHT_SKY: vec3f = vec3f(0.011, 0.016, 0.030);
+
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
@@ -326,6 +329,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
+    // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
+    // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
+    // moonlit patches out to find something to show)
+    amb += NIGHT_SKY * (G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     col += albedo * (amb * occ + ss.rgb * s.ao);
