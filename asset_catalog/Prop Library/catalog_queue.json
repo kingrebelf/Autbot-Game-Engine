@@ -2988,7 +2988,7 @@
   "wave": 3,
   "queue": 176,
   "folder": "04.07 Non-humanoid mechanical units (props, not characters)/Robot Arm on Rail, Ceiling Gantry",
-  "status": "queued",
+  "status": "BUILT v1.2 (modern): 6-axis industrial robot on floor rail, XYZ aluminium gantry with vacuum tool, safety cell (fence, door, light curtain, pendant, stack light); pick_place/estop/door clips; damaged placeholder",
   "first_style": "modern"
  },
  {
