@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Moonlit nights and distance haze
+- Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
+  exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby
+  canopy stays dark and true black stays black.
+- Distant hills turn paler and bluer by day (aerial perspective with about 40 km visibility at sea level), which
+  makes distance easier to judge from the air.
+
 ### Faster: ground cache, shorter loading
 - The ground is drawn from kept vertices instead of being worked out again every frame (`ground_cache`, on by
   default). On a Tesla V100S at 2560x1440 `high`, a cruise over the default planet went from 67 ms to 30 ms a frame
