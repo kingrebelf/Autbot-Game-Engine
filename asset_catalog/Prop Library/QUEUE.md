@@ -187,7 +187,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 166 | Rolling Boulder + Track | P2 |  | 04.05 Traps (dungeon - puzzle - stealth)/Rolling Boulder + Track | BUILT v1.2 (dungeon-tomb era): sandstone trough ramp with chocked boulder alcove, release lever, trigger tile |
 | 167 | Flame Jet, Fire Trap | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Flame Jet, Fire Trap | BUILT v1.1 (dungeon-tomb era): lion-head flame-jet wall, fire vent grate, oil urn + valve + brazier; damaged wall hole/urn crack placeholder |
 | 168 | Bear Trap, Snare | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Bear Trap, Snare | BUILT v1.1 (modern rural): steel jaw trap + chain + stake, wire snare on bent sapling, leaf-litter ground patch; damaged snare placeholder |
-| 169 | Saw Blade | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Saw Blade | queued |
+| 169 | Saw Blade | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Saw Blade | BUILT v1.1 (dungeon-tomb era): floor-slot saw, arch pendulum blade, wall-slot disc saw; damaged placeholder |
 | 170 | Trapdoor Pit | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Trapdoor Pit | queued |
 | 171 | Laser Tripwire Emitter Pair | P2 |  | 04.06 Security & surveillance/Laser Tripwire Emitter Pair | queued |
 | 172 | Motion Sensor, Alarm Bell, Siren | P2 | yes | 04.06 Security & surveillance/Motion Sensor, Alarm Bell, Siren | queued |
