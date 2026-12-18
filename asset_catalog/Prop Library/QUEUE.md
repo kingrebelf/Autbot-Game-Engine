@@ -191,7 +191,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 170 | Trapdoor Pit | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Trapdoor Pit | BUILT v1.1 (dungeon-tomb era): bivalve stone trapdoor floor, stackable spiked pit shaft, disguised reed-mat pit; damaged placeholder |
 | 171 | Laser Tripwire Emitter Pair | P2 |  | 04.06 Security & surveillance/Laser Tripwire Emitter Pair | BUILT v1.1 (modern): wall emitter/receiver pair, 3-beam floor post pair, ceiling sweep head; beams optional emissive; damaged placeholder |
 | 172 | Motion Sensor, Alarm Bell, Siren | P2 | yes | 04.06 Security & surveillance/Motion Sensor, Alarm Bell, Siren | BUILT v1.1 (modern): PIR sensor, bell box + red gong bell, amber rotating beacon + siren horn; damaged placeholder |
-| 173 | Security Gate, Turnstile, Boom Barrier | P2 | yes | 04.06 Security & surveillance/Security Gate, Turnstile, Boom Barrier | queued |
+| 173 | Security Gate, Turnstile, Boom Barrier | P2 | yes | 04.06 Security & surveillance/Security Gate, Turnstile, Boom Barrier | BUILT v1.1 (modern): stainless tripod turnstile, car-park boom barrier, galvanised full-height rotor gate; damaged placeholder |
 | 174 | Metal Detector Arch, X-ray Scanner | P2 | yes | 04.06 Security & surveillance/Metal Detector Arch, X-ray Scanner | queued |
 | 175 | Drone | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Drone | queued |
 | 176 | Robot Arm on Rail, Ceiling Gantry | P2 | yes | 04.07 Non-humanoid mechanical units (props, not characters)/Robot Arm on Rail, Ceiling Gantry | queued |
