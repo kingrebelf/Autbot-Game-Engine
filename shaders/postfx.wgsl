@@ -533,10 +533,16 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let ct = G.light2.y;
     c = pow(c, vec3f(1.0 / 2.2));
     let dk = G.style.y;
+    // How far away this pixel is, for the night lift below: distant moonlit land is seen through
+    // moonlit air and reads lighter, while the shade under a nearby canopy stays dark. Sky counts as far.
+    let fd = depth_at(vec2i(i.uv * vec2f(textureDimensions(t_depth))));
+    var far = 1.0;
+    if (fd > 0.0) { far = smoothstep(40.0, 400.0, length(rel_at(i.uv, fd))); }
+    let lift = dk * mix(0.3, 1.0, far);
     if (ct > 1.0) {
         // more contrast as a smooth S-curve: shadows deepen and highlights roll off without
         // clipping either end (a straight line through mid grey crushes both)
-        let sc = (ct - 1.0) * 4.67 * (1.0 - 0.35 * dk);
+        let sc = (ct - 1.0) * 4.67 * (1.0 - 0.35 * lift);
         c = mix(c, c * c * (3.0 - 2.0 * c), min(sc, 1.0));
         c = clamp((c - 0.5) * (1.0 + max(sc - 1.0, 0.0) * 0.25) + 0.5, vec3f(0.0), vec3f(1.0));
     } else {
@@ -545,7 +551,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // at night the eye's own toe: what moonlight shows sits in the bottom few percent, where a
     // display curve crushes it to black. Lift only the darkest tones; the sky and moonlit cloud stay put.
     // (true black stays black: the deepest shade under a canopy is still dark)
-    c = c + dk * 1.5 * c * pow(1.0 - c, vec3f(8.0)) * (c / (c + 0.005));
+    c = c + lift * 1.5 * c * pow(1.0 - c, vec3f(8.0)) * (c / (c + 0.005));
     if (style == 0) {
         // the photoreal look: muted colours gain more than vivid ones (foliage does not go neon),
         // shadows lean a little cool and highlights a little warm, as on film
