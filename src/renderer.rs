@@ -443,6 +443,10 @@ pub struct Renderer {
     p_terrain_shadow_vc: Lazy<wgpu::RenderPipeline>,
     /// bit per set of lazy pipelines whose rest is being made in the background (see `warm_pipelines`)
     warmed: std::cell::Cell<u8>,
+    /// The threads that make the pipelines not needed yet, and the word that stops them: they are waited for when
+    /// the renderer goes (see `Drop`).
+    warm_threads: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>>,
+    warm_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     vc_slots: crate::shape::BakeSlots,
     /// per place: the node's centre from the camera when it was baked (render frame), and the frame
     vc_meta: Vec<([f32; 3], u64)>,
@@ -1521,6 +1525,8 @@ impl Renderer {
             p_terrain_vc,
             p_terrain_shadow_vc,
             warmed: std::cell::Cell::new(0),
+            warm_threads: Default::default(),
+            warm_stop: Default::default(),
             vc_slots: crate::shape::BakeSlots::new(vc_n),
             vc_meta: vec![([0.0; 3], 0); vc_n],
             vc_frame: 0,
@@ -2031,7 +2037,18 @@ impl Renderer {
             self.warmed.set(self.warmed.get() | set);
             let later: Vec<_> = later.into_iter().flatten().collect();
             if !later.is_empty() {
-                let _ = std::thread::Builder::new().name("pipelines".into()).spawn(move || later.iter().for_each(|m| m()));
+                let stop = self.warm_stop.clone();
+                let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+                    for m in &later {
+                        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        m();
+                    }
+                });
+                if let Ok(h) = made {
+                    self.warm_threads.borrow_mut().push(h);
+                }
             }
         }
     }
@@ -3133,4 +3150,17 @@ pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32
         }
     }
     img
+}
+
+/// A screenshot is done seconds after the engine starts, while the thread that makes the pipelines for later is
+/// still inside the graphics driver. A process that exits under it crashes there (exit code 139 after `autbot
+/// shot`, the picture already saved). The renderer waits for that thread: it is told to stop and finishes the one
+/// pipeline it is making.
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.warm_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for h in self.warm_threads.borrow_mut().drain(..) {
+            let _ = h.join();
+        }
+    }
 }
