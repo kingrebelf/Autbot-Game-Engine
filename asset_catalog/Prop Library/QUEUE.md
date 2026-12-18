@@ -184,7 +184,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 163 | Missile Launcher Pod | P2 | yes | 04.04 Defensive - weapon emplacements (no operator)/Missile Launcher Pod | BUILT v1.1 (modern): 6-canister launcher on trailer + 4-tube pedestal pod in sandbag position |
 | 164 | Dart, Arrow Wall Trap | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Dart, Arrow Wall Trap | BUILT v1.1 (dungeon-tomb era): sandstone dart wall, pressure plate + tripwire, darts |
 | 165 | Crushing Wall, Ceiling | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Crushing Wall, Ceiling | BUILT v1.1 (dungeon-tomb era): spiked sliding-wall corridor + chained spiked-ceiling chamber; damaged corridor placeholder |
-| 166 | Rolling Boulder + Track | P2 |  | 04.05 Traps (dungeon - puzzle - stealth)/Rolling Boulder + Track | queued |
+| 166 | Rolling Boulder + Track | P2 |  | 04.05 Traps (dungeon - puzzle - stealth)/Rolling Boulder + Track | BUILT v1.2 (dungeon-tomb era): sandstone trough ramp with chocked boulder alcove, release lever, trigger tile |
 | 167 | Flame Jet, Fire Trap | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Flame Jet, Fire Trap | queued |
 | 168 | Bear Trap, Snare | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Bear Trap, Snare | queued |
 | 169 | Saw Blade | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Saw Blade | queued |
