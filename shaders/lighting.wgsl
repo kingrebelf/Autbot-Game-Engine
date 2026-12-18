@@ -230,7 +230,7 @@ fn tree_snow(lying: f32, n_up: f32, sky: f32) -> f32 {
 var<private> g_place_snow: f32 = -1.0;
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
-const NIGHT_SKY: vec3f = vec3f(0.011, 0.016, 0.030);
+const NIGHT_SKY: vec3f = vec3f(0.035, 0.050, 0.100);
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);

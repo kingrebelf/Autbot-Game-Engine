@@ -429,7 +429,7 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.26, 0.03, G.style.y);
+    let key = mix(0.26, 0.15, G.style.y);
     let auto_e = key / pow(avg, 0.85);
     return clamp(auto_e, 0.05, 40.0) * G.post.x;
 }
