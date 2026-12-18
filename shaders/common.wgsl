@@ -347,9 +347,13 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     let far = smoothstep(30000.0, 300000.0, dist);
     if (far > 0.0) { horizon *= mix(1.0, smoothstep(-0.15, 0.25, dot(local_up(rel_pos), G.sun_dir.xyz)), far); }
     let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * 0.25, sun_amt);
-    // Rayleigh-ish blue extinction at very long range (aerial perspective).
-    let aerial = 1.0 - exp(-dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(0.8e-5, 1.3e-5, 2.2e-5));
-    let c = mix(col, horizon, aerial * 0.7);
+    // Aerial perspective: air scatters blue light most (Rayleigh, sea-level coefficients, 8 km scale
+    // height) and every colour alike (the day's haze, about 40 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
+    // turn bluer and paler and sink towards the sky behind them, which is how the eye judges distance.
+    let ray = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(5.8e-6, 13.5e-6, 33.1e-6);
+    let mie = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 1200.0) * 1.0e-4;
+    let aerial = 1.0 - exp(-(ray + vec3f(mie)));
+    let c = mix(col, horizon, aerial * 0.9);
     var res = mix(c, inscatter, ext);
     // Cloud between the eye and this point: only possible when one of the two is above the cloud base.
     if (G.space.y >= 0.5 && max(G.space.x, altitude(rel_pos)) > CLOUD_BASE) {

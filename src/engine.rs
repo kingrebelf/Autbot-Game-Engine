@@ -1118,7 +1118,7 @@ impl Engine {
         } else {
             // moonlight
             let moon = Vec3::new(-sun.x, (-sun.y).max(0.25), -sun.z).normalize();
-            (moon, Vec3::new(0.55, 0.65, 1.0), 0.12, 1.0, night)
+            (moon, Vec3::new(0.55, 0.65, 1.0), 0.36, 1.0, night)
         }
     }
 
