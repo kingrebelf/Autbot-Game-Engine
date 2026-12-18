@@ -189,7 +189,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 168 | Bear Trap, Snare | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Bear Trap, Snare | BUILT v1.1 (modern rural): steel jaw trap + chain + stake, wire snare on bent sapling, leaf-litter ground patch; damaged snare placeholder |
 | 169 | Saw Blade | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Saw Blade | BUILT v1.1 (dungeon-tomb era): floor-slot saw, arch pendulum blade, wall-slot disc saw; damaged placeholder |
 | 170 | Trapdoor Pit | P2 | yes | 04.05 Traps (dungeon - puzzle - stealth)/Trapdoor Pit | BUILT v1.1 (dungeon-tomb era): bivalve stone trapdoor floor, stackable spiked pit shaft, disguised reed-mat pit; damaged placeholder |
-| 171 | Laser Tripwire Emitter Pair | P2 |  | 04.06 Security & surveillance/Laser Tripwire Emitter Pair | queued |
+| 171 | Laser Tripwire Emitter Pair | P2 |  | 04.06 Security & surveillance/Laser Tripwire Emitter Pair | BUILT v1.1 (modern): wall emitter/receiver pair, 3-beam floor post pair, ceiling sweep head; beams optional emissive; damaged placeholder |
 | 172 | Motion Sensor, Alarm Bell, Siren | P2 | yes | 04.06 Security & surveillance/Motion Sensor, Alarm Bell, Siren | queued |
 | 173 | Security Gate, Turnstile, Boom Barrier | P2 | yes | 04.06 Security & surveillance/Security Gate, Turnstile, Boom Barrier | queued |
 | 174 | Metal Detector Arch, X-ray Scanner | P2 | yes | 04.06 Security & surveillance/Metal Detector Arch, X-ray Scanner | queued |
