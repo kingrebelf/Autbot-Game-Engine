@@ -206,7 +206,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 185 | Clock Tower Mechanism | P2 | yes | 04.08 Ambient motion props (bring scenes to life)/Clock Tower Mechanism | BUILT v1.1 (modern): green cast-iron turret clock movement with brass gear trains, escapement, pendulum and weights; 2 m Roman-numeral dial with motion works on a timber base; bronze bell in timber frame with hammer; run/hands_turn/strike/stopped clips; damaged placeholder |
 | 186 | Net | P2 |  | 06.01 By function (build per era)/Net | BUILT v1.2 (modern): landing net with mesh bag, cast net gathered + spread with lead line, green knotted commercial net with floats draped over a sawhorse; alpha-mask mesh; damaged placeholder |
 | 187 | Trap | P2 |  | 06.01 By function (build per era)/Trap | BUILT v1.2 (modern): galvanised live-catch cage trap, black wire minnow trap with funnel ends, steel foothold trap with leaf springs, chain and stake; open/closed variants; damaged placeholder |
-| 188 | Watering Can | P2 |  | 06.01 By function (build per era)/Watering Can | queued |
+| 188 | Watering Can | P2 |  | 06.01 By function (build per era)/Watering Can | BUILT v1.2 (modern): galvanised can with brass rose, green ribbed plastic can with water level, small copper indoor can + pump pressure sprayer; damaged placeholder |
 | 189 | Rope | P2 |  | 06.01 By function (build per era)/Rope | queued |
 | 190 | Grappling Hook | P2 | yes | 06.01 By function (build per era)/Grappling Hook | queued |
 | 191 | Bandage | P2 |  | 06.01 By function (build per era)/Bandage | queued |
