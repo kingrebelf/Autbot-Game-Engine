@@ -204,7 +204,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 183 | Rotating Radar Dish | P2 | yes | 04.08 Ambient motion props (bring scenes to life)/Rotating Radar Dish | BUILT v1.1 (modern): orange-red air-surveillance radar on railed platform, geodesic radome with tracking dish, bar radar + satcom dish; sweep/track/stop/beacon clips; damaged placeholder |
 | 184 | Blinking Server Rack, Control Panel | P2 |  | 04.08 Ambient motion props (bring scenes to life)/Blinking Server Rack, Control Panel | BUILT v1.1 (modern): 42U server rack with blinking LEDs and patch cable bundles, 3-screen control console with gauges and e-stop, wall control cabinet with pilots and HMI; idle_blink/alarm/power_off/door_open; damaged placeholder |
 | 185 | Clock Tower Mechanism | P2 | yes | 04.08 Ambient motion props (bring scenes to life)/Clock Tower Mechanism | BUILT v1.1 (modern): green cast-iron turret clock movement with brass gear trains, escapement, pendulum and weights; 2 m Roman-numeral dial with motion works on a timber base; bronze bell in timber frame with hammer; run/hands_turn/strike/stopped clips; damaged placeholder |
-| 186 | Net | P2 |  | 06.01 By function (build per era)/Net | queued |
+| 186 | Net | P2 |  | 06.01 By function (build per era)/Net | BUILT v1.2 (modern): landing net with mesh bag, cast net gathered + spread with lead line, green knotted commercial net with floats draped over a sawhorse; alpha-mask mesh; damaged placeholder |
 | 187 | Trap | P2 |  | 06.01 By function (build per era)/Trap | queued |
 | 188 | Watering Can | P2 |  | 06.01 By function (build per era)/Watering Can | queued |
 | 189 | Rope | P2 |  | 06.01 By function (build per era)/Rope | queued |
