@@ -210,7 +210,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 189 | Rope | P2 |  | 06.01 By function (build per era)/Rope | BUILT v1.2 (modern): 3-strand manila coil on peg board + ground coil, orange braided climbing rope with figure-eight and screw-lock carabiner, tarred dock hawser figure-eight with eye splice, thimble, shackle and pulley block; damaged placeholder |
 | 190 | Grappling Hook | P2 | yes | 06.01 By function (build per era)/Grappling Hook | BUILT v1.2 (modern): black folding 4-tine grappling hook with rope (deploy/fold clips), forged 4-prong boarding grapnel with chain and rope, orange rescue line-launcher with 3-tine grapple projectile (deploy/fold clips); damaged placeholder, launcher grip revisit |
 | 191 | Bandage | P2 |  | 06.01 By function (build per era)/Bandage | BUILT v1.2 (modern): gauze bandage roll with tail and clip, olive field-dressing pouches with a half-rolled pressure bandage, hinged tin of wrapped adhesive strips with tape roll; damaged placeholder |
-| 192 | Medkit | P2 |  | 06.01 By function (build per era)/Medkit | queued |
+| 192 | Medkit | P2 |  | 06.01 By function (build per era)/Medkit | BUILT v1.2 (modern): green hard-case first-aid box (closed/open with contents), olive soft trauma pouch (closed/open with tourniquet, dressing, gloves, shears), dark rugged game pickup medkit with green cross and status light; damaged placeholder |
 | 193 | Syringe | P2 |  | 06.01 By function (build per era)/Syringe | queued |
 | 194 | Potion | P2 |  | 06.01 By function (build per era)/Potion | queued |
 | 195 | Stim | P2 |  | 06.01 By function (build per era)/Stim | queued |
