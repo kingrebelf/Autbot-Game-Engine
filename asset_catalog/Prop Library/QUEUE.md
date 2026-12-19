@@ -213,7 +213,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 192 | Medkit | P2 |  | 06.01 By function (build per era)/Medkit | BUILT v1.2 (modern): green hard-case first-aid box (closed/open with contents), olive soft trauma pouch (closed/open with tourniquet, dressing, gloves, shears), dark rugged game pickup medkit with green cross and status light; damaged placeholder |
 | 193 | Syringe | P2 |  | 06.01 By function (build per era)/Syringe | BUILT v1.2 (modern): clear 10 ml disposable syringe with needle, cap and amber liquid; emergency auto-injector pen (blue cap, orange tip, window, fired tip variant); glass vial with crimp seal, small syringe and sealed blister pack on a steel kidney dish; damaged placeholder |
 | 194 | Potion | P2 |  | 06.01 By function (build per era)/Potion | BUILT v1.2 (modern): corked round-bottom flask with glowing emerald liquid, wax seal and tag; blue glass vial bottle plus rack of three test-tube vials; leather-wrapped steel hip flask with captive cap (open variant); damaged placeholder |
-| 195 | Stim | P2 |  | 06.01 By function (build per era)/Stim | queued |
+| 195 | Stim | P2 |  | 06.01 By function (build per era)/Stim | BUILT v1.2 (modern): graphite pen auto-injector with glowing teal cartridge window, knurled grip ring and clip cap (used variant); press-to-skin puck with yellow reservoir dome and status ring (lit variant); fabric cartridge bandolier with teal, yellow and violet cartridges; damaged placeholder |
 | 196 | Lockpick Set | P2 |  | 06.01 By function (build per era)/Lockpick Set | queued |
 | 197 | Keys | P2 |  | 06.01 By function (build per era)/Keys | queued |
 | 198 | Keycards | P2 |  | 06.01 By function (build per era)/Keycards | queued |
