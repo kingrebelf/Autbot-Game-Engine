@@ -207,7 +207,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 186 | Net | P2 |  | 06.01 By function (build per era)/Net | BUILT v1.2 (modern): landing net with mesh bag, cast net gathered + spread with lead line, green knotted commercial net with floats draped over a sawhorse; alpha-mask mesh; damaged placeholder |
 | 187 | Trap | P2 |  | 06.01 By function (build per era)/Trap | BUILT v1.2 (modern): galvanised live-catch cage trap, black wire minnow trap with funnel ends, steel foothold trap with leaf springs, chain and stake; open/closed variants; damaged placeholder |
 | 188 | Watering Can | P2 |  | 06.01 By function (build per era)/Watering Can | BUILT v1.2 (modern): galvanised can with brass rose, green ribbed plastic can with water level, small copper indoor can + pump pressure sprayer; damaged placeholder |
-| 189 | Rope | P2 |  | 06.01 By function (build per era)/Rope | queued |
+| 189 | Rope | P2 |  | 06.01 By function (build per era)/Rope | BUILT v1.2 (modern): 3-strand manila coil on peg board + ground coil, orange braided climbing rope with figure-eight and screw-lock carabiner, tarred dock hawser figure-eight with eye splice, thimble, shackle and pulley block; damaged placeholder |
 | 190 | Grappling Hook | P2 | yes | 06.01 By function (build per era)/Grappling Hook | queued |
 | 191 | Bandage | P2 |  | 06.01 By function (build per era)/Bandage | queued |
 | 192 | Medkit | P2 |  | 06.01 By function (build per era)/Medkit | queued |
