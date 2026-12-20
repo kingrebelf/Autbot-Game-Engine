@@ -2400,6 +2400,9 @@ impl Renderer {
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_buffers_changed();
         }
+        // free the old buffers (and BLASes) now: in a big town they are hundreds of MB, and traffic cars getting
+        // or losing a body can rebuild them several times in one update
+        self.flush_gpu();
     }
 
     /// Whether the entity vertex buffer can be skinned on the GPU (it is bound whole as a storage buffer).
@@ -2411,6 +2414,13 @@ impl Renderer {
         self.stats.mesh_add_ms = ms;
         self.stats.mesh_add_max_ms = self.stats.mesh_add_max_ms.max(ms);
         self.stats.mesh_adds += 1;
+    }
+
+    /// Submit queued buffer writes and let wgpu free what was dropped, for loops that update without rendering
+    /// (headless idle, the step tool).
+    pub fn flush_gpu(&self) {
+        self.queue.submit(std::iter::empty());
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     /// Add many meshes (the building kit makes hundreds at once), growing the arena at most once. Names already

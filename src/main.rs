@@ -592,6 +592,10 @@ fn run_headless(o: Opts) -> Result<(), String> {
         let now = Instant::now();
         e.update((now - last).as_secs_f32());
         last = now;
+        // nothing is presented here, so flush queued buffer writes and free dropped GPU buffers ourselves:
+        // without it, vehicle vertex writes and the entity buffers rebuilt as traffic cars come and go pile
+        // up until the GPU runs out of memory
+        e.renderer.flush_gpu();
         check_device()?;
     }
     Ok(())
