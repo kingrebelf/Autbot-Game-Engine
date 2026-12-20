@@ -62,7 +62,7 @@ impl Tex {
     }
 }
 
-fn srgb_to_linear(c: f32) -> f32 {
+pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
@@ -83,6 +83,9 @@ pub struct VMat {
     pub painted: bool,
     pub rough: f32,
     pub emissive: bool,
+    /// the textured material (pbr.rs) with the full-size normal, roughness, metal and (unpainted) colour maps,
+    /// where the GPU draws them
+    pub pbr: Option<u32>,
 }
 
 pub struct Shaded {
@@ -134,6 +137,12 @@ impl VMat {
                 (M_VEH, self.rough * (1.0 - paint_w) + 0.12 * paint_w)
             }
         };
+        if let Some(pi) = self.pbr
+            && !matches!(self.kind, Kind::Glass | Kind::Lamp)
+        {
+            // (layer: the material index, 12 bits; flex.rs spreads it over the layer byte and LOD nibble)
+            return Shaded { color: c, ao, material: crate::pbr::M_PBR, layer: pi };
+        }
         Shaded { color: c, ao, material, layer: (rough.clamp(0.0, 1.0) * 255.0) as u32 }
     }
 }
@@ -190,7 +199,7 @@ impl MatLib {
     pub fn get(&mut self, vfs: &Vfs, model: &str, name: &str) -> VMat {
         let lname = name.to_lowercase();
         let def = self.defs.get(&lname).cloned();
-        let mut m = VMat { name: name.to_string(), kind: guess_kind(&lname, def.as_ref()), base: [0.5; 3], base_map: None, ao_map: None, palette: None, paint_opacity: None, paint_mask: None, painted: false, rough: 0.6, emissive: false };
+        let mut m = VMat { name: name.to_string(), kind: guess_kind(&lname, def.as_ref()), base: [0.5; 3], base_map: None, ao_map: None, palette: None, paint_opacity: None, paint_mask: None, painted: false, rough: 0.6, emissive: false, pbr: None };
         m.rough = match m.kind {
             Kind::Metal => 0.3,
             Kind::Rubber => 0.9,
@@ -277,7 +286,45 @@ impl MatLib {
         if m.kind == Kind::Lamp {
             m.emissive = true;
         }
+        m.pbr = self.pbr_material(vfs, model, &lname, &stages, &m);
         m
+    }
+
+    /// The full-size maps of a material's first stage as a textured material (pbr.rs). The colour map is used
+    /// only where no paint layer covers the material (the vertex colours carry the paint); occlusion stays in the
+    /// vertex colours.
+    fn pbr_material(&mut self, vfs: &Vfs, model: &str, lname: &str, stages: &[Value], m: &VMat) -> Option<u32> {
+        if !crate::pbr::supported() || matches!(m.kind, Kind::Glass | Kind::Lamp | Kind::Hidden) {
+            return None;
+        }
+        let st = stages.iter().find(|st| st.is_object() && !st.get("instanceDiffuse").and_then(|x| x.as_bool()).unwrap_or(false))?;
+        let get_s = |k: &str| st.get(k).and_then(|x| x.as_str()).map(|x| x.to_string()).filter(|x| !x.is_empty() && !x.to_lowercase().contains("null.dds"));
+        let get_f = |k: &str| st.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+        let mut lib = crate::pbr::lib();
+        let mut tex = |path: Option<String>, srgb: bool| -> u32 {
+            let Some(path) = path else { return crate::pbr::NO_TEX };
+            let Some((found, bytes)) = find_file(vfs, model, &path) else { return crate::pbr::NO_TEX };
+            lib.texture(&format!("beamng:{found}"), srgb, move || Some(crate::pbr::Source::Encoded { bytes: Arc::new(bytes), name: found.clone() }))
+        };
+        let painted = m.palette.is_some() || m.paint_mask.is_some() || m.painted;
+        let base = if painted || m.base_map.is_none() { crate::pbr::NO_TEX } else { tex(get_s("baseColorMap").or_else(|| get_s("colorMap")).or_else(|| get_s("diffuseMap")), true) };
+        let normal = tex(get_s("normalMap"), false);
+        let rough = tex(get_s("roughnessMap"), false);
+        let metal = tex(get_s("metallicMap"), false);
+        let mut flags = crate::pbr::F_NORMAL_DX | crate::pbr::F_ROUGH_RED;
+        if base == crate::pbr::NO_TEX {
+            flags |= crate::pbr::F_BASE_FROM_VERTEX;
+        }
+        let metallic = get_f("metallicFactor").unwrap_or(if m.kind == Kind::Metal { 1.0 } else { 0.0 });
+        let r = if painted { 0.12 } else { m.rough };
+        let gm = crate::pbr::GpuMaterial {
+            base: [m.base[0], m.base[1], m.base[2], 1.0],
+            emissive: [0.0; 4],
+            pbr: [metallic, r, get_f("normalMapStrength").unwrap_or(1.0), 1.0],
+            tex: [base, normal, rough, crate::pbr::NO_TEX],
+            tex2: [crate::pbr::NO_TEX, flags, metal, 0],
+        };
+        lib.material(&format!("beamng:{model}:{lname}"), gm)
     }
 }
 
@@ -334,6 +381,29 @@ fn fallback_colour(name: &str, kind: Kind) -> [f32; 3] {
             }
         }
     }
+}
+
+/// Find a texture file the way BeamNG does (see load_texture): its path in the mods and its bytes.
+fn find_file(vfs: &Vfs, model: &str, path: &str) -> Option<(String, Vec<u8>)> {
+    let p = path.trim().trim_start_matches('/').replace('\\', "/");
+    let stem = match p.rfind('.') {
+        Some(i) if p.len() - i <= 5 => p[..i].to_string(),
+        _ => p.clone(),
+    };
+    let mut tries = vec![p.clone()];
+    for ext in ["dds", "png", "jpg", "jpeg"] {
+        tries.push(format!("{stem}.{ext}"));
+    }
+    let prefer = format!("vehicles/{model}/");
+    for t in &tries {
+        let found = if vfs.exists(t) { Some(t.clone()) } else { vfs.find_name(t, &prefer) };
+        if let Some(f) = found
+            && let Ok(bytes) = vfs.read(&f)
+        {
+            return Some((f, bytes));
+        }
+    }
+    None
 }
 
 /// Find and decode a texture the way BeamNG does: the path as written, then the same name with another

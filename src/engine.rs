@@ -1869,6 +1869,8 @@ impl Engine {
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
+        // model textures: their size limit and budget (pbr.rs; a new size reloads them)
+        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];

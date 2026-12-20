@@ -247,13 +247,22 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
             }
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = crate::scene::vertex_colors(&prim, &buffers, &images, positions.len());
+            let pbr = crate::scene::gltf_pbr(path, &prim, &buffers, &images);
             let js: Option<Vec<[u16; 4]>> = reader.read_joints(0).map(|j| j.into_u16().collect());
             let ws: Option<Vec<[f32; 4]>> = reader.read_weights(0).map(|w| w.into_f32().collect());
             let start = rest.vertices.len() as u32;
             let own = bone(node.index(), Mat4::IDENTITY, &mut bones);
             for (i, p) in positions.iter().enumerate() {
                 let n = normals.as_ref().and_then(|n| n.get(i)).copied().unwrap_or([0.0, 1.0, 0.0]);
-                rest.vert(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                match &pbr {
+                    Some((mi, uv)) => {
+                        let (layer, lod) = crate::pbr::split_index(*mi);
+                        rest.vert_ex(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, 1.0, lod, layer);
+                    }
+                    None => {
+                        rest.vert(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                    }
+                }
                 let mut inf = Influence { bones: [own; 4], weights: [1.0, 0.0, 0.0, 0.0] };
                 if let (false, Some(j), Some(w)) = (joints.is_empty(), js.as_ref().and_then(|j| j.get(i)), ws.as_ref().and_then(|w| w.get(i))) {
                     let total: f32 = w.iter().sum();

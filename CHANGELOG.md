@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Textured PBR materials up to 8K
+- glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
+  metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,
+  only their colours were sampled once per vertex.
+- Textures stream in on a background thread within a memory budget; the old per-vertex colours stand in until
+  they arrive.
+- New settings: `texture_size` and `texture_budget` (set by the presets).
+
 ### Global illumination
 - On GPUs that can ray trace, the light that does not come straight from the sun is traced too: sky light, the
   green shade under trees, light bounced off sunlit ground and walls, and dark undersides and overhangs. Three grids

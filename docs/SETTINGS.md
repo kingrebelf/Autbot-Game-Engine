@@ -120,6 +120,8 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `gi` | on | on/off | Global illumination from ray-traced light probes (sky light, shade under trees, bounced light). Needs `raytracing` and a GPU that can ray trace. |
 | `gi_probes` | 2048 | 64 to 49,152 | Light probes refreshed a frame. The presets set it (low 512, medium 1024, high 2048, ultra 4096, extreme 8192). |
 | `gi_bounce` | 2 | 0 to 4 | Strength of the bounced light; 1 is as traced, which leaves dense woods very dark. |
+| `texture_size` | 4096 px | 256 to 8,192 | Largest side of model and vehicle textures (8K at most). Presets: low 1K, medium 2K, high 4K, ultra and extreme 8K. |
+| `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures; textures that would not fit load smaller. Presets: 512 MB to 6 GB. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
