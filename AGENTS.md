@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 388 tools. They are available three ways, with the same names and
+You control a running game engine through 392 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -115,6 +115,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a built-in
   mannequin). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
+- **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
+  spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
+  shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
+  and idle, walk and run clips, as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
+  `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
+  `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
+  See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.

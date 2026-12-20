@@ -46,6 +46,11 @@ them. Weights set by hand stay until given back; they are not saved with scenes.
 setting weights is enough to start animating it. Positions and normals of the targets are used (tangents are not),
 applied on the GPU in the same pass as the skinning.
 
+People made by the [Character Studio](CHARACTER_STUDIO.md) (`create_character`) come with 28 face blend shapes
+(blinks, brows, smile, frown, jaw and the 15 cinematics visemes), and other spellings work too (`mbp`, `oo`,
+`brow_raise`...). Their twist bones carry `extras.twist {driver, axis, fraction}` in the node. Any model with such
+extras has the twist applied after posing, which spreads a forearm's roll along it.
+
 ## Scripts
 
     play_anim(id, clip)          loop a clip

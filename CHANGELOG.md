@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Character Studio: people made from a profile
+- `create_character {profile | preset | seed | describe}` makes a rigged, animated person in code, with no art
+  files. The body is a signed distance field of about 200 blended shapes, meshed with surface nets on a graded grid
+  and simplified. It has a sculpted face, separate eyeballs with a cornea, eyelids, teeth, gums, tongue, lashes and
+  brows, and skin coloured from melanin and haemoglobin (mottling, lips, flushing, freckles, weathering, stubble).
+  Hair has 6 styles, facial hair 4, and there are 10 garments in layers with 5 patterns. It comes with a 59-bone
+  Unreal/Quaternius skeleton with twist bones, weights of at most four bones, 28 face blend shapes (blinks, brows,
+  smile, frown, sneer, jaw and the cinematics visemes) and idle, walk and run clips.
+- Profiles have sex, age (2 to 100), height, weight, muscle, posture, 8 body sliders and 14 face sliders; whatever
+  is left out comes from the seed, and the same profile always gives the same file. Nine presets (`character_presets`),
+  `edit_character`, `character_profile`. Files are cached in `characters/cache/` by profile hash.
+- `set_player_character {model: "character:<name>"}` and `set_population {mesh: "generated"}`, where residents
+  wear a pool of 48 generated people chosen by sex, age and skin.
+- Glb nodes with `extras.twist {driver, axis, fraction}` now turn with part of their driver's roll (any model),
+  and blend shape names accept common viseme spellings (`mbp`, `oo`, `brow_raise`...).
+- About 0.2 s per person at crowd detail (24k vertices), 0.7 s standard (75k), 1.8 s hero (220k).
+  See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
+
 ### Third person: a character and an over-the-shoulder camera
 - `Tab` (or `R3`, console `view 3p`, setting `view: "third"`) shows the player's character from behind the shoulder.
   First person stays the default; a game picks third person in its scene, and the choice is saved with scenes and

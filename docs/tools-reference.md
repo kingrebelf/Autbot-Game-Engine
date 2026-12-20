@@ -1283,7 +1283,7 @@ Simulation detail settings: full_m and max_full (pathfinding, perception), near_
 | `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
 | `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
-| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default), a .glb character, or "generated" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/). |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
 | `idle_clip` | string | no | Standing clip (default idle). |
 | `events` | boolean | no | Dynamic city events on or off (default on). |
@@ -4896,7 +4896,7 @@ Choose the player's body for third person: a glTF/glb model with a map from anim
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Path to a .gltf/.glb file, or "mannequin". |
+| `model` | string | no | Path to a .gltf/.glb file, "character:<name>" (a person from create_character, or a preset such as character:ruth), or "mannequin". |
 | `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
 | `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
 | `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
@@ -4913,4 +4913,52 @@ The camera mode (view) and the player's character: grounded, speed, vertical spe
 No parameters.
 
 Returns: `{view, camera, character: {active, visible, grounded, speed, stance, action, ...}}`
+
+### `create_character`
+
+Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `profile` | object | no | The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional. |
+| `preset` | string | no | Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it. |
+| `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
+| `name` | string | no | Name (also the registry key for character:<name>). |
+| `describe` | string | no | The person in words, e.g. "a tall weathered old man with a grey beard in a jacket". |
+| `detail` | string | no | crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k). One of: crowd, standard, hero. |
+| `out` | string | no | Also copy the .glb to this path. |
+| `spawn` | object | no | Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}. |
+
+Returns: `{name, model, path, hash, cached, ms, profile, stats?, entity?}`
+
+### `character_presets`
+
+The Character Studio presets (example people such as Ruth, 72, warm and weathered) with their profiles, and every choice a profile can make: body and face sliders, hair styles, facial hair, garments, patterns, skin tones, colours, detail levels and the blend shape names.
+
+No parameters.
+
+Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}`
+
+### `edit_character`
+
+Change a generated character: changes are merged into its profile (objects key by key) and it is made again. With id the entity takes the new body (keeping its place and animation); with name the registered character changes, and the player too if it wears it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | A character entity (made with create_character spawn). Minimum 0. |
+| `name` | string | no | A character's name (or a preset). |
+| `changes` | object | yes | Profile fields to change, e.g. {"age": 70, "hair": {"color": "grey"}, "face": {"jaw_width": 0.5}}. |
+
+Returns: `{name, model, path, hash, cached, ms, profile, entity?}`
+
+### `character_profile`
+
+The profile of a generated character: the input as given, and every value resolved (seeded choices filled in).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | A character entity. Minimum 0. |
+| `name` | string | no | A character's name (or a preset). |
+
+Returns: `{id, name, input, profile, path, hash}`
 
