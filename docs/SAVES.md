@@ -49,7 +49,7 @@ Slot names are 1 to 64 letters, digits, `-` or `_`. At most 500 saves are kept i
 
 ```json
 {
-  "autbot_save": 1,
+  "autbot_save": 2,
   "slot": "quicksave",
   "note": "",
   "saved_at": 1765012345,
@@ -66,6 +66,11 @@ Slot names are 1 to 64 letters, digits, `-` or `_`. At most 500 saves are kept i
 `autbot_save` is the format version. An engine refuses saves from a newer format with a clear message;
 older formats are migrated when they are loaded. Files are written to a temporary file first and then renamed,
 so a crash while saving cannot damage an existing save.
+
+Format 2 added world streaming: the scene lists every entity, also those unloaded into the world store for far
+cells (in RAM or spilled to disk), and a `world` section with each cell's last visit on the simulation clock.
+Everything stays in this one file, written without indentation once it holds more than 5,000 entities. Format 1
+saves load unchanged. See [WORLD_STREAMING.md](WORLD_STREAMING.md).
 
 The `scene` part can be loaded on its own with `load_scene {scene: ...}`, and any scene can be turned into a save
 by wrapping it like this.

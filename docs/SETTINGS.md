@@ -100,6 +100,13 @@ These trade image quality against speed. Presets set them; the player's choice i
 | --- | --- | --- | --- |
 | `tree_distance` | 5000 m | 100 to 20,000 | Radius in which individual trees are streamed. Memory grows with the square of this. |
 | `ground_distance` | 220 m | 16 to 1,000 | Radius for ground cover (ferns, bushes, rocks, flowers). |
+| `world_streaming` | true | | Unload the entities of cells far from the camera into the world store and bring them back as it nears. See [WORLD_STREAMING.md](WORLD_STREAMING.md). |
+| `cell_size` | 256 m | 32 to 4,096 | Width of a world-streaming cell. Changing it brings every stored entity back and starts again. |
+| `stream_radius` | 1500 m | 100 to 50,000 | Cells within this distance are live; clamped to `ground_distance` .. `tree_distance`; unloading starts at 1.25 times it. |
+| `stream_lookahead_s` | 4 s | 0 to 60 | Cells the camera reaches within this time at its speed load too, ahead first. |
+| `world_memory_mb` | 512 | 1 to 1,000,000 | RAM for unloaded cells; past it the least recently used go to `cache/world/`. |
+| `live_entity_budget` | 60,000 | 100 to 10,000,000 | Most live entities; past it the live radius shrinks (`get_state` `world.budget_limited`). |
+| `stream_apply_per_frame` | 20,000 | 1 to 10,000,000 | Most entities brought live per frame (whole cells, at least one a frame). |
 | `grass_distance` | 55 m | 0 to 300 | Radius for grass. 0 turns grass off. |
 | `lod0` | 45 m | 1 to 2,000 | Distance up to which trees use the full-detail mesh. |
 | `lod1` | 170 m | 1 to 5,000 | Distance up to which trees use the reduced mesh. |

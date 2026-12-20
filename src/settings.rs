@@ -15,6 +15,21 @@ pub struct Settings {
     // view distances (metres)
     pub tree_distance: f32,
     pub ground_distance: f32,
+    // world streaming (world/mod.rs)
+    /// Unload the entities of far cells into the world store and bring them back as the camera nears.
+    pub world_streaming: bool,
+    /// Width of a world cell in metres (the grid per body follows from its radius).
+    pub cell_size: f32,
+    /// Cells within this many metres of the camera are live (clamped to between ground_distance and tree_distance).
+    pub stream_radius: f32,
+    /// Seconds of travel the streamer loads ahead along the camera's velocity.
+    pub stream_lookahead_s: f32,
+    /// RAM for unloaded cells; past it the least recently used go to disk.
+    pub world_memory_mb: f32,
+    /// Most live entities; past it the live radius shrinks.
+    pub live_entity_budget: u32,
+    /// Most entities brought live per frame (whole cells; at least one cell a frame).
+    pub stream_apply_per_frame: u32,
     pub grass_distance: f32,
     pub lod0: f32,
     pub lod1: f32,
@@ -185,6 +200,13 @@ impl Default for Settings {
             water_level: 40.0,
             tree_distance: 5000.0,
             ground_distance: 220.0,
+            world_streaming: true,
+            cell_size: 256.0,
+            stream_radius: 1500.0,
+            stream_lookahead_s: 4.0,
+            world_memory_mb: 512.0,
+            live_entity_budget: 60_000,
+            stream_apply_per_frame: 20_000,
             grass_distance: 55.0,
             lod0: 45.0,
             lod1: 170.0,
@@ -502,6 +524,13 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("water_level", -1000.0, 5000.0, "m", Scope::World, "Sea level of the home planet, in metres above its datum radius."),
     info("tree_distance", 100.0, 20_000.0, "m", Scope::Quality, "Radius in which individual trees are streamed. Memory grows with the square of this."),
     info("ground_distance", 16.0, 1000.0, "m", Scope::Quality, "Radius for ground cover (ferns, bushes, rocks)."),
+    info("world_streaming", 0.0, 1.0, "", Scope::Quality, "World streaming: entities of cells far from the camera leave the live world for the world store (RAM, then disk) and come back as the camera nears, so a planet of towns costs only what is near. Off keeps every entity live."),
+    info("cell_size", 32.0, 4096.0, "m", Scope::Quality, "Width of a world-streaming cell. Changing it brings every stored entity back and starts again with the new grid."),
+    info("stream_radius", 100.0, 50_000.0, "m", Scope::Quality, "Cells within this distance of the camera are live. Clamped to at least ground_distance and at most tree_distance; unloading starts at 1.25 times it."),
+    info("stream_lookahead_s", 0.0, 60.0, "s", Scope::Quality, "The streamer also loads the cells the camera will reach within this many seconds at its current speed, nearest and ahead first (a fast car loads the road ahead)."),
+    info("world_memory_mb", 1.0, 1_000_000.0, "MB", Scope::Quality, "RAM for the entities of unloaded cells. Past it the least recently used cells are written to cache/world/ and read back on demand."),
+    info("live_entity_budget", 100.0, 10_000_000.0, "", Scope::Quality, "Most live entities. When the cells in the stream radius hold more, the live radius shrinks (get_state world.budget_limited) and grows back when there is room."),
+    info("stream_apply_per_frame", 1.0, 10_000_000.0, "", Scope::Quality, "Most entities brought live per frame (whole cells, at least one a frame), so arriving in a town does not stall a frame."),
     info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
     info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
