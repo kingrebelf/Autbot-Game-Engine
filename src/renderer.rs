@@ -301,9 +301,9 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
 
 /// Draw entities `range` in runs of the same mesh, one instanced call per run (instance i reads entity i). Only
 /// the entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces). Returns the draw
-/// calls and the instances drawn.
-fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool], range: std::ops::Range<usize>) -> (u32, u32) {
-    let (mut draws, mut drawn) = (0, 0);
+/// calls, the instances drawn and their triangles.
+fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool], range: std::ops::Range<usize>) -> (u32, u32, u64) {
+    let (mut draws, mut drawn, mut tris) = (0, 0, 0u64);
     let mut i = range.start;
     let ents = &ents[..range.end];
     while i < ents.len() {
@@ -319,9 +319,10 @@ fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bo
         pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
         draws += 1;
         drawn += (j - i) as u32;
+        tris += (j - i) as u64 * (m.index_count / 3) as u64;
         i = j;
     }
-    (draws, drawn)
+    (draws, drawn, tris)
 }
 
 pub struct FrameData<'a> {
@@ -676,6 +677,12 @@ pub struct Renderer {
     /// the solid ones their early depth test
     p_ent_fade: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
+    /// the cluster (meshlet) path (meshlets.rs): culling on the GPU, then entity.wgsl vs_cluster for the camera's
+    /// solid and dissolving entities and the shadow cascades
+    meshlet: Option<crate::meshlets::MeshletGpu>,
+    p_ent_cl: Lazy<wgpu::RenderPipeline>,
+    p_ent_fade_cl: Lazy<wgpu::RenderPipeline>,
+    p_ent_shadow_cl: Lazy<wgpu::RenderPipeline>,
     p_text: wgpu::RenderPipeline,
     pub stats: RenderStats,
     pub perf: crate::perf::Perf,
@@ -741,6 +748,12 @@ pub struct EntityStats {
     /// the mesh arena: bytes in use and allocated (vertices and indices), and how often it grew
     pub arena_bytes: [u64; 2],
     pub arena_grows: u32,
+    /// triangles of the instanced draws in the camera view and in shadow cascades 0..2 (the cluster path's are in
+    /// `meshlets`)
+    pub triangles: u64,
+    pub triangles_shadow: [u64; 3],
+    /// the cluster (meshlet) path (meshlets.rs)
+    pub meshlets: crate::meshlets::MeshletStats,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -1747,7 +1760,18 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
-        let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1, &[]);
+        let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
+        let l_ent_cl = match pbr.as_ref() {
+            Some(p) => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&meshlet.bgl_draw), Some(&p.bgl)]),
+            None => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&meshlet.bgl_draw)]),
+        };
+        let l_sh_cl = layout(&[Some(&bgl_globals_lite), Some(&bgl_pass), Some(&meshlet.bgl_draw)]);
+        let chunk: &[(&'static str, f64)] = &[("CL_CHUNK_VERTS", crate::meshlets::MeshletGpu::chunk_verts(&device) as f64)];
+        let p_ent_cl = lazy("entity clusters", &l_ent_cl, &m_ent, "vs_cluster", Some("fs"), &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), chunk);
+        let p_ent_fade_cl = lazy("entity fade clusters", &l_ent_cl, &m_ent, "vs_cluster", Some("fs_fade"), &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), chunk);
+        let p_ent_shadow_cl = lazy("entity shadow clusters", &l_sh_cl, &m_ent, "vs_cluster", None, &[], prim_shadow(None), depth_shadow, ms1, chunk);
+        let meshlet = Some(meshlet);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let l_text = layout(&[Some(&bgl_text)]);
         let p_text = render("text", &l_text, &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
@@ -1957,6 +1981,10 @@ impl Renderer {
             pbr,
             p_ent_fade,
             p_ent_shadow,
+            meshlet,
+            p_ent_cl,
+            p_ent_fade_cl,
+            p_ent_shadow_cl,
             p_text,
             m_text,
             l_text,
@@ -2536,6 +2564,12 @@ impl Renderer {
         HashMap::new()
     }
 
+    /// A mesh whose vertices move in place (skinned on the CPU or GPU, soft bodies) leaves the cluster path: its
+    /// clusters' bounds are those of the rest pose (meshlets.rs). It is drawn the instanced way from then on.
+    pub fn entity_mesh_deforms(&mut self, r: MeshRange) {
+        self.ent_arena.clusters.free(r.first_index);
+    }
+
     /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame), on the GPU and in
     /// the arena's CPU copy (ray tracing and picking read the latest pose; when the arena grows its contents are
     /// copied on the GPU, so the latest pose is kept there too).
@@ -2545,6 +2579,7 @@ impl Renderer {
             return;
         }
         self.ent_arena.write_vertices(&self.queue, start, verts);
+        self.entity_mesh_deforms(r);
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_vertices_changed(r.first_index, r.base_vertex);
         }
@@ -3242,6 +3277,57 @@ impl Renderer {
         let mut ent_stats = EntityStats { select: f.entity_stats, instance_capacity: self.ent_cap as u32, instance_ceiling: self.ent_ceiling as u32, arena_grows: self.ent_arena.grows, ..Default::default() };
         let (used, cap) = self.ent_arena.bytes();
         ent_stats.arena_bytes = [used, cap];
+        // The cluster path (meshlets.rs): the instances each list keeps go to the GPU, which culls their clusters and
+        // writes the survivors' triangles; those instances are then left out of the instanced draws below. Meshes
+        // whose vertices move (skinned, soft bodies: no bound) and meshes without clusters stay instanced.
+        let storage_max = self.device.limits().max_storage_buffer_binding_size as u64;
+        let ml_on = f.cull.meshlets
+            && n_ents > 0
+            && self.meshlet.as_ref().is_some_and(|m| m.fits_vertices(self.ent_arena.vbuf.size()))
+            && self.ent_buf.size() <= storage_max
+            && self.ent_arena.clusters.buf.size() <= storage_max;
+        let (iw, ih) = self.internal_size();
+        if let Some(ml) = self.meshlet.as_mut() {
+            if ml_on {
+                let arena = &self.ent_arena;
+                let mut clusters: Vec<Option<crate::meshlets::ClusterRange>> = Vec::with_capacity(n_ents);
+                let mut last: (u32, i32, Option<crate::meshlets::ClusterRange>) = (u32::MAX, i32::MIN, None);
+                for e in &f.entities[..n_ents] {
+                    let m = e.mesh;
+                    if (m.first_index, m.base_vertex) != (last.0, last.1) {
+                        last = (m.first_index, m.base_vertex, arena.clusters.get(m.first_index));
+                    }
+                    clusters.push(if m.radius.is_finite() && m.index_count > 0 { last.2 } else { None });
+                }
+                use crate::meshlets::{ListIn, ListView, CONE, HIZ, SMALL};
+                let main_flags = CONE | SMALL | if f.cull.occlusion { HIZ } else { 0 };
+                let main_view = ListView { planes: f.cull_planes[0], flags: main_flags, pad: 0.0 };
+                // (shadow casters: the frustum only, both faces are drawn; decals move 0.15 m from the sun there)
+                let sh = |c: usize| ListView { planes: f.cull_planes[c + 1], flags: 0, pad: 0.16 };
+                let sh_range = |c: usize| if f.cull.views[c + 1].active { 0..n_ents } else { 0..0 };
+                let lists: [ListIn; crate::meshlets::LISTS] = [
+                    ListIn { seen: &ents_seen[0], range: 0..n_solid, view: main_view },
+                    ListIn { seen: &ents_seen[0], range: n_solid..n_ents, view: main_view },
+                    ListIn { seen: &ents_seen[1], range: sh_range(0), view: sh(0) },
+                    ListIn { seen: &ents_seen[2], range: sh_range(1), view: sh(1) },
+                    ListIn { seen: &ents_seen[3], range: sh_range(2), view: sh(2) },
+                ];
+                let main = crate::meshlets::MainView { view_proj: jitter_m * f.main_vp, screen: [iw as f32, ih as f32] };
+                let on = ml.prepare(&self.device, q, &lists, &clusters, &main, &self.ent_buf, &self.ent_arena.vbuf, &self.ent_arena.clusters);
+                let ranges = [(0usize, 0..n_solid), (0, n_solid..n_ents), (1, sh_range(0)), (2, sh_range(1)), (3, sh_range(2))];
+                for (l, (v, r)) in ranges.into_iter().enumerate() {
+                    if on[l] {
+                        for i in r {
+                            if clusters[i].is_some() {
+                                ents_seen[v][i] = false;
+                            }
+                        }
+                    }
+                }
+            } else {
+                ml.idle();
+            }
+        }
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
             // last frame's never linger); the compute pass below fills the clusters
@@ -3359,6 +3445,11 @@ impl Renderer {
             cpass.set_pipeline(&self.p_finalize);
             cpass.dispatch_workgroups((NUM_SLOTS as u32).div_ceil(64), 1, 1);
 
+            // entity clusters: culled against each list's view, the survivors' triangles into the index buffer
+            if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on.iter().any(|&o| o)) {
+                self.perf.gpu_mark_cp(&mut cpass, "meshlet cull");
+                ml.dispatch(&mut cpass, &self.hiz.bg_cull);
+            }
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
             if n_tufts > 0 && grass_prep {
                 cpass.set_pipeline(self.p_grass_prep[f.shaped as usize].get());
@@ -3572,10 +3663,17 @@ impl Renderer {
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                 pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                let (d, n) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1], 0..n_ents);
+                let (d, n, t) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1], 0..n_ents);
                 draws += d;
                 ent_stats.draws_shadow += d;
                 ent_stats.drawn_shadow[c] = n;
+                ent_stats.triangles_shadow[c] = t;
+                if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[2 + c]) {
+                    pass.set_pipeline(self.p_ent_shadow_cl.get());
+                    ml.draw(&mut pass, 2 + c);
+                    draws += 1;
+                    ent_stats.draws_shadow += 1;
+                }
             }
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
@@ -3675,15 +3773,28 @@ impl Renderer {
                 }
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                 pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                let (d, n) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], 0..n_solid);
-                let (d2, n2) = if n_solid < n_ents {
+                let (d, n, t) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], 0..n_solid);
+                let mut dc = 0;
+                if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[0]) {
+                    pass.set_pipeline(self.p_ent_cl.get());
+                    ml.draw(&mut pass, 0);
+                    dc += 1;
+                }
+                let (d2, n2, t2) = if n_solid < n_ents {
                     pass.set_pipeline(&self.p_ent_fade);
-                    draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], n_solid..n_ents)
+                    pass.set_bind_group(2, &self.bg_ent, &[]);
+                    let r = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], n_solid..n_ents);
+                    if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[1]) {
+                        pass.set_pipeline(self.p_ent_fade_cl.get());
+                        ml.draw(&mut pass, 1);
+                        dc += 1;
+                    }
+                    r
                 } else {
-                    (0, 0)
+                    (0, 0, 0)
                 };
-                draws += d + d2;
-                (ent_stats.draws, ent_stats.drawn) = (d + d2, n + n2);
+                draws += d + d2 + dc;
+                (ent_stats.draws, ent_stats.drawn, ent_stats.triangles) = (d + d2 + dc, n + n2, t + t2);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
@@ -3748,6 +3859,15 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        // depth pyramid for next frame's occlusion culling, from the opaque scene: before the glass pass, whose
+        // see-through panes write depth but hide nothing (built after it, the pyramid culled what stands behind a
+        // window, and the next frame's glass showed the sky in its place)
+        if f.cull.occlusion {
+            self.perf.gpu_mark(&mut enc, "hi-z");
+            self.hiz.build(&mut enc, f.main_vp, Vec3::from_slice(&f.globals.cam_pos[..3]), 0.1);
+        } else {
+            self.hiz.invalidate();
+        }
         // denoise the ray-traced sun shadows for the next frame's shading (denoise.rs)
         if let Some(d) = self.denoise.as_mut() {
             if denoise_run {
@@ -3795,13 +3915,6 @@ impl Renderer {
                 pass.draw(0..6, 0..n_parts as u32);
                 draws += 1;
             }
-        }
-        // depth pyramid for next frame's occlusion culling
-        if f.cull.occlusion {
-            self.perf.gpu_mark(&mut enc, "hi-z");
-            self.hiz.build(&mut enc, f.main_vp, Vec3::from_slice(&f.globals.cam_pos[..3]), 0.1);
-        } else {
-            self.hiz.invalidate();
         }
         // post
         self.perf.gpu_mark(&mut enc, "post");
@@ -3858,6 +3971,9 @@ impl Renderer {
         }
         self.perf.gpu_end(&mut enc);
         self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
+        if let Some(ml) = self.meshlet.as_mut() {
+            ml.copy_counts(&mut enc);
+        }
         let tf = crate::perf::Stopwatch::new();
         before.push(enc.finish());
         self.perf.cpu("render finish", tf.ms());
@@ -3870,6 +3986,10 @@ impl Renderer {
         }
         self.perf.gpu_after_submit(&self.device);
         self.args_peek.after_submit();
+        if let Some(ml) = self.meshlet.as_mut() {
+            ml.after_submit();
+            ent_stats.meshlets = ml.stats;
+        }
         self.update_draw_stats();
         self.stats.terrain_nodes = n_nodes as u32;
         self.stats.terrain_levels = [0; 28];

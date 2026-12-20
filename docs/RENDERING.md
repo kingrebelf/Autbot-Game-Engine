@@ -30,6 +30,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
 - [HDR output](#hdr-output)
 - [Terrain, water, vegetation, grass, entities](#terrain-water-vegetation-grass-entities)
+- [Entity clusters (meshlets)](#entity-clusters-meshlets)
 - [Screenshots](#screenshots)
 - [Settings at a glance](#settings-at-a-glance)
 - [Limits](#limits)
@@ -747,6 +748,57 @@ peak.
   grows by doubling (up to 1,048,576). Shadow casters must cover `shadow_min_texels` in their cascade and be
   `entity_shadow_pixels` across on screen. All entity meshes live in one sub-allocated arena; adding one writes
   only that mesh, and a full arena doubles with a GPU copy. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale).
+  With `meshlets` on (the default) the instances that pass this selection are not drawn mesh by mesh but culled
+  cluster by cluster on the GPU: see the next section.
+
+## Entity clusters (meshlets)
+
+Buildings, props, vehicles and imported models are drawn through GPU cluster culling (`src/meshlets.rs`,
+`shaders/meshlet_cull.wgsl`). Vegetation keeps its own GPU path and the terrain its quadtree.
+
+- **Clusters.** When a mesh enters the entity arena it is also cut into clusters of at most 64 vertices and 124
+  triangles with meshoptimizer, each with a bounding sphere and a normal cone (the directions its triangles face).
+  They live in one more growable buffer next to the arena; the arena's own index buffer is untouched, so the
+  instanced path and the ray tracing BLASes read it as before.
+- **Each frame** the instances the CPU kept (selection by projected size, dissolve band, the per-cascade shadow
+  tests) go to the GPU as one record per instance and list. There are five lists: camera solid, camera dissolving
+  and shadow cascades 0 to 2. A compute pass runs one thread per cluster and drops those outside the list's
+  frustum; for the camera lists also those whose triangles all face away (normal cone), those behind last frame's
+  depth pyramid (Hi-Z, with `occlusion_culling`) and those whose screen box holds no pixel centre. A second pass
+  writes the survivors' triangles into one index buffer, and each list is one `draw_indexed_indirect`: the vertex
+  shader `vs_cluster` (`shaders/entity.wgsl`) reads the vertex from storage and shades it with the same code as the
+  instanced path, so the picture is the same.
+- **What stays instanced:** the glass pass, the farthest shadow cascade (3), skinned and soft-body meshes (their
+  vertices move, so they leave the cluster path the first time their vertices are written), and any list whose
+  index buffer would not fit in the GPU's largest storage binding that frame. If the vertex arena is larger than
+  four storage bindings, or the setting is off, everything is instanced as before.
+- **Hi-Z.** The depth pyramid is now built straight after the main pass, before the glass pass: glass writes depth
+  but hides nothing behind it. The cluster test takes the screen box of the sphere's eight cube corners and picks
+  the pyramid level from the base size (on lavapipe `textureDimensions(t, level)` with a computed level returned the
+  size of the level above, which left holes in facades).
+- **Shadows** gain the most: a cascade's frustum is long and thin, and most clusters of a city fall outside it.
+- **Mesh shaders** would skip the index buffer. wgpu 30 has them only as an experimental feature, with naga output
+  on Vulkan only and known failures on llvmpipe, so the path uses compute plus an ordinary vertex shader that runs
+  on every GPU the engine supports; a mesh-shader variant is future work.
+- `profile` and `get_stats` report `render.entities.meshlets`: lists on, records, clusters tested and visible,
+  triangles offered and drawn per list (drawn is read back a few frames late), and buffer sizes.
+
+Measured on lavapipe (CPU Vulkan, 960 x 540, `--preset low`) in a `plan_city` downtown of 896 buildings (3,229
+entities), street view, meshlets off / on:
+
+| | off | on |
+| --- | --- | --- |
+| frame (avg of 12, two runs) | 1,300 / 1,294 ms | 1,245 / 1,249 ms |
+| entity draw calls (camera / shadows) | 226 / 90 | 2 / 2 |
+| camera triangles | 1,857,372 | 1,122,349 |
+| shadow cascade 0 triangles | 956,912 | 26,420 |
+| GPU shadow cascade 0 / 1 / 2 | 28.5 / 36.5 / 66.3 ms | 12.7 / 28.4 / 61.4 ms |
+| GPU entities (main pass) | 246 ms | 260 ms |
+| GPU cluster cull | | about 10 ms |
+
+From the air (the city small on screen) both take 753 to 762 ms. Screenshots with the path on and off differ no
+more than two shots with it off (no pixel by more than 32 of 255). Lavapipe runs the compute passes on the same CPU
+cores as everything else, so gains on a real GPU are not measured yet.
 
 ## Screenshots
 
@@ -767,6 +819,7 @@ and the feedback effects have settled.
 | Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
 | Wet weather | `rain`, `wetness`, `puddles` |
 | Glass | `glass_refraction` |
+| Buildings and props | `meshlets`, `occlusion_culling`, `entity_budget`, `entity_min_pixels` |
 | Characters and props | `skin_sss`, `hair_shading`, `material_layers` |
 | Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
@@ -782,6 +835,8 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 - Clouds cast shadows within 12 km of the camera only; the mist's shafts through them reach `shadow_distance`.
 - HDR output has not been seen on a real HDR display yet ([HDR output](#hdr-output)); screenshots are SDR.
 - TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
+- Entity cluster culling has been measured on lavapipe only; it is on by default because the picture is the same
+  and the frame was not slower there. Turn `meshlets` off if a GPU shows a problem.
 - Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
 - The ground and plants keep their procedural textures; only models and vehicles use texture files.
 - On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a

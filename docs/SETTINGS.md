@@ -185,7 +185,8 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
 | `taa` | true | | Temporal anti-aliasing. |
-| `occlusion_culling` | true | | Skip vegetation hidden behind what was drawn last frame. |
+| `occlusion_culling` | true | | Skip vegetation, and clusters of buildings and props, hidden behind what was drawn last frame. |
+| `meshlets` | true | | Draw buildings, props, vehicles and imported models through GPU cluster culling: each mesh is cut into clusters of up to 124 triangles, and a compute pass keeps only those in view, facing the camera, not hidden and not too small, for the camera and shadow cascades 0 to 2, in a few indirect draws. The same picture; off draws each mesh with its own instanced call. See [RENDERING.md](RENDERING.md#entity-clusters-meshlets). |
 | `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against, the bed under the water likewise, and the grass's tufts until the camera has moved a step. The same picture for far less work; off works them all out again every frame. |
 | `depth_prepass_lods` | 3 | 0 to 4 | Depth pre-pass for this many of the nearest vegetation LODs. 0 = off. |
 | `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: `native` 1, `ultra_quality` 0.77, `quality` 0.67, `balanced` 0.58, `performance` 0.5, `ultra_performance` 0.33. See [RENDERING.md](RENDERING.md#upscaling-render-scale-taau-and-dlss). |

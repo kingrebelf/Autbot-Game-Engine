@@ -288,6 +288,8 @@ pub struct MeshArena {
     /// streaming, Studio picking and placement all read a mesh's vertices back
     pub cpu_vertices: Vec<Vertex>,
     pub cpu_indices: Vec<u32>,
+    /// each mesh cut into clusters for the cluster (meshlet) path (meshlets.rs)
+    pub clusters: crate::meshlets::ClusterArena,
 }
 
 impl MeshArena {
@@ -296,7 +298,7 @@ impl MeshArena {
         let max_bytes = device.limits().max_buffer_size;
         let v = RangeAlloc::new(vertices.max(1024));
         let i = RangeAlloc::new(indices.max(4096));
-        MeshArena { vbuf: Self::vertex_buffer(device, v.cap(), usage), ibuf: Self::index_buffer(device, i.cap(), usage), v, i, owned: HashMap::new(), grows: 0, max_bytes, usage, cpu_vertices: vec![], cpu_indices: vec![] }
+        MeshArena { vbuf: Self::vertex_buffer(device, v.cap(), usage), ibuf: Self::index_buffer(device, i.cap(), usage), v, i, owned: HashMap::new(), grows: 0, max_bytes, usage, cpu_vertices: vec![], cpu_indices: vec![], clusters: crate::meshlets::ClusterArena::new(device, indices.max(4096)) }
     }
 
     fn vertex_buffer(device: &wgpu::Device, cap: u32, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -395,12 +397,14 @@ impl MeshArena {
         }
         self.cpu_indices[a..b].copy_from_slice(&mesh.indices);
         self.owned.insert(first, (base, nv));
+        self.clusters.add(device, queue, first, base, &mesh.vertices, &mesh.indices);
         Some(MeshRange { first_index: first, index_count: ni, base_vertex: base as i32, radius: bound_radius(mesh) })
     }
 
     /// Give a mesh's ranges back (they are reused by later meshes).
     pub fn free(&mut self, r: MeshRange) {
         if let Some((base, nv)) = self.owned.remove(&r.first_index) {
+            self.clusters.free(r.first_index);
             self.v.free(base, nv);
             self.i.free(r.first_index, r.index_count);
         }
