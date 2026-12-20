@@ -104,6 +104,8 @@ flowchart TB
 | `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
 | `src/universe.rs` | 1,200 | Universe > Galaxy > StarSystem > Body; the simulation clock's geometry: Kepler orbits, rotations, frames, spheres of influence, bulk properties from any two values, gravity and tide, sun direction, phases and eclipses. |
 | `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
+| `src/placement.rs`, `src/validate.rs` | 2,800 | Entity bounds (oriented boxes from primitives and mesh bounds), the placement rule table (`rules/placement.json`), a spatial grid of entity boxes with ray casts, the resting-pose solver (`place_on_surface`), the world validator and its fixes (`validate_world`, `fix_world`). Pure over a `Ground` trait, so unit-tested without the engine. See [PLACEMENT.md](PLACEMENT.md). |
+| `src/builds.rs` | 560 | Build captures (views and frame times in `builds/<label>/`) and comparisons: RMSE, SSIM, diff heatmaps, frame-time regressions. See [BUILDS.md](BUILDS.md). |
 | `src/destruction.rs` | 1,220 | Destruction profiles, the wood toughness model, per-tree change records applied to generated tiles (`Forest::edits`), felling physics, loose slots for falling trees, the destruction tools, console commands and saves. See [DESTRUCTION.md](DESTRUCTION.md). |
 | `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
 | `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |

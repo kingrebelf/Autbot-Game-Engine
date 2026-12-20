@@ -468,7 +468,7 @@ pub struct Renderer {
     // entities
     ent_vbuf: wgpu::Buffer,
     ent_ibuf: wgpu::Buffer,
-    ent_mesh_cpu: Mesh,
+    pub ent_mesh_cpu: Mesh,
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
     ent_reach: HashMap<(u32, i32), f32>,
