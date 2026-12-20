@@ -257,6 +257,8 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
+| `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
 | `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
@@ -295,6 +297,8 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
+| `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
 | `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 
 Returns: `{id}`
@@ -562,7 +566,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -862,6 +866,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `roof` | boolean | no | Put a flat roof on when building. |
 | `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
+| `stream_interior` | boolean | no | With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true. |
 | `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
 
@@ -4693,4 +4698,57 @@ The world cells (about cell_size metres across) around a point, nearest first, w
 | `limit` | integer | no | Most cells to return (default 200). Range 1 to 10000. |
 
 Returns: `{center, radius, cell_size, total, cells: [{cell, center, distance, state, live_entities, stored_entities, ram_bytes, disk_bytes, last_visit, wanted}]}`
+
+### `set_lifecycle`
+
+Give entities a lifecycle: a state that changes by rule over game days (damaged -> boarded -> repairing -> intact, a wreck towed, litter swept up, a crop growing). Use a preset (lifecycle_presets) or your own rules. Transitions follow from the clock, so a district you leave and come back to days later is in the state the rules say (caught up as its cell loads). Works on unloaded entities too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity id. Minimum 0. |
+| `ids` | array | no | Entity ids. |
+| `filter` | object | no | Entities matching a query_entities filter ({tag, name, mesh, near, radius...}); unloaded ones too. |
+| `preset` | string | no | A preset from lifecycle_presets: storefront, house, vehicle_wreck, litter, debris, crop, or one a game adds in rules/lifecycle.json. |
+| `rules` | any | no | Rules of your own instead of the preset's: [{from, to, after_days, chance?, set?: {color, emissive, mesh, scale, scale_factor, tags_add, tags_remove, data, restore, remove}}]. |
+| `states` | object | no | What entering a state changes, by state: {damaged: {color: [0.2,0.2,0.2], tags_add: ["damaged"]}}. Added to the preset's. |
+| `state` | string | no | State to start in (default: the preset's initial state, or the first rule's from). |
+| `since` | number | no | When it entered that state, in simulated days (day + time_of_day/24; default now). A time in the past applies what has happened since. |
+| `seed` | integer | no | Mixed into the chance rolls (default 0). Minimum 0. |
+| `clear` | boolean | no | Remove the lifecycle (and put back the look it had before). |
+
+Returns: `{count, updated, missing, entities: [{id, state, since, next_due_day}], now_day}`
+
+### `lifecycle_presets`
+
+The lifecycle presets: each one's states, rules {from, to, after_days, chance, set} and what entering each state changes. Built in from rules/lifecycle.json; a file of the same name in the working directory adds a game's own.
+
+No parameters.
+
+Returns: `{presets: {name: {about, initial, damaged, rules, states}}}`
+
+### `damage_entity`
+
+Damage entities with a lifecycle: they go into their damaged state now (the preset's 'damaged' state, or state) and their rules take it from there (a storefront is boarded up, then repaired). Obeys the destruction profile's causes. An entity without a lifecycle needs preset.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity id. Minimum 0. |
+| `ids` | array | no | Entity ids. |
+| `filter` | object | no | Entities matching a query_entities filter. |
+| `state` | string | no | State to put them in (default: the preset's damaged state, else "damaged"). |
+| `preset` | string | no | Lifecycle preset for entities that have none yet (for example storefront). |
+| `cause` | string | no | What did it (default script); the destruction profile must allow it. One of: tool, melee, projectile, blast, vehicle, fire, script. |
+
+Returns: `{damaged: [{id, from, to}], no_lifecycle, missing, cause, now_day}`
+
+### `skip_time`
+
+Move the simulation clock on by days and/or hours at once (sky, orbits, seasons and weather follow). Live lifecycles catch up at once; unloaded cells catch up as they load. The way to see what three days do to a damaged town.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `days` | number | no | Days of the home planet to skip. Range 0 to 3650. |
+| `hours` | number | no | Hours to skip (added to days). Range 0 to 87600. |
+
+Returns: `{skipped_days, day, time_of_day, now_day}`
 
