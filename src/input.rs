@@ -37,7 +37,7 @@ pub const BUILTIN: &[(&str, &[&str], &str)] = &[
     ("fly", &["key:f", "pad:north"], "fly on/off"),
     ("noclip", &["key:n"], "noclip on/off"),
     ("console", &["key:backquote", "key:t"], "open the console"),
-    ("help", &["key:f1", "key:h"], "controls screen"),
+    ("help", &["key:h"], "controls screen"),
     ("screenshot", &["key:f2"], "save a screenshot"),
     ("hud", &["key:f3"], "stats HUD on/off"),
     ("quicksave", &["key:f5"], "quicksave"),
