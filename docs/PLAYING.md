@@ -26,12 +26,14 @@ Every control, the menu, and every console command.
 | `F` | fly on / off |
 | `N` | noclip on / off (fly through everything) |
 | `Esc` | menu; `Esc` again resumes |
-| `F1` or `H` | controls screen |
+| `F1` | Autbot Studio, the visual editor (see [STUDIO.md](STUDIO.md)) |
+| `H` | controls screen |
 | `F2` | screenshot to `screenshots\` |
 | `F3` | statistics display (HUD) on / off |
 | `F5` / `F9` | quicksave / quickload (see [SAVES.md](SAVES.md)) |
 | `F11` | fullscreen on / off |
 | `` ` `` (backtick) or `T` | console; Enter runs a command, `Esc` closes it |
+| `Ctrl+Z` / `Ctrl+Y` | undo / redo the last change to the world (`Ctrl+Shift+Z` also redoes); see [EDITING.md](EDITING.md) |
 
 Every key can be rebound and a gamepad works too: see [INPUT.md](INPUT.md) (console: `bindings`, `bind jump key:space pad:a`).
 
