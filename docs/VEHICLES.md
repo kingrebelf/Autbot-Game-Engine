@@ -58,7 +58,7 @@ At start-up, and whenever `vehicle_list` runs, the engine looks in:
 | `*.pc` | configurations: which part goes in each slot, variable values, paints |
 | `*.dae` | meshes (Collada); flexbody vertices are bound to their three nearest nodes and bent with them every frame |
 | `*.materials.json`, `materials.cs` | materials, version 0 and 1.5: base colour maps and factors, paint masks (`instanceDiffuse`, colour palette maps), opacity, ambient occlusion, glass, chrome and lamps |
-| `*.dds`, `*.png` | textures (DDS decoded at up to 512 px) |
+| `*.dds`, `*.png` | textures: colour sampled per vertex at up to 512 px, and drawn per pixel up to `texture_size` (normal, roughness, metal and unpainted colour maps) on GPUs with texture arrays, see [RENDERING.md](RENDERING.md#textured-materials-pbr-up-to-8k) |
 | `info*.json` | model and configuration names |
 
 Parts that are not in the mod are looked for in the other mounted content (the `common` vehicle first), as

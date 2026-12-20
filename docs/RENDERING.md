@@ -14,6 +14,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Shadows](#shadows)
 - [Ray-traced shadows](#ray-traced-shadows)
 - [Global illumination](#global-illumination)
+- [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -138,6 +139,29 @@ bounced off sunlit ground, leaves, trunks, rocks and entities, and the dark unde
 - **Settings.** `gi` switches it, `gi_probes` sets the refresh rate, `gi_bounce` (2) scales the bounced light: at
   1 the shade of dense woods is very dark, as only part of the light that scatters about inside the crowns is
   traced. `AUTBOT_GI_DEBUG=1` shows the probe light alone (red where none reaches), `=2` the estimate it replaces.
+
+## Textured materials (PBR, up to 8K)
+
+glTF models (static and animated) and BeamNG vehicles are drawn with their full material textures, per pixel
+with mip maps and 16x anisotropic filtering (`src/pbr.rs`, `shaders/pbr.wgsl`), on GPUs with texture binding
+arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `textured materials: available`;
+`get_state` has `render.textures_available` and `render.textures` (registered, on the GPU, MB, largest side).
+
+- **Maps.** glTF: base colour, normal (scale), metallic-roughness, occlusion (strength), emissive, alpha cut-out
+  (`alphaMode: MASK`), all on the first uv set. BeamNG (first stage of a material): `normalMap` (DirectX
+  convention), `roughnessMap`, `metallicMap` and, where no paint layer covers the material, the colour map; painted
+  panels keep the paint worked out from the palette, mask and configuration, now with the panel's normal map.
+  Normal maps need no stored tangents: the tangent frame comes from screen derivatives of position and uv.
+- **Size and budget.** Textures load at their own size up to `texture_size` (256 to 8192, so 8K where the source
+  is 8K), within `texture_budget` MB of GPU memory: one that would not fit loads at half the size, and again,
+  until it does. DDS files load from their own mip level of the right size. The presets set both (high 4K and
+  2 GB, ultra 8K and 4 GB). Changing `texture_size` reloads every texture.
+- **Streaming.** Decoding and mip generation run on a background thread; finished textures go up to the GPU at
+  most 96 MB a frame. Until a texture is there, the model is drawn with the colours baked into its vertices (as
+  every model was before), so nothing is ever blank: it sharpens as its textures arrive.
+- **Limits.** 1024 textures and 4096 materials in all. Metals keep the engine's grey reflection (their colour
+  goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
+  The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
 
 ## Sky occlusion map
 

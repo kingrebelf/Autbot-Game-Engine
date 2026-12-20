@@ -537,6 +537,8 @@ pub struct Renderer {
     p_water_pre_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
+    /// textured PBR materials (pbr.rs), where the GPU can draw them
+    pbr: Option<crate::pbr::PbrGpu>,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
     pub stats: RenderStats,
@@ -573,6 +575,10 @@ pub struct RenderStats {
     pub rt: crate::raytrace::RtStats,
     /// The GPU can ray trace (raytrace.rs).
     pub rt_available: bool,
+    /// textured materials (pbr.rs): whether the GPU draws them, and the textures (registered, on the GPU,
+    /// MB, largest side loaded)
+    pub textures_available: bool,
+    pub textures: (usize, usize, u64, u32),
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -631,10 +637,10 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = if with_common { crate::raytrace::with_rt(device, format!("{}
+    let full = crate::pbr::with_enable(if with_common { crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() };
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() });
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -735,6 +741,12 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
         crate::raytrace::raise_limits(&mut limits, &al);
     }
     log::info!("ray tracing: {}", if rt.is_some() { "available (ray queries)" } else { "not available on this GPU or turned off" });
+    let pbr = crate::pbr::device_features(&adapter);
+    if !pbr.is_empty() {
+        crate::pbr::raise_limits(&mut limits, &al);
+    }
+    let features = features | pbr;
+    log::info!("textured materials: {}", if pbr.is_empty() { "not available (vertex colours)" } else { "available" });
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("autbot"),
@@ -838,6 +850,9 @@ impl Renderer {
         });
 
         let rt_on = device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        // textured PBR materials (pbr.rs): where the GPU has texture binding arrays
+        let pbr_on = device.features().contains(wgpu::Features::TEXTURE_BINDING_ARRAY | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
+        crate::pbr::set_supported(pbr_on);
         let mut globals_entries = vec![
                 uniform_entry(0, false, ALL),
                 storage_entry(1, true, ALL),
@@ -1230,6 +1245,7 @@ impl Renderer {
         let terrain_lp = terrain_src.replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
         let dev = &device;
         let cull_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl"));
+        let ent_src = if pbr_on { crate::pbr::pbr_source(include_str!("../shaders/entity.wgsl")) } else { include_str!("../shaders/entity.wgsl").to_string() };
         let cull_tiles_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl"));
         type ModJob<'a> = Box<dyn Fn() -> wgpu::ShaderModule + Send + Sync + 'a>;
         let mods: Vec<wgpu::ShaderModule> = {
@@ -1253,7 +1269,7 @@ impl Renderer {
             Box::new(|| module_shaped(dev, "terrain low-poly shaped", &terrain_lp)),
             Box::new(|| module_shaped(dev, "grass shaped", include_str!("../shaders/grass.wgsl"))),
             Box::new(|| module_shaped(dev, "water shaped", include_str!("../shaders/water.wgsl"))),
-            Box::new(|| module(dev, "entity", include_str!("../shaders/entity.wgsl"), true)),
+            Box::new(|| module(dev, "entity", &ent_src, true)),
             Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
             Box::new(|| module(dev, "text", include_str!("../shaders/text.wgsl"), false)),
             Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
@@ -1443,7 +1459,12 @@ impl Renderer {
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
-        let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        let pbr = pbr_on.then(|| crate::pbr::PbrGpu::new(&device));
+        let l_ent = match pbr.as_ref() {
+            Some(p) => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&p.bgl)]),
+            None => l_storage.clone(),
+        };
+        let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
@@ -1634,6 +1655,7 @@ impl Renderer {
             p_water_pre_lean,
             p_water_lean,
             p_ent,
+            pbr,
             p_ent_shadow,
             p_text,
             stats: RenderStats::default(),
@@ -2128,6 +2150,13 @@ impl Renderer {
     }
 
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        // textures that finished loading go up, a slice a frame (pbr.rs)
+        if let Some(p) = self.pbr.as_mut() {
+            p.sync(&self.device, &self.queue, 96 << 20);
+            let (n, res, b, big) = crate::pbr::lib().report();
+            self.stats.textures_available = true;
+            self.stats.textures = (n, res, b >> 20, big);
+        }
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
         // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
@@ -2961,6 +2990,9 @@ impl Renderer {
             if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
+                if let Some(p) = self.pbr.as_ref() {
+                    pass.set_bind_group(3, &p.bg, &[]);
+                }
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0]);
