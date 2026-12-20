@@ -337,11 +337,26 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 
 ![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
 
-Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest, 600 frames): 26.7 ms a frame
-with ray tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is 9.7 ms against 6.0 ms; most of
-the difference is the CPU recording the ray-tracing work, which is the next thing to speed up. Ray tracing is on
-by default where the GPU has it. Not done yet: shadows from local lights, ray-traced reflections beyond puddles,
-DLSS Ray Reconstruction and frame generation, skin and hair shading, HDR display output.
+- **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
+  the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
+  on, the picture goes out as scRGB or HDR10, with highlights up to the display's peak brightness and the
+  interface at paper white (`hdr_output`, `hdr_peak_nits`, `hdr_paper_white`).
+
+![Cloud shadows from the air: before (top) and after (bottom)](docs/images/rendering/cloud_shadows.jpg)
+
+- **Skin, hair, car paint and cloth.** Skin scatters light under its surface, so shadow edges warm and ears glow
+  red against the sun; hair has the two strand highlights of real hair and lets light through; car paint gets a
+  clear coat, cloth a velvet sheen, and dirt turns to mud in the rain. glTF materials opt in by their extensions
+  or names (skin, hair, clearcoat, cloth), and any entity by its data. Settings `skin_sss`, `hair_shading`,
+  `material_layers`.
+
+![Hair lit from behind: before (left) and after (right)](docs/images/rendering/skin_hair.jpg)
+
+Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest): 26.6 ms a frame with ray
+tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is about 10 ms against 6 ms; the rest was the
+CPU recording the ray-tracing work, which has since been cut (plants in their own acceleration structure, rebuilt
+only when they change). Ray tracing is on by default where the GPU has it. Not done yet: shadows from local
+lights, ray-traced reflections beyond puddles, DLSS Ray Reconstruction and frame generation, meshlet geometry.
 
 ## A persistent, streamed world
 
