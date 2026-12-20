@@ -75,6 +75,8 @@ pub struct NavState {
     /// set while the engine renders a still for an agent (no minimap in those)
     pub capturing: bool,
     pub frame: u64,
+    /// where the player was last frame and when (for their velocity in avoidance)
+    prev_player: Option<(P2, f64)>,
 }
 
 /// What is saved with a scene.
@@ -791,7 +793,7 @@ pub fn system_bodies_of(cosmos: &crate::universe::Cosmos, t: f64, here: usize) -
             [1.0, 0.92, 0.7]
         } else {
             // the average colour of the surface, from points spread evenly over the sphere
-            let pb = BodyProbe { data: b.data.clone(), stamps: std::sync::Arc::new(vec![]), site: crate::universe::Site::new(i, b.def.radius, 0.0, 0.0) };
+            let pb = BodyProbe { data: b.data.clone(), stamps: std::sync::Arc::new(Default::default()), site: crate::universe::Site::new(i, b.def.radius, 0.0, 0.0) };
             let mut acc = [0.0f32; 3];
             let k = 120;
             for s in 0..k {
@@ -918,6 +920,44 @@ pub fn script_requests(e: &mut Engine) {
 
 // ------------------------------------------------------------------ per frame
 
+/// Things that move but do not give way to walkers: the player, vehicles, dynamic entities that are moving.
+fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>, dt: f32) -> Vec<(P2, P2, f32)> {
+    let mut out = vec![];
+    let me = player_xyz(e);
+    let p = [me[0], me[2]];
+    let v = match e.nav.prev_player {
+        Some((q, t)) if e.time > t => {
+            let h = (e.time - t) as f32;
+            let v = [(p[0] - q[0]) / h, (p[1] - q[1]) / h];
+            // a teleport is not a speed
+            if v[0].abs() + v[1].abs() < 80.0 { v } else { [0.0, 0.0] }
+        }
+        _ => [0.0, 0.0],
+    };
+    let _ = dt;
+    e.nav.prev_player = Some((p, e.time));
+    let in_car = e.vehicles.driving.is_some();
+    if !in_car {
+        out.push((p, v, 0.35));
+    }
+    for veh in &e.vehicles.list {
+        if veh.body != e.frame_body {
+            continue;
+        }
+        let c = veh.sim.com;
+        let w = veh.sim.com_v;
+        out.push(([c.x as f32, c.z as f32], [w.x as f32, w.z as f32], 2.2));
+    }
+    let c = e.scripts.ctx.borrow();
+    for x in c.entities.iter().filter(|x| x.dynamic && !agents.contains_key(&x.id)) {
+        let sp = x.velocity[0].abs() + x.velocity[2].abs();
+        if sp > 0.5 {
+            out.push(([x.position[0], x.position[2]], [x.velocity[0], x.velocity[2]], (x.scale[0].max(x.scale[2]) * 0.5).min(4.0)));
+        }
+    }
+    out
+}
+
 const PLANS_PER_FRAME: usize = 3;
 
 pub fn tick(e: &mut Engine, dt: f32) {
@@ -1006,7 +1046,31 @@ fn tick_agents(e: &mut Engine, dt: f32) {
     }
     // separation, then movement
     let moving: Vec<u32> = agents.values().filter(|a| a.state == State::Moving && positions.contains_key(&a.id)).map(|a| a.id).collect();
-    let sep = agents::separation(&moving.iter().map(|id| ([positions[id][0], positions[id][2]], agents[id].profile.radius)).collect::<Vec<_>>());
+    let mut sep = agents::separation(&moving.iter().map(|id| ([positions[id][0], positions[id][2]], agents[id].profile.radius)).collect::<Vec<_>>());
+    // predictive avoidance: of each other, and of things that do not give way (player, vehicles, rolling things)
+    let obstacles = moving_obstacles(e, &agents, dt);
+    let standing: Vec<u32> = agents.values().filter(|a| a.state != State::Moving && positions.contains_key(&a.id) && a.profile.radius < 1.0).map(|a| a.id).collect();
+    let all: Vec<(P2, P2, f32)> = moving
+        .iter()
+        .chain(standing.iter())
+        .map(|id| {
+            let p = [positions[id][0], positions[id][2]];
+            (p, agents[id].desired_velocity(p), agents[id].profile.radius)
+        })
+        .collect();
+    let avoid = agents::avoidance(&all, &obstacles, 3.0);
+    for (k, s) in sep.iter_mut().enumerate() {
+        s[0] += avoid[k][0];
+        s[1] += avoid[k][1];
+    }
+    // people standing about step out of the way too
+    let mut sidesteps: Vec<(u32, P2)> = vec![];
+    for (k, id) in standing.iter().enumerate() {
+        let f = avoid[moving.len() + k];
+        if f[0].abs() + f[1].abs() > 0.05 {
+            sidesteps.push((*id, [f[0] * dt, f[1] * dt]));
+        }
+    }
     let ground = |p: P2| e.ground(p[0], p[1]);
     let mut updates: Vec<(u32, [f32; 3], Option<f32>)> = vec![];
     for (k, id) in moving.iter().enumerate() {
@@ -1018,6 +1082,12 @@ fn tick_agents(e: &mut Engine, dt: f32) {
         if let Some(ev) = ev {
             events.push(ev);
         }
+    }
+    for (id, d) in sidesteps {
+        let q = positions[&id];
+        let np = [q[0] + d[0], q[2] + d[1]];
+        let foot = agents[&id].foot_offset;
+        updates.push((id, [np[0], e.ground(np[0], np[1]) + foot, np[1]], None));
     }
     {
         let mut c = e.scripts.ctx.borrow_mut();
@@ -1492,7 +1562,7 @@ mod tests {
         let sp = cosmos.pick_spawn(home);
         cosmos.bodies[home].def.spawn = Some(sp);
         let site = cosmos.site(home, sp[0], sp[1]);
-        let probe = BodyProbe { data: cosmos.bodies[home].data.clone(), stamps: std::sync::Arc::new(vec![]), site };
+        let probe = BodyProbe { data: cosmos.bodies[home].data.clone(), stamps: std::sync::Arc::new(Default::default()), site };
         (cosmos, probe)
     }
 

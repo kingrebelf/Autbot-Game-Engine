@@ -66,7 +66,90 @@ struct Planets {
 
 struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index), (fraction, radius), (height, kind, falloff, _)
 
-@group(0) @binding(1) var<storage, read> stamps: array<StampGpu>;
+// Terrain edits, cirque lakes and volcanoes, and the edits' hash grid, in one buffer of vec4u (stamp_grid.rs, which
+// writes it and has the twins of edit_key, stamp_slot and edit_iter):
+//   [0] edits, lakes, volcanoes, table mask   [1] table start, index start, first word of the big list, its length
+//   [2] the grid levels that hold edits (bit l)
+//   then records of 3 vec4u (StampGpu): lakes in 0..256, volcanoes in 256..512, edit k at STAMP_SPECIALS + k;
+//   then the hash table of the cells of all three grids (64 m, 1024 m, 16 km), one vec4u per slot: key low, key high | 1 << 31
+//   (0 = empty), first index word, count;
+//   then the index words (4 per vec4u): each cell's edits, ascending, then the big list.
+@group(0) @binding(1) var<storage, read> stamp_buf: array<vec4u>;
+const STAMP_HEAD: u32 = 3u;
+const STAMP_SPECIALS: u32 = 512u;
+const STAMP_VOLC0: u32 = 256u;
+const STAMP_NONE: u32 = 0xffffffffu;
+
+fn stamp_at(k: u32) -> StampGpu {
+    let o = STAMP_HEAD + 3u * k;
+    return StampGpu(bitcast<vec4i>(stamp_buf[o]), bitcast<vec4f>(stamp_buf[o + 1u]), bitcast<vec4f>(stamp_buf[o + 2u]));
+}
+fn edit_at(k: u32) -> StampGpu { return stamp_at(STAMP_SPECIALS + k); }
+fn stamp_word(w: u32) -> u32 { return stamp_buf[stamp_buf[1].y + (w >> 2u)][w & 3u]; }
+
+// Where a cell's key starts looking in the table. Twin of stamp_grid::slot_hash.
+fn stamp_slot(lo: u32, hi: u32) -> u32 {
+    var h = (lo * 0x9e3779b1u) ^ ((hi + 0x7f4a7c15u) * 0x85ebca77u);
+    h ^= h >> 16u;
+    h *= 0x7feb352du;
+    h ^= h >> 15u;
+    h *= 0x846ca68bu;
+    return h ^ (h >> 16u);
+}
+
+// The key of the cell of grid `level` (0: 64 m cells, 1: 1024 m, 2: 16 km) holding p on GPU body b. Twin of stamp_grid::cell_key.
+fn edit_key(b: u32, p: WPos, level: u32) -> vec2u {
+    let c = bitcast<vec3u>(p.i >> vec3u(6u + 4u * level)) & vec3u(0x7ffffu);
+    return vec2u(c.x | (c.y << 19u), (c.y >> 13u) | (c.z << 6u) | (level << 25u) | (b << 28u) | 0x80000000u);
+}
+
+// The run of edits (first index word, end) listed in the cell with key k; empty if none.
+fn edit_run(k: vec2u) -> vec2u {
+    let mask = stamp_buf[0].w;
+    let at = stamp_buf[1].x;
+    var s = stamp_slot(k.x, k.y) & mask;
+    // (the table is at most half full, so an empty slot ends the probe)
+    for (var n = 0u; n <= mask; n++) {
+        let e = stamp_buf[at + s];
+        if ((e.y & 0x80000000u) == 0u) { break; }
+        if (e.x == k.x && e.y == k.y) { return vec2u(e.z, e.z + e.w); }
+        s = (s + 1u) & mask;
+    }
+    return vec2u(0u);
+}
+
+// The edits that may reach p on GPU body b, in the order they were made: the runs of p's cells in the three grids
+// merged with the list of big edits (edit_next). The others cannot change anything at p. A grid without edits is
+// not looked up. Twin of stamp_grid::Stamps::near.
+// (four named runs, not an array: FXC, the DX12 shader compiler, cannot write a dynamically indexed local array)
+struct EditIter { r0: vec2u, r1: vec2u, r2: vec2u, r3: vec2u };
+fn edit_iter(b: u32, p: WPos) -> EditIter {
+    var it = EditIter(vec2u(0u), vec2u(0u), vec2u(0u), vec2u(0u));
+    if (stamp_buf[0].x == 0u) { return it; }
+    let h1 = stamp_buf[1];
+    let levels = stamp_buf[2].x;
+    if ((levels & 1u) != 0u) { it.r0 = edit_run(edit_key(b, p, 0u)); }
+    if ((levels & 2u) != 0u) { it.r1 = edit_run(edit_key(b, p, 1u)); }
+    if ((levels & 4u) != 0u) { it.r2 = edit_run(edit_key(b, p, 2u)); }
+    it.r3 = vec2u(h1.z, h1.z + h1.w);
+    return it;
+}
+// The edit index a run points at, or STAMP_NONE when it is used up.
+fn edit_head(r: vec2u) -> u32 {
+    if (r.x < r.y) { return stamp_word(r.x); }
+    return STAMP_NONE;
+}
+// The next edit's index (edit_at), or STAMP_NONE.
+fn edit_next(it: ptr<function, EditIter>) -> u32 {
+    let k0 = edit_head((*it).r0);
+    let k1 = edit_head((*it).r1);
+    let k2 = edit_head((*it).r2);
+    let k3 = edit_head((*it).r3);
+    let k = min(min(k0, k1), min(k2, k3));
+    if (k == STAMP_NONE) { return k; }
+    if (k == k0) { (*it).r0.x += 1u; } else if (k == k1) { (*it).r1.x += 1u; } else if (k == k2) { (*it).r2.x += 1u; } else { (*it).r3.x += 1u; }
+    return k;
+}
 @group(0) @binding(9) var<uniform> PL: Planets;
 // Variants inside the biomes (biomes.rs `Pole`, `vary_rows`): per body and table cell 7 values, see biome_sample.
 struct BiomeVary { rows: array<vec4f, 4088> };
@@ -891,11 +974,9 @@ struct Tarn { c: WPos, r0: f32, level: f32, d: f32 };
 // The lake whose ground reaches p (within 2.6 radii of its middle), r0 = 0 if none.
 fn tarn_find(b: u32, p: WPos) -> Tarn {
     var o = Tarn(WPos(vec3i(0), vec3f(0.0)), 0.0, 0.0, 1e30);
-    let w = u32(G.world.w);
-    let first = w & 255u;
-    let last = first + ((w >> 8u) & 255u);
-    for (var i = first; i < last; i++) {
-        let st = stamps[i];
+    let last = stamp_buf[0].y;
+    for (var i = 0u; i < last; i++) {
+        let st = stamp_at(i);
         if (st.ci.w != i32(b)) { continue; }
         let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
         if (d < 2.6 * st.cf.w && d < o.d) { o = Tarn(WPos(st.ci.xyz, st.cf.xyz), st.cf.w, st.p.x, d); }
@@ -938,13 +1019,11 @@ const VOLC_SEED: u32 = 0x5e1c7u;
 struct Volc { c: WPos, r: f32, base: f32, h: f32, kind: u32, live: bool, crater: f32 };
 
 fn volc_range() -> vec2u {
-    let w = u32(G.world.w);
-    let first = (w & 255u) + ((w >> 8u) & 255u);
-    return vec2u(first, first + (w >> 16u));
+    return vec2u(STAMP_VOLC0, STAMP_VOLC0 + stamp_buf[0].z);
 }
 
 fn volc_get(i: u32) -> Volc {
-    let st = stamps[i];
+    let st = stamp_at(i);
     let k = u32(st.p.z + 0.5);
     return Volc(WPos(st.ci.xyz, st.cf.xyz), st.cf.w, st.p.x, st.p.y, k & 1u, k >= 2u, st.p.w);
 }
@@ -1104,7 +1183,7 @@ fn volcano_lava(b: u32, p: WPos) -> f32 {
     let r = volc_range();
     var a = 0.0;
     for (var i = r.x; i < r.y; i++) {
-        if (stamps[i].ci.w != i32(b)) { continue; }
+        if (stamp_at(i).ci.w != i32(b)) { continue; }
         a = max(a, volcano_lava1(p, volc_get(i), body_seed(b)));
     }
     return a;
@@ -1115,7 +1194,7 @@ fn volcano_apply(b: u32, p: WPos, s0: LayerSums) -> LayerSums {
     var s = s0;
     let r = volc_range();
     for (var i = r.x; i < r.y; i++) {
-        if (stamps[i].ci.w != i32(b)) { continue; }
+        if (stamp_at(i).ci.w != i32(b)) { continue; }
         let g = volcano_shape(p, volc_get(i), body_seed(b), s.h);
         if (g.y > 0.0) {
             s = tarn_blend(s, g.x, g.y);
@@ -1836,25 +1915,18 @@ fn terrain_height_shaped(b: u32, p: WPos, up: vec3f) -> f32 {
 }
 
 fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
-    var h = terrain_height_shaped(b, p, up);
-    let n = u32(G.world.w) & 255u;
-    for (var i = 0u; i < n; i++) {
-        let st = stamps[i];
-        if (st.ci.w != i32(b)) { continue; }
-        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
-        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
-        if (t <= 0.0) { continue; }
-        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
-    }
-    return h;
+    return stamp_height(b, p, terrain_height_shaped(b, p, up));
 }
 
-// The terrain edits on top of a height.
+// The terrain edits on top of a height: only those that may reach p (edit_iter), in the order they were made.
+// Twin of procgen::apply_stamps.
 fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
     var h = h_in;
-    let n = u32(G.world.w) & 255u;
-    for (var i = 0u; i < n; i++) {
-        let st = stamps[i];
+    var it = edit_iter(b, p);
+    loop {
+        let k = edit_next(&it);
+        if (k == STAMP_NONE) { break; }
+        let st = edit_at(k);
         if (st.ci.w != i32(b)) { continue; }
         let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
         let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
@@ -1903,9 +1975,11 @@ fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
 // 1 where vegetation may grow, 0 inside flatten/clear edits.
 fn vegetation_mask(b: u32, p: WPos) -> f32 {
     var m = 1.0;
-    let n = u32(G.world.w) & 255u;
-    for (var i = 0u; i < n; i++) {
-        let st = stamps[i];
+    var it = edit_iter(b, p);
+    loop {
+        let k = edit_next(&it);
+        if (k == STAMP_NONE) { break; }
+        let st = edit_at(k);
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5)) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));

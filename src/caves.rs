@@ -12,7 +12,7 @@
 //! The mesh lives in unit space, the opening one unit wide: x across it, y up from its sill, z out of the wall.
 
 use crate::arches::{canyon_at, CellKey};
-use crate::procgen::{BodyData, Stamp, WPos};
+use crate::procgen::{BodyData, Stamps, WPos};
 use crate::treegen::{Mesh, MAT_SOLID};
 use glam::{DMat3, DVec3, Vec3};
 
@@ -76,7 +76,7 @@ fn rnd(a: u32, b: u32) -> f32 {
 /// The cave mouths a cell holds (the same every time for the same body and edits). Finding them reads the height
 /// field some hundreds of times, and the plants' tiles ask for the same cells again and again (`arches::clear_tile`):
 /// the answers are kept.
-pub fn cell_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<Cave>) {
+pub fn cell_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &mut Vec<Cave>) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static KEPT: OnceLock<Mutex<HashMap<(u64, u8, u32, u32), Vec<Cave>>>> = OnceLock::new();
@@ -88,11 +88,8 @@ pub fn cell_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
     for v in [body.max_height.to_bits(), body.min_height.to_bits(), body.sea_level.to_bits(), body.climate.as_ref().map_or(0, |c| c.cell_biome.iter().fold(0u32, |h, b| h.wrapping_mul(31) ^ *b as u32))] {
         tag = (tag ^ v as u64).wrapping_mul(0x100_0000_01b3);
     }
-    for st in stamps {
-        for v in [st.center.i.x as u32, st.center.i.y as u32, st.center.i.z as u32, st.radius.to_bits(), st.height.to_bits(), st.kind.to_bits(), st.falloff.to_bits()] {
-            tag = (tag ^ v as u64).wrapping_mul(0x100_0000_01b3);
-        }
-    }
+    // (the edits by their hash, worked out once when they change: thousands of them are not hashed per cell)
+    tag = (tag ^ stamps.content_hash()).wrapping_mul(0x100_0000_01b3);
     let k = (tag, key.face, key.x, key.y);
     let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(v) = kept.lock().unwrap().get(&k) {
@@ -109,7 +106,7 @@ pub fn cell_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], o
     out.extend(v);
 }
 
-fn find_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<Cave>) {
+fn find_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &mut Vec<Cave>) {
     let r = body.radius;
     let geo = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, r);
     let (ex, up, ez) = (geo.frame.col(0), geo.frame.col(1), geo.frame.col(2));
@@ -420,7 +417,7 @@ mod tests {
                 }
             }
             let mut all = vec![];
-            for k in keys { cell_caves(k, depth, &b, &[], &mut all); }
+            for k in keys { cell_caves(k, depth, &b, crate::procgen::Stamps::none(), &mut all); }
             for c in &all {
                 let (la, lo) = crate::universe::latlon_from_dir(c.base.normalize());
                 println!("cave {la:.5} {lo:.5} w {:.1} lime {}", c.w, c.lime);

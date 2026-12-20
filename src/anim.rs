@@ -1220,7 +1220,7 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("autbot_anim2_{}", std::process::id()));
         let m = load(&write_bar(&dir)).unwrap();
         let mut a = Anims::default();
-        let r = crate::renderer::MeshRange { first_index: 0, index_count: 12, base_vertex: 0 };
+        let r = crate::renderer::MeshRange { first_index: 0, index_count: 12, base_vertex: 0, radius: 1.0 };
         a.add(1, "bar", r);
         assert!(!a.advance(1, &m, "bend", 1.0, false, 0.6));
         assert!(!a.advance(1, &m, "bend", 1.0, false, 0.6));
@@ -1304,7 +1304,7 @@ pub mod tests {
         assert!(Vec3::from(out[0].pos).abs_diff_eq(Vec3::new(0.25, 0.0, 0.0), 1e-5), "{:?}", out[0].pos);
         // the clip's end: vertex 2 lifted a metre
         let mut a = Anims::default();
-        a.add(1, "quad", crate::renderer::MeshRange { first_index: 0, index_count: 6, base_vertex: 0 });
+        a.add(1, "quad", crate::renderer::MeshRange { first_index: 0, index_count: 6, base_vertex: 0, radius: 1.0 });
         a.advance(1, &m, "talk", 1.0, true, 1.0);
         let (_, v) = a.skin(1, &m).unwrap();
         assert!(Vec3::from(v[2].pos).abs_diff_eq(Vec3::new(1.25, 2.0, 0.0), 1e-5), "{:?}", v[2].pos);
@@ -1499,7 +1499,7 @@ pub mod tests {
                 let mut pal = vec![];
                 m.palette(&p, &mut pal);
                 let morph: Vec<f32> = (0..m.morph_names.len()).map(|t| (copy as f32 * 0.4 + t as f32 * 0.3).sin()).collect();
-                let range = crate::renderer::MeshRange { first_index: id * 1000, index_count: 0, base_vertex: base as i32 };
+                let range = crate::renderer::MeshRange { first_index: id * 1000, index_count: 0, base_vertex: base as i32, radius: f32::INFINITY };
                 skinner.register(id, name, m.bone_count() as u32, || m.gpu_source(), range);
                 skinner.set_palette(id, &pal);
                 skinner.set_morph(id, &morph);

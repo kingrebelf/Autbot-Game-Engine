@@ -102,13 +102,24 @@ them with `nav_add` (and the same JSON goes into saved scenes under `nav`):
   footprint defaults to the bounds of the rooms. Floor heights default to 3.2 m per level above the ground at the
   building. Every building and room becomes a named place (`"The Grey Goose"`, `"The Grey Goose/bedroom"`).
 - `nav_info` lists what is known; `nav_clear {what}` removes it.
+- The lane-level road network (`road_network_build`, [ROADS.md](ROADS.md)) feeds navigation too: its roads replace
+  the vehicle roads they came from (named `rn:road:<id>`), and its sidewalks, corners and pedestrian crossings are
+  added as footpaths (`rn:walk:*`), so people walk on the sidewalks and cross at crossings. For a vehicle's route
+  lane by lane, with signals, turns and closures, use `route_vehicle`.
 
 ## NPCs
 
 Any entity can be an NPC: `npc_behave` takes it over (it keeps its mesh, colour and scripts; navigation sets its
 position and facing). `spawn_npc` makes simple stand-ins sized for the profile, or uses your `.glb`. NPCs step
-aside for each other (separation steering), re-plan when they get stuck, and plan at most three routes a frame so
-crowds do not stall the game.
+aside for each other, re-plan when they get stuck, and plan at most three routes a frame so crowds do not stall
+the game.
+
+Avoidance is predictive: each frame every NPC's heading is compared with everyone near it, and with things that
+move but do not give way (the player on foot, vehicles, dynamic objects that are moving). Anyone who will pass
+closer than the two radii plus 0.35 m within the next 3 seconds is pushed sideways now, harder the sooner and the
+closer, so two people walking at each other pass on opposite sides, and someone standing in the road steps off it
+when a car comes (harder the faster it comes). NPCs that are standing still step aside too. Close neighbours are
+still kept apart by separation.
 
 Behaviours (`behaviour: {type, ...}` in full form):
 

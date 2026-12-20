@@ -1,0 +1,596 @@
+//! Traffic in the running engine: one [`TrafficSim`] per body, stepped every frame after the vehicles. Cars near
+//! the camera get a body through the fleet API (Light level with their exact lane path; the fleet's policy takes
+//! them to Rigid near the player) and their pose is read back into the AI; the rest stay abstract. NPCs, the
+//! walking player and other vehicles become obstacles; collisions crash the cars involved; the player's driving
+//! is watched for violations. Settings are saved with scenes.
+
+use super::*;
+use crate::engine::Engine;
+use crate::vehicle::fleet::{self, CarKind, TrafficSpawn};
+use crate::vehicle::levels::{Level, VehPath};
+use glam::DVec3;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// The path a materialized car was given, mapping its progress back to lanes.
+struct PathMap {
+    rev: u32,
+    /// flat cumulative distance of each point (as VehPath measures it)
+    cum: Vec<f64>,
+    at: Vec<(Seg, f32)>,
+    /// the path stops at a stop line it has not been granted
+    open_end: bool,
+}
+
+impl PathMap {
+    fn lookup(&self, p: f64) -> Option<(Seg, f32)> {
+        if self.cum.is_empty() {
+            return None;
+        }
+        let i = match self.cum.binary_search_by(|c| c.partial_cmp(&p).unwrap_or(std::cmp::Ordering::Less)) {
+            Ok(i) => i,
+            Err(i) => i.saturating_sub(1),
+        };
+        let i = i.min(self.cum.len() - 1);
+        let (seg, s) = self.at[i];
+        if i + 1 < self.cum.len() && self.at[i + 1].0 == seg {
+            let f = ((p - self.cum[i]) / (self.cum[i + 1] - self.cum[i]).max(1e-6)).clamp(0.0, 1.0) as f32;
+            return Some((seg, s + (self.at[i + 1].1 - s) * f));
+        }
+        Some((seg, s + (p - self.cum[i]).max(0.0) as f32))
+    }
+    fn end(&self) -> f64 {
+        self.cum.last().copied().unwrap_or(0.0)
+    }
+}
+
+#[derive(Default)]
+struct PlayerWatch {
+    lane: Option<(LaneId, f32)>,
+    speeding_t: f32,
+    wrong_t: f32,
+    flagged_speed: Option<u32>,
+    flagged_wrong: Option<u32>,
+}
+
+pub struct Manager {
+    pub sim: TrafficSim,
+    fleet_of: HashMap<u32, CarId>,
+    paths: HashMap<CarId, PathMap>,
+    npc_prev: HashMap<u32, (Vec2, f64)>,
+    seen_collision: f64,
+    player: PlayerWatch,
+    pub glue_ms: f32,
+    pub frame_ms: f32,
+}
+
+#[derive(Default)]
+struct Store {
+    mgrs: BTreeMap<String, Manager>,
+    /// settings loaded with a scene, started once the body's road network exists
+    pending: BTreeMap<String, TrafficConfig>,
+}
+
+static STORE: Mutex<Option<Store>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
+    let mut g = STORE.lock().unwrap();
+    f(g.get_or_insert_with(Store::default))
+}
+
+pub fn body(e: &Engine) -> String {
+    e.cosmos.bodies[e.frame_body].def.name.clone()
+}
+
+/// Run `f` on this body's traffic manager.
+pub fn with_manager<R>(e: &Engine, f: impl FnOnce(&mut Manager) -> R) -> Option<R> {
+    let b = body(e);
+    with(|s| s.mgrs.get_mut(&b).map(f))
+}
+
+pub fn running(e: &Engine) -> bool {
+    with_manager(e, |_| ()).is_some()
+}
+
+/// Start traffic on this body with these settings (replacing any running traffic). Returns the first stats.
+pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
+    stop(e);
+    let mut sim = TrafficSim::new(cfg);
+    sim.t = e.time;
+    sim.hour = sim.cfg.hour.unwrap_or(e.settings.time_of_day);
+    let me = e.player_local();
+    sim.focus = Some(Vec2::new(me.x as f32, me.z as f32));
+    let ok = crate::roadnet::tools::with_network(e, |net| {
+        spawn::fill(&mut sim, net);
+        sim.build_occ(net);
+        sim.stats.target = spawn::target_count(&sim, net).min(sim.cfg.max_cars as f32);
+    });
+    if ok.is_none() {
+        return Err("no road network here yet: call road_network_build first".into());
+    }
+    let n = sim.cars.len();
+    sim.stats.cars = n;
+    sim.recover = true;
+    let st = sim.stats.clone();
+    let b = body(e);
+    with(|s| {
+        s.pending.remove(&b);
+        s.mgrs.insert(b, Manager { sim, fleet_of: HashMap::new(), paths: HashMap::new(), npc_prev: HashMap::new(), seen_collision: e.time, player: PlayerWatch::default(), glue_ms: 0.0, frame_ms: 0.0 });
+    });
+    Ok(st)
+}
+
+/// Stop traffic on this body: its vehicles go, its parking reservations are given back.
+pub fn stop(e: &mut Engine) -> usize {
+    let b = body(e);
+    let Some(m) = with(|s| s.mgrs.remove(&b)) else { return 0 };
+    let n = m.sim.cars.len();
+    for fid in m.fleet_of.keys() {
+        let _ = crate::vehicle::world::remove(e, *fid);
+    }
+    crate::roadnet::tools::with_network(e, |net| {
+        net.occupancy.retain(|_, v| *v & TRAFFIC_TAG == 0);
+    });
+    n
+}
+
+fn level_name(l: Level) -> &'static str {
+    match l {
+        Level::Full => "full",
+        Level::Rigid => "rigid",
+        Level::Light => "light",
+        Level::Abstract => "abstract",
+    }
+}
+
+/// Every frame, after the vehicles have moved.
+pub fn step(e: &mut Engine, dt: f64) {
+    let b = body(e);
+    // settings from a loaded scene: start once the road network is there
+    if let Some(cfg) = with(|s| if s.mgrs.contains_key(&b) { None } else { s.pending.get(&b).cloned() }) {
+        if crate::roadnet::tools::with_network(e, |_| ()).is_some() {
+            let _ = start(e, cfg);
+        }
+        return;
+    }
+    let Some(mut m) = with(|s| s.mgrs.remove(&b)) else { return };
+    if dt > 0.0 {
+        let t0 = std::time::Instant::now();
+        run(e, &mut m, dt.min(0.1) as f32);
+        m.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        e.renderer.perf.cpu("sim traffic", m.frame_ms);
+    }
+    with(|s| {
+        if !s.mgrs.contains_key(&b) {
+            s.mgrs.insert(b, m);
+        }
+    });
+}
+
+enum Cmd {
+    Spawn { car: CarId, kind: BodyKind, x: f64, z: f64, yaw: f64, v: f32, paint: [f32; 3], path: Option<VehPath> },
+    Remove(u32),
+    Path(u32, Option<VehPath>),
+}
+
+fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
+    let tg = std::time::Instant::now();
+    let site = e.sites[e.frame_body];
+    let me = e.player_local();
+    let focus = Vec2::new(me.x as f32, me.z as f32);
+    let now = e.time;
+    // obstacles: NPCs, the walking player, vehicles that are not traffic
+    let mut obs = vec![];
+    {
+        let c = e.scripts.ctx.borrow();
+        let fb = e.frame_body;
+        let home = e.cosmos.home;
+        let bname = body(e);
+        let mut seen = HashSet::new();
+        for x in c.entities.iter().filter(|x| e.nav.agents.contains_key(&x.id) && (if x.body.is_empty() { fb == home } else { x.body == bname })) {
+            let p = Vec2::new(x.position[0], x.position[2]);
+            let vel = match m.npc_prev.get(&x.id) {
+                Some((q, t)) if now > *t => (p - *q) / (now - t) as f32,
+                _ => Vec2::ZERO,
+            };
+            m.npc_prev.insert(x.id, (p, now));
+            seen.insert(x.id);
+            obs.push(Obstacle { id: x.id, kind: ObstacleKind::Pedestrian, pos: p, vel: if vel.length() < 4.0 { vel } else { Vec2::ZERO }, half_len: 0.3, half_width: 0.3 });
+        }
+        m.npc_prev.retain(|k, _| seen.contains(k));
+    }
+    if e.vehicles.driving.is_none() {
+        obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35 });
+    }
+    for v in e.vehicles.list.iter().filter(|v| !m.fleet_of.contains_key(&v.id)) {
+        if let Some(p) = fleet::pose(e, v.id) {
+            let vel = p.forward * p.speed;
+            obs.push(Obstacle { id: v.id, kind: ObstacleKind::Vehicle, pos: Vec2::new(p.position.x as f32, p.position.z as f32), vel: Vec2::new(vel.x as f32, vel.z as f32), half_len: v.lv.shape.half_len() as f32, half_width: v.lv.shape.half_width() as f32 });
+        }
+    }
+    m.sim.obstacles = obs;
+    // collisions involving traffic cars
+    let hits: Vec<(u32, u32, f64)> = e.vehicles.fleet.recent.iter().filter(|c| c.time > m.seen_collision).map(|c| (c.a, c.b, c.closing_speed)).collect();
+    if let Some(t) = e.vehicles.fleet.recent.iter().map(|c| c.time).fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.max(t)))) {
+        m.seen_collision = m.seen_collision.max(t);
+    }
+    for (a, b, sp) in hits {
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(&car) = m.fleet_of.get(&x) {
+                let who = match m.fleet_of.get(&y) {
+                    Some(o) => format!("collided with traffic car {o} at {:.0} km/h", sp * 3.6),
+                    None if e.vehicles.driving == Some(y) => format!("collided with the player's car at {:.0} km/h", sp * 3.6),
+                    None => format!("collided with vehicle {y} at {:.0} km/h", sp * 3.6),
+                };
+                m.sim.crash(car, 150.0, Some(who));
+            }
+        }
+        // the player's car in a collision
+        if e.vehicles.driving.is_some_and(|d| d == a || d == b) {
+            let pos = e.vehicles.driving.and_then(|d| fleet::pose(e, d)).map(|p| [p.position.x as f32, p.position.z as f32]).unwrap_or_default();
+            m.sim.violation(Violation { t: now, car: None, kind: ViolationKind::Collision, road: None, junction: None, speed_ms: sp as f32, limit_ms: 0.0, position: pos, detail: format!("the player's car collided at {:.0} km/h", sp * 3.6) });
+        }
+    }
+    // poses of materialized cars
+    let mut poses: HashMap<CarId, fleet::Pose> = HashMap::new();
+    let mut lost = vec![];
+    for (fid, car) in &m.fleet_of {
+        match fleet::pose(e, *fid) {
+            Some(p) => {
+                poses.insert(*car, p);
+            }
+            None => lost.push(*fid),
+        }
+    }
+    for fid in lost {
+        if let Some(car) = m.fleet_of.remove(&fid) {
+            if let Some(i) = m.sim.index_of(car) {
+                let c = &mut m.sim.cars[i];
+                c.fleet = None;
+                c.external = false;
+                c.level = "abstract";
+            }
+            m.paths.remove(&car);
+        }
+    }
+    m.sim.focus = Some(focus);
+    m.sim.hour = m.sim.cfg.hour.unwrap_or(e.settings.time_of_day);
+    let mut cmds: Vec<Cmd> = vec![];
+    let mut speeds: Vec<(u32, f64)> = vec![];
+    let mut lights: Vec<(u32, i8, bool, bool)> = vec![];
+    let player_car = e.vehicles.driving.filter(|d| !m.fleet_of.contains_key(d)).and_then(|d| fleet::pose(e, d));
+    let mut player_viol = vec![];
+    let sim_t0 = now - dt as f64;
+    let glue_pre = tg.elapsed().as_secs_f32() * 1000.0;
+    crate::roadnet::tools::with_network(e, |net| {
+        let sim = &mut m.sim;
+        sim.t = sim_t0;
+        // read back the materialized cars
+        for i in 0..sim.cars.len() {
+            let id = sim.cars[i].id;
+            let Some(p) = poses.get(&id) else { continue };
+            sim.cars[i].level = level_name(p.level);
+            sim.cars[i].pos = Some(Vec2::new(p.position.x as f32, p.position.z as f32));
+            if !sim.cars[i].on_road() || sim.cars[i].maneuver.is_some() {
+                continue;
+            }
+            let Some(pm) = m.paths.get(&id) else { continue };
+            if let Some((seg, s)) = pm.lookup(p.progress) {
+                sync_external(sim, net, i, seg, s, p.speed.max(0.0) as f32);
+            }
+        }
+        sim.step(net, dt);
+        // bodies near the camera
+        let r = sim.cfg.materialize_radius;
+        let mut cand: Vec<(f32, usize)> = sim.cars.iter().enumerate().filter_map(|(i, c)| c.pos.map(|p| (p.distance(focus), i))).filter(|(d, _)| *d < r).collect();
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let keep: HashSet<usize> = cand.iter().take(sim.cfg.max_materialized).map(|x| x.1).collect();
+        let mut spawned = 0;
+        for i in 0..sim.cars.len() {
+            let c = &sim.cars[i];
+            let far = c.pos.is_none_or(|p| p.distance(focus) > r * 1.25);
+            if let Some(fid) = c.fleet {
+                let crashed_near = matches!(c.state, CarState::Crashed { .. }) && !far;
+                if (far || !keep.contains(&i)) && !crashed_near {
+                    cmds.push(Cmd::Remove(fid));
+                    let c = &mut sim.cars[i];
+                    c.fleet = None;
+                    c.external = false;
+                    c.level = "abstract";
+                    m.paths.remove(&c.id);
+                    m.fleet_of.remove(&fid);
+                }
+            } else if keep.contains(&i) && spawned < 3 && c.pos.is_some() && !c.remove {
+                spawned += 1;
+                let p = c.pos.unwrap();
+                let yaw = (c.heading.x as f64).atan2(-(c.heading.y as f64)).to_degrees();
+                let (path, pm) = build_path(sim, net, i);
+                let id = c.id;
+                cmds.push(Cmd::Spawn { car: id, kind: c.body, x: p.x as f64, z: p.y as f64, yaw, v: c.v, paint: c.paint, path });
+                if let Some(pm) = pm {
+                    m.paths.insert(id, pm);
+                }
+            }
+        }
+        // paths, speeds and lights of the materialized cars
+        for i in 0..sim.cars.len() {
+            let c = &sim.cars[i];
+            let Some(fid) = c.fleet else { continue };
+            let progress = poses.get(&c.id).map(|p| p.progress).unwrap_or(0.0);
+            let stale = match m.paths.get(&c.id) {
+                Some(pm) => pm.rev != c.path_rev || (!pm.open_end && pm.end() - progress < 80.0) || (pm.open_end && c.committed.is_some()),
+                None => true,
+            };
+            if stale {
+                let (path, pm) = build_path(sim, net, i);
+                cmds.push(Cmd::Path(fid, path));
+                match pm {
+                    Some(pm) => {
+                        m.paths.insert(c.id, pm);
+                    }
+                    None => {
+                        m.paths.remove(&c.id);
+                    }
+                }
+            }
+            let rigid = matches!(c.level, "rigid" | "full");
+            let target = match c.state {
+                CarState::Parking | CarState::Leaving => 2.0,
+                CarState::Driving => (c.v + c.a * if rigid { 0.8 } else { dt.max(0.02) }).max(0.0),
+                _ => 0.0,
+            };
+            speeds.push((fid, target as f64));
+            lights.push((fid, c.indicator, c.brake, c.hazards));
+        }
+        // the player's driving
+        if let Some(p) = &player_car {
+            player_viol = watch_player(&mut m.player, net, p, now, dt);
+        }
+    });
+    let t_after = std::time::Instant::now();
+    for v in player_viol {
+        m.sim.violation(v);
+    }
+    // apply to the engine
+    for cmd in cmds {
+        match cmd {
+            Cmd::Remove(fid) => {
+                let _ = crate::vehicle::world::remove(e, fid);
+            }
+            Cmd::Path(fid, path) => {
+                let _ = fleet::set_path(e, fid, path, None);
+            }
+            Cmd::Spawn { car, kind, x, z, yaw, v, paint, path } => {
+                let sp = TrafficSpawn { kind: CarKind::Procedural(kind.name().into()), x, z, yaw_deg: yaw, level: Some(Level::Light), pin: false, path, target_speed: v as f64, paint: Some(paint), name: Some(format!("traffic:{car}")) };
+                match fleet::spawn(e, &sp) {
+                    Ok(fid) => {
+                        if let Some(veh) = e.vehicles.get_mut(fid) {
+                            veh.lv.light.speed = v as f64;
+                            veh.extra.lights.auto_cancel = false;
+                        }
+                        m.fleet_of.insert(fid, car);
+                        if let Some(i) = m.sim.index_of(car) {
+                            let c = &mut m.sim.cars[i];
+                            c.fleet = Some(fid);
+                            c.external = true;
+                            c.level = "light";
+                        }
+                    }
+                    Err(_) => {
+                        m.paths.remove(&car);
+                    }
+                }
+            }
+        }
+    }
+    // cars removed by the sim
+    let alive: HashSet<CarId> = m.sim.cars.iter().map(|c| c.id).collect();
+    let dead: Vec<u32> = m.fleet_of.iter().filter(|(_, c)| !alive.contains(c)).map(|(f, _)| *f).collect();
+    for fid in dead {
+        let _ = crate::vehicle::world::remove(e, fid);
+        if let Some(c) = m.fleet_of.remove(&fid) {
+            m.paths.remove(&c);
+        }
+    }
+    for (fid, sp) in speeds {
+        let _ = fleet::set_target_speed(e, fid, sp);
+    }
+    for (fid, ind, brake, haz) in lights {
+        if let Some(v) = e.vehicles.get_mut(fid) {
+            let l = &mut v.extra.lights;
+            if l.indicator != ind {
+                l.set_indicator(ind);
+            }
+            l.hazards = haz;
+            l.brake = l.brake || brake;
+        }
+    }
+    for (k, d) in std::mem::take(&mut m.sim.events) {
+        e.agent.emit(now, k, d);
+    }
+    let _ = site;
+    m.glue_ms = glue_pre + t_after.elapsed().as_secs_f32() * 1000.0;
+}
+
+/// Put a materialized car where its body is: (segment, distance) along the path it was given.
+fn sync_external(sim: &mut TrafficSim, net: &RoadNetwork, i: usize, seg: Seg, s: f32, v: f32) {
+    let t = sim.t;
+    sim.cars[i].v = v;
+    for _ in 0..5 {
+        if sim.cars[i].seg == seg {
+            break;
+        }
+        let end = match sim.cars[i].seg {
+            Seg::Lane(l) => match sim.cars[i].conn.and_then(|k| net.connector(k)) {
+                Some(k) => k.from_s,
+                None => net.lane(l).map(|x| x.length).unwrap_or(0.0),
+            },
+            Seg::Conn(k) => net.connector(k).map(|x| x.length).unwrap_or(0.0),
+        };
+        let before = sim.cars[i].seg;
+        sim.cars[i].s = end + 0.01;
+        sim.advance(net, i, t);
+        if sim.cars[i].seg == before || !sim.cars[i].on_road() {
+            return;
+        }
+    }
+    if sim.cars[i].seg == seg {
+        sim.cars[i].s = s;
+        sim.advance(net, i, t);
+    }
+}
+
+/// The fleet path for car `i`: its lanes and connectors ahead (to the stop line it has not been granted),
+/// offset sideways while it changes lane, pulls over or swerves.
+fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>, Option<PathMap>) {
+    let c = &sim.cars[i];
+    if let Some(mm) = &c.maneuver {
+        let pts = geom::slice(&mm.points, mm.s, mm.len);
+        if pts.len() < 2 {
+            return (None, None);
+        }
+        let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::new(p.x as f64, 0.0, p.z as f64)).collect();
+        return (Some(VehPath::new(pts, vec![], false)), None);
+    }
+    if !matches!(c.state, CarState::Driving) {
+        return (None, None);
+    }
+    let path = driver::path_ahead(sim, net, i, 260.0);
+    let mut pts: Vec<DVec3> = vec![];
+    let mut at: Vec<(Seg, f32)> = vec![];
+    let mut open_end = false;
+    let blend = ((c.lat - c.lat_target).abs() / 1.0 * c.v.max(4.0)).max(1.0);
+    for (k, ps) in path.iter().enumerate() {
+        let (poly, to) = match ps.seg {
+            Seg::Lane(l) => {
+                let Some(x) = net.lane(l) else { break };
+                (&x.points, ps.to_s)
+            }
+            Seg::Conn(kk) => {
+                let Some(x) = net.connector(kk) else { break };
+                (&x.points, ps.to_s)
+            }
+        };
+        let mut to = to;
+        if k == 0 {
+            if let (Seg::Lane(_), Some(con)) = (ps.seg, c.conn) {
+                if c.committed != Some(con) {
+                    open_end = true;
+                    to = to.min(ps.to_s);
+                }
+            }
+        }
+        let span = (to - ps.from_s).max(0.0);
+        let n = ((span / 4.0).ceil() as usize).max(1);
+        for j in 0..=n {
+            if j == 0 && !pts.is_empty() {
+                continue;
+            }
+            let s = ps.from_s + span * j as f32 / n as f32;
+            let (q, d) = geom::at(poly, s);
+            let lat = if k == 0 { c.lat_target + (c.lat - c.lat_target) * (1.0 - (s - ps.from_s) / blend).max(0.0) } else { 0.0 };
+            let r = geom::right(d) * lat;
+            pts.push(DVec3::new((q.x + r.x) as f64, 0.0, (q.z + r.y) as f64));
+            at.push((ps.seg, s));
+        }
+        if open_end {
+            break;
+        }
+    }
+    if pts.len() < 2 {
+        return (None, None);
+    }
+    // flat cumulative distances as VehPath measures them
+    let mut cum = vec![0.0];
+    for w in pts.windows(2) {
+        let d = DVec3::new(w[1].x - w[0].x, 0.0, w[1].z - w[0].z).length();
+        cum.push(cum.last().unwrap() + d);
+    }
+    (Some(VehPath::new(pts, vec![], false)), Some(PathMap { rev: c.path_rev, cum, at, open_end }))
+}
+
+/// Speeding, wrong way and red lights for the player's car.
+fn watch_player(w: &mut PlayerWatch, net: &RoadNetwork, p: &fleet::Pose, t: f64, dt: f32) -> Vec<Violation> {
+    let mut out = vec![];
+    let pos = Vec2::new(p.position.x as f32, p.position.z as f32);
+    let fwd = Vec2::new(p.forward.x as f32, p.forward.z as f32).normalize_or_zero();
+    let speed = p.speed as f32;
+    let here = net.nearest_lane(pos, Some(fwd)).filter(|(l, _, d)| net.lane(*l).is_some_and(|x| *d < x.width * 0.5 + 0.6));
+    let any = net.nearest_lane(pos, None).filter(|(l, _, d)| net.lane(*l).is_some_and(|x| *d < x.width * 0.5 + 0.3));
+    // wrong way: on a lane going the other way, and no lane our way here
+    if let Some((l, s, _)) = any {
+        let dir = net.lane_point(l, s).map(|x| x.1).unwrap_or(Vec2::X);
+        if dir.dot(fwd) < -0.5 && speed > 2.0 && here.is_none() {
+            w.wrong_t += dt;
+            if w.wrong_t > 2.0 && w.flagged_wrong != Some(l.road) {
+                w.flagged_wrong = Some(l.road);
+                out.push(Violation { t, car: None, kind: ViolationKind::WrongWay, road: Some(l.road), junction: None, speed_ms: speed, limit_ms: net.lane(l).map(|x| x.speed_limit).unwrap_or(0.0), position: pos.into(), detail: format!("driving the wrong way on road {}", l.road) });
+            }
+        } else {
+            w.wrong_t = 0.0;
+        }
+    }
+    if let Some((l, s, _)) = here {
+        let lane = net.lane(l).unwrap();
+        if speed > lane.speed_limit * 1.1 + 1.4 {
+            w.speeding_t += dt;
+            if w.speeding_t > 3.0 && w.flagged_speed != Some(l.road) {
+                w.flagged_speed = Some(l.road);
+                out.push(Violation { t, car: None, kind: ViolationKind::Speeding, road: Some(l.road), junction: None, speed_ms: speed, limit_ms: lane.speed_limit, position: pos.into(), detail: format!("{:.0} km/h in a {:.0} km/h zone", speed * 3.6, lane.speed_limit * 3.6) });
+            }
+        } else {
+            w.speeding_t = 0.0;
+        }
+        // left a lane over its stop line: was every way on red?
+        if let Some((pl, ps)) = w.lane {
+            if pl != l {
+                if let Some(prev) = net.lane(pl) {
+                    if ps > prev.length - 8.0 && !prev.successors.is_empty() && prev.successors.iter().all(|k| net.signal_state(*k, t) == SignalState::Red) {
+                        out.push(Violation { t, car: None, kind: ViolationKind::RedLight, road: Some(pl.road), junction: Some(prev.to_junction.0), speed_ms: speed, limit_ms: prev.speed_limit, position: pos.into(), detail: format!("the player ran a red light at junction {}", prev.to_junction.0) });
+                    }
+                }
+            }
+        }
+        w.lane = Some((l, s));
+    } else if let Some((pl, ps)) = w.lane {
+        // in the junction box now
+        if let Some(prev) = net.lane(pl) {
+            if ps > prev.length - 8.0 && !prev.successors.is_empty() && prev.successors.iter().all(|k| net.signal_state(*k, t) == SignalState::Red) {
+                out.push(Violation { t, car: None, kind: ViolationKind::RedLight, road: Some(pl.road), junction: Some(prev.to_junction.0), speed_ms: speed, limit_ms: prev.speed_limit, position: pos.into(), detail: format!("the player ran a red light at junction {}", prev.to_junction.0) });
+            }
+        }
+        w.lane = None;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ scenes
+
+/// Saved with scenes: the settings of each body's traffic (not the cars).
+pub fn save(_e: &Engine) -> Value {
+    with(|s| {
+        let mut m: BTreeMap<String, Value> = BTreeMap::new();
+        for (b, mgr) in &s.mgrs {
+            m.insert(b.clone(), serde_json::to_value(&mgr.sim.cfg).unwrap_or(Value::Null));
+        }
+        for (b, cfg) in &s.pending {
+            m.entry(b.clone()).or_insert_with(|| serde_json::to_value(cfg).unwrap_or(Value::Null));
+        }
+        serde_json::to_value(m).unwrap_or(Value::Null)
+    })
+}
+
+pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
+    let m: BTreeMap<String, TrafficConfig> = serde_json::from_value(v.clone()).map_err(|er| format!("traffic: {er}"))?;
+    // traffic cars from before are not kept: the manager makes new ones
+    let names: Vec<u32> = e.vehicles.list.iter().filter(|v| v.name.starts_with("traffic:")).map(|v| v.id).collect();
+    for id in names {
+        let _ = crate::vehicle::world::remove(e, id);
+    }
+    let _ = stop(e);
+    with(|s| {
+        s.mgrs.clear();
+        s.pending = m;
+    });
+    Ok(())
+}

@@ -1,0 +1,28 @@
+{
+  "id": "side_debt_collector",
+  "title": "Debt Collector",
+  "description": "The pawn shop owner wants his money back from a man who keeps 'forgetting'. Ask nicely, or not.",
+  "category": "side",
+  "giver": "Pawn shop owner",
+  "requires": {"mission": "meet_the_contact", "state": "done"},
+  "repeatable": false,
+  "start": "brief",
+  "nodes": {
+    "brief": {"type": "dialogue",
+      "lines": [{"speaker": "Sal", "text": "Fella by the motel owes me two hundred. Bring it back. How is your business."}],
+      "next": "collect"},
+    "collect": {"type": "objective", "text": "Get Sal's money from the debtor", "mode": "any",
+      "goals": [
+        {"event": "debt_paid", "text": "Talk him into paying", "next": "paid"},
+        {"kill": "debtor", "text": "Or make an example of him", "next": "rough"}
+      ],
+      "time_limit": 300, "on_timeout": "gave_up",
+      "actions": [{"do": "tool", "method": "spawn_npc", "params": {"count": 1, "name": "Debtor", "at": [204, -84], "profile": "walker", "tags": ["debtor", "civilian"], "wander": 6}}]},
+    "paid": {"type": "random", "options": [{"weight": 3, "next": "end_paid"}, {"weight": 1, "next": "end_tip"}]},
+    "rough": {"type": "action", "actions": [{"do": "crime", "crime": "assault"}, {"do": "reputation", "axis": "notoriety", "amount": 5}], "next": "end_rough"},
+    "gave_up": {"type": "fail", "reason": "The debtor skipped town"},
+    "end_paid": {"type": "end", "outcome": "paid", "actions": [{"do": "money", "amount": 100}]},
+    "end_tip": {"type": "end", "outcome": "paid_with_tip", "actions": [{"do": "money", "amount": 150}, {"do": "give_item", "item": "stolen_watch"}]},
+    "end_rough": {"type": "end", "outcome": "rough", "actions": [{"do": "money", "amount": 200}, {"do": "faction", "faction": "police", "amount": -5}]}
+  }
+}

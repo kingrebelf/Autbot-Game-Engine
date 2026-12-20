@@ -101,6 +101,13 @@ These trade image quality against speed. Presets set them; the player's choice i
 | --- | --- | --- | --- |
 | `tree_distance` | 5000 m | 100 to 20,000 | Radius in which individual trees are streamed. Memory grows with the square of this. |
 | `ground_distance` | 220 m | 16 to 1,000 | Radius for ground cover (ferns, bushes, rocks, flowers). |
+| `world_streaming` | true | | Unload the entities of cells far from the camera into the world store and bring them back as it nears. See [WORLD_STREAMING.md](WORLD_STREAMING.md). |
+| `cell_size` | 256 m | 32 to 4,096 | Width of a world-streaming cell. Changing it brings every stored entity back and starts again. |
+| `stream_radius` | 1500 m | 100 to 50,000 | Cells within this distance are live; clamped to `ground_distance` .. `tree_distance`; unloading starts at 1.25 times it. |
+| `stream_lookahead_s` | 4 s | 0 to 60 | Cells the camera reaches within this time at its speed load too, ahead first. |
+| `world_memory_mb` | 512 | 1 to 1,000,000 | RAM for unloaded cells; past it the least recently used go to `cache/world/`. |
+| `live_entity_budget` | 60,000 | 100 to 10,000,000 | Most live entities; past it the live radius shrinks (`get_state` `world.budget_limited`). |
+| `stream_apply_per_frame` | 20,000 | 1 to 10,000,000 | Most entities brought live per frame (whole cells, at least one a frame). |
 | `grass_distance` | 55 m | 0 to 300 | Radius for grass. 0 turns grass off. |
 | `lod0` | 45 m | 1 to 2,000 | Distance up to which trees use the full-detail mesh. |
 | `lod1` | 170 m | 1 to 5,000 | Distance up to which trees use the reduced mesh. |
@@ -131,6 +138,9 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
 | `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
 | `glass_refraction` | true | | See-through glass: car windows (the interior and the world behind), bus shelters, lantern glass and glTF `BLEND` materials, drawn after the opaque scene with refraction, tint by thickness and Fresnel reflection. Building windows keep their rooms. Off: that glass is a dark mirror as before. See [RENDERING.md](RENDERING.md#glass-and-refraction). |
+| `entity_min_pixels` | 1.5 px | 0 to 32 | Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all. |
+| `entity_budget` | 131,072 | 1,024 to 1,048,576 | Most entity instances drawn per frame; past it the largest on screen are kept. |
+| `entity_shadow_pixels` | 3 px | 0 to 64 | Entities smaller than this on screen cast no shadow (casters must also cover `shadow_min_texels` in their cascade). |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |

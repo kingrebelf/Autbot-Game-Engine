@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 229 tools. They are available three ways, with the same names and
+You control a running game engine through 386 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -41,7 +41,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Building things
 - **Terrain edits:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
   vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only.
-  `undo_terrain` removes the most recent edit. At most 128 edits.
+  `undo_terrain` removes the most recent edit. Up to 65,536 edits: queries only visit the edits near
+  a point, so a town can use one per plot and a string of them along each road.
 - **Entities:** `spawn_entity {mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.
   `mesh` is `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:<species>` (24 species, see `describe_engine`),
   or a path to a `.gltf`/`.glb` file relative to the engine's working directory. With `snap_to_ground: true`,
@@ -74,6 +75,19 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 3000}` or `{"preset": "ultra"}`.
   `describe_settings` lists every setting with its range. `{"physics": "realistic"}` or `"arcade"` sets the
   physics settings together (`gravity_scale`, `player_gravity_scale`, `air_drag`, `time_scale`, `day_length_minutes`).
+- **World streaming:** the surface is cut into cells (~256 m). Entities of cells beyond `stream_radius` (1.5 km)
+  are unloaded into the world store (RAM, then disk) and come back as the camera nears; static entities and
+  resting dynamic ones without a script stream, `stream: false` keeps one live. Spawning far from the camera
+  goes straight to the store (no live limit). `get_entity`/`update_entity`/`delete_entity` work on unloaded
+  entities by id; `query_entities {include_unloaded: true}` searches them. `world_stats`, `world_cells`,
+  `get_state.world`. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
+- **What happens while nobody looks:** an entity's `lifecycle` is a state plus rules over game days
+  (`set_lifecycle {id, preset: "storefront"}`; presets in `lifecycle_presets`: storefront, house, vehicle_wreck,
+  litter, debris, crop; games add their own in `rules/lifecycle.json`). `damage_entity {id}` puts it in its damaged
+  state; it is boarded up, repaired, towed or swept up on the clock, the same whether you watched or came back days
+  later (cells catch up as they load, `get_entity` computes it on read). `skip_time {days}` moves the clock on.
+  Events `lifecycle_changed`, `cell_caught_up`. Entities with `interior: "<building>"` (plan_building's rooms and
+  furniture) are live only within `interior_radius` (80 m) of their building.
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
 - **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in
@@ -227,6 +241,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+- **Lane-level roads:** after `plan_settlement`, call `road_network_build {settlement: name}` (or pass
+  `roads: [{points, class, lanes, oneway}]`) for lanes, junctions with a connector per allowed turn, signals, stop and
+  yield signs, roundabouts, crossings, sidewalks, parking and motorway ramps. `road_network_info {junction | road | near}`
+  and `road_network_check` inspect it; `move_intersection`, `add_road`, `remove_road`, `create_intersection` edit it
+  and rebuild only what they touch. `set_signal` (with `green_wave`), `signal_timing`, `set_turn_rule`, `close_road` /
+  `reopen_road`, `set_traffic_density`, `add_parking` / `list_parking`, `route_vehicle {to, emergency?}`. Saved with
+  scenes under `roads`. Guide: [docs/ROADS.md](docs/ROADS.md).
 
 ## Placement, validation and build checks
 - **Put things where they belong:** `place_on_surface {id | mesh + spawn, near: [x,y,z] | on: id | ray: {origin, dir}}`
@@ -261,7 +282,23 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **NPCs:** `spawn_npc {count, profile, wander | goto | patrol | schedule | follow}` or `npc_behave {id | tag, ...}`
   on any entity; `npc_state` shows progress; events `npc_arrived`, `npc_failed`. Scripts: `npc_goto`,
   `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
+- NPCs step aside early for each other, for the player and for vehicles (predictive avoidance).
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
+## Population (residents of towns and cities)
+- `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
+  friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
+  days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
+- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
+  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
+- `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
+  by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.
+  `reputation` is what they think of the player, per district; friends gossip.
+- City events: `city_events`, `trigger_event {kind}` (argument, performance, match, celebration, fireworks, closure,
+  construction, accident, fire); emergencies bring on-duty police, paramedics and firefighters. Events
+  `crowd_reaction`, `witness_report`, `emergency_response`, `city_event_started`, `city_event_ended`.
+- Details: [docs/POPULATION.md](docs/POPULATION.md).
 
 ## Destruction (trees you can chop)
 - What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),
@@ -283,7 +320,39 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).
+- **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
+  and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and
+  sets the policy; `set_vehicle_level {id, level|auto, pin?}`; `vehicle_path {id, points, target_speed}` gives a car a
+  route. `vehicle_spawn {model: "procedural", config: "sedan"|"hatch"|"van"}` needs no mod. Event `vehicle_level`.
+- **Editing and tuning:** `vehicle_tuning {id}` (effective, imported and derived values; read it first), `vehicle_tune
+  {id, ...}` (a sparse overlay applied live; `null` clears a field; check `needs_rebuild`), `save_tuning` /
+  `list_tunings` / `delete_tuning`, `tuning_options`, `vehicle_lights` (headlights, indicators, hazards...),
+  `vehicle_seats` (seat, door and pedal points in car and world frames, for placing characters). Guide:
+  [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md).
+- **Traffic:** after `road_network_build`, `traffic_start {center?, radius?, density?, max_cars?, seed?}` fills the
+  roads with drivers (IDM following, MOBIL lane changes, signals, signs, give way, pedestrians, parking, crashes).
+  `traffic_state` (counts per level, speeds, congestion, violations, ms per frame), `traffic_car {id?}` (one driver's
+  decision and why), `set_traffic`, `dispatch_emergency {to}`, `traffic_incident {at}`, `traffic_stop`. Events
+  `traffic_violation`. Settings save with scenes, the cars do not. Guide: [docs/TRAFFIC.md](docs/TRAFFIC.md).
 - Details: [docs/VEHICLES.md](docs/VEHICLES.md).
+
+## Missions and gameplay (no Rust needed)
+- **Missions are JSON graphs**: `create_mission {mission, save: true}` with nodes `objective` (goals: reach, reach_actor,
+  event, kill, item, interact, when, survive), `dialogue` (lines, choices), `branch`, `action`, `wait`, `checkpoint`,
+  `cinematic`, `random`, `fail`, `end`, plus `requires`, `start_when`, `fail_if`, `time_limit`. Files in `missions/`
+  reload by themselves when they change. Guide: [docs/MISSIONS.md](docs/MISSIONS.md).
+- **Check before you play:** `validate_mission {mission}` finds broken links, dead ends and impossible goals;
+  `simulate_player {mission}` plays every branch headless and reports endings, coverage and stuck paths
+  (`campaign: true` for every mission in order, `live: true` to watch the engine play it).
+- **Play:** `start_mission`, `mission_state`, `mission_choose {index}`, `mission_skip`, `retry_mission`, `list_missions`.
+  The visual editor is at http://127.0.0.1:7777/missions/editor.
+- **Systems as data:** `gameplay_define {defs, file?}` loads items, shops, properties, progression, factions, crimes,
+  law, stealth, weapons, interactions, phone contacts and side activities; `gameplay_state` shows it all; every
+  system operation is a tool (`shop_buy`, `wanted_set`, `combat_fire`, `interact_use`, `phone_reply`,
+  `activity_start`...). Missions use them through actions (`{"do": "give_item", ...}`) and conditions
+  (`{"money": 500}`). Actors are tagged entities (`police`, `civilian`, `guard`, `enemy`...). See
+  [docs/GAMEPLAY.md](docs/GAMEPLAY.md); a whole example game is `examples/crime-city/`.
 
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time
@@ -315,6 +384,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
+    game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
+    item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)
+    mission_choose(index) player_level() player_health()
 
 Example: a lantern that bobs and spins.
 
@@ -356,8 +428,10 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts under about 16,000 (the renderer draws the nearest 16384, one instanced draw per mesh). Vegetation is the instanced path that
-  scales to millions.
+- A world holds up to 262,144 entities. The renderer draws those big enough on screen (`entity_min_pixels`, 1.5 px;
+  small far props dissolve out), the largest first within `entity_budget` (131,072 a frame), one instanced draw per
+  mesh; `get_state` `render.entities` says what was kept and drawn. Far away, world streaming keeps entities in the
+  store, so only the cells near the camera count. Vegetation is the instanced path that scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.
 - Paths: scenes must end in `.json`, images in `.png` or `.jpg`; network paths are refused. Folders are created.

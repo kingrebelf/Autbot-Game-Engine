@@ -531,7 +531,13 @@ not expose. Not done.
 - **Vegetation** (`shaders/veg.wgsl`): see [VEGETATION.md](VEGETATION.md).
 - **Grass** (`shaders/grass.wgsl`): no stored data; blades are generated around the camera each frame.
 - **Entities** (`shaders/entity.wgsl`): primitives, `tree:` meshes and glTF models with a colour and an emissive
-  strength, lit by the same `lit()`. One draw call each, at most 4,096 drawn.
+  strength, lit by the same `lit()`. Instances that share a mesh are drawn in one instanced call. Which instances
+  are drawn is chosen by projected size, not distance (`src/ent_draw.rs`): those under `entity_min_pixels` across
+  are left out, those just above it dissolve with a moving screen-space dither (`fs_fade`, a pipeline of its own so
+  the solid ones keep early depth testing), and past `entity_budget` the largest are kept. The instance buffer
+  grows by doubling (up to 1,048,576). Shadow casters must cover `shadow_min_texels` in their cascade and be
+  `entity_shadow_pixels` across on screen. All entity meshes live in one sub-allocated arena; adding one writes
+  only that mesh, and a full arena doubles with a GPU copy. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale).
 
 ## Screenshots
 

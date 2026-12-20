@@ -15,7 +15,7 @@
 //! -0.5, z across it -0.5..0.5) and is one of `VARIANTS` shapes; an arch scales it by its span. The
 //! same shape gives the mesh (drawn in the entity pass) and the walker's collision (`floor`, `push`).
 
-use crate::procgen::{BodyData, Stamp, WPos};
+use crate::procgen::{BodyData, Stamps, WPos};
 use crate::treegen::{Mesh, MAT_SOLID};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use glam::{DMat3, DVec3, Vec3};
@@ -675,7 +675,7 @@ fn stage(_i: usize) {
     STAGES[_i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub fn cell_arch(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -> Option<Arch> {
+pub fn cell_arch(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps) -> Option<Arch> {
     let r = body.radius;
     let geo = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, r);
     let (ex, up, ez) = (geo.frame.col(0), geo.frame.col(1), geo.frame.col(2));
@@ -775,7 +775,7 @@ pub struct Cell {
 }
 
 /// Everything a cell holds (the same every time for the same body and edits).
-pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -> Cell {
+pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps) -> Cell {
     let mut c = Cell::default();
     c.arches.extend(cell_arch(key, depth, body, stamps));
     crate::seastacks::cell_coast(key, depth, body, stamps, &mut c);
@@ -785,7 +785,7 @@ pub fn cell_rocks(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp]) -
 
 /// Keep plants out of the rock: drop the trees, shrubs, stones and litter of a tile that stand in or under an arch
 /// (or a sea stack) and lay a few fallen blocks round its feet. `out` is in the tile's frame.
-pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<crate::forest::Instance>) {
+pub fn clear_tile(key: crate::forest::TileKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &mut Vec<crate::forest::Instance>) {
     use crate::treegen::{ARCH_DRYBOULDER, ARCH_FAUNA};
     if body.climate.is_none() {
         return;
@@ -926,7 +926,7 @@ impl Default for Arches {
 
 impl Arches {
     /// Find the cells round `cam` (body frame) and collect finished ones.
-    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Vec<Stamp>>) {
+    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>) {
         let tag = Arc::as_ptr(body) as usize ^ (Arc::as_ptr(stamps) as usize).rotate_left(17);
         if tag != self.tag {
             self.tag = tag;
@@ -1141,9 +1141,9 @@ mod tests {
                 cells += 1;
                 let g = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, body.radius);
                 let up = g.frame.col(1);
-                if canyon_at(&body, up, body.height_dir(up, &[])) > 0.0 { canyon += 1; }
+                if canyon_at(&body, up, body.height_dir(up, crate::procgen::Stamps::none())) > 0.0 { canyon += 1; }
                 let t = std::time::Instant::now();
-                let c = cell_rocks(key, depth, &body, &[]);
+                let c = cell_rocks(key, depth, &body, crate::procgen::Stamps::none());
                 ms += t.elapsed().as_secs_f64() * 1000.0;
                 let xz = |b: DVec3| {
                     let rel = b.normalize() * body.radius - site.up * site.radius;
@@ -1184,7 +1184,7 @@ mod tests {
         let body = cosmos.bodies[cosmos.home].data.clone();
         // (moved when the hot desert's dunes became ergs: the old arch's bench changed height)
         let d0 = site.dir(-7207.0, -2009.0);
-        let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, &[]).arches[0];
+        let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, crate::procgen::Stamps::none()).arches[0];
         let (hl, h, t) = a.dims();
         let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
         let (face, u0, v0) = crate::terrain::dir_to_face_uv(a.base.normalize());
@@ -1195,7 +1195,7 @@ mod tests {
             for dx in -2..=2 {
                 let key = TileKey { layer: 0, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
                 let geo = crate::forest::tile_geo(face, depth, key.x, key.y, body.radius);
-                for i in generate_tile(key, depth, cells, &body, &[]) {
+                for i in generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none()) {
                     let l = a.local(geo.frame * Vec3::from(i.pos).as_dvec3() + geo.origin);
                     if l.x.abs() < hl + 2.0 && l.z.abs() < 0.5 * t + 4.0 && l.y < h && i.arch() == ARCH_DRYBOULDER {
                         blocks += 1;

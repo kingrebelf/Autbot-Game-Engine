@@ -15,7 +15,7 @@ use crate::api::ApiRequest;
 use crate::forest::{Forest, TileXf};
 use crate::noise;
 use crate::player::{Env, Input, Mode, Player};
-use crate::procgen::{self, BodyData, GpuStamp, ScatterRule, Stamp, WPos};
+use crate::procgen::{self, BodyData, GpuStamp, ScatterRule, Stamp, Stamps, WPos};
 use crate::renderer::{self, EntGpu, EntityDraw, FrameData, Globals, Glyph, Renderer, NUM_VIEWS};
 use crate::scene::{self, Entity};
 use crate::script::Scripts;
@@ -108,7 +108,9 @@ pub struct Engine {
     /// the local site frame of every body (at its spawn latitude/longitude)
     pub sites: Vec<Site>,
     pub stamps: Vec<StampDef>,
-    pub(crate) body_stamps: Vec<Arc<Vec<Stamp>>>,
+    pub(crate) body_stamps: Vec<Arc<Stamps>>,
+    /// (GPU body, `Stamps::generation`) of the edits last handed to the renderer
+    gpu_edits_key: Vec<(u32, u64)>,
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
@@ -132,7 +134,7 @@ pub struct Engine {
     pub day: f64,
     /// The hour of the day in full precision. `settings.time_of_day` is its f32 copy;
     /// when someone sets that to another value, the clock follows (see `tod`).
-    tod_exact: f64,
+    pub tod_exact: f64,
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
     pub(crate) rigid: HashMap<u32, RigidState>,
@@ -177,12 +179,16 @@ pub struct Engine {
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
     pub nav: crate::navmap_api::NavState,
+    /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
+    pub population: crate::population::PopState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Missions and gameplay systems (gameplay_api.rs).
+    pub gameplay: crate::gameplay_api::GameplayHost,
     /// Autbot Studio, the visual editor (see studio/mod.rs).
     pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
@@ -210,6 +216,8 @@ pub struct Engine {
     /// run a scene's `build` list over the first frames instead of while loading (the windowed game)
     pub defer_builds: bool,
     pub screenshot_dir: std::path::PathBuf,
+    /// World streaming: cells, the store of unloaded entities, what is wanted live (see world/mod.rs).
+    pub world: crate::world::World,
     started: Instant,
 }
 
@@ -319,7 +327,8 @@ impl Engine {
             cosmos,
             sites,
             stamps: vec![],
-            body_stamps: vec![Arc::new(vec![]); n],
+            body_stamps: vec![Arc::new(Stamps::default()); n],
+            gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
             tile_aux: vec![],
@@ -359,9 +368,11 @@ impl Engine {
             agent: Default::default(),
             ui: Default::default(),
             nav: Default::default(),
+            population: Default::default(),
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            gameplay: Default::default(),
             editor: Default::default(),
             studio: Default::default(),
             cinematic: Default::default(),
@@ -378,6 +389,7 @@ impl Engine {
             pending_builds: Default::default(),
             defer_builds: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
+            world: Default::default(),
             settings,
             started: Instant::now(),
         };
@@ -427,6 +439,23 @@ impl Engine {
 
     fn advance_clock(&mut self, dt: f64) {
         let tod = self.tod() + dt * self.clock_rate() / self.cosmos.clock_day() * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// Move the simulation clock on by `days` of the home planet at once (`skip_time`): the sky, orbits and
+    /// seasons follow, and lifecycles catch up (live ones on the next pass, stored cells as they load).
+    pub fn skip_days(&mut self, days: f64) {
+        let tod = self.tod() + days * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// The hour of the home planet's day in full precision (`time_of_day` is its f32 copy).
+    pub fn clock_hours(&self) -> f64 {
+        self.tod()
+    }
+
+    /// Set the clock from hours past the start of the current day (may run past 24 or below 0).
+    fn set_clock_hours(&mut self, tod: f64) {
         self.day += (tod / 24.0).floor();
         self.tod_exact = tod.rem_euclid(24.0);
         self.tod_synced = (self.tod_exact as f32).min(23.999_998);
@@ -526,12 +555,24 @@ impl Engine {
     pub(crate) fn compile_stamps(&mut self) {
         let mut per: Vec<Vec<Stamp>> = vec![vec![]; self.cosmos.bodies.len()];
         for st in &self.stamps {
-            let b = self.body_or_home(&st.body);
-            let site = &self.sites[b];
-            let center = WPos::from_d(site.dir(st.x as f64, st.z as f64) * site.radius);
-            per[b].push(Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff });
+            let (b, s) = self.resolve_stamp(st);
+            per[b].push(s);
         }
-        self.body_stamps = per.into_iter().map(Arc::new).collect();
+        // (each body's list is indexed once here, however many edits it has: see stamp_grid.rs)
+        self.body_stamps = per.into_iter().map(|v| Arc::new(Stamps::new(v))).collect();
+        self.ground_changed();
+    }
+
+    /// The body an edit is on and the edit placed on it.
+    fn resolve_stamp(&self, st: &StampDef) -> (usize, Stamp) {
+        let b = self.body_or_home(&st.body);
+        let site = &self.sites[b];
+        let center = WPos::from_d(site.dir(st.x as f64, st.z as f64) * site.radius);
+        (b, Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+    }
+
+    /// Drop what was worked out from the old ground.
+    fn ground_changed(&mut self) {
         self.tree_normals.clear(); // the ground may have changed under them
         self.snap_pos.write().unwrap().clear();
         self.terrain.clear_cache();
@@ -550,7 +591,7 @@ impl Engine {
     }
 
     /// Terrain edits of body `b`, compiled.
-    pub fn body_stamps_of(&self, b: usize) -> Arc<Vec<Stamp>> {
+    pub fn body_stamps_of(&self, b: usize) -> Arc<Stamps> {
         self.body_stamps[b].clone()
     }
 
@@ -792,6 +833,10 @@ impl Engine {
                 }
             }
         }
+        // world streaming first: cells that finished loading join this frame, far ones leave (world/mod.rs)
+        let t = crate::perf::Stopwatch::new();
+        crate::world::tick(self, dt);
+        self.renderer.perf.cpu("world stream", t.ms());
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
             self.stream(48);
@@ -823,6 +868,7 @@ impl Engine {
         let stamps = self.body_stamps[fb].clone();
 
         // player
+        let tc = crate::perf::Stopwatch::new();
         let colliders: Vec<(DVec3, f32)> = {
             let c = self.scripts.ctx.borrow();
             let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
@@ -830,6 +876,7 @@ impl Engine {
             v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
             v
         };
+        self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
@@ -863,6 +910,8 @@ impl Engine {
         self.step_entities(dt as f64);
         // (the chase camera moves the player, so this comes after the player's own update)
         crate::vehicle::world::step(self, dt as f64);
+        crate::roadnet::tools::step(self);
+        crate::traffic::world::step(self, dt as f64);
 
         // scripts
         {
@@ -883,7 +932,8 @@ impl Engine {
                 player_underwater: self.player.head_under_water,
             };
             c.home_body = fb == self.cosmos.home;
-            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0);
+            // (ids stay unique with the highest ones unloaded: the world store remembers its highest)
+            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(self.world.store.max_id);
             c.next_id = c.next_id.max(max_id);
         }
         let t = crate::perf::Stopwatch::new();
@@ -905,6 +955,7 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
+        crate::population::tick(self, dt);
         crate::navmap_api::tick(self, dt);
         self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
@@ -915,6 +966,11 @@ impl Engine {
         crate::savegame::tick(self, dt);
         // game UI: what scripts asked for, and toasts running out
         crate::game_ui::script_requests(self);
+        // missions and gameplay systems: what scripts asked for, then one step of the rules
+        crate::gameplay_api::script_requests(self);
+        let t = crate::perf::Stopwatch::new();
+        crate::gameplay_api::tick(self, dt);
+        self.renderer.perf.cpu("sim gameplay", t.ms());
         // skeletons and moving parts of glTF models
         let t = crate::perf::Stopwatch::new();
         crate::anim::tick(self, dt);
@@ -1092,7 +1148,9 @@ impl Engine {
             let before = self.forest.resident_tiles();
             std::thread::sleep(std::time::Duration::from_millis(8));
             self.stream(512);
-            if self.forest.pending_count() == 0 && self.forest.resident_tiles() == before {
+            // and the world cells being loaded around the camera (they arrive from the store's thread)
+            crate::world::tick(self, 0.0);
+            if self.forest.pending_count() == 0 && self.forest.resident_tiles() == before && crate::world::pending_loads(self) == 0 {
                 break;
             }
             if t0.elapsed().as_secs_f32() > max_secs {
@@ -1112,7 +1170,7 @@ impl Engine {
     }
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
-    fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Vec<Stamp>>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
+    fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
         let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if e.snap_to_ground {
@@ -1303,7 +1361,7 @@ impl Engine {
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
         let mut earth = false; // a body is drawn from the Earth map
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
-        let mut gpu_stamps: Vec<GpuStamp> = vec![];
+        let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
         let mut shadow_node_counts = [0u32; 4];
@@ -1391,9 +1449,7 @@ impl Engine {
             for (k, l) in d.layers.iter().enumerate() {
                 layers[gi * procgen::MAX_LAYERS + k] = *l;
             }
-            for st in self.body_stamps[i].iter() {
-                gpu_stamps.push(GpuStamp { ci: [st.center.i.x, st.center.i.y, st.center.i.z, gi as i32], cf: [st.center.f.x, st.center.f.y, st.center.f.z, st.radius], p: [st.height, st.kind, st.falloff, 0.0] });
-            }
+            edit_bodies.push((gi as u32, i));
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
@@ -1413,12 +1469,20 @@ impl Engine {
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
-        gpu_stamps.truncate(renderer::MAX_STAMPS.min(255));
+        // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
+        // change: thousands of them are megabytes.
+        let key: Vec<(u32, u64)> = edit_bodies.iter().map(|&(gi, i)| (gi, self.body_stamps[i].generation())).collect();
+        if key != self.gpu_edits_key {
+            let bodies: Vec<(u32, &Stamps)> = edit_bodies.iter().map(|&(gi, i)| (gi, &*self.body_stamps[i])).collect();
+            let edits = crate::stamp_grid::GpuEdits::build_within(&bodies, self.renderer.stamp_bytes_limit());
+            let ver = key.iter().fold(0u64, |h, (gi, g)| (h ^ g ^ (*gi as u64) << 56).wrapping_mul(0x100_0000_01b3));
+            self.renderer.write_stamp_edits(&edits, ver);
+            self.gpu_edits_key = key;
+        }
         // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
-        // Terrain::tarns_near and tarn_find in planet.wgsl. G.world.w counts the edits + 256 * the lakes.
-        // and then its volcanoes (see procgen::Volcano, volc_get in planet.wgsl): + 65536 * their count
-        let n_edits = gpu_stamps.len();
-        let (n_tarns, n_volc);
+        // Terrain::tarns_near and tarn_find in planet.wgsl, and its volcanoes (see procgen::Volcano, volc_get in
+        // planet.wgsl). Each has its own 256 places in the stamps buffer, whatever the number of edits.
+        let (mut tarns, mut volcs) = (vec![], vec![]);
         {
             let d = &self.cosmos.bodies[fb].data;
             // (only those whose summit can be above the camera's horizon: the rest cost every height on the GPU
@@ -1429,18 +1493,14 @@ impl Engine {
                 let reach = hz(alt) + hz((v.base + v.h * 1.1) as f64) + 1.3 * v.r as f64 / ra;
                 cam_dir.dot(v.up.as_dvec3()).clamp(-1.0, 1.0).acos() < reach * 1.1 + 0.002
             }).collect();
-            let nv = near_v.len().min(renderer::MAX_STAMPS - n_edits).min(255);
-            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take((renderer::MAX_STAMPS - n_edits - nv).min(255)) {
-                gpu_stamps.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
+            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take(crate::stamp_grid::GPU_VOLC0) {
+                tarns.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
             }
-            n_tarns = gpu_stamps.len() - n_edits;
-            for v in near_v.iter().take(nv) {
-                gpu_stamps.push(GpuStamp { ci: [v.c.i.x, v.c.i.y, v.c.i.z, 0], cf: [v.c.f.x, v.c.f.y, v.c.f.z, v.r], p: [v.base, v.h, v.kind as f32 + if v.active { 2.0 } else { 0.0 }, v.crater] });
+            for v in near_v.iter().take(crate::stamp_grid::GPU_VOLC0) {
+                volcs.push(GpuStamp { ci: [v.c.i.x, v.c.i.y, v.c.i.z, 0], cf: [v.c.f.x, v.c.f.y, v.c.f.z, v.r], p: [v.base, v.h, v.kind as f32 + if v.active { 2.0 } else { 0.0 }, v.crater] });
             }
-            n_volc = nv;
         }
-        let stamp_counts = (n_edits + 256 * n_tarns + 65536 * n_volc) as f32;
-        self.renderer.write_stamps(&gpu_stamps);
+        self.renderer.write_stamp_specials(&tarns, &volcs);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
 
@@ -1587,7 +1647,7 @@ impl Engine {
                     if rel.length() > 400_000.0 {
                         // (too far to draw; its light still counts, as before)
                         return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0 }, gpu: EntGpu::zeroed() }),
+                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
                             None => Quick::Skip,
                         };
                     }
@@ -1666,6 +1726,7 @@ impl Engine {
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
+            crate::vehicle::editor::lights(self, b2r, center, &mut lights);
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -1871,7 +1932,7 @@ impl Engine {
             fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), stamp_counts],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
@@ -1944,6 +2005,16 @@ impl Engine {
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
+        let cull = crate::culling::CullFrame::new(s, &shadow_plan);
+        // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
+        let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
+            mpp: globals.screen[3],
+            min_pixels: s.entity_min_pixels,
+            budget: s.entity_budget as usize,
+            shadow_texel: [cull.views[1].mpp_const, cull.views[2].mpp_const, cull.views[3].mpp_const],
+            shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
+            shadow_min_pixels: s.entity_shadow_pixels,
+        });
         FrameOwned {
             globals,
             main_vp: vp,
@@ -1959,7 +2030,9 @@ impl Engine {
             earth,
             tile_xf,
             tile_aux,
-            entities: renderer::order_entities(ents),
+            entities: entities.ents,
+            entity_bounds: entities.bounds,
+            entity_stats: entities.stats,
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -1969,7 +2042,7 @@ impl Engine {
             grass_radius,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
             ground_d: self.forest.layer_radius(1),
-            cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
+            cull,
             shadow_node_counts,
             shadow_node_first,
             rebase,
@@ -2205,6 +2278,10 @@ impl Engine {
             let gpu = self.renderer.skin.len() > 0;
             lines.push(format!("animated {}  posed {}  {}k verts  {} skinning", self.anims.inst.len(), self.anims.posed, self.anims.total_vertices / 1000, if gpu { "gpu" } else { "cpu" }));
         }
+        let es = &st.entities;
+        if es.select.submitted > 0 {
+            lines.push(format!("entities {} of {} kept ({} small, {} over budget)  drawn {} in {} draws  shadows {:?}", es.select.selected, es.select.submitted, es.select.too_small, es.select.over_budget, es.drawn, es.draws, es.drawn_shadow));
+        }
         // per-stage timings, wrapped to the panel width
         for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
             let mut line = String::from(tag);
@@ -2270,9 +2347,11 @@ impl Engine {
         }
     }
 
-    /// The GPU reads at most this many terrain edits; more would make the ground the
-    /// player walks on differ from the ground that is drawn.
-    pub const MAX_TERRAIN_EDITS: usize = 128;
+    /// A sanity cap on terrain edits, not a budget: queries on the CPU and the GPU only visit the edits near the
+    /// point (stamp_grid.rs), so a city's thousands of plot and road edits cost about what a few cost. 65,536 keeps
+    /// the GPU buffer (edits, hash table, index lists) within tens of megabytes even for edits a hundred metres
+    /// across, far under the 128 MB a storage buffer may hold.
+    pub const MAX_TERRAIN_EDITS: usize = 65_536;
 
     fn stamp_room(&self) -> Result<(), String> {
         if self.stamps.len() >= Self::MAX_TERRAIN_EDITS {
@@ -2281,9 +2360,31 @@ impl Engine {
         Ok(())
     }
 
+    /// Add one edit. Only its body's list changes, and the new edit waits in that list's short tail rather than
+    /// re-indexing all of them (`Stamps::pushed`), so a `batch` of thousands of edits stays fast.
     pub fn add_stamp(&mut self, st: StampDef) {
+        let (b, s) = self.resolve_stamp(&st);
         self.stamps.push(st);
-        self.compile_stamps();
+        if b >= self.body_stamps.len() {
+            return self.compile_stamps(); // (a body added since the last compile)
+        }
+        self.body_stamps[b] = Arc::new(self.body_stamps[b].pushed(s));
+        self.ground_changed();
+    }
+
+    /// Remove the most recent edit; false if there is none.
+    pub fn pop_stamp(&mut self) -> bool {
+        let Some(st) = self.stamps.pop() else { return false };
+        let (b, s) = self.resolve_stamp(&st);
+        // (the compiled list ends with this edit unless the bodies changed since: then compile them all)
+        match self.body_stamps.get(b).and_then(|l| l.last()) {
+            Some(l) if l.center.i == s.center.i && l.radius == s.radius && l.height == s.height => {
+                self.body_stamps[b] = Arc::new(self.body_stamps[b].popped());
+                self.ground_changed();
+            }
+            _ => self.compile_stamps(),
+        }
+        true
     }
 
     /// Name to store on things placed on the body the player is on ("" for the home planet).
@@ -2684,10 +2785,7 @@ impl Engine {
             }
             "delete" | "despawn" => {
                 let id = f(0)? as u32;
-                let mut c = self.scripts.ctx.borrow_mut();
-                let n = c.entities.len();
-                c.entities.retain(|e| e.id != id);
-                Ok(if c.entities.len() < n { format!("deleted {id}") } else { format!("no entity {id}") })
+                self.api("delete_entity", &json!({"id": id})).map(|_| format!("deleted {id}"))
             }
             "entities" => {
                 let c = self.scripts.ctx.borrow();
@@ -2706,10 +2804,9 @@ impl Engine {
                 Ok(format!("{cmd} r={radius} at {:.0} {:.0}", p.x, p.z))
             }
             "undo_terrain" => {
-                if self.stamps.pop().is_none() {
+                if !self.pop_stamp() {
                     return Ok("no terrain edits to undo".into());
                 }
-                self.compile_stamps();
                 Ok(format!("removed last terrain edit ({} left)", self.stamps.len()))
             }
             "census" => {
@@ -2768,7 +2865,10 @@ impl Engine {
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
-            "carlevels" | "carlevel" | "traffic" => crate::vehicle::fleet::console(self, &cmd, args),
+            "world" => crate::world::console(self, args),
+            "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
+            "carlevels" | "carlevel" | "trafficloop" => crate::vehicle::fleet::console(self, &cmd, args),
+            "traffic" => crate::traffic::tools::console(self, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
@@ -2777,16 +2877,25 @@ impl Engine {
         }
     }
 
+    /// Add an entity with a new id. One whose cell is far from the camera goes straight to the world store.
     pub fn spawn_entity(&mut self, mut e: Entity) -> u32 {
-        let mut c = self.scripts.ctx.borrow_mut();
-        let id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(c.next_id) + 1;
-        c.next_id = id;
+        let id = {
+            let mut c = self.scripts.ctx.borrow_mut();
+            let id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(c.next_id).max(self.world.store.max_id) + 1;
+            c.next_id = id;
+            id
+        };
         e.id = id;
         if e.name.is_empty() {
             e.name = format!("{}_{}", e.mesh.rsplit(['/', '\\']).next().unwrap_or("entity"), id);
         }
-        c.entities.push(e);
+        crate::world::place(self, e);
         id
+    }
+
+    /// Ids of the dynamic entities the physics has put to sleep (they may stream, see world/mod.rs).
+    pub(crate) fn asleep_ids(&self) -> HashSet<u32> {
+        self.rigid.iter().filter(|(_, s)| s.asleep).map(|(id, _)| *id).collect()
     }
 
     fn player_json(&self) -> Value {
@@ -2809,7 +2918,6 @@ impl Engine {
     }
 
     pub fn scene_json(&self) -> Value {
-        let c = self.scripts.ctx.borrow();
         let pj = self.player_json();
         json!({
             "engine": "autbot",
@@ -2818,20 +2926,26 @@ impl Engine {
             "universe": self.cosmos.universe,
             "day": self.day,
             "terrain_edits": self.stamps,
-            // (the architect's distance-tier proxies and streamed interiors are rebuilt at run time, not saved)
-            "entities": c.entities.iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
+            // every entity, live or unloaded in the world store, by id (the architect's distance-tier proxies and
+            // streamed interiors, and the population's resident bodies, are rebuilt at run time, not saved)
+            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
+            "world": crate::world::save_json(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
+            "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "gameplay": crate::gameplay_api::save(self),
+            "roads": crate::roadnet::tools::save(self),
+            "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
         })
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 6] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 7] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -2945,25 +3059,23 @@ impl Engine {
         let mut old_stamps: Vec<noise::Stamp> = vec![];
         if legacy {
             let home = self.cosmos.home;
-            let mut stamps = std::mem::take(&mut self.stamps);
-            for i in 0..stamps.len() {
-                let st = &mut stamps[i];
+            let stamps = std::mem::take(&mut self.stamps);
+            self.compile_stamps();
+            // (the edits go back one at a time, each onto the ground the earlier ones made: add_stamp keeps that cheap)
+            for mut st in stamps {
                 if st.kind < 0.5 {
                     st.height -= 1.0e7;
                     let old_h = st.height;
                     // the ground under the edit on the planet, with the earlier edits applied
-                    self.stamps = stamps[..i].to_vec();
-                    self.compile_stamps();
-                    let st = &mut stamps[i];
                     st.height = self.ground_on(home, st.x as f64, st.z as f64) + (old_h - old_ground(st.x, st.z, &old_stamps));
                     old_stamps.push(noise::Stamp { x: st.x, z: st.z, radius: st.radius, height: old_h, kind: st.kind, falloff: st.falloff, _pad0: 0.0, _pad1: 0.0 });
                 } else if st.kind < 1.5 {
                     old_stamps.push(noise::Stamp { x: st.x, z: st.z, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff, _pad0: 0.0, _pad1: 0.0 });
                 }
+                self.add_stamp(st);
             }
-            self.stamps = stamps;
-            self.compile_stamps();
         }
+        let entities_replaced = new_ents.is_some();
         if let Some(mut ents) = new_ents {
             if legacy {
                 let home = self.cosmos.home;
@@ -3016,6 +3128,11 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Some(d) = v.get("population") {
+            if let Err(e) = crate::population::load(self, d) {
+                warnings.push(e);
+            }
+        }
         if let Some(d) = v.get("destruction") {
             if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
@@ -3023,6 +3140,21 @@ impl Engine {
         }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("gameplay") {
+            if let Err(e) = crate::gameplay_api::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("roads") {
+            if let Err(e) = crate::roadnet::tools::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("traffic") {
+            if let Err(e) = crate::traffic::world::load(self, d) {
                 warnings.push(e);
             }
         }
@@ -3035,6 +3167,8 @@ impl Engine {
             && let Err(e) = crate::cinematic::load_scene(self, d) {
                 warnings.push(e);
             }
+        // a new world store for the scene's entities (the far ones go to it now), and the cells' last visits
+        crate::world::after_load(self, v.get("world"), entities_replaced);
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -3074,6 +3208,7 @@ impl Engine {
         }
         let mut ctx = self.scripts.ctx.borrow_mut();
         ctx.actions = self.input_map.now.clone();
+        ctx.game = crate::gameplay_api::script_mirror(self);
         let fam = self.input_map.prompt_family();
         if ctx.input_device != fam.name() || ctx.action_labels.len() != self.input_map.actions().len() || self.input_map.dirty {
             ctx.input_device = fam.name().to_string();
@@ -3092,7 +3227,7 @@ impl Engine {
         if let Some(parent) = pb.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.scene_json()).map_err(|e| e.to_string())?;
+        let text = crate::world::file_text(&self.scene_json())?;
         let tmp = pb.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &pb).map_err(|e| format!("cannot write {}: {e}", pb.display()))?;
@@ -3176,7 +3311,8 @@ impl Engine {
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
             "perf": self.renderer.perf.json(),
-            "entities": self.scripts.ctx.borrow().entities.len(),
+            "entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities(),
+            "world": crate::world::stats_json(self),
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,
             "paused": self.agent.paused,
@@ -3551,9 +3687,6 @@ impl Engine {
                 e.sanitize();
                 self.check_mesh(&e.mesh)?;
                 crate::physics::check_material(&e.material)?;
-                if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES {
-                    return Err(format!("entity limit reached ({}); delete some first", crate::script::MAX_SCRIPT_ENTITIES));
-                }
                 if p.get("body").is_none() {
                     e.body = self.frame_body_name();
                 } else {
@@ -3569,6 +3702,10 @@ impl Engine {
                     let q = self.site().to_local(self.player.pos + self.player.heading * 6.0);
                     e.position = [q.x as f32, 0.5, q.z as f32];
                     e.snap_to_ground = true;
+                }
+                // (the limit is on the live list: an entity far away goes to the world store)
+                if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES && !crate::world::would_store(self, &e) {
+                    return Err(format!("entity limit reached ({} live); delete some first, or build farther from the camera", crate::script::MAX_SCRIPT_ENTITIES));
                 }
                 let id = self.spawn_entity(e);
                 Ok(json!({"id": id}))
@@ -3586,6 +3723,21 @@ impl Engine {
                 }
                 // any change wakes a resting body
                 self.rigid.remove(&id);
+                if self.world.store.contains(id) && !self.scripts.ctx.borrow().entities.iter().any(|e| e.id == id) {
+                    // unloaded: changed where it is kept, and placed again (it may have moved to another cell)
+                    let mut ent = crate::world::get(self, id).ok_or(format!("no entity {id}"))?;
+                    let mut v = serde_json::to_value(&ent).map_err(|e| e.to_string())?;
+                    for (k, val) in p.as_object().ok_or("params must be an object")? {
+                        if k != "id" {
+                            v[k] = val.clone();
+                        }
+                    }
+                    ent = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                    ent.sanitize();
+                    crate::world::take(self, id);
+                    crate::world::place(self, ent);
+                    return Ok(json!({"id": id, "unloaded": self.world.store.contains(id)}));
+                }
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
                 let mut v = serde_json::to_value(&*e).map_err(|e| e.to_string())?;
@@ -3607,7 +3759,8 @@ impl Engine {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let mut c = self.scripts.ctx.borrow_mut();
                 if !c.entities.iter().any(|e| e.id == id) {
-                    return Err(format!("no entity {id}"));
+                    drop(c);
+                    return if crate::world::take(self, id).is_some() { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) };
                 }
                 let gone = crate::sceneedit::delete_with_children(&mut c.entities, &[id].into_iter().collect(), p["children"].as_str() == Some("delete"));
                 Ok(json!(if gone.len() > 1 { format!("deleted {id} and {} descendants", gone.len() - 1) } else { format!("deleted {id}") }))
@@ -3615,9 +3768,24 @@ impl Engine {
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let c = self.scripts.ctx.borrow();
-                let e = c.entities.iter().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
-                let mut v = serde_json::to_value(e).unwrap();
-                v["physics"] = self.entity_physics(e);
+                let (e, unloaded) = match c.entities.iter().find(|e| e.id == id) {
+                    Some(e) => (e.clone(), false),
+                    None => (crate::world::get(self, id).ok_or(format!("no entity {id}"))?, true),
+                };
+                drop(c);
+                // a lifecycle is reported as it stands now (an unloaded entity's is computed on read)
+                let mut e = e;
+                let caught = crate::world::catchup::read_view(self, &mut e);
+                let mut v = serde_json::to_value(&e).unwrap();
+                v["physics"] = self.entity_physics(&e);
+                if let Some(c) = caught {
+                    v["lifecycle_caught_up"] = c;
+                }
+                if unloaded {
+                    // kept in the world store: its cell is far from the camera
+                    v["unloaded"] = json!(true);
+                    v["cell"] = json!(self.world.store.cell_of(id).map(|k| k.to_string()));
+                }
                 Ok(v)
             }
             "apply_impulse" => {
@@ -3626,6 +3794,12 @@ impl Engine {
                 let (impulse, dv) = (vec("impulse")?, vec("velocity")?);
                 if impulse.is_none() && dv.is_none() {
                     return Err("apply_impulse: pass impulse [x,y,z] in newton seconds (kg m/s) and/or velocity [x,y,z] in m/s to add".into());
+                }
+                if self.world.store.contains(id) && !self.scripts.ctx.borrow().entities.iter().any(|e| e.id == id) {
+                    // a push brings an unloaded entity back to life (the streamer puts it away again once it rests)
+                    if let Some(ent) = crate::world::take(self, id) {
+                        self.scripts.ctx.borrow_mut().entities.push(ent);
+                    }
                 }
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
@@ -3777,7 +3951,7 @@ impl Engine {
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;
                 let saved = self.save_scene_file(path)?;
-                Ok(json!({"path": saved, "entities": self.scripts.ctx.borrow().entities.len()}))
+                Ok(json!({"path": saved, "entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities()}))
             }
             "load_scene" => {
                 let warnings = if let Some(path) = p["path"].as_str() {
@@ -3785,7 +3959,7 @@ impl Engine {
                 } else {
                     self.load_scene(p.get("scene").ok_or("path or scene required")?)?
                 };
-                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len(), "warnings": warnings}))
+                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities(), "warnings": warnings}))
             }
             "get_scene" => Ok(self.scene_json()),
             "set_input" => {
@@ -4142,6 +4316,8 @@ pub struct FrameOwned {
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
+    pub entity_bounds: Vec<crate::ent_draw::EntBound>,
+    pub entity_stats: crate::ent_draw::SelectStats,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4175,6 +4351,8 @@ impl FrameOwned {
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
+            entity_bounds: &self.entity_bounds,
+            entity_stats: self.entity_stats,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,
@@ -4227,6 +4405,7 @@ planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | plane
 planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
+world | world on | world off    world streaming: live and stored entities, cells, memory, radius
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 undo [n] | redo [n] | history [n]   take back or redo changes to the world (Ctrl+Z / Ctrl+Y), list the journal
 census [r]                     count vegetation around you
@@ -4256,8 +4435,8 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
-Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
@@ -4302,7 +4481,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 16] {
+fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
@@ -4408,7 +4587,7 @@ mod rock_tests {
         let b = cosmos.home;
         let d = &cosmos.bodies[b].data;
         let step = size / n as f64;
-        let hs: Vec<f32> = (0..n * n).map(|i| d.height_dir(sites[b].dir(cx + ((i % n) as f64 - n as f64 * 0.5) * step, cz + ((i / n) as f64 - n as f64 * 0.5) * step), &[])).collect();
+        let hs: Vec<f32> = (0..n * n).map(|i| d.height_dir(sites[b].dir(cx + ((i % n) as f64 - n as f64 * 0.5) * step, cz + ((i / n) as f64 - n as f64 * 0.5) * step), crate::procgen::Stamps::none())).collect();
         let mut img = image::RgbImage::new(n as u32, n as u32);
         let mut top = 0.0f32;
         for z in 0..n { for x in 0..n {
@@ -4428,7 +4607,7 @@ mod rock_tests {
                 let dir = sites[b].dir(x, z);
                 let mut r = [0.0f32; procgen::MAX_LAYERS];
                 d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
-                println!("x {x:.0} z {z:.0} h {:.0} rugged {:.3} regs {:?}", d.height_dir(dir, &[]), procgen::rugged_region(WPos::from_d(dir * d.radius), d.seed), r.iter().take(d.layers.len()).map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
+                println!("x {x:.0} z {z:.0} h {:.0} rugged {:.3} regs {:?}", d.height_dir(dir, crate::procgen::Stamps::none()), procgen::rugged_region(WPos::from_d(dir * d.radius), d.seed), r.iter().take(d.layers.len()).map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
             }
         }
         img.save(f[4]).unwrap();
@@ -4448,7 +4627,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let mut r = [0.0f32; procgen::MAX_LAYERS];
             d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
-            (r, d.height_dir(dir, &[]))
+            (r, d.height_dir(dir, crate::procgen::Stamps::none()))
         };
         let (r0, h0) = regs(34726.0, -13853.0);
         println!("layers {}; spawn: h {h0:.0} mountain_mask {:.2} alpine_mask {:.2} crags {:.2}", d.layers.len(), r0[li("mountain_mask")], r0[li("alpine")], r0[li("crags")]);
@@ -4521,7 +4700,7 @@ mod rock_tests {
         for (x, z) in [(0.0, 0.0), (40_000.0, -25_000.0), (-60_000.0, 70_000.0)] {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
-            let c = tile_climate(d, &[], &geo);
+            let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
             let w = d.rock_kind(WPos::from_d(dir * d.radius));
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
@@ -4545,11 +4724,11 @@ mod rock_tests {
             for ix in -160..160 {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
-                let (h, wl) = d.height_water_dir(dir, &[]);
+                let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
                 let rock = d.rock_name(WPos::from_d(dir * d.radius));
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
-                let n = d.normal_dir(dir, &[], 2.0);
+                let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
                 let deg = n.dot(dir.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees();
                 let top = d.rock_kind(WPos::from_d(dir * d.radius)).iter().fold(0.0f32, |a, w| a.max(*w));
                 if deg > 33.0 && top > 0.45 && top < 0.60 {

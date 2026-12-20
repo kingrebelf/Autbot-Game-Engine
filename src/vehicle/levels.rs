@@ -1121,6 +1121,8 @@ pub struct CarMut<'a> {
     pub def: &'a VehicleDef,
     /// the player drives it (no autopilot)
     pub driven: bool,
+    /// this car's own physics settings (a tuning's ABS, TCS, gearbox), if they differ
+    pub cfg: Option<&'a PhysicsCfg>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1259,7 +1261,7 @@ impl Fleet {
             if c.st.autopilot && !c.driven && c.st.path.is_some() {
                 autopilot(c.sim, c.st, c.id, &nbs);
             }
-            c.sim.frame_begin(dt, cfg);
+            c.sim.frame_begin(dt, c.cfg.unwrap_or(cfg));
         }
         // islands of physical cars whose boxes (grown by how far they can move this frame) overlap
         let phys: Vec<usize> = (0..cars.len()).filter(|&i| cars[i].st.level.physical()).collect();
@@ -1474,6 +1476,7 @@ fn body_of<'a>(sim: &'a mut Sim, st: &'a mut LevelState) -> Body<'a> {
 
 /// `n` solver steps of one physical car. `coupled`: other cars read its nodes every step.
 fn step_car(c: &mut CarMut, n: usize, h: f64, cfg: &PhysicsCfg, coupled: bool) {
+    let cfg = c.cfg.unwrap_or(cfg);
     match c.st.level {
         Level::Full => {
             for _ in 0..n {

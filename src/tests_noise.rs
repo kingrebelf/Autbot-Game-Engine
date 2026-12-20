@@ -186,7 +186,7 @@ fn land_tiles(body: &crate::procgen::BodyData, layer: u8, depth: u32) -> Vec<Til
     for k in 0..4000u32 {
         let (x, y) = (k.wrapping_mul(2_654_435_761u32.wrapping_mul(k + 1)) % n, k.wrapping_mul(40_503).wrapping_add(17) % n);
         let geo = crate::forest::tile_geo(2, depth, x, y, body.radius);
-        if body.height_dir(geo.origin.normalize(), &[]) > body.sea_level + 5.0 {
+        if body.height_dir(geo.origin.normalize(), crate::procgen::Stamps::none()) > body.sea_level + 5.0 {
             out.push(TileKey { layer, face: 2, x, y });
             if out.len() == 4 {
                 break;
@@ -204,8 +204,8 @@ fn tiles_are_deterministic_bounded_and_inside_their_square() {
         let keys = land_tiles(&body, layer, depth);
         assert!(!keys.is_empty(), "no land tiles found");
         for key in keys {
-            let a = generate_tile(key, depth, cells, &body, &[]);
-            let b = generate_tile(key, depth, cells, &body, &[]);
+            let a = generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none());
+            let b = generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none());
             assert_eq!(a.len(), b.len());
             assert!(a.iter().zip(&b).all(|(p, q)| p.pos == q.pos && p.packed == q.packed), "tile {key:?} is not deterministic");
             assert!(a.len() <= TILE_CAP);
@@ -225,8 +225,8 @@ fn tiles_are_deterministic_bounded_and_inside_their_square() {
     assert!(total > 100, "the sample land tiles should hold vegetation (got {total})");
     // a different seed gives a different forest
     let key = land_tiles(&body, 1, 13)[0];
-    let a = generate_tile(key, 13, 29, &body, &[]);
-    let b = generate_tile(key, 13, 29, &test_body(7), &[]);
+    let a = generate_tile(key, 13, 29, &body, crate::procgen::Stamps::none());
+    let b = generate_tile(key, 13, 29, &test_body(7), crate::procgen::Stamps::none());
     assert!(a.len() != b.len() || a.iter().zip(&b).any(|(p, q)| p.pos != q.pos));
 }
 
@@ -235,14 +235,14 @@ fn clear_and_flatten_stamps_remove_vegetation() {
     use crate::procgen::{Stamp as PStamp, WPos};
     let body = test_body(1337);
     let (depth, cells) = (13, 29);
-    let key = land_tiles(&body, 1, depth).into_iter().find(|k| generate_tile(*k, depth, cells, &body, &[]).len() > 20).expect("a vegetated tile");
-    let before = generate_tile(key, depth, cells, &body, &[]);
+    let key = land_tiles(&body, 1, depth).into_iter().find(|k| generate_tile(*k, depth, cells, &body, crate::procgen::Stamps::none()).len() > 20).expect("a vegetated tile");
+    let before = generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none());
     let geo = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, body.radius);
     let centre = geo.origin.normalize() * body.radius;
     let clear = PStamp { center: WPos::from_d(centre), radius: 400.0, height: 0.0, kind: 2.0, falloff: 0.0 };
-    assert!(generate_tile(key, depth, cells, &body, &[clear]).is_empty());
+    assert!(generate_tile(key, depth, cells, &body, &crate::procgen::Stamps::new(vec![clear])).is_empty());
     let small = PStamp { radius: 10.0, ..clear };
-    let after = generate_tile(key, depth, cells, &body, &[small]);
+    let after = generate_tile(key, depth, cells, &body, &crate::procgen::Stamps::new(vec![small]));
     assert!(after.len() <= before.len());
     assert!(after.iter().all(|i| glam::Vec2::new(i.pos[0], i.pos[2]).length() >= 9.0));
 }

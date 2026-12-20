@@ -152,7 +152,7 @@ mod tests {
                 let (la, lo) = (lat.to_radians(), lon.to_radians());
                 let d = DVec3::new(la.cos() * lo.cos(), la.sin(), la.cos() * lo.sin());
                 let p = WPos::from_d(d * r);
-                let (h, rv) = body.height_river(p, d.as_vec3(), &[]);
+                let (h, rv) = body.height_river(p, d.as_vec3(), crate::procgen::Stamps::none());
                 if rv.delta < 0.6 || h < sea - 0.5 {
                     continue;
                 }
@@ -207,7 +207,7 @@ mod tests {
                 let z = cz + (j as f64 / px as f64 - 0.5) * span;
                 let d = st.dir(x, z);
                 let p = WPos::from_d(d * r);
-                let (h, rv) = body.height_river(p, d.as_vec3(), &[]);
+                let (h, rv) = body.height_river(p, d.as_vec3(), crate::procgen::Stamps::none());
                 let c = if h < rv.wl {
                     let k = ((rv.wl - h) / 12.0).clamp(0.0, 1.0) as f32;
                     let brown = if rv.wl > sea + 0.01 { 0.4 } else { 0.0 };
@@ -262,7 +262,7 @@ mod tests {
             let mut i = 0;
             while i < 9 {
                 let d = st.dir(cx + (i as f64 / 8.0 - 0.5) * span, cz + (j as f64 / 8.0 - 0.5) * span);
-                let (h, rv) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+                let (h, rv) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), crate::procgen::Stamps::none());
                 let l = body.layers.iter().find(|l| (l.u[0] >> 16) & 0xff == 3).unwrap();
                 let r = crate::procgen::vnoise3(WPos::from_d(d * body.radius), 1, 15, l.x[2].to_bits() ^ 0xde17).x;
                 line += &format!(" {:6.1}/{:5.1}/{:4.2}/{:3.1}", (rv.land - body.sea_level) / l.x[0], h - body.sea_level, r, rv.delta);
@@ -312,7 +312,7 @@ mod tests {
                 let lon = -180.0 + 360.0 * (j as f64 + 0.5) / n_lon as f64;
                 let (la, lo) = (lat.to_radians(), lon.to_radians());
                 let d = DVec3::new(la.cos() * lo.cos(), la.sin(), la.cos() * lo.sin());
-                let (h, rv) = body.height_river(WPos::from_d(d * r), d.as_vec3(), &[]);
+                let (h, rv) = body.height_river(WPos::from_d(d * r), d.as_vec3(), crate::procgen::Stamps::none());
                 if rv.d < 60.0 && (h - sea).abs() < 2.0 {
                     if found.iter().any(|f| (f.0 - lat).abs() < 0.2 && (f.1 - lon).abs() < 0.2) { continue; }
                     found.push((lat, lon));
@@ -325,7 +325,7 @@ mod tests {
                             let e = DVec3::Y.cross(d).normalize();
                             let nn = d.cross(e);
                             let q = (d + (e * a.cos() + nn * a.sin()) * (rr / r)).normalize();
-                            body.height_dir(q, &[]) - sea
+                            body.height_dir(q, crate::procgen::Stamps::none()) - sea
                         }).collect();
                         format!("{:?}", hs.iter().map(|x| x.round() as i32).collect::<Vec<_>>())
                     }).collect();

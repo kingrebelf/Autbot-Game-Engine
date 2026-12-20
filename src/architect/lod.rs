@@ -398,7 +398,7 @@ fn update(e: &mut Engine) {
         "proxies": st.blocks.iter().filter(|b| b.proxy.is_some()).count(),
         "interiors": st.interiors.iter().map(|(k, it)| json!({"plan": k.0, "building": k.1, "entities": it.ids.len(), "open": it.shell_open, "distance_m": dist.get(k).map(|d| (d * 10.0).round() / 10.0)})).collect::<Vec<_>>(),
         "shells_open": open_now,
-        "entities": {"total": c.entities.len(), "hidden": hidden, "drawn_max": c.entities.len() - hidden, "render_cap": crate::renderer::MAX_ENTS},
+        "entities": {"total": c.entities.len(), "hidden": hidden, "drawn_max": c.entities.len() - hidden, "render_cap": e.settings.entity_budget},
     });
 }
 
