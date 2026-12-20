@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Compressed textures and mip streaming
+- Model and vehicle textures stay block-compressed on GPUs with BC formats: BC7 for colour, BC5 for normal maps,
+  BC4 for roughness, metal and occlusion, a quarter to an eighth of the memory (an 8K map with its mips: 85 MB
+  instead of 341 MB). BeamNG's DDS files in BC formats go up as they are; PNG, JPG and glTF images are encoded on
+  the textures thread and kept in `cache/pbr/`, so the second load is instant. The sample Skyline R34 takes 29 MB
+  instead of 159 MB at the same sizes.
+- Mip streaming: every texture gets its small levels (256 px and below) first, so models are textured within a
+  frame or two; larger levels follow a level at a time, the models largest on screen first, and when the budget
+  is short the top levels of textures not seen lately are dropped.
+- Normal maps rebuild z from x and y, so two-channel (BC5) normal maps from DDS files are now right.
+- New settings: `texture_compression` and `texture_streaming` (both on). `get_state` has `render.texture_stream`.
+
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
   metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,

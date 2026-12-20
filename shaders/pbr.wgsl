@@ -72,7 +72,9 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     }
     // normal map, in the frame the screen derivatives of position and uv give (no stored tangents)
     if (pbr_has(m.tex.y)) {
-        let t = pbr_at(m.tex.y, uv, dux, duy).xyz * 2.0 - 1.0;
+        // (x and y only: z is rebuilt, so two-channel BC5 maps work the same as RGB ones)
+        let txy = pbr_at(m.tex.y, uv, dux, duy).xy * 2.0 - 1.0;
+        let t = vec3f(txy, sqrt(max(1.0 - dot(txy, txy), 0.0)));
         let dp2perp = cross(dpy, n_in);
         let dp1perp = cross(n_in, dpx);
         let T = dp2perp * dux.x + dp1perp * duy.x;

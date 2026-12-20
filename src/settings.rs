@@ -106,6 +106,10 @@ pub struct Settings {
     pub texture_size: f32,
     /// Memory for models' textures (MB); textures that would not fit load at a smaller size.
     pub texture_budget: f32,
+    /// Block-compress model textures (BC7/BC5/BC4) where the GPU takes BC formats (pbr.rs, texcodec.rs).
+    pub texture_compression: bool,
+    /// Stream model textures' mip levels: small ones first, larger ones by size on screen (pbr.rs).
+    pub texture_streaming: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -204,6 +208,8 @@ impl Default for Settings {
             gi_bounce: 2.0,
             texture_size: 4096.0,
             texture_budget: 2048.0,
+            texture_compression: true,
+            texture_streaming: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -497,6 +503,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("texture_size", 256.0, 8192.0, "px", Scope::Quality, "Largest side of the textures of models and vehicles (base colour, normal, roughness, metal, occlusion, emissive maps), drawn per pixel with mip maps on GPUs with texture arrays. Up to 8192 (8K). Textures stream in after a model loads; until then its baked vertex colours stand in. Changing it reloads them. The presets set it (low 1K, medium 2K, high 4K, ultra and extreme 8K)."),
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
+    info("texture_compression", 0.0, 1.0, "", Scope::Quality, "Block-compress the textures of models and vehicles where the GPU takes BC formats (desktop GPUs): colour maps to BC7, normal maps to BC5, one-channel maps to BC4, a quarter to an eighth of the memory of RGBA8 (an 8K map with its mips is about 85 MB instead of 341 MB). DDS files in a BC format go up as they are. Encoded textures are kept in cache/pbr/ so the next load is instant. Changing it reloads them."),
+    info("texture_streaming", 0.0, 1.0, "", Scope::Quality, "Stream the mip levels of model textures: every texture gets its small levels (256 px and below) first, then larger levels a level at a time, the models largest on screen first; within texture_budget the top levels of textures not seen for a while are dropped first. false = each texture's levels go up all at once."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
     info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),

@@ -121,7 +121,9 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `gi_probes` | 2048 | 64 to 49,152 | Light probes refreshed a frame. The presets set it (low 512, medium 1024, high 2048, ultra 4096, extreme 8192). |
 | `gi_bounce` | 2 | 0 to 4 | Strength of the bounced light; 1 is as traced, which leaves dense woods very dark. |
 | `texture_size` | 4096 px | 256 to 8,192 | Largest side of model and vehicle textures (8K at most). Presets: low 1K, medium 2K, high 4K, ultra and extreme 8K. |
-| `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures; textures that would not fit load smaller. Presets: 512 MB to 6 GB. |
+| `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures, counted compressed; textures not seen lately lose their top mip levels first. Presets: 512 MB to 6 GB. |
+| `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
+| `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |

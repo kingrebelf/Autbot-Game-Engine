@@ -153,15 +153,76 @@ arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `te
   panels keep the paint worked out from the palette, mask and configuration, now with the panel's normal map.
   Normal maps need no stored tangents: the tangent frame comes from screen derivatives of position and uv.
 - **Size and budget.** Textures load at their own size up to `texture_size` (256 to 8192, so 8K where the source
-  is 8K), within `texture_budget` MB of GPU memory: one that would not fit loads at half the size, and again,
-  until it does. DDS files load from their own mip level of the right size. The presets set both (high 4K and
-  2 GB, ultra 8K and 4 GB). Changing `texture_size` reloads every texture.
-- **Streaming.** Decoding and mip generation run on a background thread; finished textures go up to the GPU at
-  most 96 MB a frame. Until a texture is there, the model is drawn with the colours baked into its vertices (as
-  every model was before), so nothing is ever blank: it sharpens as its textures arrive.
+  is 8K), within `texture_budget` MB of GPU memory, counted at their compressed size. DDS files load from their own
+  mip level of the right size. The presets set both (high 4K and 2 GB, ultra 8K and 4 GB). Changing
+  `texture_size` or `texture_compression` reloads every texture.
+- **Block compression** (`texture_compression`, on). Where the GPU takes BC formats (desktop Vulkan, DirectX 12
+  and Metal on Macs that have them; the log says `available, BC compressed`), textures stay compressed on the GPU:
+
+  | Map | Format | 8K with mips |
+  | --- | --- | --- |
+  | base colour, emissive, glTF metallic-roughness | BC7 (sRGB for colour; BC3 for a map with alpha larger than 2048 x 2048, which BC7 encodes too slowly) | 85 MB |
+  | normal | BC5 (x and y; the shader rebuilds z) | 85 MB |
+  | roughness, metal (BeamNG), occlusion | BC4 | 43 MB |
+  | anything, without BC | RGBA8 | 341 MB |
+
+  A DDS file already in BC1, BC2, BC3, BC4, BC5 or BC7 with a full mip chain goes up as it is, sliced from the
+  file with no decoding. Everything else (PNG, JPG, glTF images, DDS files without mips or in other formats) is
+  decoded and encoded on the textures thread with `block_compression`'s CPU encoders (a pure Rust port of
+  Intel's ISPC kernels, so it builds on Windows with MSVC and MinGW, Linux and macOS), in their fastest modes,
+  using up to three threads of its own (never rayon's pool, which the frame uses). Encoded chains are kept in
+  `cache/pbr/` beside the executable under a hash of the source bytes, the map's role, `texture_size`, the
+  compression and the encoder version: the next load reads them back instead of encoding
+  (`AUTBOT_TEXTURE_CACHE=0` turns the cache off, `AUTBOT_CACHE_DIR` moves it, `AUTBOT_TEXTURE_CACHE_MB` caps it,
+  8 GB by default; the files used longest ago go first). GPUs without BC formats keep RGBA8.
+- **Mip streaming** (`texture_streaming`, on). A new texture first gets its levels of 256 px and below (a few
+  hundred KB at most, from the DDS, the cache, or a small copy encoded in milliseconds), so a model is textured
+  within a frame or two of loading; its full chain is encoded afterwards, behind every new texture's small
+  levels. Then larger levels go up one level at a time, the largest last, in order of the size on screen of the
+  models using them (every fourth frame the renderer notes which textured materials the entities in view use and
+  how many pixels tall they are). Each texture's level is planned within the budget (`texcodec::plan_targets`):
+  every texture keeps its small levels; then, a level at a time round all textures, each rises towards the level
+  its model's size on screen needs (about two texels per pixel), most visible first; then, while room is left,
+  towards `texture_size`. A texture not seen for three seconds needs only its small levels, so when the budget is
+  short its top levels are the ones dropped. A texture gaining or losing levels is made again at its new size,
+  the levels it keeps copied over on the GPU, and its view swapped in the bind group; larger levels are read back
+  from the DDS bytes, the disk cache or memory. With `texture_streaming` off each texture's levels go up all at
+  once (still within the budget). Until a texture is on the GPU the model is drawn with the colours baked into
+  its vertices (as every model was before), so nothing is ever blank: it sharpens as its levels arrive (at most
+  96 MB a frame).
+- **Measuring.** `get_state` has `render.textures` (registered, on the GPU, MB, largest side on the GPU) and
+  `render.texture_stream`: `compression`, `mb` and `mb_uncompressed` (the same levels as RGBA8), `formats`,
+  `at_target` and `streaming_in`, `encoding`, `cache_hits`, `dds_direct`, `encoded` and `encode_seconds`, and
+  times in seconds from a model's first texture registration: `first_ready_s`, `all_ready_s` (small levels of
+  every texture ready), `full_ready_s` (every full chain ready), `first_textured_s`, `all_textured_s` and
+  `last_upload_s` (handed to the GPU; a headless engine draws frames only for screenshots). `autbot shot`
+  prints the same.
 - **Limits.** 1024 textures and 4096 materials in all. Metals keep the engine's grey reflection (their colour
   goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
   The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
+
+### Next: full virtual texturing
+
+Mip streaming keeps whole levels per texture: a car seen from one side still has the other side's texels on the
+GPU, and an 8K map seen close up needs its whole 64 MB top level. Feedback-driven virtual texturing would keep
+only the pages (tiles of 128 x 128 texels) that the screen samples:
+
+1. **Page table and physical cache.** One large atlas texture of pages per format (BC7, BC5, BC4), e.g. 16384 x
+   16384 (256 MB in BC7) of 136 x 136 texel pages (128 plus a 4-texel border for filtering), and per texture a
+   small page table (one texel per page per mip, R32Uint: atlas slot) in place of the binding array. The shader
+   turns uv and the mip it samples into a page-table lookup, then samples the atlas (borders give bilinear and
+   anisotropic filtering within a page; trilinear needs two lookups).
+2. **Feedback pass.** The entity shader writes, at low resolution (an eighth of the screen, or one pixel in 16
+   by a dither), the texture, page x, y and mip it wants into a feedback buffer, read back two or three frames
+   late (`map_async`, never waited on).
+3. **Residency.** On the CPU the requested pages are counted and sorted (coarse mips first, then by how many
+   pixels asked); missing pages are read from a page file prepared on first load (the cache already keeps the
+   encoded chains: they would be cut into bordered pages once) and copied into free atlas slots; the pages
+   asked for least recently are evicted. Page tables point at the nearest coarser resident page meanwhile, so
+   nothing is ever missing, only blurrier for a few frames.
+4. **Costs.** Two dependent texture reads per sample, page borders (about 13% more memory at 128 px pages), the
+   feedback pass and its readback latency. Pages stay BC-compressed, so no transcoding. wgpu has no sparse
+   (tiled) resources, so the atlas and page table approach is the portable one.
 
 ## Sky occlusion map
 

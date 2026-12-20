@@ -522,6 +522,8 @@ pub struct Renderer {
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
     ent_reach: HashMap<(u32, i32), f32>,
+    /// per entity mesh: the textured materials it uses and its radius (pbr.rs streaming priority)
+    ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
@@ -611,6 +613,8 @@ pub struct RenderStats {
     /// MB, largest side loaded)
     pub textures_available: bool,
     pub textures: (usize, usize, u64, u32),
+    /// how the textures are compressed and streamed (pbr.rs)
+    pub texture_stream: crate::pbr::StreamStats,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -778,7 +782,16 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
         crate::pbr::raise_limits(&mut limits, &al);
     }
     let features = features | pbr;
-    log::info!("textured materials: {}", if pbr.is_empty() { "not available (vertex colours)" } else { "available" });
+    log::info!(
+        "textured materials: {}",
+        if pbr.is_empty() {
+            "not available (vertex colours)"
+        } else if pbr.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            "available, BC compressed"
+        } else {
+            "available, RGBA8 (no BC formats on this GPU)"
+        }
+    );
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("autbot"),
@@ -885,6 +898,7 @@ impl Renderer {
         // textured PBR materials (pbr.rs): where the GPU has texture binding arrays
         let pbr_on = device.features().contains(wgpu::Features::TEXTURE_BINDING_ARRAY | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
         crate::pbr::set_supported(pbr_on);
+        crate::pbr::set_bc(pbr_on && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
         let mut globals_entries = vec![
                 uniform_entry(0, false, ALL),
                 storage_entry(1, true, ALL),
@@ -1653,6 +1667,7 @@ impl Renderer {
             rt_usage,
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
+            ent_pbr: HashMap::new(),
             ent_meshes,
             ent_buf,
             bg_ent,
@@ -2048,6 +2063,7 @@ impl Renderer {
             return moved;
         }
         self.ent_reach.clear(); // the ranges move
+        self.ent_pbr.clear();
         // ranges in buffer order (animated entities share one range under several names)
         let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
         ranges.sort_by_key(|r| r.first_index);
@@ -2093,6 +2109,50 @@ impl Renderer {
         // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
         // the parts that moved, so a rebuild must not bring back their first pose)
         self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
+    }
+
+    /// Tell the texture streamer (pbr.rs) which textured materials the entities in view use, with the size of
+    /// each entity on screen in pixels: the larger, the sooner and the sharper its textures load.
+    fn note_textured_views(ent_pbr: &mut HashMap<(u32, i32), (Vec<u32>, f32)>, cpu: &Mesh, height: u32, f: &FrameData, n_ents: usize, seen: &[bool]) {
+        let vp = f.main_vp;
+        // the projection's vertical scale (the view part of the matrix is a rotation)
+        let proj_y = Vec3::new(vp.x_axis.y, vp.y_axis.y, vp.z_axis.y).length();
+        let focal = proj_y * height as f32 * 0.5;
+        let mut out: Vec<(u32, f32)> = vec![];
+        for (i, e) in f.entities[..n_ents].iter().enumerate() {
+            if !seen.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let key = (e.mesh.first_index, e.mesh.base_vertex);
+            let m = e.mesh;
+            let (mats, radius) = ent_pbr.entry(key).or_insert_with(|| {
+                let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                let mut mats: Vec<u32> = vec![];
+                let mut r2 = 0f32;
+                for i in idx {
+                    if let Some(v) = cpu.vertices.get((m.base_vertex + *i as i32) as usize) {
+                        r2 = r2.max(Vec3::from(v.pos).length_squared());
+                        if v.flags & 255 == crate::pbr::M_PBR {
+                            let mi = ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8);
+                            if !mats.contains(&mi) {
+                                mats.push(mi);
+                            }
+                        }
+                    }
+                }
+                (mats, r2.sqrt())
+            });
+            if mats.is_empty() {
+                continue;
+            }
+            let c = &e.gpu.model;
+            let scale = (0..3).map(|k| Vec3::new(c[k][0], c[k][1], c[k][2]).length_squared()).fold(0.0, f32::max).sqrt();
+            let r = *radius * scale;
+            let d = Vec3::new(c[3][0], c[3][1], c[3][2]).length();
+            let px = if d <= r { focal * 4.0 } else { 2.0 * r / d * focal };
+            out.extend(mats.iter().map(|&mi| (mi, px)));
+        }
+        crate::pbr::lib().note_views(&out);
     }
 
     /// The distance-field font atlas (src/uikit.rs).
@@ -2188,6 +2248,7 @@ impl Renderer {
             let (n, res, b, big) = crate::pbr::lib().report();
             self.stats.textures_available = true;
             self.stats.textures = (n, res, b >> 20, big);
+            self.stats.texture_stream = crate::pbr::lib().stream_stats();
         }
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
@@ -2654,6 +2715,11 @@ impl Renderer {
             for (v, seen) in ents_seen.iter_mut().enumerate() {
                 let planes = &f.cull_planes[v];
                 *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
+            }
+            // which textured materials are on screen and how large (pbr.rs streams their textures by it)
+            if self.pbr.is_some() && self.postfx.frame % 4 == 0 {
+                let h = self.internal_size().1;
+                Self::note_textured_views(&mut self.ent_pbr, &self.ent_mesh_cpu, h, f, n_ents, &ents_seen[0]);
             }
         }
         {
