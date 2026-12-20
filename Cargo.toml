@@ -10,7 +10,7 @@ anyhow = "1.0.105"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 env_logger = "0.11.12"
-glam = { version = "0.34.3", features = ["bytemuck"] }
+glam = { version = "0.34.3", features = ["bytemuck", "serde"] }
 cpal = "0.18.2"
 hound = "3.5.1"
 gilrs = "0.11.2"

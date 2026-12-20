@@ -830,6 +830,7 @@ impl Engine {
         self.step_entities(dt as f64);
         // (the chase camera moves the player, so this comes after the player's own update)
         crate::vehicle::world::step(self, dt as f64);
+        crate::roadnet::tools::step(self);
 
         // scripts
         {
@@ -2737,11 +2738,12 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "roads": crate::roadnet::tools::save(self),
         })
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 6] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 7] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -2933,6 +2935,11 @@ impl Engine {
         }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("roads") {
+            if let Err(e) = crate::roadnet::tools::load(self, d) {
                 warnings.push(e);
             }
         }

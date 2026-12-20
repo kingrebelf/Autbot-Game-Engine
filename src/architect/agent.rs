@@ -399,6 +399,11 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
     (stamps, trees)
 }
 
+/// Read a stored settlement plan (the road network builds from its roads and car parks).
+pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<R> {
+    PLANS.lock().unwrap().get(name).map(|st| f(&st.plan))
+}
+
 pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
     let plans = PLANS.lock().unwrap();
     match p.get("name").and_then(|v| v.as_str()) {
