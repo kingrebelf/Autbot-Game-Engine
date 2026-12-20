@@ -763,6 +763,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
         &st.veg_instances[1..],
         st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
     );
+    if e.renderer.stats.rt_available {
+        println!("  ray tracing (last frame): {:?}; plants laid {:?} times, main TLAS built {:?} times (since start)", e.renderer.stats.rt, e.renderer.rt_counts().map(|c| c.0), e.renderer.rt_counts().map(|c| c.1));
+    }
     let (gpu, cpu) = e.renderer.perf.report();
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();

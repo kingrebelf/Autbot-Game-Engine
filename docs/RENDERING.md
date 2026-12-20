@@ -101,7 +101,7 @@ Intel Arc, and Mesa's lavapipe), sun shadows are traced instead (`src/raytrace.r
 says `ray tracing: available` at start-up and `get_state` has `render.rt_available` and what the structure holds
 (`render.rt`).
 
-- **What is in it.** One top-level acceleration structure is rebuilt every frame from:
+- **What is in it.** Two top-level acceleration structures, one for the plants and one for the rest, hold:
   - the **terrain**: one bottom-level structure per patch of the ground cache, built from the very vertices that
     are drawn, rebuilt when a patch is worked out again. Every patch the camera or the cascades use is in it, up
     to 40 km away;
@@ -111,6 +111,21 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
     with the wind, so the flecks flicker as the crown moves;
   - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
     vertices.
+- **What it costs the CPU.** wgpu walks every instance slot of a top-level structure on the CPU each time it is
+  built (to check it and copy it to the GPU), and the plants are ~95% of the ~15,000 instances. So the structures
+  are kept apart and built only when they change: the main one (terrain and entities, a few hundred instances)
+  when a terrain or entity structure was rebuilt or something moved, which in flight is nearly every frame, since
+  the ground cache works out new patches as the camera moves; the plants' one only when the plants are laid again
+  (a tile within reach streams in or out or moves, or the camera has gone 400 m). Each is made only as large as it
+  needs (a power of two; slots cost CPU time whether used or not) and made again when it outgrows that. Laying the
+  plants runs on the frame's own threads. A ray is traced through the main structure first and then through the
+  plants' up to what it hit there, so the picture is the same as with one structure. `profile` / `bench` show
+  `rt prepare` (and its parts `rt blas setup`, `rt instances`, `rt build record`), `render finish` and
+  `render submit` among the CPU timers. On lavapipe (cruise bench, ~6,900 instances) `rt prepare` went from 7.0 to 0.3 ms and
+  `render finish` from 3.9 to 1.1 ms. What is left is in `render submit` (3.4 ms there, 0.1 ms with ray tracing
+  off): at each submit wgpu 30 checks every instance's BLAS of a TLAS once for every time a bind group holding the
+  TLAS was bound in the frame, keeping one entry per instance rather than per BLAS. A two-line change in wgpu-core
+  (sort and dedup that list when the TLAS is built) brought it to 0.36 ms in a test build; it is not applied here.
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
   real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance. The
   [shadow denoiser](#shadow-denoiser) turns the one ray a pixel into a smooth penumbra; without it

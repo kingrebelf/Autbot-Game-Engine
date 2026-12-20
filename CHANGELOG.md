@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ray tracing costs less CPU time per frame
+- The plants now have their own top-level acceleration structure, built only when they are laid again (a tile
+  within `rt_distance` streams in or out, or the camera has moved 400 m), instead of every frame with the terrain.
+  The terrain and entities' structure, rebuilt nearly every frame in flight, holds a few hundred instances, and is
+  not rebuilt at all when nothing changed. Both are sized to what they hold (wgpu walks every slot on the CPU at
+  each build). Tiles that change out of reach no longer lay the plants again. The picture is unchanged.
+- New CPU timers in `profile` / `bench`: `rt prepare` (`rt blas setup`, `rt instances`, `rt build record`),
+  `rt total`, `render finish`, `render submit`. `bench` prints the ray tracing counts.
+- Ray tracing now needs a GPU that binds at least two acceleration structures per shader stage (Vulkan and
+  DirectX 12 ray query drivers allow many more).
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,

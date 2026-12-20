@@ -1910,6 +1910,7 @@ impl Renderer {
         ];
         if let Some((rt, leaf, vis)) = rt {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 19, resource: rt.tlas_plants.as_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
             entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
@@ -1991,15 +1992,34 @@ impl Renderer {
         out
     }
 
-    /// Re-create the scene bind groups after the shadow map or the screen targets change.
-    fn rebuild_scene_groups(&mut self) {
+    /// Every bind group made from the globals layout, which holds the ray tracing structures:
+    /// [shadow, sky bake, main 0, main 1, post, glass 0, glass 1].
+    fn globals_groups(&self) -> [wgpu::BindGroup; 7] {
         // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
         // writes them in its own compute pass with the post bind group)
         let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
-        let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
-        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view, vis_main), g(self.postfx.feedback(1), &self.sky_map_view, vis_main)];
-        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view, &self.rt_vis_dummy);
-        self.bg_glass = [g(self.postfx.glass_feedback(0), &self.sky_map_view, vis_main), g(self.postfx.glass_feedback(1), &self.sky_map_view, vis_main)];
+        let g = |shadow, sky, fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let main = |fb| g(&self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
+        let dummy = self.postfx.dummy_feedback();
+        [
+            g(&self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            g(&self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            main(self.postfx.feedback(0)),
+            main(self.postfx.feedback(1)),
+            g(&self.shadow_array_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            main(self.postfx.glass_feedback(0)),
+            main(self.postfx.glass_feedback(1)),
+        ]
+    }
+
+    /// Re-create the scene bind groups after the shadow map or the screen targets change, or a TLAS was made again.
+    fn rebuild_scene_groups(&mut self) {
+        let [s, k, m0, m1, p, g0, g1] = self.globals_groups();
+        self.bg_shadow = s;
+        self.bg_skybake = k;
+        self.bg_main = [m0, m1];
+        self.bg_post = p;
+        self.bg_glass = [g0, g1];
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -3048,7 +3068,8 @@ impl Renderer {
         }
         // ray tracing: build what changed, lay out the instances, and tell the shaders where the structure is
         let mut denoise_run = false;
-        if let Some(rt) = self.rt.as_mut() {
+        if let Some(mut rt_own) = self.rt.take() {
+            let t_rt = crate::perf::Stopwatch::new();
             let on = f.globals.rt[0] > 0.5 && vc_on;
             let terrain: Vec<crate::raytrace::TerrainInst> = if on {
                 rt_nodes
@@ -3072,10 +3093,23 @@ impl Renderer {
                 vec![]
             };
             if f.rebase.is_some() {
-                rt.rebase();
+                rt_own.rebase();
             }
             let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_vbuf, ent_vertices: &self.ent_mesh_cpu.vertices, ent_indices: &self.ent_mesh_cpu.indices };
-            rt.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
+            let t_prep = crate::perf::Stopwatch::new();
+            rt_own.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
+            // (a TLAS made again at another size: the bind groups that hold it, before anything traced is recorded)
+            if rt_own.take_regroup() {
+                self.rt = Some(rt_own);
+                let [s, k, m0, m1, p, g0, g1] = self.globals_groups();
+                (self.bg_shadow, self.bg_skybake, self.bg_main, self.bg_post, self.bg_glass) = (s, k, [m0, m1], p, [g0, g1]);
+                rt_own = self.rt.take().expect("rt");
+            }
+            let rt = &mut rt_own;
+            self.perf.cpu("rt prepare", t_prep.ms());
+            self.perf.cpu("rt blas setup", rt.cpu_ms[0]);
+            self.perf.cpu("rt instances", rt.cpu_ms[1]);
+            self.perf.cpu("rt build record", rt.cpu_ms[2]);
             let off = rt.offset(cam);
             // global illumination: refresh a share of the light probes, then hand the result to the shaders
             let gi_on = on && f.globals.gi[0] > 0.5;
@@ -3106,6 +3140,8 @@ impl Renderer {
             }
             self.stats.rt = rt.stats;
             self.stats.rt_available = true;
+            self.perf.cpu("rt total", t_rt.ms());
+            self.rt = Some(rt_own);
         }
         // shadow cascades
         for c in 0..4 {
@@ -3457,8 +3493,12 @@ impl Renderer {
         }
         self.perf.gpu_end(&mut enc);
         self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
+        let tf = crate::perf::Stopwatch::new();
         before.push(enc.finish());
+        self.perf.cpu("render finish", tf.ms());
+        let ts = crate::perf::Stopwatch::new();
         self.queue.submit(before);
+        self.perf.cpu("render submit", ts.ms());
         self.postfx.end_frame();
         if std::mem::take(&mut self.pending_resize) {
             self.resize(self.width, self.height);
@@ -3528,6 +3568,11 @@ impl Renderer {
         }
         self.force_adapt = 0.0;
         self.read_texture(&tex)
+    }
+
+    /// Ray tracing: how many times the plants were laid again and the main TLAS built since start (bench).
+    pub fn rt_counts(&self) -> Option<(u64, u64)> {
+        self.rt.as_ref().map(|r| (r.plant_lays, r.main_builds))
     }
 
     pub fn read_texture(&self, tex: &wgpu::Texture) -> image::RgbaImage {
