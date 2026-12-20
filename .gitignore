@@ -18,3 +18,10 @@ autbot_crash.log
 
 # Built engine copied next to play.sh on Linux and macOS.
 /autbot
+
+# Asset Manager: machine-specific roots, the index and generated files
+assets/asset_roots.json
+assets/index.jsonl
+assets/index.emb
+assets/thumbs/
+assets/imported/

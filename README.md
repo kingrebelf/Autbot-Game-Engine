@@ -132,6 +132,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
+| index, search and import your asset library (LODs, collision, thumbnails, licences) | [docs/ASSETS.md](docs/ASSETS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
 | understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
 | measure and tune performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
@@ -151,7 +152,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 140 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -164,6 +165,7 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
@@ -213,6 +215,25 @@ Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
 value with `set`. `render_scale` below 1 renders at a lower resolution for more speed.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Asset Manager
+
+Point the engine at your asset library (local folders, mapped drives or `\\server\share` paths) and it indexes
+every model, texture, material, animation and sound in the background: triangles, bounds and units, skeletons and
+clips, texture resolution and PBR role, audio length, tags and licence. Search it in plain words, offline:
+
+    autbot call asset_roots '{"add": "Z:/Asset Library"}'
+    autbot call index_assets '{}'
+    autbot call search_assets '{"query": "weathered American convenience stores, refrigerated displays and period vehicles"}'
+
+Synonyms and era words are understood (shop = store, cooler = fridge, car = sedan; weathered, 1950s, retro), a
+list split by commas comes back in groups that share their style words, and every result says why it matched.
+`import_asset` then copies or converts the pick (OBJ, and FBX/USD/.blend through Blender) into the project in
+metres with +Y up, with levels of detail, a collision hull and a thumbnail, ready for `spawn_entity`. Also
+`find_duplicates`, `check_skeleton` (Mixamo, UE5/Quaternius, Rigify retargeting) and `asset_license`.
+See [docs/ASSETS.md](docs/ASSETS.md).
+
+![Thumbnails drawn by the Asset Manager: the example cottage, and a rock with its generated LODs](docs/images/asset_manager.png)
 
 ## Connecting an AI agent
 
@@ -298,6 +319,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
+    src/assets/         Asset Manager: library index, search, duplicates, import, LODs, collision, thumbnails
     src/script.rs       Rhai scripting API
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
