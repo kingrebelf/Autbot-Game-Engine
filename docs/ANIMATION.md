@@ -4,6 +4,11 @@ Entities whose mesh is a glTF model (`.gltf` or `.glb`) play the model's animati
 (skinned meshes, up to four bones per vertex) and parts that move on their own nodes (a propeller, a door).
 Changing clip blends from the old pose over a quarter of a second.
 
+For more than one clip at a time (state machines, blend spaces by speed or direction, upper-body layers,
+additive poses, root motion and footstep events) give the entity an animation graph: see
+[ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md). A plain `animation` clip, as below, is the simplest case and keeps
+working unchanged.
+
 ## Agents
 
 ```
@@ -111,10 +116,15 @@ already spaces out the far and unseen characters' poses, so a crowd rarely reach
 
 The seam between making a pose and drawing it (`src/anim.rs`):
 
-- `Anims::pose(id, model) -> Vec<Trs>`: the entity's local pose (one transform per node), from its clip and blend.
-- `anim::due(e, id) -> bool`: whether the entity needs a new pose this frame (level of detail); skip pose work if not.
-- `anim::upload_pose(e, id, model, &pose)`: skin that pose (GPU palette, or CPU fallback). Any pose works: a
-  blend tree, inverse kinematics on top, a ragdoll.
+`anim::tick` runs every animated entity through the same steps each frame:
+
+1. **Decide the pose.** `animgraph::drive` runs the entity's animation graph, if it has one (every frame, so its
+   states, events and root motion stay exact); otherwise `Anims::advance` moves its plain clip's clock.
+2. **Level of detail.** `anim::due(e, id)`: if the entity does not need a new pose this frame, the rest is skipped.
+3. `Anims::pose(id, model) -> Vec<Trs>`: the local pose (one transform per node): the graph's output, or the clip
+   blended from the one before. Post-processing (inverse kinematics) changes it here.
+4. `anim::upload_pose(e, id, model, &pose, &morph)`: skin that pose (GPU palette, or CPU fallback). The final pose
+   is kept in `Inst::pose`. Any pose works: a graph, inverse kinematics on top, a ragdoll.
 - `Model::palette(pose, &mut mats)` gives the bone matrices; `Model::skin` is the CPU reference.
 
 ## Limits
@@ -122,6 +132,6 @@ The seam between making a pose and drawing it (`src/anim.rs`):
 - Four bones per vertex. One model may have up to 1,000,000 vertices; all animated entities together up to
   `animated_vertex_budget` (4 million by default).
 - Cubic spline tangents are not used (cubic spline keys are played linearly). Morph target tangents are ignored.
-- No layered or additive clips, root motion or inverse kinematics yet: the entity moves where you put it, and
-  the clip moves its limbs.
+- Layered and additive clips, blend spaces and root motion need an animation graph
+  ([ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md)); a plain clip moves the limbs and the entity stays where you put it.
 - Each animated entity holds its own copy of the model's vertices on the GPU (and in memory).

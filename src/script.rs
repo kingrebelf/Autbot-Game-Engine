@@ -50,6 +50,8 @@ pub struct ScriptCtx {
     pub ui_requests: Vec<(String, String, serde_json::Value)>,
     /// Particle requests from scripts: (preset, site position, entity to follow, emitter to stop).
     pub particle_requests: Vec<(String, [f64; 3], Option<u32>, Option<u32>)>,
+    /// Each animation graph's state, events and root motion of the last frame (see animgraph).
+    pub anim_out: HashMap<u32, crate::animgraph::AnimView>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -102,6 +104,12 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("stop_anim", 1, "stop_anim(id): back to the rest pose"),
     ("set_anim_speed", 2, "set_anim_speed(id, speed): 1 as authored, negative backwards"),
     ("get_anim", 1, "get_anim(id) -> the clip playing, or \"\""),
+    ("set_anim_param", 3, "set_anim_param(id, name, value): set a parameter of the entity's animation graph (number or bool)"),
+    ("anim_trigger", 2, "anim_trigger(id, name): fire a trigger parameter (used up by the transition it fires)"),
+    ("get_anim_param", 2, "get_anim_param(id, name) -> the parameter's value, or () when it was never set"),
+    ("anim_state", 1, "anim_state(id) -> the graph's current state (\"locomotion\", \"air/fall\" when nested), or \"\""),
+    ("anim_events", 1, "anim_events(id) -> names of the animation events of the last frame, e.g. [\"foot_l\"]"),
+    ("anim_root_motion", 1, "anim_root_motion(id) -> [dx, dy, dz, yaw_deg]: the graph's root motion of the last frame"),
     ("player_pos", 0, "player_pos() -> [x,y,z]"),
     ("distance_to_player", 1, "distance_to_player(id) -> metres, or -1 if the entity is gone"),
     ("terrain_height", 2, "terrain_height(x, z) -> metres"),
@@ -535,6 +543,7 @@ impl Scripts {
             }
         });
         // ---- animation
+        crate::animgraph::register(&mut r, &ctx);
         let c = ctx.clone();
         r.register_fn("play_anim", move |id: i64, clip: &str| {
             let mut c = c.borrow_mut();
@@ -1074,6 +1083,8 @@ mod tests {
                 "stop_particles" => vec!["1"],
                 "stop_anim" | "get_anim" => vec!["1"],
                 "set_anim_speed" => vec!["1", "2.0"],
+                "set_anim_param" => vec!["1", "\"speed\"", "2.0"],
+                "anim_trigger" | "get_anim_param" => vec!["1", "\"jump\""],
                 "set_dynamic" => vec!["1", "true"],
                 "set_material" => vec!["1", "\"wood\""],
                 "gravity_at" | "air_density" => vec!["0.0"],

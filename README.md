@@ -130,6 +130,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
@@ -151,7 +152,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 130 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 134 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -166,6 +167,7 @@ Two things set it apart:
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
 | Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
+| Animation | glTF skeletons driven by JSON animation graphs: state machines with cross-fades, 1D and 2D blend spaces kept in phase, layers with bone masks, additive poses, root motion and events at clip times, authored by agents and scripts without recompiling. |
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 
@@ -176,6 +178,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+| ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 

@@ -61,6 +61,7 @@ mod game_ui;
 mod rigid;
 mod anim;
 mod skin;
+mod animgraph;
 mod vehicle;
 mod particles;
 mod lights;
