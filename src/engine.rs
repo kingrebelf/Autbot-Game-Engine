@@ -135,7 +135,7 @@ pub struct Engine {
     tod_exact: f64,
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
-    rigid: HashMap<u32, RigidState>,
+    pub(crate) rigid: HashMap<u32, RigidState>,
     /// One rigid-body simulation per body that has dynamic entities.
     sims: HashMap<usize, crate::rigid::Sim>,
     pub archetypes: Vec<Archetype>,
@@ -146,7 +146,7 @@ pub struct Engine {
     pub renderer: Renderer,
     pub player: Player,
     pub scripts: Scripts,
-    script_inited: HashSet<String>,
+    pub(crate) script_inited: HashSet<String>,
     pub console: Console,
     pub admin: bool,
     pub time: f64,
@@ -168,6 +168,8 @@ pub struct Engine {
     mesh_failures: HashMap<String, String>,
     /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
     pub agent: crate::agent::AgentState,
+    /// The change journal: undo, redo, transactions, workspaces (editor/mod.rs).
+    pub editor: crate::editor::Editor,
     /// Help overlay and pause menu (see ui.rs).
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
@@ -178,10 +180,16 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Autbot Studio, the visual editor (see studio/mod.rs).
+    pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// hierarchy, selection, prefabs and hot reload (sceneedit/)
+    pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
     pub vehicles: crate::vehicle::world::Vehicles,
+    /// Cutscenes and the voice director (cinematic/).
+    pub cinematic: crate::cinematic::Cinematic,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -203,7 +211,7 @@ pub struct Engine {
 }
 
 #[derive(Default, Clone)]
-struct RigidState {
+pub(crate) struct RigidState {
     pos: [f32; 3],
     still: f64,
     asleep: bool,
@@ -350,7 +358,11 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            editor: Default::default(),
+            studio: Default::default(),
+            cinematic: Default::default(),
             anims: Default::default(),
+            sceneedit: Default::default(),
             vehicles: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
@@ -369,7 +381,7 @@ impl Engine {
         e.renderer.set_render_scale(e.settings.render_scale);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
-        e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
+        e.console.print("H: controls   F1: Autbot Studio   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
         e
     }
 
@@ -797,7 +809,7 @@ impl Engine {
             v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
             v
         };
-        let input = if self.console.open { Input::default() } else { self.input };
+        let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
@@ -891,6 +903,8 @@ impl Engine {
         crate::swell::falls_tick(self);
         crate::particles::tick(self, dt);
         self.renderer.perf.cpu("sim particles", t.ms());
+        // cutscenes: camera, actors, lights, dialogue, subtitles
+        crate::cinematic::tick(self, dt);
         self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
@@ -1067,8 +1081,13 @@ impl Engine {
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
-    fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
+    pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
+    pub(crate) fn wake_entity(&mut self, id: u32) {
+        self.rigid.remove(&id);
     }
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
@@ -1126,6 +1145,9 @@ impl Engine {
     /// when the rig sets its own. "first" is the player's eyes; the other views stand back
     /// from the player with a long lens, which is what gives 2.5D its flat look.
     fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
+        if let Some(c) = crate::cinematic::camera_override(self) {
+            return c;
+        }
         let p = &self.player;
         let look = match self.settings.view.as_str() {
             "iso" => p.heading * 0.777 - p.up * 0.629,   // 39 degrees down
@@ -1170,6 +1192,7 @@ impl Engine {
         let t = self.utime();
         let pos = self.cosmos.positions(t);
         let rots: Vec<DMat3> = (0..pos.len()).map(|i| self.cosmos.orientation(i, t)).collect();
+        self.cinematic.aspect = width as f32 / height.max(1) as f32;
         let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
@@ -1206,7 +1229,7 @@ impl Engine {
 
         let s = &self.settings;
         let fwd = (a * look).as_vec3().normalize();
-        let cam_up = (a * self.player.up).as_vec3();
+        let cam_up = self.cinematic.roll_up(fwd, (a * self.player.up).as_vec3());
         let aspect = width as f32 / height.max(1) as f32;
         let fov = rig_fov.unwrap_or(s.fov).to_radians();
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.1);
@@ -1979,9 +2002,21 @@ impl Engine {
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
 
+    /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
+    pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
+        self.mesh_failures.remove(name);
+        let prefix = format!("{name}#");
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
+        self.anims.forget(name);
+        let moved = self.renderer.remove_entity_meshes(&gone);
+        self.anims.remap(&moved);
+        crate::vehicle::world::remap(&mut self.vehicles, &moved);
+        self.check_mesh(name)
+    }
+
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
-    fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name); // the file may have been written since the last try
         if self.mesh_for(name).is_some() {
             return Ok(());
@@ -2280,6 +2315,7 @@ impl Engine {
         let (px, pz) = (p.x as f32, p.z as f32);
         match cmd.as_str() {
             "help" => Ok(HELP.to_string()),
+            "studio" => crate::studio::console(self, args),
             "fly" => {
                 self.need_admin()?;
                 self.player.mode = if self.player.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
@@ -2695,8 +2731,9 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
-            "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
+            "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
+            "cutscene" => crate::cinematic::console(self, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -2748,6 +2785,8 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "acoustics": crate::audio::save(self),
+            "cinematics": crate::cinematic::save_scene(self),
         })
     }
 
@@ -2947,6 +2986,15 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Some(d) = v.get("acoustics")
+            && let Err(e) = crate::audio::load(self, d)
+        {
+            warnings.push(e);
+        }
+        if let Some(d) = v.get("cinematics")
+            && let Err(e) = crate::cinematic::load_scene(self, d) {
+                warnings.push(e);
+            }
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -3517,9 +3565,11 @@ impl Engine {
             "delete_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let mut c = self.scripts.ctx.borrow_mut();
-                let n = c.entities.len();
-                c.entities.retain(|e| e.id != id);
-                if c.entities.len() < n { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
+                if !c.entities.iter().any(|e| e.id == id) {
+                    return Err(format!("no entity {id}"));
+                }
+                let gone = crate::sceneedit::delete_with_children(&mut c.entities, &[id].into_iter().collect(), p["children"].as_str() == Some("delete"));
+                Ok(json!(if gone.len() > 1 { format!("deleted {id} and {} descendants", gone.len() - 1) } else { format!("deleted {id}") }))
             }
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
@@ -4108,7 +4158,8 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+toggles    F fly, N noclip, F1 Autbot Studio (editor), H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+studio [on|off|play|state]     open or close Autbot Studio, the visual editor (also F1)
 fly | noclip | walk            change movement mode (admin); flying speeds up with height, all the way to orbit
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
@@ -4132,12 +4183,14 @@ planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
+undo [n] | redo [n] | history [n]   take back or redo changes to the world (Ctrl+Z / Ctrl+Y), list the journal
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
 quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
-volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
+volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> [surface] [shoe] | audio   sound
+music [state|off] [intensity] | mix [bus volume|mute|solo] | shoe <barefoot|sneaker|boot|heel|dress_shoe>   music, the mix, the player's shoes
 bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
 prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
@@ -4158,7 +4211,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

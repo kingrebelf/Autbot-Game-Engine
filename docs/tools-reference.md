@@ -323,11 +323,12 @@ Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}
 
 ### `delete_entity`
 
-Delete one entity.
+Delete one entity. Its children go to its parent (keeping their place) unless children is "delete".
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Entity id. Minimum 0. |
+| `children` | string | no | reparent (default) or delete (the whole subtree). One of: reparent, delete. |
 
 Returns: `string`
 
@@ -392,6 +393,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
+| `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
 
@@ -559,7 +561,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1475,29 +1477,35 @@ Returns: `{action, bindings, warnings}`
 
 ### `play_sound`
 
-Play a sound: a procedural one (footstep, thud, chop, creak, crash, splash, tone) or a .wav file. With position it is placed in the world (panned and quieter with distance from the player).
+Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak, crash, splash, tone) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
-| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player (not placed). |
+| `entity` | integer | no | Entity that carries the sound (it follows the entity; a footstep uses the entity's data.shoe). Minimum 0. |
 | `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
 | `pitch` | number | no | Playback speed / pitch, 0.25..4. Range 0.25 to 4. |
-| `pan` | number | no | -1 left .. 1 right (overrides the position's). Range -1 to 1. |
-| `bus` | string | no | effects (default), ambience, music or ui. One of: effects, ambience, music, ui. |
-| `surface` | string | no | For footstep: grass, dirt, rock, sand, snow, wood or water. Default: the ground under the player. One of: grass, dirt, rock, sand, snow, wood, water. |
+| `pan` | number | no | -1 left .. 1 right, for sounds that are not placed. Range -1 to 1. |
+| `bus` | string | no | effects (default), ambience, music, ui, dialogue or vehicles. One of: ambience, effects, music, ui, dialogue, vehicles. |
+| `surface` | string | no | For footstep: the ground. Default: the ground under the player. One of: grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
+| `shoe` | string | no | For footstep: barefoot, sneaker, boot, heel or dress_shoe. Default: the entity's data.shoe, else the player's shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
+| `loop` | boolean | no | Keep playing until stopped (stop_sounds {id}); a looping sound on an entity stops when the entity goes. |
+| `min_distance` | number | no | Full volume up to this distance, metres (default 4; footsteps 1.5). Range 0.1 to 1000. |
+| `max_distance` | number | no | Silent beyond this distance, metres (default 400; footsteps 50). Range 0.2 to 20000. |
+| `rolloff` | number | no | How fast it fades past min_distance: 1 = inverse distance, higher is faster. Range 0 to 10. |
 | `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
 | `seconds` | number | no | For tone: length. Range 0.02 to 10. |
 
-Returns: `{playing, gain, pan}`
+Returns: `{playing, id, gain, pan, lowpass?, rate?}`
 
 ### `audio_state`
 
-What is being heard: output device, volumes, level meters (peak and RMS) per bus and for the mix, sounds playing, and the ambience the world drives (wind, forest, water, birds, insects, under water). Use it to check sound without listening.
+What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
 
 No parameters.
 
-Returns: `{output, device, sample_rate, volume, master: {peak, rms}, buses, voices, playing, ambience, listener}`
+Returns: `{output, device, sample_rate, volume, master, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
 
 ### `record_audio`
 
@@ -1512,11 +1520,178 @@ Returns: `{recording, seconds}`
 
 ### `stop_sounds`
 
-Stop every sound effect that is playing (the ambience goes on).
+Stop one sound by its id (from play_sound, play_dialogue or vehicle_sound), or every sound effect and dialogue line (the ambience and music go on).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | The sound to stop. Default: all of them. Minimum 0. |
+
+Returns: `{stopped}`
+
+### `set_footsteps`
+
+The player's footsteps: the shoe they wear, and optionally a surface that overrides the ground (auto follows the ground: biome, slope, snow, wading, or the entity stood on via its data.surface or material).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shoe` | string | no | barefoot, sneaker (default), boot, heel or dress_shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
+| `surface` | string | no | A surface name, or auto. One of: auto, grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
+
+Returns: `{shoe, surface, ground}`
+
+### `set_anim_sounds`
+
+Sounds timed to an animation: markers at clip times (foot contacts, a sword swing, a door latch). When the playing clip passes a marker the sound plays at the entity. For one entity (id) or every entity playing a clip (clip). An empty list removes them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity whose clip carries the markers. Minimum 0. |
+| `clip` | string | no | Clip name: the markers apply to every entity playing it (unless the entity has its own). |
+| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is footstep, thud, chop, creak, crash, splash, tone or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
+
+Returns: `{id, clip, markers}`
+
+### `define_acoustic_zone`
+
+Define (or replace) an acoustic zone: a box or sphere with its own reverb (a preset or params) and doors (portals). Inside it the reverb crossfades to the zone's; sounds from other zones are heard through the nearest open portal, and muffled through closed ones. Zones are saved with scenes.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Zone name. |
+| `preset` | string | no | outdoor_open, forest, street_canyon, small_room, bathroom, hall, cathedral, cave, tunnel, garage, car_interior or underwater. One of: outdoor_open, forest, street_canyon, small_room, bathroom, hall, cathedral, cave, tunnel, garage, car_interior, underwater. |
+| `params` | object | no | Reverb override: {decay (RT60 s), size (0.2..2), damping (0..1), wet (0..1), predelay (s)}; missing fields come from the preset. |
+| `box` | object | no | {min: [x, y, z], max: [x, y, z]} in the site frame. |
+| `center` | [number, number, number] | no | Centre of a spherical zone (with radius). |
+| `radius` | number | no | Radius of a spherical zone, metres. Range 0.1 to 100000. |
+| `portals` | array | no | Doors: [{position: [x, y, z], open: true, name?}]. |
+| `blend` | number | no | Metres inside the edge over which the zone's reverb fades in (default 1.5). Range 0 to 50. |
+
+Returns: `the zone`
+
+### `set_portal`
+
+Open or close a door (portal) of an acoustic zone: open doors let sound through (from the door's direction), closed doors muffle it strongly.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `zone` | string | yes | Zone name. |
+| `portal` | any | no | Portal name or index (optional when the zone has one). |
+| `open` | boolean | yes | true to open, false to close. |
+
+Returns: `{zone, portal, open}`
+
+### `list_acoustic_zones`
+
+Every acoustic zone (shape, reverb, portals) and the one the listener is in.
 
 No parameters.
 
-Returns: `{stopped}`
+Returns: `{zones, listener_zone, presets}`
+
+### `remove_acoustic_zone`
+
+Remove an acoustic zone (or all of them with name "*").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Zone name, or * for all. |
+
+Returns: `{removed}`
+
+### `set_mix`
+
+The game's mix, on top of the player's volume settings: per bus (ambience, effects, music, ui, dialogue, vehicles) a volume, mute, solo, low-pass and which buses it ducks (sidechain, in dB) while it has voices playing; plus the ducking attack and release and how many dialogue lines play at once. By default dialogue ducks music 9 dB, ambience 6, effects 4, vehicles 5.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `bus` | string | no | The bus to change. One of: ambience, effects, music, ui, dialogue, vehicles. |
+| `volume` | number | no | Game volume of the bus, 0..2 (multiplies the player's volume_<bus> setting). Range 0 to 2. |
+| `mute` | boolean | no | Mute the bus. |
+| `solo` | boolean | no | Hear only soloed buses. |
+| `lowpass` | number | no | Low-pass cutoff of the bus in Hz (20000 = off). Range 50 to 20000. |
+| `duck` | object | no | Buses this bus ducks while it plays: {music: 9, ambience: 6} in dB (0 removes). |
+| `attack` | number | no | Seconds for ducking to come in. Range 0.005 to 5. |
+| `release` | number | no | Seconds for ducking to let go. Range 0.005 to 10. |
+| `max_dialogue` | integer | no | Dialogue lines that may play at once, 1..8. Range 1 to 8. |
+| `reset` | boolean | no | Back to the default mix. |
+
+Returns: `{buses, attack, release, max_dialogue, master_volume}`
+
+### `get_mix`
+
+The mix: every bus with the player's volume, the game's volume, mute, solo, low-pass, what it ducks, how much it is ducked now and its meter; the reverb return.
+
+No parameters.
+
+Returns: `{buses, attack, release, max_dialogue, master_volume}`
+
+### `play_dialogue`
+
+Play a line of dialogue on the dialogue bus. Music, ambience, effects and vehicles duck while it plays. Each line has a speaker (one line per speaker at a time) and a priority 0..10: a higher line interrupts a lower one, or waits, by policy. Pass a .wav path, or sound "babble" for a synthesised stand-in voice. Returns an id; audio_state.dialogue shows its status.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sound` | string | no | A .wav path, or babble (a synthesised voice, with seconds). |
+| `path` | string | no | A .wav file (same as sound). |
+| `speaker` | string | yes | Who says it. |
+| `priority` | integer | no | 0..10, higher wins (default 5). Range 0 to 10. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the voice comes from. Default: not placed (a narrator). |
+| `entity` | integer | no | Entity that speaks (the voice follows it). Minimum 0. |
+| `policy` | string | no | When it cannot play at once: interrupt (default: cut a lower line, else wait), queue (wait, never cut) or drop (cut a lower line, else give up). One of: interrupt, queue, drop. |
+| `volume` | number | no | Loudness, 0..4. Range 0 to 4. |
+| `seconds` | number | no | For babble: length of the line. Range 0.1 to 60. |
+
+Returns: `{id, speaker, priority, seconds}`
+
+### `set_music`
+
+Adaptive music (off until a game turns it on): a state (explore, tension, combat, chase, stealth, victory, calm, mission_fail; off stops) sets the mode, chord progression, tempo and grooves; intensity 0..1 brings in the layers (pad, then bass, percussion, arpeggio). State, tempo and key changes land on the next bar line. Any layer can be a looping .wav stem.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `state` | string | no | explore, tension, combat, chase, stealth, victory, calm, mission_fail, or off. One of: explore, tension, combat, chase, stealth, victory, calm, mission_fail, off. |
+| `intensity` | number | no | 0..1: how many layers play and how bright. Range 0 to 1. |
+| `stems` | object | no | Looping .wav stems replacing procedural layers: {pad, bass, percussion, arp: path} ("" removes one). |
+| `tempo` | number | no | Beats per minute, 40..220 (0 = the state's own tempo). Range 0 to 220. |
+| `key` | string | no | Tonic as a note name: C, C#, D, Eb, ... B (default A). |
+| `volume` | number | no | Music level inside the music bus, 0..2 (default 0.8). Range 0 to 2. |
+
+Returns: `music state (as music_state)`
+
+### `music_stinger`
+
+Play a short musical stinger on the next beat, in the music's key: hit, success, fail, discover or danger.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | hit, success, fail, discover or danger. One of: hit, success, fail, discover, danger. |
+
+Returns: `{stinger}`
+
+### `music_state`
+
+The music now: on, state (and the one playing until the next bar), intensity, key, mode, tempo, bar and beat, layer levels, stems and level.
+
+No parameters.
+
+Returns: `{on, state, playing_state, intensity, key, mode, tempo, bar, beat, layers, stems, level}`
+
+### `vehicle_sound`
+
+Engine sound. With id: choose a vehicle's engine (inline4, v6, v8, flat6, v12, electric; default guessed from its name) and optionally hold its rpm/throttle (auto: true gives them back to the simulation); every vehicle near the listener has a synthesised, placed engine voice on the vehicles bus. Without id: a test engine in front of the player (profile off stops it).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (vehicle_list / vehicle_spawn). Minimum 0. |
+| `profile` | string | no | inline4, v6, v8, flat6, v12, electric, or off. One of: inline4, v6, v8, flat6, v12, electric, off. |
+| `rpm` | number | no | Engine speed. Range 0 to 20000. |
+| `throttle` | number | no | Load / throttle, 0..1. Range 0 to 1. |
+| `shift` | boolean | no | Test engine: a gear change (a dip in the sound). |
+| `auto` | boolean | no | With id: rpm and throttle follow the simulation again. |
+| `position` | [number, number, number] | no | Test engine: where it is (default 6 m in front of the player). |
+| `volume` | number | no | Test engine: loudness, 0..4. Range 0 to 4. |
+
+Returns: `{id, profile, rpm, throttle, fundamental_hz} or {vehicle, profile, manual}`
 
 ## games
 
@@ -1836,4 +2011,912 @@ Every entity with a light, and how many lights shade the current frame.
 No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
+
+## editing
+
+### `undo`
+
+Undo the last change (a tool call that changed the world, a whole batch, or a whole committed transaction), or the last `steps` steps. With `author`, only that author's changes are undone, and it refuses when a later change by someone else touched the same things (unless `force`). Ctrl+Z in the game window and the console command `undo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to undo (default 1). Range 1 to 1000. |
+| `author` | string | no | Only undo changes made by this author (an `_agent` name, or "player"). |
+| `force` | boolean | no | With author: undo even if later changes by others touched the same things (their edits to those things are lost). |
+
+Returns: `{undone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `redo`
+
+Redo what undo took back, most recent first. Any new change clears what can be redone. Ctrl+Y (or Ctrl+Shift+Z) and the console command `redo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to redo (default 1). Range 1 to 1000. |
+
+Returns: `{redone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `history`
+
+The change journal, newest first: every tool call that changed the world, with its author, workspace, transaction and what it changed. With `seq`, one change in full (its parameters and each thing before and after).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `limit` | integer | no | Most changes to list (default 50). Range 1 to 10000. |
+| `author` | string | no | Only changes by this author. |
+| `workspace` | string | no | Only changes in this workspace. |
+| `seq` | integer | no | Return this one change in full. Minimum 1. |
+
+Returns: `{changes: [{seq, tool, author, workspace?, transaction?, time, status, summary, keys}], can_undo, can_redo, last_seq, bytes, evicted, open_transactions} or {change}`
+
+### `journal_config`
+
+Settings of the change journal: turn it off or on, change how many changes and how much memory it keeps (oldest changes are dropped first), or clear it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Record changes (default true). |
+| `max_changes` | integer | no | Most changes kept, undone ones included (default 500). Range 1 to 100000. |
+| `max_mb` | integer | no | Most memory the journal may use, estimated, in MB (default 256). Range 1 to 16384. |
+| `clear` | boolean | no | Forget every change (nothing can be undone afterwards). |
+
+Returns: `{enabled, max_changes, max_mb, changes, bytes}`
+
+### `begin_transaction`
+
+Start a transaction for the calling author (`_agent`): the changes they make until commit_transaction undo as one step, and abort_transaction reverts them all. One open transaction per author.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | What the transaction does, e.g. 'build the harbour'. |
+
+Returns: `{transaction, name, author}`
+
+### `commit_transaction`
+
+Close the calling author's open transaction. Its changes stay and undo as one step.
+
+No parameters.
+
+Returns: `{transaction, name, changes}`
+
+### `abort_transaction`
+
+Revert everything the calling author's open transaction changed and close it. Refuses when later changes by others touched the same things, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `force` | boolean | no | Abort even if others changed the same things since (their edits to those things are lost). |
+
+Returns: `{transaction, name, reverted}`
+
+### `rollback_changes`
+
+Revert just some changes out of order: everything by one author, in one workspace, in one transaction, or since a seq (filters combine). Changes by others are kept. If a later change by someone else touched the same entity, terrain edit, script or setting, nothing is reverted and the conflicts are listed; pass partial to revert the rest, or force to revert anyway. The rollback is itself a change, so undo takes it back.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `author` | string | no | Changes by this author. |
+| `workspace` | string | no | Changes in this workspace. |
+| `transaction` | integer | no | Changes in this transaction (its id from begin_transaction or history). Minimum 1. |
+| `since_seq` | integer | no | Changes with this seq or later. Minimum 1. |
+| `force` | boolean | no | Revert conflicting things too (later edits by others to them are lost). |
+| `partial` | boolean | no | Leave conflicting things as they are and revert the rest. |
+
+Returns: `{ok, reverted: [seq], change?, conflicts: [{key, change, later, later_author}]}`
+
+### `workspace_create`
+
+Create a workspace: a named branch of one agent's work. Changes by its owner are tagged with it (the owner's newest open workspace is used when a call passes no `_workspace`). With a region and claim: true, edits inside the region by other authors are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `owner` | string | no | Owner (default: the calling `_agent`). |
+| `region` | object | no | Area of the world: {x, z, radius} or {min: [x, z], max: [x, z]} in the site frame. |
+| `claim` | boolean | no | Claim the region at once (needs region). |
+| `description` | string | no | What the workspace is for. |
+
+Returns: `{workspace}`
+
+### `workspace_list`
+
+Every workspace with its owner, region and claim, its changes (active, accepted, reverted), who made them, and conflicts: things its changes touched that later changes outside it touched too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open_only` | boolean | no | Leave out merged workspaces. |
+
+Returns: `{workspaces: [{name, owner, region, claimed, status, changes, authors, conflicts}]}`
+
+### `workspace_claim`
+
+Claim a workspace's region (optionally giving a new region): edits inside it by other authors are refused unless they pass `_workspace` with its name. Only the owner can claim, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `region` | object | no | New region: {x, z, radius} or {min: [x, z], max: [x, z]}. |
+| `force` | boolean | no | Claim although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_release`
+
+Release a workspace's claim: others may edit its region again. The workspace and its changes stay.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Release although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_merge`
+
+Accept a workspace's work: its changes are marked accepted (rollback_changes {workspace} no longer reverts them; undo still can), its claim is released and it is closed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Merge although you are not the owner. |
+
+Returns: `{workspace, accepted}`
+
+## editor
+
+### `hierarchy`
+
+The entity tree: id, name, mesh, tags and children. Compact for big worlds: limit the depth (deeper levels collapse to a descendant count), start at one root, or filter by text in name, mesh or tag (matches are shown with their ancestors).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | integer | no | Start at this entity (default: every top-level entity). Minimum 0. |
+| `depth` | integer | no | Levels to show (1 = only the roots, with descendant counts). Range 1 to 1000. |
+| `filter` | string | no | Only entities whose name, mesh or a tag contains this text (case-insensitive), with their ancestors. |
+| `limit` | integer | no | Most nodes to return (default 2000). Range 1 to 100000. |
+
+Returns: `{total, parented, returned, truncated, tree: [{id, name, mesh, tags?, children?, descendants?}]}`
+
+### `set_parent`
+
+Make entities children of another entity (parent 0 makes them top-level again). Children follow their parent wherever it moves (tools, scripts, physics). Loops are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | yes | The entities to re-parent. |
+| `parent` | integer | yes | The new parent's id, or 0 for none. Minimum 0. |
+| `keep_world` | boolean | no | true (default): they stay where they are. false: their position/rotation/scale are read as relative to the parent. |
+
+Returns: `{ids, parent, keep_world}`
+
+### `select`
+
+Set the editor selection that the Studio UI and agents share (event selection_changed). ids or filter replace it; add and remove change it; clear empties it first; children adds every descendant.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Select exactly these entities. |
+| `filter` | object | no | Select what query_entities would find: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
+| `add` | array | no | Add these ids to the selection. |
+| `remove` | array | no | Take these ids out of the selection. |
+| `clear` | boolean | no | Empty the selection first. |
+| `children` | boolean | no | Also select every descendant of the selected entities. |
+
+Returns: `same as get_selection`
+
+### `get_selection`
+
+The selected entities: ids (last is the active one), their combined bounds (approximate: each entity's unit box through its transform) and the pivot transform_entities uses for "center".
+
+No parameters.
+
+Returns: `{ids, count, active, bounds: {min, max, center, size}, pivot, entities}`
+
+### `transform_entities`
+
+Move, rotate and scale entities like a gizmo does (default: the selection). Children follow. Rotation is Euler degrees [yaw, pitch, roll]; scale is a factor (number or [x,y,z]).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to transform (default: the selection). Children of listed entities move with them. |
+| `translate` | [number, number, number] | no | Offset in metres [x, y, z]. |
+| `rotate` | [number, number, number] | no | Rotation [yaw, pitch, roll] in degrees. |
+| `scale` | any | no | Scale factor: a number or [x, y, z]. Entities also spread from the pivot. |
+| `pivot` | any | no | "center" (default: centre of the entities' positions), "each" (every entity around its own origin) or a point [x, y, z]. |
+| `space` | string | no | world (default): along the world axes. local: along each entity's own axes. One of: world, local. |
+| `snap` | object | no | {move: metres, angle: degrees, scale: step, absolute?: bool}. Rounds the deltas; with absolute: true rounds the resulting positions, angles and scales to the grid instead. |
+
+Returns: `{count, children_moved, entities: [{id, position, rotation, scale}]}`
+
+### `duplicate_entities`
+
+Copy entities with everything below them (default: the selection). Copies keep the hierarchy; copied roots stay siblings of the originals. The copies become the selection.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to copy (default: the selection). |
+| `offset` | [number, number, number] | no | Move the copies by [x, y, z] metres (default none). |
+| `select` | boolean | no | Select the copies (default true). |
+
+Returns: `{ids, roots, map: {old: new}}`
+
+### `create_prefab`
+
+Save entities (default: the selection) with their children, scripts, data, lights and materials as a reusable prefab in prefabs/<name>.json, relative to the first root's position. With several roots the first becomes the prefab's root.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Prefab name (letters, digits, _ - . and spaces). |
+| `ids` | array | no | Entities (default: the selection). |
+| `path` | string | no | Write here instead of prefabs/<name>.json (.json). |
+| `overwrite` | boolean | no | Replace an existing file (default true). |
+
+Returns: `{name, path, entities}`
+
+### `spawn_prefab`
+
+Place a copy of a prefab: root entity plus children, all tagged prefab:<name> and linked through data.prefab (for update_prefab). Without a position it lands on the ground in front of the player.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name (prefabs/<name>.json). |
+| `path` | string | no | Or the prefab file. |
+| `position` | [number, number, number] | no | Where the prefab's root goes [x, y, z]. |
+| `rotation` | [number, number, number] | no | Turn the whole prefab [yaw, pitch, roll] degrees. |
+| `scale` | any | no | Scale the whole prefab: a number or [x, y, z]. |
+| `snap_to_ground` | boolean | no | Put the root on the terrain; position[1] is then the height above it. |
+| `select` | boolean | no | Select the new root. |
+
+Returns: `{name, path, root, ids, position}`
+
+### `list_prefabs`
+
+The prefabs in prefabs/ (or another folder) with their entity count, root mesh and how many instances are in the world.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | no | Folder (default prefabs). |
+
+Returns: `{dir, prefabs: [{name, path, entities, root_mesh, instances}]}`
+
+### `update_prefab`
+
+Push a prefab to every instance in the world. With from, first save that edited instance back to the prefab file. Fields an instance changed itself (overrides) are kept; nodes added to or removed from the prefab are added and removed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name. |
+| `path` | string | no | Or the prefab file. |
+| `from` | integer | no | Root id of an edited instance to save into the prefab first. Minimum 0. |
+
+Returns: `{path, instances, updated, added, removed, overrides_kept}`
+
+### `hot_reload`
+
+Reload files the world uses when they change on disk, without a restart: glTF/GLB models of entities (and their .bin and textures), .rhai files named by an entity's data.script_file, prefab files of instances, a scene file if given, and extra paths. Polled once a second; on by default. Event hot_reloaded.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Turn watching on or off. |
+| `paths` | array | no | Extra files to watch (replaces the previous list). With force: reload exactly these. |
+| `scene` | string | no | Watch this scene file and load it again when it changes ("" stops). |
+| `now` | boolean | no | Check the files now instead of waiting for the next poll. |
+| `force` | boolean | no | Reload every watched file (or the given paths) now, changed or not. |
+
+Returns: `{enabled, watching, files, scene, reloaded: [{kind, path, ...}], last}`
+
+## placement and validation
+
+### `entity_bounds`
+
+World-space bounds of entities: the axis-aligned box, the oriented box (centre, half sizes, axes) and the mesh's own bounds, from the primitive or the glTF / building-kit mesh, its rotation and scale. Also names the placement rule each entity falls under.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | yes | Entity ids. |
+
+Returns: `{entities: [{id, name, mesh, rule, aabb: {min, max}, obb: {center, half_size, axes}, size, bottom, top, mesh_bounds}], missing}`
+
+### `place_on_surface`
+
+Put an entity where it physically belongs: resting on its lowest point on a floor, table top, pavement or the terrain; hanging under a ceiling; flat against a wall; or a vehicle with every tyre on the ground, the body fitted to the slope. Upright objects stay upright, others can follow the surface normal; objects that need room in front (vending machines, chairs) turn to face open space. The rule comes from the entity (see placement_rules) or 'rule'. Give id, or mesh (+ spawn fields) to spawn and place in one go. Moves the entity (sets snap_to_ground false) and reports what holds it up.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity to place. Minimum 0. |
+| `mesh` | string | no | Spawn this mesh first instead of placing an existing entity. |
+| `spawn` | object | no | With mesh: any spawn_entity fields (name, scale, rotation, color, tags, data...). |
+| `near` | [number, number, number] | no | A point at (or a little above) the surface wanted; the search starts 0.5 m above it and goes down. For ceiling rules it goes up, for wall rules sideways. Default: where the entity is. |
+| `on` | integer | no | Place it on (or under, or against) this entity. Minimum 0. |
+| `ray` | object | no | {origin: [x,y,z], dir: [x,y,z]}: the first surface the ray meets; an upward face means resting on it, a downward face hanging under it, a side a wall. |
+| `rule` | string | no | Placement rule to use instead of the entity's own (see placement_rules). |
+| `align_to_normal` | boolean | no | Tilt to the support's slope (default: the rule's; upright rules stay upright). |
+| `clearance` | number | no | Free space needed in front, metres (default: the rule's). Range 0 to 50. |
+| `keep_yaw` | boolean | no | Keep the heading even when the front is blocked (default false: turn to open space). |
+
+Returns: `{id, rule, position, rotation, bounds: {min, max}, mode: below|wheels|ceiling|wall, support: {on: {kind, id?}, kinds, normal, height, slope_deg}, contacts, clearance: [{zone, metres, ok, blocked_by, terrain}], wheels?, turned_to_open_space, ok, spawned}`
+
+### `placement_rules`
+
+The placement rule table: for each kind of object (cup, chair, vending machine, telephone, vehicle, hanging light, streetlight, building, ...) the supports it needs, clearances, tilt and sink limits, and the keywords that select it. Add or replace rules with set (they last until the engine stops; put them in rules/placement.json to keep them).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Only this rule. |
+| `set` | any | no | A rule object or a list: {name, keywords, support: [floor\|horizontal_surface\|wall\|ceiling\|terrain\|pavement\|wheels\|any], upright, align_to_normal, max_tilt_deg, gap_tolerance, max_sink, clearance: {front, seat, around, above}, foundation, door, allow_overlap, light, provides}. |
+| `reload` | boolean | no | Re-read rules/placement.json from the working directory. |
+
+Returns: `{rules: [...], changed, support_kinds}`
+
+### `validate_world`
+
+Check the world for physically implausible placement: floating objects, things buried in or sunk into the ground, intersections, unsupported objects (centre of mass outside the support), the wrong kind of support (a vending machine on a table, a streetlight on a roof), tilted upright things, blocked clearances (vending machine fronts, chair seats), doors and entrances that cannot be reached, buildings and walls without foundations, things under water, broken transforms and lights hanging from nothing. Each object is judged by its placement rule (placement_rules). Covers architect-generated settlements too. Emits world_validated.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `region` | object | no | {x, z, radius}: only entities whose centre is inside (default: everything on this body). |
+| `ids` | array | no | Only these entities. |
+| `tag` | string | no | Only entities with this tag. |
+| `checks` | array | no | Only these issue kinds: bad_transform, floating, buried, in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation, under_water, light_unattached. |
+| `tolerance` | number | no | Intersections deeper than this count, metres (default 0.05). Range 0 to 10. |
+| `door_radius` | number | no | How far from a door open ground must be reachable, metres (default 25). Range 3 to 200. |
+| `max_issues` | integer | no | Most issues to return (default 500). Range 1 to 100000. |
+
+Returns: `{ok, summary, checked, total, counts: {kind: n}, issues: [{id, kind, severity: error|warning, message, suggestion, position, ...}], truncated, ms}`
+
+### `fix_world`
+
+Apply automatic fixes for validation issues: drop floating things onto their support, lift buried things out of the ground, nudge intersecting things apart (the smaller one moves), turn blocked objects to face open space, slide unsupported things back onto their support, stand tilted things upright, add a plinth under buildings without a foundation and repair broken transforms. Issues it cannot fix (doors, wrong support, water) are listed as skipped with the reason. Emits world_fixed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issues` | array | no | Issues from validate_world (each needs id and kind; the rest is kept). |
+| `region` | object | no | {x, z, radius}: validate this area and fix what is found. |
+| `ids` | array | no | Validate these entities and fix what is found. |
+| `all` | boolean | no | Validate and fix the whole body (required when nothing else selects). |
+| `kinds` | array | no | Only fix these issue kinds. |
+| `dry_run` | boolean | no | Work out the fixes without applying them. |
+
+Returns: `{changed: [{id, kind, action, from, to}], skipped: [{id, kind, reason}], added: [plinth ids], remaining, summary}`
+
+## builds and regressions
+
+### `capture_build`
+
+Record a build for regression checks: render a fixed set of camera views through the screenshot path and profile each, then write builds/<label>/ with the PNGs and build.json (git commit, engine version, settings, entity counts, frame times). Default views: the current camera, four sides and a top view of the scene's centre; capture later builds with views_from so compare_builds lines them up. The camera and time of day are put back afterwards.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `label` | string | yes | Name of the build (folder name: letters, digits, _ - .). |
+| `views` | array | no | List of {name, camera: {x, y, z, yaw, pitch, look_at, body, lat, lon, alt}} (the screenshot camera fields). Default: made from the current scene. |
+| `views_from` | string | no | Reuse the views of this earlier build (for comparable captures). |
+| `bench_seconds` | number | no | Seconds of profiling spread over the views (default 2; 0 skips frame timing). Range 0 to 600. |
+| `time_of_day` | number | no | Hour for every view (default 12, so captures compare). Range 0 to 24. |
+| `width` | integer | no | Image width (default 1280). Range 64 to 7680. |
+| `height` | integer | no | Image height (default 720). Range 64 to 4320. |
+| `overwrite` | boolean | no | Replace an existing build with this label. |
+
+Returns: `{label, dir, views, perf: {mean_avg_ms}, git: {commit, branch, dirty}, entities, images: [{view, path}]}`
+
+### `compare_builds`
+
+Compare two captured builds view by view: image RMSE and SSIM, the share of changed pixels, a diff heatmap PNG per view (in builds/<b>/diff_vs_<a>/), and frame times. Flags regressions over the thresholds; passed is true when there are none.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | The reference build's label. |
+| `b` | string | yes | The build to check against it. |
+| `thresholds` | object | no | {ssim_min: 0.97, rmse_max: 8 (0-255), perf_pct: 10, perf_min_ms: 0.5}: limits beyond which a view counts as a regression. |
+| `heatmaps` | boolean | no | Write diff heatmap PNGs (default true). |
+
+Returns: `{passed, regressions: [{view, kind: image|perf, message}], views: [{view, rmse, ssim, changed_pixels, heatmap, perf: {a_ms, b_ms, change_pct}}], perf, notes, images}`
+
+### `list_builds`
+
+Captured builds in builds/, oldest first, with commit, view count and mean frame time.
+
+No parameters.
+
+Returns: `{builds: [{label, unix_time, commit, dirty, views, mean_avg_ms, entities, gpu}]}`
+
+## assets
+
+### `asset_roots`
+
+List, add or remove the folders of the asset library (local folders, mapped drives such as Z:\Assets, or UNC shares such as \\server\share\assets; network roots are allowed because you configure them). Also sets the optional embeddings endpoint and the Blender path. Stored in assets/asset_roots.json. Changes no world state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `add` | string | no | Folder to add as a root. |
+| `remove` | string | no | Root path or name to remove. |
+| `name` | string | no | With add: a short name for the root. |
+| `licence` | string | no | With add: licence for everything under the root unless a file says otherwise (e.g. CC0, 'Synty EULA'). |
+| `origin` | string | no | With add: where the assets came from (store, author, marketplace). |
+| `embeddings_url` | string | no | OpenAI-compatible embeddings endpoint, e.g. http://max-ai:8080/v1/embeddings (llama-server). "" turns it off (the default). |
+| `embeddings_model` | string | no | Model name sent to the embeddings endpoint. |
+| `blender` | string | no | Path to the Blender executable used to convert FBX, USD and .blend files. Default: found on PATH. |
+
+Returns: `{roots: [{path, name, licence, origin, reachable, indexed}], embeddings_url, blender}`
+
+### `index_assets`
+
+Index the asset library in a background thread (frames keep running): kind, format, size, content hash, mesh stats (vertices, triangles, materials, bounds, units, up axis, bones, clips), texture stats (resolution, channels, PBR role), audio stats, tags and licence. Incremental: unchanged files (same size and modified time) are kept. Returns a job id at once; asset_info {} or index_assets {status: true} shows progress.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | string | no | Only this root (path or name). Default: every root. |
+| `full` | boolean | no | Re-read every file, not only new and changed ones. |
+| `wait` | boolean | no | Run to the end before replying (for scripts and small libraries). |
+| `status` | boolean | no | Only report the current job's progress. |
+| `cancel` | boolean | no | Stop the running job (what it finished is kept). |
+
+Returns: `{job, state, files_found, processed, reused, analysed, removed, errors, assets}`
+
+### `search_assets`
+
+Search the asset index by meaning, offline: words in names, folders and tags with stemming and a built-in concept table (store = shop = market, fridge = refrigerator = cooler, car = vehicle = sedan, era and condition words), BM25 ranking, plus optional embeddings. A query with commas or 'and' is split into groups that share their style words ('weathered American convenience stores, refrigerated displays and period vehicles'). like: path finds similar assets. Each result says why it matched.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string | no | What to find, in words. |
+| `like` | string | no | Path or id of an asset: find similar ones instead. |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Results to return (default 20, per group for split queries). Range 1 to 500. |
+| `filters` | object | no | {min_tris, max_tris, has_skeleton, has_animation, licence, origin, format, root, pbr_role, min_size, max_size (largest dimension in metres)}. |
+
+Returns: `{results: [{id, path, name, kind, score, why, ...}], groups?: [{clause, results}]}`
+
+### `asset_info`
+
+Everything known about one asset (index record, licence, import sidecar, cached thumbnail), read fresh from the file. Without path or id: the index summary (assets per kind, roots) and the progress of a running index job.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | no | Asset file path. |
+| `id` | string | no | Asset id from search_assets. |
+
+Returns: `{asset, licence, sidecar?, thumbnail?} or {assets, kinds, roots, job}`
+
+### `import_asset`
+
+Copy or convert an asset into the project (assets/imported/<name>/): glTF/GLB are copied (with their buffers and images), OBJ is converted to GLB, FBX/USD/.blend/DAE are converted through Blender when it is installed. Fixes units to metres (from metadata, or from the size: a 180 m chair is in centimetres) and the up axis to +Y, writes a neutral PBR material description and an .asset.json sidecar (source, licence, scale, LODs, collision). Returns a mesh path that spawn_entity accepts.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Source file (inside a root or local). |
+| `dest` | string | no | Destination folder (default assets/imported/<name>). |
+| `name` | string | no | Name of the imported asset (default: the file name). |
+| `scale` | number | no | Scale to metres, e.g. 0.01 for centimetres. Default: detected. Range 0.000001 to 1000000. |
+| `units` | string | no | Source units instead of a scale. auto (default) detects them. One of: auto, m, cm, mm, in, ft. |
+| `up_axis` | string | no | Source up axis. Default: detected (glTF is +Y). One of: y, z, -y, -z, x, -x. |
+| `generate` | object | no | {lods: true\|[ratios], collision: box\|convex\|convex_decomp\|trimesh, thumbnail: true\|size}. |
+| `compress_textures` | boolean | no | Also write BC7 (colour) / BC5 (normal maps) DDS files with mipmaps next to the textures. |
+| `overwrite` | boolean | no | Replace an earlier import of the same name. |
+
+Returns: `{mesh, dir, sidecar, scale, up_axis, materials, lods?, collision?, thumbnail?}`
+
+### `generate_lods`
+
+Make levels of detail for a glTF/GLB/OBJ mesh with meshoptimizer: one GLB per level (<name>_lod1.glb ...) with triangle counts, error and the screen size (fraction of screen height) below which to switch.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `levels` | integer | no | Number of reduced levels (default 3). Range 1 to 8. |
+| `ratios` | array | no | Triangle ratios per level, e.g. [0.5, 0.25, 0.1]. Overrides levels. |
+| `out` | string | no | Output folder (default: next to the mesh). |
+
+Returns: `{lods: [{level, path, triangles, ratio, error, screen_size}]}`
+
+### `generate_collision`
+
+Make a collision shape for a mesh: box (bounds), convex (one hull), convex_decomp (V-HACD, several hulls for concave things) or trimesh (welded triangles, for static scenery). Written as <name>.collision.json.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `kind` | string | no | Shape kind (default convex). One of: box, convex, convex_decomp, trimesh. |
+| `max_hulls` | integer | no | convex_decomp: most hulls (default 16). Range 1 to 256. |
+| `resolution` | integer | no | convex_decomp: voxel resolution (default 64). Range 16 to 256. |
+| `out` | string | no | Output .json path (default next to the mesh). |
+
+Returns: `{kind, path, hulls|half_extents|triangles, ...}`
+
+### `asset_thumbnail`
+
+A PNG preview of a model (software-rendered 3/4 view with vertex and base colours) or a texture, cached in assets/thumbs/. Returned as an image over MCP.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (model or image). |
+| `size` | integer | no | Square size in pixels (default 256). Range 32 to 1024. |
+| `refresh` | boolean | no | Render again even if cached. |
+
+Returns: `{path, cached, width, height}`
+
+### `find_duplicates`
+
+Find duplicate assets in the index: exact (same content hash and size) and near (same geometry counts and bounds, or the same name with a copy/version suffix and similar size).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | string | no | Only this root (path or name). |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Most groups to return (default 100). Range 1 to 10000. |
+
+Returns: `{exact: [{hash, files, bytes_wasted}], near: [{reason, files}], wasted_bytes}`
+
+### `asset_license`
+
+Read or record where an asset came from and its licence. Reads licence files beside the asset, the root's licence and known stores (Kenney, Quaternius, Poly Haven, ambientCG: CC0; Mixamo; Synty; Megascans...). set writes a record to assets/licences.json (the library itself is never written).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (or a folder: applies to everything under it). |
+| `set` | object | no | {licence, origin, author, source (URL), notes, confirmed} to record. |
+
+Returns: `{path, licence, origin, author, source, notes, confirmed, from}`
+
+### `check_skeleton`
+
+Compare two skeletons (glTF/GLB files, or bone lists) for animation retargeting: rig type (Mixamo, UE5/Quaternius, Rigify, Unity humanoid...), bones mapped to a common humanoid set, missing and extra bones, hierarchy differences, and whether clips from one will play on the other.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | First file (path or id), e.g. the character. |
+| `b` | string | yes | Second file (path or id), e.g. the animation source. |
+
+Returns: `{compatible, rig_a, rig_b, exact_matches, mapped, missing_in_a, missing_in_b, hierarchy_mismatches, mapping}`
+
+## studio
+
+### `studio`
+
+Open or close Autbot Studio, the visual editor in the game window (F1), and set its options. Every edit the Studio makes is an ordinary tool call, so agents and people edit the same way. Returns the same as studio_state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open` | boolean | no | Open (true) or close (false) the editor. Closing puts the camera back where the player was. |
+| `play` | boolean | no | Play in the editor: hide the panels and let the player walk from the editor camera's spot (Esc returns). |
+| `select` | array | no | Entity ids to select (empty to clear). |
+| `frame` | boolean | no | Move the editor camera to frame the selection. |
+| `gizmo` | string | no | Gizmo tool. One of: translate, rotate, scale. |
+| `space` | string | no | Gizmo axes. One of: world, local. |
+| `snap` | boolean | no | Snap gizmo moves, turns and scales. |
+| `snap_move` | number | no | Move snap step in metres. Range 0.001 to 1000. |
+| `snap_angle` | number | no | Rotation snap step in degrees. Range 0.1 to 180. |
+| `grid` | boolean | no | Draw the ground grid. |
+| `colliders` | boolean | no | Draw collider boxes (green static, orange dynamic). |
+| `bounds` | boolean | no | Draw every entity's bounding box. |
+| `top_view` | boolean | no | Show the second, top-down view. |
+| `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
+| `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+### `studio_state`
+
+What Autbot Studio shows: whether it is open (and in a window), play-in-editor, the selection, gizmo and snapping, panels, overlays and the editor camera.
+
+No parameters.
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+## cinematics
+
+### `cutscene_create`
+
+Create an empty cutscene (a sequence) and save it as cinematics/<name>.json. Add tracks and keys with cutscene_add_track / cutscene_add_key, or write the whole JSON with cutscene_set, or build one from a shot list with create_cutscene.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Name: letters, digits, '_' or '-'. |
+| `duration` | number | yes | Seconds. Range 0.1 to 3600. |
+| `fps` | number | no | Frames per second (default 24). Range 1 to 240. |
+| `letterbox` | number | no | Letterbox aspect ratio, e.g. 2.39; 0 = none. Range 0 to 4. |
+
+Returns: `{name, duration, fps, path}`
+
+### `cutscene_get`
+
+A cutscene's whole sequence as JSON (the format of cinematics/<name>.json), or with summary: true just its tracks and counts.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `summary` | boolean | no | Only the tracks and counts. |
+
+Returns: `sequence | {name, duration, cameras, cuts, actors, dialogue...}`
+
+### `cutscene_list`
+
+Every cutscene (in memory and in cinematics/), with its length and track counts, and the one playing.
+
+No parameters.
+
+Returns: `{cutscenes: [{name, duration, ...}], playing}`
+
+### `cutscene_delete`
+
+Delete a cutscene (from memory and cinematics/).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+
+Returns: `{deleted}`
+
+### `cutscene_set`
+
+Replace a cutscene with a whole sequence object (see docs/CINEMATICS.md for the format). Dialogue lines that have no timing yet are timed by the voice director.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `sequence` | object | yes | The sequence: {duration, fps, letterbox, cameras, cuts, actors, dialogue, lights, environment, music, sfx, events, markers}. |
+
+Returns: `{name, timed_lines, issues}`
+
+### `cutscene_add_track`
+
+Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | camera, actor or light. One of: camera, actor, light. |
+| `track` | object | yes | The track's fields (see the description). |
+
+Returns: `{name, kind, tracks}`
+
+### `cutscene_add_key`
+
+Add a key to a track. kind camera (target: camera name; key {t, position, look_at | yaw/pitch, roll, focal_mm, sensor_mm, aperture, focus_distance, ease}), cut ({t, camera, transition: cut|dissolve|fade_to_black|whip, duration}), actor (target: entity id or name; channel transform {t, position, rotation} | animation {t, clip, speed, once, blend} | look_at {t, entity | point, weight} | expression {t, weights: {smile: 0.6}}), light (target: entity; {t, color, brightness, range}), environment ({t, values: {time_of_day, fog_density, cloud_cover, rain, snow, wind}, weather}), music ({t, action: cue|stop|intensity, cue, intensity, fade}), sfx ({t, sound, position, volume}), event ({t, kind: emit|command, name, data}), marker ({t, name}). Keys may come in any order.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | Track kind. One of: camera, cut, actor, light, environment, music, sfx, event, marker. |
+| `target` | any | no | The camera name, or the actor's / light's entity (id or name). |
+| `channel` | string | no | For actor keys: transform, animation, look_at or expression. One of: transform, animation, look_at, expression. |
+| `key` | object | yes | The key (see the description). |
+
+Returns: `{name, kind, keys}`
+
+### `cutscene_remove_key`
+
+Remove a key: by its index in the (time-sorted) track, or the key nearest to t. Same kind / target / channel as cutscene_add_key.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | Track kind. One of: camera, cut, actor, light, environment, music, sfx, event, marker. |
+| `target` | any | no | The camera name, or the actor's / light's entity. |
+| `channel` | string | no | For actor keys: transform, animation, look_at or expression. One of: transform, animation, look_at, expression. |
+| `index` | integer | no | Index of the key. Minimum 0. |
+| `t` | number | no | Remove the key nearest this time instead. Minimum 0. |
+
+Returns: `{name, removed_t, keys}`
+
+### `cutscene_play`
+
+Play a cutscene: it takes the camera (the player's view and controls come back when it ends), moves actors, changes lights and the environment, plays dialogue with subtitles, music cues and sounds, and raises cutscene_started, cutscene_line, cutscene_cut, cutscene_marker and cutscene_finished events. The player skips with Esc, Enter or pad east (action skip_cutscene). Use step to advance time deterministically.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `from` | number | no | Start time in seconds. Minimum 0. |
+| `rate` | number | no | Speed (1 = real time, 0.5 slow motion, negative backwards). Range -8 to 8. |
+| `loop` | boolean | no | Start again at the end. |
+| `timeline` | boolean | no | Show the editor timeline strip (tracks, keys, cuts, playhead, current shot). |
+
+Returns: `{playing, duration, from, rate, loop}`
+
+### `cutscene_stop`
+
+Stop the cutscene: the camera goes back to the player. With restore: true actors, lights and environment go back to how they were before it started.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `restore` | boolean | no | Put back what the cutscene moved and changed. |
+
+Returns: `{stopped}`
+
+### `cutscene_pause`
+
+Pause or resume the cutscene (it keeps the camera while paused). Without 'paused' it toggles.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `paused` | boolean | no | true pauses, false resumes. |
+
+Returns: `{paused, t}`
+
+### `cutscene_seek`
+
+Scrub the playing (or paused) cutscene to a time, or step whole frames (frames: 1 is the next frame at the sequence's fps). Nothing fires on a seek; dialogue after the new time plays again when reached.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `t` | number | no | Time in seconds. Minimum 0. |
+| `frames` | integer | no | Step this many frames from the current time (negative goes back). Range -100000 to 100000. |
+
+Returns: `{t, frame}`
+
+### `cutscene_state`
+
+What the cutscene shows now: time, frame, active camera and the evaluated camera (position, direction, focal length, field of view, aperture, focus distance and depth-of-field limits), the transition, fade, subtitle, each actor (position, animation, look-at, expression weights, viseme weights), lights, environment, music. Use it to check a cutscene without watching it.
+
+No parameters.
+
+Returns: `{active, playing, name, t, duration, active_camera, camera, dof, subtitle, actors, ...}`
+
+### `cutscene_preview`
+
+Look at a cutscene without playing it: seek to t (or each of times) and take a screenshot from the cutscene camera, with letterbox and subtitles (and the timeline strip with timeline: true). Returns the images. The cutscene is left stopped afterwards unless it was already playing.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `t` | number | no | Time in seconds (default 0). Minimum 0. |
+| `times` | array | no | Several times; one image each. |
+| `path` | string | no | Image path (.png/.jpg); with several times _<i> is added before the extension. |
+| `width` | integer | no | Pixels (default 1280). Range 64 to 7680. |
+| `height` | integer | no | Pixels (default 720). Range 64 to 4320. |
+| `timeline` | boolean | no | Draw the editor timeline strip. |
+
+Returns: `{images: [{t, path, camera, subtitle}]}`
+
+### `cutscene_validate`
+
+Check a cutscene against the world: missing entities, keys outside its length, cuts to cameras that do not exist, a speaker with overlapping lines, cameras below the terrain, untimed dialogue, bad colours, weather or settings. With fix: true untimed lines are timed first.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `fix` | boolean | no | Time untimed dialogue lines first. |
+
+Returns: `{ok, errors, warnings, issues: [{level, track, message}]}`
+
+### `create_cutscene`
+
+Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand, each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Cutscene name (default 'shots'). |
+| `shots` | array | yes | The shots (see the description). |
+
+Returns: `{name, duration, shots, dialogue, issues}`
+
+## voice
+
+### `voice_profile_set`
+
+Create or change a voice profile (saved as voices/<name>.json). Fields: apparent_age, timbre (feminine|masculine|neutral), pitch_base (Hz, 0 = from age and timbre), pitch_range (semitones), personality, texture {breathiness, roughness, nasality} (0..1), pace_wpm, emotional_baseline, baseline_intensity, stress_response {description, pace, pitch, range, energy, roughness}, relationships {name: text}, pronunciations {word: "ARPABET"}, notes. Fields not given keep their value.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name (usually the character's). |
+| `profile` | object | yes | The fields to set. |
+
+Returns: `{name, profile, pitch_hz}`
+
+### `voice_profile_get`
+
+A voice profile (a default one if none is saved under that name, with exists: false).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name. |
+
+Returns: `{name, exists, profile, pitch_hz, emotions}`
+
+### `voice_profile_list`
+
+Every saved voice profile with its age, timbre, pitch and pace.
+
+No parameters.
+
+Returns: `{voices: [{name, apparent_age, timbre, pitch_hz, pace_wpm, personality}]}`
+
+### `voice_profile_delete`
+
+Delete a voice profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name. |
+
+Returns: `{deleted}`
+
+### `dialogue_line_set`
+
+Add or change a dialogue line of a cutscene. The voice director times it (words and phonemes from the text, the voice's pace and the direction), regenerates its lip sync and subtitles, and ripples the sequence: when an existing line gets longer or shorter, every later key, cut, line and event moves by the difference.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id (unique in the cutscene). |
+| `speaker` | string | no | Who speaks (matches an actor track's speaker for lip sync). |
+| `text` | string | no | What they say. |
+| `voice` | string | no | Voice profile (default: the speaker's name). |
+| `start` | number | no | Seconds from the start of the cutscene. Minimum 0. |
+| `after` | string | no | Start when this line ends (plus gap). |
+| `gap` | number | no | Seconds after 'after' (default 0.3; negative overlaps). Range -10 to 10. |
+| `audio` | string | no | A recorded take (.wav): words are aligned to it; "" goes back to the built-in voice. |
+| `direction` | object | no | Direction (see direct_performance). |
+| `ripple` | boolean | no | Move later keys by the change in length (default true). |
+
+Returns: `{line, start, duration, delta, rippled_keys, words}`
+
+### `direct_performance`
+
+Direct how a line is performed: emotion (neutral, happy, sad, angry, afraid, tender, sarcastic, tired, excited, surprised, stern, warm, worried, amused, whisper), intensity, emphasis [words], pauses [{after_word, seconds}], breaths [word indices], laughter [{after_word, seconds}], interruption {cut_at_word, overlap_previous}, pace, pitch (semitones). takes: N renders N seeded takes and reports each (select_take picks one). The line is re-timed and the sequence ripples.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `line` | string | yes | Line id. |
+| `emotion` | string | no | The emotion. One of: neutral, happy, sad, angry, afraid, tender, sarcastic, tired, excited, surprised, stern, warm, worried, amused, whisper, composed. |
+| `intensity` | number | no | 0..1. Range 0 to 1. |
+| `emphasis` | array | no | Words to stress. |
+| `pauses` | array | no | [{after_word, seconds}]. |
+| `breaths` | array | no | Word indices to breathe before. |
+| `laughter` | array | no | [{after_word, seconds}]. |
+| `interruption` | object | no | {cut_at_word: N (cut off after N words), overlap_previous: seconds}. |
+| `pace` | number | no | Tempo multiplier. Range 0.25 to 4. |
+| `pitch` | number | no | Semitones. Range -12 to 12. |
+| `takes` | integer | no | Render this many takes (1..8) and report them. Range 1 to 8. |
+
+Returns: `{line, direction, duration, delta, takes: [{take, duration, pitch_hz}]}`
+
+### `select_take`
+
+Choose which seeded take of a line is used (takes differ a little in tempo, pitch and accents). The line is re-timed and the sequence ripples.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `line` | string | yes | Line id. |
+| `take` | integer | yes | Take number (0 = the plain reading). Range 0 to 1000. |
+
+Returns: `{line, take, duration, delta}`
+
+### `dialogue_preview`
+
+A line as the voice director performs it: duration, words and phoneme timings, pitch range, the viseme sequence and audio levels. Plays it (at the speaker if it is placed) unless play: false.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+| `play` | boolean | no | Play the audio (default true). |
+
+Returns: `{line, duration, words, phonemes, pitch_hz, visemes, audio}`
+
+### `generate_facial_animation`
+
+Write a line's lip sync (viseme weight curves at 30 fps, from its phonemes with coarticulation) and basic expression curves (the emotion's pose easing in and out, blinks) into the speaking actor's track. The engine has no morph targets yet: the weights are in cutscene_state and the Rust API cinematic::facial_weights for a facial rig to bind.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+
+Returns: `{line, actor, frames, fps, expression, pose, blinks, viseme_share}`
+
+### `export_dialogue_wav`
+
+Write a line's audio (mono, 48 kHz, 16-bit) to a .wav file.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+| `path` | string | yes | File ending in .wav. |
+
+Returns: `{path, seconds, samples}`
 

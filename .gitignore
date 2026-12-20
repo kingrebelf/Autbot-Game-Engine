@@ -11,6 +11,10 @@ autbot_crash.log
 !docs/images/*.png
 !assets/earth/*.png
 !docs/images/*.jpg
+!docs/images/cinematic/
+!docs/images/cinematic/*.png
+!docs/images/audio/
+!docs/images/audio/*.png
 
 # Engine branding (splash screen, logo, icon) is part of the repository.
 !assets/branding/
@@ -18,3 +22,13 @@ autbot_crash.log
 
 # Built engine copied next to play.sh on Linux and macOS.
 /autbot
+
+# Build captures (capture_build / compare_builds).
+/builds/
+
+# Asset Manager: machine-specific roots, the index and generated files
+assets/asset_roots.json
+assets/index.jsonl
+assets/index.emb
+assets/thumbs/
+assets/imported/
