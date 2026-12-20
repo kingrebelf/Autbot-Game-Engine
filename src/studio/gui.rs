@@ -605,7 +605,8 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     let fresh = Fields::from_entity(src);
     // reload when another entity is selected or the entity changed elsewhere (an agent, a script) and the
     // person is not in the middle of editing it
-    let editing = ui.ctx().egui_wants_keyboard_input() || ui.ctx().egui_is_using_pointer();
+    // (a gizmo drag in the view also "uses the pointer", but then the fields should follow the entity live)
+    let editing = ui.ctx().egui_wants_keyboard_input() || (ui.ctx().egui_is_using_pointer() && st.drag.is_none());
     let reload = match &st.insp {
         None => true,
         Some((_, orig)) => orig.id != fresh.id || (!editing && *orig != fresh),
