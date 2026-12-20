@@ -214,5 +214,7 @@ end at a hard edge and the far towers are missing; now (right) the cubes thin ou
 
 **Ray tracing.** The TLAS takes the entities that cast a cascade shadow or stand within `rt_distance`, the largest on
 screen first, at most 65,536 (`raytrace::RT_ENTITY_BUDGET`), so a dense city cannot crowd plants and terrain out of
-its 262,144 instances. The mesh arena keeps CPU copies of the meshes only when ray tracing is on (the BLAS builder
-reads the triangles to leave cut-out leaves out), and a growth or a freed range rebuilds the entity BLASes.
+its 262,144 instances. The mesh arena always keeps CPU copies of the meshes (the BLAS builder reads the triangles to
+leave cut-out leaves out; glass detection, the texture streamer's material lists, Studio picking and placement read
+them too), and a growth or a freed range rebuilds the entity BLASes. What is worked out per mesh (glass, textured
+materials) is keyed by its range and dropped when the range is freed, since ranges are reused.

@@ -1,0 +1,839 @@
+{
+ "_about": "City districts for plan_city. Each kind is planned as a settlement of its own (settlement kind, wealth and population below, then 'rules' deep-merged), with its homes ('housing', for every wealth tier) and workplaces ('workplaces', a share of the plots) replaced by the district's. 'civic' keeps only the listed civic buildings of the resolved rules ([] = none, absent = all); 'landmarks' replaces the landmark list. 'ring' says where the district goes: core (the centre), inner, outer or edge. 'by_era' blocks (picked through 'era_blocks') replace fields for older eras. 'max_workplaces' caps the count (0 = none).",
+ "era_blocks": {
+  "prehistoric": "ancient",
+  "ancient": "ancient",
+  "medieval": "medieval",
+  "early_modern": "medieval",
+  "industrial": "industrial"
+ },
+ "kinds": {
+  "downtown": {
+   "label": "Downtown",
+   "keywords": [
+    "downtown",
+    "financial",
+    "cbd",
+    "business district",
+    "city centre",
+    "city center",
+    "core",
+    "skyline"
+   ],
+   "names": [
+    "Downtown",
+    "Financial District",
+    "City Centre",
+    "Midtown"
+   ],
+   "ring": "core",
+   "settlement": "city",
+   "wealth": "affluent",
+   "population": 3000,
+   "workplace_share": 0.65,
+   "workplaces": {
+    "office_tower": 3,
+    "office_block": 3,
+    "skyscraper": 1,
+    "hotel": 0.6,
+    "restaurant": 0.6,
+    "bank_hall": 0,
+    "parking_garage": 0.4
+   },
+   "prefers": {
+    "centre": 1.0,
+    "main_street": 0.8
+   },
+   "housing": {
+    "apartment_block": 1,
+    "highrise_residential": 1.2
+   },
+   "civic": [
+    "town_hall",
+    "police_station",
+    "post_office",
+    "library",
+    "metro_station"
+   ],
+   "landmarks": [
+    {
+     "building": "skyscraper",
+     "min_population": 0,
+     "chance": 1,
+     "max": 2,
+     "placement": "centre"
+    }
+   ],
+   "rules": {
+    "roads": {
+     "pattern": "grid",
+     "grid_spacing_m": [
+      90,
+      120
+     ],
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 160
+    },
+    "layout": {
+     "frontage_m": [
+      24,
+      40
+     ],
+     "depth_m": [
+      30,
+      50
+     ],
+     "setback_front_m": [
+      1,
+      3
+     ],
+     "max_coverage": 0.75,
+     "centre": "plaza",
+     "centre_size_m": [
+      50,
+      70
+     ]
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "workplaces": {
+      "taberna": 3,
+      "basilica": 0.3,
+      "thermae": 0.3
+     },
+     "housing": {
+      "insula": 1,
+      "domus": 0.3
+     },
+     "landmarks": [
+      {
+       "building": "temple_classical",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
+      }
+     ]
+    },
+    "medieval": {
+     "workplaces": {
+      "guildhall": 1,
+      "market_hall": 1,
+      "inn": 1,
+      "merchant_house": 2
+     },
+     "housing": {
+      "burgage_house": 1,
+      "merchant_house": 0.5
+     },
+     "landmarks": [
+      {
+       "building": "cathedral",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
+      }
+     ]
+    },
+    "industrial": {
+     "workplaces": {
+      "office_block": 2,
+      "hotel": 0.5,
+      "pub": 1,
+      "shop_house": 2
+     },
+     "housing": {
+      "tenement": 1,
+      "townhouse_georgian": 0.5
+     },
+     "landmarks": [
+      {
+       "building": "town_hall",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
+      }
+     ]
+    }
+   }
+  },
+  "residential": {
+   "label": "Residential neighbourhood",
+   "keywords": [
+    "residential",
+    "neighbourhood",
+    "neighborhood",
+    "housing",
+    "homes",
+    "suburb",
+    "suburbs"
+   ],
+   "names": [
+    "Oak Hill",
+    "Westside",
+    "Maple Park",
+    "Northfield",
+    "Elm Grove",
+    "Southgate",
+    "Brookside",
+    "Riverside Heights"
+   ],
+   "ring": "inner",
+   "settlement": "suburb",
+   "population": 2000,
+   "workplace_share": 0.06,
+   "workplaces": {
+    "shop_house": 2,
+    "restaurant": 1,
+    "clinic": 0.4,
+    "gas_station": 0.4
+   },
+   "prefers": {
+    "main_street": 1.0,
+    "centre": 0.4
+   },
+   "civic": [
+    "school",
+    "clinic",
+    "church_modern",
+    "fire_station",
+    "library",
+    "post_office",
+    "parish_church",
+    "chapel",
+    "mosque",
+    "buddhist_temple",
+    "hindu_temple"
+   ],
+   "landmarks": [],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ]
+    }
+   },
+   "by_era": {}
+  },
+  "industrial": {
+   "label": "Industrial estate",
+   "keywords": [
+    "industrial",
+    "factories",
+    "factory",
+    "warehouses",
+    "warehouse",
+    "rail yard",
+    "docks",
+    "industry"
+   ],
+   "names": [
+    "Ironworks",
+    "Riverside Industrial Estate",
+    "Eastport",
+    "The Yards",
+    "Foundry Row"
+   ],
+   "ring": "outer",
+   "settlement": "town",
+   "wealth": "working",
+   "population": 500,
+   "workplace_share": 0.85,
+   "workplaces": {
+    "warehouse": 4,
+    "factory": 3,
+    "rail_yard": 0.6,
+    "data_center": 0.4,
+    "gasometer": 0.3,
+    "gas_station": 0.3
+   },
+   "prefers": {
+    "centre": 0.2,
+    "main_street": 0.6
+   },
+   "housing": {
+    "terraced_house": 1,
+    "apartment_block": 0.3
+   },
+   "civic": [
+    "fire_station"
+   ],
+   "landmarks": [],
+   "rules": {
+    "roads": {
+     "pattern": "grid",
+     "grid_spacing_m": [
+      110,
+      150
+     ],
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 18
+    },
+    "layout": {
+     "frontage_m": [
+      30,
+      60
+     ],
+     "depth_m": [
+      45,
+      80
+     ],
+     "setback_front_m": [
+      4,
+      8
+     ],
+     "max_coverage": 0.65,
+     "centre": "none"
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "workplaces": {
+      "smithy": 2,
+      "granary_raised": 1,
+      "watermill": 0.5
+     },
+     "housing": {
+      "mudbrick_house": 1
+     }
+    },
+    "medieval": {
+     "workplaces": {
+      "smithy": 2,
+      "tithe_barn": 1,
+      "watermill": 1,
+      "windmill": 0.5
+     },
+     "housing": {
+      "cottage": 1
+     }
+    },
+    "industrial": {
+     "workplaces": {
+      "factory": 3,
+      "warehouse": 3,
+      "gasometer": 0.5,
+      "rail_yard": 0.5
+     },
+     "housing": {
+      "terraced_house": 1
+     }
+    }
+   },
+   "max_workplaces": 160
+  },
+  "waterfront": {
+   "label": "Waterfront and marina",
+   "keywords": [
+    "waterfront",
+    "marina",
+    "harbour",
+    "harbor",
+    "quay",
+    "port",
+    "seafront",
+    "boardwalk"
+   ],
+   "names": [
+    "The Waterfront",
+    "Harbourside",
+    "Marina Bay",
+    "The Quays"
+   ],
+   "ring": "water",
+   "needs_water": true,
+   "settlement": "town",
+   "wealth": "affluent",
+   "population": 1200,
+   "workplace_share": 0.35,
+   "workplaces": {
+    "marina": 1.5,
+    "restaurant": 2,
+    "hotel": 1,
+    "boathouse": 1,
+    "market_hall": 0.4
+   },
+   "prefers": {
+    "water": 1.4,
+    "centre": 0.2
+   },
+   "housing": {
+    "apartment_block": 1,
+    "townhouse_modern": 0.6
+   },
+   "civic": [],
+   "landmarks": [
+    {
+     "building": "lighthouse",
+     "min_population": 0,
+     "chance": 0.7,
+     "max": 1,
+     "placement": "waterfront"
+    }
+   ],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 70
+    },
+    "site": {
+     "water_weight": 3
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "workplaces": {
+      "taberna": 2,
+      "boathouse": 1
+     },
+     "housing": {
+      "insula": 1
+     },
+     "landmarks": [
+      {
+       "building": "lighthouse_ancient",
+       "min_population": 0,
+       "chance": 0.7,
+       "max": 1,
+       "placement": "waterfront"
+      }
+     ]
+    },
+    "medieval": {
+     "workplaces": {
+      "inn": 1,
+      "boathouse": 2,
+      "market_hall": 0.5
+     },
+     "housing": {
+      "cottage": 1,
+      "burgage_house": 1
+     }
+    },
+    "industrial": {
+     "workplaces": {
+      "warehouse": 2,
+      "boathouse": 1,
+      "pub": 1
+     },
+     "housing": {
+      "terraced_house": 1
+     }
+    }
+   }
+  },
+  "shopping": {
+   "label": "Shopping district",
+   "keywords": [
+    "shopping",
+    "shops",
+    "retail",
+    "mall",
+    "high street",
+    "market"
+   ],
+   "names": [
+    "The Mall",
+    "Market Quarter",
+    "High Street",
+    "Commerce Park"
+   ],
+   "ring": "inner",
+   "settlement": "town",
+   "wealth": "middle",
+   "population": 700,
+   "workplace_share": 0.7,
+   "workplaces": {
+    "shop_house": 3,
+    "supermarket": 1,
+    "shopping_mall": 0.5,
+    "restaurant": 1.5,
+    "cinema": 0.4,
+    "parking_garage": 0.5
+   },
+   "prefers": {
+    "main_street": 1.0,
+    "centre": 0.8
+   },
+   "housing": {
+    "apartment_block": 1
+   },
+   "civic": [
+    "post_office",
+    "bus_station"
+   ],
+   "landmarks": [
+    {
+     "building": "shopping_mall",
+     "min_population": 0,
+     "chance": 1,
+     "max": 1,
+     "placement": "centre"
+    }
+   ],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 60
+    },
+    "layout": {
+     "frontage_m": [
+      16,
+      40
+     ],
+     "depth_m": [
+      30,
+      60
+     ],
+     "max_coverage": 0.7,
+     "centre": "plaza"
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "workplaces": {
+      "taberna": 4
+     },
+     "housing": {
+      "insula": 1
+     },
+     "landmarks": [
+      {
+       "building": "basilica",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
+      }
+     ]
+    },
+    "medieval": {
+     "workplaces": {
+      "market_hall": 1,
+      "inn": 1,
+      "souk_shop": 2,
+      "burgage_house": 2
+     },
+     "housing": {
+      "burgage_house": 1
+     },
+     "landmarks": [
+      {
+       "building": "market_hall",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
+      }
+     ]
+    },
+    "industrial": {
+     "workplaces": {
+      "shop_house": 4,
+      "pub": 1,
+      "market_hall": 0.5
+     },
+     "housing": {
+      "terraced_house": 1
+     },
+     "landmarks": []
+    }
+   }
+  },
+  "parks": {
+   "label": "Parks and recreation",
+   "keywords": [
+    "park",
+    "parks",
+    "recreation",
+    "green",
+    "gardens",
+    "sports"
+   ],
+   "names": [
+    "Central Park",
+    "Victoria Park",
+    "Riverside Park",
+    "The Commons"
+   ],
+   "ring": "inner",
+   "settlement": "village",
+   "wealth": "middle",
+   "population": 200,
+   "workplace_share": 0.85,
+   "workplaces": {
+    "city_park": 3,
+    "sports_ground": 1.2,
+    "restaurant": 0.3
+   },
+   "prefers": {
+    "water": 0.4,
+    "quiet": 0.6
+   },
+   "housing": {
+    "townhouse_modern": 1
+   },
+   "civic": [],
+   "landmarks": [
+    {
+     "building": "stadium",
+     "min_population": 0,
+     "chance": 0.5,
+     "max": 1,
+     "placement": "edge"
+    }
+   ],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ],
+     "pattern": "organic"
+    },
+    "population": {
+     "density_per_ha": 14
+    },
+    "layout": {
+     "frontage_m": [
+      60,
+      110
+     ],
+     "depth_m": [
+      60,
+      110
+     ],
+     "max_coverage": 0.9,
+     "centre": "green"
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "workplaces": {
+      "city_park": 2,
+      "greek_theatre": 0.3
+     },
+     "housing": {
+      "domus": 1
+     },
+     "landmarks": []
+    },
+    "medieval": {
+     "workplaces": {
+      "city_park": 2
+     },
+     "housing": {
+      "cottage": 1
+     },
+     "landmarks": []
+    }
+   },
+   "max_workplaces": 24
+  },
+  "rural": {
+   "label": "Rural fringe and farms",
+   "keywords": [
+    "rural",
+    "farms",
+    "farm",
+    "farmland",
+    "countryside",
+    "fringe",
+    "agricultural"
+   ],
+   "names": [
+    "Greenacres",
+    "Mill Farm",
+    "The Fringe",
+    "Hollow Fields"
+   ],
+   "ring": "edge",
+   "settlement": "village",
+   "wealth": "working",
+   "population": 300,
+   "workplace_share": 0.3,
+   "workplaces": {
+    "barn": 3,
+    "tithe_barn": 0.5,
+    "windmill": 0.2
+   },
+   "prefers": {
+    "quiet": 0.5
+   },
+   "civic": [],
+   "landmarks": [],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 6
+    }
+   },
+   "by_era": {}
+  },
+  "construction": {
+   "label": "Construction zone",
+   "keywords": [
+    "construction",
+    "building site",
+    "development",
+    "redevelopment",
+    "cranes"
+   ],
+   "names": [
+    "New Quarter",
+    "Development Zone",
+    "The Works"
+   ],
+   "ring": "inner",
+   "settlement": "town",
+   "wealth": "middle",
+   "population": 500,
+   "workplace_share": 0.55,
+   "workplaces": {
+    "construction_site": 3,
+    "office_block": 0.5
+   },
+   "prefers": {
+    "centre": 0.5,
+    "main_street": 0.5
+   },
+   "housing": {
+    "apartment_block": 1
+   },
+   "civic": [],
+   "landmarks": [],
+   "rules": {
+    "roads": {
+     "pattern": "grid",
+     "exits": [
+      0,
+      0
+     ]
+    },
+    "population": {
+     "density_per_ha": 60
+    },
+    "layout": {
+     "frontage_m": [
+      24,
+      40
+     ],
+     "depth_m": [
+      30,
+      50
+     ],
+     "max_coverage": 0.7
+    }
+   },
+   "by_era": {},
+   "max_workplaces": 30
+  },
+  "airport": {
+   "label": "Airport",
+   "keywords": [
+    "airport",
+    "airfield",
+    "aerodrome",
+    "runway"
+   ],
+   "names": [
+    "City Airport",
+    "International Airport",
+    "Airfield"
+   ],
+   "ring": "edge",
+   "optional": true,
+   "settlement": "town",
+   "wealth": "middle",
+   "population": 150,
+   "workplace_share": 0.9,
+   "workplaces": {
+    "hangar": 2,
+    "airport_terminal": 0.5,
+    "warehouse": 1,
+    "parking_garage": 0.3
+   },
+   "prefers": {
+    "centre": 0.6
+   },
+   "housing": {
+    "motel": 0,
+    "apartment_block": 1
+   },
+   "civic": [
+    "fire_station"
+   ],
+   "landmarks": [
+    {
+     "building": "regional_airport",
+     "min_population": 0,
+     "chance": 1,
+     "max": 1,
+     "placement": "outside"
+    }
+   ],
+   "rules": {
+    "roads": {
+     "exits": [
+      0,
+      0
+     ],
+     "pattern": "grid"
+    },
+    "population": {
+     "density_per_ha": 10
+    },
+    "layout": {
+     "frontage_m": [
+      40,
+      70
+     ],
+     "depth_m": [
+      50,
+      90
+     ],
+     "max_coverage": 0.6,
+     "centre": "none"
+    }
+   },
+   "by_era": {
+    "ancient": {
+     "skip": true
+    },
+    "medieval": {
+     "skip": true
+    }
+   },
+   "max_workplaces": 24
+  }
+ }
+}

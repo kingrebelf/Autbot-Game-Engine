@@ -32,7 +32,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     let fl = m.tex2.y;
     o.valid = true;
     o.n = n_in;
-    o.alpha = 1.0;
+    o.alpha = m.base.a;
     o.cut = m.emissive.w;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
@@ -72,7 +72,9 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     }
     // normal map, in the frame the screen derivatives of position and uv give (no stored tangents)
     if (pbr_has(m.tex.y)) {
-        let t = pbr_at(m.tex.y, uv, dux, duy).xyz * 2.0 - 1.0;
+        // (x and y only: z is rebuilt, so two-channel BC5 maps work the same as RGB ones)
+        let txy = pbr_at(m.tex.y, uv, dux, duy).xy * 2.0 - 1.0;
+        let t = vec3f(txy, sqrt(max(1.0 - dot(txy, txy), 0.0)));
         let dp2perp = cross(dpy, n_in);
         let dp1perp = cross(n_in, dpx);
         let T = dp2perp * dux.x + dp1perp * duy.x;
@@ -87,4 +89,10 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         }
     }
     return o;
+}
+
+// A see-through material (glTF alphaMode BLEND, pbr.rs F_BLEND): the glass pass draws it (entity.wgsl fs_glass).
+fn pbr_blend(flags: u32) -> bool {
+    let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
+    return (pbr_mats[mi].tex2.y & 8u) != 0u;
 }

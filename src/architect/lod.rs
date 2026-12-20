@@ -1,0 +1,448 @@
+//! Building distance tiers: what a built place shows at each distance from the player.
+//!
+//! - beyond `cluster_m`: **cluster**. The buildings and street props of each 200 m block of a stored plan are
+//!   hidden and one merged proxy mesh (a box per building, in its colour) stands in for them.
+//! - `facade_m` .. `cluster_m`: **exterior**. The building-kit meshes as built.
+//! - `near_m` .. `facade_m`: **facade**. The same meshes; up close the kit's glass shows rooms behind it (interior
+//!   mapping in shaders/entity.wgsl, lamps on in some rooms after dark), which only reads at this range.
+//! - within `near_m` of a front door: **near**. The building's furnished interior (floorplan.rs: rooms, doors,
+//!   stairs, furniture, lights) is spawned inside the shell, nearest first, at most `max_interiors` at once, and
+//!   taken away again when the player walks off.
+//! - within `enter_m` of the door or inside the footprint: **inside**. The shell is hidden (and stops colliding)
+//!   so the player walks into the furnished rooms.
+//!
+//! Proxies and interiors are runtime only (tag `lod_transient`): scenes are saved without them.
+
+use super::agent;
+use super::settlement::Site;
+use crate::engine::Engine;
+use glam::{Vec2, Vec3};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LodSettings {
+    pub enabled: bool,
+    /// Interiors within this distance of a door.
+    pub near_m: f32,
+    /// Detailed facades (window interiors) within this distance.
+    pub facade_m: f32,
+    /// Blocks beyond this distance become merged cluster proxies.
+    pub cluster_m: f32,
+    /// Most interiors loaded at once.
+    pub max_interiors: usize,
+    /// Walking this close to a door (or inside the footprint) opens the shell.
+    pub enter_m: f32,
+    /// Side of the square blocks merged into one proxy.
+    pub block_m: f32,
+}
+
+impl Default for LodSettings {
+    fn default() -> Self {
+        LodSettings { enabled: true, near_m: 100.0, facade_m: 500.0, cluster_m: 2000.0, max_interiors: 3, enter_m: 6.0, block_m: 200.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    Inside,
+    Near,
+    Facade,
+    Exterior,
+    Cluster,
+}
+
+/// The representation for a building at `dist` metres (from its door for the near tiers).
+pub fn tier_for(dist: f32, s: &LodSettings) -> Tier {
+    if dist <= s.enter_m {
+        Tier::Inside
+    } else if dist <= s.near_m {
+        Tier::Near
+    } else if dist <= s.facade_m {
+        Tier::Facade
+    } else if dist <= s.cluster_m {
+        Tier::Exterior
+    } else {
+        Tier::Cluster
+    }
+}
+
+/// Which interiors to have loaded: the nearest candidates within `near_m`, at most `max_interiors`.
+pub fn pick_interiors<K: Clone>(cands: &[(K, f32)], s: &LodSettings) -> Vec<K> {
+    let mut c: Vec<&(K, f32)> = cands.iter().filter(|(_, d)| *d <= s.near_m).collect();
+    c.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    c.into_iter().take(s.max_interiors).map(|(k, _)| k.clone()).collect()
+}
+
+/// Buildings that get a streamed interior: kit-drawn boxes of a size whose furniture fits the entity budget.
+pub fn has_interior(b: &Site) -> bool {
+    let open = matches!(b.form.as_str(), "park" | "pitch" | "rail_yard" | "construction_site" | "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell" | "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "stone_circle" | "mound" | "pyramid" | "needle" | "tether");
+    !open && b.size[0] * b.size[1] * b.floors.max(1) as f32 <= 3000.0 && b.floors <= 6
+}
+
+struct Block {
+    centre: Vec2,
+    /// entities hidden when the block is clustered
+    ids: Vec<u32>,
+    proxy: Option<u32>,
+    clustered: bool,
+}
+
+struct Interior {
+    ids: Vec<u32>,
+    shell: Option<u32>,
+    shell_open: bool,
+    /// the shell's collider as built
+    shell_collider: bool,
+}
+
+#[derive(Default)]
+struct State {
+    settings: Option<LodSettings>,
+    generation: u64,
+    indexed: bool,
+    blocks: Vec<Block>,
+    /// (plan, site id) -> the building's entity
+    shells: HashMap<(String, usize), u32>,
+    interiors: BTreeMap<(String, usize), Interior>,
+    acc: f32,
+    last: Value,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut g = STATE.lock().unwrap();
+    f(g.get_or_insert_with(State::default))
+}
+
+fn settings(st: &State) -> LodSettings {
+    st.settings.clone().unwrap_or_default()
+}
+
+/// Called every frame from Engine::update; does its work four times a second.
+pub fn tick(e: &mut Engine, dt: f32) {
+    let run = with(|st| {
+        st.acc += dt;
+        if st.acc < 0.25 {
+            return false;
+        }
+        st.acc = 0.0;
+        true
+    });
+    if run {
+        update(e);
+    }
+}
+
+/// Remove entities by id (and free kit meshes nobody uses).
+fn remove(e: &mut Engine, ids: &HashSet<u32>) {
+    if ids.is_empty() {
+        return;
+    }
+    e.scripts.ctx.borrow_mut().entities.retain(|x| !ids.contains(&x.id));
+}
+
+/// Drop every proxy and interior (and show everything again).
+fn reset(e: &mut Engine, st: &mut State) {
+    let mut gone: HashSet<u32> = HashSet::new();
+    let mut show: HashSet<u32> = HashSet::new();
+    let mut collide: HashSet<u32> = HashSet::new();
+    for b in st.blocks.drain(..) {
+        gone.extend(b.proxy);
+        if b.clustered {
+            show.extend(b.ids);
+        }
+    }
+    for (_, it) in std::mem::take(&mut st.interiors) {
+        gone.extend(it.ids);
+        if let Some(s) = it.shell.filter(|_| it.shell_open) {
+            show.insert(s);
+            if it.shell_collider {
+                collide.insert(s);
+            }
+        }
+    }
+    {
+        let mut c = e.scripts.ctx.borrow_mut();
+        for x in c.entities.iter_mut() {
+            if show.contains(&x.id) {
+                x.hidden = false;
+            }
+            if collide.contains(&x.id) {
+                x.collider = true;
+            }
+        }
+    }
+    remove(e, &gone);
+    st.shells.clear();
+    st.indexed = false;
+}
+
+/// Group each stored plan's buildings and props into blocks and make their proxies.
+fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
+    let plans = agent::plan_entities();
+    let live: HashSet<String> = plans.iter().map(|(n, _)| n.clone()).collect();
+    // interiors of plans that are gone
+    let stale: Vec<(String, usize)> = st.interiors.keys().filter(|k| !live.contains(&k.0)).cloned().collect();
+    let mut gone: HashSet<u32> = HashSet::new();
+    for k in stale {
+        if let Some(it) = st.interiors.remove(&k) {
+            gone.extend(it.ids);
+        }
+    }
+    // proxies are rebuilt; clustered entities shown again first
+    let mut show: HashSet<u32> = HashSet::new();
+    for b in st.blocks.drain(..) {
+        gone.extend(b.proxy);
+        if b.clustered {
+            show.extend(b.ids);
+        }
+    }
+    st.shells.clear();
+    let mut blocks: BTreeMap<(String, i32, i32), (Vec<u32>, Vec<(Vec3, Vec3, f32, [f32; 3])>)> = BTreeMap::new();
+    {
+        let mut c = e.scripts.ctx.borrow_mut();
+        let by_id: HashMap<u32, usize> = c.entities.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
+        for (plan, ids) in &plans {
+            for id in ids {
+                let Some(&i) = by_id.get(id) else { continue };
+                let x = &mut c.entities[i];
+                if show.contains(&x.id) {
+                    x.hidden = false;
+                }
+                let site = x.data.get("site").and_then(|v| v.as_u64());
+                let prop = x.data.get("feature").and_then(|v| v.as_str()).is_some_and(|f| !matches!(f, "runway" | "apron" | "parking" | "yard" | "cemetery" | "turning_circle" | "helipad" | "pad"));
+                if site.is_none() && !prop {
+                    continue;
+                }
+                let p = Vec3::from(x.position);
+                let key = ((p.x / s.block_m).floor() as i32, (p.z / s.block_m).floor() as i32);
+                let entry = blocks.entry((plan.clone(), key.0, key.1)).or_default();
+                entry.0.push(x.id);
+                if let Some(sid) = site {
+                    if x.tags.iter().any(|t| t == "building" || t == "landmark") {
+                        st.shells.entry((plan.clone(), sid as usize)).or_insert(x.id);
+                        entry.1.push((p, Vec3::from(x.scale), x.rotation[0], x.color));
+                    }
+                }
+            }
+        }
+    }
+    remove(e, &gone);
+    let body = if e.frame_body == e.cosmos.home { String::new() } else { e.cosmos.bodies[e.frame_body].def.name.clone() };
+    let mut meshes = vec![];
+    for ((plan, i, j), (ids, boxes)) in blocks {
+        let centre = Vec2::new((i as f32 + 0.5) * s.block_m, (j as f32 + 0.5) * s.block_m);
+        let mut proxy = None;
+        if !boxes.is_empty() {
+            let y0 = boxes.iter().map(|b| b.0.y - b.1.y * 0.5).fold(f32::MAX, f32::min);
+            let origin = Vec3::new(centre.x, y0, centre.y);
+            let mesh = proxy_mesh(origin, &boxes);
+            let name = format!("arch:lod:{}:{i}:{j}", plan.replace(':', "_"));
+            meshes.push((name.clone(), mesh));
+            let id = e.spawn_entity(crate::scene::Entity {
+                mesh: name,
+                position: origin.into(),
+                tags: vec!["architect".into(), format!("settlement:{plan}"), "lod_proxy".into(), "lod_transient".into()],
+                data: json!({"lod": "cluster", "plan": plan, "buildings": boxes.len()}),
+                body: body.clone(),
+                hidden: true,
+                ..Default::default()
+            });
+            proxy = Some(id);
+        }
+        st.blocks.push(Block { centre, ids, proxy, clustered: false });
+    }
+    e.add_generated_meshes(&meshes);
+    st.indexed = true;
+}
+
+/// One box per building, in its colour, relative to `origin`.
+pub fn proxy_mesh(origin: Vec3, boxes: &[(Vec3, Vec3, f32, [f32; 3])]) -> crate::treegen::Mesh {
+    let mut kb = super::kit::Kb::default();
+    for (p, size, yaw, col) in boxes {
+        let q = glam::Quat::from_rotation_y(yaw.to_radians());
+        let ax = [q * Vec3::X, Vec3::Y, q * Vec3::Z];
+        let m = super::kit::Mat { id: super::kit::M_CONCRETE, col: Vec3::from(*col), tint: false, layer: 0 };
+        kb.obox(*p - origin, ax, *size * 0.5, &m);
+    }
+    kb.m
+}
+
+fn update(e: &mut Engine) {
+    let generation = agent::plans_generation();
+    let mut st_guard = STATE.lock().unwrap();
+    let st = st_guard.get_or_insert_with(State::default);
+    let s = settings(st);
+    if !s.enabled {
+        if st.indexed || !st.interiors.is_empty() {
+            reset(e, st);
+        }
+        st.last = json!({"enabled": false});
+        return;
+    }
+    if !st.indexed || st.generation != generation {
+        st.generation = generation;
+        index(e, st, &s);
+    }
+    let p = e.player_local();
+    let me = Vec2::new(p.x as f32, p.z as f32);
+    // blocks: cluster or not
+    let mut hide: HashMap<u32, bool> = HashMap::new();
+    let mut tiers: BTreeMap<String, u32> = BTreeMap::new();
+    for b in st.blocks.iter_mut() {
+        // the nearest point of the block decides
+        let half = s.block_m * 0.5;
+        let d = Vec2::new((me.x - b.centre.x).abs() - half, (me.y - b.centre.y).abs() - half).max(Vec2::ZERO).length();
+        let t = tier_for(d, &s);
+        *tiers.entry(format!("{t:?}").to_lowercase()).or_default() += 1;
+        // a block without a proxy (props only) is never clustered: its props are small enough to keep
+        let want = t == Tier::Cluster && b.proxy.is_some();
+        if want != b.clustered {
+            b.clustered = want;
+            for id in &b.ids {
+                hide.insert(*id, want);
+            }
+            if let Some(px) = b.proxy {
+                hide.insert(px, !want);
+            }
+        }
+    }
+    // interiors
+    let mut cands: Vec<((String, usize), f32)> = vec![];
+    let mut sites: HashMap<(String, usize), Site> = HashMap::new();
+    for (plan, b) in agent::sites_near(me, s.near_m * 1.25) {
+        let k = (plan, b.id);
+        if !st.shells.contains_key(&k) || !has_interior(&b) {
+            continue;
+        }
+        cands.push((k.clone(), Vec2::from(b.door).distance(me)));
+        sites.insert(k, b);
+    }
+    let want: Vec<(String, usize)> = pick_interiors(&cands, &s);
+    let dist: HashMap<(String, usize), f32> = cands.iter().cloned().collect();
+    // unload what is no longer wanted (with some slack so the edge does not flicker), or over budget
+    let mut gone: HashSet<u32> = HashSet::new();
+    let loaded: Vec<(String, usize)> = st.interiors.keys().cloned().collect();
+    for k in loaded {
+        let d = dist.get(&k).copied().unwrap_or(f32::MAX);
+        let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors);
+        if !keep {
+            let it = st.interiors.remove(&k).unwrap();
+            gone.extend(it.ids);
+            if let Some(sh) = it.shell.filter(|_| it.shell_open) {
+                hide.insert(sh, false);
+                if it.shell_collider {
+                    e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| x.id == sh).for_each(|x| x.collider = true);
+                }
+            }
+        }
+    }
+    remove(e, &gone);
+    if !gone.is_empty() {
+        e.gc_generated_meshes();
+    }
+    for k in &want {
+        if st.interiors.contains_key(k) || st.interiors.len() >= s.max_interiors {
+            continue;
+        }
+        let Some(site) = sites.get(k) else { continue };
+        let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
+        let shell = st.shells.get(k).copied();
+        let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
+        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_collider: col });
+    }
+    // shells open when the player is at the door or inside
+    let mut open_now = 0;
+    let mut collider_off: Vec<u32> = vec![];
+    let mut collider_on: Vec<u32> = vec![];
+    for (k, it) in st.interiors.iter_mut() {
+        let Some(site) = sites.get(k) else { continue };
+        let inside = site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside;
+        if let Some(sh) = it.shell {
+            if inside != it.shell_open {
+                it.shell_open = inside;
+                hide.insert(sh, inside);
+                if it.shell_collider {
+                    if inside { collider_off.push(sh) } else { collider_on.push(sh) }
+                }
+            }
+        }
+        open_now += it.shell_open as u32;
+    }
+    if !hide.is_empty() || !collider_off.is_empty() || !collider_on.is_empty() {
+        let mut c = e.scripts.ctx.borrow_mut();
+        for x in c.entities.iter_mut() {
+            if let Some(h) = hide.get(&x.id) {
+                x.hidden = *h;
+            }
+            if collider_off.contains(&x.id) {
+                x.collider = false;
+            }
+            if collider_on.contains(&x.id) {
+                x.collider = true;
+            }
+        }
+    }
+    let c = e.scripts.ctx.borrow();
+    let hidden = c.entities.iter().filter(|x| x.hidden).count();
+    st.last = json!({
+        "enabled": true,
+        "blocks_by_tier": tiers,
+        "clustered_blocks": st.blocks.iter().filter(|b| b.clustered).count(),
+        "blocks": st.blocks.len(),
+        "proxies": st.blocks.iter().filter(|b| b.proxy.is_some()).count(),
+        "interiors": st.interiors.iter().map(|(k, it)| json!({"plan": k.0, "building": k.1, "entities": it.ids.len(), "open": it.shell_open, "distance_m": dist.get(k).map(|d| (d * 10.0).round() / 10.0)})).collect::<Vec<_>>(),
+        "shells_open": open_now,
+        "entities": {"total": c.entities.len(), "hidden": hidden, "drawn_max": c.entities.len() - hidden, "render_cap": e.settings.entity_budget},
+    });
+}
+
+/// The `city_lod` tool: read or change the distance tiers; returns what is loaded.
+pub fn city_lod(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let changed = with(|st| {
+        let mut s = settings(st);
+        let before = format!("{s:?}");
+        let f = |k: &str| p.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+        if let Some(v) = f("near_m") {
+            s.near_m = v.max(0.0);
+        }
+        if let Some(v) = f("facade_m") {
+            s.facade_m = v.max(0.0);
+        }
+        if let Some(v) = f("cluster_m") {
+            s.cluster_m = v.max(0.0);
+        }
+        if let Some(v) = f("enter_m") {
+            s.enter_m = v.max(0.0);
+        }
+        if let Some(v) = p.get("max_interiors").and_then(|v| v.as_u64()) {
+            s.max_interiors = v.min(16) as usize;
+        }
+        if let Some(v) = p.get("enabled").and_then(|v| v.as_bool()) {
+            s.enabled = v;
+        }
+        if s.facade_m < s.near_m || s.cluster_m < s.facade_m {
+            return Err(format!("distances must grow: near_m ({}) <= facade_m ({}) <= cluster_m ({})", s.near_m, s.facade_m, s.cluster_m));
+        }
+        let ch = format!("{s:?}") != before;
+        st.settings = Some(s);
+        if ch {
+            st.indexed = false;
+        }
+        Ok(ch)
+    })?;
+    if changed {
+        // rebuild at once with the new settings
+        let mut g = STATE.lock().unwrap();
+        let st = g.get_or_insert_with(State::default);
+        reset(e, st);
+        drop(g);
+    }
+    update(e);
+    with(|st| Ok(json!({"settings": settings(st), "changed": changed, "loaded": st.last})))
+}

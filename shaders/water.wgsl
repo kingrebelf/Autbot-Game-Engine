@@ -367,37 +367,7 @@ fn flow_ripples(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32, flow: vec3f) -> ve
     return dr - up * dot(dr, up);
 }
 
-// What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
-// mirrored in the lake. rgb colour, a = how much to trust it (0 where the ray leaves the screen
-// or passes behind things).
-fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
-    if (G.light.w < 0.5) { return vec4f(0.0); }
-    let dims = vec2f(textureDimensions(fb_depth));
-    let noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
-    let dist = length(rel);
-    var t = max(dist * 0.02, 0.3) * (0.6 + 0.8 * noise);
-    var t_prev = 0.0;
-    for (var k = 0; k < 20; k++) {
-        let p = rel + r * t + G.cam_delta.xyz;
-        let pc = G.prev_view_proj * vec4f(p, 1.0);
-        if (pc.w <= 0.01) { return vec4f(0.0); }
-        let ndc = pc.xy / pc.w;
-        if (any(abs(ndc) > vec2f(1.0))) { return vec4f(0.0); }
-        let uv = ndc * vec2f(0.5, -0.5) + 0.5;
-        let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
-        let my = length(p);
-        // behind what was on screen there: a hit if the surface is not far in front of the ray
-        if (d > 0.5 && d < my) {
-            if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
-            let edge = min(1.0 - abs(ndc.x), 1.0 - abs(ndc.y));
-            let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
-            return vec4f(c, smoothstep(0.0, 0.12, edge));
-        }
-        t_prev = t;
-        t *= 1.45;
-    }
-    return vec4f(0.0);
-}
+// (reflect_scene, the reflection found in last frame's picture, is in lighting.wgsl: puddles use it too)
 
 @fragment
 fn fs_depth() -> @location(0) vec4f { return vec4f(0.0); }

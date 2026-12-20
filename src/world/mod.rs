@@ -131,7 +131,10 @@ impl World {
 
 /// May this entity be unloaded with its cell? (See the policy at the top of this file.)
 pub fn streamable(e: &Entity, npc: bool, asleep: bool) -> bool {
-    if npc {
+    // NPCs; run-time stand-ins that their owners spawn and remove by distance themselves (the population's resident
+    // bodies, the architect's block proxies and opened interiors: tag `lod_transient`, never saved); and children of
+    // another entity, which follow their parent every frame (sceneedit/xform.rs)
+    if npc || e.parent != 0 || e.tags.iter().any(|t| t == "lod_transient") {
         return false;
     }
     match e.stream {
@@ -848,6 +851,10 @@ mod tests {
         assert!(serde_json::to_value(&plain).unwrap().get("stream").is_none());
         let e: Entity = serde_json::from_value(json!({"id": 1, "name": "a", "mesh": "cube", "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": [1, 1, 1], "emissive": 0, "snap_to_ground": false, "script": "", "tags": [], "data": null, "collider": true, "stream": false})).unwrap();
         assert_eq!(e.stream, Some(false));
+        let mut t = Entity { stream: Some(true), ..Default::default() };
+        assert!(streamable(&t, false, true));
+        t.tags.push("lod_transient".into());
+        assert!(!streamable(&t, false, true), "run-time stand-ins stay with their owner");
     }
 
     #[test]

@@ -43,6 +43,9 @@ pub struct PhysicsCfg {
     pub aero: f64,
     /// steps per second (2000 like BeamNG; lower is faster and less exact, higher is stiffer and steadier)
     pub rate: f64,
+    /// simulation levels (full soft body, rigid, light, abstract), their budgets and radii, and car-to-car
+    /// collisions (levels.rs)
+    pub levels: super::levels::LevelCfg,
 }
 
 impl Default for PhysicsCfg {
@@ -68,6 +71,7 @@ impl PhysicsCfg {
             ground_friction: 1.0,
             aero: 1.0,
             rate: RATE,
+            levels: Default::default(),
         };
         Some(match name {
             "softbody" => base,
@@ -125,9 +129,9 @@ pub struct Beam {
 }
 
 pub struct Torsion {
-    n: [u32; 4],
-    k: f64,
-    c: f64,
+    pub(crate) n: [u32; 4],
+    pub(crate) k: f64,
+    pub(crate) c: f64,
     deform: f64,
     strength: f64,
     rest: f64,
@@ -246,18 +250,18 @@ pub struct Sim {
     pub x: Vec<DVec3>,
     pub v: Vec<DVec3>,
     f: Vec<DVec3>,
-    inv_m: Vec<f64>,
+    pub inv_m: Vec<f64>,
     pub m: Vec<f64>,
-    fric: Vec<f64>,
-    sfric: Vec<f64>,
-    collide: Vec<bool>,
+    pub(crate) fric: Vec<f64>,
+    pub(crate) sfric: Vec<f64>,
+    pub collide: Vec<bool>,
     pub beams: Vec<Beam>,
     groups: Vec<String>,
     group_broken: Vec<bool>,
     hydros: Vec<(HydroDef, f64)>,
-    torsion: Vec<Torsion>,
+    pub(crate) torsion: Vec<Torsion>,
     slides: Vec<SlideDef>,
-    aero: Vec<TriangleDef>,
+    pub(crate) aero: Vec<TriangleDef>,
     pub wheels: Vec<Wheel>,
     pub dt_rest: f64,
     pub drivetrain: Drivetrain,
@@ -293,6 +297,9 @@ pub struct Sim {
     node_wheel: Vec<i32>,
     /// air volume of each tyre at spawn (m^3)
     tyre_volume0: Vec<f64>,
+    /// steady forces (N) added to each node every step until changed: aero, boat and aircraft profiles
+    /// from the vehicle's tuning (tuning.rs); empty for none
+    pub extra_force: Vec<DVec3>,
 }
 
 fn len_or(v: DVec3) -> (f64, DVec3) {
@@ -508,6 +515,7 @@ impl Sim {
                 v
             },
             tyre_volume0: d.wheels.iter().map(|w| tyre_volume(&x, &w.pressure_tris)).collect(),
+            extra_force: vec![],
             x,
             m,
         };
@@ -515,7 +523,7 @@ impl Sim {
         s
     }
 
-    fn update_com(&mut self) {
+    pub fn update_com(&mut self) {
         let mut c = DVec3::ZERO;
         let mut v = DVec3::ZERO;
         for i in 0..self.x.len() {
@@ -551,6 +559,18 @@ impl Sim {
         self.dt_rest += dt.clamp(0.0, 0.1);
         // at most 0.1 s of simulation per frame: a long hitch slows the car down instead of freezing the game
         let mut n = 0;
+        self.frame_begin(dt, cfg);
+        while self.dt_rest >= h && n < (0.1 / h) as usize {
+            self.step(h, cfg);
+            self.dt_rest -= h;
+            n += 1;
+        }
+        self.update_com();
+    }
+
+    /// Once a frame before its steps: drivetrain (pedals, gears, aids), steering, ABS. `advance` calls it; a
+    /// caller stepping several vehicles together (levels.rs) calls it and then `step` itself.
+    pub fn frame_begin(&mut self, dt: f64, cfg: &PhysicsCfg) {
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
@@ -560,12 +580,6 @@ impl Sim {
             let locking = cfg.abs && brake > 0.1 && speed.abs() > 3.0 && w.contacts > 0 && (w.omega * w.def.radius).abs() < speed.abs() * 0.82;
             w.abs_cut = if locking { (w.abs_cut + dt * 25.0).min(0.85) } else { (w.abs_cut - dt * 12.0).max(0.0) };
         }
-        while self.dt_rest >= h && n < (0.1 / h) as usize {
-            self.step(h, cfg);
-            self.dt_rest -= h;
-            n += 1;
-        }
-        self.update_com();
     }
 
     fn steering(&mut self, dt: f64, cfg: &PhysicsCfg, speed: f64) {
@@ -592,6 +606,9 @@ impl Sim {
         let g = DVec3::new(0.0, -self.gravity, 0.0);
         for i in 0..n {
             self.f[i] = g * self.m[i];
+        }
+        for (f, e) in self.f.iter_mut().zip(self.extra_force.iter()) {
+            *f += *e;
         }
         // hydros set their beams' rest lengths
         for (hd, state) in &self.hydros {

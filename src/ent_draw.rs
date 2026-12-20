@@ -283,20 +283,20 @@ pub struct MeshArena {
     max_bytes: u64,
     /// extra buffer usage (BLAS_INPUT when ray tracing builds entity BLASes from these buffers)
     usage: wgpu::BufferUsages,
-    /// CPU copies of the buffers, kept only when ray tracing needs them (raytrace.rs reads the triangles and
-    /// vertex flags to leave cut-out leaves out of an entity's BLAS); empty otherwise
+    /// CPU copies of the buffers, always kept: ray tracing (raytrace.rs reads the triangles and vertex flags to
+    /// leave cut-out leaves out of an entity's BLAS), glass detection, the textured-material lists for texture
+    /// streaming, Studio picking and placement all read a mesh's vertices back
     pub cpu_vertices: Vec<Vertex>,
     pub cpu_indices: Vec<u32>,
-    mirror: bool,
 }
 
 impl MeshArena {
-    /// `usage`: extra buffer usage (BLAS_INPUT for ray tracing); `mirror`: keep CPU copies (ray tracing reads them).
-    pub fn new(device: &wgpu::Device, vertices: u32, indices: u32, usage: wgpu::BufferUsages, mirror: bool) -> Self {
+    /// `usage`: extra buffer usage (BLAS_INPUT for ray tracing).
+    pub fn new(device: &wgpu::Device, vertices: u32, indices: u32, usage: wgpu::BufferUsages) -> Self {
         let max_bytes = device.limits().max_buffer_size;
         let v = RangeAlloc::new(vertices.max(1024));
         let i = RangeAlloc::new(indices.max(4096));
-        MeshArena { vbuf: Self::vertex_buffer(device, v.cap(), usage), ibuf: Self::index_buffer(device, i.cap(), usage), v, i, owned: HashMap::new(), grows: 0, max_bytes, usage, cpu_vertices: vec![], cpu_indices: vec![], mirror }
+        MeshArena { vbuf: Self::vertex_buffer(device, v.cap(), usage), ibuf: Self::index_buffer(device, i.cap(), usage), v, i, owned: HashMap::new(), grows: 0, max_bytes, usage, cpu_vertices: vec![], cpu_indices: vec![] }
     }
 
     fn vertex_buffer(device: &wgpu::Device, cap: u32, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -307,16 +307,23 @@ impl MeshArena {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some("ent ib"), size: cap as u64 * 4, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC | usage, mapped_at_creation: false })
     }
 
-    /// Overwrite vertices in place (CPU skinning, soft bodies), on the GPU and in the CPU copy if kept.
+    /// Overwrite vertices in place (CPU skinning, soft bodies), on the GPU and in the CPU copy.
     pub fn write_vertices(&mut self, queue: &wgpu::Queue, start: u32, verts: &[Vertex]) {
         queue.write_buffer(&self.vbuf, start as u64 * VERT_BYTES, bytemuck::cast_slice(verts));
-        if self.mirror {
-            let (a, b) = (start as usize, start as usize + verts.len());
-            if self.cpu_vertices.len() < b {
-                self.cpu_vertices.resize(b, bytemuck::Zeroable::zeroed());
-            }
-            self.cpu_vertices[a..b].copy_from_slice(verts);
+        let (a, b) = (start as usize, start as usize + verts.len());
+        if self.cpu_vertices.len() < b {
+            self.cpu_vertices.resize(b, bytemuck::Zeroable::zeroed());
         }
+        self.cpu_vertices[a..b].copy_from_slice(verts);
+    }
+
+    /// The vertices and indices of a mesh in the arena, from the CPU copy (indices are relative to `base_vertex`).
+    /// None when the range is not (or no longer) in the arena.
+    pub fn mesh(&self, r: MeshRange) -> Option<(&[Vertex], &[u32])> {
+        let &(base, nv) = self.owned.get(&r.first_index)?;
+        let idx = self.cpu_indices.get(r.first_index as usize..(r.first_index + r.index_count) as usize)?;
+        let verts = self.cpu_vertices.get(base as usize..(base + nv) as usize)?;
+        Some((verts, idx))
     }
 
     /// A bigger buffer with the old one's contents copied over on the GPU. Writes queued to the old buffer before
@@ -382,13 +389,11 @@ impl MeshArena {
         };
         self.write_vertices(queue, base, &mesh.vertices);
         queue.write_buffer(&self.ibuf, first as u64 * 4, bytemuck::cast_slice(&mesh.indices));
-        if self.mirror {
-            let (a, b) = (first as usize, (first + ni) as usize);
-            if self.cpu_indices.len() < b {
-                self.cpu_indices.resize(b, 0);
-            }
-            self.cpu_indices[a..b].copy_from_slice(&mesh.indices);
+        let (a, b) = (first as usize, (first + ni) as usize);
+        if self.cpu_indices.len() < b {
+            self.cpu_indices.resize(b, 0);
         }
+        self.cpu_indices[a..b].copy_from_slice(&mesh.indices);
         self.owned.insert(first, (base, nv));
         Some(MeshRange { first_index: first, index_count: ni, base_vertex: base as i32, radius: bound_radius(mesh) })
     }

@@ -1,0 +1,21 @@
+{
+  "id": "side_june_delivery",
+  "title": "Special Delivery",
+  "description": "June needs a package moved across town, quietly and quickly.",
+  "category": "side",
+  "giver": "June",
+  "requires": {"contact": "june"},
+  "start": "pickup",
+  "nodes": {
+    "pickup": {"type": "objective", "text": "Pick up June's package at the docks", "goals": [{"interact": "june_package"}], "next": "deliver",
+      "on_complete": [{"do": "give_item", "item": "package"}]},
+    "deliver": {"type": "objective", "text": "Take the package to the motel", "goals": [{"reach": [200, 0, -90], "radius": 8}],
+      "time_limit": 90, "on_timeout": "late", "next": "on_time",
+      "fail_if": [{"if": {"wanted": 2, "op": ">="}, "reason": "You brought the police to June's client"}]},
+    "on_time": {"type": "action", "actions": [{"do": "take_item", "item": "package"}], "next": "end_on_time"},
+    "late": {"type": "objective", "text": "Deliver it anyway", "goals": [{"reach": [200, 0, -90], "radius": 8}], "next": "late_hand"},
+    "late_hand": {"type": "action", "actions": [{"do": "take_item", "item": "package"}], "next": "end_late"},
+    "end_on_time": {"type": "end", "outcome": "on_time", "actions": [{"do": "money", "amount": 250}, {"do": "faction", "faction": "triads", "amount": 3}]},
+    "end_late": {"type": "end", "outcome": "late", "actions": [{"do": "money", "amount": 50}]}
+  }
+}

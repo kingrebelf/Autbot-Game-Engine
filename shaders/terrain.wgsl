@@ -2578,12 +2578,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             }
         }
     }
-    // Puddles: after rain the flat low spots of open soil hold water, a dark film that mirrors the sky. They
-    // grow while it rains and shrink as the ground dries (G.sky_fx.x, the rain now or lately); never on slopes,
-    // sand, rock or the shore, and few under trees.
+    // Puddles: in rain the flat low spots of open soil hold water, a dark film that mirrors the sky and, near the
+    // camera, the scene (lit: g_puddle). They fill while it rains and shrink as the ground dries (G.wet.y, weather.rs
+    // Wetness; 0 with the puddles setting off); never on slopes, sand, rock or the shore, and few under trees.
     var puddle_w = 0.0;
-    if (G.sky_fx.x > 0.02 && dist < 300.0) {
-        let level = smoothstep(0.02, 0.7, G.sky_fx.x) * (1.0 - smoothstep(120.0, 300.0, dist));
+    if (G.wet.y > 0.02 && dist < 300.0) {
+        let level = smoothstep(0.02, 0.7, G.wet.y) * (1.0 - smoothstep(120.0, 300.0, dist));
         let flat = 1.0 - smoothstep(0.002, 0.010, slope);
         var ground_ok = (1.0 - sand_w) * (1.0 - rock_w) * (1.0 - 0.7 * forest) * (1.0 - pool_w);
         if (bio) { ground_ok *= 1.0 - bare_w * smoothstep(0.4, 0.6, bs.b.w); }
@@ -2603,6 +2603,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.ao = mix(m.ao, 1.0, puddle_w);
         pool_w = max(pool_w, puddle_w);
     }
+    // (standing water near the camera mirrors the scene: lit)
+    g_puddle = pool_w;
     // The volcanoes (g_volc, see volcano_cone): the upper cone bare grey ash, black basalt where the lava field and its
     // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in
@@ -2766,7 +2768,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // a pool is level and smooth whatever lies under it
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     // (and while it rains, rings spread on them from the drops)
-    if (puddle_w > 0.0 && G.style.w > 0.005 && dist < 25.0) { n = normalize(n + rain_rings_fine(wp, rot, up, G.style.w) * (puddle_w * (1.0 - smoothstep(8.0, 25.0, dist)))); }
+    if (puddle_w > 0.0 && G.wet.z > 0.005 && dist < 25.0) { n = normalize(n + rain_rings_fine(wp, rot, up, G.wet.z) * (puddle_w * (1.0 - smoothstep(8.0, 25.0, dist)))); }
     // (vegetation) A delta's wet mud from a few hundred metres off: its fine relief is far below a pixel there, and with
     // the wet sheen each bump caught the sun, a glitter of white specks over the whole fan. The fine normal gives way to
     // the ground's own and the sheen spreads.

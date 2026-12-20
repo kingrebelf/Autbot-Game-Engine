@@ -5,16 +5,37 @@
 //! - `assemble`: parts, slots and a `.pc` configuration into a `VehicleDef`
 //! - `wheels`: hubs and air-filled tyres from `pressureWheels`
 //! - `repair`: stand-ins for stock parts a mod relies on but does not ship
+//! - `tuning`: the editable overlay (engine, gearbox, suspension, tyres, brakes, aero, ballast, damage
+//!   zones, paint, sound, boat and aircraft profiles) and how it is applied to a running vehicle
+//! - `lights`, `dash`, `seats`, `sound`, `profiles`: functional lights, the dashboard and animated props,
+//!   seats and entry points, the engine voice, the extra forces of a tuning
+//! - `editor`: the agent tools of the vehicle editor and the hooks world.rs calls
+//! - `levels`: simulation levels (full soft body, rigid, light, abstract), their policy, and stepping all
+//!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
+//!   `fleet`: the levels' tools and the Rust API a traffic AI drives
 
 pub mod assemble;
+pub mod collide;
 pub mod dae;
+pub mod dash;
 pub mod def;
 pub mod drivetrain;
+pub mod editor;
+pub mod fleet;
 pub mod flex;
 pub mod jbeam;
+pub mod levels;
+pub mod lights;
 pub mod materials;
+pub mod procedural;
+pub mod profiles;
 pub mod repair;
+pub mod seats;
 pub mod sim;
+pub mod sound;
+#[cfg(test)]
+mod testcar;
+pub mod tuning;
 pub mod vfs;
 pub mod wheels;
 pub mod world;

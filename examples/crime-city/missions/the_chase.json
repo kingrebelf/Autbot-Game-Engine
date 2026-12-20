@@ -1,0 +1,41 @@
+{
+  "id": "the_chase",
+  "title": "The Chase",
+  "description": "Get Marco to the east garage before the triads catch up with him.",
+  "category": "story",
+  "giver": "Ruth",
+  "locked": true,
+  "requires": {"mission": "meet_the_contact", "state": "done", "outcome": "helped"},
+  "start_when": {"near": [80, 0, -60], "radius": 8},
+  "start": "find",
+  "fail_if": [{"if": {"flag": "marco_dead"}, "reason": "Marco is dead"}],
+  "retry": "checkpoint",
+  "nodes": {
+    "find": {"type": "objective", "text": "Find Marco behind the diner", "goals": [{"reach": [80, 0, -60], "radius": 6}], "next": "ride"},
+    "ride": {"type": "dialogue",
+      "lines": [
+        {"speaker": "Marco", "text": "Ruth sent you? Thank God. They're right behind me.", "mood": "scared"},
+        {"speaker": "Marco", "text": "East garage. Go, go, go!", "mood": "urgent"}
+      ],
+      "next": "start_cp"},
+    "start_cp": {"type": "checkpoint", "name": "the getaway", "next": "chase"},
+    "chase": {"type": "objective", "text": "Lose the triads and reach the east garage", "mode": "any",
+      "goals": [
+        {"reach": [-120, 0, 90], "radius": 10, "text": "Reach the east garage", "next": "safe"},
+        {"event": "triads_shaken", "text": "Shake off the triads", "next": "detour"}
+      ],
+      "time_limit": 150, "on_timeout": "caught",
+      "actions": [{"do": "tool", "method": "spawn_npc", "params": {"count": 3, "at": [70, -70], "profile": "runner", "tags": ["triads", "enemy", "chasers"], "follow": "player"}}]},
+    "detour": {"type": "objective", "text": "Now get to the garage", "goals": [{"reach": [-120, 0, 90], "radius": 10}], "next": "safe",
+      "on_complete": [{"do": "reputation", "axis": "respect", "amount": 5}]},
+    "caught": {"type": "fail", "reason": "The triads caught up with Marco"},
+    "safe": {"type": "checkpoint", "name": "the garage", "save": true, "next": "world"},
+    "world": {"type": "action", "actions": [
+      {"do": "set", "var": "garage_open", "value": true},
+      {"do": "faction", "faction": "triads", "amount": -15},
+      {"do": "faction", "faction": "drivers", "amount": 10},
+      {"do": "give_item", "item": "garage_key"},
+      {"do": "tool", "method": "delete_entities", "params": {"tag": "chasers"}}], "next": "done"},
+    "done": {"type": "end", "outcome": "marco_safe", "actions": [{"do": "money", "amount": 800}, {"do": "xp", "amount": 120}]}
+  }
+}

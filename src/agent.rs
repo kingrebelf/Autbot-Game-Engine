@@ -33,7 +33,7 @@ fn water_level(e: &Engine) -> f32 {
 }
 
 /// World position of an entity (applies snap_to_ground).
-fn entity_pos(e: &Engine, ent: &Entity) -> Vec3 {
+pub fn entity_pos(e: &Engine, ent: &Entity) -> Vec3 {
     let p = Vec3::from(ent.position);
     if ent.snap_to_ground { Vec3::new(p.x, ground(e, p.x, p.z) + p.y, p.z) } else { p }
 }
@@ -239,6 +239,8 @@ impl AgentState {
 /// Called once per engine update (also while paused). Turns world changes into
 /// events, completes waits and long-polls, and samples the recorder.
 pub fn tick(e: &mut Engine, dt: f32) {
+    // children follow their parents, selection, hot reload (sceneedit)
+    crate::sceneedit::tick(e, dt);
     e.agent.clock += dt as f64;
     let now = e.time;
 
@@ -657,10 +659,12 @@ pub fn update_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn delete_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let fl = guarded_filter(p, "delete_entities")?;
     let ids: HashSet<u32> = select(e, &fl, include_unloaded(p, &fl)).into_iter().map(|(ent, _)| ent.id).collect();
-    e.scripts.ctx.borrow_mut().entities.retain(|ent| !ids.contains(&ent.id));
+    let mut deleted = crate::sceneedit::delete_with_children(&mut e.scripts.ctx.borrow_mut().entities, &ids, p["children"].as_str() == Some("delete"));
+    // (and those world streaming has put away: their children, if any, stay where they are)
     crate::world::remove_ids(e, &ids);
-    let mut deleted: Vec<u32> = ids.into_iter().collect();
+    deleted.extend(ids.iter().copied());
     deleted.sort_unstable();
+    deleted.dedup();
     Ok(json!({"count": deleted.len(), "deleted": deleted}))
 }
 
@@ -771,7 +775,7 @@ fn ray_entity(ent: &Entity, wp: Vec3, o: Vec3, d: Vec3, max_t: f32) -> Option<Ra
 }
 
 /// March the terrain height field; returns the distance of the first crossing.
-fn ray_terrain(e: &Engine, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
+pub fn ray_terrain(e: &Engine, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
     let mut t = 0.0f32;
     let above = |t: f32| {
         let p = o + d * t;

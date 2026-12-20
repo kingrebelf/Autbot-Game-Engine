@@ -362,6 +362,97 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// Where the agent wants to go right now (metres per second), for predicting collisions.
+    pub fn desired_velocity(&self, p: P2) -> P2 {
+        if self.state != State::Moving || self.route.is_empty() {
+            return [0.0, 0.0];
+        }
+        let to = &self.route[self.next.min(self.route.len() - 1)];
+        let d = dist(p, to.p2());
+        if d < 1e-3 {
+            return [0.0, 0.0];
+        }
+        let s = self.speed(to);
+        [(to.x - p[0]) / d * s, (to.z - p[1]) / d * s]
+    }
+}
+
+/// Predictive avoidance by time to closest approach. `agents` are (position, velocity, radius) of walkers that
+/// give way to each other; `obstacles` are things that move but do not give way (the player, vehicles, rolling
+/// crates). Anyone who will pass closer than the two radii plus a margin within `horizon` seconds is pushed
+/// sideways now, harder the sooner and the closer, so people start stepping aside before they bump, and step
+/// well clear of a car coming at them. Returns a push per agent in metres per second.
+pub fn avoidance(agents: &[(P2, P2, f32)], obstacles: &[(P2, P2, f32)], horizon: f32) -> Vec<P2> {
+    use std::collections::HashMap;
+    const CELL: f32 = 8.0;
+    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (i, (p, _, _)) in agents.iter().enumerate() {
+        grid.entry(((p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32)).or_default().push(i);
+    }
+    let push_from = |p: P2, v: P2, r: f32, q: P2, w: P2, rq: f32, weight: f32| -> P2 {
+        let dp = [q[0] - p[0], q[1] - p[1]];
+        let dv = [w[0] - v[0], w[1] - v[1]];
+        let vv = dv[0] * dv[0] + dv[1] * dv[1];
+        let t = if vv > 1e-6 { (-(dp[0] * dv[0] + dp[1] * dv[1]) / vv).clamp(0.0, horizon) } else { 0.0 };
+        let c = [dp[0] + dv[0] * t, dp[1] + dv[1] * t];
+        let dmin = (c[0] * c[0] + c[1] * c[1]).sqrt();
+        let want = r + rq + 0.35;
+        if dmin >= want {
+            return [0.0, 0.0];
+        }
+        // away from where the other will be at the closest moment; head-on: to the right of the way they come
+        let (ux, uz) = if dmin > 1e-3 {
+            (-c[0] / dmin, -c[1] / dmin)
+        } else if vv > 1e-6 {
+            let l = vv.sqrt();
+            (dv[1] / l, -dv[0] / l)
+        } else {
+            (1.0, 0.0)
+        };
+        let k = (want - dmin) / want * (1.0 - t / horizon).max(0.15) * weight;
+        [ux * k, uz * k]
+    };
+    agents
+        .iter()
+        .enumerate()
+        .map(|(i, &(p, v, r))| {
+            let mut f = [0.0f32; 2];
+            let (cx, cz) = ((p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32);
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    for &j in grid.get(&(cx + dx, cz + dz)).into_iter().flatten() {
+                        if j != i {
+                            let (q, w, rq) = agents[j];
+                            // each gives way half
+                            let d = push_from(p, v, r, q, w, rq, 0.9);
+                            f[0] += d[0];
+                            f[1] += d[1];
+                        }
+                    }
+                }
+            }
+            for &(q, w, rq) in obstacles {
+                let reach = horizon * ((w[0] * w[0] + w[1] * w[1]).sqrt() + 3.0) + rq + 2.0;
+                if dist(p, q) > reach {
+                    continue;
+                }
+                // a car doing 15 m/s: step away briskly
+                let speed = (w[0] * w[0] + w[1] * w[1]).sqrt();
+                let d = push_from(p, v, r, q, w, rq, 2.0 + speed * 0.15);
+                f[0] += d[0];
+                f[1] += d[1];
+            }
+            // no faster than a brisk sidestep
+            let m = (f[0] * f[0] + f[1] * f[1]).sqrt();
+            if m > 3.0 {
+                f = [f[0] / m * 3.0, f[1] / m * 3.0];
+            }
+            f
+        })
+        .collect()
+}
+
 /// Separation steering: for each agent, a sideways push away from neighbours that are
 /// closer than their two radii plus a margin. O(n^2) within a hash grid of 8 m cells.
 pub fn separation(pos: &[(P2, f32)]) -> Vec<P2> {
@@ -451,6 +542,30 @@ mod tests {
         // after midnight, before 8: still the last entry of the day
         s.think(0.1, 3.0);
         assert_eq!(s.goal, Some(Target::Name("home".into())));
+    }
+
+    #[test]
+    fn walkers_step_aside_before_they_meet() {
+        // two people walking straight at each other, 6 m apart: both are pushed sideways now, opposite ways
+        let f = avoidance(&[([0.0, 0.0], [1.3, 0.0], 0.3), ([6.0, 0.0], [-1.3, 0.0], 0.3)], &[], 3.0);
+        assert!(f[0][1].abs() > 0.05 && f[1][1].abs() > 0.05, "{f:?}");
+        assert!(f[0][1].signum() != f[1][1].signum(), "they pass on different sides: {f:?}");
+        // walking side by side in the same direction: nothing to avoid
+        let g = avoidance(&[([0.0, 0.0], [1.3, 0.0], 0.3), ([0.0, 2.0], [1.3, 0.0], 0.3)], &[], 3.0);
+        assert_eq!(g[0], [0.0, 0.0]);
+        // crossing paths far apart in time: nothing either
+        let h = avoidance(&[([0.0, 0.0], [1.0, 0.0], 0.3), ([0.0, 30.0], [0.0, -1.0], 0.3)], &[], 3.0);
+        assert_eq!(h[0], [0.0, 0.0]);
+    }
+
+    #[test]
+    fn people_get_out_of_the_way_of_cars() {
+        // a car coming down the road at 12 m/s, 20 m away, with a person standing in its path
+        let f = avoidance(&[([20.0, 0.3], [0.0, 0.0], 0.3)], &[([0.0, 0.0], [12.0, 0.0], 1.2)], 3.0);
+        assert!(f[0][1] > 0.5, "steps off the road, to the side they are already on: {f:?}");
+        // a parked car is just something to keep clear of when close
+        let g = avoidance(&[([20.0, 0.3], [0.0, 0.0], 0.3)], &[([0.0, 0.0], [0.0, 0.0], 1.2)], 3.0);
+        assert_eq!(g[0], [0.0, 0.0]);
     }
 
     #[test]

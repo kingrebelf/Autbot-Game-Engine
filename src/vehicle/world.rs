@@ -35,6 +35,10 @@ pub struct Vehicle {
     ground_version: usize,
     last_energy: f64,
     pub paints: Vec<[f32; 4]>,
+    /// tuning, lights, dashboard, profiles (editor.rs)
+    pub extra: Box<super::editor::Extra>,
+    /// simulation level and what the levels keep (levels.rs)
+    pub lv: super::levels::LevelState,
 }
 
 pub struct Vehicles {
@@ -47,11 +51,13 @@ pub struct Vehicles {
     pub driving: Option<u32>,
     cam_yaw: Option<DVec3>,
     defs: HashMap<String, Arc<VehicleDef>>,
+    /// steps all vehicles together (collisions, levels policy, timings)
+    pub fleet: super::levels::Fleet,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default() }
     }
 }
 
@@ -121,6 +127,21 @@ impl Vehicles {
                 }
             }
         }
+    }
+
+    /// `def` with jbeam variables set (a tuning's `vars`).
+    pub fn def_with(&mut self, model: &str, config: &str, vars: &std::collections::BTreeMap<String, f64>) -> Result<Arc<VehicleDef>, String> {
+        if vars.is_empty() {
+            return self.def(model, config);
+        }
+        let key = format!("{model}|{config}|{vars:?}");
+        if let Some(d) = self.defs.get(&key) {
+            return Ok(d.clone());
+        }
+        let opts = Options { config: (!config.is_empty()).then(|| config.to_string()), vars: vars.iter().map(|(k, v)| (k.clone(), *v)).collect(), ..Default::default() };
+        let d = Arc::new(assemble::assemble(&self.vfs, model, &opts)?);
+        self.defs.insert(key, d.clone());
+        Ok(d)
     }
 
     fn def(&mut self, model: &str, config: &str) -> Result<Arc<VehicleDef>, String> {
@@ -238,7 +259,7 @@ pub fn list_models(e: &mut Engine) -> Vec<Value> {
         .collect()
 }
 
-fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
+pub(super) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
     let rt = &e.cosmos.bodies[b];
     let (site, data, stamps) = (e.sites[b], rt.data.clone(), e.body_stamps[b].clone());
     move |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64
@@ -246,24 +267,42 @@ fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
 
 pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.vehicles.scan();
-    let models: Vec<String> = e.vehicles.vfs.models().into_iter().filter(|m| m != "common").collect();
-    if models.is_empty() {
-        return Err("no vehicle mods are mounted: put BeamNG mod zips in the engine's mods/ folder or call vehicle_mount {path}".into());
-    }
     let want = p.get("model").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let model = if want.is_empty() {
+    let procedural = want == "procedural";
+    let models: Vec<String> = e.vehicles.vfs.models().into_iter().filter(|m| m != "common").collect();
+    if models.is_empty() && !procedural {
+        return Err("no vehicle mods are mounted: put BeamNG mod zips in the engine's mods/ folder or call vehicle_mount {path}, or spawn a built-in car with model 'procedural'".into());
+    }
+    let model = if procedural {
+        want.clone()
+    } else if want.is_empty() {
         models[0].clone()
     } else {
         models.iter().find(|m| **m == want).or_else(|| models.iter().find(|m| m.contains(&want))).cloned().ok_or_else(|| format!("no vehicle model '{want}' (mounted: {})", models.join(", ")))?
     };
     let config = p.get("config").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let config = if config.is_empty() {
+    let config = if procedural {
+        if config.is_empty() { "sedan".to_string() } else { config }
+    } else if config.is_empty() {
         String::new()
     } else {
         let cs = assemble::configs(&e.vehicles.vfs, &model);
         cs.iter().find(|c| **c == config).or_else(|| cs.iter().find(|c| c.contains(&config))).cloned().ok_or_else(|| format!("model '{model}' has no configuration '{config}' (configurations: {})", cs.join(", ")))?
     };
-    let def = e.vehicles.def(&model, &config)?;
+    let tuning = super::editor::spawn_tuning(p)?;
+    let def = if procedural {
+        let key = format!("procedural|{config}");
+        match e.vehicles.defs.get(&key) {
+            Some(d) => d.clone(),
+            None => {
+                let d = Arc::new(super::procedural::def(&config).ok_or_else(|| format!("no procedural car '{config}' (kinds: {})", super::procedural::KINDS.join(", ")))?);
+                e.vehicles.defs.insert(key, d.clone());
+                d
+            }
+        }
+    } else {
+        e.vehicles.def_with(&model, &config, &super::editor::spawn_vars(tuning.as_ref()))?
+    };
     let fb = e.frame_body;
     let site = e.sites[fb];
     // where: [x, z] or in front of the player
@@ -298,7 +337,8 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         paints = vec![[0.03, 0.12, 0.55, 1.0]];
     }
     let t = std::time::Instant::now();
-    let vis = flex::build(&e.vehicles.vfs, &def, &paints);
+    let (paints, finish) = super::editor::spawn_paints(tuning.as_ref(), paints);
+    let vis = if procedural { super::procedural::visual(&def, &paints) } else { flex::build_with(&e.vehicles.vfs, &def, &paints, &finish) };
     let build_ms = t.elapsed().as_secs_f64() * 1000.0;
     let cfg = e.vehicles.cfg.clone();
     let yaw_r = yaw.to_radians();
@@ -315,17 +355,30 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mesh_name = format!("vehicle:{id}");
     let range = Some(e.renderer.add_entity_mesh(&mesh_name, &vis.mesh));
     let name = p.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("{} {id}", def.name));
-    let out = json!({
+    let mut lv = super::levels::LevelState::new(&sim, &def, if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full });
+    let level = match p.get("level").and_then(Value::as_str) {
+        Some(l) => Some(super::levels::Level::parse(l).ok_or_else(|| format!("level: one of {}", super::levels::LEVEL_NAMES.join(", ")))?),
+        None => None,
+    };
+    if p.get("pin_level").and_then(Value::as_bool).unwrap_or(false) {
+        lv.pinned = level;
+    }
+    let want_level = level.unwrap_or(super::levels::Level::Full).min(lv.max_level).max(super::levels::Level::Light);
+    let _ = super::levels::transition(&mut sim, &mut lv, &def, want_level, &ground);
+    let extra = Box::new(super::editor::Extra::new(&def, &sim, &vis));
+    let mut out = json!({
         "id": id, "name": name, "model": model, "config": def.config, "title": def.name,
         "position": [x, spawn_at.y, z], "yaw": yaw,
         "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
         "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
         "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(),
+        "level": want_level.min(if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full }).name(),
     });
     e.vehicles.list.push(Vehicle {
         id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
-        trees: vec![], tree_age: 1e9, box_age: 1e9, ground_version: 0, last_energy: 0.0, paints,
+        trees: vec![], tree_age: 1e9, box_age: 1e9, ground_version: 0, last_energy: 0.0, paints, extra, lv,
     });
+    out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
     let now = e.time;
     e.agent.emit(now, "vehicle_spawned", json!({"id": id, "model": out["model"], "config": out["config"]}));
     Ok(out)
@@ -370,17 +423,28 @@ pub fn step(e: &mut Engine, dt: f64) {
     let driving = e.vehicles.driving;
     let input = if e.console.open { crate::player::Input::default() } else { e.input };
     let mut list = std::mem::take(&mut e.vehicles.list);
+    let mut fleet = std::mem::take(&mut e.vehicles.fleet);
     let mut events: Vec<(&'static str, Value)> = vec![];
     let mut tree_hits: Vec<(crate::destruction::Found, f64, DVec3)> = vec![];
-    for v in list.iter_mut().filter(|v| v.body == fb) {
+    let mut vcfgs: HashMap<u32, PhysicsCfg> = HashMap::new();
+    let ground_fn = site_ground(e, fb);
+    let now = e.time;
+    // simulation levels: who is Full, Rigid, Light or Abstract this frame
+    {
+        let viewer = e.sites[fb].to_local(e.player.pos);
+        let mut cars: Vec<super::levels::CarMut> = list.iter_mut().filter(|v| v.body == fb).map(|v| super::levels::CarMut { id: v.id, sim: &mut v.sim, st: &mut v.lv, def: &v.def, driven: driving == Some(v.id), cfg: None }).collect();
+        for c in fleet.policy(&mut cars, viewer, &cfg.levels, &ground_fn, now) {
+            events.push(("vehicle_level", json!({"id": c.id, "from": c.from.name(), "to": c.to.name(), "reason": c.reason})));
+        }
+    }
+    for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level.physical()) {
         let rt = &e.cosmos.bodies[fb];
         let site = e.sites[fb];
         let com = v.sim.com;
         // the ground under it: a grid of heights, rebuilt when the car nears its edge or the terrain changes
         let version = Arc::as_ptr(&e.body_stamps[fb]) as usize;
         if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
-            let ground = site_ground(e, fb);
-            let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground);
+            let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground_fn);
             g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
             v.sim.ground = g;
             v.ground_version = version;
@@ -440,7 +504,24 @@ pub fn step(e: &mut Engine, dt: f64) {
                 clutch: 0.0,
             };
         }
-        v.sim.advance(dt, &cfg);
+        vcfgs.insert(v.id, super::editor::pre_step(v, &cfg));
+    }
+    // every vehicle advances together: soft and rigid ones sub-stepped with collisions between them
+    {
+        let mut cars: Vec<super::levels::CarMut> = list.iter_mut().filter(|v| v.body == fb).map(|v| super::levels::CarMut { id: v.id, sim: &mut v.sim, st: &mut v.lv, def: &v.def, driven: driving == Some(v.id), cfg: vcfgs.get(&v.id) }).collect();
+        for c in fleet.step(&mut cars, dt, &cfg, &ground_fn, now) {
+            events.push(("vehicle_collision", json!({"a": c.a, "b": c.b, "impulse_ns": c.impulse.round(), "closing_speed_ms": (c.closing_speed * 100.0).round() / 100.0, "closing_speed_kmh": (c.closing_speed * 36.0).round() / 10.0, "position": c.position.map(|x| (x * 100.0).round() / 100.0)})));
+        }
+    }
+    // lights, dashboard and props follow every car (editor.rs)
+    for v in list.iter_mut().filter(|v| v.body == fb) {
+        let vcfg = vcfgs.remove(&v.id).unwrap_or_else(|| cfg.clone());
+        super::editor::post_step(v, dt, &vcfg);
+    }
+    for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level.physical()) {
+        let site = e.sites[fb];
+        let com = v.sim.com;
+        let speed = v.sim.com_v.length();
         // trunks it hit hard enough: the energy goes into the tree's cut
         for (i, &j) in v.sim.trunk_hits.iter().enumerate() {
             if j > 500.0 {
@@ -463,17 +544,22 @@ pub fn step(e: &mut Engine, dt: f64) {
         }
     }
     e.vehicles.list = list;
+    e.vehicles.fleet = fleet;
     for (f, j, dir) in tree_hits {
         let _ = crate::destruction::hit_tree(e, &f, j as f32, "vehicle", Some(dir), false);
     }
-    let now = e.time;
     for (k, d) in events {
         e.agent.emit(now, k, d);
     }
     if let Some(id) = driving {
         chase_camera(e, id, dt);
     }
+    let tm = &e.vehicles.fleet.timings;
+    let (pf, pr, pc) = (tm.level_ms[0] as f32, tm.level_ms[1] as f32 + tm.level_ms[2] as f32 + tm.level_ms[3] as f32, tm.collision_ms as f32);
     e.renderer.perf.cpu("sim vehicles", t0.elapsed().as_secs_f32() * 1000.0);
+    e.renderer.perf.cpu("sim vehicles soft", pf);
+    e.renderer.perf.cpu("sim vehicles rigid+light", pr);
+    e.renderer.perf.cpu("sim vehicle contacts", pc);
 }
 
 /// The car's frame: right, up, back (columns) and its origin, in the site frame.
@@ -523,7 +609,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let fb = e.frame_body;
     let site = e.sites[fb];
     let mut list = std::mem::take(&mut e.vehicles.list);
-    for v in list.iter_mut().filter(|v| v.body == fb) {
+    for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let Some(range) = v.range else { continue };
         let (f, o) = car_frame(&v.sim);
         let ft = f.transpose();
@@ -540,7 +626,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let (ex, eu, ez) = site.axes_at(wp);
         let rot: Mat3 = (b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3();
         let model = Mat4::from_translation(rel) * Mat4::from_mat3(rot);
-        ents.push(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, 0.0] } });
+        ents.push(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, super::editor::lamp_mask(v)] } });
     }
     e.vehicles.list = list;
 }
@@ -600,7 +686,7 @@ pub fn state(v: &Vehicle) -> Value {
     let heading = fwd.x.atan2(-fwd.z).to_degrees().rem_euclid(360.0);
     let pitch = fwd.y.clamp(-1.0, 1.0).asin().to_degrees();
     let roll = (-s.axes().2.y).clamp(-1.0, 1.0).asin().to_degrees();
-    json!({
+    let mut out = json!({
         "id": v.id, "name": v.name, "model": v.model, "config": v.config,
         "position": ([s.com.x, s.com.y, s.com.z].map(|x| (x * 100.0).round() / 100.0)),
         "heading": heading.round(), "pitch": pitch.round(), "roll": roll.round(), "upside_down": up.y < 0.0,
@@ -611,7 +697,11 @@ pub fn state(v: &Vehicle) -> Value {
         "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle})).collect::<Vec<_>>(),
         "damage": {"energy_j": s.damage.energy.round(), "broken_beams": s.damage.broken, "deformed_beams": s.deformed(), "broken_groups": s.damage.groups, "punctured": s.damage.punctured},
         "in_water": s.ground.sea.is_some_and(|sea| s.com.y < sea),
-    })
+        "level": v.lv.level.name(), "level_reason": v.lv.reason, "level_pinned": v.lv.pinned.map(|l| l.name()),
+        "path": v.lv.path.as_ref().map(|p| json!({"points": p.points.len(), "length_m": p.length().round(), "progress_m": v.lv.progress.round(), "target_speed_ms": v.lv.target_speed, "autopilot": v.lv.autopilot})),
+    });
+    super::editor::extend_state(v, &mut out);
+    out
 }
 
 fn id_of(e: &Engine, p: &Value) -> Result<u32, String> {
@@ -698,6 +788,7 @@ fn t_control(e: &mut Engine, p: &Value) -> Result<Value, String> {
         c.handbrake = 0.0;
     }
     if let Some(x) = g("clutch") { c.clutch = x.clamp(0.0, 1.0); }
+    super::editor::control(v, p)?;
     if let Some(gear) = p.get("gear") {
         match gear {
             Value::String(s) if s == "auto" => v.sim.drivetrain.shift(None),
@@ -737,6 +828,7 @@ fn t_reset(e: &mut Engine, p: &Value) -> Result<Value, String> {
     v.sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
     v.sim.drivetrain.shift(None);
     v.last_energy = 0.0;
+    super::levels::resync(&mut v.sim, &mut v.lv, &v.def, &ground);
     for c in v.vis.chunks.iter_mut() {
         c.dirty = true;
     }
@@ -798,7 +890,7 @@ fn t_describe_physics(e: &mut Engine, _p: &Value) -> Result<Value, String> {
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{any, boolean, int, num, string, vec2, Tool};
+    use crate::tools::{any, boolean, int, num, obj, string, vec2, Tool};
     vec![
         Tool::new("vehicle_list", "vehicles", "Vehicle models the mounted BeamNG mods offer (with their configurations) and the vehicles spawned. Mods are found in mods/ and vehicles/ beside the engine, BeamNG's own mods folder and a BeamNG installation (for the stock parts mods use).")
             .returns("{models: [{model, name, brand, type, configs, default_config}], mounted, spawned, driving}")
@@ -808,19 +900,23 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{files_added, models}")
             .run(t_mount),
         Tool::new("vehicle_spawn", "vehicles", "Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configuration and simulated as a soft body (nodes and beams) under the vehicle physics profile. Default: the first model, its default configuration, 7 m in front of the player.")
-            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough."))
-            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default."))
+            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only)."))
+            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van."))
             .param(vec2("position", "[x, z] in the site frame (height comes from the ground)."))
             .param(num("yaw", "Heading in degrees (0 north, 90 east).").range(-720.0, 720.0))
             .param(any("paint", "'#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's."))
             .param(string("name", "A name for it."))
             .param(boolean("drive", "Put the player in the driver's seat."))
-            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}")
+            .param(any("tuning", "A saved tuning's name (tunings/<name>.json) or a tuning object (see vehicle_tune)."))
+            .param(obj("lights", "Light switches to start with: {headlights, indicator, hazards, fog}."))
+            .param(string("level", "Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level.").choices(&["full", "rigid", "light"]))
+            .param(boolean("pin_level", "Keep the given level: the level policy leaves this vehicle alone."))
+            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}")
             .run(t_spawn),
         Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.")
             .param(int("id", "Vehicle id (default: the one driven, or the only one)."))
             .run(t_info),
-        Tool::new("vehicle_state", "vehicles", "Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).")
+        Tool::new("vehicle_state", "vehicles", "Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.")
             .param(int("id", "Vehicle id (default: the one driven, or the only one; with several and none driven, all of them)."))
             .run(t_state),
         Tool::new("vehicle_control", "vehicles", "Drive a vehicle as an agent: pedals, steering and gear. Values stay until changed. Controlling the player's car takes it over.")
@@ -831,6 +927,14 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(num("handbrake", "0-1.").range(0.0, 1.0))
             .param(num("clutch", "0-1 (1 = pedal down); 0 lets the automatic clutch work.").range(0.0, 1.0))
             .param(any("gear", "-1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic."))
+            .param(any("headlights", "off, parking, low, high, or true/false (see vehicle_lights)."))
+            .param(boolean("high_beam", "High beam on or off."))
+            .param(any("indicator", "left, right or off."))
+            .param(boolean("hazards", "Hazard lights."))
+            .param(boolean("fog_lights", "Fog lights."))
+            .param(num("pitch", "Aircraft profile: elevator, -1 (nose down) to 1 (nose up).").range(-1.0, 1.0))
+            .param(num("roll", "Aircraft profile: ailerons, -1 (roll left) to 1 (roll right).").range(-1.0, 1.0))
+            .param(num("yaw", "Aircraft profile: rudder, -1 (left) to 1 (right).").range(-1.0, 1.0))
             .returns("{id, controls}")
             .run(t_control),
         Tool::new("vehicle_drive", "vehicles", "Put the player in the driver's seat of a vehicle (the nearest within 12 m by default) with a chase camera, or get out with exit. Keys: W/S throttle and brake, A/D steer, Space handbrake, V in and out, R reset.")
@@ -862,6 +966,10 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("describe_vehicle_physics", "vehicles", "The active vehicle physics profile and every profile with its settings.")
             .run(t_describe_physics),
     ]
+    .into_iter()
+    .chain(super::editor::tools())
+    .chain(super::fleet::tools())
+    .collect()
 }
 
 /// Console: `vehicles`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`.
@@ -918,9 +1026,12 @@ pub fn save(e: &Engine) -> Value {
     json!({
         "physics": e.vehicles.cfg,
         "mounted": e.vehicles.mounted,
-        "list": e.vehicles.list.iter().map(|v| {
+        // traffic cars are not saved: the traffic manager (src/traffic/) makes its own again
+        "list": e.vehicles.list.iter().filter(|v| !v.name.starts_with("traffic:")).map(|v| {
             let (fwd, _, _) = v.sim.axes();
-            json!({"model": v.model, "config": v.config, "name": v.name, "paint": v.paints.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(), "position": [v.sim.com.x, v.sim.com.z], "yaw": fwd.x.atan2(-fwd.z).to_degrees()})
+            let mut o = json!({"model": v.model, "config": v.config, "name": v.name, "paint": v.paints.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(), "position": [v.sim.com.x, v.sim.com.z], "yaw": fwd.x.atan2(-fwd.z).to_degrees(), "level": v.lv.pinned.map(|l| l.name()), "pin_level": v.lv.pinned.is_some()});
+            super::editor::save_vehicle(v, &mut o);
+            o
         }).collect::<Vec<_>>(),
     })
 }

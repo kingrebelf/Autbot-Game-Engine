@@ -14,8 +14,13 @@ Whether vehicles can be damaged, and how they handle, is a per-game choice: see 
 - [What is read from a mod](#what-is-read-from-a-mod)
 - [Physics profiles](#physics-profiles)
 - [How the simulation works](#how-the-simulation-works)
+- [Car-to-car collisions](#car-to-car-collisions)
+- [Simulation levels](#simulation-levels)
+- [Built-in traffic cars](#built-in-traffic-cars)
+- [Rust API for traffic](#rust-api-for-traffic)
 - [Driving](#driving)
 - [Tools, console commands and events](#tools-console-commands-and-events)
+- [Editing and tuning](#editing-and-tuning)
 - [Saving](#saving)
 - [Limits and what comes next](#limits-and-what-comes-next)
 - [Testing](#testing)
@@ -101,6 +106,126 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   and gravity from the planet, tree trunks (a hard hit fells the tree through the destruction system), and every
   entity with `collider: true` (as a box).
 
+## Car-to-car collisions
+
+Vehicles collide with each other: soft-body cars crumple each other, and cars at the rigid level (below) take
+part in the same way.
+
+- **Scheme.** As in BeamNG, every collision node of one car is tested against the collision triangles of the
+  other (the jbeam `triangles`), and the other way round, at every solver step (2000 a second). A triangle
+  is a thin shell 5 cm thick on each side (`contact_radius`); a node inside it is pushed out on the side it
+  came from. That side is remembered while the contact lasts, and found for a new contact from where node and
+  triangle were one step earlier, so a node already past the middle of the shell is still pushed back, not
+  through. At 2000 Hz a 100 km/h closing speed moves a node 1.4 cm a step: nothing tunnels below about
+  200 m/s.
+- **Forces.** A spring and damper tuned to the effective mass of the node against the triangle's three nodes
+  (steady at the step rate for light and heavy nodes alike), Coulomb friction (`contact_friction`, 0.5), and
+  a node deep in the shell loses its approach speed at once. They are applied as equal and opposite impulses:
+  the node gets `+J`, the triangle's nodes `-J` shared by their barycentric weights, so momentum is conserved
+  exactly. The beams of both cars take the load and dent as they would against a wall.
+- **Coupling.** The engine used to advance each vehicle on its own for the whole frame. Now every frame:
+  boxes round each car (grown by how far it can move in the frame) are tested pairwise; cars whose boxes
+  overlap form an island. An island is stepped together, one solver step at a time for all its cars, with the
+  contacts between them resolved after every step, so each car sees the other where it really is at that
+  instant (exchanging snapshots once a frame would let a 100 km/h car move 46 cm into the other before
+  anything pushed back). Cars alone in their island step through the whole frame on their own, and islands
+  run in parallel on the CPU's cores, so the coupling costs nothing until cars are actually close. Inside a
+  pair only nodes in the overlap of the two boxes are tested, against the other car's triangles binned in a
+  small grid over that overlap.
+- **Other levels.** A rigid car's "nodes" are its kept shape placed by its rigid transform; the velocity at a
+  point comes from its linear and angular velocity and impulses go into those, with the rigid body's
+  effective mass at the point. Soft against rigid and rigid against rigid use the same code. Light cars do not
+  collide; they keep their distance on their path, and any car about to touch another is promoted to full
+  first (see the policy).
+- **Event:** `vehicle_collision {a, b, impulse_ns, closing_speed_ms, closing_speed_kmh, position}` once when
+  two cars start touching (again after half a second apart).
+
+Measured with two R34s (684 nodes, 4,111 beams, 407 collision triangles each) meeting head on at 50 km/h each
+on flat ground: both fronts crumple (about 330 beams bent and 2 broken in each car, 68 and 71 kJ absorbed),
+they come apart at about 1.2 m/s each (about 9 % rebound) and settle nose to nose. Momentum is conserved
+to rounding in the unit tests.
+
+## Simulation levels
+
+Every vehicle runs at one of four levels, chosen per vehicle every frame:
+
+| Level | For | What is simulated | Cost per car (R34) |
+| --- | --- | --- | --- |
+| `full` | the player's car, cars in or near a crash, a few close by | the soft body: every node and beam at 2000 Hz, dents and breakage | about 2.8 ms a frame* |
+| `rigid` | nearby cars you might hit | one rigid body (mass and inertia from the nodes, the car's kept shape with its dents), a spring-damper suspension and tyre forces per wheel, the car's own engine, gearbox, differentials and brakes, contacts with the ground, trees, colliders and other cars | about 0.04 ms |
+| `light` | ordinary visible traffic | a kinematic car on a path (bicycle model, acceleration, braking and cornering limits, slows for the car ahead), on the ground, drawn but not deformed | about 0.003 ms |
+| `abstract` | traffic far away | position along its route and its speed only; not drawn | under 0.001 ms |
+
+\* from the test below with the test profile's `opt-level = 1`; a release build is about three times
+faster. A procedural car costs 0.24 ms at full, 0.03 ms rigid.
+
+**Transitions keep the car's state, both ways.**
+
+- full to rigid: the node positions in the car's own frame (right, up, back; origin at the centre of mass)
+  are kept as its shape, dents and all; the rigid body gets the centre of mass's velocity and the angular
+  velocity of the nodes (from their angular momentum, with each wheel's own spin taken out).
+- rigid to full: the nodes go back to that shape, placed by the rigid transform, with the rigid motion as their
+  velocity and each tyre's nodes spinning with its wheel, so the beams carry the loads they had and the tyres
+  roll on. The car is lifted only if it would sit deeper in the road than the soft body did.
+- rigid and light, light and abstract: position, heading, speed and progress along the path are kept;
+  light eases away any height difference.
+
+At 70 km/h an R34 switching full - rigid - full - light - full keeps its speed (no jump larger than the
+throttle gives) and its height within a centimetre.
+
+**The policy** runs every frame (setting `auto`, on by default):
+
+1. Forced to full (whatever the budget): the car the player drives, cars that touched another in the last
+   `collision_hold` seconds (5), and cars whose boxes, moving on as they are, would overlap within
+   `near_time` (1 s). Cars passing in neighbouring lanes do not count.
+2. A car someone is driving with `vehicle_control` (no path, pedals or steering set) is at least rigid.
+3. By distance to the viewer (the camera): within `full_radius` (60 m) a car may be full, within
+   `rigid_radius` (150 m) rigid, within `light_radius` (600 m) light, beyond it abstract if it has a path
+   (light if not). `full_budget` (3) and `rigid_budget` (12) cars, nearest first.
+4. Hysteresis: a car keeps a level until it is `hysteresis` (15 %) beyond the radius, and wins a budget place
+   against a car up to 15 % nearer; it is not demoted again within `min_dwell` (1 s) of a change.
+5. Pinned cars (`set_vehicle_level`) are left alone; procedural cars go no higher than rigid.
+
+The settings are part of the vehicle physics settings (`describe_vehicle_physics` shows them under `levels`)
+and are saved with scenes.
+
+## Built-in traffic cars
+
+Traffic does not need a mod: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van"}` builds a
+car from code: a body box and a cabin made of a small lattice of nodes and beams with collision triangles on
+its skin (46 to 50 nodes), four wheels on axle nodes, and a rear-driven powertrain (engine curve, five-speed
+gearbox, open differential, brakes). It is drawn with a mesh made at spawn (painted body, dark glass cabin,
+four wheels) bound to the lattice nodes the way flexbodies are, so the renderer treats it like any vehicle.
+Its wheels have no tyre nodes, so it runs at the rigid, light and abstract levels only. The console command
+`trafficloop [n] [kind]` puts n of them on a 40 m loop round the player. The traffic AI that drives them over the
+road network (`traffic_start`, console `traffic`) is described in [TRAFFIC.md](TRAFFIC.md).
+
+## Rust API for traffic
+
+`src/vehicle/fleet.rs` is what a traffic AI uses:
+
+```rust
+use crate::vehicle::fleet::{self, CarKind, TrafficSpawn};
+use crate::vehicle::levels::{Level, VehPath};
+
+let id = fleet::spawn(e, &TrafficSpawn { kind: CarKind::Procedural("sedan".into()), x, z, yaw_deg,
+    level: Some(Level::Light), path: Some(VehPath::new(points, limits_ms, false)), target_speed: 13.9, ..Default::default() })?;
+fleet::set_path(e, id, Some(path), Some(speed))?;   // new route (None removes it)
+fleet::set_target_speed(e, id, 8.0)?;
+fleet::set_autopilot(e, id, false)?;                // drive a rigid or full car yourself with its controls
+fleet::set_level(e, id, Some(Level::Rigid), true)?; // now, and pinned; None hands it back to the policy
+let p = fleet::pose(e, id).unwrap();                // position, yaw_deg, forward, speed, level, progress, path_done
+for ch in fleet::take_level_changes(e) { /* ch.id went from ch.from to ch.to because ch.reason */ }
+```
+
+`CarKind::Mod {model, config}` spawns a BeamNG car the same way. A path is a polyline in the site frame
+(heights are taken from the ground) with a speed limit per point. Light and abstract cars follow it
+kinematically; rigid and full cars with a path drive it themselves (pure-pursuit steering and a speed
+controller on their pedals) unless the autopilot is off. Every car on a path slows for bends (3.5 m/s²
+sideways), for the car ahead in its lane (2.5 m gap plus 1.4 s) and stops at the end of an open path.
+`levels::decide` (the policy) and `levels::Fleet` (stepping) work on plain data and can be used without the
+engine.
+
 ## Driving
 
 The player gets in with V (or `vehicle_drive`); the camera follows behind and swings round in turns. Gamepads
@@ -123,24 +248,74 @@ handbrake); trigger pedals are not mapped yet. Actions `vehicle` (key V, d-pad u
 | `vehicle_reset {id, here?}` | repair and stand upright |
 | `vehicle_remove {id \| all}` | remove |
 | `set_vehicle_physics`, `describe_vehicle_physics` | profiles |
+| `vehicle_levels {auto?, full_budget?, rigid_budget?, full_radius?, ...}` | counts per level and why, CPU ms per level and per car, recent collisions; changes the level policy |
+| `set_vehicle_level {id, level, pin?}` | put a car at full, rigid, light or abstract now (or `auto`) |
+| `vehicle_path {id, points, speed_limits?, target_speed?, loop?, autopilot?}` | give a car a route to drive |
 
-Console: `cars`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`.
+Tuning, lights, dashboard and seats have their own tools (`vehicle_tune`, `vehicle_tuning`, `save_tuning`,
+`list_tunings`, `delete_tuning`, `tuning_options`, `vehicle_lights`, `vehicle_seats`): see
+[Editing and tuning](#editing-and-tuning). `vehicle_spawn` takes `tuning` and `lights`; `vehicle_control` takes
+the light switches and, for the aircraft profile, `pitch`, `roll` and `yaw`; `vehicle_state` adds `dashboard`,
+`lights` and `animated_props`.
 
-Events: `vehicle_spawned`, `vehicle_damage` (energy absorbed, beams bent and broken, speed), `vehicle_part_broken`
+
+`vehicle_spawn` also takes `level` and `pin_level`; `vehicle_state` shows `level`, `level_reason` and path
+progress.
+
+Console: `cars`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`, `carlevels`,
+`carlevel <id> <level|auto>`, `trafficloop [n] [kind]`, `traffic ...` (the traffic AI, see [TRAFFIC.md](TRAFFIC.md)), `carlights`, `carleft`, `carright`, `carhazards`, `tune <name>`.
+
+Events: `vehicle_spawned`, `vehicle_collision` (ids, impulse, closing speed, place), `vehicle_level` (id, from,
+to, reason), `vehicle_damage` (energy absorbed, beams bent and broken, speed), `vehicle_part_broken`
 (`broke:<group>`, `puncture:<wheel>`, `axle:<wheel>`).
+
+## Editing and tuning
+
+Every spawned vehicle can be edited while it runs, through the agent API (a visual editor will use the same
+tools). The full guide is [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md); in short:
+
+- `vehicle_tune {id, ...}` changes engine (torque curve or scale, idle, redline, rev limiter, inertia), gearbox
+  (ratios, final drive, shift points, auto or manual), suspension per axle (spring rate, bump and rebound damping,
+  ride height, anti-roll, mapped onto the mod's `spring_*` / `shock_*` beams and torsion bars), tyre compound and
+  pressure, brake torque, bias and ABS, aero (Cd, frontal area, downforce), ballast, damage-zone strength (front,
+  rear, left, right, roof, underbody), paint (per slot colour, metallic, roughness, clear coat, presets), engine
+  sound curves, boat and aircraft profiles, and jbeam variables. Everything applies live, except jbeam variables
+  (the vehicle is assembled again in place) and paint (redrawn).
+- `vehicle_tuning {id}` gives the tuning, the mod's values beside it and derived numbers: power and torque peaks,
+  top speed per gear, 0-100 km/h estimate, weight distribution, centre of mass.
+- Named tunings live in `tunings/` (`save_tuning`, `list_tunings`, `vehicle_spawn {tuning: name}`); scenes keep
+  each vehicle's tuning.
+- Lights work: headlights (L), indicators (, and .), hazards (/), brake and reverse lights; lamp meshes glow and
+  headlights and brake lights cast real light (`vehicle_lights`, or the same fields in `vehicle_control`).
+- The steering wheel, rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
+- `vehicle_seats {id}` gives every seat's hip, head, feet, steering wheel and pedals and every door's hinge and
+  handle, with where to stand to get in, in the car frame and the world.
+- Engines are voiced by the audio engine; the tuning's sound curves are stored but not yet used by it.
 
 ## Saving
 
-Scenes and save games keep the physics profile, mounted folders and every vehicle (model, configuration, paint,
-place). Damage is not saved yet: a loaded car is whole.
+Scenes and save games keep the physics profile with the level settings, mounted folders and every vehicle
+(model, configuration, paint, place, tuning, light switches, a pinned level). Damage and paths are not saved yet: a loaded car is
+whole, and a traffic AI gives its cars their routes again.
 
 ## Limits and what comes next
 
-- Vehicles do not collide with each other yet.
-- Steering wheels, gauges and other animated props do not move yet; lamps do not light up.
+- Car-to-car collisions are node against triangle: two beams crossing edge to edge are not caught, and a node
+  can slip through a gap in a mod's collision triangles. There is no self-collision within one car.
+- Two cars resting pressed together cost about 2 ms a frame for their contacts (test profile); the contact
+  grid is rebuilt every solver step.
+- Rigid cars use a simple tyre model (slip stiffness and a friction circle, grip 1.1) and a 1.5 Hz
+  suspension made up from the car's mass, not the jbeam's springs; steering lock is a fixed 31 degrees.
+  Their wheels turn when drawn but their suspension travel is not shown. Light cars do not show wheel turn.
+- Every car keeps its full soft body in memory whatever its level (about 1 MB for an R34) and its own mesh on
+  the GPU, so hundreds of BeamNG cars as distant traffic are heavy; use procedural cars for bulk traffic.
+- A BeamNG car spawned straight at the rigid or light level keeps its unloaded spawn shape and settles a
+  few centimetres the first time it goes full.
+- Steering wheels, rev counters and speedometers move and lamps light up (see [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md));
+  pedals, gear levers, fuel and temperature gauges do not move yet.
 - Meshes only in BeamNG's compiled `.cdae` format cannot be read (BeamNG itself writes these for its stock
   vehicles; mods ship `.dae`). `vehicle_info` lists meshes that could not be found.
-- Sound is not hooked up to the engine and tyres yet.
+- Engines are voiced by the audio engine (docs/AUDIO.md).
 - The R34 (684 nodes, 4,111 beams) simulates about six times faster than real time on one desktop CPU core, so
   a car costs roughly 3 ms per 16 ms frame; a handful at once is the practical limit for now.
 - Gamepad triggers are not mapped to the pedals yet.
@@ -153,4 +328,14 @@ The engine's tests include parsers and a small built-in car. Tests against a rea
 
 `assemble_real_mod` builds and drives the first configuration, `load_real_meshes` reads its Collada files,
 `build_real_visual` binds the meshes to the nodes, `crash_real_mod` drives it into a wall
-(`AUTBOT_TEST_SPEED`, default 20 m/s).
+(`AUTBOT_TEST_SPEED`, default 20 m/s), `editor_real_mod` reports the tuning's derived numbers, 0-100 km/h
+stock and tuned, lamps, animated props and seats, `crash_two_real_cars` crashes two of them head on
+(`AUTBOT_TEST_SPEED` each, default 13.9 m/s; `AUTBOT_TEST_OFFSET` sideways) and prints the cost of one car at
+each level and the speed and height through level changes at speed.
+
+The level and collision tests (`cargo test vehicle::levels`) need no mod: procedural cars crash head on as
+soft bodies (momentum, both dent, one event), a 162 km/h car hits a standing one (no tunnelling), soft
+against rigid and rigid against rigid, a soft - rigid - soft round trip (shape within a millimetre, velocity
+and energy kept, no spike after), a rigid car stands, drives, steers and brakes, a light car follows an
+S-bend within 6 cm and stops at the end, light cars keep their distance, abstract timing, and the policy's
+radii, hysteresis, budgets, dwell and forced levels.
