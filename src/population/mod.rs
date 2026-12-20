@@ -11,6 +11,7 @@
 //! and are made again near the player after loading.
 
 pub mod genesis;
+pub mod events;
 pub mod mind;
 pub mod model;
 pub mod sim;
@@ -43,11 +44,15 @@ pub struct PopSettings {
     /// animation clips to play on a glTF character while walking and standing
     pub walk_clip: String,
     pub idle_clip: String,
+    /// dynamic city events (arguments, performers, matches, holidays, accidents, emergency responses)
+    pub events: bool,
+    /// how often events happen (1 = normal)
+    pub event_rate: f32,
 }
 
 impl Default for PopSettings {
     fn default() -> Self {
-        PopSettings { enabled: true, full_m: 140.0, near_m: 450.0, max_full: 60, max_near: 120, remote_m: 4000.0, mesh: "cylinder".into(), walk_clip: "walk".into(), idle_clip: "idle".into() }
+        PopSettings { enabled: true, full_m: 140.0, near_m: 450.0, max_full: 60, max_near: 120, remote_m: 4000.0, mesh: "cylinder".into(), walk_clip: "walk".into(), idle_clip: "idle".into(), events: true, event_rate: 1.0 }
     }
 }
 
@@ -83,6 +88,11 @@ pub struct PopState {
     pending: Vec<mind::Stimulus>,
     /// what crowds did (latest first), for population_info and games
     pub reactions: std::collections::VecDeque<Value>,
+    /// city events going on now, and the last ones that ended
+    pub events: Vec<events::CityEvent>,
+    pub event_log: std::collections::VecDeque<events::CityEvent>,
+    event_hour: Option<i64>,
+    event_id: u32,
 }
 
 impl PopState {
@@ -263,9 +273,157 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     st.places = places;
     let _ = arrivals;
-    choose_bodies(e, now);
+    sim::RAIN.store(e.settings.rain.max(e.rain_after).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if e.population.settings.events {
+        events_tick(e, now);
+    }
     mind_tick(e, now);
+    choose_bodies(e, now);
 }
+
+/// Start, pulse and end city events; send emergency services.
+fn events_tick(e: &mut Engine, now: f64) {
+    let hour_slot = now.floor() as i64;
+    let mut started: Vec<events::CityEvent> = vec![];
+    if e.population.event_hour != Some(hour_slot) {
+        e.population.event_hour = Some(hour_slot);
+        let rain = e.settings.rain.max(e.rain_after);
+        let st = &mut e.population;
+        let mut id = st.event_id;
+        let ctx = events::Ctx { places: &st.places, residents: &st.residents, now, rain, seed: st.seed, rate: st.settings.event_rate, active: &st.events };
+        started = events::roll(&ctx, &mut id);
+        st.event_id = id;
+    }
+    for ev in started {
+        start_event(e, ev, now);
+    }
+    // pulse what can be seen and heard, end what is over
+    let st = &mut e.population;
+    let mut ended = vec![];
+    for ev in st.events.iter_mut() {
+        if now >= ev.end {
+            ended.push(ev.clone());
+            continue;
+        }
+        if !ev.stimulus.is_empty() && now - ev.pulsed >= 0.15 {
+            ev.pulsed = now;
+            let r = mind::meaning(&ev.stimulus).3;
+            st.pending.push(mind::Stimulus { kind: ev.stimulus.clone(), at: ev.at, time: now, intensity: ev.intensity, radius: r, by: String::new() });
+        }
+    }
+    st.events.retain(|ev| now < ev.end);
+    for ev in ended {
+        if let (Some(pl), Some(open)) = (ev.place, ev.saved_open) {
+            if let Some(p) = e.population.places.get_mut(pl) {
+                p.open = open;
+            }
+        }
+        e.agent.emit(e.time, "city_event_ended", json!({"id": ev.id, "kind": ev.kind, "label": ev.label}));
+        e.population.event_log.push_front(ev);
+        e.population.event_log.truncate(30);
+    }
+}
+
+fn start_event(e: &mut Engine, mut ev: events::CityEvent, now: f64) {
+    let st = &mut e.population;
+    let idx = st.index();
+    match ev.kind.as_str() {
+        "argument" => {
+            if let [a, b] = ev.people[..] {
+                for (x, y) in [(a, b), (b, a)] {
+                    if let Some(&i) = idx.get(&x) {
+                        let r = &mut st.residents[i];
+                        r.mood.anger = (r.mood.anger + 0.45).min(1.0);
+                        match r.relations.iter_mut().find(|q| q.id == y) {
+                            Some(q) => q.affinity = (q.affinity - 0.25).max(-1.0),
+                            None => r.relations.push(Relation { id: y, kind: "rival".into(), affinity: -0.3 }),
+                        }
+                    }
+                }
+            }
+        }
+        "match" | "celebration" | "fireworks" => {
+            // fans and revellers go, if they are free
+            let pl = ev.place.unwrap_or(0);
+            let places = std::mem::take(&mut st.places);
+            let mut going = vec![];
+            let mut rng = genesis::Rng::new(genesis::Rng::mix(st.seed, ev.id as u64));
+            let cap = if ev.kind == "match" { 250 } else { 400 };
+            for r in st.residents.iter_mut() {
+                if going.len() >= cap {
+                    break;
+                }
+                let free = matches!(r.activity, Activity::Home | Activity::Leisure | Activity::Socialise | Activity::Shopping) && r.status == Status::Ok && !(r.age < 12.0 && ev.kind == "fireworks");
+                let keen = if ev.kind == "match" { ev.people.contains(&r.id) } else { rng.chance(0.15 + r.personality.extraversion * 0.4) };
+                if free && keen && genesis::d2(places[r.home].door, ev.at) < 3000.0 * 3000.0 {
+                    sim::send_to_place(r, &places, now, pl, Activity::Leisure, ev.end);
+                    going.push(r.id);
+                }
+            }
+            st.places = places;
+            ev.people = going;
+        }
+        "closure" => {
+            if let Some(p) = ev.place.and_then(|pl| st.places.get_mut(pl)) {
+                ev.saved_open = Some(p.open);
+                p.open = [0.0, 0.0];
+            }
+        }
+        "weather" => {
+            // people at parks and squares head for cover
+            let places = std::mem::take(&mut st.places);
+            for r in st.residents.iter_mut() {
+                if r.trip.is_none() && r.at.is_some_and(|p| places[p].outdoor()) && matches!(r.activity, Activity::Leisure | Activity::Socialise) {
+                    r.until = now;
+                }
+            }
+            st.places = places;
+        }
+        "accident" | "fire" => {
+            // someone always calls it in
+            ev.people.extend(respond(e, &ev.kind.clone(), ev.at, now));
+        }
+        _ => {}
+    }
+    let st = &mut e.population;
+    e.agent.emit(e.time, "city_event_started", json!({"id": ev.id, "kind": ev.kind, "label": ev.label, "at": ev.at, "until_hour": ev.end % 24.0, "people": ev.people.len()}));
+    st.events.push(ev);
+}
+
+/// Send the nearest on-duty responders to an emergency; returns their ids.
+fn respond(e: &mut Engine, kind: &str, at: [f32; 2], now: f64) -> Vec<u32> {
+    let st = &mut e.population;
+    // one response per place and kind at a time
+    if st.events.iter().any(|x| x.kind == "emergency" && x.stimulus.is_empty() && x.label.contains(kind) && genesis::d2(x.at, at) < 60.0 * 60.0) {
+        return vec![];
+    }
+    let picks = events::dispatch(&st.places, &st.residents, kind, at, 2);
+    if picks.is_empty() {
+        return vec![];
+    }
+    let places = std::mem::take(&mut st.places);
+    let mut who = vec![];
+    for (i, dist) in &picks {
+        let r = &mut st.residents[*i];
+        let spot = mind::short_of(sim::position(r, &places, now), at, 3.0);
+        sim::go_to_spot(r, &places, now, spot, true, now + 1.0 + (*dist / 12.0 / 3600.0) as f64);
+        // responders drive when it is far
+        if *dist > 600.0 {
+            if let Some(t) = r.trip.as_mut() {
+                t.by_car = true;
+                t.arrive = t.start + (*dist / 14.0 / 3600.0) as f64;
+            }
+        }
+        who.push(json!({"id": r.id, "name": r.name, "occupation": r.occupation, "distance_m": dist.round(), "eta_min": (r.trip.as_ref().map(|t| (t.arrive - t.start) * 60.0).unwrap_or(0.0)).round()}));
+    }
+    st.places = places;
+    st.event_id += 1;
+    let ids: Vec<u32> = picks.iter().map(|(i, _)| st.residents[*i].id).collect();
+    st.events.push(events::CityEvent { id: st.event_id, kind: "emergency".into(), label: format!("emergency response to {kind}"), at, place: None, start: now, end: now + 1.0, people: ids.clone(), stimulus: String::new(), intensity: 0.0, pulsed: f64::MIN, saved_open: None });
+    e.agent.emit(e.time, "emergency_response", json!({"kind": kind, "at": at, "responders": who}));
+    ids
+}
+
 
 /// Perception and reactions (see mind.rs): gather what happened, let people notice it, feel, remember,
 /// react and tell their friends.
@@ -399,8 +557,12 @@ fn mind_tick(e: &mut Engine, now: f64) {
         if tally.get("perceived").copied().unwrap_or(0) > 0 {
             e.agent.emit(e.time, "crowd_reaction", ev);
         }
+        let reported = !reports.is_empty();
         for rep in reports {
             e.agent.emit(e.time, "witness_report", rep);
+        }
+        if reported && e.population.settings.events && !events::responders_for(&s.kind).is_empty() {
+            respond(e, &s.kind, s.at, now);
         }
     }
     let st = &mut e.population;
@@ -963,6 +1125,69 @@ pub fn reputation(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({"opinion": (o * 100.0).round() / 100.0, "standing": label(o), "know_of_player": all.2, "residents": all.1, "districts": list, "recent": st.reactions.iter().take(8).cloned().collect::<Vec<_>>()}))
 }
 
+pub fn city_events(e: &mut Engine, _p: &Value) -> Result<Value, String> {
+    let now = now_hours(e);
+    let st = &e.population;
+    let brief = |ev: &events::CityEvent| json!({"id": ev.id, "kind": ev.kind, "label": ev.label, "at": [ev.at[0].round(), ev.at[1].round()], "people": ev.people.len(), "minutes_left": ((ev.end - now) * 60.0).max(0.0).round()});
+    Ok(json!({"active": st.events.iter().map(brief).collect::<Vec<_>>(), "recent": st.event_log.iter().take(15).map(brief).collect::<Vec<_>>(), "holiday_today": events::holiday(e.day as i64), "enabled": st.settings.events, "rate": st.settings.event_rate}))
+}
+
+pub fn trigger_event(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let kind = p.get("kind").and_then(|x| x.as_str()).ok_or("kind: argument, performance, match, celebration, fireworks, closure, construction, accident or fire")?.to_string();
+    let now = now_hours(e);
+    let st = &e.population;
+    if st.places.is_empty() {
+        return Err("no population yet: populate_district first".into());
+    }
+    let me = player_xz(e);
+    let at: [f32; 2] = match p.get("position").or(p.get("at")) {
+        Some(v) => {
+            let a: Vec<f32> = serde_json::from_value(v.clone()).map_err(|_| "position is [x, z]")?;
+            if a.len() == 3 { [a[0], a[2]] } else if a.len() == 2 { [a[0], a[1]] } else { return Err("position is [x, z]".into()) }
+        }
+        None => me,
+    };
+    // the nearest fitting place
+    let fits = |pl: &Place| match kind.as_str() {
+        "match" => pl.kind.contains("sports") || pl.kind.contains("stadium") || pl.kind.contains("pitch") || pl.outdoor(),
+        "performance" | "celebration" | "fireworks" => pl.outdoor() || pl.offers().contains(&"shopping"),
+        "closure" => pl.open != [0.0, 0.0],
+        "construction" => pl.kind.contains("construction") || pl.jobs > 0,
+        "argument" => true,
+        _ => true,
+    };
+    let place = st.places.iter().enumerate().filter(|(_, pl)| fits(pl)).min_by(|a, b| genesis::d2(a.1.door, at).total_cmp(&genesis::d2(b.1.door, at))).map(|x| x.0);
+    let hours = fnum(p, "hours").unwrap_or(match kind.as_str() {
+        "match" | "celebration" => 2.0,
+        "performance" => 1.5,
+        "closure" => 8.0,
+        "construction" => 6.0,
+        _ => 0.5,
+    });
+    let (stim, k, people) = match kind.as_str() {
+        "argument" => {
+            let near: Vec<u32> = st.residents.iter().filter(|r| r.age >= 14.0 && genesis::d2(sim::position(r, &st.places, now), at) < 150.0 * 150.0).take(2).map(|r| r.id).collect();
+            ("argument", 0.6, near)
+        }
+        "performance" => ("performance", 0.6, vec![]),
+        "match" => ("celebration", 0.7, st.residents.iter().filter(|r| r.likes.iter().any(|l| l == "sport")).take(200).map(|r| r.id).collect()),
+        "celebration" => ("parade", 0.8, vec![]),
+        "fireworks" => ("fireworks", 0.9, vec![]),
+        "accident" => ("accident", 0.7, vec![]),
+        "fire" => ("fire", 0.8, vec![]),
+        "construction" => ("construction", 0.3, vec![]),
+        "closure" => ("", 0.0, vec![]),
+        _ => return Err(format!("unknown event '{kind}': argument, performance, match, celebration, fireworks, closure, construction, accident, fire")),
+    };
+    let at = if matches!(kind.as_str(), "accident" | "fire" | "argument") || p.get("position").is_some() { at } else { place.map(|i| st.places[i].door).unwrap_or(at) };
+    e.population.event_id += 1;
+    let label = format!("{kind}{}", place.filter(|_| !matches!(kind.as_str(), "accident" | "fire")).map(|i| format!(" at {}", e.population.places[i].label)).unwrap_or_default());
+    let ev = events::CityEvent { id: e.population.event_id, kind: kind.clone(), label, at, place, start: now, end: now + hours as f64, people, stimulus: stim.into(), intensity: k, pulsed: f64::MIN, saved_open: None };
+    start_event(e, ev.clone(), now);
+    let got = e.population.events.last().cloned().unwrap_or(ev);
+    Ok(json!({"id": got.id, "kind": got.kind, "label": got.label, "at": got.at, "people": got.people.len(), "hours": hours}))
+}
+
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{arr, boolean, int, num, string, Tool};
     vec![
@@ -1003,6 +1228,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("mesh", "Mesh for resident entities: cylinder (default) or a .glb character."))
             .param(string("walk_clip", "Walking clip of a glTF character (default walk)."))
             .param(string("idle_clip", "Standing clip (default idle)."))
+            .param(boolean("events", "Dynamic city events on or off (default on)."))
+            .param(num("event_rate", "How often events happen (default 1).").range(0.0, 20.0))
             .returns("{settings}")
             .run(set_population),
         Tool::new("population_stimulus", "population", "Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit(\"gunshot\", \"x,z\").")
@@ -1017,6 +1244,15 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("district", "Only districts whose name contains this."))
             .returns("{opinion, standing, know_of_player, residents, districts, recent}")
             .run(reputation),
+        Tool::new("city_events", "population", "Dynamic city events going on now and the last ones that ended: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the day, building work, rain clearing the streets, traffic accidents and emergency responses. Events also come as city_event_started / city_event_ended / emergency_response from poll_events.")
+            .returns("{active, recent, holiday_today, enabled, rate}")
+            .run(city_events),
+        Tool::new("trigger_event", "population", "Start a city event now, at the nearest fitting place to a position (default: the player): argument, performance, match, celebration (a parade), fireworks, closure, construction, accident or fire. Accidents and fires bring the nearest on-duty police, paramedics and firefighters.")
+            .param(string("kind", "What kind of event.").req())
+            .param(arr("position", "[x, z] (default: the player)."))
+            .param(num("hours", "How long it lasts (default by kind).").range(0.05, 48.0))
+            .returns("{id, kind, label, at, people, hours}")
+            .run(trigger_event),
         Tool::new("clear_population", "population", "Remove residents: those of one plan or city, or everyone.")
             .param(string("plan", "Plan or city name (default: everyone)."))
             .returns("{removed, residents}")

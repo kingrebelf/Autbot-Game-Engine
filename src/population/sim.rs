@@ -7,6 +7,13 @@
 use super::genesis::{d2, wage, Rng};
 use super::model::*;
 
+/// Rain now (0..1), set by the engine each tick: it keeps people out of parks and squares.
+pub static RAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn rain() -> f32 {
+    f32::from_bits(RAIN.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 pub const WALK_MS: f32 = 1.35;
 pub const DRIVE_MS: f32 = 9.0;
 
@@ -257,6 +264,15 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
     }
     // home is the fallback
     options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 } + r.mood.fear * 6.0, Activity::Home, home, rng.range(0.5, 1.5), "at home".into()));
+    // rain makes the open air less tempting
+    let wet = rain();
+    if wet > 0.05 {
+        for o in options.iter_mut() {
+            if matches!(o.1, Activity::Leisure | Activity::Socialise) && places[o.2].outdoor() {
+                o.0 -= wet * 2.5;
+            }
+        }
+    }
     let best = options.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
     Choice { activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
 }
@@ -296,6 +312,20 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
         }
     }
     changed
+}
+
+/// Send someone to a place for an activity until `until` (an event they go to: a match, a parade).
+pub fn send_to_place(r: &mut Resident, places: &[Place], now: f64, place: usize, activity: Activity, until: f64) {
+    let from = position(r, places, now);
+    let to = places[place].door;
+    let dist = d2(from, to).sqrt();
+    let by_car = r.owns_car && dist > 1200.0;
+    let h = dist / if by_car { DRIVE_MS } else { WALK_MS } / 3600.0;
+    r.trip = if dist > 0.5 { Some(Trip { from, to, start: now, arrive: now + h as f64, by_car, hurry: false }) } else { None };
+    r.spot = None;
+    r.at = Some(place);
+    r.activity = activity;
+    r.until = until.max(now + h as f64 + 0.25);
 }
 
 /// The trip is over: they are at its end, which is a door or a spot in the open.

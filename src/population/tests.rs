@@ -373,3 +373,75 @@ mod mind_tests {
         assert_eq!(r.activity, Activity::Home, "scared people go home");
     }
 }
+
+mod event_tests {
+    use super::super::events::*;
+    use super::super::genesis::*;
+    use super::super::model::*;
+    use super::town;
+
+    #[test]
+    fn the_director_makes_events_that_fit_the_hour() {
+        let mut places = town();
+        let n = places.len();
+        places.push(super::place(n, "sports_ground", "leisure", [-200.0, 300.0], 0, 2));
+        places.push(super::place(n + 1, "construction_site", "industrial", [500.0, 0.0], 0, 20));
+        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
+        for r in people.iter_mut().take(40) {
+            r.activity = Activity::Socialise;
+            r.at = Some(n - 6); // the tavern
+            r.trip = None;
+            r.mood.anger = 0.8;
+        }
+        let mut id = 0;
+        let mut kinds = std::collections::BTreeSet::new();
+        // a week, hour by hour, at a high rate
+        for h in 0..(24 * 7) {
+            let ctx = Ctx { places: &places, residents: &people, now: h as f64 + 0.2, rain: if h == 30 { 0.9 } else { 0.0 }, seed: 5, rate: 3.0, active: &[] };
+            for ev in roll(&ctx, &mut id) {
+                let hour = (h % 24) as f32;
+                match ev.kind.as_str() {
+                    "performance" => assert!((16.0..21.0).contains(&hour)),
+                    "match" => assert!(h / 24 >= 5, "matches at weekends"),
+                    "construction" => assert!(h / 24 < 5 && hour == 7.0),
+                    "argument" => assert_eq!(ev.people.len(), 2),
+                    _ => {}
+                }
+                assert!(ev.end > ev.start);
+                kinds.insert(ev.kind);
+            }
+        }
+        for k in ["argument", "performance", "match", "closure", "construction", "weather"] {
+            assert!(kinds.contains(k), "no {k} in a week: {kinds:?}");
+        }
+        // the same seed and hour give the same events
+        let ctx = Ctx { places: &places, residents: &people, now: 18.2, rain: 0.0, seed: 5, rate: 3.0, active: &[] };
+        let (mut a, mut b) = (0, 0);
+        assert_eq!(roll(&ctx, &mut a), roll(&ctx, &mut b));
+        assert!(holiday(13) && !holiday(14));
+    }
+
+    #[test]
+    fn emergencies_bring_the_right_people() {
+        let places = town();
+        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
+        let hospital = places.iter().position(|p| p.kind == "hospital").unwrap();
+        for r in people.iter_mut() {
+            if r.workplace == Some(hospital) {
+                r.activity = Activity::Work;
+                r.at = Some(hospital);
+                r.trip = None;
+            }
+        }
+        let picks = dispatch(&places, &people, "accident", [0.0, 0.0], 2);
+        assert!(!picks.is_empty());
+        assert!(picks.iter().all(|(i, _)| matches!(people[*i].occupation.as_str(), "nurse" | "police officer" | "firefighter")));
+        assert!(picks.len() <= 6);
+        // off-duty staff are not sent; nobody answers a concert
+        for r in people.iter_mut() {
+            r.activity = Activity::Home;
+        }
+        assert!(dispatch(&places, &people, "accident", [0.0, 0.0], 2).is_empty());
+        assert!(responders_for("music").is_empty());
+    }
+}
