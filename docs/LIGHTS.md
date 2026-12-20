@@ -2,8 +2,11 @@
 
 Lamps, torches, candles, street lights, spot lights, lanterns, neon signs and the glow of fires. A light is
 carried by an entity (it moves and turns with it), or comes from a glowing particle effect (fire, campfire,
-explosion). Up to 64 lights shade each frame, chosen by how close their reach comes to the view; the rest
-wait their turn. They light every surface (ground, trees, grass, entities, particles) but cast no shadows.
+explosion). Up to `max_lights` (4096; the presets set 512 to 4096) shade each frame, chosen by how close their
+reach comes to the view; the rest wait their turn. The lights are sorted into clusters of the view on the GPU, so
+each pixel shades only the few that reach it: a city at night can have thousands of street lights, signs and fires
+lit at once (see [RENDERING.md](RENDERING.md#local-lights-clustered)). They light every surface (ground, trees,
+grass, entities, particles) but cast no shadows.
 
 Brightness is measured against the sun: `brightness: 1` lights a surface 1 m away as the noon sun does. Light
 falls off with the square of the distance and fades to nothing at `range`.
@@ -28,7 +31,7 @@ spawn_light {position: [12, -40], preset: "street"}                  # [x, z]: a
 spawn_light {position: [12, 55, -40], preset: "lamp", light: {color: "#80b0ff"}}
 set_light   {id: 7, preset: "torch", offset: [0, 0.6, 0]}             # give any entity a light
 set_light   {id: 7, brightness: 2, on: false}                         # change it; {id, remove: true} takes it away
-list_lights {}
+list_lights {}                                                       # also: drawn, max, clustered
 light_presets {}
 ```
 
@@ -55,5 +58,6 @@ For example a lamp that comes on at dusk:
 ## Limits
 
 - No shadows from local lights.
-- At most 64 lights per frame.
+- At most `max_lights` (4096) lights per frame. With `clustered_lights` off, or for points outside the view, the 64
+  nearest.
 - Lights live in the frame of the body they are on; lights on other bodies do not light the one you are on.
