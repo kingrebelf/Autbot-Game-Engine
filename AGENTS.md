@@ -170,6 +170,25 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
 
+## Placement, validation and build checks
+- **Put things where they belong:** `place_on_surface {id | mesh + spawn, near: [x,y,z] | on: id | ray: {origin, dir}}`
+  rests an object by its placement rule: cups on a table top, chairs on the floor turned to open space, vending
+  machines with 1 m free in front, lamps hanging under a ceiling, telephones on a wall, vehicles with all four tyres
+  down and the body on the slope. `near` is a point at or a little above the surface wanted. It moves the entity
+  (snap_to_ground off) and reports the support, contacts and clearances. Prefer it to hand-computing heights.
+- **Rules:** `placement_rules` lists the table (support kinds floor, horizontal_surface, wall, ceiling, terrain,
+  pavement, wheels; clearances; tilt and sink limits; keywords). An entity's rule comes from `data.placement`
+  (`"telephone"` or `{rule, cord_length, allow_overlap, underwater, ignore}`), a `placement:<rule>` tag, or keywords in
+  its name, mesh file and tags. `placement_rules {set: {...}}` adds one. `entity_bounds {ids}` gives world boxes.
+- **Check the world:** `validate_world {region?: {x, z, radius}, ids?, checks?}` lists issues (floating, buried,
+  in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation,
+  under_water, bad_transform, light_unattached) with a message and a suggestion; `fix_world {issues | region | ids |
+  all, kinds?, dry_run?}` drops, lifts, nudges, turns and adds plinths, and lists what it could not fix. Run it after
+  building something. Architect towns are checked too (their plan doors).
+- **Builds:** `capture_build {label}` saves views and frame times in `builds/<label>/`; capture the next one with
+  `views_from` and run `compare_builds {a, b}` for SSIM, RMSE, heatmaps and slowdowns; `list_builds`.
+  See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
+
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
   a world map (`projection: globe|flat`), the solar `system`, the `galaxy` or a building's floor plan (`interior`).

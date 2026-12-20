@@ -66,6 +66,9 @@ mod vehicle;
 mod particles;
 mod lights;
 mod prompts;
+mod placement;
+mod validate;
+mod builds;
 
 use engine::Engine;
 use player::Mode;

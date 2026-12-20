@@ -55,6 +55,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Hot reload: glTF models (and their textures), `.rhai` script files, prefab files and a watched scene reload when
   they change on disk, without a restart (`hot_reload`, event `hot_reloaded`). See docs/SCENE_EDITING.md.
 
+### Physically correct placement and a world validator
+- `place_on_surface` puts an object where it physically belongs, by a rule for its kind: a cup on the table top under
+  the point, a chair on the floor turned to face open space, a vending machine with 1 m free in front, a hanging
+  lamp under the ceiling, a telephone flat on a wall, a car with all four tyres on the ground and its body fitted to
+  the slope. It can spawn and place in one call and reports what holds the object up.
+- The rules are data (`rules/placement.json`, `placement_rules`): supports (floor, horizontal surface, wall,
+  ceiling, terrain, pavement, wheels), clearances, tilt and sink limits, chosen by name, mesh, tags or
+  `data.placement`. `entity_bounds` gives world boxes from primitive and glTF / building-kit mesh bounds.
+- `validate_world` finds floating, buried and intersecting objects, unsupported ones (centre of mass off the
+  support), the wrong kind of support, tilted upright things, blocked clearances, unreachable doors, buildings and
+  walls without foundations, things under water, broken transforms and lights hanging from nothing, including in
+  architect towns. 16,000 entities take well under a second. `fix_world` drops, lifts, nudges apart, turns, adds
+  plinths and lists what it could not fix. See [docs/PLACEMENT.md](docs/PLACEMENT.md).
+
+### Build captures and regression checks
+- `capture_build` renders fixed views of the scene and profiles them into `builds/<label>/` with the git commit,
+  settings and entity counts; `compare_builds` reports per-view SSIM, RMSE, changed pixels, a diff heatmap and
+  frame-time changes and flags regressions; `list_builds`. See [docs/BUILDS.md](docs/BUILDS.md).
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

@@ -319,12 +319,11 @@ Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}
 
 ### `delete_entity`
 
-Delete one entity. Its children go to its parent (keeping their place) unless children is "delete".
+Delete one entity.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Entity id. Minimum 0. |
-| `children` | string | no | reparent (default) or delete (the whole subtree). One of: reparent, delete. |
 
 Returns: `string`
 
@@ -389,7 +388,6 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
-| `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
 
@@ -1775,146 +1773,117 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
-## editor
+## placement and validation
 
-### `hierarchy`
+### `entity_bounds`
 
-The entity tree: id, name, mesh, tags and children. Compact for big worlds: limit the depth (deeper levels collapse to a descendant count), start at one root, or filter by text in name, mesh or tag (matches are shown with their ancestors).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `root` | integer | no | Start at this entity (default: every top-level entity). Minimum 0. |
-| `depth` | integer | no | Levels to show (1 = only the roots, with descendant counts). Range 1 to 1000. |
-| `filter` | string | no | Only entities whose name, mesh or a tag contains this text (case-insensitive), with their ancestors. |
-| `limit` | integer | no | Most nodes to return (default 2000). Range 1 to 100000. |
-
-Returns: `{total, parented, returned, truncated, tree: [{id, name, mesh, tags?, children?, descendants?}]}`
-
-### `set_parent`
-
-Make entities children of another entity (parent 0 makes them top-level again). Children follow their parent wherever it moves (tools, scripts, physics). Loops are refused.
+World-space bounds of entities: the axis-aligned box, the oriented box (centre, half sizes, axes) and the mesh's own bounds, from the primitive or the glTF / building-kit mesh, its rotation and scale. Also names the placement rule each entity falls under.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `ids` | array | yes | The entities to re-parent. |
-| `parent` | integer | yes | The new parent's id, or 0 for none. Minimum 0. |
-| `keep_world` | boolean | no | true (default): they stay where they are. false: their position/rotation/scale are read as relative to the parent. |
+| `ids` | array | yes | Entity ids. |
 
-Returns: `{ids, parent, keep_world}`
+Returns: `{entities: [{id, name, mesh, rule, aabb: {min, max}, obb: {center, half_size, axes}, size, bottom, top, mesh_bounds}], missing}`
 
-### `select`
+### `place_on_surface`
 
-Set the editor selection that the Studio UI and agents share (event selection_changed). ids or filter replace it; add and remove change it; clear empties it first; children adds every descendant.
+Put an entity where it physically belongs: resting on its lowest point on a floor, table top, pavement or the terrain; hanging under a ceiling; flat against a wall; or a vehicle with every tyre on the ground, the body fitted to the slope. Upright objects stay upright, others can follow the surface normal; objects that need room in front (vending machines, chairs) turn to face open space. The rule comes from the entity (see placement_rules) or 'rule'. Give id, or mesh (+ spawn fields) to spawn and place in one go. Moves the entity (sets snap_to_ground false) and reports what holds it up.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `ids` | array | no | Select exactly these entities. |
-| `filter` | object | no | Select what query_entities would find: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
-| `add` | array | no | Add these ids to the selection. |
-| `remove` | array | no | Take these ids out of the selection. |
-| `clear` | boolean | no | Empty the selection first. |
-| `children` | boolean | no | Also select every descendant of the selected entities. |
+| `id` | integer | no | Entity to place. Minimum 0. |
+| `mesh` | string | no | Spawn this mesh first instead of placing an existing entity. |
+| `spawn` | object | no | With mesh: any spawn_entity fields (name, scale, rotation, color, tags, data...). |
+| `near` | [number, number, number] | no | A point at (or a little above) the surface wanted; the search starts 0.5 m above it and goes down. For ceiling rules it goes up, for wall rules sideways. Default: where the entity is. |
+| `on` | integer | no | Place it on (or under, or against) this entity. Minimum 0. |
+| `ray` | object | no | {origin: [x,y,z], dir: [x,y,z]}: the first surface the ray meets; an upward face means resting on it, a downward face hanging under it, a side a wall. |
+| `rule` | string | no | Placement rule to use instead of the entity's own (see placement_rules). |
+| `align_to_normal` | boolean | no | Tilt to the support's slope (default: the rule's; upright rules stay upright). |
+| `clearance` | number | no | Free space needed in front, metres (default: the rule's). Range 0 to 50. |
+| `keep_yaw` | boolean | no | Keep the heading even when the front is blocked (default false: turn to open space). |
 
-Returns: `same as get_selection`
+Returns: `{id, rule, position, rotation, bounds: {min, max}, mode: below|wheels|ceiling|wall, support: {on: {kind, id?}, kinds, normal, height, slope_deg}, contacts, clearance: [{zone, metres, ok, blocked_by, terrain}], wheels?, turned_to_open_space, ok, spawned}`
 
-### `get_selection`
+### `placement_rules`
 
-The selected entities: ids (last is the active one), their combined bounds (approximate: each entity's unit box through its transform) and the pivot transform_entities uses for "center".
+The placement rule table: for each kind of object (cup, chair, vending machine, telephone, vehicle, hanging light, streetlight, building, ...) the supports it needs, clearances, tilt and sink limits, and the keywords that select it. Add or replace rules with set (they last until the engine stops; put them in rules/placement.json to keep them).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Only this rule. |
+| `set` | any | no | A rule object or a list: {name, keywords, support: [floor\|horizontal_surface\|wall\|ceiling\|terrain\|pavement\|wheels\|any], upright, align_to_normal, max_tilt_deg, gap_tolerance, max_sink, clearance: {front, seat, around, above}, foundation, door, allow_overlap, light, provides}. |
+| `reload` | boolean | no | Re-read rules/placement.json from the working directory. |
+
+Returns: `{rules: [...], changed, support_kinds}`
+
+### `validate_world`
+
+Check the world for physically implausible placement: floating objects, things buried in or sunk into the ground, intersections, unsupported objects (centre of mass outside the support), the wrong kind of support (a vending machine on a table, a streetlight on a roof), tilted upright things, blocked clearances (vending machine fronts, chair seats), doors and entrances that cannot be reached, buildings and walls without foundations, things under water, broken transforms and lights hanging from nothing. Each object is judged by its placement rule (placement_rules). Covers architect-generated settlements too. Emits world_validated.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `region` | object | no | {x, z, radius}: only entities whose centre is inside (default: everything on this body). |
+| `ids` | array | no | Only these entities. |
+| `tag` | string | no | Only entities with this tag. |
+| `checks` | array | no | Only these issue kinds: bad_transform, floating, buried, in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation, under_water, light_unattached. |
+| `tolerance` | number | no | Intersections deeper than this count, metres (default 0.05). Range 0 to 10. |
+| `door_radius` | number | no | How far from a door open ground must be reachable, metres (default 25). Range 3 to 200. |
+| `max_issues` | integer | no | Most issues to return (default 500). Range 1 to 100000. |
+
+Returns: `{ok, summary, checked, total, counts: {kind: n}, issues: [{id, kind, severity: error|warning, message, suggestion, position, ...}], truncated, ms}`
+
+### `fix_world`
+
+Apply automatic fixes for validation issues: drop floating things onto their support, lift buried things out of the ground, nudge intersecting things apart (the smaller one moves), turn blocked objects to face open space, slide unsupported things back onto their support, stand tilted things upright, add a plinth under buildings without a foundation and repair broken transforms. Issues it cannot fix (doors, wrong support, water) are listed as skipped with the reason. Emits world_fixed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issues` | array | no | Issues from validate_world (each needs id and kind; the rest is kept). |
+| `region` | object | no | {x, z, radius}: validate this area and fix what is found. |
+| `ids` | array | no | Validate these entities and fix what is found. |
+| `all` | boolean | no | Validate and fix the whole body (required when nothing else selects). |
+| `kinds` | array | no | Only fix these issue kinds. |
+| `dry_run` | boolean | no | Work out the fixes without applying them. |
+
+Returns: `{changed: [{id, kind, action, from, to}], skipped: [{id, kind, reason}], added: [plinth ids], remaining, summary}`
+
+## builds and regressions
+
+### `capture_build`
+
+Record a build for regression checks: render a fixed set of camera views through the screenshot path and profile each, then write builds/<label>/ with the PNGs and build.json (git commit, engine version, settings, entity counts, frame times). Default views: the current camera, four sides and a top view of the scene's centre; capture later builds with views_from so compare_builds lines them up. The camera and time of day are put back afterwards.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `label` | string | yes | Name of the build (folder name: letters, digits, _ - .). |
+| `views` | array | no | List of {name, camera: {x, y, z, yaw, pitch, look_at, body, lat, lon, alt}} (the screenshot camera fields). Default: made from the current scene. |
+| `views_from` | string | no | Reuse the views of this earlier build (for comparable captures). |
+| `bench_seconds` | number | no | Seconds of profiling spread over the views (default 2; 0 skips frame timing). Range 0 to 600. |
+| `time_of_day` | number | no | Hour for every view (default 12, so captures compare). Range 0 to 24. |
+| `width` | integer | no | Image width (default 1280). Range 64 to 7680. |
+| `height` | integer | no | Image height (default 720). Range 64 to 4320. |
+| `overwrite` | boolean | no | Replace an existing build with this label. |
+
+Returns: `{label, dir, views, perf: {mean_avg_ms}, git: {commit, branch, dirty}, entities, images: [{view, path}]}`
+
+### `compare_builds`
+
+Compare two captured builds view by view: image RMSE and SSIM, the share of changed pixels, a diff heatmap PNG per view (in builds/<b>/diff_vs_<a>/), and frame times. Flags regressions over the thresholds; passed is true when there are none.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | The reference build's label. |
+| `b` | string | yes | The build to check against it. |
+| `thresholds` | object | no | {ssim_min: 0.97, rmse_max: 8 (0-255), perf_pct: 10, perf_min_ms: 0.5}: limits beyond which a view counts as a regression. |
+| `heatmaps` | boolean | no | Write diff heatmap PNGs (default true). |
+
+Returns: `{passed, regressions: [{view, kind: image|perf, message}], views: [{view, rmse, ssim, changed_pixels, heatmap, perf: {a_ms, b_ms, change_pct}}], perf, notes, images}`
+
+### `list_builds`
+
+Captured builds in builds/, oldest first, with commit, view count and mean frame time.
 
 No parameters.
 
-Returns: `{ids, count, active, bounds: {min, max, center, size}, pivot, entities}`
-
-### `transform_entities`
-
-Move, rotate and scale entities like a gizmo does (default: the selection). Children follow. Rotation is Euler degrees [yaw, pitch, roll]; scale is a factor (number or [x,y,z]).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `ids` | array | no | Entities to transform (default: the selection). Children of listed entities move with them. |
-| `translate` | [number, number, number] | no | Offset in metres [x, y, z]. |
-| `rotate` | [number, number, number] | no | Rotation [yaw, pitch, roll] in degrees. |
-| `scale` | any | no | Scale factor: a number or [x, y, z]. Entities also spread from the pivot. |
-| `pivot` | any | no | "center" (default: centre of the entities' positions), "each" (every entity around its own origin) or a point [x, y, z]. |
-| `space` | string | no | world (default): along the world axes. local: along each entity's own axes. One of: world, local. |
-| `snap` | object | no | {move: metres, angle: degrees, scale: step, absolute?: bool}. Rounds the deltas; with absolute: true rounds the resulting positions, angles and scales to the grid instead. |
-
-Returns: `{count, children_moved, entities: [{id, position, rotation, scale}]}`
-
-### `duplicate_entities`
-
-Copy entities with everything below them (default: the selection). Copies keep the hierarchy; copied roots stay siblings of the originals. The copies become the selection.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `ids` | array | no | Entities to copy (default: the selection). |
-| `offset` | [number, number, number] | no | Move the copies by [x, y, z] metres (default none). |
-| `select` | boolean | no | Select the copies (default true). |
-
-Returns: `{ids, roots, map: {old: new}}`
-
-### `create_prefab`
-
-Save entities (default: the selection) with their children, scripts, data, lights and materials as a reusable prefab in prefabs/<name>.json, relative to the first root's position. With several roots the first becomes the prefab's root.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | yes | Prefab name (letters, digits, _ - . and spaces). |
-| `ids` | array | no | Entities (default: the selection). |
-| `path` | string | no | Write here instead of prefabs/<name>.json (.json). |
-| `overwrite` | boolean | no | Replace an existing file (default true). |
-
-Returns: `{name, path, entities}`
-
-### `spawn_prefab`
-
-Place a copy of a prefab: root entity plus children, all tagged prefab:<name> and linked through data.prefab (for update_prefab). Without a position it lands on the ground in front of the player.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | no | Prefab name (prefabs/<name>.json). |
-| `path` | string | no | Or the prefab file. |
-| `position` | [number, number, number] | no | Where the prefab's root goes [x, y, z]. |
-| `rotation` | [number, number, number] | no | Turn the whole prefab [yaw, pitch, roll] degrees. |
-| `scale` | any | no | Scale the whole prefab: a number or [x, y, z]. |
-| `snap_to_ground` | boolean | no | Put the root on the terrain; position[1] is then the height above it. |
-| `select` | boolean | no | Select the new root. |
-
-Returns: `{name, path, root, ids, position}`
-
-### `list_prefabs`
-
-The prefabs in prefabs/ (or another folder) with their entity count, root mesh and how many instances are in the world.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `dir` | string | no | Folder (default prefabs). |
-
-Returns: `{dir, prefabs: [{name, path, entities, root_mesh, instances}]}`
-
-### `update_prefab`
-
-Push a prefab to every instance in the world. With from, first save that edited instance back to the prefab file. Fields an instance changed itself (overrides) are kept; nodes added to or removed from the prefab are added and removed.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | no | Prefab name. |
-| `path` | string | no | Or the prefab file. |
-| `from` | integer | no | Root id of an edited instance to save into the prefab first. Minimum 0. |
-
-Returns: `{path, instances, updated, added, removed, overrides_kept}`
-
-### `hot_reload`
-
-Reload files the world uses when they change on disk, without a restart: glTF/GLB models of entities (and their .bin and textures), .rhai files named by an entity's data.script_file, prefab files of instances, a scene file if given, and extra paths. Polled once a second; on by default. Event hot_reloaded.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `enabled` | boolean | no | Turn watching on or off. |
-| `paths` | array | no | Extra files to watch (replaces the previous list). With force: reload exactly these. |
-| `scene` | string | no | Watch this scene file and load it again when it changes ("" stops). |
-| `now` | boolean | no | Check the files now instead of waiting for the next poll. |
-| `force` | boolean | no | Reload every watched file (or the given paths) now, changed or not. |
-
-Returns: `{enabled, watching, files, scene, reloaded: [{kind, path, ...}], last}`
+Returns: `{builds: [{label, unix_time, commit, dirty, views, mean_avg_ms, entities, gpu}]}`
 

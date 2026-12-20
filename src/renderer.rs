@@ -518,7 +518,7 @@ pub struct Renderer {
     rt_leaf_view: wgpu::TextureView,
     /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
     rt_usage: wgpu::BufferUsages,
-    ent_mesh_cpu: Mesh,
+    pub ent_mesh_cpu: Mesh,
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
     ent_reach: HashMap<(u32, i32), f32>,
