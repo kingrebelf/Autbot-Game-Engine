@@ -429,13 +429,20 @@ pub struct Renderer {
     pub shadow_res: u32,
     sky_view: wgpu::TextureView,
     bgl_globals: wgpu::BindGroupLayout,
+    /// The globals without the TLASes (GLOBALS_TLAS_BINDINGS), for the passes that never trace.
+    bgl_globals_lite: wgpu::BindGroupLayout,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
     /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
     bg_glass: [wgpu::BindGroup; 2],
-    /// Shadow map and sky, but no screen-space feedback (post passes).
+    /// Shadow map and sky, but no screen-space feedback (post passes; no TLAS).
     bg_post: wgpu::BindGroup,
+    /// As bg_post with the TLASes (the shadow denoiser traces).
+    bg_denoise: wgpu::BindGroup,
+    /// Culling, bakes and the shadow maps (no TLAS).
     bg_shadow: wgpu::BindGroup,
+    /// As bg_shadow with the TLASes (the light probe refresh traces).
+    bg_trace: wgpu::BindGroup,
     shadow_array_view: wgpu::TextureView,
     postfx: crate::postfx::PostFx,
     prev_vp: Mat4,
@@ -554,6 +561,8 @@ pub struct Renderer {
     /// The threads that make the pipelines not needed yet, and the word that stops them: they are waited for when
     /// the renderer goes (see `Drop`).
     warm_threads: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>>,
+    /// the pipelines of earlier runs, written back when new ones were made (pipecache.rs)
+    pipe_cache: Option<std::sync::Arc<crate::pipecache::PipeCache>>,
     warm_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     vc_slots: crate::shape::BakeSlots,
     /// per place: the node's centre from the camera when it was baked (render frame), and the frame
@@ -760,6 +769,10 @@ impl<P: Send + Sync + 'static> Lazy<P> {
     }
 }
 
+/// The bindings of the globals that hold the TLASes (raytrace::layout_entries). Only the bind groups of passes that
+/// trace hold them (`bgl_globals`); every other pass binds `bgl_globals_lite`, which leaves them out.
+pub const GLOBALS_TLAS_BINDINGS: [u32; 2] = [14, 20];
+
 pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)], &[]];
 /// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. It also holds the ergs'
 /// dunes (shape_extra). Nodes no volcano and no erg reaches draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
@@ -790,10 +803,40 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = crate::pbr::with_enable(if with_common { crate::raytrace::with_rt(device, format!("{}
+    make_module(device, name, module_source(src, with_common, rt_device(device)))
+}
+
+/// Whether this device's scene modules carry the ray tracing code (raytrace::with_rt).
+fn rt_device(device: &wgpu::Device) -> bool {
+    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+}
+
+/// The full text of a module of `src`: with the shared prefix (common, planet, lighting) when `with_common`, and the
+/// ray tracing code in place of its stub when `rt`. It depends on nothing but its arguments and the shader files
+/// (tests: `module_sources_are_the_same_every_time`), so a driver's cache of the compiled pipelines stays valid from
+/// one run to the next.
+pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
+    let rt_on = |full: String| if rt { crate::raytrace::rt_source(&full) } else { full };
+    crate::pbr::with_enable(if with_common { rt_on(format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() });
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() })
+}
+
+/// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
+/// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
+fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
+    if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in full.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::write(std::path::Path::new(&dir).join(format!("{safe}-{h:016x}.wgsl")), &full) {
+            log::warn!("AUTBOT_DUMP_SHADERS: {e}");
+        }
+    }
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -806,6 +849,11 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
+    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, rt_device(device)))
+}
+
+/// The full text of a `module_planet` module (see `module_source`).
+pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: bool) -> String {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -819,19 +867,15 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
     if karst {
         planet = planet.replace(KARST_OFF, KARST_ON);
     }
-    if !shaped {
-        let full = crate::raytrace::with_rt(device, format!("{}
-{}
-{}
-{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
-        return device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) });
+    if shaped {
+        assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
+        planet = planet.replace(OFF, "const SHAPE_CODE: bool = true;");
     }
-    assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
-    let full = crate::raytrace::with_rt(device, format!("{}
+    let full = format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src));
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+    if rt { crate::raytrace::rt_source(&full) } else { full }
 }
 
 fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -901,7 +945,8 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     if !pbr.is_empty() {
         crate::pbr::raise_limits(&mut limits, &al);
     }
-    let features = features | pbr;
+    // (a pipeline cache kept between runs where the backend has one, pipecache.rs)
+    let features = features | pbr | crate::pipecache::features(&adapter);
     log::info!(
         "textured materials: {}",
         if pbr.is_empty() {
@@ -943,6 +988,9 @@ impl Renderer {
         total_slots: u32,
     ) -> Self {
         let device = gpu.device.clone();
+        // the pipelines of earlier runs (pipecache.rs); every pipeline below is made through it
+        let pipe_cache = crate::pipecache::PipeCache::open(&device, &gpu.adapter.get_info()).map(std::sync::Arc::new);
+        let pcache: Option<wgpu::PipelineCache> = pipe_cache.as_ref().map(|c| c.cache.clone());
         let queue = gpu.queue.clone();
         let adapter_name = format!("{} ({:?})", gpu.adapter.get_info().name, gpu.adapter.get_info().backend);
         // Anti-aliasing is temporal (see postfx.rs); the scene is rendered single-sample.
@@ -1088,12 +1136,18 @@ impl Renderer {
             globals_entries.extend(crate::raytrace::layout_entries());
         }
         let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
+        // The same without the two TLASes, for the passes that never trace (culling, bakes, shadow maps, post).
+        // wgpu walks every instance of a TLAS at submit once for each time a bind group holding it was bound
+        // (wgpu-core 30 `validate_acceleration_structure_actions`); binding the TLASes only where rays are shot
+        // took `render submit` from about 6 ms to under 1 on a 4090 (see docs/RENDERING.md).
+        let globals_lite_entries: Vec<wgpu::BindGroupLayoutEntry> = globals_entries.iter().filter(|e| !GLOBALS_TLAS_BINDINGS.contains(&e.binding)).cloned().collect();
+        let bgl_globals_lite = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals (no TLAS)"), entries: &globals_lite_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let m_postfx = module(&device, "postfx", &crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl")), true);
         // cloud shadows (cloudshadow.rs): baked in the compute pass, sampled through binding 19
-        let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals);
+        let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
-        let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
+        let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
         let depth2d = |label: &str, size: u32| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -1143,19 +1197,21 @@ impl Renderer {
             d.bind(&device, postfx.depth());
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
-        let make_gvc = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, rt.as_ref().map(|r| (r, &leaf_view, vis)))
+        let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
-        let make_gv = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(shadow, sky, fb, occ, vis, cloud.view());
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(shadow, sky, fb, occ, &rt_vis_dummy);
+        let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
+        let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
         // (the shadow, culling and sky / cloud bake passes never read the cloud map: they hold a white stand-in, so
         // the bake can write the map)
-        let make_gw = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gvc(shadow, sky, fb, occ, &rt_vis_dummy, &cloud_white);
-        let bg_main = [make_gv(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
-        let bg_glass = [make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(1), &sky_map_view, vis_main)];
-        let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
-        let bg_shadow = make_gw(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
-        let bg_skybake = make_gw(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let make_gw = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, &rt_vis_dummy, &cloud_white);
+        let bg_main = [make_gv(true, &shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(true, &shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
+        let bg_glass = [make_gv(true, &shadow_array_view, &sky_view, postfx.glass_feedback(0), &sky_map_view, vis_main), make_gv(true, &shadow_array_view, &sky_view, postfx.glass_feedback(1), &sky_map_view, vis_main)];
+        let bg_post = make_g(false, &shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_denoise = make_g(true, &shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_shadow = make_gw(false, &dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_trace = make_gw(true, &dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_skybake = make_gw(false, &dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
 
         let bgl_pass = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("pass"), entries: &[uniform_entry(0, true, ALL)] });
         let bg_pass = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1499,29 +1555,33 @@ impl Renderer {
         let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake) = (next(), next(), next(), next(), next(), next(), next(), next());
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
         };
         let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
-        let l_cull = layout(&[Some(&bgl_globals), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
+        let l_cull = layout(&[Some(&bgl_globals_lite), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
-        let l_tiles = layout(&[Some(&bgl_globals), Some(&bgl_tiles), Some(&hiz.bgl_cull)]);
+        let l_tiles = layout(&[Some(&bgl_globals_lite), Some(&bgl_tiles), Some(&hiz.bgl_cull)]);
         let p_cull_tiles = compute(&l_tiles, &m_cull_tiles, "cull_tiles");
         let p_finalize_tiles = compute(&l_tiles, &m_cull_tiles, "finalize_tiles");
-        let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
+        let p_skybake = compute(&layout(&[Some(&bgl_globals_lite), Some(&bgl_sky_out)]), &m_sky, "bake");
         let m_shape_bake = {
             let planet = include_str!("../shaders/planet.wgsl").replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
             let full = crate::raytrace::with_rt(&device, format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl")));
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
+            make_module(&device, "shape bake", full)
         };
-        let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
-        let p_gully_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_gully_bake)]), &m_gully_bake, "bake");
+        let p_shape_bake = compute(&layout(&[Some(&bgl_globals_lite), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
+        let p_gully_bake = compute(&layout(&[Some(&bgl_globals_lite), Some(&bgl_gully_bake)]), &m_gully_bake, "bake");
 
         let l_storage = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r)]);
         let l_nodes = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes)]);
         let l_veg = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
         let l_terrain = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes), Some(&bgl_groundtex)]);
         let l_simple = layout(&[Some(&bgl_globals), Some(&bgl_pass)]);
+        // (the shadow map passes bind the globals without the TLASes)
+        let l_storage_sh = layout(&[Some(&bgl_globals_lite), Some(&bgl_pass), Some(&bgl_storage_r)]);
+        let l_nodes_sh = layout(&[Some(&bgl_globals_lite), Some(&bgl_pass), Some(&bgl_nodes)]);
+        let l_veg_sh = layout(&[Some(&bgl_globals_lite), Some(&bgl_pass), Some(&bgl_veg), Some(&bgl_vegtex)]);
         let msaa_state = |a2c: bool| wgpu::MultisampleState { count: msaa, mask: !0, alpha_to_coverage_enabled: a2c && msaa > 1 };
         let depth_main = |write: bool, cmp: wgpu::CompareFunction| {
             Some(wgpu::DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(write), depth_compare: Some(cmp), stencil: Default::default(), bias: Default::default() })
@@ -1561,7 +1621,7 @@ impl Renderer {
                 multisample: ms,
                 fragment: fs_entry.map(|e| wgpu::FragmentState { module: m, entry_point: Some(e), compilation_options: co(), targets }),
                 multiview_mask: None,
-                cache: None,
+                cache: pcache.as_ref(),
             })
         };
         let ms1 = wgpu::MultisampleState::default();
@@ -1574,7 +1634,8 @@ impl Renderer {
         // (the same fragment shaders as the uncached ones), and one for all the shadows
         let l_terrain_vc = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes_vc), Some(&bgl_groundtex)]);
         let l_nodes_vc = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_nodes_vc)]);
-        let l_vbake = layout(&[Some(&bgl_globals), None, Some(&bgl_vbake)]);
+        let l_nodes_vc_sh = layout(&[Some(&bgl_globals_lite), Some(&bgl_pass), Some(&bgl_nodes_vc)]);
+        let l_vbake = layout(&[Some(&bgl_globals_lite), None, Some(&bgl_vbake)]);
         let mut vc_kinds: Vec<(usize, [&wgpu::ShaderModule; 2], Vec<(&str, f64)>)> = vec![(0, [&m_terrain, &m_terrain_s], vec![])];
         for (ms, c) in &lean {
             vc_kinds.push((vc_kinds.len(), [&ms[0], &ms[1]], c.to_vec()));
@@ -1596,7 +1657,7 @@ impl Renderer {
                     depth: Option<wgpu::DepthStencilState>,
                     ms: wgpu::MultisampleState,
                     constants: &[(&'static str, f64)]| {
-            let (device, l, m, targets, constants) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec());
+            let (device, l, m, targets, constants, pc) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec(), pcache.clone());
             Lazy::new(move || {
                 let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1608,18 +1669,18 @@ impl Renderer {
                     multisample: ms,
                     fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pc.as_ref(),
                 })
             })
         };
         let lazy_compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str, constants: &[(&'static str, f64)]| {
-            let (device, l, m, constants) = (device.clone(), l.clone(), m.clone(), constants.to_vec());
-            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: None }))
+            let (device, l, m, constants, pc) = (device.clone(), l.clone(), m.clone(), constants.to_vec(), pcache.clone());
+            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: pc.as_ref() }))
         };
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| lazy("terrain", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
         let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain karst", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
-        let p_terrain_shadow_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain shadow karst", &l_nodes, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]));
-        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| lazy("terrain shadow", &l_nodes, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
+        let p_terrain_shadow_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain shadow karst", &l_nodes_sh, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]));
+        let p_terrain_shadow = [[&m_terrain, &m_terrain_s], [&m_terrain_nv[0], &m_terrain_nv[1]], [&m_terrain_dl[0], &m_terrain_dl[1]]].map(|ms| ms.map(|m| lazy("terrain shadow", &l_nodes_sh, m, "vs", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[])));
         let p_terrain_lean = lean.map(|(ms, c)| [&ms[0], &ms[1]].map(|m| lazy("terrain lean", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c)));
         let p_vbake: Vec<_> = vc_kinds
             .iter()
@@ -1647,7 +1708,7 @@ impl Renderer {
             }
             None => (None, None),
         };
-        let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc_sh, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
         let p_water_pre = [&m_water, &m_water_s].map(|m| lazy("water depth", &l_nodes, m, "vs_depth", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[]));
@@ -1662,14 +1723,14 @@ impl Renderer {
             [&m_water, &m_water_s].map(|m| lazy("water depth lean cached", &l_nodes_vc, m, "vs_depth_cached", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), WATER_LEAN)),
             [&m_water, &m_water_s].map(|m| lazy("water lean cached", &l_nodes_vc, m, "vs_cached", Some("fs"), &hdr_blend, prim(None), depth_main(false, eq), msaa_state(false), WATER_LEAN)),
         ];
-        let l_grass_prep = layout(&[Some(&bgl_globals), None, None, Some(&bgl_storage_w)]);
+        let l_grass_prep = layout(&[Some(&bgl_globals_lite), None, None, Some(&bgl_storage_w)]);
         let p_grass_prep = [&m_grass, &m_grass_s].map(|m| lazy_compute(&l_grass_prep, m, "prep", &[]));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
-        let p_veg_shadow = render("veg shadow", &l_veg, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let p_veg_shadow = render("veg shadow", &l_veg_sh, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
         let p_veg_pre = render("veg depth", &l_veg, &m_veg, "vs", Some("fs_depth"), &vl, &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_equal = render("veg equal", &l_veg, &m_veg, "vs", Some("fs_equal"), &vl, &hdr_target, prim(None), depth_main(false, wgpu::CompareFunction::Equal), msaa_state(false), &[]);
-        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let p_veg_shadow_opaque = render("veg shadow opaque", &l_veg_sh, &m_veg, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
@@ -1686,7 +1747,7 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
-        let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1, &[]);
+        let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1, &[]);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let l_text = layout(&[Some(&bgl_text)]);
         let p_text = render("text", &l_text, &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
@@ -1720,10 +1781,13 @@ impl Renderer {
             shadow_res,
             sky_view,
             bgl_globals,
+            bgl_globals_lite,
             bg_main,
             bg_glass,
             bg_post,
+            bg_denoise,
             bg_shadow,
+            bg_trace,
             shadow_array_view,
             postfx,
             prev_vp: Mat4::IDENTITY,
@@ -1821,6 +1885,7 @@ impl Renderer {
             bg_gi,
             warmed: std::cell::Cell::new(0),
             warm_threads: Default::default(),
+            pipe_cache,
             warm_stop: Default::default(),
             vc_slots: crate::shape::BakeSlots::new(vc_n),
             vc_meta: vec![([0.0; 3], 0); vc_n],
@@ -1978,6 +2043,7 @@ impl Renderer {
     fn make_globals_bg(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        tlas: bool,
         globals: &wgpu::Buffer,
         stamps: &wgpu::Buffer,
         shadow: &wgpu::TextureView,
@@ -2011,8 +2077,10 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(cloud) },
         ];
         if let Some((rt, leaf, vis)) = rt {
-            entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
-            entries.push(wgpu::BindGroupEntry { binding: 20, resource: rt.tlas_plants.as_binding() });
+            if tlas {
+                entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
+                entries.push(wgpu::BindGroupEntry { binding: 20, resource: rt.tlas_plants.as_binding() });
+            }
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
             entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
@@ -2094,45 +2162,46 @@ impl Renderer {
         out
     }
 
-    /// Every bind group made from the globals layout, which holds the ray tracing structures:
-    /// [shadow, sky bake, main 0, main 1, post, glass 0, glass 1].
-    fn globals_groups(&self) -> [wgpu::BindGroup; 7] {
+    /// Every bind group made from the globals layouts: [shadow, sky bake, main 0, main 1, post, glass 0, glass 1,
+    /// denoise, trace]. Only main, glass, denoise and trace hold the TLASes (`bgl_globals`); the others are made
+    /// from `bgl_globals_lite`, see GLOBALS_TLAS_BINDINGS.
+    fn globals_groups(&self) -> [wgpu::BindGroup; 9] {
         // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
         // writes them in its own compute pass with the post bind group)
         let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
-        let gc = |shadow, sky, fb, occ, vis, cloud| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
-        let g = |shadow, sky, fb, occ, vis| gc(shadow, sky, fb, occ, vis, self.cloud.view());
-        let main = |fb| g(&self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
+        let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
+        let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
         let dummy = self.postfx.dummy_feedback();
         [
             // (shadow and sky / cloud bake: the white stand-in, for the bake writes the cloud map)
-            gc(&self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
-            gc(&self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
+            gc(false, &self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
+            gc(false, &self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
             main(self.postfx.feedback(0)),
             main(self.postfx.feedback(1)),
-            g(&self.shadow_array_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            g(false, &self.shadow_array_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
             main(self.postfx.glass_feedback(0)),
             main(self.postfx.glass_feedback(1)),
+            g(true, &self.shadow_array_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            gc(true, &self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
         ]
     }
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change, or a TLAS was made again.
     fn rebuild_scene_groups(&mut self) {
-        let [s, k, m0, m1, p, g0, g1] = self.globals_groups();
+        let [s, k, m0, m1, p, g0, g1, d, t] = self.globals_groups();
         self.bg_shadow = s;
         self.bg_skybake = k;
         self.bg_main = [m0, m1];
         self.bg_post = p;
         self.bg_glass = [g0, g1];
+        self.bg_denoise = d;
+        self.bg_trace = t;
     }
 
-    /// Re-create every bind group holding the globals (after the stamps buffer grew): the scene's, and the shadow and
-    /// sky bake ones, which do not depend on the screen.
+    /// Re-create every bind group holding the globals (after the stamps buffer grew).
     fn rebuild_globals_groups(&mut self) {
         self.rebuild_scene_groups();
-        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, &self.cloud_white, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, &self.rt_vis_dummy)));
-        self.bg_shadow = g(&self.dummy_depth_view, &self.sky_view, &self.dummy_depth2d_view);
-        self.bg_skybake = g(&self.dummy_depth_view, &self.dummy_sky_view, &self.dummy_depth2d_view);
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -2588,7 +2657,10 @@ impl Renderer {
         if !now.is_empty() {
             let t0 = std::time::Instant::now();
             now.par_iter().for_each(|m| m());
-            log::info!("made {} pipeline(s) in {:.2}s", now.len(), t0.elapsed().as_secs_f32());
+            log::info!("made {} pipeline(s) in {:.2}s{}", now.len(), t0.elapsed().as_secs_f32(), if self.pipe_cache.is_some() { " (pipeline cache on)" } else { "" });
+            if let Some(c) = &self.pipe_cache {
+                c.save();
+            }
         }
         let set = 1u8 << (sh | (vc_on as usize) << 1);
         if self.warmed.get() & set == 0 {
@@ -2596,12 +2668,16 @@ impl Renderer {
             let later: Vec<_> = later.into_iter().flatten().collect();
             if !later.is_empty() {
                 let stop = self.warm_stop.clone();
+                let pc = self.pipe_cache.clone();
                 let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
                     for m in &later {
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
                         }
                         m();
+                    }
+                    if let Some(c) = pc {
+                        c.save();
                     }
                 });
                 if let Ok(h) = made {
@@ -3376,8 +3452,8 @@ impl Renderer {
             // (a TLAS made again at another size: the bind groups that hold it, before anything traced is recorded)
             if rt_own.take_regroup() {
                 self.rt = Some(rt_own);
-                let [s, k, m0, m1, p, g0, g1] = self.globals_groups();
-                (self.bg_shadow, self.bg_skybake, self.bg_main, self.bg_post, self.bg_glass) = (s, k, [m0, m1], p, [g0, g1]);
+                let [s, k, m0, m1, p, g0, g1, d, t] = self.globals_groups();
+                (self.bg_shadow, self.bg_skybake, self.bg_main, self.bg_post, self.bg_glass, self.bg_denoise, self.bg_trace) = (s, k, [m0, m1], p, [g0, g1], d, t);
                 rt_own = self.rt.take().expect("rt");
             }
             let rt = &mut rt_own;
@@ -3407,7 +3483,7 @@ impl Renderer {
                 {
                     let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gi probes"), timestamp_writes: None });
                     cpass.set_pipeline(p.get());
-                    cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                    cpass.set_bind_group(0, &self.bg_trace, &[]);
                     cpass.set_bind_group(2, bg, &[]);
                     cpass.dispatch_workgroups(gi_n, 1, 1);
                 }
@@ -3676,7 +3752,7 @@ impl Renderer {
         if let Some(d) = self.denoise.as_mut() {
             if denoise_run {
                 self.perf.gpu_mark(&mut enc, "rt denoise");
-                d.run(&mut enc, &self.bg_post);
+                d.run(&mut enc, &self.bg_denoise);
             } else {
                 d.skip();
             }
@@ -4028,6 +4104,9 @@ impl Drop for Renderer {
         for h in self.warm_threads.borrow_mut().drain(..) {
             let _ = h.join();
         }
+        if let Some(c) = &self.pipe_cache {
+            c.save();
+        }
     }
 }
 
@@ -4068,5 +4147,68 @@ mod scare_tests {
         fill_scare(&mut out, &[], None, cam, 15.0);
         assert!(out[0][3] > 1e5);
         assert_eq!(out[SCARE_POINTS - 1][3], -1.0);
+    }
+}
+
+#[cfg(test)]
+mod module_source_tests {
+    /// The scene modules' full texts, as Renderer::new builds them, with and without ray tracing.
+    fn sources(rt: bool) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
+        for (name, src) in [
+            ("terrain", include_str!("../shaders/terrain.wgsl")),
+            ("veg", include_str!("../shaders/veg.wgsl")),
+            ("grass", include_str!("../shaders/grass.wgsl")),
+            ("water", include_str!("../shaders/water.wgsl")),
+            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("sky", include_str!("../shaders/sky.wgsl")),
+            ("postfx", postfx.as_str()),
+            ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
+            ("particle", include_str!("../shaders/particle.wgsl")),
+            ("denoise", include_str!("../shaders/denoise.wgsl")),
+            ("cull", include_str!("../shaders/cull.wgsl")),
+        ] {
+            out.push((name.to_string(), super::module_source(src, true, rt)));
+        }
+        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("water", include_str!("../shaders/water.wgsl"))] {
+            for bits in 0..16u32 {
+                let b = |i: u32| bits >> i & 1 != 0;
+                out.push((format!("{name} planet {bits:04b}"), super::module_planet_source(src, b(0), b(1), b(2), b(3), rt)));
+            }
+        }
+        out
+    }
+
+    /// Building every module's text twice gives the same text: nothing in it changes from one run to the next (a
+    /// time, a hash map's order, a size), which would make every driver compile every pipeline again at each start.
+    #[test]
+    fn module_sources_are_the_same_every_time() {
+        for rt in [false, true] {
+            let (a, b) = (sources(rt), sources(rt));
+            assert_eq!(a.len(), b.len());
+            for ((na, sa), (_, sb)) in a.iter().zip(&b) {
+                assert!(sa == sb, "{na} (rt {rt}): the source differs between two builds");
+            }
+        }
+    }
+
+    /// The SPIR-V naga makes of them is the same twice as well (wgpu hands the driver naga's output: what its cache
+    /// is keyed on). Prints a fingerprint per module, to compare across two runs of the test.
+    #[test]
+    fn module_spirv_is_the_same_every_time() {
+        use wgpu::naga;
+        let spv = |src: &str| -> Vec<u32> {
+            let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid");
+            let (m, info) = naga::back::pipeline_constants::process_overrides(&m, &info, None, &Default::default()).expect("overrides");
+            naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v")
+        };
+        for (name, src) in sources(true).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
+            let (a, b) = (spv(&src), spv(&src));
+            assert!(a == b, "{name}: SPIR-V differs between two compiles");
+            let h = a.iter().fold(0xcbf29ce484222325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100000001b3));
+            println!("spirv {name}: {} words, {h:016x}", a.len());
+        }
     }
 }
