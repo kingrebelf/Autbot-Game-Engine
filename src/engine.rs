@@ -1861,6 +1861,8 @@ impl Engine {
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
+            // (the renderer turns it off where the GPU cannot ray trace, and fills in rt_off)
+            rt: [if s.raytracing && s.shadow_strength > 0.0 { 1.0 } else { 0.0 }, s.rt_distance, (s.sun_angle.clamp(0.0, 10.0).to_radians() * 0.5).tan(), 20_000.0],
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;

@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ray-traced shadows
+- On GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc), sun shadows are ray traced: the terrain as it
+  is drawn, every plant within `rt_distance` with its leaves cut out exactly, and every entity and car. Shadows
+  are as soft as the sun's disc makes them, sharp where things touch the ground and wider further away
+  (`sun_angle`), and mountains shade the valleys below them at any distance.
+- Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
+  foot.
+- New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

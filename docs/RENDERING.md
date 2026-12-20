@@ -12,6 +12,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [The frame](#the-frame)
 - [One lighting model](#one-lighting-model)
 - [Shadows](#shadows)
+- [Ray-traced shadows](#ray-traced-shadows)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -76,12 +77,43 @@ for several frames.
 - The nearest cascade is rendered every frame. The second, third and fourth are re-rendered every
   `shadow_update_near`, `shadow_update_mid` and `shadow_update_far` frames (2, 2 and 4 by default) and
   re-positioned relative to the moving camera in between.
-- Sampling uses 8 rotated Poisson taps with a penumbra of constant width in world space, so shadows are equally
-  soft in every cascade. The rotation changes per frame and TAA averages it.
+- Sampling is contact-hardening (PCSS): 8 rotated taps find how far above the point the caster is, and 8 more
+  blur over the penumbra the sun's disc (`sun_angle`) gives at that distance: sharp where a trunk meets the
+  ground, wide under a high crown. The rotation changes per frame and TAA averages it.
 - Shadow casters use lower levels of detail than the visible trees (`shadow_lod_bias`,
   `shadow_far_lod_bias`), and casters smaller than `shadow_min_texels` in the shadow map are skipped.
 - `shadow_resolution` is the size of each cascade, `shadow_distance` how far shadows reach, `shadow_strength`
   fades them out.
+
+## Ray-traced shadows
+
+On a GPU that can ray trace (wgpu ray queries on Vulkan or DirectX 12: NVIDIA RTX, AMD Radeon RX 6000 and newer,
+Intel Arc, and Mesa's lavapipe), sun shadows are traced instead (`src/raytrace.rs`, `shaders/rt.wgsl`). The log
+says `ray tracing: available` at start-up and `get_state` has `render.rt_available` and what the structure holds
+(`render.rt`).
+
+- **What is in it.** One top-level acceleration structure is rebuilt every frame from:
+  - the **terrain**: one bottom-level structure per patch of the ground cache, built from the very vertices that
+    are drawn, rebuilt when a patch is worked out again. Every patch the camera or the cascades use is in it, up
+    to 40 km away;
+  - the **plants** of the tiles within `rt_distance`: one structure per species and size class from its finest
+    mesh. Bark, stones and caps are opaque; leaf cards are cut out by the leaf texture as the rays pass through
+    them, so the flecks of sun under a tree have the shape of its leaves. Their cut-outs are slid about a little
+    with the wind, so the flecks flicker as the crown moves;
+  - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
+    vertices.
+- **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
+  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance; TAA averages
+  the rays over frames.
+- **Distance.** Within `rt_distance` everything casts traced shadows. Beyond, the plants' shadows come from the
+  cascades and the terrain's still from rays, so mountains shade valleys at any distance, not only within
+  `shadow_distance`. The hand-over is dithered.
+- **Left out.** Grass, animals and particles are not in the structure (grass and animals did not cast shadows
+  before either). Plants are placed as the vertex shader places them, without wind; the per-stone shapes of loose
+  boulders are approximated by their archetype's mesh.
+- **Off.** `raytracing: false` uses the cascades with the same contact-hardening blur. `AUTBOT_RAYTRACING=0` at
+  start-up keeps ray queries off the GPU entirely (for a driver that misbehaves). The cascades are still drawn
+  with ray tracing on: the volumetric mist reads them for its sun shafts.
 
 ## Sky occlusion map
 

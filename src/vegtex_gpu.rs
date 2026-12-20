@@ -165,7 +165,8 @@ mod cache {
     }
 }
 
-pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup) {
+/// Also returns the leaf colour array (alpha = the card's cut-out), which ray tracing tests leaves against.
+pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::TextureView) {
     let t0 = std::time::Instant::now();
     let packed: std::sync::Arc<Packed> = match cache::load() {
         Some(t) => {
@@ -222,7 +223,8 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
         ],
     });
-    (bgl_veg, bg_veg, bgl_ground, bg_ground)
+    let leaf_a = views[2].clone();
+    (bgl_veg, bg_veg, bgl_ground, bg_ground, leaf_a)
 }
 
 /// Debug aid: write every layer as PNG (set AUTBOT_DUMP_TEXTURES=<dir>).

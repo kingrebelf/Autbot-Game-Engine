@@ -27,8 +27,8 @@ const MAX_NODES: usize = 8192;
 const GULLY_SLOTS: usize = 1536;
 /// The ground cache (terrain.wgsl): nodes kept at most, vertices a node, bytes a vertex (9 vec4f).
 const VC_SLOTS: usize = 2048;
-const VC_VERTS: usize = 33 * 33;
-const VC_VERT_BYTES: usize = 9 * 16;
+pub(crate) const VC_VERTS: usize = 33 * 33;
+pub(crate) const VC_VERT_BYTES: usize = 9 * 16;
 /// places in the water's bed cache, and the bytes of a vertex there (4 vec4f)
 const WC_SLOTS: usize = 1024;
 const WC_VERT_BYTES: usize = 64;
@@ -121,6 +121,11 @@ pub struct Globals {
     /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its
     /// radius there; xyz the way out to sea (0 for none), w its height (0 ends the list).
     pub stacks: [[f32; 4]; 2 * STACK_SLOTS],
+    /// Ray tracing (raytrace.rs, rt.wgsl): x 1 = sun shadows traced, y how far plants cast traced shadows (m),
+    /// z tan of the sun's angular radius, w longest shadow ray (m). Filled in by the renderer.
+    pub rt: [f32; 4],
+    /// xyz: add to a render-frame point to get it in the acceleration structure's frame. Filled in by the renderer.
+    pub rt_off: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -468,6 +473,12 @@ pub struct Renderer {
     // entities
     ent_vbuf: wgpu::Buffer,
     ent_ibuf: wgpu::Buffer,
+    /// hardware ray tracing (raytrace.rs), when the GPU has ray queries
+    rt: Option<crate::raytrace::Rt>,
+    /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
+    rt_leaf_view: wgpu::TextureView,
+    /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
+    rt_usage: wgpu::BufferUsages,
     ent_mesh_cpu: Mesh,
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
@@ -551,6 +562,10 @@ pub struct RenderStats {
     pub veg_triangles: [u64; NUM_VIEWS],
     /// Camera-view tree instances per LOD.
     pub tree_lod_instances: [u32; 4],
+    /// What the ray tracing structure holds this frame (all zero without ray tracing).
+    pub rt: crate::raytrace::RtStats,
+    /// The GPU can ray trace (raytrace.rs).
+    pub rt_available: bool,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -609,10 +624,10 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = if with_common { format!("{}
+    let full = if with_common { crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() };
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -639,17 +654,17 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
         planet = planet.replace(KARST_OFF, KARST_ON);
     }
     if !shaped {
-        let full = format!("{}
+        let full = crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
         return device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) });
     }
     assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
-    let full = format!("{}
+    let full = crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src);
+{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src));
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -698,7 +713,8 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
             apply_limit_buckets: false,
         })
         .await?;
-    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES);
+    let rt = crate::raytrace::device_features(&adapter);
+    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES) | rt.unwrap_or(wgpu::Features::empty());
     if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
         anyhow::bail!("GPU does not support INDIRECT_FIRST_INSTANCE (needed for GPU-driven rendering)");
     }
@@ -708,12 +724,18 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     limits.max_buffer_size = al.max_buffer_size;
     limits.max_storage_buffers_per_shader_stage = al.max_storage_buffers_per_shader_stage.min(16);
     limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
+    if rt.is_some() {
+        crate::raytrace::raise_limits(&mut limits, &al);
+    }
+    log::info!("ray tracing: {}", if rt.is_some() { "available (ray queries)" } else { "not available on this GPU or turned off" });
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("autbot"),
             required_features: features,
             required_limits: limits,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
+            // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
+            experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
         })
@@ -808,9 +830,8 @@ impl Renderer {
             ..Default::default()
         });
 
-        let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("globals"),
-            entries: &[
+        let rt_on = device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        let mut globals_entries = vec![
                 uniform_entry(0, false, ALL),
                 storage_entry(1, true, ALL),
                 wgpu::BindGroupLayoutEntry {
@@ -864,8 +885,11 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
-            ],
-        });
+        ];
+        if rt_on {
+            globals_entries.extend(crate::raytrace::layout_entries());
+        }
+        let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let m_postfx = module(&device, "postfx", include_str!("../shaders/postfx.wgsl"), true);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
@@ -886,8 +910,13 @@ impl Renderer {
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
         let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
+        // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
+        let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
+        let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view)
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view)))
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -950,10 +979,8 @@ impl Renderer {
         }
         let lod_cutout_lp: Vec<Vec<bool>> = lod_cutout.iter().map(|c| vec![false; c.len()]).collect();
         let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
-        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
-        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
-        let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX });
+        let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX | rt_usage });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
         let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
 
@@ -1073,7 +1100,7 @@ impl Renderer {
                 }
             }
         }
-        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX });
+        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX | rt_usage });
         let nodes_buf = buf(&device, "nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let shadow_nodes_buf = buf(&device, "shadow nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let water_nodes_buf = buf(&device, "water nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1084,7 +1111,7 @@ impl Renderer {
         let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX), storage_entry(2, true, wgpu::ShaderStages::VERTEX)] });
         // the ground cache: as many places as one binding may hold (a software renderer allows 128 MB)
         let vc_n = VC_SLOTS.min((device.limits().max_storage_buffer_binding_size as usize / (VC_VERTS * VC_VERT_BYTES)).saturating_sub(1));
-        let vc_buf = buf(&device, "ground cache", (vc_n.max(1) * VC_VERTS * VC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE);
+        let vc_buf = buf(&device, "ground cache", (vc_n.max(1) * VC_VERTS * VC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE | rt_usage);
         let vc_index_buf = buf(&device, "ground cache index", (2 * MAX_NODES * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let vc_jobs_buf = buf(&device, "ground cache jobs", ((VC_SLOTS + 1) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let vc_job_nodes_buf = buf(&device, "ground cache job nodes", ((VC_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1132,8 +1159,8 @@ impl Renderer {
             ent_mesh_cpu.vertices.extend_from_slice(&m.vertices);
             ent_mesh_cpu.indices.extend_from_slice(&m.indices);
         }
-        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | rt_usage });
+        let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | rt_usage });
 
         // --- text
         let fs = wgpu::ShaderStages::FRAGMENT;
@@ -1247,7 +1274,7 @@ impl Renderer {
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
         let m_shape_bake = {
             let planet = include_str!("../shaders/planet.wgsl").replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
-            let full = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl"));
+            let full = crate::raytrace::with_rt(&device, format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl")));
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
         };
         let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
@@ -1403,7 +1430,7 @@ impl Renderer {
 
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
-        let r = Renderer {
+        let mut r = Renderer {
             perf,
             args_peek,
             hiz,
@@ -1542,6 +1569,9 @@ impl Renderer {
             bgl_storage_w,
             ent_vbuf,
             ent_ibuf,
+            rt,
+            rt_leaf_view: leaf_view,
+            rt_usage,
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
             ent_meshes,
@@ -1583,6 +1613,9 @@ impl Renderer {
             stats: RenderStats::default(),
         };
         r.write_zero_counts();
+        if let Some(rt) = r.rt.as_mut() {
+            rt.init(&r.device, &r.queue);
+        }
         r
     }
 
@@ -1667,11 +1700,9 @@ impl Renderer {
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
+        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals bg"),
-            layout,
-            entries: &[
+        let mut entries = vec![
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: stamps.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow) },
@@ -1686,8 +1717,13 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
-            ],
-        })
+        ];
+        if let Some((rt, leaf)) = rt {
+            entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
     }
 
     fn vbake_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer, vc: &wgpu::Buffer, jobs: &wgpu::Buffer) -> wgpu::BindGroup {
@@ -1765,7 +1801,7 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view);
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view)));
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
@@ -1831,12 +1867,18 @@ impl Renderer {
         self.write_zero_counts();
     }
 
-    fn write_zero_counts(&self) {
+    fn write_zero_counts(&mut self) {
         let zeros = vec![0u32; self.total_slots as usize];
         self.queue.write_buffer(&self.counts_buf, 0, bytemuck::cast_slice(&zeros));
+        if let Some(rt) = self.rt.as_mut() {
+            rt.clear_tiles();
+        }
     }
 
-    pub fn upload_tiles(&self, uploads: &[Upload], cleared: &[u32]) {
+    pub fn upload_tiles(&mut self, uploads: &[Upload], cleared: &[u32]) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.upload_tiles(uploads, cleared);
+        }
         for &slot in cleared {
             if slot < self.total_slots {
                 self.queue.write_buffer(&self.counts_buf, slot as u64 * 4, bytemuck::bytes_of(&0u32));
@@ -1886,8 +1928,7 @@ impl Renderer {
         let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
         self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
         self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        self.upload_entity_meshes();
         self.ent_meshes.insert(name.to_string(), r);
         r
     }
@@ -1911,8 +1952,11 @@ impl Renderer {
     }
 
     fn upload_entity_meshes(&mut self) {
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | self.rt_usage });
+        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | self.rt_usage });
+        if let Some(rt) = self.rt.as_mut() {
+            rt.entity_buffers_changed();
+        }
     }
 
     /// Drop the named meshes and close the gaps they leave. Returns how every surviving range moved
@@ -1962,6 +2006,9 @@ impl Renderer {
         self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
+        if let Some(rt) = self.rt.as_mut() {
+            rt.entity_vertices_changed(r.first_index, r.base_vertex);
+        }
         // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
         // the parts that moved, so a rebuild must not bring back their first pose)
         self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
@@ -2325,6 +2372,8 @@ impl Renderer {
         let mut vc_on = f.cull.ground_cache && !self.lowpoly && !self.vc_meta.is_empty() && f.planets.len() as u64 == PLANETS_SIZE;
         let mut vc_jobs: Vec<[u32; 4]> = vec![];
         let mut vc_kinds = 0u32;
+        // (ray tracing: every node with a place, once, for the terrain's acceleration structures)
+        let mut rt_nodes: Vec<(u32, Node)> = vec![];
         if vc_on {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
@@ -2372,6 +2421,7 @@ impl Renderer {
                     }
                     // (kept as "seen this frame"; 0 means never baked)
                     m.1 = frame;
+                    rt_nodes.push((slot, *n));
                 }
             }
             if vc_on {
@@ -2656,6 +2706,41 @@ impl Renderer {
                     }
                 }
             }
+        }
+        // ray tracing: build what changed, lay out the instances, and tell the shaders where the structure is
+        if let Some(rt) = self.rt.as_mut() {
+            let on = f.globals.rt[0] > 0.5 && vc_on;
+            let terrain: Vec<crate::raytrace::TerrainInst> = if on {
+                rt_nodes
+                    .iter()
+                    .filter(|(_, n)| Vec3::from(n.center_rel).length() < crate::raytrace::TERRAIN_REACH)
+                    .map(|(slot, n)| {
+                        let b = ((n.info >> 4) & 7) as usize;
+                        let fl = |o: usize| f32::from_le_bytes(f.planets[o..o + 4].try_into().unwrap());
+                        let at = b * 272;
+                        let col = |k: usize| Vec3::new(fl(at + 16 * k), fl(at + 16 * k + 4), fl(at + 16 * k + 8));
+                        crate::raytrace::TerrainInst { slot: *slot, center_rel: Vec3::from(n.center_rel), rot: glam::Mat3::from_cols(col(1), col(2), col(3)) }
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            let baked: std::collections::HashSet<u32> = vc_jobs.iter().map(|j| j[0]).collect();
+            let ents: Vec<crate::raytrace::EntInst> = if on {
+                f.entities.iter().map(|e| crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }).collect()
+            } else {
+                vec![]
+            };
+            if f.rebase.is_some() {
+                rt.rebase();
+            }
+            let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_vbuf, ent_vertices: &self.ent_mesh_cpu.vertices, ent_indices: &self.ent_mesh_cpu.indices };
+            rt.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
+            let off = rt.offset(cam);
+            let g = [[if on { 1.0 } else { 0.0 }, f.globals.rt[1], f.globals.rt[2], f.globals.rt[3]], [off.x, off.y, off.z, 0.0]];
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, rt) as u64, bytemuck::cast_slice(&g));
+            self.stats.rt = rt.stats;
+            self.stats.rt_available = true;
         }
         // shadow cascades
         for c in 0..4 {
