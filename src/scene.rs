@@ -72,6 +72,19 @@ pub struct Entity {
     /// A lamp, torch or other light carried by the entity (see lights.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<crate::lights::EntityLight>,
+    /// World streaming (see world/mod.rs): None = by the default policy (static entities and resting dynamic ones
+    /// without a script are unloaded with their cell when the camera is far away), false = always live,
+    /// true = streams even with a script or while moving.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
+    /// What happens to it over game days (damaged -> boarded -> repaired, towed, swept up, grown): a state, when
+    /// it was entered and the rules, evaluated as a pure function of time (see world/lifecycle.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<Box<crate::world::lifecycle::Lifecycle>>,
+    /// The building (name or id) whose interior this is part of: world streaming keeps it in the interior layer
+    /// (layer 1 cells), live only within `interior_radius` of the camera (see world/mod.rs).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub interior: String,
     /// Not drawn this frame (runtime only, never saved): the architect's distance tiers swap far buildings for
     /// merged block proxies and open a building's shell when the player walks in.
     #[serde(skip)]
@@ -131,6 +144,9 @@ impl Default for Entity {
             anim_graph: serde_json::Value::Null,
             anim_params: serde_json::Map::new(),
             light: None,
+            stream: None,
+            lifecycle: None,
+            interior: String::new(),
             hidden: false,
             parent: 0,
         }
@@ -512,7 +528,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), light: Some(Default::default()), parent: 4, hidden: false };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), light: Some(Default::default()), parent: 4, hidden: false, stream: Some(false), lifecycle: None, interior: String::new() };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

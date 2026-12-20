@@ -192,7 +192,10 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
 | make trees (and later anything) choppable and destructible per game | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
-| drive BeamNG vehicle mods with soft-body damage and handling | [docs/VEHICLES.md](docs/VEHICLES.md) |
+| drive BeamNG vehicle mods with soft-body damage and handling; crashes between cars; simulation levels | [docs/VEHICLES.md](docs/VEHICLES.md) |
+| tune a vehicle: engine, gears, suspension, tyres, aero, damage zones, paint, lights, seats | [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md) |
+| turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
+| fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
@@ -200,6 +203,9 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| build missions as data (objectives, dialogue, choices, checkpoints), test every branch, use the visual mission editor | [docs/MISSIONS.md](docs/MISSIONS.md) |
+| add inventory, shops, property, XP, factions, police and wanted levels, stealth, combat, a phone and side activities | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) |
+| build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
@@ -230,9 +236,15 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 224 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 381 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
-  planets, place objects, attach scripts, run play-tests, save and load scenes.
+  planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
+- **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
+  alternate endings), and inventory, shops, property, XP, factions, crime and the police, stealth, combat,
+  interactions, a phone and side activities are systems configured in JSON. A designer or an agent builds a
+  whole campaign without touching Rust, checks every branch automatically (`simulate_player`) and edits it in a
+  visual mission editor while the game runs. See [docs/MISSIONS.md](docs/MISSIONS.md) and
+  [examples/crime-city](examples/crime-city).
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
   wherever it moves), share one selection, are moved, turned and scaled like a gizmo (pivots, local space,
   snapping), duplicated with their children and saved as prefabs that update their instances. Models, scripts and
@@ -243,6 +255,7 @@ Two things set it apart:
 | Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
 | Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
 | Vegetation | 24 kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Cities and people | The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
 | Wildlife | Insects, fish, birds, waterfowl, deer, herds of every biome and the wolves and big cats that hunt them, placed by rule and animated in the vertex shader with nothing simulated. Large animals notice you, freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
@@ -253,6 +266,7 @@ Two things set it apart:
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
+| World streaming | The surface is cut into 256 m cells; entities of far cells are unloaded into a world store (RAM, then disk) and come back as the camera nears, with a look-ahead along its velocity. 50,000 entities over 20 km cost 1.8 ms of CPU a frame instead of 27 ms. Saves keep every entity. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md). |
 
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
 
@@ -267,6 +281,8 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+| ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
+| ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
 | ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
@@ -327,6 +343,28 @@ the difference is the CPU recording the ray-tracing work, which is the next thin
 by default where the GPU has it. Not done yet: shadows from local lights, ray-traced reflections beyond puddles,
 DLSS Ray Reconstruction and frame generation, skin and hair shading, HDR display output.
 
+## A persistent, streamed world
+
+The planet is cut into 256 m cells. Things in far cells are put away (in memory, then on disk) and come back as you
+approach, sooner the faster you travel, so a whole planet of towns costs only what is near the camera: 50,000 objects
+over 20 km went from 27 ms of CPU a frame to 1.8 ms. Saves keep every change. See [WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
+
+![All 20,000 objects live (left) and streamed by cell (right)](docs/images/world/streaming_on_off.jpg)
+
+What happens while nobody looks is worked out from the clock: damage a storefront, leave town, skip three days and
+come back, and it has been boarded up and is being repaired, the litter swept away. Watching it live gives the same
+result. Rooms and furniture of a building load only within 80 m of it.
+
+![A damaged storefront (left) and the same place three days later (right)](docs/images/world/storefront_days.jpg)
+
+Terrain edits are no longer capped at 128: a spatial grid on the CPU and GPU lets a town use one per plot and road
+(65,536). Entities are drawn by size on screen instead of the nearest 16,384, so far towers stay while small props
+thin out, and adding a model while playing no longer stalls the game (170 ms to 0.04 ms).
+See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMANCE.md#entities-at-city-scale).
+
+![2,025 terrain edits terracing a hillside](docs/images/world/terrain_edits.jpg)
+![100,000 cubes and 12 towers: the nearest 16,384 (left) against drawing by size (right)](docs/images/world/entity_budget.jpg)
+
 ## Cinematics and voice
 
 Cutscenes are timelines of cameras with real lenses (focal length, sensor, aperture and focus), a cut track
@@ -346,6 +384,29 @@ agent check it without watching or listening. Try `cutscene play lighthouse` in 
 | ![One line performed neutral and angry: phonemes, visemes and pitch](docs/images/cinematic/phonemes_neutral_vs_angry.png) | ![Letterbox, subtitle and the editor timeline strip](docs/images/cinematic/overlay.png) |
 
 Details: [docs/CINEMATICS.md](docs/CINEMATICS.md).
+
+## Vehicles, roads and traffic
+
+Vehicles are BeamNG mods driven by a soft-body simulation, and now they crash into each other: two cars dent
+each other at every one of the 2000 solver steps a second, with momentum conserved. Every car runs at one of four
+levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
+an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
+Built-in procedural sedans, hatchbacks and vans mean traffic needs no mods.
+
+`road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
+with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,
+stop and yield signs, roundabouts, crosswalks and sidewalks, kerbside and lot parking, motorway ramps, closures and
+lane-level routing with an emergency mode. Move a junction and only its roads, lanes and signals are rebuilt.
+`traffic_start {}` then fills it with drivers who follow the car ahead, change lane and overtake, obey the
+signals and signs, keep junctions clear, stop for pedestrians, park, pull over for ambulances and queue round
+crashes, with five personalities from calm to aggressive.
+
+Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
+tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
+its seats, doors and pedals for characters getting in.
+
+Details: [docs/VEHICLES.md](docs/VEHICLES.md), [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md),
+[docs/ROADS.md](docs/ROADS.md), [docs/TRAFFIC.md](docs/TRAFFIC.md).
 
 ## Console commands
 
@@ -475,10 +536,16 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
+    src/architect/      towns, cities of districts, roads, buildings and interiors by rule; building distance tiers
+    src/population/     residents: generation, daily life, perception and reactions, city events
+    src/nav/            pathfinding, NPC agents and avoidance
     src/assets/         Asset Manager: library index, search, duplicates, import, LODs, collision, thumbnails
 
     src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)
     src/script.rs       Rhai scripting API
+    src/gameplay/       missions (graphs, validator, simulator) and gameplay systems as pure rules
+    src/gameplay_api.rs gameplay glue: tools, HUD, hot reload of missions/ and gameplay/, saves
+    tools/mission-editor/  the visual mission editor (served at /missions/editor)
     src/sceneedit/      scene editing: hierarchy, selection, transforms, prefabs, hot reload
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them

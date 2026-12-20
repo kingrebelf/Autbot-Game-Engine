@@ -199,7 +199,7 @@ Returns: `{radius, counts: {species: n}}`
 
 ### `edit_terrain`
 
-Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. At most 128 edits.
+Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 65,536 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -259,6 +259,9 @@ Also accepted as `spawn`.
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
 | `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
 | `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
+| `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
+| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -298,6 +301,9 @@ Change fields of one entity. Only the fields you pass change.
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
 | `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
 | `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
+| `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
+| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 
 Returns: `{id}`
 
@@ -334,7 +340,7 @@ Returns: `string`
 
 ### `get_entity`
 
-Full JSON of one entity.
+Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -344,7 +350,7 @@ Returns: `entity`
 
 ### `list_entities`
 
-Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.
+Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -369,6 +375,7 @@ Find entities by id, tag, name, mesh, distance or script. All filters must match
 | `limit` | integer | no | Most entities to return (default 200). Range 1 to 10000. |
 | `offset` | integer | no | Skip this many matches first (default 0). Minimum 0. |
 | `full` | boolean | no | Return every field instead of the short form. |
+| `include_unloaded` | boolean | no | Also search the entities of far cells that world streaming has unloaded into the world store (default false: only live entities; slower, as stored cells are read). Those are marked unloaded: true. |
 
 Returns: `{total, entities: [...]}`
 
@@ -382,6 +389,7 @@ Change the same fields on every entity that matches a filter, and/or move them a
 | `set` | object | no | Fields to set (same fields as spawn_entity). |
 | `translate` | [number, number, number] | no | Move each entity by [dx,dy,dz]. |
 | `all` | boolean | no | Required to be true when the filter is empty. |
+| `include_unloaded` | boolean | no | Also change entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
 
 Returns: `{updated: [ids]}`
 
@@ -393,6 +401,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
+| `include_unloaded` | boolean | no | Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
 | `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
@@ -561,7 +570,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -831,7 +840,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
 | `field_planes` | boolean | no | When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground). |
 | `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
-| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
+| `max_entities` | integer | no | Most entities to spawn when building (default: up to the world's limit of 262144). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |
 
 Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}`
@@ -861,7 +870,8 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `roof` | boolean | no | Put a flat roof on when building. |
 | `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
-| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 16384. |
+| `stream_interior` | boolean | no | With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true. |
+| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
 
 Returns: `{building, width, depth, floors, levels, stairs, validation, built?}`
@@ -885,7 +895,7 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
 | `build` | boolean | no | Draw it in the world. |
 | `name` | string | no | Tag suffix (default 'road'). |
-| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 16384. |
+| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every centreline point). One of: summary, full. |
 
 Returns: `{class, alignment, length_m, steepest_pct, structures, bends, built?}`
@@ -1202,6 +1212,132 @@ Where NPCs are and what they are doing: state (idle, planning, moving, waiting, 
 
 Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
 
+## population
+
+### `populate_district`
+
+Give a town, city or district built by the architect its people: residents with names, ages, homes (from the buildings' households), jobs (from the buildings' workplace capacity), working hours, family, friends and coworkers, personalities, likes, money and needs. They then live their days by themselves: sleep, work, school, meals, shopping, friends, bars, parks, worship. Calling it again for the same plan replaces its residents.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | A plan name (plan_settlement) or a city name (plan_city: all its districts). Default: every stored plan. |
+| `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
+| `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
+
+Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+
+### `population_info`
+
+What the population is doing now: counts by simulation tier (full, near, district, remote), activity, mood and district; average needs, mood and opinion of the player; money; how many residents have entities near the player; the settings.
+
+No parameters.
+
+Returns: `{residents, tiers, activities, moods, districts, average, money, entities, settings}`
+
+### `query_residents`
+
+Find residents by occupation, district, activity, mood, name, tier or place: who they are, what they are doing, where and in which tier.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occupation` | string | no | Part of an occupation, e.g. nurse, police, shop. |
+| `district` | string | no | Part of a district name. |
+| `activity` | string | no | sleep, home, work, school, eat, shopping, socialise, leisure, worship, errand, react. |
+| `mood` | string | no | calm, happy, excited, sad, stressed, scared, angry. |
+| `name` | string | no | Part of a name. |
+| `tier` | string | no | full, near, district or remote. |
+| `near` | array | no | [x, z]: only people within radius of here. |
+| `radius` | number | no | Metres around near (default 100). Range 0 to 1000000. |
+| `limit` | integer | no | Most to list (default 50). Range 1 to 1000. |
+
+Returns: `{count, residents: [{id, name, age, occupation, activity, mood, place, travelling, district, pos, tier, entity}]}`
+
+### `get_resident`
+
+Everything about one resident: identity, occupation and hours, home and workplace, relationships (named), personality, likes, money, needs, mood, memories, opinion of the player, what they are doing now and where.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Resident id. Minimum 0. |
+| `entity` | integer | no | Or the id of the entity standing for them. Minimum 0. |
+| `name` | string | no | Or their name (or part of it). |
+
+Returns: `resident`
+
+### `set_population`
+
+Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Simulate at all. |
+| `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
+| `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
+| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
+| `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
+| `idle_clip` | string | no | Standing clip (default idle). |
+| `events` | boolean | no | Dynamic city events on or off (default on). |
+| `event_rate` | number | no | How often events happen (default 1). Range 0 to 20. |
+
+Returns: `{settings}`
+
+### `population_stimulus`
+
+Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit("gunshot", "x,z").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What happened. |
+| `position` | array | no | [x, z] or [x, y, z] (default: the player). |
+| `intensity` | number | no | 0-1, how strong (default 0.8). Range 0 to 1. |
+| `radius` | number | no | Heard up to this far in metres (default by kind). Range 1 to 5000. |
+| `by` | string | no | Who did it: "player" (changes the player's reputation), a resident id, or nothing. |
+
+Returns: `{queued, threat, someone_hurt, feeling}`
+
+### `reputation`
+
+What residents think of the player, overall and per district: average opinion (-1 to 1), standing (feared, distrusted, unknown, liked, admired), how many remember something the player did, how many are hostile, and what crowds did recently. Opinions change with what people see and with gossip between friends.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `district` | string | no | Only districts whose name contains this. |
+
+Returns: `{opinion, standing, know_of_player, residents, districts, recent}`
+
+### `city_events`
+
+Dynamic city events going on now and the last ones that ended: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the day, building work, rain clearing the streets, traffic accidents and emergency responses. Events also come as city_event_started / city_event_ended / emergency_response from poll_events.
+
+No parameters.
+
+Returns: `{active, recent, holiday_today, enabled, rate}`
+
+### `trigger_event`
+
+Start a city event now, at the nearest fitting place to a position (default: the player): argument, performance, match, celebration (a parade), fireworks, closure, construction, accident or fire. Accidents and fires bring the nearest on-duty police, paramedics and firefighters.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What kind of event. |
+| `position` | array | no | [x, z] (default: the player). |
+| `hours` | number | no | How long it lasts (default by kind). Range 0.05 to 48. |
+
+Returns: `{id, kind, label, at, people, hours}`
+
+### `clear_population`
+
+Remove residents: those of one plan or city, or everyone.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | Plan or city name (default: everyone). |
+
+Returns: `{removed, residents}`
+
 ## destruction
 
 ### `set_destruction`
@@ -1339,6 +1475,8 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `tuning` | any | no | A saved tuning's name (tunings/<name>.json) or a tuning object (see vehicle_tune). |
+| `lights` | object | no | Light switches to start with: {headlights, indicator, hazards, fog}. |
 | `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
 | `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
@@ -1373,6 +1511,14 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off. |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `pitch` | number | no | Aircraft profile: elevator, -1 (nose down) to 1 (nose up). Range -1 to 1. |
+| `roll` | number | no | Aircraft profile: ailerons, -1 (roll left) to 1 (roll right). Range -1 to 1. |
+| `yaw` | number | no | Aircraft profile: rudder, -1 (left) to 1 (right). Range -1 to 1. |
 
 Returns: `{id, controls}`
 
@@ -1428,6 +1574,104 @@ The active vehicle physics profile and every profile with its settings.
 
 No parameters.
 
+### `vehicle_tune`
+
+Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redline, rev limiter, inertia, tcs), gearbox (ratios, reverse, final drive, shift points, auto/manual), suspension per axle (spring rate, bump and rebound damping, ride height, anti-roll), tyres (compound, grip, pressures), brakes (torque, front bias, parking, ABS), aero (Cd, frontal area, downforce front/rear), ballast, damage zones, paint, engine sound curves, boat and aircraft profiles, and jbeam vars. Fields merge into the vehicle's current tuning (null clears one); everything applies live except vars, which assemble the vehicle again in place, and paint, which redraws it. See docs/VEHICLE_EDITOR.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
+| `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
+| `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |
+| `brakes` | object | no | {torque_nm (all wheels together), bias_front 0..1, parking_torque_nm, abs} |
+| `aero` | object | no | {drag_coefficient, frontal_area m2, downforce_front, downforce_rear (N at 100 km/h), body_aero_scale} |
+| `ballast` | array | no | [{mass_kg, position: [x, y, z] car frame (x right, y up, z back), name}] |
+| `damage` | object | no | {zones: {front\|rear\|left\|right\|roof\|underbody: {deform, strength}}} multipliers |
+| `paint` | object | no | {preset (tuning_options lists them), slots: [{color '#rrggbb', metallic, roughness, clearcoat}]} |
+| `sound` | object | no | Engine sound curves: {cylinders, volume, pitch, layers: [{name, order, gain: [[rpm, gain]], load, roughness}], exhaust, crackle, intake} |
+| `water` | object | no | Boat profile: {buoyancy, hull_drag, lateral_drag, propeller_thrust, rudder}; null removes it |
+| `aircraft` | object | no | Aircraft profile: {wing_area, lift_slope, cl0, cl_max, cd0, induced, thrust, pitch_authority, roll_authority, yaw_authority}; null removes it |
+| `vars` | object | no | jbeam variables, e.g. {"$spring_F": 90000}: the vehicle is assembled again in place |
+| `description` | string | no | A note kept with the tuning. |
+| `load` | string | no | Start from this saved tuning (tunings/<name>.json) instead of the current one. |
+| `replace` | boolean | no | Start from nothing (the mod's values) instead of the current tuning. |
+| `rebuild` | boolean | no | Assemble again now when vars changed (default true). |
+
+Returns: `{id, applied, warnings, rebuilt?, needs_rebuild?, repaint_ms?, tuning, derived}`
+
+### `vehicle_tuning`
+
+A vehicle's tuning: the overlay it has, the effective values, the mod's imported values alongside, derived numbers (power and torque peaks, top speed per gear, 0-100 km/h estimate, mass, weight distribution, centre of mass), what was found (axles, springs, dampers, anti-roll bars, damage-zone beams, lamps, animated props) and the jbeam variables with their ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{tuning, effective, imported, derived, found, variables}`
+
+### `save_tuning`
+
+Save a vehicle's tuning (or a given tuning object) as tunings/<name>.json, to load onto any vehicle with vehicle_tune {load} or vehicle_spawn {tuning: name}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | 1-64 letters, digits, '-' or '_'. |
+| `id` | integer | no | Vehicle whose tuning to save (default: the one driven, or the only one). |
+| `tuning` | object | no | A tuning object to save instead. |
+| `description` | string | no | A note kept with it. |
+
+Returns: `{name, path, tuning}`
+
+### `list_tunings`
+
+The saved tunings in the tunings folder, with the sections each sets.
+
+No parameters.
+
+Returns: `{dir, tunings: [{name, description, sections}]}`
+
+### `delete_tuning`
+
+Delete a saved tuning.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Tuning name. |
+
+### `tuning_options`
+
+What a tuning can hold: sections, tyre compounds, paint presets, damage zones, light functions, the car frame, and the default sound, boat and aircraft profiles.
+
+No parameters.
+
+### `vehicle_lights`
+
+Switch a vehicle's lights: headlights (off, parking, low, high), high beam, indicators (left, right, off; they blink and cancel themselves after the turn), hazards, fog lights. Brake and reverse lights follow the car. Lit lamps glow and cast real light. The same fields work in vehicle_control.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `headlights` | any | no | off, parking, low, high, or true/false. |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off (or -1, 0, 1). |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `auto_cancel` | boolean | no | Indicators switch off when the steering comes back (default true). |
+
+Returns: `{id, lights, lamps}`
+
+### `vehicle_seats`
+
+Seats and the ways in, for animating characters getting in and out: per seat the hip point, head, feet, pedals and steering wheel (driver), its door (hinge, handle, back edge, swing), where to stand outside and an approach point clear of the door, in the car frame (x right, y up, z back from the reference node) and the world (site) frame. Found from the mod's seat and door node groups and props, with fallbacks from the body's size; notes say which.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{driver_side, ground_y, seats, doors, notes, world: {forward, up, heading, seats, doors}, car_frame}`
+
 ### `vehicle_levels`
 
 Vehicle simulation levels: full (soft body), rigid (one rigid body with suspension, tyres and drivetrain), light (kinematic car on a path) and abstract (route position only, not drawn). Shows how many vehicles are at each level, why, the CPU cost per level and per car, and recent car-to-car collisions; any parameter changes the level policy (saved with scenes as part of the vehicle physics).
@@ -1477,6 +1721,330 @@ Give a vehicle a route to drive: a polyline with speed limits and a cruising spe
 | `clear` | boolean | no | Remove the path. |
 
 Returns: `{id, length_m, progress_m, target_speed_ms, level, autopilot}`
+
+## roads
+
+### `road_network_build`
+
+Build the lane-level road network from an architect settlement plan, road polylines and/or the navigation roads: junctions where roads meet or cross, lanes by direction, connectors for every allowed turn, conflicts, control (signals, stop/yield signs, roundabouts, interchange ramps), sidewalks, crossings and parking. Replaces this body's network, draws markings and signal heads, and gives navigation the roads and sidewalks. See docs/ROADS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
+| `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
+| `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
+| `left_hand` | boolean | no | Left-hand traffic (default false). |
+| `signals` | boolean | no | Allow traffic signals and stop signs (default true; false for pre-modern settlements). |
+| `parking` | boolean | no | Kerbside and lot parking (default true). |
+| `yellow_centre` | boolean | no | North American double yellow centre lines. |
+| `draw` | boolean | no | Draw markings and signal heads (default true). |
+| `nav` | boolean | no | Send roads, sidewalks and crossings to navigation (default true). |
+
+Returns: `{from, stats: {roads, junctions, intersections, lanes, lane_km, connectors, conflicts, signals, crossings, parking_spaces, ...}, build_ms, report, check, nav, drawn}`
+
+### `road_network_info`
+
+The road network: counts, or one junction (legs, connectors with their signal state, banned turns, crossings, signal plan), one road (profile, lanes), one lane (with its polyline), the lane nearest a point, or lists of junctions and roads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `near` | [number, number] | no | [x, z]: the nearest lane. |
+| `list` | boolean | no | List junctions (not continuations) and roads. |
+
+### `create_intersection`
+
+Make a junction at a point on a road (or where two roads cross): the road is split there and the junction gets lanes, connectors and control. An existing junction within 4 m is reused (and its control set).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | X of the point. |
+| `z` | number | yes | Z of the point. |
+| `control` | string | no | Force the control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+
+Returns: `{junction, rebuilt, drawn, nav, check_ok}`
+
+### `move_intersection`
+
+Move a junction. The roads meeting there bend to follow and are rebuilt with their lanes, connectors, signals, crossings, parking, markings and navigation; only the junction, its neighbours and their roads are rebuilt.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `x` | number | no | New X. |
+| `z` | number | no | New Z. |
+| `by` | [number, number] | no | Move by [dx, dz] instead. |
+| `drape` | boolean | no | Re-drape the moved stretches on the ground (default true). |
+
+Returns: `{junction, moved_to, rebuilt: {junctions, roads, of_junctions, of_roads, ms}, drawn, nav, check_ok}`
+
+### `add_road`
+
+Add a road between two junctions or points (a point on a road splits it into a junction; elsewhere a dead end), with the class and cross-section given. Rebuilds the ends incrementally.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | any | yes | Junction id or [x, z]. |
+| `to` | any | yes | Junction id or [x, z]. |
+| `via` | array | no | Points [[x, z], ...] in between. |
+| `class` | string | no | motorway, highway, main, avenue, street (default), lane, track or path. |
+| `lanes` | integer | no | Total traffic lanes. Range 0 to 16. |
+| `oneway` | boolean | no | One way from 'from' to 'to'. |
+| `speed_kmh` | number | no | Speed limit. Range 5 to 250. |
+| `sidewalk_m` | number | no | Sidewalk width each side. Range 0 to 10. |
+| `parking` | boolean | no | Kerbside parking. |
+| `name` | string | no | Name. |
+
+Returns: `{road, rebuilt, drawn, nav, check_ok}`
+
+### `remove_road`
+
+Remove a road from the network (junctions left with no road go too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | yes | Road id. Minimum 0. |
+
+### `set_signal`
+
+Set how a junction is controlled and its signal timing: control (signal, stop, yield, all_way_stop, roundabout, none), fixed or actuated mode, cycle, greens per phase, offset, yellow, all-red, protected turns, an exclusive pedestrian phase. Or coordinate a corridor with green_wave. Settings survive rebuilds and are saved.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `control` | string | no | Junction control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+| `mode` | string | no | fixed or actuated. One of: fixed, actuated. |
+| `cycle_s` | number | no | Cycle length; greens are scaled to fit. Range 10 to 300. |
+| `greens` | array | no | Green seconds per phase, in order (signal_timing lists the phases). |
+| `offset_s` | number | no | Offset of the cycle (green waves). Range 0 to 300. |
+| `yellow_s` | number | no | Yellow time. Range 2 to 8. |
+| `all_red_s` | number | no | All-red time. Range 0 to 6. |
+| `protected_turns` | boolean | no | Separate protected phases for turns across traffic. |
+| `pedestrian_phase` | boolean | no | An exclusive phase when only people cross. |
+| `min_green_s` | number | no | Actuated: shortest green. Range 1 to 120. |
+| `max_green_s` | number | no | Actuated: longest green. Range 1 to 300. |
+| `gap_s` | number | no | Actuated: a phase ends when nobody has called for this long. Range 0.5 to 30. |
+| `reset` | boolean | no | Back to the planned timing. |
+| `green_wave` | object | no | {junctions: [ids in order], speed_kmh}: one common cycle and offsets so platoons meet green. |
+
+Returns: `{rebuilt, signal: {mode, cycle_s, offset_s, phases}, control} | {green_wave}`
+
+### `signal_timing`
+
+A signalled junction's phases and what every connector and crossing shows now (or at time t), plus any conflicting greens (should be none).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `t` | number | no | Simulation time in seconds (default now). |
+
+### `close_road`
+
+Close a road, one lane or a junction, now or for a time window. Routing and the connectors offered to traffic respect it; emergency vehicles ignore closures that are not physical.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `from_s` | number | no | Window start, simulation seconds (default now when a window is given). |
+| `to_s` | number | no | Window end, simulation seconds. |
+| `seconds` | number | no | Window length from its start (default 3600 when from_s is given). Minimum 0. |
+| `physical` | boolean | no | Blocked for everyone, emergency vehicles too (a collapse or crash). |
+| `reason` | string | no | Why (roadworks, event, crash...). |
+
+Returns: `{closure, target, window, physical, now}`
+
+### `reopen_road`
+
+Lift a closure by id, every closure of a road, lane or junction, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Closure id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `all` | boolean | no | Every closure. |
+
+### `add_parking`
+
+Add a parking lot: bays (perpendicular, or angled at 60 degrees) along aisles, kept clear of lanes and kerbside bays, entered from the nearest lane.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | Centre X. |
+| `z` | number | yes | Centre Z. |
+| `width` | number | no | Size along the aisles, metres (default 40). Range 8 to 1000. |
+| `depth` | number | no | Size across the aisles (default 32). Range 8 to 1000. |
+| `angle_deg` | number | no | Direction of the aisles: they run along (cos a, -sin a), 0 = east, 90 = north. Range -360 to 360. |
+| `kind` | string | no | perpendicular (default) or angled. One of: perpendicular, angled. |
+| `name` | string | no | Name. |
+
+Returns: `{lot, spaces, entry_lane, entry, drawn}`
+
+### `list_parking`
+
+Parking spaces (kerbside and in lots) near a point or everywhere, with pose, size, the lane to leave and whether each is taken.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Near this X. |
+| `z` | number | no | Near this Z. |
+| `radius` | number | no | Search radius (default 150). Minimum 1. |
+| `free_only` | boolean | no | Only free spaces. |
+| `limit` | integer | no | Most spaces to list (default 50). Range 1 to 5000. |
+
+### `route_vehicle`
+
+Lane-level route for a vehicle: A* over lanes and connectors with turn costs, stop and give-way delays, waits at red lights (read at the times the car gets there), lane changes and closures. emergency: may pass red lights, ignores non-physical closures, uses the opposing lane past a physical lane closure.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | [number, number] | no | [x, z] start (default the player). |
+| `to` | [number, number] | yes | [x, z] destination. |
+| `heading_deg` | number | no | Heading at the start (picks the side of the road): 0 north, 90 east. |
+| `emergency` | boolean | no | Emergency vehicle rules. |
+| `depart` | number | no | Departure time, simulation seconds (default now). |
+| `show` | boolean | no | Mark the route with spheres. |
+
+Returns: `{length_m, time_s, red_lights_passed, signal_wait_s, lanes, steps, points}`
+
+### `set_traffic_density`
+
+Traffic density in vehicles per hour per lane: a class's 24 hourly values or its peak (scaled over a typical day), a scale for everything, or a multiplier for an area. Signal splits follow.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `class` | string | no | motorway, highway, main, street, lane, track. |
+| `hourly` | array | no | 24 values for hours 0-23. |
+| `peak` | number | no | Peak value; the day follows a typical two-peak shape. Minimum 0. |
+| `scale` | number | no | Multiplier for everything (or for the area). Minimum 0. |
+| `area` | object | no | {center: [x, z], radius, scale, class?}: a multiplier inside a circle. |
+| `reset` | boolean | no | Back to the defaults. |
+
+### `road_network_check`
+
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+
+No parameters.
+
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+
+### `set_turn_rule`
+
+Allow or ban every movement from one road to another at a junction (a turn restriction, or allowing a U-turn the defaults ban).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `from_road` | integer | yes | Road traffic comes from. Minimum 0. |
+| `to_road` | integer | yes | Road traffic goes to. Minimum 0. |
+| `allow` | boolean | no | true allows, false bans (default). |
+
+### `road_network_clear`
+
+Remove this body's road network, its markings and signal heads, and its roads and walkways from navigation.
+
+No parameters.
+
+## traffic
+
+### `traffic_start`
+
+Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `center` | array | no | Centre of the area [x, z] (default: the whole network, or round the player when only radius is given). |
+| `radius` | number | no | Radius of the area, m (default 500 with center). Range 10 to 100000. |
+| `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
+| `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `{started, cars, target_on_road, spawned, state}`
+
+### `traffic_stop`
+
+Stop the traffic on this body: every traffic car is removed and its parking spaces are freed.
+
+No parameters.
+
+Returns: `{stopped, cars_removed}`
+
+### `traffic_state`
+
+How traffic is doing: cars per simulation level (full, rigid, light, abstract), driving, parked, crashed, pulled over, mean speed, trips done, junction entries, lane changes, overtakes, the most congested roads, violations (red lights, speeding, wrong way, collisions) and CPU ms per frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roads` | integer | no | How many of the most congested roads to list (default 10). |
+| `violations` | integer | no | How many recent violations to list (default 20). |
+
+Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}`
+
+### `set_traffic`
+
+Change the running traffic's settings: density, car limits, personality mix, parking, hour, level radii. Cars come and go over the next seconds to meet a new density.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `same as traffic_state`
+
+### `dispatch_emergency`
+
+Send an emergency vehicle (a white van with flashing hazards) along the emergency route to a place. The cars ahead pull over to the kerb and stop until it has passed; it passes red lights slowly once cross traffic has stopped. It stays a minute at the destination.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `to` | array | no | Destination [x, z] (default: the player). |
+| `from` | array | no | Where it starts [x, z] (default: a road about 300 m from the destination). |
+
+Returns: `{id, from, to}`
+
+### `traffic_car`
+
+One traffic car's driver state: personality and its parameters, simulation level, where it is (lane or connector, distance, lateral offset), speed and desired speed, the car ahead and the gap, what it is doing and why (decision), its next turn and the light, the roads still to take, destination, lights, violations.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id (default: the one nearest the player). |
+
+Returns: `{id, body, personality, emergency, state, level, fleet_vehicle, position, on, s, lateral, speed_ms, desired_ms, accel, leader, gap_m, decision, next_turn, granted, route_roads, destination, indicator, brake_lights, hazards, pulling_over_for, overtaking, params, waiting_s, violations}`
+
+### `traffic_incident`
+
+Make a traffic car break down or crash where it is: it stops with its hazards on for a while and the traffic behind queues, changes lane or overtakes round it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id. |
+| `at` | array | no | Or: the driving car nearest this point [x, z]. |
+| `seconds` | number | no | How long it stays (default 180). Range 1 to 36000. |
+
+Returns: `{crashed, seconds}`
 
 ## saves
 
@@ -2117,6 +2685,1150 @@ Every entity with a light, how many lights shade the current frame (fires and ex
 No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn, max, clustered}`
+
+## missions
+
+### `create_mission`
+
+Add or replace a mission from its JSON graph (nodes: objective, dialogue, branch, action, wait, checkpoint, cinematic, random, fail, end). It is validated first: errors refuse it, warnings come back. With save: true it is also written to missions/<id>.json, which the engine reloads whenever the file changes. See docs/MISSIONS.md for the format.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | yes | The mission graph: {id, title, start, nodes: {name: {type, ...}}, requires?, start_when?, fail_if?, time_limit?, on_start?, on_complete?, on_fail?}. |
+| `save` | boolean | no | Also write missions/<id>.json (default false). |
+
+Returns: `{id, nodes, endings, warnings, path?}`
+
+### `update_mission`
+
+Change part of a loaded mission: replace or add nodes (a node set to null is removed) and top-level fields such as title, start, requires or time_limit. Validated like create_mission.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `nodes` | object | no | Nodes to add or replace, by name; null removes one. |
+| `set` | object | no | Top-level fields to replace, for example {"title": "...", "time_limit": 300}. |
+| `save` | boolean | no | Also write missions/<id>.json. |
+
+Returns: `{id, nodes, warnings, path?}`
+
+### `validate_mission`
+
+Check a mission without loading it (pass 'mission') or a loaded one (pass 'id'): broken links, unreachable nodes, dead ends and loops with no way out, goals that can never be met, unknown items, factions, weapons or missions, endings.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | no | A mission graph. |
+| `id` | string | no | A loaded mission. |
+
+Returns: `{ok, errors, warnings, nodes, endings, unreachable, dead_ends}`
+
+### `simulate_player`
+
+Play a mission automatically down every branch, headless and in moments: every dialogue choice, random pick, alternative goal, timeout and world-dependent branch, standing in for the world (walking to markers, events, kills). Reports each path's choices, nodes, outcome, money and items, which endings were reached, node and choice coverage, and stuck paths. With campaign: true plays every loaded mission in the order their requirements allow. With live: true it plays the mission for real in the running engine instead (teleporting to goals) and returns at once; watch with mission_state and poll_events.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | no | A mission graph to test (not loaded). |
+| `id` | string | no | A loaded mission. |
+| `campaign` | boolean | no | Play every loaded mission in dependency order. |
+| `live` | boolean | no | Play it in the running engine (auto-player). |
+| `choices` | array | no | live: the dialogue choices to take, in order (then the first offered). |
+| `max_paths` | integer | no | Paths to explore at most (default 256). Range 1 to 5000. |
+| `max_steps` | integer | no | Steps per path at most (default 500). Range 10 to 100000. |
+
+Returns: `{ok, paths, endings_reached, endings_unreached, node_coverage, choice_coverage, issues}`
+
+### `list_missions`
+
+Every loaded mission with its state (available, locked, active, done, failed), title, category and size, plus the journal.
+
+No parameters.
+
+Returns: `{missions: [{id, title, category, state, outcome, nodes}], active, journal}`
+
+### `get_mission`
+
+A loaded mission's whole graph as JSON (what create_mission takes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{mission}`
+
+### `delete_mission`
+
+Unload a mission (and stop it if it runs). With file: true also delete missions/<id>.json.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `file` | boolean | no | Also delete the file. |
+
+Returns: `{removed, file_removed}`
+
+### `start_mission`
+
+Start a mission now (it must be available unless force: true). autoplay: true lets the engine play it (teleporting to goals, taking 'choices' in order).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `force` | boolean | no | Start even if it is locked or done. |
+| `autoplay` | boolean | no | The engine plays it. |
+| `choices` | array | no | autoplay: dialogue choices to take, in order. |
+
+Returns: `{id, node}`
+
+### `stop_mission`
+
+Stop a running mission without completing or failing it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{}`
+
+### `retry_mission`
+
+Start a failed (or running) mission again from its last checkpoint, restoring the game state saved there (money, items, variables...).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{id, node}`
+
+### `mission_choose`
+
+Pick a dialogue choice (the index as mission_state lists the choices) in the mission waiting for one (or 'id'). The player does the same with keys 1-4 or the d-pad.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `index` | integer | yes | Choice index, from 0. Minimum 0. |
+| `id` | string | no | The mission (default: the one waiting). |
+
+Returns: `{mission, node}`
+
+### `mission_skip`
+
+Skip the current dialogue line, wait or cinematic of a mission (default the followed one).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | no | The mission. |
+
+Returns: `{}`
+
+### `mission_state`
+
+What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | no | The mission (default: the followed one). |
+
+Returns: `{hud, run}`
+
+### `mission_graph`
+
+A mission's graph as a Mermaid flowchart (paste into any Mermaid viewer) or Graphviz DOT, for reviewing the flow. The visual editor is at http://127.0.0.1:7777/missions/editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `format` | string | no | mermaid (default) or dot. One of: mermaid, dot. |
+
+Returns: `{text}`
+
+## gameplay
+
+### `gameplay_define`
+
+Load game definitions from JSON: vars, items, shops, money, properties, progression, factions, crimes, law, stealth, weapons, combat, interactions, contacts, activities and missions (any subset; same ids replace). With file, also write gameplay/<file>.json so the game loads it on start (and reloads it when it changes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `defs` | object | yes | Definitions, for example {"items": [{"id": "keycard", "name": "Keycard"}], "shops": [...], "factions": [...]}. |
+| `file` | string | no | Also save as gameplay/<file>.json (letters, digits, '-', '_'). |
+
+Returns: `{warnings, path?}`
+
+### `gameplay_state`
+
+The whole game state: variables, money, missions and journal, inventory, properties, level and skills, reputation and factions, wanted level and police, stealth, health and weapons, interactions, phone, activities.
+
+No parameters.
+
+Returns: `{vars, money, missions, inventory, properties, progression, reputation, law, stealth, combat, interactions, phone, activities}`
+
+### `gameplay_var`
+
+Read a world-state variable, or set it with value (flags are variables set to true). Missions, conditions and scripts share them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `var` | string | yes | Variable name. |
+| `value` | any | no | New value (number, text, true/false). |
+
+Returns: `{var, value}`
+
+### `gameplay_actions`
+
+Run gameplay actions now, as a mission node would: [{"do": "give_item", "item": "keycard"}, {"do": "money", "amount": 500}, {"do": "wanted", "level": 2}, ...]. See docs/GAMEPLAY.md for every action.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actions` | array | yes | The actions. |
+
+Returns: `{ran}`
+
+### `gameplay_reload`
+
+Load the game's gameplay/*.json and missions/*.json again (all files, or only the changed ones with changed: true). The engine also does this by itself whenever a file changes.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changed` | boolean | no | Only files changed since they were loaded. |
+
+Returns: `{loaded, errors, warnings}`
+
+### `gameplay_reset`
+
+Forget the whole game state and every definition (then reload the folders unless keep_empty: true).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `keep_empty` | boolean | no | Do not reload the folders. |
+
+Returns: `{}`
+
+### `gameplay_hud`
+
+Show or hide the gameplay HUD (objective, dialogue, money and wanted level, interaction prompt, activity, health). A game that draws its own can turn it off and read mission_state instead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `on` | boolean | yes | Show it. |
+
+Returns: `{on}`
+
+## gameplay: items and money
+
+### `inventory_state`
+
+What the player carries, its weight against the limit, equipped items and the containers that hold items.
+
+No parameters.
+
+Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}}`
+
+### `inventory_add`
+
+Give the player items. As many as fit the carry limit are added; an `inventory_full` event reports the rest.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_remove`
+
+Take items from the player. Fails if they carry fewer.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_use`
+
+Use one carried item: runs its use_actions and removes it if it is consumed on use.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+
+Returns: `{item, consumed, left}`
+
+### `inventory_drop`
+
+Drop carried items at the player's position (raises `item_dropped`, which the engine may turn into a pickup).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_equip`
+
+Equip a carried item in an equipment slot (the item's own slot unless one is given).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `slot` | string | no | Slot name (hand, body, head...) |
+
+Returns: `{item, slot}`
+
+### `inventory_unequip`
+
+Empty an equipment slot (the item stays in the inventory).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | yes | Slot name |
+
+Returns: `{item, slot}`
+
+### `inventory_store`
+
+Move carried items into a named container (a stash, car trunk or safehouse locker). Containers are created on first use.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{container, item, count}`
+
+### `inventory_retrieve`
+
+Move items from a named container to the player. All of them must fit the carry limit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{container, item, count}`
+
+### `inventory_container`
+
+What a named container holds, and its weight and capacity.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+
+Returns: `{container, items: {item: count}, weight, capacity}`
+
+### `inventory_container_add`
+
+Put items straight into a container (loot in a stash, goods in a trunk) without the player. Optionally set its weight capacity.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | no | Item id |
+| `count` | integer | no | How many (default 1) |
+| `capacity` | number | no | Weight limit in kg (0 = unlimited) |
+
+Returns: `{container, items: {item: count}}`
+
+### `inventory_items`
+
+The item definitions, optionally only one category or tag.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `category` | string | no | Only this category |
+| `tag` | string | no | Only items with this tag |
+
+Returns: `[{id, name, category, weight, value, illegal, slot, usable}]`
+
+### `inventory_define`
+
+Add or replace item definitions (a list of objects with ids, or an object keyed by id). See the inventory module docs for the fields.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `items` | any | yes | Item definitions |
+
+Returns: `{defined: n}`
+
+### `inventory_configure`
+
+Change inventory settings: carry limit in kg (0 = unlimited), slot limit (0 = unlimited) and equipment slot names.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `max_weight` | number | no | Carry limit in kg |
+| `max_slots` | integer | no | Inventory slots |
+| `slots` | array | no | Equipment slot names |
+
+Returns: `{max_weight, max_slots, slots}`
+
+### `economy_state`
+
+The player's money, the debt limit, the game-hour clock and the last transactions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `log` | integer | no | How many recent transactions (default 10, at most 100) |
+
+Returns: `{money, max_debt, game_hours, recent: [{hour, amount, balance, reason}]}`
+
+### `money_add`
+
+Give (positive) or take (negative) money. Fails if the player cannot pay (beyond the debt limit).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | integer | yes | Money to add or take |
+| `reason` | string | no | Shown in the transaction log |
+
+Returns: `{money}`
+
+### `shop_list`
+
+Every shop with whether it is open now, its distance from the player and whether the player is close enough to trade.
+
+No parameters.
+
+Returns: `[{id, name, kind, open, distance, near, fence}]`
+
+### `shop_view`
+
+One shop as the player sees it: open or closed and why, the items for sale with prices and stock, and what it would pay for each carried item.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+
+Returns: `{id, name, open, closed_reason, near, price_mult, items: [{item, price, stock, available, locked}], buys_from_you: [{item, count, price}], money}`
+
+### `shop_buy`
+
+Buy items at a shop: checks opening hours, distance, conditions, stock, carry room and money, then moves money and items. Raises `item_bought`, or `purchase_failed` with the reason.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `remote` | boolean | no | Skip the distance check (phone or web order) |
+
+Returns: `{shop, item, count, price, total, money}`
+
+### `shop_sell`
+
+Sell carried items to a shop at its buying price. Honest shops refuse illegal items; fences take them. Raises `item_sold`, or `sale_failed` with the reason.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{shop, item, count, price, total, money}`
+
+### `shop_restock`
+
+Refill a shop's stock now, or every shop's when no shop is given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | no | Shop id |
+
+Returns: `{restocked}`
+
+### `shop_define`
+
+Add or replace shops (a list of objects with ids, or an object keyed by id). Returns warnings about unknown items.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shops` | any | yes | Shop definitions (see the economy module docs) |
+
+Returns: `{defined, warnings: [..]}`
+
+### `economy_configure`
+
+Change economy settings: debt limit, faction pricing, and recurring wages and bills ([{id, amount, every_hours}]).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `max_debt` | integer | no | How far money may go below 0 |
+| `faction_per_point` | number | no | Price change per point of faction standing (0.01 = 1%) |
+| `faction_min_mult` | number | no | Lowest price multiplier |
+| `faction_max_mult` | number | no | Highest price multiplier |
+| `wages` | array | no | Recurring income |
+| `bills` | array | no | Recurring expenses |
+
+Returns: `the settings`
+
+### `property_state`
+
+Owned properties with stored income, income and upkeep per day, upgrades, heat, parked vehicles and storage; and the ids still for sale.
+
+No parameters.
+
+Returns: `{owned: [{id, name, kind, stored, income_per_day, upkeep_per_day, upgrades, heat, vehicles, capacity, storage}], for_sale: [id]}`
+
+### `property_list`
+
+Every defined property with its price, kind, owner status and whether the player may buy it now.
+
+No parameters.
+
+Returns: `[{id, name, kind, price, owned, available, reason, income_per_day, upgrades: [{id, price, bought}]}]`
+
+### `property_buy`
+
+Buy a property with the player's money (checks its condition, and the distance when it must be bought on site). Raises `property_bought` or `property_purchase_failed`.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+
+Returns: `{property, price, money}`
+
+### `property_sell`
+
+Sell an owned property for its sell_fraction of price and upgrades, plus its stored income.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+
+Returns: `{property, refund, collected, vehicles, money}`
+
+### `property_collect`
+
+Collect a property's stored income (the player must be there unless remote).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{property, amount, money}`
+
+### `property_upgrade`
+
+Buy an upgrade for an owned property; raises income or capacity and runs the upgrade's actions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `upgrade` | string | yes | Upgrade id |
+
+Returns: `{property, upgrade, income_per_day, money}`
+
+### `property_raid`
+
+Raid an owned property (police or rivals): takes a fraction of its stored income and stored items. Raises `property_raided`.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `fraction` | number | no | 0..1, default the property's raid_loss |
+
+Returns: `{property, income_lost, items_lost: {item: n}}`
+
+### `property_heat`
+
+Add (or with a negative amount, remove) heat on an owned property. At its raid_heat it is raided on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `amount` | number | yes | Heat to add |
+
+Returns: `{property, heat, raid_heat}`
+
+### `property_give`
+
+Hand a property to the player for free, or take it away with owned false (no money changes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `owned` | boolean | no | Default true |
+
+Returns: `{property, owned}`
+
+### `property_park`
+
+Park a vehicle in an owned garage (up to its capacity), or take it out with retrieve true.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `vehicle` | string | yes | Vehicle id or name |
+| `retrieve` | boolean | no | Take the vehicle out instead |
+
+Returns: `{property, vehicles}`
+
+### `property_store`
+
+Move carried items into an owned property's storage, or out of it with retrieve true (the player must be there unless remote).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `retrieve` | boolean | no | Take items out instead |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{property, container, items: {item: n}}`
+
+### `property_define`
+
+Add or replace property definitions (a list of objects with ids, or an object keyed by id). See the property module docs for the fields.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `properties` | any | yes | Property definitions |
+
+Returns: `{defined}`
+
+## gameplay: progress and factions
+
+### `progression_state`
+
+Level, XP and progress to the next level, unspent skill points, skills, perks and stats.
+
+No parameters.
+
+Returns: `{level, xp, xp_level_start, xp_next_level, progress, max_level, points, skills: {id: value}, perks: [id], stats: {id: value}}`
+
+### `xp_add`
+
+Give experience points, optionally also training a skill. Level-ups raise `level_up`; their reward actions run on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | integer | yes | XP to give |
+| `skill` | string | no | Skill that also improves |
+
+Returns: `{level, xp, points}`
+
+### `skill_use`
+
+The player used a skill (drove, shot, swam...): it improves by its gain times amount, more slowly the higher it is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | string | yes | Skill id |
+| `amount` | number | no | How much use (default 1) |
+
+Returns: `{skill, value}`
+
+### `skill_spend`
+
+Spend unspent skill points on a skill (each point adds points_per_spend, default 5).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | string | yes | Skill id |
+| `points` | integer | no | Points to spend (default 1) |
+
+Returns: `{skill, value, points}`
+
+### `perk_unlock`
+
+Unlock a perk if its level, skill, perk and condition requirements hold and the player has the skill points; its actions run on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `perk` | string | yes | Perk id |
+
+Returns: `{perk, points}`
+
+### `perk_list`
+
+Every perk with whether it is unlocked, what it still needs and its cost.
+
+No parameters.
+
+Returns: `[{id, name, unlocked, cost, missing: [..]}]`
+
+### `stat_add`
+
+Add to a named statistic such as kills or distance_driven (created at 0).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `stat` | string | yes | Stat id |
+| `amount` | number | no | Amount (default 1) |
+
+Returns: `{stat, value}`
+
+### `progression_set_level`
+
+Set the level directly (testing, cheats). XP becomes the minimum for that level; no rewards or points are given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `level` | integer | yes | Level, 1 to max_level |
+
+Returns: `{level, xp}`
+
+### `progression_define`
+
+Change the XP curve, level rewards, skills and perks (the same object as the `progression` definition key; keys left out keep their values).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `progression` | object | yes | Progression definition |
+
+Returns: `{max_level, skills: [id], perks: [id]}`
+
+### `reputation_state`
+
+The player's reputation axes and every faction's standing, tier and hostility.
+
+No parameters.
+
+Returns: `{axes: {axis: value}, standing: {faction: value}, factions: {id: {name, color, standing, tier, hostile}}}`
+
+### `reputation_change`
+
+Move a reputation axis such as respect, notoriety or a district name by an amount (clamped to the range).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `axis` | string | yes | Axis name, e.g. respect |
+| `amount` | number | yes | Change, positive or negative |
+
+Returns: `{axis, value}`
+
+### `reputation_faction_change`
+
+Change how a faction feels about the player. Allies of the faction get a share of the change and enemies the opposite.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `faction` | string | yes | Faction id |
+| `amount` | number | yes | Change, positive or negative |
+
+Returns: `{faction, standing, tier, hostile}`
+
+### `reputation_faction`
+
+Everything about one faction: definition, standing, tier, hostility, allies and enemies.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `faction` | string | yes | Faction id |
+
+Returns: `{faction: FactionDef, standing, tier, hostile, allies: [id], enemies: [id]}`
+
+### `reputation_set_relation`
+
+Set how two factions feel about each other (-100 enemies .. 100 allies), in both directions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | Faction id |
+| `b` | string | yes | Other faction id |
+| `value` | number | yes | -100..100 |
+
+Returns: `{a, b, value}`
+
+### `reputation_territory`
+
+Which faction's territory a point is in (the player's position if none is given).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | no | Point in the site frame |
+
+Returns: `{faction: id|null, hostile: bool}`
+
+### `reputation_define`
+
+Add or replace factions (list or object keyed by id), optionally with settings (tiers, range, spread, hostile_on_sight, axes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `factions` | any | yes | Faction definitions as in the game's factions key |
+
+Returns: `{factions: [id]}`
+
+## gameplay: crime and combat
+
+### `law_state`
+
+The wanted level, heat, pursuit phase (calm, pursuit, search), last known position, search radius and pending witness reports.
+
+No parameters.
+
+Returns: `{wanted, max_wanted, heat, phase, last_known, search_radius, evade_progress, pending_reports, fines, bribe_cost}`
+
+### `law_crimes`
+
+The crime catalog: heat, max stars, witness radius, report delay, fine and reputation effects of each crime.
+
+No parameters.
+
+Returns: `{crimes: {id: CrimeDef}}`
+
+### `law_commit`
+
+Commit a crime at a position (the player's by default). Witnesses nearby may report it, raising the wanted level.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `crime` | string | yes | Crime id, e.g. theft |
+| `position` | [number, number, number] | no | Where it happened (default: the player) |
+| `witnessed` | boolean | no | Seen even without line of sight; reported even if nobody is near |
+
+Returns: `{crime, wanted, heat, pending_reports}`
+
+### `law_define_crimes`
+
+Add or replace crimes (list or object keyed by id). The first definition replaces the default catalog.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `crimes` | any | yes | Crime definitions |
+
+Returns: `{crimes: [id]}`
+
+### `law_configure`
+
+Change law settings such as thresholds, police response, search and evade times, bribe cost or restricted zones. Keys not given are kept.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settings` | object | yes | Settings as in the game's law key |
+
+Returns: `{ok: true}`
+
+### `wanted_set`
+
+Set the wanted level directly, 0 to 5 stars (0 clears it).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `level` | integer | yes | Stars, 0..5 |
+
+Returns: `{wanted}`
+
+### `wanted_bribe`
+
+Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money.
+
+No parameters.
+
+Returns: `{cost, wanted}`
+
+### `stealth_state`
+
+Whether the player is detected, and how many observers are alerted, searching or suspicious, with their detection meters.
+
+No parameters.
+
+Returns: `{detected, observers, alerted, searching, suspicious, max_meter, watching: [{id, state, meter}]}`
+
+### `stealth_observer`
+
+The perception state of one observer actor by id.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Actor id |
+
+Returns: `{id, state, meter, target, last_seen} or {id, state: "unaware"}`
+
+### `stealth_noise`
+
+Make a noise (a thrown bottle, a distraction) that observers within its loudness radius hear on the next frame and go to investigate.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | no | Where (default: the player) |
+| `loudness` | number | yes | Hearing radius in metres |
+
+Returns: `{queued: true}`
+
+### `stealth_configure`
+
+Change perception settings (fov, ranges, rates, footsteps, noise kinds, disguise rules). Keys not given are kept.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settings` | object | yes | Settings as in the game's stealth key |
+
+Returns: `{ok: true}`
+
+### `stealth_reset`
+
+Make every observer unaware again and clear detection.
+
+No parameters.
+
+Returns: `{ok: true}`
+
+### `combat_state`
+
+The player's health, armour, weapons and ammo, and the tracked NPC fighters.
+
+No parameters.
+
+Returns: `{player, equipped, weapons: [{id, clip, reserve}], actors: [{id, health, armor, dead, tags}], kills}`
+
+### `combat_fire`
+
+Fire the player's equipped weapon at an actor id, at a point, or along a direction (default: where the player faces). Respects fire rate, ammo and reloading, and raises weapon_fired, noise, actor_damaged and actor_killed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | integer | no | Entity id of the actor to shoot. |
+| `position` | [number, number, number] | no | Point to aim at (explosives blow up there). |
+| `direction` | [number, number, number] | no | Direction to fire in; the closest actor in the cone is hit. |
+
+Returns: `{fired, hit, chance, reason, target, damage?, killed?, headshot?}`
+
+### `combat_reload`
+
+Reload the equipped weapon from its reserve (and its ammo item in the inventory).
+
+No parameters.
+
+Returns: `{reloading, seconds}`
+
+### `combat_equip`
+
+Equip an owned weapon, or holster with no weapon.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `weapon` | string | no | Weapon id; leave out to holster. |
+
+Returns: `{equipped}`
+
+### `combat_give_weapon`
+
+Give the player a weapon and reserve ammo (or more ammo for one they own).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `weapon` | string | yes | Weapon id. |
+| `ammo` | integer | no | Reserve rounds (default 0). |
+
+Returns: `{weapon, clip, reserve}`
+
+### `combat_damage`
+
+Apply damage to the player or an actor (scripts, traps, engine events). Armour and resistances apply.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | any | yes | "player" or an actor entity id. |
+| `amount` | number | yes | Damage points. |
+| `type` | string | no | bullet, melee, explosion, fire, fall or vehicle (default bullet). |
+| `by` | string | no | Who did it ("player" makes it a crime hint). |
+
+Returns: `{damage, killed}`
+
+### `combat_heal`
+
+Heal the player (revives a downed player), and optionally give armour.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | number | yes | Health points. |
+| `armor` | number | no | Armour points to add. |
+
+Returns: `{health, armor}`
+
+### `combat_cover`
+
+Find the best cover near a position against a threat position. Cover is good when it lies between the fighter and the threat.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | yes | Where the fighter is. |
+| `threat` | [number, number, number] | yes | Where the danger is. |
+| `radius` | number | no | Search radius in metres (default 15). |
+
+Returns: `{position, stand, score, height, distance} or null`
+
+### `combat_decide`
+
+Utility AI for an NPC: scores attack, take_cover, reload, flee, advance and call_backup from its health, ammo, distance to the player, cover and allies, and returns the best. Pass an actor id, or the inputs directly.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | integer | no | Tracked actor id (inputs are read from the world). |
+| `weapon` | string | no | Weapon the actor uses (range, clip). |
+| `inputs` | object | no | {health 0..1, ammo 0..1, distance, weapon_range, in_cover, cover_available, allies, can_see} |
+
+Returns: `{choice, scores, inputs}`
+
+### `combat_npc_attack`
+
+Resolve one shot from an NPC at the player with a weapon definition, using the player's cover, stance and distance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | integer | yes | Shooter's entity id. |
+| `weapon` | string | yes | Weapon id. |
+
+Returns: `{hit, chance, reason, damage, health}`
+
+### `combat_respawn`
+
+Bring the player back with full health (at the hospital, if configured). Raises player_respawned.
+
+No parameters.
+
+Returns: `{health, position}`
+
+## gameplay: world
+
+### `interact_use`
+
+Use an interaction by id as if the player triggered it (runs its actions, raises interacted). Checks that it is enabled, off cooldown, not used up and its requires condition; force skips those checks; near also demands the player be in reach.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Interaction id. |
+| `force` | boolean | no | Skip availability and condition checks. |
+| `near` | boolean | no | Also require the player to be within its radius. |
+
+Returns: `{id, kind, actions}`
+
+### `interact_add`
+
+Define (or replace) one interaction from its JSON definition.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `interaction` | object | yes | {id, prompt, position\|entity\|actor, radius?, facing?, action?, hold?, cooldown?, once?, requires?, actions, kind?} |
+
+Returns: `{id}`
+
+### `interact_remove`
+
+Remove an interaction by id.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Interaction id. |
+
+Returns: `{removed}`
+
+### `interact_list`
+
+Every interaction with where it is, how far the player is, whether it is available (and why not), and the current focus.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `radius` | number | no | Only those within this many metres of the player. |
+
+Returns: `{focus, interactions: [{id, kind, prompt, position, distance, available, reason, used}]}`
+
+### `phone_state`
+
+The phone as the player sees it: contacts, inbox (with indexes for phone_reply), ringing calls, the call log and apps.
+
+No parameters.
+
+Returns: `{contacts, inbox, unread, ringing, log, apps}`
+
+### `phone_reply`
+
+Send one of a text's replies; its actions run at once.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | integer | yes | Inbox index of the message. |
+| `reply` | integer | yes | Index of the reply. |
+
+Returns: `{from, text}`
+
+### `phone_answer`
+
+Answer the ringing call (the oldest, or the one from a contact): its lines play as phone_line events, then its actions run.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | no | Caller id. |
+
+Returns: `{from, lines}`
+
+### `phone_decline`
+
+Decline the ringing call (the oldest, or the one from a contact).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | no | Caller id. |
+
+Returns: `{from}`
+
+### `phone_call`
+
+Call a contact in the list: the first of its call_actions whose condition holds plays (lines and actions), or nobody answers.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `contact` | string | yes | Contact id. |
+
+Returns: `{contact, answered, lines?}`
+
+### `phone_read`
+
+Mark a message read, or every message when no index is given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | integer | no | Inbox index. |
+
+Returns: `{unread}`
+
+### `activity_start`
+
+Start a side activity by id (only one runs at a time). Checks it is enabled, repeatable or not done yet, and its requires condition.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Activity id. |
+| `name` | string | no | Name for the leaderboard entry. |
+| `near` | boolean | no | Also require the player to be at its start marker. |
+
+Returns: `{started, hud}`
+
+### `activity_abort`
+
+Stop the running activity (it counts as failed with reason 'aborted').
+
+No parameters.
+
+Returns: `{aborted}`
+
+### `activity_state`
+
+The running activity: time, time left, checkpoint or count, score and the next marker.
+
+No parameters.
+
+Returns: `{active: {id, kind, elapsed, time_left?, marker?, distance?, ...} | null}`
+
+### `activity_list`
+
+Every activity with its kind, start marker, whether it can start now (and why not), best results, attempts and leaderboard.
+
+No parameters.
+
+Returns: `{activities: [{id, name, kind, start, available, reason, record, leaderboard}]}`
 
 ## editing
 
@@ -3025,4 +4737,82 @@ Write a line's audio (mono, 48 kHz, 16-bit) to a .wav file.
 | `path` | string | yes | File ending in .wav. |
 
 Returns: `{path, seconds, samples}`
+
+## world streaming
+
+### `world_stats`
+
+World streaming in numbers: live and stored entities and cells, RAM and disk used by unloaded cells, loads in flight, the live radius in use (and whether the live entity budget limits it), camera speed and look-ahead. The same as get_state's world section.
+
+No parameters.
+
+Returns: `{enabled, live_entities, stored_entities, live_cells, stored_cells, ram_bytes, disk_bytes, pending_loads, effective_radius, budget_limited, ...}`
+
+### `world_cells`
+
+The world cells (about cell_size metres across) around a point, nearest first, with their state (live, loading, ram, disk...), live and stored entity counts, bytes and last visit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Centre X (default: the camera). |
+| `z` | number | no | Centre Z (default: the camera). |
+| `radius` | number | no | Metres around the centre (default 1.25 x the live radius, at most 20000). Range 0 to 20000. |
+| `state` | string | no | Only cells in this state. One of: live, loading, ready, unloading, ram, disk, empty. |
+| `all` | boolean | no | Also list cells with nothing in them. |
+| `limit` | integer | no | Most cells to return (default 200). Range 1 to 10000. |
+
+Returns: `{center, radius, cell_size, total, cells: [{cell, center, distance, state, live_entities, stored_entities, ram_bytes, disk_bytes, last_visit, wanted}]}`
+
+### `set_lifecycle`
+
+Give entities a lifecycle: a state that changes by rule over game days (damaged -> boarded -> repairing -> intact, a wreck towed, litter swept up, a crop growing). Use a preset (lifecycle_presets) or your own rules. Transitions follow from the clock, so a district you leave and come back to days later is in the state the rules say (caught up as its cell loads). Works on unloaded entities too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity id. Minimum 0. |
+| `ids` | array | no | Entity ids. |
+| `filter` | object | no | Entities matching a query_entities filter ({tag, name, mesh, near, radius...}); unloaded ones too. |
+| `preset` | string | no | A preset from lifecycle_presets: storefront, house, vehicle_wreck, litter, debris, crop, or one a game adds in rules/lifecycle.json. |
+| `rules` | any | no | Rules of your own instead of the preset's: [{from, to, after_days, chance?, set?: {color, emissive, mesh, scale, scale_factor, tags_add, tags_remove, data, restore, remove}}]. |
+| `states` | object | no | What entering a state changes, by state: {damaged: {color: [0.2,0.2,0.2], tags_add: ["damaged"]}}. Added to the preset's. |
+| `state` | string | no | State to start in (default: the preset's initial state, or the first rule's from). |
+| `since` | number | no | When it entered that state, in simulated days (day + time_of_day/24; default now). A time in the past applies what has happened since. |
+| `seed` | integer | no | Mixed into the chance rolls (default 0). Minimum 0. |
+| `clear` | boolean | no | Remove the lifecycle (and put back the look it had before). |
+
+Returns: `{count, updated, missing, entities: [{id, state, since, next_due_day}], now_day}`
+
+### `lifecycle_presets`
+
+The lifecycle presets: each one's states, rules {from, to, after_days, chance, set} and what entering each state changes. Built in from rules/lifecycle.json; a file of the same name in the working directory adds a game's own.
+
+No parameters.
+
+Returns: `{presets: {name: {about, initial, damaged, rules, states}}}`
+
+### `damage_entity`
+
+Damage entities with a lifecycle: they go into their damaged state now (the preset's 'damaged' state, or state) and their rules take it from there (a storefront is boarded up, then repaired). Obeys the destruction profile's causes. An entity without a lifecycle needs preset.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity id. Minimum 0. |
+| `ids` | array | no | Entity ids. |
+| `filter` | object | no | Entities matching a query_entities filter. |
+| `state` | string | no | State to put them in (default: the preset's damaged state, else "damaged"). |
+| `preset` | string | no | Lifecycle preset for entities that have none yet (for example storefront). |
+| `cause` | string | no | What did it (default script); the destruction profile must allow it. One of: tool, melee, projectile, blast, vehicle, fire, script. |
+
+Returns: `{damaged: [{id, from, to}], no_lifecycle, missing, cause, now_day}`
+
+### `skip_time`
+
+Move the simulation clock on by days and/or hours at once (sky, orbits, seasons and weather follow). Live lifecycles catch up at once; unloaded cells catch up as they load. The way to see what three days do to a damaged town.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `days` | number | no | Days of the home planet to skip. Range 0 to 3650. |
+| `hours` | number | no | Hours to skip (added to days). Range 0 to 87600. |
+
+Returns: `{skipped_days, day, time_of_day, now_day}`
 

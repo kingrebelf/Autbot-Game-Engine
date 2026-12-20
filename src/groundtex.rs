@@ -741,7 +741,7 @@ mod tests {
         for zi in -80..=80 {
             for xi in -80..=80 {
                 let (x, z) = (cx + xi as f64 * 250.0, cz + zi as f64 * 250.0);
-                let h = body.height_dir(site.dir(x, z), &[]);
+                let h = body.height_dir(site.dir(x, z), crate::procgen::Stamps::none());
                 tops.push((h, x, z));
             }
         }
@@ -754,7 +754,7 @@ mod tests {
                 if shown.len() >= 12 { break; }
             }
         }
-        println!("ground at the spot: {:.0} m, sea level {:.0}", body.height_dir(site.dir(cx, cz), &[]), body.sea_level);
+        println!("ground at the spot: {:.0} m, sea level {:.0}", body.height_dir(site.dir(cx, cz), crate::procgen::Stamps::none()), body.sea_level);
         // open, level ground 3 to 6 km short of the highest summit, for an eye-level view of it
         if let Some(top) = shown.first() {
             let mut n = 0;
@@ -767,8 +767,8 @@ mod tests {
                     }
                     let dir = site.dir(x, z);
                     let up = dir.as_vec3();
-                    let h = body.height_dir(dir, &[]);
-                    let nrm = body.normal_dir(dir, &[], 2.0);
+                    let h = body.height_dir(dir, crate::procgen::Stamps::none());
+                    let nrm = body.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
                     let slope = 1.0 - nrm.dot(up);
                     let dens = body.forest_density(crate::procgen::WPos::from_d(dir * body.radius), up, h, slope);
                     if h > body.sea_level + 15.0 && dens < 0.02 && slope < 0.01 {
@@ -804,11 +804,11 @@ mod tests {
                 let (x, z) = (xi as f64 * 20.0 + 7.0, zi as f64 * 20.0 + 3.0);
                 let dir = site.dir(x, z);
                 let up = dir.as_vec3();
-                let h = body.height_dir(dir, &[]);
+                let h = body.height_dir(dir, crate::procgen::Stamps::none());
                 if h < body.sea_level + 3.0 {
                     continue;
                 }
-                let n = body.normal_dir(dir, &[], 2.0);
+                let n = body.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
                 let slope = 1.0 - n.dot(up);
                 let deg = n.dot(up).clamp(-1.0, 1.0).acos().to_degrees();
                 let p = WPos::from_d(dir * body.radius);
@@ -833,7 +833,7 @@ mod tests {
                 found[kind] += 1;
                 // downhill direction in the site frame -> yaw (0 = -Z, 90 = +X)
                 let e = 2.0;
-                let (hx, hz) = (body.height_dir(site.dir(x + e, z), &[]) - h, body.height_dir(site.dir(x, z + e), &[]) - h);
+                let (hx, hz) = (body.height_dir(site.dir(x + e, z), crate::procgen::Stamps::none()) - h, body.height_dir(site.dir(x, z + e), crate::procgen::Stamps::none()) - h);
                 let yaw_down = (-hx as f64).atan2(hz as f64).to_degrees();
                 println!("{:13} x {:7.0} z {:7.0} h {:6.1} slope {:4.1} deg dens {:.2} conif {:.2} downhill yaw {:5.0}", names[kind], x, z, h, deg, dens, conif, yaw_down);
             }
@@ -856,12 +856,12 @@ mod tests {
         cosmos.bodies[home].def.spawn = Some(sp);
         let site = cosmos.site(home, sp[0], sp[1]);
         let body = cosmos.bodies[home].data.clone();
-        let hgt = |x: f64, z: f64| body.height_dir(site.dir(x, z), &[]);
+        let hgt = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none());
         let dens = |x: f64, z: f64| {
             let dir = site.dir(x, z);
             let up = dir.as_vec3();
-            let n = body.normal_dir(dir, &[], 2.0);
-            body.forest_density(WPos::from_d(dir * body.radius), up, body.height_dir(dir, &[]), 1.0 - n.dot(up))
+            let n = body.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
+            body.forest_density(WPos::from_d(dir * body.radius), up, body.height_dir(dir, crate::procgen::Stamps::none()), 1.0 - n.dot(up))
         };
         let mut found = 0;
         'grid: for zi in -150..150 {

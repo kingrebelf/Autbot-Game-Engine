@@ -104,6 +104,10 @@ circle is kept only where a street really ends. When drawn, a street that ends o
 its carriageway, its last 12 m come level with that road's surface, and the other road's kerb is dropped across the
 mouth. Two pieces of one street that meet end to end meet level.
 
+To make a plan's roads drivable, call `road_network_build {settlement: "<name>"}`: it builds lanes, junctions with
+signals and signs, crossings, sidewalks and parking from the plan's roads and car parks, with rules from its era.
+See [ROADS.md](ROADS.md).
+
 ## Interiors
 
 `plan_building` lays out rooms by plan type (single, row, corridor, hall, courtyard; flats and hotel rooms get their
@@ -165,8 +169,8 @@ plan, with procedural materials in the entity shader, no texture files.
 Kit buildings are unit meshes scaled to the building's box, so colliders, navigation and mass read the entity's scale
 as before. Each kit entity keeps its recipe in `data.kit`; a saved scene rebuilds the meshes from it when it loads.
 Interiors (`plan_building`) are drawn as floors, walls with door and window openings, stairs tread by tread,
-railings, furniture and lights. The engine draws the nearest 16384 entities and builds at most that many; landmarks
-are drawn first and anything left out is listed under `built.skipped`.
+railings, furniture and lights. A build stops at the world's limit of 262,144 entities (or `max_entities`); landmarks
+are built first and anything left out is listed under `built.skipped`. The renderer draws what is big enough on screen.
 
 Building a settlement also makes room for it, as builders do: the forest is cleared over the built-up area and over
 groups of fields (terrain `clear` edits, keeping 32 of the 128 free for you), and the trees along roads and on
@@ -240,7 +244,8 @@ building too.
 A full city of 11 districts at half the default population plans about 1,500 buildings and 150 street features.
 Built, it takes one entity per building and prop (parks, construction sites, rail yards and marinas take a few
 dozen each) plus road pieces and fields. The build reports `built.entities` per district and in total and never
-goes past `max_entities` (default: what is left of the renderer's 16,384).
+goes past `max_entities` (default: what is left of the world's 262,144 entities; the renderer draws what is big
+enough on screen within `entity_budget`, see [PERFORMANCE.md](PERFORMANCE.md)).
 
 ## Building distance tiers
 
@@ -263,7 +268,7 @@ Interiors come from the same floor plans `plan_building` makes (to the era's cod
 player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,
 stadiums, airports and buildings over 3,000 m2 of floor or six storeys get none. Proxies and interiors are runtime
 only (tag `lod_transient`): scenes are saved without them and they are rebuilt when needed. Hidden entities are not
-drawn and do not count against the renderer's 16,384. The work runs four times a second from the engine's update.
+drawn and do not count against the renderer's `entity_budget`. The work runs four times a second from the engine's update.
 
 ## Research behind the rules
 

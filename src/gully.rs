@@ -112,7 +112,7 @@ pub(crate) mod tests {
             for zi in 0..n {
                 for xi in 0..n {
                     let dir = site.dir(cx - size / 2.0 + xi as f64 * st, cz - size / 2.0 + zi as f64 * st);
-                    hs[zi * n + xi] = body.height_river(WPos::from_d(dir * body.radius), dir.as_vec3(), &[]).0;
+                    hs[zi * n + xi] = body.height_river(WPos::from_d(dir * body.radius), dir.as_vec3(), crate::procgen::Stamps::none()).0;
                 }
             }
             let img = image::RgbImage::from_fn(px, px, |x, y| {

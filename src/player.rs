@@ -15,7 +15,7 @@
 
 use crate::forest::Forest;
 use crate::physics;
-use crate::procgen::{BodyData, Stamp};
+use crate::procgen::{BodyData, Stamps};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ pub struct Input {
 /// What the player needs to know about the world this frame.
 pub struct Env<'a> {
     pub body: &'a BodyData,
-    pub stamps: &'a [Stamp],
+    pub stamps: &'a Stamps,
     /// G * mass of the dominant body
     pub gm: f64,
     /// vegetation to collide with (None in tests)
@@ -72,7 +72,7 @@ pub struct Env<'a> {
 
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
-    pub fn simple(body: &'a BodyData, stamps: &'a [Stamp], gm: f64) -> Env<'a> {
+    pub fn simple(body: &'a BodyData, stamps: &'a Stamps, gm: f64) -> Env<'a> {
         Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
@@ -489,11 +489,11 @@ mod tests {
                 let mut i = k * 5000;
                 let end = i + 20_000;
                 while i < end {
-                    let h = b.height_dir(at(i), &[]) as f64;
+                    let h = b.height_dir(at(i), crate::procgen::Stamps::none()) as f64;
                     if h < sea - 9.0 {
                         // deep water here: is there a beach within 400 m ahead?
-                        if let Some(j) = (1..40).find(|j| b.height_dir(at(i + j), &[]) as f64 > sea + 1.5) {
-                            let gentle = (0..=j).all(|m| b.normal_dir(at(i + m), &[], 2.0).as_dvec3().dot(at(i + m)) > 0.75);
+                        if let Some(j) = (1..40).find(|j| b.height_dir(at(i + j), crate::procgen::Stamps::none()) as f64 > sea + 1.5) {
+                            let gentle = (0..=j).all(|m| b.normal_dir(at(i + m), crate::procgen::Stamps::none(), 2.0).as_dvec3().dot(at(i + m)) > 0.75);
                             if gentle {
                                 let (p, q) = (at(i), at(i + 1));
                                 out.push((p, (q - p * q.dot(p)).normalize(), j as f64 * 10.0, sea - h));
@@ -514,7 +514,7 @@ mod tests {
     }
 
     fn env() -> Env<'static> {
-        Env { air: physics::AIR_DENSITY, ..Env::simple(terra(), &[], GM) }
+        Env { air: physics::AIR_DENSITY, ..Env::simple(terra(), crate::procgen::Stamps::none(), GM) }
     }
 
     fn player_at(dir: DVec3, alt: f64) -> Player {
@@ -531,7 +531,7 @@ mod tests {
         let e = env();
         for _ in 0..(seconds / DT) as usize {
             p.update(DT, input, &e);
-            let floor = terra().height_dir(p.pos.normalize(), &[]) as f64;
+            let floor = terra().height_dir(p.pos.normalize(), crate::procgen::Stamps::none()) as f64;
             assert!(alt(p) >= floor - 1e-3, "fell through the ground: {} below it", floor - alt(p));
             assert!(p.pos.is_finite() && p.vel.is_finite());
             each(p);
@@ -545,7 +545,7 @@ mod tests {
         // a dry, level place (an arch is only placed where the ground along it is level enough)
         let place = |d: DVec3| {
             let ex = d.any_orthonormal_vector();
-            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), &[])).collect();
+            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), crate::procgen::Stamps::none())).collect();
             let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(*h), b.max(*h)));
             (lo > body.sea_level + 5.0 && hi - lo < 2.0).then_some((d, ex))
         };
@@ -555,7 +555,7 @@ mod tests {
             .expect("a level place on the test planet");
         let up = dir;
         let ez = ex.cross(up);
-        let h0 = body.height_dir(dir, &[]) as f64;
+        let h0 = body.height_dir(dir, crate::procgen::Stamps::none()) as f64;
         let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 16.0, variant: 4, sea: false, tint: [1.0; 3] };
         let (hl, hgt, _) = arch.dims();
         let arches = [arch];
@@ -572,7 +572,7 @@ mod tests {
             }
             (p, trace)
         };
-        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), crate::procgen::Stamps::none()) as f64 + R;
         let n = |m: f32| (m as f64 / 1.4 / DT as f64) as usize;
         // under the bridge: from one side of the fin to the other, on the ground all the way
         let s = dir * R - ex * (hl as f64 + 15.0);
@@ -603,7 +603,7 @@ mod tests {
     fn level_place(body: &crate::procgen::BodyData) -> (DVec3, DVec3) {
         let place = |d: DVec3| {
             let ex = d.any_orthonormal_vector();
-            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), &[])).collect();
+            let hs: Vec<f32> = (-6..=6).map(|i| body.height_dir((d * R + ex * (i as f64 * 9.0)).normalize(), crate::procgen::Stamps::none())).collect();
             let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(*h), b.max(*h)));
             (lo > body.sea_level + 5.0 && hi - lo < 2.0).then_some((d, ex))
         };
@@ -620,12 +620,12 @@ mod tests {
         let (dir, ex) = level_place(&body);
         let up = dir;
         let ez = ex.cross(up);
-        let h0 = body.height_dir(dir, &[]) as f64;
+        let h0 = body.height_dir(dir, crate::procgen::Stamps::none()) as f64;
         let half = glam::Vec3::new(1.6, 1.4, 1.3);
         let blk = crate::seastacks::Block { centre: dir * (R + h0 + 0.9), ex, up, ez, half, above: 1.0, variant: 1, tint: [1.0; 3], temp: 0.5 };
         let blocks = [blk];
         let e = Env { blocks: &blocks, ..env() };
-        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), crate::procgen::Stamps::none()) as f64 + R;
         let local = |p: DVec3| {
             let d = p - blk.centre;
             glam::Vec3::new(d.dot(ex) as f32, d.dot(up) as f32, d.dot(ez) as f32)
@@ -673,12 +673,12 @@ mod tests {
         let (dir, ex) = level_place(&body);
         let up = dir;
         let ez = ex.cross(up);
-        let h0 = body.height_dir(dir, &[]) as f64;
+        let h0 = body.height_dir(dir, crate::procgen::Stamps::none()) as f64;
         let arch = crate::arches::Arch { base: dir * (R + h0 - 0.3), ex, up, ez, span: 18.0, variant: 6, sea: true, tint: [1.0; 3] };
         let (hl, hgt, t) = arch.dims();
         let arches = [arch];
         let e = Env { arches: &arches, ..env() };
-        let ground_at = |p: DVec3| body.height_dir(p.normalize(), &[]) as f64 + R;
+        let ground_at = |p: DVec3| body.height_dir(p.normalize(), crate::procgen::Stamps::none()) as f64 + R;
         let walk = |start: DVec3, heading: DVec3, steps: usize| {
             let mut p = player_at(start.normalize(), 0.0);
             p.pos = start;
@@ -739,7 +739,7 @@ mod tests {
         let site = shore(4.0).0;
         let mut p = player_at(site, 6000.0);
         p.gravity_mult = 1.0;
-        let vacuum = Env::simple(terra(), &[], GM);
+        let vacuum = Env::simple(terra(), crate::procgen::Stamps::none(), GM);
         for _ in 0..120 {
             p.update(DT, Input::default(), &vacuum);
         }
@@ -768,7 +768,7 @@ mod tests {
     fn an_orbit_takes_the_kepler_period_and_keeps_its_energy() {
         // a planet that turns once in two hours, so the turning frame matters
         let spin = DVec3::Y * (std::f64::consts::TAU / 7200.0);
-        let e = Env { spin, ..Env::simple(terra(), &[], GM) };
+        let e = Env { spin, ..Env::simple(terra(), crate::procgen::Stamps::none(), GM) };
         let r = R + 80_000.0;
         let v_circ = (GM / r).sqrt();
         let period = std::f64::consts::TAU * (r * r * r / GM).sqrt();
@@ -810,7 +810,7 @@ mod tests {
         // an eccentric orbit: the swing between low and high point matches the vis-viva equation
         let mut p = Player::new(DVec3::X * r);
         p.mode = Mode::Orbit;
-        let still = Env::simple(terra(), &[], GM);
+        let still = Env::simple(terra(), crate::procgen::Stamps::none(), GM);
         p.vel = DVec3::NEG_Z * v_circ * 1.2;
         let a = 1.0 / (2.0 / r - (v_circ * 1.2).powi(2) / GM);
         let (mut rmax, mut steps) = (0.0f64, 0);
@@ -863,7 +863,7 @@ mod tests {
     fn dives_swims_under_water_and_comes_back_up() {
         let (water, _, _) = shore(9.0);
         let sea = terra().sea_level as f64;
-        let bed = terra().height_dir(water, &[]) as f64;
+        let bed = terra().height_dir(water, crate::procgen::Stamps::none()) as f64;
         let mut p = player_at(water, sea - 1.4);
         run(&mut p, Input::default(), 2.0, |_| {});
         assert!(!p.head_under_water);
@@ -881,7 +881,7 @@ mod tests {
         // looking down and swimming goes down, to the bed and not through it
         p.pitch = -1.2;
         run(&mut p, Input { forward: 1.0, ..Default::default() }, 12.0, |_| {});
-        let here = terra().height_dir(p.pos.normalize(), &[]) as f64;
+        let here = terra().height_dir(p.pos.normalize(), crate::procgen::Stamps::none()) as f64;
         assert!(alt(&p) - here < 0.3 && p.head_under_water && here < sea - 4.0, "should be at the bed: {} above it (bed {} under the surface)", alt(&p) - here, sea - here);
         // letting go: buoyancy brings the swimmer back to the surface
         p.pitch = 0.0;
@@ -958,7 +958,7 @@ mod tests {
         // dry land has no water state
         let land = shore(6.0);
         let dry = (land.0 + land.1 * ((land.2 + 30.0) / R)).normalize();
-        let h = terra().height_dir(dry, &[]) as f64;
+        let h = terra().height_dir(dry, crate::procgen::Stamps::none()) as f64;
         if h > sea {
             let mut q = player_at(dry, h);
             run(&mut q, Input::default(), 0.5, |_| {});
@@ -968,7 +968,7 @@ mod tests {
     #[test]
     fn far_from_a_body_the_flyer_is_free_of_its_spin_and_horizon() {
         let spin = DVec3::Y * 1.0e-3;
-        let e = Env { spin, ..Env::simple(terra(), &[], GM) };
+        let e = Env { spin, ..Env::simple(terra(), crate::procgen::Stamps::none(), GM) };
         // near the ground a flyer turns with the body and "up" is away from its centre
         let mut low = player_at(DVec3::X, 500.0);
         low.mode = Mode::Fly;

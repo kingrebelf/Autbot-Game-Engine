@@ -71,6 +71,8 @@ pub struct Drivetrain {
     shift_timer: f64,
     reverse_hold: f64,
     pub manual_gear: Option<i32>,
+    /// automatic downshift engine speed set by a tuning (None: worked out from the upshift point)
+    pub shift_down_rpm: Option<f64>,
     h: f64,
     pub driven: Vec<bool>,
     /// wheel speeds and radii (rad/s, m) the last frame saw, for traction control
@@ -177,6 +179,7 @@ impl Drivetrain {
             shift_timer: 0.0,
             reverse_hold: 0.0,
             manual_gear: None,
+            shift_down_rpm: None,
             h: 1.0 / super::sim::RATE,
             driven: vec![false; d.wheels.len()],
             wheel_speed: vec![0.0; d.wheels.len()],
@@ -210,7 +213,7 @@ impl Drivetrain {
         self.neutral > 0
     }
 
-    fn torque_at(&self, rpm: f64) -> f64 {
+    pub fn torque_at(&self, rpm: f64) -> f64 {
         let c = &self.curve;
         if rpm <= c[0].0 {
             return c[0].1;
@@ -324,7 +327,10 @@ impl Drivetrain {
                         self.shift_timer = 0.15;
                     } else if self.gear > 1 {
                         let lower = rpm_in(self.gear - 1);
-                        let down_at = if thr > 0.6 { self.shift_up_rpm * 0.68 } else { (self.idle_rpm * 1.9).max(self.shift_up_rpm * 0.38) };
+                        let down_at = match self.shift_down_rpm {
+                            Some(d) => if thr > 0.6 { d } else { (self.idle_rpm * 1.9).max(d * 0.56) },
+                            None => if thr > 0.6 { self.shift_up_rpm * 0.68 } else { (self.idle_rpm * 1.9).max(self.shift_up_rpm * 0.38) },
+                        };
                         if rpm < down_at && lower < self.shift_up_rpm * 0.9 {
                             self.gear -= 1;
                             self.shift_timer = 0.15;
@@ -433,6 +439,75 @@ impl Drivetrain {
             }
         }
         out
+    }
+
+    // ---------------------------------------------------------------- tuning (tuning.rs)
+
+    /// The torque curve, (rpm, N m) points.
+    pub fn curve(&self) -> &[(f64, f64)] {
+        &self.curve
+    }
+
+    /// Engine inertia (kg m^2).
+    pub fn inertia(&self) -> f64 {
+        self.inertia
+    }
+
+    /// Automatic upshift engine speed.
+    pub fn shift_up_rpm(&self) -> f64 {
+        self.shift_up_rpm
+    }
+
+    /// A new torque curve, idle, rev limit and inertia; the shift and launch points follow, as at build time,
+    /// unless `shift_up` is given.
+    pub fn set_engine(&mut self, curve: Vec<(f64, f64)>, idle_rpm: f64, max_rpm: f64, inertia: f64, shift_up: Option<f64>) {
+        let mut curve: Vec<(f64, f64)> = curve.into_iter().filter(|c| c.0.is_finite() && c.1.is_finite()).collect();
+        curve.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        if curve.is_empty() {
+            return;
+        }
+        self.curve = curve;
+        self.idle_rpm = idle_rpm.max(100.0);
+        self.max_rpm = max_rpm.max(self.idle_rpm + 500.0);
+        self.inertia = inertia.max(0.02);
+        self.max_torque = self.curve.iter().map(|c| c.1).fold(0.0, f64::max);
+        let mut peak = (0.0, self.idle_rpm * 4.0);
+        for c in &self.curve {
+            if c.0 <= self.max_rpm && c.0 * c.1 > peak.0 {
+                peak = (c.0 * c.1, c.0);
+            }
+        }
+        let mt = self.max_torque;
+        self.launch_rpm = self.curve.iter().filter(|c| c.1 >= mt * 0.92).map(|c| c.0).fold(f64::MAX, f64::min).min(self.max_rpm * 0.45).max(self.idle_rpm * 2.5);
+        self.shift_up_rpm = shift_up.unwrap_or((peak.1 * 1.08).min(self.max_rpm * 0.96).max(self.idle_rpm * 3.0)).min(self.max_rpm);
+    }
+
+    /// The ratio of each differential (the final drives), in device order.
+    pub fn diff_ratios(&self) -> Vec<f64> {
+        self.devs.iter().filter(|d| d.kind == Kind::Differential && d.wheel.is_none()).map(|d| d.ratio).collect()
+    }
+
+    /// Set the differential ratios (as `diff_ratios` lists them).
+    pub fn set_diff_ratios(&mut self, r: &[f64]) {
+        let mut it = r.iter();
+        for d in self.devs.iter_mut().filter(|d| d.kind == Kind::Differential && d.wheel.is_none()) {
+            if let Some(x) = it.next() {
+                d.ratio = *x;
+            }
+        }
+    }
+
+    /// Gear ratios: reverse gears (negative), neutral (0), forward gears.
+    pub fn set_ratios(&mut self, ratios: Vec<f64>) {
+        if !ratios.contains(&0.0) {
+            return;
+        }
+        self.neutral = ratios.iter().position(|r| *r == 0.0).unwrap_or(0);
+        self.ratios = ratios;
+        self.gear = self.gear.clamp(-(self.neutral as i32), self.top_gear());
+        if let Some(g) = self.manual_gear {
+            self.manual_gear = Some(g.clamp(-(self.neutral as i32), self.top_gear()));
+        }
     }
 
     pub fn shift(&mut self, gear: Option<i32>) {

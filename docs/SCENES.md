@@ -145,8 +145,8 @@ A list of circular stamps on the body the player is on, applied in order.
 | `height` | Flatten: target height. Raise: metres added (negative digs). Clear: unused. |
 | `kind` | `0` flatten, `1` raise, `2` clear vegetation only. |
 
-At most 128 edits: `edit_terrain` refuses more, and loading a longer list keeps the first 128 and reports a
-warning. A flatten stamp stores an absolute height, so it only fits the terrain it
+Up to 65,536 edits: `edit_terrain` refuses more, and loading a longer list keeps the first 65,536 and reports a
+warning. Loading indexes the whole list once (10,000 edits load in milliseconds), see [TERRAIN_EDITS.md](TERRAIN_EDITS.md). A flatten stamp stores an absolute height, so it only fits the terrain it
 was made for.
 
 ## `entities`
@@ -170,8 +170,8 @@ A list of entity objects. The fields are those of [`spawn_entity`](tools-referen
 | `tags` | `[]` | |
 | `data` | `null` | Any JSON. |
 
-Loading entities restarts all scripts (their `init()` runs again). The engine accepts up to 20,000 entities and
-draws at most 4,096.
+Loading entities restarts all scripts (their `init()` runs again). The engine accepts up to 262,144 entities and
+draws those big enough on screen, the largest first within `entity_budget`.
 
 ## `scripts`
 

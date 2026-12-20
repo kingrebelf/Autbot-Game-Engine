@@ -46,7 +46,7 @@ fn set_motion(c: &mut Car, v: DVec3, w: DVec3) {
 }
 
 fn muts(cars: &mut [Car]) -> Vec<CarMut<'_>> {
-    cars.iter_mut().map(|c| CarMut { id: c.id, sim: &mut c.sim, st: &mut c.st, def: &c.def, driven: false }).collect()
+    cars.iter_mut().map(|c| CarMut { id: c.id, sim: &mut c.sim, st: &mut c.st, def: &c.def, driven: false, cfg: None }).collect()
 }
 
 fn momentum(c: &Car) -> DVec3 {

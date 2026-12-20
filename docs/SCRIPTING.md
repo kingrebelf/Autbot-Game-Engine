@@ -194,7 +194,8 @@ maps, `if`/`else`, `while`, `loop`, `for`, and your own functions. See the [Rhai
   with `get_data`. A global script has no entity of its own; keep its state on a named entity, or derive it from `time()`.
 - **A script is stopped after 2,000,000 operations** in one call (`Too many operations`), which catches endless
   loops.
-- **A scene holds at most 20,000 entities**; `spawn` and `scatter` fail beyond that. The renderer draws 4,096.
+- **A scene holds at most 262,144 entities**; `spawn` and `scatter` fail beyond that. The renderer draws those big
+  enough on screen, within `entity_budget`.
 - **At most 200 log lines per frame** are kept from scripts.
 - **Scripts are checked when installed.** `set_script` and `spawn_entity` refuse a script that does not compile
   and return the error. `lint_script {source}` checks that code compiles without installing it; it does not find

@@ -105,12 +105,14 @@ flowchart TB
 | `src/mcp.rs` | 440 | MCP server on stdio. |
 | `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
 | `src/universe.rs` | 1,200 | Universe > Galaxy > StarSystem > Body; the simulation clock's geometry: Kepler orbits, rotations, frames, spheres of influence, bulk properties from any two values, gravity and tide, sun direction, phases and eclipses. |
+| `src/world/` | 1,700 | World streaming: cube-sphere cell keys per body (`cells.rs`), the world store of unloaded entities with its encode/decode/spill thread (`store.rs`), what should be live (`stream.rs`), the per-frame step, tools and saves (`mod.rs`). See [WORLD_STREAMING.md](WORLD_STREAMING.md). |
 | `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
 | `src/animgraph/` | 2,400 | Animation graphs: the JSON definition and its checks (`def.rs`), the runtime of state machines, blend spaces, layers, root motion and events (`eval.rs`), the tools and script functions (`mod.rs`). Each frame it writes an animated entity's local pose to `anim::Inst::pose`, which skinning reads. See [ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md). |
 | `src/placement.rs`, `src/validate.rs` | 2,800 | Entity bounds (oriented boxes from primitives and mesh bounds), the placement rule table (`rules/placement.json`), a spatial grid of entity boxes with ray casts, the resting-pose solver (`place_on_surface`), the world validator and its fixes (`validate_world`, `fix_world`). Pure over a `Ground` trait, so unit-tested without the engine. See [PLACEMENT.md](PLACEMENT.md). |
 | `src/builds.rs` | 560 | Build captures (views and frame times in `builds/<label>/`) and comparisons: RMSE, SSIM, diff heatmaps, frame-time regressions. See [BUILDS.md](BUILDS.md). |
 | `src/destruction.rs` | 1,220 | Destruction profiles, the wood toughness model, per-tree change records applied to generated tiles (`Forest::edits`), felling physics, loose slots for falling trees, the destruction tools, console commands and saves. See [DESTRUCTION.md](DESTRUCTION.md). |
 | `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
+| `src/stamp_grid.rs` | 700 | Terrain edits with their spatial hash grid (`Stamps`), and the GPU form of both. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md). |
 | `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |
 | `src/terrain.rs` | 280 | Quadtree node selection on the six faces of the cube-sphere. |
 | `src/forest.rs` | 560 | Vegetation tiles: request, generate, upload, evict; placement rules; trunk collision; census. |
@@ -118,6 +120,7 @@ flowchart TB
 | `src/vegtex.rs`, `src/groundtex.rs`, `src/vegtex_gpu.rs` | 1,510 | Procedural bark, leaf and ground textures and their upload. |
 | `src/impostor.rs` | 240 | Bakes the tree impostor atlases on the CPU. |
 | `src/renderer.rs` | 1,670 | wgpu resources and the frame's passes; screenshots. |
+| `src/ent_draw.rs` | 580 | Which entities are drawn (projected size, dissolve band, budget, shadow casters per cascade) and the sub-allocated arena that holds every entity mesh. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale). |
 | `src/shadows.rs` | 170 | Shadow cascade fitting and update scheduling. |
 | `src/culling.rs` | 50 | Per-frame inputs of the GPU culling pass. |
 | `src/hiz.rs` | 200 | The depth pyramid for occlusion culling. |
@@ -169,6 +172,8 @@ flowchart LR
 - **Main thread.** Everything that touches engine state runs here: input, physics, scripts, tools, rendering.
   There are no locks around the world.
 - **Worker pool** (rayon). Generates vegetation tiles, and at start-up the meshes, textures and impostors.
+- **World store thread** (`world-store`, one plain thread). Encodes unloaded cells, decodes cells coming back and
+  writes and reads cell files when RAM runs short (see [WORLD_STREAMING.md](WORLD_STREAMING.md)).
 - **HTTP threads.** A request is parsed and validated, sent to the main thread through a channel and answered
   when the main thread has run it. The main thread takes requests between frames, so calls are serialised.
 - **MCP bridge.** A separate process that holds no engine state.
@@ -180,12 +185,13 @@ flowchart TD
     A["Run pending tool calls"] --> B["Read input"]
     B --> C["Engine::update(dt)"]
     subgraph U["update"]
-        C1["advance time: bodies move and rotate"] --> C2["Player::update<br/>gravity, movement, collision,<br/>sphere-of-influence changes"]
+        C0["world streaming: finished cell loads join,<br/>far cells leave for the world store"] --> C1["advance time: bodies move and rotate"]
+        C1 --> C2["Player::update<br/>gravity, movement, collision,<br/>sphere-of-influence changes"]
         C2 --> C3["scripts: entity scripts, then global scripts"]
         C3 --> C4["queued cmd() commands, events"]
         C4 --> C5["vegetation streaming:<br/>collect finished tiles, upload, request new ones"]
     end
-    C --> C1
+    C --> C0
     C5 --> D["Build the frame"]
     subgraph F["build"]
         D1["render frame at the camera (floating origin),<br/>sun direction, shadow cascade plan"] --> D2["terrain quadtree selection<br/>for the view and for shadows"]
@@ -265,8 +271,11 @@ Details: [VEGETATION.md](VEGETATION.md).
 `src/scene.rs`, `src/script.rs`, `src/engine.rs`
 
 - **Entities** live in one list owned by the script context, so scripts and the engine see the same data. Each
-  belongs to a body. All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
-- **Terrain edits** are a list of up to 128 stamps, uploaded to the GPU and applied in both height functions.
+  belongs to a body and, by its position, to a world cell; the entities of far cells are unloaded into the world
+  store and come back as the camera nears ([WORLD_STREAMING.md](WORLD_STREAMING.md)). All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
+- **Terrain edits** are a list of up to 65,536 stamps per scene, kept per body with a spatial hash grid
+  (`src/stamp_grid.rs`) that both height functions use, so each query visits only the edits near it. The grid and
+  the edits go to the GPU in one storage buffer, re-sent only when they change. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md).
 - **Scripts** are compiled Rhai programs, cached by source text. See [SCRIPTING.md](SCRIPTING.md).
 - **Events** (entity spawned, player landed, script events, ...) are kept in a ring buffer for `poll_events`.
 - **Scenes** are the JSON form of all of the above plus the universe and settings. See [SCENES.md](SCENES.md).

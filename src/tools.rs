@@ -215,6 +215,8 @@ pub fn any(name: &'static str, doc: &'static str) -> Param {
 
 pub type RunFn = fn(&mut Engine, &Value) -> Result<Value, String>;
 pub type DeferFn = fn(&mut Engine, &Value, Reply);
+/// A handler shared by many tools: it gets the tool's name (the gameplay systems' operations).
+pub type NamedFn = fn(&mut Engine, &str, &Value) -> Result<Value, String>;
 
 #[derive(Clone, Copy)]
 pub enum Handler {
@@ -223,6 +225,7 @@ pub enum Handler {
     Run(RunFn),
     /// Replies later (wait, long-poll). Not allowed inside `batch`.
     Deferred(DeferFn),
+    Named(NamedFn),
 }
 
 #[derive(Clone)]
@@ -271,6 +274,10 @@ impl Tool {
     }
     pub fn returns(mut self, r: &'static str) -> Self {
         self.returns = r;
+        self
+    }
+    pub fn run_named(mut self, f: NamedFn) -> Self {
+        self.handler = Handler::Named(f);
         self
     }
     /// Journal this tool's changes (undo, history), whatever its name.
@@ -418,6 +425,7 @@ pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcEr
     let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
         Handler::Core => e.api(tool.core_method(), params),
         Handler::Run(f) => f(e, params),
+        Handler::Named(f) => f(e, tool.name, params),
         Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
     });
     if let Ok(v) = &r {
@@ -572,6 +580,9 @@ pub fn entity_fields() -> Vec<Param> {
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
         any("anim_graph", "Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none."),
         obj("anim_params", "Animation graph parameter values, {name: number | bool}."),
+        any("lifecycle", "What happens to it over game days: {preset: \"storefront\", state: \"damaged\", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets."),
+        string("interior", "Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells)."),
+        boolean("stream", "World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream)."),
     ]
 }
 
@@ -683,7 +694,7 @@ fn build() -> Vec<Tool> {
             .param(num("radius", "Radius in metres (default 100).").min(0.0))
             .returns("{radius, counts: {species: n}}"),
         // ------------------------------------------------------------ terrain
-        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. At most 128 edits.")
+        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 65,536 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
             .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear"]).req())
             .param(num("x", "Centre X (or pass lat/lon)."))
             .param(num("z", "Centre Z (or pass lat/lon)."))
@@ -712,13 +723,14 @@ fn build() -> Vec<Tool> {
             .returns("{id, velocity, mass}"),
         Tool::new("list_materials", "entities", "The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.").returns("{materials: [{name, density, restitution, friction, floats_in_water}]}"),
         Tool::new("delete_entity", "entities", "Delete one entity. Its children go to its parent (keeping their place) unless children is \"delete\".").param(int("id", "Entity id.").min(0.0).req()).param(string("children", "reparent (default) or delete (the whole subtree).").choices(&["reparent", "delete"])).returns("string"),
-        Tool::new("get_entity", "entities", "Full JSON of one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
-        Tool::new("list_entities", "entities", "Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
+        Tool::new("get_entity", "entities", "Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
+        Tool::new("list_entities", "entities", "Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
         Tool::new("query_entities", "entities", "Find entities by id, tag, name, mesh, distance or script. All filters must match.")
             .params(filter_params())
             .param(int("limit", "Most entities to return (default 200).").range(1.0, 10_000.0))
             .param(int("offset", "Skip this many matches first (default 0).").min(0.0))
             .param(boolean("full", "Return every field instead of the short form."))
+            .param(boolean("include_unloaded", "Also search the entities of far cells that world streaming has unloaded into the world store (default false: only live entities; slower, as stored cells are read). Those are marked unloaded: true."))
             .returns("{total, entities: [...]}")
             .run(a::query_entities),
         Tool::new("update_entities", "entities", "Change the same fields on every entity that matches a filter, and/or move them all by an offset.")
@@ -726,11 +738,13 @@ fn build() -> Vec<Tool> {
             .param(obj("set", "Fields to set (same fields as spawn_entity)."))
             .param(vec3("translate", "Move each entity by [dx,dy,dz]."))
             .param(boolean("all", "Required to be true when the filter is empty."))
+            .param(boolean("include_unloaded", "Also change entities of far cells unloaded by world streaming (default: only when the filter is by ids)."))
             .returns("{updated: [ids]}")
             .run(a::update_entities),
         Tool::new("delete_entities", "entities", "Delete every entity that matches a filter.")
             .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}.").req())
             .param(boolean("all", "Required to be true when the filter is empty (deletes everything)."))
+            .param(boolean("include_unloaded", "Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids)."))
             .param(string("children", "Children of deleted entities: reparent (default, to the deleted entity's parent) or delete.").choices(&["reparent", "delete"]))
             .returns("{deleted: [ids]}")
             .run(a::delete_entities),
@@ -799,7 +813,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -930,7 +944,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
             .param(boolean("field_planes", "When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground)."))
             .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
-            .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
+            .param(int("max_entities", "Most entities to spawn when building (default: up to the world's limit of 262144).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
             .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}")
             .run(ar::plan_settlement),
@@ -949,7 +963,8 @@ fn build() -> Vec<Tool> {
             .param(boolean("roof", "Put a flat roof on when building."))
             .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
             .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
-            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 16384.0))
+            .param(boolean("stream_interior", "With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true."))
+            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
             .returns("{building, width, depth, floors, levels, stairs, validation, built?}")
             .run(ar::plan_building),
@@ -962,7 +977,7 @@ fn build() -> Vec<Tool> {
             .param(int("seed", "Variation seed (default 1).").min(0.0))
             .param(boolean("build", "Draw it in the world."))
             .param(string("name", "Tag suffix (default 'road')."))
-            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 16384.0))
+            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every centreline point).").choices(&["summary", "full"]))
             .returns("{class, alignment, length_m, steepest_pct, structures, bends, built?}")
             .run(ar::plan_road),
@@ -1026,8 +1041,11 @@ fn build() -> Vec<Tool> {
             .run(a::scene_diff),
     ];
     v.extend(crate::navmap_api::tools());
+    v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());
     v.extend(crate::vehicle::world::tools());
+    v.extend(crate::roadnet::tools::tools());
+    v.extend(crate::traffic::tools::tools());
     v.extend(crate::savegame::tools());
     v.extend(crate::input::tools());
     v.extend(crate::audio::tools());
@@ -1037,6 +1055,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::animgraph::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::gameplay_api::tools());
     v.extend(crate::editor::tools());
     v.extend(crate::sceneedit::tools());
     v.extend(crate::placement::tools());
@@ -1045,6 +1064,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::assets::tools());
     v.extend(crate::studio::tools());
     v.extend(crate::cinematic::tools::tools());
+    v.extend(crate::world::tools());
     v
 }
 

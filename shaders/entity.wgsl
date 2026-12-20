@@ -3,6 +3,8 @@
 // asphalt with markings, cobbles, paving... Texture coordinates of kit meshes are metres.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
+// model[0].w: how far into its dissolve band the instance is (src/ent_draw.rs: 0 solid, towards 1 gone; an affine
+// transform never uses the matrix's w row)
 struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
@@ -24,6 +26,7 @@ struct VOut {
     @location(5) @interpolate(flat) flags: u32,
     @location(6) tint: f32,
     @location(7) ao: f32,
+    @location(8) @interpolate(flat) dissolve: f32,
 };
 
 const M_PLASTER: u32 = 32u;
@@ -53,9 +56,10 @@ const M_CURB: u32 = 55u;
 const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
 const M_HEDGE: u32 = 58u;
+const M_MARK: u32 = 63u; // road paint (src/roadnet/draw.rs)
 
 fn is_decal(m: u32) -> bool {
-    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP;
+    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK;
 }
 
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
@@ -120,6 +124,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     o.uv = v.uv;
     o.flags = v.flags;
     o.ao = f32((v.flags >> 8u) & 255u) / 255.0;
+    o.dissolve = e.model[0].w;
     return o;
 }
 
@@ -1074,6 +1079,22 @@ fn pbr_blend(flags: u32) -> bool { return false; }
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
+    return shade(i);
+}
+
+// Entities on their way out (src/ent_draw.rs: under twice entity_min_pixels across): a share of their pixels,
+// growing as they shrink, is left out by a screen-space dither that moves every frame, which the TAA blends into a
+// fade, so small props thin out with distance instead of popping. (After shading: derivatives stay uniform.)
+@fragment
+fn fs_fade(i: VOut) -> @location(0) vec4f {
+    let c = shade(i);
+    if (ign(i.clip.xy) < i.dissolve) {
+        discard;
+    }
+    return c;
+}
+
+fn shade(i: VOut) -> vec4f {
     let e = ents[i.ent];
     var n = normalize(i.normal);
     let uv = i.uv;
@@ -1154,11 +1175,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
             m = mt(base * 0.35, 0.0, max(r, 0.08));
             m.f0 = 0.55;
         }
+        case 63u: {
+            // road paint: flat, a little rougher than the asphalt's own lines
+            m = mt(base, 0.0, 0.6);
+        }
         case 62u: {
-            // lamp lenses and bulbs glow while the lights are on (params.w)
+            // lamp lenses and bulbs glow while their light is on: params.w is a bit mask of the light
+            // functions lit (src/vehicle/lights.rs), the layer byte the lamp's function
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
-            m.emit = base * e.params.w * 6.0;
+            let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            m.emit = base * lit * 6.0;
         }
         default: {}
     }
