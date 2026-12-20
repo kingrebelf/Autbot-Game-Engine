@@ -47,6 +47,7 @@ mod treegen;
 mod ui;
 mod vegtex;
 mod weather;
+mod world;
 mod groundtex;
 mod litter;
 mod impostor;

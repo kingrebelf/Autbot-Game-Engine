@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 370 tools. They are available three ways, with the same names and
+You control a running game engine through 372 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -75,6 +75,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 3000}` or `{"preset": "ultra"}`.
   `describe_settings` lists every setting with its range. `{"physics": "realistic"}` or `"arcade"` sets the
   physics settings together (`gravity_scale`, `player_gravity_scale`, `air_drag`, `time_scale`, `day_length_minutes`).
+- **World streaming:** the surface is cut into cells (~256 m). Entities of cells beyond `stream_radius` (1.5 km)
+  are unloaded into the world store (RAM, then disk) and come back as the camera nears; static entities and
+  resting dynamic ones without a script stream, `stream: false` keeps one live. Spawning far from the camera
+  goes straight to the store (no live limit). `get_entity`/`update_entity`/`delete_entity` work on unloaded
+  entities by id; `query_entities {include_unloaded: true}` searches them. `world_stats`, `world_cells`,
+  `get_state.world`. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
 - **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in
@@ -401,7 +407,8 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts under about 16,000 (the renderer draws the nearest 16384, one instanced draw per mesh). Vegetation is the instanced path that
+- Keep entity counts near the camera under about 16,000 (the renderer draws the nearest 16384, one instanced draw
+  per mesh); far away, world streaming keeps them in the store, so the whole world can hold far more. Vegetation is the instanced path that
   scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.

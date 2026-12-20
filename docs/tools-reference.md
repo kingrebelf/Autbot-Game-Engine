@@ -257,6 +257,7 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -294,6 +295,7 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 
 Returns: `{id}`
 
@@ -330,7 +332,7 @@ Returns: `string`
 
 ### `get_entity`
 
-Full JSON of one entity.
+Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -340,7 +342,7 @@ Returns: `entity`
 
 ### `list_entities`
 
-Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.
+Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -365,6 +367,7 @@ Find entities by id, tag, name, mesh, distance or script. All filters must match
 | `limit` | integer | no | Most entities to return (default 200). Range 1 to 10000. |
 | `offset` | integer | no | Skip this many matches first (default 0). Minimum 0. |
 | `full` | boolean | no | Return every field instead of the short form. |
+| `include_unloaded` | boolean | no | Also search the entities of far cells that world streaming has unloaded into the world store (default false: only live entities; slower, as stored cells are read). Those are marked unloaded: true. |
 
 Returns: `{total, entities: [...]}`
 
@@ -378,6 +381,7 @@ Change the same fields on every entity that matches a filter, and/or move them a
 | `set` | object | no | Fields to set (same fields as spawn_entity). |
 | `translate` | [number, number, number] | no | Move each entity by [dx,dy,dz]. |
 | `all` | boolean | no | Required to be true when the filter is empty. |
+| `include_unloaded` | boolean | no | Also change entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
 
 Returns: `{updated: [ids]}`
 
@@ -389,6 +393,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
+| `include_unloaded` | boolean | no | Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
 | `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
@@ -4663,4 +4668,29 @@ Write a line's audio (mono, 48 kHz, 16-bit) to a .wav file.
 | `path` | string | yes | File ending in .wav. |
 
 Returns: `{path, seconds, samples}`
+
+## world streaming
+
+### `world_stats`
+
+World streaming in numbers: live and stored entities and cells, RAM and disk used by unloaded cells, loads in flight, the live radius in use (and whether the live entity budget limits it), camera speed and look-ahead. The same as get_state's world section.
+
+No parameters.
+
+Returns: `{enabled, live_entities, stored_entities, live_cells, stored_cells, ram_bytes, disk_bytes, pending_loads, effective_radius, budget_limited, ...}`
+
+### `world_cells`
+
+The world cells (about cell_size metres across) around a point, nearest first, with their state (live, loading, ram, disk...), live and stored entity counts, bytes and last visit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Centre X (default: the camera). |
+| `z` | number | no | Centre Z (default: the camera). |
+| `radius` | number | no | Metres around the centre (default 1.25 x the live radius, at most 20000). Range 0 to 20000. |
+| `state` | string | no | Only cells in this state. One of: live, loading, ready, unloading, ram, disk, empty. |
+| `all` | boolean | no | Also list cells with nothing in them. |
+| `limit` | integer | no | Most cells to return (default 200). Range 1 to 10000. |
+
+Returns: `{center, radius, cell_size, total, cells: [{cell, center, distance, state, live_entities, stored_entities, ram_bytes, disk_bytes, last_visit, wanted}]}`
 

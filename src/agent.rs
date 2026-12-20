@@ -481,7 +481,7 @@ impl Filter {
         let Some(map) = p.as_object() else { return Err("filter must be an object".into()) };
         // tolerate the paging/format keys of query_entities
         for k in map.keys() {
-            if !KEYS.contains(&k.as_str()) && !["limit", "offset", "full"].contains(&k.as_str()) {
+            if !KEYS.contains(&k.as_str()) && !["limit", "offset", "full", "include_unloaded"].contains(&k.as_str()) {
                 return Err(format!("unknown filter key '{k}' (allowed: {})", KEYS.join(", ")));
             }
         }
@@ -525,9 +525,17 @@ impl Filter {
     }
 }
 
-/// Matching entities with their world positions, nearest first when `near` is set.
-fn select(e: &Engine, fl: &Filter) -> Vec<(Entity, Vec3)> {
-    let list: Vec<Entity> = e.scripts.ctx.borrow().entities.clone();
+/// Matching entities with their world positions, nearest first when `near` is set. With `unloaded`, also the
+/// entities kept in the world store (far cells): read from RAM or disk, so slower.
+fn select(e: &Engine, fl: &Filter, unloaded: bool) -> Vec<(Entity, Vec3)> {
+    let mut list: Vec<Entity> = e.scripts.ctx.borrow().entities.clone();
+    if unloaded {
+        match &fl.ids {
+            // by id: only the cells that hold them
+            Some(ids) => list.extend(ids.iter().filter_map(|id| crate::world::get(e, *id))),
+            None => list.extend(e.world.store.all_entities()),
+        }
+    }
     let mut out: Vec<(Entity, Vec3)> = list.into_iter().map(|ent| (entity_pos(e, &ent), ent)).filter(|(wp, ent)| fl.matches(ent, *wp)).map(|(wp, ent)| (ent, wp)).collect();
     if let Some(c) = fl.near {
         out.sort_by(|a, b| a.1.distance(c).total_cmp(&b.1.distance(c)));
@@ -543,9 +551,15 @@ fn short_entity(ent: &Entity, wp: Vec3, near: Option<Vec3>) -> Value {
     v
 }
 
+/// Do the filter tools reach unloaded entities? `include_unloaded` says; without it, only a filter by `ids` does.
+fn include_unloaded(p: &Value, fl: &Filter) -> bool {
+    p["include_unloaded"].as_bool().unwrap_or(fl.ids.is_some())
+}
+
 pub fn query_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let fl = Filter::parse(p)?;
-    let all = select(e, &fl);
+    let unloaded = p["include_unloaded"].as_bool().unwrap_or(false);
+    let all = select(e, &fl, unloaded);
     let total = all.len();
     let limit = p["limit"].as_u64().unwrap_or(200) as usize;
     let offset = p["offset"].as_u64().unwrap_or(0) as usize;
@@ -555,13 +569,17 @@ pub fn query_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
         .skip(offset)
         .take(limit)
         .map(|(ent, wp)| {
-            if full {
+            let mut v = if full {
                 let mut v = serde_json::to_value(ent).unwrap_or_default();
                 v["world_position"] = r3(*wp);
                 v
             } else {
                 short_entity(ent, *wp, fl.near)
+            };
+            if unloaded && e.world.store.contains(ent.id) {
+                v["unloaded"] = json!(true);
             }
+            v
         })
         .collect();
     Ok(json!({"total": total, "returned": entities.len(), "entities": entities}))
@@ -591,7 +609,32 @@ pub fn update_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
     probe["id"] = json!(0);
     tool.validate(&probe).map_err(|m| m.replace("update_entity:", "update_entities: set:"))?;
     let mut updated = vec![];
-    for (ent, _) in select(e, &fl) {
+    let unloaded = include_unloaded(p, &fl);
+    // unloaded matches are changed where they are kept, a cell at a time
+    if unloaded {
+        if let Some(m) = set.get("mesh").and_then(|m| m.as_str()) {
+            e.check_mesh(m)?;
+        }
+        if let Some(m) = set.get("material").and_then(|m| m.as_str()) {
+            crate::physics::check_material(m)?;
+        }
+        let ids: HashSet<u32> = select(e, &fl, true).into_iter().map(|(ent, _)| ent.id).filter(|id| e.world.store.contains(*id)).collect();
+        let changed = crate::world::edit_stored(e, &ids, |ent| {
+            let mut v = serde_json::to_value(&*ent).map_err(|x| x.to_string())?;
+            for (k, val) in set.as_object().into_iter().flatten() {
+                v[k] = val.clone();
+            }
+            if let Some(t) = translate {
+                let base = v3(&set, "position").unwrap_or(Vec3::from(ent.position));
+                v["position"] = json!((base + t).to_array());
+            }
+            *ent = serde_json::from_value(v).map_err(|x| format!("update_entities: {x}"))?;
+            ent.sanitize();
+            Ok(true)
+        })?;
+        updated.extend(changed);
+    }
+    for (ent, _) in select(e, &fl, false) {
         let mut call = set.clone();
         call["id"] = json!(ent.id);
         if let Some(t) = translate {
@@ -606,8 +649,13 @@ pub fn update_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
 
 pub fn delete_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let fl = guarded_filter(p, "delete_entities")?;
-    let ids: HashSet<u32> = select(e, &fl).into_iter().map(|(ent, _)| ent.id).collect();
-    let deleted = crate::sceneedit::delete_with_children(&mut e.scripts.ctx.borrow_mut().entities, &ids, p["children"].as_str() == Some("delete"));
+    let ids: HashSet<u32> = select(e, &fl, include_unloaded(p, &fl)).into_iter().map(|(ent, _)| ent.id).collect();
+    let mut deleted = crate::sceneedit::delete_with_children(&mut e.scripts.ctx.borrow_mut().entities, &ids, p["children"].as_str() == Some("delete"));
+    // (and those world streaming has put away: their children, if any, stay where they are)
+    crate::world::remove_ids(e, &ids);
+    deleted.extend(ids.iter().copied());
+    deleted.sort_unstable();
+    deleted.dedup();
     Ok(json!({"count": deleted.len(), "deleted": deleted}))
 }
 
