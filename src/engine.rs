@@ -203,6 +203,8 @@ pub struct Engine {
     /// run a scene's `build` list over the first frames instead of while loading (the windowed game)
     pub defer_builds: bool,
     pub screenshot_dir: std::path::PathBuf,
+    /// World streaming: cells, the store of unloaded entities, what is wanted live (see world/mod.rs).
+    pub world: crate::world::World,
     started: Instant,
 }
 
@@ -368,6 +370,7 @@ impl Engine {
             pending_builds: Default::default(),
             defer_builds: false,
             screenshot_dir: std::path::PathBuf::from("screenshots"),
+            world: Default::default(),
             settings,
             started: Instant::now(),
         };
@@ -779,6 +782,10 @@ impl Engine {
                 }
             }
         }
+        // world streaming first: cells that finished loading join this frame, far ones leave (world/mod.rs)
+        let t = crate::perf::Stopwatch::new();
+        crate::world::tick(self, dt);
+        self.renderer.perf.cpu("world stream", t.ms());
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
             self.stream(48);
@@ -808,6 +815,7 @@ impl Engine {
         let stamps = self.body_stamps[fb].clone();
 
         // player
+        let tc = crate::perf::Stopwatch::new();
         let colliders: Vec<(DVec3, f32)> = {
             let c = self.scripts.ctx.borrow();
             let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
@@ -815,6 +823,7 @@ impl Engine {
             v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
             v
         };
+        self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
@@ -868,7 +877,8 @@ impl Engine {
                 player_underwater: self.player.head_under_water,
             };
             c.home_body = fb == self.cosmos.home;
-            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0);
+            // (ids stay unique with the highest ones unloaded: the world store remembers its highest)
+            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(self.world.store.max_id);
             c.next_id = c.next_id.max(max_id);
         }
         let t = crate::perf::Stopwatch::new();
@@ -2007,7 +2017,7 @@ impl Engine {
 
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
-    fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name); // the file may have been written since the last try
         if self.mesh_for(name).is_some() {
             return Ok(());
@@ -2656,10 +2666,7 @@ impl Engine {
             }
             "delete" | "despawn" => {
                 let id = f(0)? as u32;
-                let mut c = self.scripts.ctx.borrow_mut();
-                let n = c.entities.len();
-                c.entities.retain(|e| e.id != id);
-                Ok(if c.entities.len() < n { format!("deleted {id}") } else { format!("no entity {id}") })
+                self.api("delete_entity", &json!({"id": id})).map(|_| format!("deleted {id}"))
             }
             "entities" => {
                 let c = self.scripts.ctx.borrow();
@@ -2739,6 +2746,7 @@ impl Engine {
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
+            "world" => crate::world::console(self, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
@@ -2747,16 +2755,25 @@ impl Engine {
         }
     }
 
+    /// Add an entity with a new id. One whose cell is far from the camera goes straight to the world store.
     pub fn spawn_entity(&mut self, mut e: Entity) -> u32 {
-        let mut c = self.scripts.ctx.borrow_mut();
-        let id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(c.next_id) + 1;
-        c.next_id = id;
+        let id = {
+            let mut c = self.scripts.ctx.borrow_mut();
+            let id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(c.next_id).max(self.world.store.max_id) + 1;
+            c.next_id = id;
+            id
+        };
         e.id = id;
         if e.name.is_empty() {
             e.name = format!("{}_{}", e.mesh.rsplit(['/', '\\']).next().unwrap_or("entity"), id);
         }
-        c.entities.push(e);
+        crate::world::place(self, e);
         id
+    }
+
+    /// Ids of the dynamic entities the physics has put to sleep (they may stream, see world/mod.rs).
+    pub(crate) fn asleep_ids(&self) -> HashSet<u32> {
+        self.rigid.iter().filter(|(_, s)| s.asleep).map(|(id, _)| *id).collect()
     }
 
     fn player_json(&self) -> Value {
@@ -2779,7 +2796,6 @@ impl Engine {
     }
 
     pub fn scene_json(&self) -> Value {
-        let c = self.scripts.ctx.borrow();
         let pj = self.player_json();
         json!({
             "engine": "autbot",
@@ -2788,7 +2804,9 @@ impl Engine {
             "universe": self.cosmos.universe,
             "day": self.day,
             "terrain_edits": self.stamps,
-            "entities": c.entities,
+            // every entity, live or unloaded in the world store, by id
+            "entities": crate::world::all_entities(self),
+            "world": crate::world::save_json(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
@@ -2930,6 +2948,7 @@ impl Engine {
                 self.add_stamp(st);
             }
         }
+        let entities_replaced = new_ents.is_some();
         if let Some(mut ents) = new_ents {
             if legacy {
                 let home = self.cosmos.home;
@@ -3001,6 +3020,8 @@ impl Engine {
             && let Err(e) = crate::cinematic::load_scene(self, d) {
                 warnings.push(e);
             }
+        // a new world store for the scene's entities (the far ones go to it now), and the cells' last visits
+        crate::world::after_load(self, v.get("world"), entities_replaced);
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -3058,7 +3079,7 @@ impl Engine {
         if let Some(parent) = pb.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.scene_json()).map_err(|e| e.to_string())?;
+        let text = crate::world::file_text(&self.scene_json())?;
         let tmp = pb.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &pb).map_err(|e| format!("cannot write {}: {e}", pb.display()))?;
@@ -3141,7 +3162,8 @@ impl Engine {
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
             "perf": self.renderer.perf.json(),
-            "entities": self.scripts.ctx.borrow().entities.len(),
+            "entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities(),
+            "world": crate::world::stats_json(self),
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,
             "paused": self.agent.paused,
@@ -3516,9 +3538,6 @@ impl Engine {
                 e.sanitize();
                 self.check_mesh(&e.mesh)?;
                 crate::physics::check_material(&e.material)?;
-                if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES {
-                    return Err(format!("entity limit reached ({}); delete some first", crate::script::MAX_SCRIPT_ENTITIES));
-                }
                 if p.get("body").is_none() {
                     e.body = self.frame_body_name();
                 } else {
@@ -3534,6 +3553,10 @@ impl Engine {
                     let q = self.site().to_local(self.player.pos + self.player.heading * 6.0);
                     e.position = [q.x as f32, 0.5, q.z as f32];
                     e.snap_to_ground = true;
+                }
+                // (the limit is on the live list: an entity far away goes to the world store)
+                if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES && !crate::world::would_store(self, &e) {
+                    return Err(format!("entity limit reached ({} live); delete some first, or build farther from the camera", crate::script::MAX_SCRIPT_ENTITIES));
                 }
                 let id = self.spawn_entity(e);
                 Ok(json!({"id": id}))
@@ -3551,6 +3574,21 @@ impl Engine {
                 }
                 // any change wakes a resting body
                 self.rigid.remove(&id);
+                if self.world.store.contains(id) && !self.scripts.ctx.borrow().entities.iter().any(|e| e.id == id) {
+                    // unloaded: changed where it is kept, and placed again (it may have moved to another cell)
+                    let mut ent = crate::world::get(self, id).ok_or(format!("no entity {id}"))?;
+                    let mut v = serde_json::to_value(&ent).map_err(|e| e.to_string())?;
+                    for (k, val) in p.as_object().ok_or("params must be an object")? {
+                        if k != "id" {
+                            v[k] = val.clone();
+                        }
+                    }
+                    ent = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                    ent.sanitize();
+                    crate::world::take(self, id);
+                    crate::world::place(self, ent);
+                    return Ok(json!({"id": id, "unloaded": self.world.store.contains(id)}));
+                }
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
                 let mut v = serde_json::to_value(&*e).map_err(|e| e.to_string())?;
@@ -3573,14 +3611,25 @@ impl Engine {
                 let mut c = self.scripts.ctx.borrow_mut();
                 let n = c.entities.len();
                 c.entities.retain(|e| e.id != id);
-                if c.entities.len() < n { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
+                let gone = c.entities.len() < n;
+                drop(c);
+                if gone || crate::world::take(self, id).is_some() { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
             }
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let c = self.scripts.ctx.borrow();
-                let e = c.entities.iter().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
-                let mut v = serde_json::to_value(e).unwrap();
-                v["physics"] = self.entity_physics(e);
+                let (e, unloaded) = match c.entities.iter().find(|e| e.id == id) {
+                    Some(e) => (e.clone(), false),
+                    None => (crate::world::get(self, id).ok_or(format!("no entity {id}"))?, true),
+                };
+                drop(c);
+                let mut v = serde_json::to_value(&e).unwrap();
+                v["physics"] = self.entity_physics(&e);
+                if unloaded {
+                    // kept in the world store: its cell is far from the camera
+                    v["unloaded"] = json!(true);
+                    v["cell"] = json!(self.world.store.cell_of(id).map(|k| k.to_string()));
+                }
                 Ok(v)
             }
             "apply_impulse" => {
@@ -3589,6 +3638,12 @@ impl Engine {
                 let (impulse, dv) = (vec("impulse")?, vec("velocity")?);
                 if impulse.is_none() && dv.is_none() {
                     return Err("apply_impulse: pass impulse [x,y,z] in newton seconds (kg m/s) and/or velocity [x,y,z] in m/s to add".into());
+                }
+                if self.world.store.contains(id) && !self.scripts.ctx.borrow().entities.iter().any(|e| e.id == id) {
+                    // a push brings an unloaded entity back to life (the streamer puts it away again once it rests)
+                    if let Some(ent) = crate::world::take(self, id) {
+                        self.scripts.ctx.borrow_mut().entities.push(ent);
+                    }
                 }
                 let mut c = self.scripts.ctx.borrow_mut();
                 let e = c.entities.iter_mut().find(|e| e.id == id).ok_or(format!("no entity {id}"))?;
@@ -3738,7 +3793,7 @@ impl Engine {
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;
                 let saved = self.save_scene_file(path)?;
-                Ok(json!({"path": saved, "entities": self.scripts.ctx.borrow().entities.len()}))
+                Ok(json!({"path": saved, "entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities()}))
             }
             "load_scene" => {
                 let warnings = if let Some(path) = p["path"].as_str() {
@@ -3746,7 +3801,7 @@ impl Engine {
                 } else {
                     self.load_scene(p.get("scene").ok_or("path or scene required")?)?
                 };
-                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len(), "warnings": warnings}))
+                Ok(json!({"entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities(), "warnings": warnings}))
             }
             "get_scene" => Ok(self.scene_json()),
             "set_input" => {
@@ -4185,6 +4240,7 @@ planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | plane
 planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
+world | world on | world off    world streaming: live and stored entities, cells, memory, radius
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script

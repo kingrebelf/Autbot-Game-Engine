@@ -422,7 +422,10 @@ fn remove_ids(e: &mut Engine, ids: &[u32]) -> usize {
     let mut c = e.scripts.ctx.borrow_mut();
     let before = c.entities.len();
     c.entities.retain(|x| !set.contains(&x.id));
-    before - c.entities.len()
+    let n = before - c.entities.len();
+    drop(c);
+    // and the parts kept in the world store, far from the camera
+    n + crate::world::remove_ids(e, &set)
 }
 
 // ------------------------------------------------------------------ drawing

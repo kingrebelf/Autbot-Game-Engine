@@ -85,6 +85,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   takes milliseconds, and `undo_terrain` works as before.
 - Cirque lakes and volcanoes have their own places in the GPU buffer and are no longer limited by the number of
   edits. See docs/TERRAIN_EDITS.md.
+### World streaming: a world bigger than one frame
+- The surface of every body is cut into cells of about 256 m (`cell_size`). Entities of cells farther than
+  `stream_radius` (1.5 km) leave the live world for the world store and come back as the camera nears, so the
+  frame's cost follows what is near, not what exists. A predictive look-ahead loads the cells ahead of a fast
+  camera first (`stream_lookahead_s`); unloading waits until 1.25 times the radius, so cell borders do not flicker.
+- The store keeps unloaded cells compactly in RAM (`world_memory_mb`, 512 MB) and writes the least recently used to
+  `cache/world/` past that. Encoding, decoding and file work run on their own thread; arriving cells are applied
+  whole within a per-frame budget (`stream_apply_per_frame`). Past `live_entity_budget` (60,000) live entities
+  the live radius shrinks by itself and `get_state` says so.
+- Static entities and resting dynamic ones without a script stream; scripted entities, moving bodies and NPCs
+  with a behaviour stay live. New entity field `stream: false|true` overrides it.
+- Spawning far from the camera goes straight to the store and no longer counts against the 20,000 live entity
+  limit. `get_entity`, `update_entity` and `delete_entity` work on unloaded entities by id;
+  `query_entities`, `update_entities` and `delete_entities` take `include_unloaded`.
+- New tools `world_stats` and `world_cells`, a `world` section in `get_state`, and the console command `world`
+  (`world off` turns streaming off).
+- Saves (format 2) and scenes list every entity, live or stored, plus each cell's last visit on the simulation
+  clock (for the catch-up simulation of districts nobody watched, a later phase). Files with more than 5,000
+  entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
 
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
