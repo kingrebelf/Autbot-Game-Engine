@@ -154,6 +154,9 @@ pub fn position(r: &Resident, places: &[Place], now: f64) -> [f32; 2] {
     if let Some(t) = &r.trip {
         return t.pos(now);
     }
+    if let Some(s) = r.spot {
+        return s;
+    }
     places.get(r.at.unwrap_or(r.home)).map(|p| p.door).unwrap_or([0.0, 0.0])
 }
 
@@ -253,7 +256,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
         }
     }
     // home is the fallback
-    options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 }, Activity::Home, home, rng.range(0.5, 1.5), "at home".into()));
+    options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 } + r.mood.fear * 6.0, Activity::Home, home, rng.range(0.5, 1.5), "at home".into()));
     let best = options.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
     Choice { activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
 }
@@ -269,22 +272,23 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
     let mut changed = false;
     if let Some(t) = &r.trip {
         if !embodied && now >= t.arrive {
-            r.trip = None;
+            finish_trip(r, places);
             changed = true;
         }
     }
-    if r.trip.is_none() && now >= r.until && r.activity != Activity::React {
+    if r.trip.is_none() && now >= r.until {
         let mut rng = Rng::new(Rng::mix(Rng::mix(seed, r.id as u64), (now * 4.0) as u64));
         let c = decide(r, places, homes, now, &mut rng);
         let from = position(r, places, now);
         let to = places[c.place].door;
         r.activity = c.activity;
         r.until = c.until;
-        if r.at != Some(c.place) {
+        if r.at != Some(c.place) || r.spot.is_some() {
             let dist = d2(from, to).sqrt();
             let by_car = r.owns_car && dist > 1200.0;
             let travel_h = dist / if by_car { DRIVE_MS } else if r.age > 70.0 { WALK_MS * 0.75 } else { WALK_MS } / 3600.0;
-            r.trip = Some(Trip { from, to, start: now, arrive: now + travel_h as f64, by_car });
+            r.trip = Some(Trip { from, to, start: now, arrive: now + travel_h as f64, by_car, hurry: false });
+            r.spot = None;
             r.at = Some(c.place);
             // the activity starts on arrival, so it lasts as long as planned
             r.until += travel_h as f64;
@@ -292,4 +296,23 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
         }
     }
     changed
+}
+
+/// The trip is over: they are at its end, which is a door or a spot in the open.
+pub fn finish_trip(r: &mut Resident, places: &[Place]) {
+    if let Some(t) = r.trip.take() {
+        let door = places.get(r.at.unwrap_or(r.home)).map(|p| p.door).unwrap_or(t.to);
+        r.spot = if d2(t.to, door) > 1.0 { Some(t.to) } else { None };
+    }
+}
+
+/// Send someone off on foot to a spot in the open (fleeing, going to watch or help) until `until`.
+pub fn go_to_spot(r: &mut Resident, places: &[Place], now: f64, to: [f32; 2], hurry: bool, until: f64) {
+    let from = position(r, places, now);
+    let dist = d2(from, to).sqrt();
+    let speed = if hurry { WALK_MS * 2.5 } else { WALK_MS };
+    r.trip = if dist > 0.5 { Some(Trip { from, to, start: now, arrive: now + (dist / speed / 3600.0) as f64, by_car: false, hurry }) } else { None };
+    r.spot = Some(to);
+    r.activity = Activity::React;
+    r.until = until;
 }

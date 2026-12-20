@@ -11,6 +11,7 @@
 //! and are made again near the player after loading.
 
 pub mod genesis;
+pub mod mind;
 pub mod model;
 pub mod sim;
 #[cfg(test)]
@@ -70,6 +71,18 @@ pub struct PopState {
     clock: Option<f64>,
     acc: f32,
     pub next_id: u32,
+    /// things that happened recently that people may see or hear
+    pub stimuli: Vec<mind::Stimulus>,
+    /// how many of `stimuli` have been handed out
+    seen: usize,
+    /// engine events read up to here
+    event_seq: u64,
+    last_player: Option<[f32; 2]>,
+    mind_clock: Option<f64>,
+    /// a stimulus a game raised, waiting for the next tick
+    pending: Vec<mind::Stimulus>,
+    /// what crowds did (latest first), for population_info and games
+    pub reactions: std::collections::VecDeque<Value>,
 }
 
 impl PopState {
@@ -254,14 +267,173 @@ pub fn tick(e: &mut Engine, dt: f32) {
     mind_tick(e, now);
 }
 
-/// Hook for perception and reactions (filled in by `mind.rs` when present).
-pub fn mind_tick(_e: &mut Engine, _now: f64) {}
+/// Perception and reactions (see mind.rs): gather what happened, let people notice it, feel, remember,
+/// react and tell their friends.
+fn mind_tick(e: &mut Engine, now: f64) {
+    let me = player_xz(e);
+    let dt_h = e.population.mind_clock.map(|c| (now - c).clamp(0.0, 1.0) as f32).unwrap_or(0.0);
+    e.population.mind_clock = Some(now);
+    // 1. what the engine reported since last time
+    let since = e.population.event_seq;
+    e.population.event_seq = e.agent.next_seq();
+    let driving = e.vehicles.driving;
+    for (kind, data) in e.agent.events_from(since) {
+        match kind.as_str() {
+            "vehicle_damage" => {
+                let energy = data.get("energy_j").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let id = data.get("id").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                if energy > 15_000.0 {
+                    if let Some(v) = e.vehicles.get(id) {
+                        let c = v.sim.com;
+                        let k = (energy / 200_000.0).clamp(0.3, 1.0) as f32;
+                        e.population.pending.push(mind::Stimulus { kind: "crash".into(), at: [c.x as f32, c.z as f32], time: now, intensity: k, radius: 60.0 + 140.0 * k, by: if driving == Some(id) { "player".into() } else { String::new() } });
+                    }
+                }
+            }
+            "entity_hit" => {
+                let sp = data.get("speed").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                if let Some(p) = data.get("position").and_then(|x| serde_json::from_value::<[f32; 3]>(x.clone()).ok()) {
+                    if sp > 6.0 {
+                        e.population.pending.push(mind::Stimulus { kind: "crash".into(), at: [p[0], p[2]], time: now, intensity: (sp / 25.0).clamp(0.15, 0.6), radius: 40.0, by: String::new() });
+                    }
+                }
+            }
+            "script_event" => {
+                // emit("gunshot", "x,z") or emit("gunshot", "x,z,by_player") from scripts
+                let name = data.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                let d = data.get("data").and_then(|x| x.as_str()).unwrap_or("");
+                let parts: Vec<&str> = d.split(',').map(|x| x.trim()).collect();
+                let known = mind::known(name);
+                if known && parts.len() >= 2 {
+                    if let (Ok(x), Ok(z)) = (parts[0].parse::<f32>(), parts[1].parse::<f32>()) {
+                        let by = if parts.get(2).is_some_and(|b| b.contains("player")) { "player" } else { "" };
+                        e.population.pending.push(mind::Stimulus { kind: name.into(), at: [x, z], time: now, intensity: 0.8, radius: mind::meaning(name).3, by: by.into() });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // 2. the player's own behaviour around people: reckless driving, barging into them
+    let pv = e.population.last_player.map(|l| {
+        let d = genesis::d2(l, me).sqrt();
+        d / (TICK_S.max(1e-3))
+    });
+    e.population.last_player = Some(me);
+    if let Some(speed) = pv {
+        let near: Vec<[f32; 2]> = {
+            let c = e.scripts.ctx.borrow();
+            let ids: std::collections::HashSet<u32> = e.population.bodies.values().map(|b| b.entity).collect();
+            c.entities.iter().filter(|x| ids.contains(&x.id)).map(|x| [x.position[0], x.position[2]]).collect()
+        };
+        let close = |r: f32| near.iter().any(|p| genesis::d2(*p, me) < r * r);
+        if driving.is_some() && speed > 11.0 && speed < 120.0 && close(7.0) {
+            e.population.pending.push(mind::Stimulus { kind: "near_miss".into(), at: me, time: now, intensity: (speed / 30.0).clamp(0.4, 1.0), radius: 15.0, by: "player".into() });
+        } else if driving.is_none() && speed > 4.5 && speed < 15.0 && close(1.0) {
+            e.population.pending.push(mind::Stimulus { kind: "bumped".into(), at: me, time: now, intensity: 0.4, radius: 3.0, by: "player".into() });
+        }
+    }
+    let new: Vec<mind::Stimulus> = std::mem::take(&mut e.population.pending);
+    // 3. hand each new stimulus out
+    let day = e.day as i64;
+    let hour = e.settings.time_of_day;
+    let night = !(6.5..19.5).contains(&hour);
+    let facing: HashMap<u32, f32> = {
+        let c = e.scripts.ctx.borrow();
+        let by_ent: HashMap<u32, u32> = e.population.bodies.iter().map(|(r, b)| (b.entity, *r)).collect();
+        c.entities.iter().filter_map(|x| by_ent.get(&x.id).map(|r| (*r, (-x.rotation[0]).to_radians()))).collect()
+    };
+    for s in new {
+        let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut reports = vec![];
+        let reach = s.radius.max(60.0);
+        let seed = e.population.seed;
+        let st = &mut e.population;
+        let places = std::mem::take(&mut st.places);
+        for r in st.residents.iter_mut() {
+            if !matches!(r.status, Status::Ok | Status::Injured) {
+                continue;
+            }
+            let pos = sim::position(r, &places, now);
+            if genesis::d2(pos, s.at) > reach * reach {
+                continue;
+            }
+            let indoors = !outside(r, &places) || r.trip.as_ref().is_some_and(|t| t.by_car);
+            let k = mind::perceive(pos, facing.get(&r.id).copied(), indoors, night, &s);
+            if k < 0.05 {
+                continue;
+            }
+            *tally.entry("perceived").or_default() += 1;
+            mind::feel(r, &s, k, day, hour);
+            let mut rng = genesis::Rng::new(genesis::Rng::mix(genesis::Rng::mix(seed, r.id as u64), (s.time * 3600.0) as u64));
+            let (reaction, report) = mind::choose(r, &s, k, &mut rng);
+            if report {
+                reports.push(json!({"resident": r.id, "name": r.name, "kind": s.kind, "at": s.at, "by": s.by}));
+            }
+            if indoors && reaction != mind::Reaction::Flee {
+                continue;
+            }
+            match reaction {
+                mind::Reaction::Flee => {
+                    let to = mind::away(pos, s.at, if indoors { 0.0 } else { 70.0 + 50.0 * k });
+                    if indoors {
+                        // stay in and keep away from the windows
+                        r.activity = Activity::Home;
+                        r.until = now + 0.5;
+                    } else {
+                        sim::go_to_spot(r, &places, now, to, true, now + 0.3);
+                    }
+                }
+                mind::Reaction::Help => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 1.8), true, now + 0.35),
+                mind::Reaction::Watch => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 10.0 + rng.f() * 6.0), false, now + 0.12 + rng.f() as f64 * 0.1),
+                mind::Reaction::Enjoy => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 5.0 + rng.f() * 5.0), false, now + 0.25 + rng.f() as f64 * 0.25),
+                mind::Reaction::Ignore => {}
+            }
+            *tally.entry(reaction.name()).or_default() += 1;
+        }
+        st.places = places;
+        let ev = json!({"kind": s.kind, "at": s.at, "by": s.by, "intensity": s.intensity, "reactions": tally, "reports": reports.len()});
+        st.reactions.push_front(ev.clone());
+        st.reactions.truncate(20);
+        st.stimuli.push(s.clone());
+        if tally.get("perceived").copied().unwrap_or(0) > 0 {
+            e.agent.emit(e.time, "crowd_reaction", ev);
+        }
+        for rep in reports {
+            e.agent.emit(e.time, "witness_report", rep);
+        }
+    }
+    let st = &mut e.population;
+    st.stimuli.retain(|s| now - s.time < 0.5);
+    st.seen = st.stimuli.len();
+    // 4. gossip between friends who are together
+    if dt_h > 0.0 {
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, r) in st.residents.iter().enumerate() {
+            if r.activity == Activity::Socialise && r.trip.is_none() {
+                if let Some(p) = r.at {
+                    groups.entry(p).or_default().push(i);
+                }
+            }
+        }
+        for g in groups.values() {
+            for a in g.iter().take(6) {
+                for b in g.iter().take(6) {
+                    if a != b {
+                        let teller = st.residents[*a].clone();
+                        mind::gossip(&teller, &mut st.residents[*b], dt_h);
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Is this resident out in the open (walking somewhere on foot, or at an outdoor place)?
 fn outside(r: &Resident, places: &[Place]) -> bool {
     match &r.trip {
         Some(t) => !t.by_car,
-        None => r.at.is_some_and(|p| places[p].outdoor()) && r.activity != Activity::Sleep,
+        None => r.spot.is_some() || r.at.is_some_and(|p| places[p].outdoor()) && r.activity != Activity::Sleep,
     }
 }
 
@@ -376,6 +548,7 @@ fn set_tier(e: &mut Engine, id: u32, tier: Tier, now: f64) {
         Tier::Full => {
             let beh = match &r.trip {
                 Some(t) => Behaviour::GoTo { target: Target::Point(t.to) },
+                None if r.spot.is_some() => Behaviour::Idle,
                 None => {
                     let c = r.at.map(|p| e.population.places[p].door).unwrap_or(sim::position(r, &e.population.places, now));
                     Behaviour::Wander { center: c, radius: 14.0, pause: [3.0, 12.0] }
@@ -384,6 +557,9 @@ fn set_tier(e: &mut Engine, id: u32, tier: Tier, now: f64) {
             let foot = e.scripts.ctx.borrow().entities.iter().find(|x| x.id == b.entity).map(|x| if x.mesh.ends_with(".glb") || x.mesh.ends_with(".gltf") { 0.0 } else { x.scale[1] * 0.5 }).unwrap_or(0.9);
             let mut a = Agent::new(b.entity, profile_for(r), beh, foot);
             a.pace = 0.85 + r.personality.conscientiousness * 0.3 - (1.0 - r.needs.energy) * 0.2;
+            if r.trip.as_ref().is_some_and(|t| t.hurry) {
+                a.pace *= 2.4;
+            }
             e.nav.agents.insert(b.entity, a);
         }
         _ => {
@@ -442,14 +618,14 @@ fn sync_bodies_in(e: &mut Engine, now: f64) {
         let r = &mut e.population.residents[i];
         if let Some(t) = r.trip.as_mut() {
             let left = genesis::d2(here, t.to).sqrt();
-            let speed = if t.by_car { sim::DRIVE_MS } else { sim::WALK_MS };
+            let speed = if t.by_car { sim::DRIVE_MS } else if t.hurry { sim::WALK_MS * 2.5 } else { sim::WALK_MS };
             t.from = here;
             t.start = now;
             t.arrive = now + (left / speed / 3600.0) as f64;
             let arrived = left < 1.5 || (b.tier == Tier::Full && agent_done == Some(true) && left < 25.0);
             if arrived || (b.tier == Tier::Full && agent_done == Some(true)) {
                 // arrived (or the path failed: they find their own way in)
-                r.trip = None;
+                sim::finish_trip(r, &e.population.places);
             }
         }
     }
@@ -480,7 +656,7 @@ fn move_near(e: &mut Engine, dt: f32) {
             if d < 0.05 {
                 continue;
             }
-            let step = (sim::WALK_MS * dt).min(d);
+            let step = (sim::WALK_MS * if t.hurry { 2.5 } else { 1.0 } * dt).min(d);
             let np = [here[0] + (t.to[0] - here[0]) / d * step, here[1] + (t.to[1] - here[1]) / d * step];
             let yaw = (t.to[0] - here[0]).atan2(-(t.to[1] - here[1])).to_degrees();
             moves.push((b.entity, np, yaw));
@@ -729,6 +905,64 @@ pub fn clear_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({"removed": before - e.population.residents.len(), "residents": e.population.residents.len()}))
 }
 
+pub fn population_stimulus(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let kind = p.get("kind").and_then(|x| x.as_str()).ok_or("kind is required, e.g. gunshot, explosion, fight, accident, fire, theft, music, gift")?.to_string();
+    let at: [f32; 2] = match p.get("position").or(p.get("at")) {
+        Some(v) => {
+            let a: Vec<f32> = serde_json::from_value(v.clone()).map_err(|_| "position is [x, z] or [x, y, z]")?;
+            match a.len() {
+                2 => [a[0], a[1]],
+                3 => [a[0], a[2]],
+                _ => return Err("position is [x, z] or [x, y, z]".into()),
+            }
+        }
+        None => player_xz(e),
+    };
+    let m = mind::meaning(&kind);
+    let s = mind::Stimulus {
+        kind: kind.clone(),
+        at,
+        time: now_hours(e),
+        intensity: fnum(p, "intensity").unwrap_or(0.8).clamp(0.0, 1.0),
+        radius: fnum(p, "radius").unwrap_or(m.3).clamp(1.0, 5000.0),
+        by: p.get("by").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+    };
+    e.population.pending.push(s.clone());
+    Ok(json!({"queued": s, "threat": m.0, "someone_hurt": m.1, "feeling": m.2, "tip": "people react on the next tick; poll_events gives crowd_reaction and witness_report"}))
+}
+
+pub fn reputation(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let st = &e.population;
+    let want = p.get("district").and_then(|x| x.as_str()).map(|x| x.to_lowercase());
+    let mut by: BTreeMap<String, (f32, usize, usize, usize)> = BTreeMap::new();
+    for r in &st.residents {
+        let pl = &st.places[r.home];
+        let d = if pl.district.is_empty() { pl.plan.clone() } else { pl.district.clone() };
+        if want.as_ref().is_some_and(|w| !d.to_lowercase().contains(w.as_str())) {
+            continue;
+        }
+        let x = by.entry(d).or_default();
+        x.0 += r.opinion_of_player;
+        x.1 += 1;
+        x.2 += r.memory.iter().any(|m| m.who == "player") as usize;
+        x.3 += (r.opinion_of_player < -0.3) as usize;
+    }
+    let label = |o: f32| if o > 0.4 { "admired" } else if o > 0.12 { "liked" } else if o > -0.12 { "unknown" } else if o > -0.4 { "distrusted" } else { "feared" };
+    let mut all = (0.0, 0, 0);
+    let list: Vec<Value> = by
+        .into_iter()
+        .map(|(d, (s, n, k, h))| {
+            all.0 += s;
+            all.1 += n;
+            all.2 += k;
+            let o = s / n.max(1) as f32;
+            json!({"district": d, "opinion": (o * 100.0).round() / 100.0, "standing": label(o), "residents": n, "know_of_player": k, "hostile": h})
+        })
+        .collect();
+    let o = all.0 / all.1.max(1) as f32;
+    Ok(json!({"opinion": (o * 100.0).round() / 100.0, "standing": label(o), "know_of_player": all.2, "residents": all.1, "districts": list, "recent": st.reactions.iter().take(8).cloned().collect::<Vec<_>>()}))
+}
+
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{arr, boolean, int, num, string, Tool};
     vec![
@@ -771,6 +1005,18 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("idle_clip", "Standing clip (default idle)."))
             .returns("{settings}")
             .run(set_population),
+        Tool::new("population_stimulus", "population", "Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit(\"gunshot\", \"x,z\").")
+            .param(string("kind", "What happened.").req())
+            .param(arr("position", "[x, z] or [x, y, z] (default: the player)."))
+            .param(num("intensity", "0-1, how strong (default 0.8).").range(0.0, 1.0))
+            .param(num("radius", "Heard up to this far in metres (default by kind).").range(1.0, 5000.0))
+            .param(string("by", "Who did it: \"player\" (changes the player's reputation), a resident id, or nothing."))
+            .returns("{queued, threat, someone_hurt, feeling}")
+            .run(population_stimulus),
+        Tool::new("reputation", "population", "What residents think of the player, overall and per district: average opinion (-1 to 1), standing (feared, distrusted, unknown, liked, admired), how many remember something the player did, how many are hostile, and what crowds did recently. Opinions change with what people see and with gossip between friends.")
+            .param(string("district", "Only districts whose name contains this."))
+            .returns("{opinion, standing, know_of_player, residents, districts, recent}")
+            .run(reputation),
         Tool::new("clear_population", "population", "Remove residents: those of one plan or city, or everyone.")
             .param(string("plan", "Plan or city name (default: everyone)."))
             .returns("{removed, residents}")

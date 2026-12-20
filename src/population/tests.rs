@@ -152,7 +152,7 @@ fn trips_take_time_and_end_at_the_door() {
     assert_eq!(position(r, &places, t.arrive + 0.01), places[r.workplace.unwrap()].door);
     // an embodied walker's trip only ends when its entity arrives
     let mut q = people.iter().find(|r| r.occupation == "office worker").unwrap().clone();
-    q.trip = Some(Trip { from: [0.0, 0.0], to: [100.0, 0.0], start: 0.0, arrive: 0.01, by_car: false });
+    q.trip = Some(Trip { from: [0.0, 0.0], to: [100.0, 0.0], start: 0.0, arrive: 0.01, by_car: false, hurry: false });
     q.until = 100.0;
     step(&mut q, &places, &homes, 1.0, 0.0, true, 1);
     assert!(q.trip.is_some());
@@ -256,5 +256,120 @@ fn sleep_windows_fit_shifts() {
             let mid = if s < e { (s + e) / 2.0 } else { ((s + e + 24.0) / 2.0) % 24.0 };
             assert!(!in_window(mid, [bed, wake]), "{} {:?} sleeps {bed}-{wake}", r.occupation, r.shift);
         }
+    }
+}
+
+mod mind_tests {
+    use super::super::genesis::*;
+    use super::super::mind::*;
+    use super::super::model::*;
+    use super::town;
+
+    fn someone() -> Resident {
+        let mut r = populate(&town(), &GenOptions { seed: 2, max: 1, first_id: 1 }).remove(0);
+        r.age = 35.0;
+        r
+    }
+
+    fn st(kind: &str, at: [f32; 2], by: &str) -> Stimulus {
+        Stimulus { kind: kind.into(), at, time: 0.0, intensity: 0.9, radius: meaning(kind).3, by: by.into() }
+    }
+
+    #[test]
+    fn people_see_ahead_and_hear_all_round() {
+        let s = st("argument", [0.0, -20.0], "");
+        // facing north (towards it) sees it; facing south only hears it (argument heard to 25 m)
+        let ahead = perceive([0.0, 0.0], Some(0.0), false, false, &s);
+        let behind = perceive([0.0, 0.0], Some(std::f32::consts::PI), false, false, &s);
+        assert!(ahead > behind && behind > 0.0, "{ahead} {behind}");
+        // too far to see or hear a quiet thing; a gunshot carries
+        assert_eq!(perceive([0.0, 200.0], None, false, false, &s), 0.0);
+        assert!(perceive([0.0, 200.0], None, true, false, &st("gunshot", [0.0, -20.0], "")) > 0.0, "heard through walls");
+        // walls muffle
+        let g = st("gunshot", [0.0, -20.0], "");
+        assert!(perceive([0.0, 0.0], None, true, false, &g) < perceive([0.0, 0.0], None, false, false, &g));
+    }
+
+    #[test]
+    fn the_behaviour_tree_fits_the_person() {
+        let mut timid = someone();
+        timid.personality = Personality { openness: 0.5, conscientiousness: 0.5, extraversion: 0.2, agreeableness: 0.5, neuroticism: 0.95 };
+        let mut rng = Rng::new(1);
+        assert_eq!(choose(&timid, &st("gunshot", [0.0, 0.0], ""), 0.9, &mut rng).0, Reaction::Flee);
+        // a calm, caring person goes to help at an accident (most of the time)
+        let mut kind = someone();
+        kind.personality = Personality { openness: 0.5, conscientiousness: 0.9, extraversion: 0.5, agreeableness: 0.95, neuroticism: 0.05 };
+        kind.mood.fear = 0.0;
+        let helps = (0..40).filter(|i| choose(&kind, &st("accident", [0.0, 0.0], ""), 0.6, &mut Rng::new(*i)).0 == Reaction::Help).count();
+        assert!(helps > 15, "{helps}/40 helped");
+        // music draws people who like company, and nobody flees from it
+        let enjoy = (0..40).map(|i| choose(&kind, &st("music", [0.0, 0.0], ""), 0.6, &mut Rng::new(i)).0).collect::<Vec<_>>();
+        assert!(enjoy.contains(&Reaction::Enjoy) && !enjoy.contains(&Reaction::Flee));
+        // serious things get reported by the conscientious
+        let reports = (0..40).filter(|i| choose(&kind, &st("gunshot", [0.0, 0.0], ""), 0.9, &mut Rng::new(*i)).1).count();
+        assert!(reports > 15, "{reports}");
+    }
+
+    #[test]
+    fn what_the_player_does_shapes_their_reputation_and_spreads() {
+        let mut a = someone();
+        a.personality.agreeableness = 0.2;
+        assert!(feel(&mut a, &st("fight", [0.0, 0.0], "player"), 0.8, 0, 12.0));
+        assert!(a.opinion_of_player < -0.2 && a.mood.fear > 0.0 && a.mood.anger > 0.0);
+        assert_eq!(a.memory.len(), 1);
+        assert_eq!(a.memory[0].who, "player");
+        // the same event seen again is one memory, not two
+        feel(&mut a, &st("fight", [0.0, 0.0], "player"), 0.9, 0, 12.05);
+        assert_eq!(a.memory.len(), 1);
+        // a gift makes them like the player more
+        let mut c = someone();
+        feel(&mut c, &st("gift", [0.0, 0.0], "player"), 1.0, 0, 12.0);
+        assert!(c.opinion_of_player > 0.3);
+        // gossip: a friend who heard about the fight thinks less of the player
+        let mut b = someone();
+        b.id = 99;
+        b.relations.push(Relation { id: a.id, kind: "friend".into(), affinity: 0.8 });
+        let before = b.opinion_of_player;
+        for _ in 0..8 {
+            gossip(&a, &mut b, 0.5);
+        }
+        assert!(b.opinion_of_player < before - 0.05, "{} -> {}", before, b.opinion_of_player);
+        // strangers don't pass it on
+        let mut d = someone();
+        d.id = 100;
+        gossip(&a, &mut d, 1.0);
+        assert_eq!(d.opinion_of_player, 0.0);
+    }
+
+    #[test]
+    fn flee_and_watch_spots() {
+        let p = away([0.0, 0.0], [10.0, 0.0], 50.0);
+        assert!((p[0] + 50.0).abs() < 1e-3 && p[1].abs() < 1e-3);
+        let w = short_of([0.0, 0.0], [30.0, 0.0], 10.0);
+        assert!((w[0] - 20.0).abs() < 1e-3);
+        assert_eq!(short_of([0.0, 0.0], [5.0, 0.0], 10.0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn fleeing_people_run_then_go_home_from_where_they_stopped() {
+        use super::super::sim::*;
+        let places = town();
+        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1 }).remove(0);
+        let homes = std::collections::HashMap::from([(r.id, r.home)]);
+        r.trip = None;
+        r.spot = None;
+        r.at = Some(r.home);
+        let start = position(&r, &places, 10.0);
+        let to = away(start, [start[0] + 5.0, start[1]], 80.0);
+        go_to_spot(&mut r, &places, 10.0, to, true, 10.3);
+        let t = r.trip.clone().unwrap();
+        assert!(t.hurry && (t.arrive - t.start) * 3600.0 < 80.0 / WALK_MS as f64);
+        step(&mut r, &places, &homes, t.arrive + 0.001, 0.0, false, 1);
+        assert_eq!(position(&r, &places, t.arrive + 0.001), to, "stands where they ran to");
+        r.mood.fear = 0.9;
+        step(&mut r, &places, &homes, 10.31, 0.0, false, 1);
+        let back = r.trip.clone().expect("walks off again");
+        assert_eq!(back.from, to, "from the spot, not teleported to a door");
+        assert_eq!(r.activity, Activity::Home, "scared people go home");
     }
 }

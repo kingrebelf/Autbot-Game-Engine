@@ -233,6 +233,9 @@ pub struct Trip {
     pub start: f64,
     pub arrive: f64,
     pub by_car: bool,
+    /// running (fleeing, rushing to help)
+    #[serde(default)]
+    pub hurry: bool,
 }
 
 impl Trip {
@@ -289,6 +292,9 @@ pub struct Resident {
     pub plan_day: i64,
     #[serde(default)]
     pub status: Status,
+    /// where they stand when out in the open away from a door (after fleeing or going to watch something)
+    #[serde(default)]
+    pub spot: Option<[f32; 2]>,
 }
 
 /// How much detail a resident is simulated in, by distance from the player.
