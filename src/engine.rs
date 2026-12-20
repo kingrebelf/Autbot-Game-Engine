@@ -135,7 +135,7 @@ pub struct Engine {
     tod_exact: f64,
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
-    rigid: HashMap<u32, RigidState>,
+    pub(crate) rigid: HashMap<u32, RigidState>,
     /// One rigid-body simulation per body that has dynamic entities.
     sims: HashMap<usize, crate::rigid::Sim>,
     pub archetypes: Vec<Archetype>,
@@ -146,7 +146,7 @@ pub struct Engine {
     pub renderer: Renderer,
     pub player: Player,
     pub scripts: Scripts,
-    script_inited: HashSet<String>,
+    pub(crate) script_inited: HashSet<String>,
     pub console: Console,
     pub admin: bool,
     pub time: f64,
@@ -168,6 +168,8 @@ pub struct Engine {
     mesh_failures: HashMap<String, String>,
     /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
     pub agent: crate::agent::AgentState,
+    /// The change journal: undo, redo, transactions, workspaces (editor/mod.rs).
+    pub editor: crate::editor::Editor,
     /// Help overlay and pause menu (see ui.rs).
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
@@ -203,7 +205,7 @@ pub struct Engine {
 }
 
 #[derive(Default, Clone)]
-struct RigidState {
+pub(crate) struct RigidState {
     pos: [f32; 3],
     still: f64,
     asleep: bool,
@@ -350,6 +352,7 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            editor: Default::default(),
             anims: Default::default(),
             vehicles: Default::default(),
             particles: Default::default(),
@@ -4121,6 +4124,7 @@ planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
+undo [n] | redo [n] | history [n]   take back or redo changes to the world (Ctrl+Z / Ctrl+Y), list the journal
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file

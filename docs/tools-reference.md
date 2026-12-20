@@ -555,7 +555,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1772,4 +1772,155 @@ Every entity with a light, and how many lights shade the current frame.
 No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
+
+## editing
+
+### `undo`
+
+Undo the last change (a tool call that changed the world, a whole batch, or a whole committed transaction), or the last `steps` steps. With `author`, only that author's changes are undone, and it refuses when a later change by someone else touched the same things (unless `force`). Ctrl+Z in the game window and the console command `undo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to undo (default 1). Range 1 to 1000. |
+| `author` | string | no | Only undo changes made by this author (an `_agent` name, or "player"). |
+| `force` | boolean | no | With author: undo even if later changes by others touched the same things (their edits to those things are lost). |
+
+Returns: `{undone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `redo`
+
+Redo what undo took back, most recent first. Any new change clears what can be redone. Ctrl+Y (or Ctrl+Shift+Z) and the console command `redo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to redo (default 1). Range 1 to 1000. |
+
+Returns: `{redone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `history`
+
+The change journal, newest first: every tool call that changed the world, with its author, workspace, transaction and what it changed. With `seq`, one change in full (its parameters and each thing before and after).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `limit` | integer | no | Most changes to list (default 50). Range 1 to 10000. |
+| `author` | string | no | Only changes by this author. |
+| `workspace` | string | no | Only changes in this workspace. |
+| `seq` | integer | no | Return this one change in full. Minimum 1. |
+
+Returns: `{changes: [{seq, tool, author, workspace?, transaction?, time, status, summary, keys}], can_undo, can_redo, last_seq, bytes, evicted, open_transactions} or {change}`
+
+### `journal_config`
+
+Settings of the change journal: turn it off or on, change how many changes and how much memory it keeps (oldest changes are dropped first), or clear it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Record changes (default true). |
+| `max_changes` | integer | no | Most changes kept, undone ones included (default 500). Range 1 to 100000. |
+| `max_mb` | integer | no | Most memory the journal may use, estimated, in MB (default 256). Range 1 to 16384. |
+| `clear` | boolean | no | Forget every change (nothing can be undone afterwards). |
+
+Returns: `{enabled, max_changes, max_mb, changes, bytes}`
+
+### `begin_transaction`
+
+Start a transaction for the calling author (`_agent`): the changes they make until commit_transaction undo as one step, and abort_transaction reverts them all. One open transaction per author.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | What the transaction does, e.g. 'build the harbour'. |
+
+Returns: `{transaction, name, author}`
+
+### `commit_transaction`
+
+Close the calling author's open transaction. Its changes stay and undo as one step.
+
+No parameters.
+
+Returns: `{transaction, name, changes}`
+
+### `abort_transaction`
+
+Revert everything the calling author's open transaction changed and close it. Refuses when later changes by others touched the same things, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `force` | boolean | no | Abort even if others changed the same things since (their edits to those things are lost). |
+
+Returns: `{transaction, name, reverted}`
+
+### `rollback_changes`
+
+Revert just some changes out of order: everything by one author, in one workspace, in one transaction, or since a seq (filters combine). Changes by others are kept. If a later change by someone else touched the same entity, terrain edit, script or setting, nothing is reverted and the conflicts are listed; pass partial to revert the rest, or force to revert anyway. The rollback is itself a change, so undo takes it back.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `author` | string | no | Changes by this author. |
+| `workspace` | string | no | Changes in this workspace. |
+| `transaction` | integer | no | Changes in this transaction (its id from begin_transaction or history). Minimum 1. |
+| `since_seq` | integer | no | Changes with this seq or later. Minimum 1. |
+| `force` | boolean | no | Revert conflicting things too (later edits by others to them are lost). |
+| `partial` | boolean | no | Leave conflicting things as they are and revert the rest. |
+
+Returns: `{ok, reverted: [seq], change?, conflicts: [{key, change, later, later_author}]}`
+
+### `workspace_create`
+
+Create a workspace: a named branch of one agent's work. Changes by its owner are tagged with it (the owner's newest open workspace is used when a call passes no `_workspace`). With a region and claim: true, edits inside the region by other authors are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `owner` | string | no | Owner (default: the calling `_agent`). |
+| `region` | object | no | Area of the world: {x, z, radius} or {min: [x, z], max: [x, z]} in the site frame. |
+| `claim` | boolean | no | Claim the region at once (needs region). |
+| `description` | string | no | What the workspace is for. |
+
+Returns: `{workspace}`
+
+### `workspace_list`
+
+Every workspace with its owner, region and claim, its changes (active, accepted, reverted), who made them, and conflicts: things its changes touched that later changes outside it touched too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open_only` | boolean | no | Leave out merged workspaces. |
+
+Returns: `{workspaces: [{name, owner, region, claimed, status, changes, authors, conflicts}]}`
+
+### `workspace_claim`
+
+Claim a workspace's region (optionally giving a new region): edits inside it by other authors are refused unless they pass `_workspace` with its name. Only the owner can claim, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `region` | object | no | New region: {x, z, radius} or {min: [x, z], max: [x, z]}. |
+| `force` | boolean | no | Claim although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_release`
+
+Release a workspace's claim: others may edit its region again. The workspace and its changes stay.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Release although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_merge`
+
+Accept a workspace's work: its changes are marked accepted (rollback_changes {workspace} no longer reverts them; undo still can), its claim is released and it is closed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Merge although you are not the owner. |
+
+Returns: `{workspace, accepted}`
 

@@ -32,6 +32,7 @@ Every control, the menu, and every console command.
 | `F5` / `F9` | quicksave / quickload (see [SAVES.md](SAVES.md)) |
 | `F11` | fullscreen on / off |
 | `` ` `` (backtick) or `T` | console; Enter runs a command, `Esc` closes it |
+| `Ctrl+Z` / `Ctrl+Y` | undo / redo the last change to the world (`Ctrl+Shift+Z` also redoes); see [EDITING.md](EDITING.md) |
 
 Every key can be rebound and a gamepad works too: see [INPUT.md](INPUT.md) (console: `bindings`, `bind jump key:space pad:a`).
 

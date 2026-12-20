@@ -49,6 +49,7 @@ mod nav;
 mod maps;
 mod navmap_api;
 mod destruction;
+mod editor;
 mod earth;
 mod savegame;
 mod input;
@@ -1035,7 +1036,7 @@ impl WinState {
     /// Run a console command typed or triggered by the player; remember setting changes.
     fn player_command(&mut self, line: &str) {
         let before = self.engine.settings.user_subset();
-        match self.engine.exec(line) {
+        match crate::editor::player_command(&mut self.engine, line) {
             Ok(s) if !s.is_empty() => self.engine.console.print(s),
             Err(e) => self.engine.console.print(format!("error: {e}")),
             _ => {}
@@ -1302,6 +1303,13 @@ impl App {
                 st.engine.input_raw.clear();
                 st.set_capture(false);
             }
+            return;
+        }
+        // Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo (the change journal, editor/mod.rs)
+        let held = |k: &str| st.engine.input_raw.held.contains_key(k);
+        if pressed && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && (held("key:controlleft") || held("key:controlright")) {
+            let shift = held("key:shiftleft") || held("key:shiftright");
+            crate::editor::keyboard(&mut st.engine, code == KeyCode::KeyY || shift);
             return;
         }
         let src = format!("key:{}", format!("{code:?}").to_ascii_lowercase());

@@ -240,11 +240,14 @@ pub struct Tool {
     pub images: bool,
     pub returns: &'static str,
     pub handler: Handler,
+    /// Whether successful calls change the world and are journaled for undo (see editor/mod.rs);
+    /// `None` = decided by the tool's name (`editor::mutates`).
+    pub edits: Option<bool>,
 }
 
 impl Tool {
     pub fn new(name: &'static str, category: &'static str, doc: &'static str) -> Self {
-        Tool { name, alias: "", category, doc, params: vec![], open: false, images: false, returns: "", handler: Handler::Core }
+        Tool { name, alias: "", category, doc, params: vec![], open: false, images: false, returns: "", handler: Handler::Core, edits: None }
     }
     pub fn alias(mut self, a: &'static str) -> Self {
         self.alias = a;
@@ -268,6 +271,17 @@ impl Tool {
     }
     pub fn returns(mut self, r: &'static str) -> Self {
         self.returns = r;
+        self
+    }
+    /// Journal this tool's changes (undo, history), whatever its name.
+    #[allow(dead_code)]
+    pub fn edits(mut self) -> Self {
+        self.edits = Some(true);
+        self
+    }
+    /// Never journal this tool.
+    pub fn read_only(mut self) -> Self {
+        self.edits = Some(false);
         self
     }
     pub fn run(mut self, f: RunFn) -> Self {
@@ -392,14 +406,20 @@ fn place_params() -> Vec<Param> {
 
 pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcError> {
     let tool = find(method).ok_or_else(|| unknown(method))?;
+    // `_agent` and `_workspace` (author and workspace for the change journal) are accepted by every tool
+    let stripped = crate::editor::strip_meta(params).map_err(|m| RpcError::invalid_params(format!("{method}: {m}")))?;
+    let (params, meta) = match &stripped {
+        Some((p, m)) => (p, m.clone()),
+        None => (params, Default::default()),
+    };
     tool.validate(params).map_err(RpcError::invalid_params)?;
     let null_obj = json!({});
     let params = if params.is_null() { &null_obj } else { params };
-    let r = match tool.handler {
+    let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
         Handler::Core => e.api(tool.core_method(), params),
         Handler::Run(f) => f(e, params),
         Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
-    };
+    });
     if let Ok(v) = &r {
         crate::agent::after_call(e, tool, v);
     }
@@ -411,6 +431,14 @@ pub fn handle(e: &mut Engine, req: ApiRequest) {
     let ApiRequest { method, params, reply } = req;
     if let Some(tool) = find(&method)
         && let Handler::Deferred(f) = tool.handler {
+            let params = match crate::editor::strip_meta(&params) {
+                Ok(Some((p, _))) => p,
+                Ok(None) => params,
+                Err(m) => {
+                    let _ = reply.send(Err(RpcError::invalid_params(format!("{method}: {m}"))));
+                    return;
+                }
+            };
             match tool.validate(&params) {
                 Ok(()) => f(e, &params, reply),
                 Err(m) => {
@@ -768,7 +796,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -974,6 +1002,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::editor::tools());
     v
 }
 

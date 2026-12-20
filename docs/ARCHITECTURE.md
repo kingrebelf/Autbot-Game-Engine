@@ -99,6 +99,7 @@ flowchart TB
 | `src/engine.rs` | 2,310 | `Engine`: owns everything, runs `update`, builds the per-frame data, implements the console commands and the core tools. |
 | `src/tools.rs` | 930 | The tool registry: names, parameters, validation, descriptions. Everything an agent can call is listed here once. |
 | `src/agent.rs` | 1,820 | Agent tools built on the core: queries and bulk edits, batch, raycast, site search, camera paths, stepping and play-tests, recording, events, profiling, linting, scene diff. |
+| `src/editor/` | 2,300 | Change journal: every mutating tool call recorded with author, workspace and before/after; undo/redo, transactions, rollback, workspaces with region claims. Hooked into `tools::call`. See [EDITING.md](EDITING.md). |
 | `src/api.rs` | 480 | HTTP server threads, request envelope and error codes, the blocking client used by `call` and `mcp`. |
 | `src/mcp.rs` | 440 | MCP server on stdio. |
 | `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
@@ -276,6 +277,12 @@ shape and handler. Five things read it, so they cannot drift apart:
 
 The player's console (`Engine::exec`) is a separate, smaller command language; the `command` tool runs a
 console line.
+
+Every call goes through `tools::call`, which takes off the optional `_agent` and `_workspace` parameters,
+validates, and runs the tool through `editor::run_tool`. For a tool that changes the world (its `edits` flag, or
+its name: `spawn_*`, `set_*`, `edit_*`, `batch`...) the editor captures entity fingerprints, terrain edits,
+scripts and settings before and after the outermost call and records only what changed in the journal
+([EDITING.md](EDITING.md)). Nested calls (inside `batch`) belong to the outer call.
 
 ## Tests
 
