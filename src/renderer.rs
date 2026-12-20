@@ -258,6 +258,7 @@ pub const MAX_LIGHTS: usize = 64;
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
 
+#[derive(Clone, Copy)]
 pub struct EntityDraw {
     pub mesh: MeshRange,
     pub gpu: EntGpu,

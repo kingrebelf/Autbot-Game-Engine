@@ -144,21 +144,27 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
     } else {
         keyed.sort_unstable();
     }
-    // take the kept entities out in order (each moved once)
-    let mut slots: Vec<Option<EntityDraw>> = ents.into_iter().map(Some).collect();
-    let mut out = Vec::with_capacity(keyed.len());
-    let mut bounds = Vec::with_capacity(keyed.len());
-    for &(_, _, _, _, i) in &keyed {
-        let mut e = slots[i as usize].take().expect("each entity is kept once");
+    // take the kept entities out in that order, the dissolve written into each (on the frame pool when many: the
+    // reads jump about memory)
+    let take = |&(_, _, _, _, i): &(u32, u32, i32, u32, u32)| {
+        let mut e = ents[i as usize];
         let (b, dissolve) = measured[i as usize];
         // (the model matrix's w row is never used for an affine transform: column 0's w carries the dissolve)
         e.gpu.model[0][3] = dissolve;
-        stats.fading += (dissolve > 0.0) as u32;
+        (e, b)
+    };
+    let (out, bounds): (Vec<EntityDraw>, Vec<EntBound>) = if keyed.len() > 16384 {
+        use rayon::prelude::*;
+        crate::engine::frame_pool().install(|| keyed.par_iter().with_min_len(4096).map(take).unzip())
+    } else {
+        keyed.iter().map(take).unzip()
+    };
+    for &(fading, _, _, _, i) in &keyed {
+        stats.fading += fading;
+        let b = measured[i as usize].0;
         for k in 0..3 {
             stats.shadow_casters[k] += ((b.shadow >> k) & 1) as u32;
         }
-        out.push(e);
-        bounds.push(b);
     }
     stats.selected = out.len() as u32;
     Selection { ents: out, bounds, stats }
@@ -579,6 +585,18 @@ mod tests {
         assert_eq!(instance_capacity(16384, 100_000, MAX_INSTANCES), Some(131072));
         assert_eq!(instance_capacity(16384, 5_000_000, MAX_INSTANCES), Some(MAX_INSTANCES));
         assert_eq!(instance_capacity(MAX_INSTANCES, 5_000_000, MAX_INSTANCES), None, "at the ceiling the rest are not drawn");
+    }
+
+    /// How long the selection takes for a city's worth of instances (run with --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn select_timing_100k() {
+        let v: Vec<EntityDraw> = (0..100_000).map(|i| ent(i % 40, 0.87, [(i % 316) as f32 * 6.3 - 1000.0, -100.0, (i / 316) as f32 * 6.3 - 1000.0], 1.0)).collect();
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let s = select(v.clone(), &sel(1.5, 131_072));
+            println!("select 100k: {:.2} ms, kept {}", t.elapsed().as_secs_f64() * 1000.0, s.ents.len());
+        }
     }
 
     #[test]
