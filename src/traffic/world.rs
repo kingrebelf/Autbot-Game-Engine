@@ -793,7 +793,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 mask |= 1 << vl::F_SIGNAL_R;
             }
         }
-        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32] } });
+        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } });
         n += 1;
     }
     m.sim.stats.far_drawn = n;
