@@ -174,6 +174,8 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 
+![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
+
 ## Console commands
 
 Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
