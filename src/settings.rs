@@ -49,6 +49,8 @@ pub struct Settings {
     pub player_gravity_scale: f32,
     /// Air and water slow moving things down (terminal velocity, decaying low orbits).
     pub air_drag: bool,
+    /// master switch for foot IK on entities with foot_ik (ik.rs)
+    pub foot_ik: bool,
     pub fog_density: f32,
     pub fog_falloff: f32,
     /// How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus, 1 overcast.
@@ -245,6 +247,7 @@ impl Default for Settings {
             gravity_scale: 1.0,
             player_gravity_scale: 2.0,
             air_drag: true,
+            foot_ik: true,
             fog_density: 0.00005,
             fog_falloff: 0.0018,
             cloud_cover: 0.35,
@@ -589,6 +592,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gravity_scale", 0.0, 100.0, "x", Scope::World, "Multiplier on all gravity. 1 = what the masses of the bodies give."),
     info("player_gravity_scale", 0.0, 100.0, "x", Scope::World, "Extra multiplier on gravity for the walking player: 2 gives firm arcade jumps (default), 1 is realistic."),
     info("air_drag", 0.0, 1.0, "", Scope::World, "Air and water slow moving things down: terminal velocity when falling, low orbits decay. false = no drag from air (water still resists)."),
+    info("foot_ik", 0.0, 1.0, "", Scope::World, "Foot IK for entities that ask for it (entity field foot_ik): feet stand on the ground and props under them, turned to the slope, hips lowered, no foot sliding. false turns it off everywhere."),
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),

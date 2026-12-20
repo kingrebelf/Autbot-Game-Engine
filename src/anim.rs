@@ -87,6 +87,7 @@ struct Morph {
     dn: [f32; 3],
 }
 
+#[derive(Clone)]
 pub struct Model {
     /// vertices in bind space (positions and normals before any bone moves them)
     pub rest: Mesh,
@@ -106,7 +107,7 @@ pub struct Model {
     /// sorted by vertex; `morph_ofs[v]..morph_ofs[v + 1]` are vertex v's (empty without morph targets)
     morphs: Vec<Morph>,
     morph_ofs: Vec<u32>,
-    /// glTF node names ("" for unnamed nodes), one per node (see animgraph for name lookup)
+    /// glTF node names ("" for unnamed nodes), one per node (animgraph bone masks, IK and retargeting)
     pub names: Vec<String>,
 }
 
@@ -159,7 +160,34 @@ impl Channel {
     }
 }
 
+impl Clip {
+    /// A clip from baked tracks sampled at `times`: rotations and translations per node (retarget.rs).
+    pub fn baked(name: String, times: Vec<f32>, rotations: Vec<(usize, Vec<Quat>)>, translations: Vec<(usize, Vec<Vec3>)>) -> Clip {
+        let duration = times.last().copied().unwrap_or(0.0);
+        let mut channels = vec![];
+        for (node, v) in rotations {
+            channels.push(Channel { node, path: Path::R, step: false, times: times.clone(), values: v.iter().map(|q| q.to_array()).collect(), weights: vec![], wbase: 0, wn: 0 });
+        }
+        for (node, v) in translations {
+            channels.push(Channel { node, path: Path::T, step: false, times: times.clone(), values: v.iter().map(|p| [p.x, p.y, p.z, 0.0]).collect(), weights: vec![], wbase: 0, wn: 0 });
+        }
+        Clip { name, duration, channels }
+    }
+}
+
 impl Model {
+    /// Node names, parents and rest pose (for IK and retargeting).
+    pub fn skeleton(&self) -> crate::skeleton::Skeleton {
+        let mut names = self.names.clone();
+        names.resize(self.parents.len(), String::new());
+        crate::skeleton::Skeleton::new(names, self.parents.clone(), self.rest_pose.clone())
+    }
+
+    /// The same model with other clips (a retargeted set, see retarget.rs).
+    pub fn with_clips(&self, clips: Vec<Clip>) -> Model {
+        Model { clips, ..self.clone() }
+    }
+
     pub fn clip(&self, name: &str) -> Option<usize> {
         self.clips.iter().position(|c| c.name == name)
     }
@@ -615,6 +643,10 @@ pub struct Inst {
     pub graph: Option<Box<crate::animgraph::GraphInst>>,
     /// The `anim_graph` value the graph was built from (rebuilt when the entity's field changes).
     pub graph_src: Value,
+    /// the model key (mesh, or retargeted model) the graph was compiled against
+    pub graph_key: String,
+    /// seconds since IK last ran on it (animation level of detail skips frames)
+    ik_dt: f32,
 }
 
 /// Every animated entity and the models they use.
@@ -636,6 +668,8 @@ pub struct Anims {
     pub wanted: std::collections::HashSet<u32>,
     /// named animation graphs and graphs made ready for models (see animgraph)
     pub library: crate::animgraph::Library,
+    /// inverse kinematics state (ik.rs)
+    pub ik: crate::ik::IkWorld,
 }
 
 impl Anims {
@@ -652,7 +686,7 @@ impl Anims {
     }
 
     pub fn add(&mut self, id: u32, mesh: &str, range: crate::renderer::MeshRange) {
-        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false, morph_set: vec![], pose: vec![], graph: None, graph_src: Value::Null });
+        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false, morph_set: vec![], pose: vec![], graph: None, graph_src: Value::Null, graph_key: String::new(), ik_dt: 0.0 });
     }
 
     /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.
@@ -778,6 +812,14 @@ impl Anims {
         Some((self.inst.get(&id)?.range, &self.scratch))
     }
 
+    /// Skin one entity's vertices for a pose on the CPU (no morph weights).
+    #[cfg(test)]
+    pub fn skin_pose(&mut self, id: u32, model: &Model, pose: &[Trs]) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+        let range = self.inst.get(&id)?.range;
+        model.skin(pose, &mut self.scratch);
+        Some((range, &self.scratch))
+    }
+
     pub fn state(&self, id: u32, model: &Model) -> Value {
         match self.inst.get(&id) {
             Some(i) => json!({
@@ -841,8 +883,10 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
 /// target weights (`morph`, one per target as from [`Anims::morph`]; empty: none): on the GPU, only its bone
 /// palette and weights are uploaded; on the CPU fallback, its skinned vertices.
 pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs], morph: &[f32]) {
+    // (nothing plays, no graph and no IK at work: this pose stays until something changes)
+    let ik = e.anims.ik.ents.contains_key(&id);
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
-    i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none();
+    i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none() && !ik;
     let range = i.range;
     if e.renderer.skin.has(id) {
         model.palette(pose, &mut e.anims.palette);
@@ -859,14 +903,14 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
-    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields)> = e
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String)> = e
         .scripts
         .ctx
         .borrow()
         .entities
         .iter()
         .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id)))
-        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id))))
+        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone()))
         .collect();
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
@@ -875,6 +919,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         e.anims.remove(id);
         e.anims.wanted.remove(&id);
         e.renderer.skin.unregister(id);
+        crate::ik::forget(&mut e.anims.ik, id);
     }
     // GPU skinning, unless it is turned off or the entity vertex buffer is too big to bind
     let gpu = e.settings.gpu_skinning && e.renderer.gpu_skinning_ok();
@@ -889,7 +934,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
     let mut graphs = crate::animgraph::FrameOut::default();
-    for (id, mesh, clip, speed, once, fields) in list {
+    for (id, mesh, clip, speed, once, fields, source) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -922,9 +967,25 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || model.gpu_source(), range);
             e.anims.inst.get_mut(&id).unwrap().rested = false;
         }
+        // clips from another model, retargeted onto this one (retarget.rs); the graph and IK use it too
+        let (model, model_key) = if source.is_empty() {
+            (model, mesh.clone())
+        } else {
+            let key = crate::retarget::key(&mesh, &source);
+            let fresh = !e.anims.models.contains_key(&key);
+            match crate::retarget::model_for(e, &mesh, &source) {
+                Ok(m) => (m, key),
+                Err(err) => {
+                    if fresh {
+                        e.console.print(format!("animation_source {source} on {mesh} failed: {err}"));
+                    }
+                    (model, mesh.clone())
+                }
+            }
+        };
         // 1. the pose: the entity's animation graph (which runs every frame: its states, events and root
         // motion stay exact), or else its plain clip, whose clock advances every frame
-        if !crate::animgraph::drive(e, id, &mesh, &model, fields, dt, &mut graphs) {
+        if !crate::animgraph::drive(e, id, &model_key, &model, fields, dt, &mut graphs) {
             if !clip.is_empty() && model.clip(&clip).is_none() && first {
                 e.console.print(format!("{mesh} has no clip '{clip}' (list_animations)"));
             }
@@ -932,12 +993,18 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
                 finished.push(json!({"id": id, "clip": clip}));
             }
         }
-        // 2. level of detail: far and unseen entities are posed less often (the rest is skipped when not due)
+        // 2. level of detail: far and unseen entities are posed less often; IK and skinning are skipped when
+        // not due (IK gets the time since it last ran)
+        if let Some(i) = e.anims.inst.get_mut(&id) {
+            i.ik_dt += dt;
+        }
         if !due(e, id) {
             continue;
         }
-        let Some(pose) = e.anims.pose(id, &model) else { continue };
-        // 3. (pose post-processing such as IK goes here: it changes `pose`)
+        let Some(mut pose) = e.anims.pose(id, &model) else { continue };
+        // 3. post-processing: inverse kinematics (ik.rs) on the decided pose
+        let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
+        crate::ik::apply(e, id, &model, &mut pose, ik_dt);
         // 4. skinning: GPU palette, or CPU fallback
         let morph = e.anims.morph(id, &model);
         upload_pose(e, id, &model, &pose, &morph);
@@ -956,20 +1023,20 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
 }
 
 fn model_of(e: &mut crate::engine::Engine, p: &Value) -> Result<(Option<u32>, String, Arc<Model>), String> {
-    let (id, mesh) = match (p.get("id").and_then(|v| v.as_u64()), p.get("mesh").and_then(|v| v.as_str())) {
+    let (id, mesh, source) = match (p.get("id").and_then(|v| v.as_u64()), p.get("mesh").and_then(|v| v.as_str())) {
         (Some(id), _) => {
             let c = e.scripts.ctx.borrow();
             let x = c.entities.iter().find(|x| x.id == id as u32).ok_or(format!("no entity {id}"))?;
-            (Some(id as u32), x.mesh.clone())
+            (Some(id as u32), x.mesh.clone(), x.animation_source.clone())
         }
-        (None, Some(m)) => (None, m.to_string()),
+        (None, Some(m)) => (None, m.to_string(), String::new()),
         _ => return Err("pass id or mesh".into()),
     };
     if !is_model(&mesh) {
         return Err(format!("'{mesh}' is not a glTF model: only .gltf and .glb models have animations"));
     }
     crate::agent::check_path(&mesh, None)?;
-    let m = e.anims.model(&mesh)?;
+    let m = if source.is_empty() { e.anims.model(&mesh)? } else { crate::retarget::model_for(e, &mesh, &source)? };
     Ok((id, mesh, m))
 }
 

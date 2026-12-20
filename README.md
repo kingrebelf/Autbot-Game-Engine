@@ -209,6 +209,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
+| plant characters' feet on slopes, reach for things, play one character's clips on another | [docs/IK.md](docs/IK.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
@@ -236,7 +237,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 381 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 386 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
