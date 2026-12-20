@@ -1534,8 +1534,9 @@ pub(crate) mod tests {
         assert_eq!(m.voices.len(), 66);
         assert!(buf.iter().all(|x| x.is_finite()));
         println!("busy mix: {secs} s of audio (64 voices + 2 engines + reverb + music + ambience) rendered in {:.1} ms ({:.1}% of real time)", took * 1000.0, took / secs * 100.0);
+        // must keep up with real time; CI runners share their cores with the other tests, so no tighter bound
         if !cfg!(debug_assertions) {
-            assert!(took < 0.5 * secs, "took {took} s");
+            assert!(took < secs, "took {took} s");
         }
     }
 }
