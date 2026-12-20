@@ -335,6 +335,28 @@ the difference is the CPU recording the ray-tracing work, which is the next thin
 by default where the GPU has it. Not done yet: shadows from local lights, ray-traced reflections beyond puddles,
 DLSS Ray Reconstruction and frame generation, skin and hair shading, HDR display output.
 
+## A persistent, streamed world
+
+The planet is cut into 256 m cells. Things in far cells are put away (in memory, then on disk) and come back as you
+approach, sooner the faster you travel, so a whole planet of towns costs only what is near the camera: 50,000 objects
+over 20 km went from 27 ms of CPU a frame to 1.8 ms. Saves keep every change. See [WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
+
+![All 20,000 objects live (left) and streamed by cell (right)](docs/images/world/streaming_on_off.jpg)
+
+What happens while nobody looks is worked out from the clock: damage a storefront, leave town, skip three days and
+come back, and it has been boarded up and is being repaired, the litter swept away. Watching it live gives the same
+result. Rooms and furniture of a building load only within 80 m of it.
+
+![A damaged storefront (left) and the same place three days later (right)](docs/images/world/storefront_days.jpg)
+
+Terrain edits are no longer capped at 128: a spatial grid on the CPU and GPU lets a town use one per plot and road
+(65,536). Entities are drawn by size on screen instead of the nearest 16,384, so far towers stay while small props
+thin out, and adding a model while playing no longer stalls the game (170 ms to 0.04 ms).
+See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMANCE.md#entities-at-city-scale).
+
+![2,025 terrain edits terracing a hillside](docs/images/world/terrain_edits.jpg)
+![100,000 cubes and 12 towers: the nearest 16,384 (left) against drawing by size (right)](docs/images/world/entity_budget.jpg)
+
 ## Cinematics and voice
 
 Cutscenes are timelines of cameras with real lenses (focal length, sensor, aperture and focus), a cut track
