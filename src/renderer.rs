@@ -2903,8 +2903,21 @@ impl Renderer {
                 vec![]
             };
             let baked: std::collections::HashSet<u32> = vc_jobs.iter().map(|j| j[0]).collect();
+            // Entities in the TLAS: those that cast a cascade shadow (big enough on screen and in their cascade, see
+            // ent_draw::select) or stand within the plants' reach, the largest on screen first and at most
+            // RT_ENTITY_BUDGET, so a dense city cannot crowd the plants and terrain out of the TLAS.
             let ents: Vec<crate::raytrace::EntInst> = if on {
-                f.entities.iter().map(|e| crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }).collect()
+                let reach = f.globals.rt[1];
+                let n = f.entities.len().min(f.entity_bounds.len());
+                let near: Vec<usize> = (0..n).filter(|&i| f.entity_bounds[i].shadow != 0 || Vec3::new(f.entities[i].gpu.model[3][0], f.entities[i].gpu.model[3][1], f.entities[i].gpu.model[3][2]).length() - f.entity_bounds[i].radius.min(1e6) < reach).collect();
+                let cand: Vec<crate::ent_draw::EntBound> = near.iter().map(|&i| f.entity_bounds[i]).collect();
+                crate::ent_draw::largest_first(&cand, crate::raytrace::RT_ENTITY_BUDGET)
+                    .into_iter()
+                    .map(|k| {
+                        let e = &f.entities[near[k]];
+                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }
+                    })
+                    .collect()
             } else {
                 vec![]
             };

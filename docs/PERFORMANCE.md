@@ -206,3 +206,8 @@ one glTF mesh took 170 ms before and 0.03 ms after.
 `entity_bounds` (radius, projected pixels, shadow cascades) in the same order. A pass with its own smaller budget,
 such as a ray-tracing TLAS, takes `ent_draw::largest_first(entity_bounds, n)`.
 
+
+**Ray tracing.** The TLAS takes the entities that cast a cascade shadow or stand within `rt_distance`, the largest on
+screen first, at most 65,536 (`raytrace::RT_ENTITY_BUDGET`), so a dense city cannot crowd plants and terrain out of
+its 262,144 instances. The mesh arena keeps CPU copies of the meshes only when ray tracing is on (the BLAS builder
+reads the triangles to leave cut-out leaves out), and a growth or a freed range rebuilds the entity BLASes.
