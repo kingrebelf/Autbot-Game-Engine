@@ -1274,15 +1274,17 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. |
-| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only). |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
+| `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
-Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}`
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}`
 
 ### `vehicle_info`
 
@@ -1294,7 +1296,7 @@ What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, whic
 
 ### `vehicle_state`
 
-Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).
+Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1367,6 +1369,56 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 The active vehicle physics profile and every profile with its settings.
 
 No parameters.
+
+### `vehicle_levels`
+
+Vehicle simulation levels: full (soft body), rigid (one rigid body with suspension, tyres and drivetrain), light (kinematic car on a path) and abstract (route position only, not drawn). Shows how many vehicles are at each level, why, the CPU cost per level and per car, and recent car-to-car collisions; any parameter changes the level policy (saved with scenes as part of the vehicle physics).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `auto` | boolean | no | Let the policy pick levels by distance and budget (false: vehicles keep their level; the driven car and cars in a crash still go full). |
+| `full_budget` | integer | no | Soft-body cars allowed besides the driven car and cars in or near a crash (default 3). |
+| `rigid_budget` | integer | no | Rigid-body cars allowed (default 12). |
+| `full_radius` | number | no | Within this distance of the viewer (m) a car may be full (default 60). Range 0 to 100000. |
+| `rigid_radius` | number | no | ... rigid (default 150). Range 0 to 100000. |
+| `light_radius` | number | no | ... light (default 600); beyond it, cars with a path go abstract. Range 0 to 100000. |
+| `hysteresis` | number | no | A car keeps its level until this fraction beyond the radius (default 0.15). Range 0 to 2. |
+| `min_dwell` | number | no | Seconds at a level before a car may be demoted again (default 1). Range 0 to 60. |
+| `collision_hold` | number | no | Seconds a car stays full after touching another (default 5). Range 0 to 600. |
+| `near_time` | number | no | Look-ahead in seconds: cars about to collide go full (default 1). Range 0 to 5. |
+| `collisions` | boolean | no | Vehicle-to-vehicle collisions on (default true). |
+| `contact_radius` | number | no | Half thickness of the collision shell round each car triangle, m (default 0.05). Range 0.01 to 0.2. |
+| `contact_friction` | number | no | Friction between cars (default 0.5). Range 0 to 2. |
+
+Returns: `{settings, counts: {full, rigid, light, abstract}, timings_ms: {frame, policy, collisions, full, rigid, light, abstract, per_car_average, solver_steps, islands, candidate_pairs}, vehicles: [{id, name, level, reason, pinned, max_level, distance_m, speed_ms, has_path, cost_ms}], recent_collisions}`
+
+### `set_vehicle_level`
+
+Put a vehicle at a simulation level now: full, rigid, light or abstract (abstract needs a path), or 'auto' to hand it back to the policy. The change keeps its shape (dents survive), pose and speed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `level` | string | yes | full, rigid, light, abstract or auto. One of: full, rigid, light, abstract, auto. |
+| `pin` | boolean | no | Keep it there (default true); false lets the policy change it again. |
+
+Returns: `{id, level, pinned}`
+
+### `vehicle_path`
+
+Give a vehicle a route to drive: a polyline with speed limits and a cruising speed. Light and abstract cars follow it kinematically; rigid and full cars drive it with pedals and steering (autopilot). Cars slow for bends, for the car ahead and stop at the end.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `points` | array | no | [[x, z], ...] or [[x, y, z], ...] in the site frame, at least two. |
+| `speed_limits` | any | no | m/s: one number for the whole path, or one per point (applies to the segment that starts there). |
+| `target_speed` | number | no | Cruising speed, m/s (default 13.9, 50 km/h). Range 0 to 100. |
+| `loop` | boolean | no | Join the last point back to the first. |
+| `autopilot` | boolean | no | Rigid and full cars drive the path themselves (default true). |
+| `clear` | boolean | no | Remove the path. |
+
+Returns: `{id, length_m, progress_m, target_speed_ms, level, autopilot}`
 
 ## saves
 
