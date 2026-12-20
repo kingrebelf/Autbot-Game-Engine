@@ -62,6 +62,7 @@ struct Influence {
     weights: [f32; 4],
 }
 
+#[derive(Clone)]
 pub struct Model {
     /// vertices in bind space (positions and normals before any bone moves them)
     pub rest: Mesh,
@@ -72,6 +73,8 @@ pub struct Model {
     /// nodes in an order where every parent comes before its children
     order: Vec<usize>,
     rest_pose: Vec<Trs>,
+    /// node names ("" for unnamed nodes), for IK and retargeting
+    names: Vec<String>,
     pub clips: Vec<Clip>,
 }
 
@@ -102,7 +105,34 @@ impl Channel {
     }
 }
 
+impl Clip {
+    /// A clip from baked tracks sampled at `times`: rotations and translations per node (retarget.rs).
+    pub fn baked(name: String, times: Vec<f32>, rotations: Vec<(usize, Vec<Quat>)>, translations: Vec<(usize, Vec<Vec3>)>) -> Clip {
+        let duration = times.last().copied().unwrap_or(0.0);
+        let mut channels = vec![];
+        for (node, v) in rotations {
+            channels.push(Channel { node, path: Path::R, step: false, times: times.clone(), values: v.iter().map(|q| q.to_array()).collect() });
+        }
+        for (node, v) in translations {
+            channels.push(Channel { node, path: Path::T, step: false, times: times.clone(), values: v.iter().map(|p| [p.x, p.y, p.z, 0.0]).collect() });
+        }
+        Clip { name, duration, channels }
+    }
+}
+
 impl Model {
+    /// Node names, parents and rest pose (for IK and retargeting).
+    pub fn skeleton(&self) -> crate::skeleton::Skeleton {
+        let mut names = self.names.clone();
+        names.resize(self.parents.len(), String::new());
+        crate::skeleton::Skeleton::new(names, self.parents.clone(), self.rest_pose.clone())
+    }
+
+    /// The same model with other clips (a retargeted set, see retarget.rs).
+    pub fn with_clips(&self, clips: Vec<Clip>) -> Model {
+        Model { clips, ..self.clone() }
+    }
+
     pub fn clip(&self, name: &str) -> Option<usize> {
         self.clips.iter().position(|c| c.name == name)
     }
@@ -313,7 +343,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         let name = a.name().map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or(format!("clip{ai}"));
         clips.push(Clip { name, duration, channels });
     }
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips })
+    let names = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, names, clips })
 }
 
 /// One animated entity.
@@ -335,6 +366,8 @@ pub struct Anims {
     /// GPU vertex ranges of removed entities, kept for the next entity of the same model
     free: HashMap<String, Vec<crate::renderer::MeshRange>>,
     scratch: Vec<Vertex>,
+    /// inverse kinematics state (ik.rs)
+    pub ik: crate::ik::IkWorld,
 }
 
 impl Anims {
@@ -409,16 +442,28 @@ impl Anims {
         false
     }
 
-    /// Skin one entity's vertices for its current pose.
-    pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+    /// The local pose an entity's clips give it now (with any blend).
+    pub fn current_pose(&self, id: u32, model: &Model) -> Option<Vec<Trs>> {
         let i = self.inst.get(&id)?;
         let pose = model.pose(i.clip, i.time);
-        let pose = match i.from {
+        Some(match i.from {
             Some((c, t, w)) => Model::blend(&pose, &model.pose(c, t), w.clamp(0.0, 1.0)),
             None => pose,
-        };
-        model.skin(&pose, &mut self.scratch);
-        Some((i.range, &self.scratch))
+        })
+    }
+
+    /// Skin one entity's vertices for a pose.
+    pub fn skin_pose(&mut self, id: u32, model: &Model, pose: &[Trs]) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+        let range = self.inst.get(&id)?.range;
+        model.skin(pose, &mut self.scratch);
+        Some((range, &self.scratch))
+    }
+
+    /// Skin one entity's vertices for its current pose.
+    #[cfg(test)]
+    pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+        let pose = self.current_pose(id, model)?;
+        self.skin_pose(id, model, &pose)
     }
 
     pub fn state(&self, id: u32, model: &Model) -> Value {
@@ -444,22 +489,23 @@ fn is_model(mesh: &str) -> bool {
 
 /// Every frame: advance the clips of animated entities and upload their skinned vertices.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
-    let list: Vec<(u32, String, String, f32, bool)> = e
+    let list: Vec<(u32, String, String, f32, bool, String)> = e
         .scripts
         .ctx
         .borrow()
         .entities
         .iter()
         .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || e.anims.inst.contains_key(&x.id)))
-        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once))
+        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, x.animation_source.clone()))
         .collect();
     // entities that went away, or changed model, give their vertices back
     let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| !list.iter().any(|l| l.0 == **id && l.1 == i.mesh)).map(|(id, _)| *id).collect();
     for id in gone {
         e.anims.remove(id);
+        crate::ik::forget(&mut e.anims.ik, id);
     }
     let mut finished = vec![];
-    for (id, mesh, clip, speed, once) in list {
+    for (id, mesh, clip, speed, once, source) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -484,14 +530,34 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             };
             e.anims.add(id, &mesh, range);
         }
+        // clips from another model, retargeted onto this one (retarget.rs)
+        let model = if source.is_empty() {
+            model
+        } else {
+            let key = crate::retarget::key(&mesh, &source);
+            let fresh = !e.anims.models.contains_key(&key);
+            match crate::retarget::model_for(e, &mesh, &source) {
+                Ok(m) => m,
+                Err(err) => {
+                    if fresh {
+                        e.console.print(format!("animation_source {source} on {mesh} failed: {err}"));
+                    }
+                    model
+                }
+            }
+        };
         if !clip.is_empty() && model.clip(&clip).is_none() && first {
             e.console.print(format!("{mesh} has no clip '{clip}' (list_animations)"));
         }
         if e.anims.advance(id, &model, &clip, speed, once, dt) {
             finished.push(json!({"id": id, "clip": clip}));
         }
-        if let Some((range, verts)) = e.anims.skin(id, &model) {
-            e.renderer.write_entity_vertices(range, verts);
+        // pose decided -> IK post-process (ik.rs) -> skin
+        if let Some(mut pose) = e.anims.current_pose(id, &model) {
+            crate::ik::apply(e, id, &model, &mut pose, dt);
+            if let Some((range, verts)) = e.anims.skin_pose(id, &model, &pose) {
+                e.renderer.write_entity_vertices(range, verts);
+            }
         }
     }
     for f in finished {
@@ -500,20 +566,20 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
 }
 
 fn model_of(e: &mut crate::engine::Engine, p: &Value) -> Result<(Option<u32>, String, Arc<Model>), String> {
-    let (id, mesh) = match (p.get("id").and_then(|v| v.as_u64()), p.get("mesh").and_then(|v| v.as_str())) {
+    let (id, mesh, source) = match (p.get("id").and_then(|v| v.as_u64()), p.get("mesh").and_then(|v| v.as_str())) {
         (Some(id), _) => {
             let c = e.scripts.ctx.borrow();
             let x = c.entities.iter().find(|x| x.id == id as u32).ok_or(format!("no entity {id}"))?;
-            (Some(id as u32), x.mesh.clone())
+            (Some(id as u32), x.mesh.clone(), x.animation_source.clone())
         }
-        (None, Some(m)) => (None, m.to_string()),
+        (None, Some(m)) => (None, m.to_string(), String::new()),
         _ => return Err("pass id or mesh".into()),
     };
     if !is_model(&mesh) {
         return Err(format!("'{mesh}' is not a glTF model: only .gltf and .glb models have animations"));
     }
     crate::agent::check_path(&mesh, None)?;
-    let m = e.anims.model(&mesh)?;
+    let m = if source.is_empty() { e.anims.model(&mesh)? } else { crate::retarget::model_for(e, &mesh, &source)? };
     Ok((id, mesh, m))
 }
 

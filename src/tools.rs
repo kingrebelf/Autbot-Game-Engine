@@ -542,6 +542,8 @@ pub fn entity_fields() -> Vec<Param> {
         string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
         num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
+        boolean("foot_ik", "Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik)."),
+        string("animation_source", "Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). \"\" for the model's own."),
     ]
 }
 
@@ -972,6 +974,8 @@ fn build() -> Vec<Tool> {
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
+    v.extend(crate::ik::tools());
+    v.extend(crate::retarget::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
     v
