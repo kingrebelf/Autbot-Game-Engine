@@ -1171,6 +1171,9 @@ fn run_updates(e: &mut Engine, frames: usize, dt: f32) {
     e.agent.paused = false;
     for _ in 0..frames {
         e.update(dt);
+        // (no frame is rendered between these updates: release queued writes and dropped buffers after each one,
+        // for an update in which a traffic car gets or loses its body rebuilds the whole entity vertex buffer)
+        e.renderer.flush_gpu();
     }
     e.agent.paused = was;
 }

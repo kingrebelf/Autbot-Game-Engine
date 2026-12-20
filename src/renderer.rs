@@ -2016,7 +2016,7 @@ impl Renderer {
     /// sky bake ones, which do not depend on the screen.
     fn rebuild_globals_groups(&mut self) {
         self.rebuild_scene_groups();
-        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view)));
+        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, &self.rt_vis_dummy)));
         self.bg_shadow = g(&self.dummy_depth_view, &self.sky_view, &self.dummy_depth2d_view);
         self.bg_skybake = g(&self.dummy_depth_view, &self.dummy_sky_view, &self.dummy_depth2d_view);
     }
@@ -2278,6 +2278,9 @@ impl Renderer {
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_buffers_changed();
         }
+        // free the old buffers (and BLASes) now: in a big town they are hundreds of MB, and traffic cars getting
+        // or losing a body can rebuild them several times in one update
+        self.flush_gpu();
     }
 
     /// Drop the named meshes and close the gaps they leave. Returns how every surviving range moved
@@ -2317,6 +2320,13 @@ impl Renderer {
         }
         self.upload_entity_meshes();
         moved
+    }
+
+    /// Submit queued buffer writes and let wgpu free what was dropped, for loops that update without rendering
+    /// (headless idle, the step tool).
+    pub fn flush_gpu(&self) {
+        self.queue.submit(std::iter::empty());
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame).
