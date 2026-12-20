@@ -151,7 +151,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 130 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -164,6 +164,7 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in

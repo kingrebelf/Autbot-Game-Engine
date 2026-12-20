@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 130 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -84,7 +84,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
-  Textured models keep their colours. See [docs/ANIMATION.md](docs/ANIMATION.md).
+  Textured models keep their colours. Skinning runs on the GPU, so crowds of hundreds of characters are cheap
+  (`animated_vertex_budget`, default 4 million vertices; far and unseen ones are posed less often,
+  `anim_lod_distance`). Blend shapes (morph targets, e.g. faces) play with clips or are set by hand with
+  `set_morph_weights {id, weights: {"smile": 1}}`. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
   sun at 1 m. Fires and explosions light their surroundings. Up to 64 per frame, no shadows. `list_lights`,
