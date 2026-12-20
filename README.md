@@ -89,6 +89,7 @@ under two minutes of flying with `Shift` held.
 | F3 | HUD on / off |
 | F11 | fullscreen on / off |
 | ` or T | console; Enter runs a command, Esc closes it |
+| Ctrl+Z / Ctrl+Y | undo / redo the last change to the world (also Ctrl+Shift+Z) |
 
 More in [docs/PLAYING.md](docs/PLAYING.md).
 
@@ -127,6 +128,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
+| undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
@@ -151,7 +153,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 142 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -167,6 +169,14 @@ Two things set it apart:
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
+
+### Editing: undo, transactions, workspaces
+
+Every change to the world, by an agent, the editor or the player, goes into a change journal: who made it, in
+which workspace and transaction, and each thing before and after. `undo` / `redo` (Ctrl+Z / Ctrl+Y) take back a
+call, a whole `batch` or a whole transaction; `rollback_changes` reverts one agent's work and keeps everyone
+else's, listing conflicts; workspaces let an agent claim an area so others' edits there are refused. Every tool
+accepts `_agent` and `_workspace`. Guide: [docs/EDITING.md](docs/EDITING.md).
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
@@ -194,6 +204,7 @@ Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
     seed <n>                        generate a different world
     spawn <mesh> [x y z]            place an object; delete <id>; entities
     flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain
+    undo [n] | redo [n] | history   take back or redo changes to the world (Ctrl+Z / Ctrl+Y)
     census [r]                      count the vegetation around you
     script <rhai code>              run a line of script
     save <file.json> | load <file.json>
@@ -304,6 +315,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/script.rs       Rhai scripting API
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
+    src/editor/         change journal: undo/redo, transactions, rollback, workspaces
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
     src/splash.rs       the "Made with Autbot" splash screen and window icon

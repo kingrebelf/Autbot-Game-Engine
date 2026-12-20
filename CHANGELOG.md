@@ -27,6 +27,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
 
+### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
+- Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player
+  at the console): the tool, its author (`_agent`, accepted by every tool), its workspace (`_workspace`), its
+  transaction and each changed thing before and after (entities by id, terrain edits, global scripts, settings,
+  and the star system and felled trees for the tools that change them). `history` lists it; the event `changed`
+  reports each new change.
+- `undo` / `redo`, also Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) in the game window and `undo` / `redo` / `history` at
+  the console. A batch is one step; deleted entities come back with their ids; a loaded scene can be undone.
+- Transactions: `begin_transaction`, `commit_transaction` (undoes as one step), `abort_transaction`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's; conflicts with later edits by others are listed (`partial`, `force`).
+- Workspaces: `workspace_create`, `workspace_claim`, `workspace_release`, `workspace_list`, `workspace_merge`. A
+  claimed region refuses edits by other authors. `journal_config` sets the limits (500 changes, 256 MB).
+  Guide: [docs/EDITING.md](docs/EDITING.md).
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

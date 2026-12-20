@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 142 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -99,6 +99,22 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
   game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
+
+## Undo, transactions and working beside other agents
+- Every tool call that changes the world is journaled. Pass `_agent: "your-name"` on every call (any tool accepts
+  it, and `_workspace`) so your changes carry your name. `history {limit?, author?, seq?}` lists changes.
+- `undo {steps?}` / `redo {steps?}` take back the last call, a whole `batch` or a whole committed transaction
+  (deleted entities return with their ids; terrain edits, scripts, settings and loaded scenes too).
+  `undo {author}` undoes only your last step and refuses if someone else changed the same things since.
+- `begin_transaction {name}` ... `commit_transaction` makes many calls one undo step; `abort_transaction`
+  reverts them all. One open transaction per `_agent`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's. On conflicts (someone later edited the same entity, terrain edit, script or setting) nothing
+  changes and the conflicts are listed: retry with `partial: true` or `force: true`.
+- `workspace_create {name, region: {x, z, radius} | {min, max}, claim: true}` claims an area: edits there by other
+  authors are refused unless they pass `_workspace: name`. `workspace_list`, `workspace_claim`,
+  `workspace_release`, `workspace_merge` (accept the work). Event `changed` reports each journal change.
+- Not journaled: camera, input, UI widgets, sounds, particles, vehicles, nav data. Guide: [docs/EDITING.md](docs/EDITING.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
