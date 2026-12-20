@@ -25,6 +25,7 @@ actions (`interact`, `reload`, `open_map`...) and read them from scripts; agents
 | fullscreen | `F11` | |
 | vehicle (get in or out, see [VEHICLES.md](VEHICLES.md)) | `V` | d-pad up |
 | vehicle_reset (repair the car you drive) | `R` | |
+| skip_cutscene (see [CINEMATICS.md](CINEMATICS.md)) | `Enter`, `Esc` (always) | `B` / Circle |
 
 In the menu the gamepad's d-pad moves and changes values, `A` / Cross chooses, `B` / Circle or `Menu` / Options
 closes. The triggers are analog: `action_value("primary")` gives how far `RT` / R2 is pulled.
@@ -106,7 +107,7 @@ In the console (`` ` ``):
     prompts auto|keyboard|xbox|playstation|nintendo   button prompt style
 
 Changes are saved in `autbot_settings.json` under `input`, which only stores what differs from the defaults.
-`Esc` always opens the menu whatever is bound, so you can never lock yourself out.
+`Esc` always opens the menu whatever is bound, so you can never lock yourself out (while a cutscene plays, Esc skips it first).
 
 ## Games and agents
 

@@ -132,6 +132,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
+| make cutscenes with cameras, dialogue, subtitles, lip sync and directed voices | [docs/CINEMATICS.md](docs/CINEMATICS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
 | understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
 | measure and tune performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
@@ -151,7 +152,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 142 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 168 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -178,6 +179,26 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+
+## Cinematics and voice
+
+Cutscenes are timelines of cameras with real lenses (focal length, sensor, aperture and focus), a cut track
+with cuts, dissolves, fades and whip pans, actors that move, animate, look and speak, dialogue with subtitles,
+lights, weather, music cues, sounds and events. A voice director keeps voice profiles (age, pitch, rasp,
+breathiness, pace, temperament, how the voice changes under stress), takes direction ("angry, 0.8, stress
+*every*", pauses, breaths, laughs, interruptions, takes), turns each line into timed words, phonemes and
+visemes for lip sync, and speaks it with a procedural formant voice, or aligns a recorded take. Change a line
+and everything after it moves with it. `create_cutscene` builds a whole scene from a shot list
+(establishing, over the shoulder, close-up, two-shot, tracking); `cutscene_state` and `dialogue_preview` let an
+agent check it without watching or listening. Try `cutscene play lighthouse` in the console.
+
+![The demo cutscene's timeline: cuts, cameras, actors with lip sync, dialogue, a light, music](docs/images/cinematic/timeline.png)
+
+| | |
+| --- | --- |
+| ![One line performed neutral and angry: phonemes, visemes and pitch](docs/images/cinematic/phonemes_neutral_vs_angry.png) | ![Letterbox, subtitle and the editor timeline strip](docs/images/cinematic/overlay.png) |
+
+Details: [docs/CINEMATICS.md](docs/CINEMATICS.md).
 
 ## Console commands
 

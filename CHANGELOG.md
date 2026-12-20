@@ -4,6 +4,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cinematics and a voice director
+- Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
+  field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
+  following and aiming at entities; a cut track with cuts, dissolves, fades to black and whip pans; actors with
+  movement, animation clips, look-at, expression and viseme curves; dialogue with timed, wrapped subtitles;
+  light, environment (time of day, fog, cloud, rain, snow, wind, weather), music, sound and event tracks; markers.
+- Playback takes the camera and gives it back, with pause, scrubbing, frame steps, rate, loop, letterbox and
+  an editor timeline strip; Esc, Enter or pad east skips (new action `skip_cutscene`). Events
+  `cutscene_started`, `cutscene_line`, `cutscene_cut`, `cutscene_marker`, `cutscene_finished`. Scripts:
+  `play_cutscene(name)`, `cutscene_playing()`. Console: `cutscene play|stop|pause|skip|list`. Scenes carry
+  their cutscenes.
+- `create_cutscene` builds a cutscene from a shot list with standard framings.
+- Voice director: voice profiles (`voices/<name>.json`), performance direction and seeded takes, English
+  text to phonemes, timing from pace, stress, punctuation, emphasis and emotion, visemes with coarticulation,
+  a procedural formant voice, alignment of recorded takes, an optional external TTS (`AUTBOT_TTS_COMMAND`).
+  Changing a line re-times it and ripples the rest of the sequence.
+- 26 new tools (`cutscene_*`, `create_cutscene`, `voice_profile_*`, `dialogue_line_set`, `direct_performance`,
+  `select_take`, `dialogue_preview`, `generate_facial_animation`, `export_dialogue_wav`). A demo scene,
+  `cinematics/lighthouse.json`, with the voices of Ruth and June. See docs/CINEMATICS.md.
+
 ### Audio engine: 3D sound, rooms, dialogue, music, engines, footsteps
 - **3D voices:** sounds placed at a position or carried by an entity follow it every frame: distance attenuation
   with per-sound `min_distance`, `max_distance` and `rolloff`, equal-power panning, Doppler from the relative

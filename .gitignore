@@ -11,6 +11,8 @@ autbot_crash.log
 !docs/images/*.png
 !assets/earth/*.png
 !docs/images/*.jpg
+!docs/images/cinematic/
+!docs/images/cinematic/*.png
 !docs/images/audio/
 !docs/images/audio/*.png
 
