@@ -90,6 +90,37 @@ These describe the world. They are saved in scenes.
 | `saturation` | 1.05 | 0 to 3 | Colour saturation. 1 is neutral. |
 | `wind` | 1 | 0 to 10 | Wind strength: vegetation sway, gusts, the sea's chop and whitecaps, the height of the swell (about 0.5 m crest to trough at 1, 4 m at 4 and above) and of the surf on the beaches. |
 
+### Camera and character
+
+Saved in scenes, so a game decides its camera and how its player moves. Details in [CHARACTER.md](CHARACTER.md).
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `view` | `first` | `first`, `third`, `iso`, `top`, `side` | Camera rig: the player's eyes, over the shoulder of the player's character (`1p` / `3p` accepted; `Tab` switches), or the 2.5D views. |
+| `view_distance` | 45 m | 5 to 2,000 | Camera distance in the 2.5D views. |
+| `cam_distance` | 3.4 m | 0.5 to 20 | Third person: head to camera (the mouse wheel changes it). |
+| `cam_height` | 0.95 | 0.2 to 1.6 | Third person: height of the orbit point, as a fraction of the eye height. |
+| `cam_shoulder` | 0.55 m | 0 to 3 | Third person: side offset over the shoulder. |
+| `cam_aim_distance` | 1.5 m | 0.3 to 10 | Third person: camera distance while aiming. |
+| `cam_aim_shoulder` | 0.7 m | 0 to 3 | Third person: side offset while aiming. |
+| `cam_aim_fov` | 50° | 10 to 120 | Third person: field of view while aiming. |
+| `cam_sprint_fov` | 6° | 0 to 30 | Third person: extra field of view at full sprint. |
+| `cam_smoothing` | 0.12 s | 0 to 1 | Third person: how long the camera takes to settle. 0 = rigid. |
+| `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | -89 to 0 / 0 to 89 | Third person: look limits. |
+| `cam_collision` | on | | Third person: pull the camera in when terrain, trunks, rocks or entities block the view of the character. |
+| `char_walk_speed` | 1.7 m/s | 0.1 to 30 | Third person: walking pace (`Alt`, or a lightly pushed stick). |
+| `char_run_speed` | 4.2 m/s | 0.1 to 30 | Third person: default pace. |
+| `char_sprint_speed` | 7 m/s | 0.1 to 40 | Third person: sprint (`Shift`). |
+| `char_crouch_speed` | 1.6 m/s | 0.1 to 20 | Third person: crouched. |
+| `char_accel` / `char_decel` | 18 / 22 m/s² | 0.5 to 200 | Third person: speeding up and slowing down on the ground. |
+| `char_air_control` | 0.25 | 0 to 1 | Third person: steering in the air, as a fraction of `char_accel`. |
+| `char_jump_speed` | 5.6 m/s | 0 to 30 | Third person: upward speed of a jump. |
+| `char_turn_rate` | 720°/s | 30 to 5,000 | Third person: how fast the character turns to face its movement. |
+| `char_coyote_time` | 0.15 s | 0 to 1 | Third person: a jump still works this long after walking off an edge. |
+| `char_jump_buffer` | 0.15 s | 0 to 1 | Third person: a jump pressed this long before landing happens on landing. |
+| `char_slope_limit` | 48° | 5 to 89 | Third person: steepest walkable ground; steeper slides. |
+| `char_crouch_height` | 1.15 m | 0.5 to 1.72 | Third person: eye height crouched. |
+
 ## Quality settings
 
 These trade image quality against speed. Presets set them; the player's choice is remembered.

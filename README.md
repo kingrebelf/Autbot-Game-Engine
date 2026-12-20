@@ -77,10 +77,12 @@ under two minutes of flying with `Shift` held.
 | --- | --- |
 | Mouse | look around |
 | W A S D | move |
-| Shift | run on foot; 6x speed when flying |
+| Shift | run on foot (sprint in third person); 6x speed when flying |
 | Space | jump on foot; up when flying |
 | Ctrl or C | down when flying |
-| Mouse wheel | flying speed |
+| Tab | first / third person: your character seen over the shoulder |
+| Right mouse button | third person: aim (hold) |
+| Mouse wheel | flying speed; third-person camera distance |
 | F | fly on / off |
 | N | noclip on / off (fly through everything) |
 | Esc | menu and settings; Esc again resumes |
@@ -130,6 +132,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| play in third person, tune the character controller and camera, give a game its player model | [docs/CHARACTER.md](docs/CHARACTER.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
@@ -151,7 +154,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 131 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -164,13 +167,15 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Character | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
 
-Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
+Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-problems).
 
 | | |
 | --- | --- |
+| ![Third person in the forest](docs/images/third_person_forest.jpg) | ![Aiming over the shoulder](docs/images/third_person_aim.jpg) |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 
 ## Console commands
@@ -296,7 +301,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
     src/renderer.rs     wgpu renderer: pipelines and passes
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
-    src/player.rs       first-person controller: walk, fly, noclip, orbit
+    src/player.rs       the player's physics: walk, swim, fly, noclip, orbit
+    src/character/      third-person character: motor, mannequin body, animation adapter (docs/CHARACTER.md)
+    src/camera3p.rs     third-person spring-arm camera
     src/scene.rs        entities, primitive meshes, glTF import
     src/script.rs       Rhai scripting API
     src/settings.rs     settings, ranges, presets, the user settings file

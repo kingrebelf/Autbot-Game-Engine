@@ -10,10 +10,15 @@ actions (`interact`, `reload`, `open_map`...) and read them from scripts; agents
 | --- | --- | --- |
 | forward / back / left / right | `W` `S` `A` `D`, arrow keys | left stick |
 | look | mouse | right stick |
-| run | `Shift` | left stick press (`LS` / L3), `LB` / L1 |
+| run (sprint in third person) | `Shift` | `LB` / L1 |
+| sprint (third person; run in first person) | | left stick press (`LS` / L3) |
+| walk (third person, hold) | `Alt` | |
 | jump (swim up, fly up) | `Space` | `A` / Cross |
 | crouch (dive, fly down) | `Ctrl`, `C` | `B` / Circle |
 | primary (swing the axe) | left mouse button | `RT` / R2 |
+| aim (third person, hold) | right mouse button | `LT` / L2 |
+| toggle_view (first / third person) | `Tab` | right stick press (`RS` / R3) |
+| shoulder_swap (third person) | `Q` | d-pad right |
 | fly | `F` | `Y` / Triangle |
 | noclip | `N` | |
 | minimap | `M` | `View` / Create |
@@ -25,6 +30,9 @@ actions (`interact`, `reload`, `open_map`...) and read them from scripts; agents
 | fullscreen | `F11` | |
 | vehicle (get in or out, see [VEHICLES.md](VEHICLES.md)) | `V` | d-pad up |
 | vehicle_reset (repair the car you drive) | `R` | |
+
+The third-person actions (`sprint`, `walk`, `aim`, `toggle_view`, `shoulder_swap`) are explained in
+[CHARACTER.md](CHARACTER.md).
 
 In the menu the gamepad's d-pad moves and changes values, `A` / Cross chooses, `B` / Circle or `Menu` / Options
 closes. The triggers are analog: `action_value("primary")` gives how far `RT` / R2 is pulled.

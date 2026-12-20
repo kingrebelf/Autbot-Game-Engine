@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 131 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -81,6 +81,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
   gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
   See [docs/AUDIO.md](docs/AUDIO.md).
+- **Third person:** `set_settings {view: "third"}` (console `view 3p`, key `Tab`) shows the player's character over the
+  shoulder; first person is the default. `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall,
+  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a built-in
+  mannequin). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
+  `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.

@@ -18,11 +18,15 @@ Every control, the menu, and every console command.
 | --- | --- |
 | Mouse | look around |
 | `W` `A` `S` `D` | move |
-| `Shift` | run on foot; 6x speed when flying |
+| `Shift` | run on foot (sprint in third person); 6x speed when flying |
 | `Space` | jump on foot; swim up in water; up when flying |
 | `Ctrl` or `C` | dive and swim down in water; down when flying |
 | Left mouse button | swing the axe: chop the tree you face (it falls away from you), or cut a fallen tree into logs |
-| Mouse wheel | flying speed |
+| `Tab` | first / third person (see [CHARACTER.md](CHARACTER.md)) |
+| Right mouse button (hold) | third person: aim over the shoulder |
+| `Alt` (hold) | third person: walk slowly |
+| `Q` | third person: camera to the other shoulder |
+| Mouse wheel | flying speed; in third person on foot, camera distance |
 | `F` | fly on / off |
 | `N` | noclip on / off (fly through everything) |
 | `Esc` | menu; `Esc` again resumes |
@@ -69,6 +73,14 @@ Choices are saved to `autbot_settings.json` and used at the next start.
 | fly | `F`; `fly` | No gravity. Base speed 40 m/s, changed with the mouse wheel or `speed N`; 6x with `Shift`. Above 1,500 m the speed grows with height, so space is seconds away. |
 | noclip | `N`; `noclip` | Fly, without collision. |
 | orbit | `orbit` | Free fall on a circular orbit. The movement keys are thrusters. Touching the ground puts you back on foot. |
+
+**Third person.** `Tab` (or `view 3p`) shows your character from behind the shoulder. On foot it moves where the
+camera looks and turns to face its way: jog by default (4.2 m/s), `Shift` sprints (7 m/s), `Alt` walks, `Ctrl` or `C`
+crouches, the right mouse button aims (the camera comes in over the shoulder and the character faces where you look),
+`Q` swaps the shoulder and the mouse wheel zooms. Swimming, flying and vehicles work as in first person. Everything
+about it: [CHARACTER.md](CHARACTER.md).
+
+![Third person](images/third_person_forest.jpg)
 
 ## To orbit, the moon and other planets
 
@@ -121,6 +133,9 @@ the `F` and `N` keys stop working too. This only limits the console and keys, no
 | `bodies` | | List the bodies of the star system with radius, gravity and distance. | `bodies` |
 | `up [metres]` | yes | Rise by that many metres (default 100) and switch to fly mode. | `up 300` |
 | `look <yaw> [pitch]` | | Face a direction in degrees. Yaw 0 is north, 90 east. | `look 90 -10` |
+| `view 1p\|3p\|iso\|top\|side [metres]` | | Camera: first person, third person (over the shoulder), or a 2.5D view. `view toggle` switches first and third (`Tab`). | `view 3p` |
+| `shoulder` | | Third person: put the camera over the other shoulder (`Q`). | `shoulder` |
+| `character` | | Print the character's state (grounded, speed, stance, action). | `character` |
 | `pos` | | Print body, position, latitude and longitude, facing and ground height. | `pos` |
 | `respawn` | | Return to the start position. | `respawn` |
 
