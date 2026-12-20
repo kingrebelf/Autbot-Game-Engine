@@ -1198,6 +1198,132 @@ Where NPCs are and what they are doing: state (idle, planning, moving, waiting, 
 
 Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
 
+## population
+
+### `populate_district`
+
+Give a town, city or district built by the architect its people: residents with names, ages, homes (from the buildings' households), jobs (from the buildings' workplace capacity), working hours, family, friends and coworkers, personalities, likes, money and needs. They then live their days by themselves: sleep, work, school, meals, shopping, friends, bars, parks, worship. Calling it again for the same plan replaces its residents.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | A plan name (plan_settlement) or a city name (plan_city: all its districts). Default: every stored plan. |
+| `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
+| `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
+
+Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+
+### `population_info`
+
+What the population is doing now: counts by simulation tier (full, near, district, remote), activity, mood and district; average needs, mood and opinion of the player; money; how many residents have entities near the player; the settings.
+
+No parameters.
+
+Returns: `{residents, tiers, activities, moods, districts, average, money, entities, settings}`
+
+### `query_residents`
+
+Find residents by occupation, district, activity, mood, name, tier or place: who they are, what they are doing, where and in which tier.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occupation` | string | no | Part of an occupation, e.g. nurse, police, shop. |
+| `district` | string | no | Part of a district name. |
+| `activity` | string | no | sleep, home, work, school, eat, shopping, socialise, leisure, worship, errand, react. |
+| `mood` | string | no | calm, happy, excited, sad, stressed, scared, angry. |
+| `name` | string | no | Part of a name. |
+| `tier` | string | no | full, near, district or remote. |
+| `near` | array | no | [x, z]: only people within radius of here. |
+| `radius` | number | no | Metres around near (default 100). Range 0 to 1000000. |
+| `limit` | integer | no | Most to list (default 50). Range 1 to 1000. |
+
+Returns: `{count, residents: [{id, name, age, occupation, activity, mood, place, travelling, district, pos, tier, entity}]}`
+
+### `get_resident`
+
+Everything about one resident: identity, occupation and hours, home and workplace, relationships (named), personality, likes, money, needs, mood, memories, opinion of the player, what they are doing now and where.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Resident id. Minimum 0. |
+| `entity` | integer | no | Or the id of the entity standing for them. Minimum 0. |
+| `name` | string | no | Or their name (or part of it). |
+
+Returns: `resident`
+
+### `set_population`
+
+Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Simulate at all. |
+| `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
+| `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
+| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
+| `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
+| `idle_clip` | string | no | Standing clip (default idle). |
+| `events` | boolean | no | Dynamic city events on or off (default on). |
+| `event_rate` | number | no | How often events happen (default 1). Range 0 to 20. |
+
+Returns: `{settings}`
+
+### `population_stimulus`
+
+Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit("gunshot", "x,z").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What happened. |
+| `position` | array | no | [x, z] or [x, y, z] (default: the player). |
+| `intensity` | number | no | 0-1, how strong (default 0.8). Range 0 to 1. |
+| `radius` | number | no | Heard up to this far in metres (default by kind). Range 1 to 5000. |
+| `by` | string | no | Who did it: "player" (changes the player's reputation), a resident id, or nothing. |
+
+Returns: `{queued, threat, someone_hurt, feeling}`
+
+### `reputation`
+
+What residents think of the player, overall and per district: average opinion (-1 to 1), standing (feared, distrusted, unknown, liked, admired), how many remember something the player did, how many are hostile, and what crowds did recently. Opinions change with what people see and with gossip between friends.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `district` | string | no | Only districts whose name contains this. |
+
+Returns: `{opinion, standing, know_of_player, residents, districts, recent}`
+
+### `city_events`
+
+Dynamic city events going on now and the last ones that ended: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the day, building work, rain clearing the streets, traffic accidents and emergency responses. Events also come as city_event_started / city_event_ended / emergency_response from poll_events.
+
+No parameters.
+
+Returns: `{active, recent, holiday_today, enabled, rate}`
+
+### `trigger_event`
+
+Start a city event now, at the nearest fitting place to a position (default: the player): argument, performance, match, celebration (a parade), fireworks, closure, construction, accident or fire. Accidents and fires bring the nearest on-duty police, paramedics and firefighters.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What kind of event. |
+| `position` | array | no | [x, z] (default: the player). |
+| `hours` | number | no | How long it lasts (default by kind). Range 0.05 to 48. |
+
+Returns: `{id, kind, label, at, people, hours}`
+
+### `clear_population`
+
+Remove residents: those of one plan or city, or everyone.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | Plan or city name (default: everyone). |
+
+Returns: `{removed, residents}`
+
 ## destruction
 
 ### `set_destruction`

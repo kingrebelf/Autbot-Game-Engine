@@ -21,7 +21,7 @@ Run over the agent API (`POST /rpc`) against the window above:
 
 | Check | Result |
 | --- | --- |
-| `describe_engine` | 213 tools in 31 categories |
+| `describe_engine` | 229 tools in 31 categories |
 | `place_on_surface` a cup `on` the table | rests on the table top, 9 of 9 contact points |
 | `validate_world` | floating cube flagged (`floating`, 1.59-2.68 m); the table was also flagged `tilted` and `unsupported` while it stood on a 25 degree slope, and passed once the ground was flattened |
 | `undo` / `redo` | the last spawn removed and restored (3 -> 2 -> 3 entities); a gizmo drag undone back to its start |
@@ -186,7 +186,6 @@ To render the preview picture (`images/studio.png`) again (Linux, software Vulka
 - Overlays are not depth tested.
 - Entities on other bodies than the one in view are listed but not drawn or pickable.
 - glTF models not yet loaded by the renderer are boxed as 1 m cubes until they are.
-- Seen in the 2026-12-20 real-window test: `validate_world` called over the API does not fill the Validation tab
-  (only its own "Validate around camera" button does); the issue count toast reads "1 issues"; the inspector's
-  position fields show the old value until a gizmo drag is let go; with the stats HUD on (F3) its text is drawn
-  under the Scene panel and across the view, so turn it off for screenshots.
+- Fixed after the 2026-12-20 real-window test: a `validate_world` run by an agent now fills the Validation tab
+  too; toasts say "1 issue"; the inspector follows a gizmo drag live; the stats HUD (F3) is hidden while the
+  Studio is open (the toolbar shows FPS) and comes back in play-in-editor.

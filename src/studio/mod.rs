@@ -229,7 +229,7 @@ pub fn set_physics_preview(e: &mut Engine, on: bool) {
         let n = snap.len();
         e.studio.preview = Some((snap, e.agent.paused));
         e.agent.paused = false;
-        toast(e, format!("physics preview: {n} dynamic entities run; turn it off to put them back"));
+        toast(e, format!("physics preview: {} run; turn it off to put them back", if n == 1 { "1 dynamic entity".to_string() } else { format!("{n} dynamic entities") }));
     } else if let Some((snap, paused)) = e.studio.preview.take() {
         {
             let mut c = e.scripts.ctx.borrow_mut();
@@ -751,15 +751,29 @@ pub fn parse_issues(v: &Value) -> Vec<Issue> {
         .collect()
 }
 
+/// Show a `validate_world` result in the Validation tab (called by validate_world itself, so runs by agents show too).
+pub fn note_validation(e: &mut Engine, r: &Value) {
+    e.studio.issues = parse_issues(r);
+    e.studio.raw_issues = r.get("issues").cloned().unwrap_or(Value::Null);
+}
+
+/// "1 issue", "3 issues", or `none` for 0.
+pub fn count_text(n: usize, word: &str, none: &str) -> String {
+    match n {
+        0 => none.to_string(),
+        1 => format!("1 {word}"),
+        _ => format!("{n} {word}s"),
+    }
+}
+
 fn validate(e: &mut Engine) {
     let (eye, fwd, _) = camera(e);
     let c = eye + DVec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * 40.0;
     match call(e, "validate_world", json!({"region": {"x": r4(c.x), "z": r4(c.z), "radius": 200.0}})) {
         Ok(r) => {
-            e.studio.issues = parse_issues(&r);
-            e.studio.raw_issues = r.get("issues").cloned().unwrap_or(Value::Null);
+            note_validation(e, &r);
             let n = e.studio.issues.len();
-            toast(e, if n == 0 { "no issues found".to_string() } else { format!("{n} issues") });
+            toast(e, count_text(n, "issue", "no issues found"));
         }
         Err(er) => toast(e, er),
     }
@@ -1076,6 +1090,13 @@ pub fn tools() -> Vec<crate::tools::Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_read_naturally() {
+        assert_eq!(count_text(0, "issue", "no issues found"), "no issues found");
+        assert_eq!(count_text(1, "issue", "-"), "1 issue");
+        assert_eq!(count_text(3, "issue", "-"), "3 issues");
+    }
 
     #[test]
     fn result_ids_of_any_shape() {
