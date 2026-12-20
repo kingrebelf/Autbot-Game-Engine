@@ -178,6 +178,27 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of light probes around the camera (2.5 m, 10 m and 40 m apart) are refreshed by rays a share at a time.
 - New settings: `gi` (on), `gi_probes` (set by the presets), `gi_bounce` (2).
 
+### Missions and gameplay systems as data
+- Missions are JSON graphs the engine runs: objectives (reach a place or an actor, events, kills, items,
+  interactions, conditions, survive; all or any, optional bonus goals), dialogue with lines and choices (timed
+  decisions too), branches, actions, waits, checkpoints with retry, cinematics, random picks, failure rules, time
+  limits and alternate endings, with mission dependencies, unlocks and triggers. Files in `missions/` and
+  `gameplay/` load at start and reload by themselves when they change.
+- `validate_mission` finds broken links, dead ends, impossible goals and unknown ids; `simulate_player` plays every
+  branch headless and reports endings, coverage and stuck paths (`campaign: true` for every mission in order,
+  `live: true` to watch the engine play a mission).
+- Gameplay systems configured in JSON, each with its own tools: inventory and containers, money, shops and fences,
+  property and businesses, XP, levels, skills and perks, reputation and factions, crimes, witnesses, wanted
+  levels, police response, pursuit and search, stealth (sight, hearing, detection), combat (weapons, armour, cover,
+  a utility AI helper), interactions with button prompts, a phone (contacts, texts, calls) and side activities
+  (races, deliveries, hunts, medals, leaderboards).
+- A gameplay HUD (objective and distance, dialogue choices on keys 1-4 or the d-pad, money, wanted stars,
+  interaction prompt), script functions (`game(op, map)`, `mission_start`, `give_item`, `money`...), and the
+  whole state in save games and scenes.
+- A visual mission editor in the browser at http://127.0.0.1:7777/missions/editor.
+- `examples/crime-city`: a small crime game whose whole campaign is data (six missions with a branching story,
+  shops, factions, police, phone, three side activities).
+
 ### Ray-traced shadows
 - On GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc), sun shadows are ray traced: the terrain as it
   is drawn, every plant within `rt_distance` with its leaves cut out exactly, and every entity and car. Shadows
@@ -194,6 +215,27 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   takes milliseconds, and `undo_terrain` works as before.
 - Cirque lakes and volcanoes have their own places in the GPU buffer and are no longer limited by the number of
   edits. See docs/TERRAIN_EDITS.md.
+### World streaming: a world bigger than one frame
+- The surface of every body is cut into cells of about 256 m (`cell_size`). Entities of cells farther than
+  `stream_radius` (1.5 km) leave the live world for the world store and come back as the camera nears, so the
+  frame's cost follows what is near, not what exists. A predictive look-ahead loads the cells ahead of a fast
+  camera first (`stream_lookahead_s`); unloading waits until 1.25 times the radius, so cell borders do not flicker.
+- The store keeps unloaded cells compactly in RAM (`world_memory_mb`, 512 MB) and writes the least recently used to
+  `cache/world/` past that. Encoding, decoding and file work run on their own thread; arriving cells are applied
+  whole within a per-frame budget (`stream_apply_per_frame`). Past `live_entity_budget` (60,000) live entities
+  the live radius shrinks by itself and `get_state` says so.
+- Static entities and resting dynamic ones without a script stream; scripted entities, moving bodies and NPCs
+  with a behaviour stay live. New entity field `stream: false|true` overrides it.
+- Spawning far from the camera goes straight to the store and no longer counts against the 20,000 live entity
+  limit. `get_entity`, `update_entity` and `delete_entity` work on unloaded entities by id;
+  `query_entities`, `update_entities` and `delete_entities` take `include_unloaded`.
+- New tools `world_stats` and `world_cells`, a `world` section in `get_state`, and the console command `world`
+  (`world off` turns streaming off).
+- Saves (format 2) and scenes list every entity, live or stored, plus each cell's last visit on the simulation
+  clock (for the catch-up simulation of districts nobody watched, a later phase). Files with more than 5,000
+  entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
+- Measured headless with 50,000 cubes spread over 20 km: CPU per frame 1.8 ms instead of 27 ms, flat while the
+  camera flies across; saves half the size (16 MB instead of 33 MB).
 
 ### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
 - Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 261 tools. They are available three ways, with the same names and
+You control a running game engine through 372 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -75,6 +75,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Settings:** `set_settings {"time_of_day": 18.5, "tree_distance": 3000}` or `{"preset": "ultra"}`.
   `describe_settings` lists every setting with its range. `{"physics": "realistic"}` or `"arcade"` sets the
   physics settings together (`gravity_scale`, `player_gravity_scale`, `air_drag`, `time_scale`, `day_length_minutes`).
+- **World streaming:** the surface is cut into cells (~256 m). Entities of cells beyond `stream_radius` (1.5 km)
+  are unloaded into the world store (RAM, then disk) and come back as the camera nears; static entities and
+  resting dynamic ones without a script stream, `stream: false` keeps one live. Spawning far from the camera
+  goes straight to the store (no live limit). `get_entity`/`update_entity`/`delete_entity` work on unloaded
+  entities by id; `query_entities {include_unloaded: true}` searches them. `world_stats`, `world_cells`,
+  `get_state.world`. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
 - **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in
@@ -311,6 +317,23 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `traffic_violation`. Settings save with scenes, the cars do not. Guide: [docs/TRAFFIC.md](docs/TRAFFIC.md).
 - Details: [docs/VEHICLES.md](docs/VEHICLES.md).
 
+## Missions and gameplay (no Rust needed)
+- **Missions are JSON graphs**: `create_mission {mission, save: true}` with nodes `objective` (goals: reach, reach_actor,
+  event, kill, item, interact, when, survive), `dialogue` (lines, choices), `branch`, `action`, `wait`, `checkpoint`,
+  `cinematic`, `random`, `fail`, `end`, plus `requires`, `start_when`, `fail_if`, `time_limit`. Files in `missions/`
+  reload by themselves when they change. Guide: [docs/MISSIONS.md](docs/MISSIONS.md).
+- **Check before you play:** `validate_mission {mission}` finds broken links, dead ends and impossible goals;
+  `simulate_player {mission}` plays every branch headless and reports endings, coverage and stuck paths
+  (`campaign: true` for every mission in order, `live: true` to watch the engine play it).
+- **Play:** `start_mission`, `mission_state`, `mission_choose {index}`, `mission_skip`, `retry_mission`, `list_missions`.
+  The visual editor is at http://127.0.0.1:7777/missions/editor.
+- **Systems as data:** `gameplay_define {defs, file?}` loads items, shops, properties, progression, factions, crimes,
+  law, stealth, weapons, interactions, phone contacts and side activities; `gameplay_state` shows it all; every
+  system operation is a tool (`shop_buy`, `wanted_set`, `combat_fire`, `interact_use`, `phone_reply`,
+  `activity_start`...). Missions use them through actions (`{"do": "give_item", ...}`) and conditions
+  (`{"money": 500}`). Actors are tagged entities (`police`, `civilian`, `guard`, `enemy`...). See
+  [docs/GAMEPLAY.md](docs/GAMEPLAY.md); a whole example game is `examples/crime-city/`.
+
 ## Play-testing
 - `play_test {start, steps: [{seconds, forward, run, jump, ...}], checks}` runs a scripted test with fixed time
   steps and reports pass or fail per check. `assert_state {checks}` checks conditions on their own.
@@ -340,6 +363,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
+    game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
+    item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)
+    mission_choose(index) player_level() player_health()
 
 Example: a lantern that bobs and spins.
 
@@ -381,7 +407,8 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts under about 16,000 (the renderer draws the nearest 16384, one instanced draw per mesh). Vegetation is the instanced path that
+- Keep entity counts near the camera under about 16,000 (the renderer draws the nearest 16384, one instanced draw
+  per mesh); far away, world streaming keeps them in the store, so the whole world can hold far more. Vegetation is the instanced path that
   scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.

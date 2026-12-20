@@ -215,6 +215,8 @@ pub fn any(name: &'static str, doc: &'static str) -> Param {
 
 pub type RunFn = fn(&mut Engine, &Value) -> Result<Value, String>;
 pub type DeferFn = fn(&mut Engine, &Value, Reply);
+/// A handler shared by many tools: it gets the tool's name (the gameplay systems' operations).
+pub type NamedFn = fn(&mut Engine, &str, &Value) -> Result<Value, String>;
 
 #[derive(Clone, Copy)]
 pub enum Handler {
@@ -223,6 +225,7 @@ pub enum Handler {
     Run(RunFn),
     /// Replies later (wait, long-poll). Not allowed inside `batch`.
     Deferred(DeferFn),
+    Named(NamedFn),
 }
 
 #[derive(Clone)]
@@ -271,6 +274,10 @@ impl Tool {
     }
     pub fn returns(mut self, r: &'static str) -> Self {
         self.returns = r;
+        self
+    }
+    pub fn run_named(mut self, f: NamedFn) -> Self {
+        self.handler = Handler::Named(f);
         self
     }
     /// Journal this tool's changes (undo, history), whatever its name.
@@ -418,6 +425,7 @@ pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcEr
     let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
         Handler::Core => e.api(tool.core_method(), params),
         Handler::Run(f) => f(e, params),
+        Handler::Named(f) => f(e, tool.name, params),
         Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
     });
     if let Ok(v) = &r {
@@ -570,6 +578,7 @@ pub fn entity_fields() -> Vec<Param> {
         string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
         num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
+        boolean("stream", "World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream)."),
     ]
 }
 
@@ -710,13 +719,14 @@ fn build() -> Vec<Tool> {
             .returns("{id, velocity, mass}"),
         Tool::new("list_materials", "entities", "The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.").returns("{materials: [{name, density, restitution, friction, floats_in_water}]}"),
         Tool::new("delete_entity", "entities", "Delete one entity. Its children go to its parent (keeping their place) unless children is \"delete\".").param(int("id", "Entity id.").min(0.0).req()).param(string("children", "reparent (default) or delete (the whole subtree).").choices(&["reparent", "delete"])).returns("string"),
-        Tool::new("get_entity", "entities", "Full JSON of one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
-        Tool::new("list_entities", "entities", "Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
+        Tool::new("get_entity", "entities", "Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
+        Tool::new("list_entities", "entities", "Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
         Tool::new("query_entities", "entities", "Find entities by id, tag, name, mesh, distance or script. All filters must match.")
             .params(filter_params())
             .param(int("limit", "Most entities to return (default 200).").range(1.0, 10_000.0))
             .param(int("offset", "Skip this many matches first (default 0).").min(0.0))
             .param(boolean("full", "Return every field instead of the short form."))
+            .param(boolean("include_unloaded", "Also search the entities of far cells that world streaming has unloaded into the world store (default false: only live entities; slower, as stored cells are read). Those are marked unloaded: true."))
             .returns("{total, entities: [...]}")
             .run(a::query_entities),
         Tool::new("update_entities", "entities", "Change the same fields on every entity that matches a filter, and/or move them all by an offset.")
@@ -724,11 +734,13 @@ fn build() -> Vec<Tool> {
             .param(obj("set", "Fields to set (same fields as spawn_entity)."))
             .param(vec3("translate", "Move each entity by [dx,dy,dz]."))
             .param(boolean("all", "Required to be true when the filter is empty."))
+            .param(boolean("include_unloaded", "Also change entities of far cells unloaded by world streaming (default: only when the filter is by ids)."))
             .returns("{updated: [ids]}")
             .run(a::update_entities),
         Tool::new("delete_entities", "entities", "Delete every entity that matches a filter.")
             .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}.").req())
             .param(boolean("all", "Required to be true when the filter is empty (deletes everything)."))
+            .param(boolean("include_unloaded", "Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids)."))
             .param(string("children", "Children of deleted entities: reparent (default, to the deleted entity's parent) or delete.").choices(&["reparent", "delete"]))
             .returns("{deleted: [ids]}")
             .run(a::delete_entities),
@@ -1037,6 +1049,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::gameplay_api::tools());
     v.extend(crate::editor::tools());
     v.extend(crate::sceneedit::tools());
     v.extend(crate::placement::tools());
@@ -1045,6 +1058,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::assets::tools());
     v.extend(crate::studio::tools());
     v.extend(crate::cinematic::tools::tools());
+    v.extend(crate::world::tools());
     v
 }
 

@@ -191,6 +191,11 @@ fn serve(mut req: tiny_http::Request, tx: &Sender<ApiRequest>, port: u16) {
     let is_get = matches!(req.method(), tiny_http::Method::Get | tiny_http::Method::Head);
     match (is_get, path.as_str()) {
         (_, "/health") => return respond(req, 200, json!({"ok": true, "engine": "autbot", "version": crate::engine::VERSION, "port": port}).to_string()),
+        (true, "/missions/editor" | "/missions/editor/") => {
+            let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).expect("static header");
+            let _ = req.respond(tiny_http::Response::from_string(crate::gameplay_api::EDITOR_HTML).with_header(header));
+            return;
+        }
         (true, "/tools") => return respond(req, 200, json!({"tools": crate::tools::registry().iter().map(|t| t.describe()).collect::<Vec<_>>()}).to_string()),
         (true, "/" | "/rpc") => return respond(req, 200, json!({"engine": "autbot", "version": crate::engine::VERSION, "usage": "POST /rpc {\"method\": \"describe\", \"params\": {}}", "see_also": ["/health", "/tools"]}).to_string()),
         (false, "/" | "/rpc") if *req.method() == tiny_http::Method::Post => {}
