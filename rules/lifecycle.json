@@ -1,0 +1,95 @@
+{
+  "_about": "Lifecycle presets (see docs/WORLD_STREAMING.md, Lifecycles). A preset is {about, initial, damaged, rules: [{from, to, after_days, chance?, set?}], states: {name: set}}. 'set' changes the entity: color, emissive, mesh, scale, scale_factor (times the original scale), tags_add, tags_remove, data (keys merged; null removes), restore (the look it had when the lifecycle was set), remove (the entity is gone). A rules/lifecycle.json in the working directory or next to the executable adds presets and replaces built-in ones of the same name.",
+  "presets": {
+    "storefront": {
+      "about": "A shop front or house front: damaged, boarded up after half a day, repairs start two days later and take three.",
+      "initial": "intact",
+      "damaged": "damaged",
+      "rules": [
+        {"from": "damaged", "to": "boarded", "after_days": 0.5},
+        {"from": "boarded", "to": "repairing", "after_days": 2},
+        {"from": "repairing", "to": "intact", "after_days": 3}
+      ],
+      "states": {
+        "damaged": {"color": [0.04, 0.035, 0.03], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
+        "boarded": {"color": [0.2, 0.1, 0.04], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
+        "repairing": {"color": [0.8, 0.5, 0.03], "tags_add": ["scaffolding"], "tags_remove": ["boarded"], "data": {"condition": "repairing"}},
+        "intact": {"restore": true, "tags_remove": ["damaged", "boarded", "scaffolding"], "data": {"condition": "intact"}}
+      }
+    },
+    "house": {
+      "about": "A home: damaged, patched up by its owners within a day or two (70%), otherwise left boarded for a week before repairs.",
+      "initial": "intact",
+      "damaged": "damaged",
+      "rules": [
+        {"from": "damaged", "to": "repairing", "after_days": 1, "chance": 0.7},
+        {"from": "damaged", "to": "boarded", "after_days": 1.5},
+        {"from": "boarded", "to": "repairing", "after_days": 7},
+        {"from": "repairing", "to": "intact", "after_days": 2}
+      ],
+      "states": {
+        "damaged": {"color": [0.04, 0.035, 0.03], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
+        "boarded": {"color": [0.2, 0.1, 0.04], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
+        "repairing": {"color": [0.8, 0.5, 0.03], "tags_add": ["scaffolding"], "tags_remove": ["damaged", "boarded"], "data": {"condition": "repairing"}},
+        "intact": {"restore": true, "tags_remove": ["damaged", "boarded", "scaffolding"], "data": {"condition": "intact"}}
+      }
+    },
+    "vehicle_wreck": {
+      "about": "A wrecked car: towed away within six hours (90%), or left to rust for two days before it goes.",
+      "initial": "wrecked",
+      "damaged": "wrecked",
+      "rules": [
+        {"from": "wrecked", "to": "towed", "after_days": 0.25, "chance": 0.9},
+        {"from": "wrecked", "to": "rusting", "after_days": 0.5},
+        {"from": "rusting", "to": "towed", "after_days": 2}
+      ],
+      "states": {
+        "wrecked": {"color": [0.2, 0.19, 0.18], "tags_add": ["wreck"]},
+        "rusting": {"color": [0.45, 0.22, 0.1], "tags_add": ["rusting"]},
+        "towed": {"remove": true}
+      }
+    },
+    "litter": {
+      "about": "Litter: swept up within a day (80%), otherwise within three.",
+      "initial": "present",
+      "damaged": "present",
+      "rules": [
+        {"from": "present", "to": "cleared", "after_days": 1, "chance": 0.8},
+        {"from": "present", "to": "cleared", "after_days": 3}
+      ],
+      "states": {"cleared": {"remove": true}}
+    },
+    "debris": {
+      "about": "Rubble and broken things: cleared within two days (60%), otherwise within a week.",
+      "initial": "present",
+      "damaged": "present",
+      "rules": [
+        {"from": "present", "to": "cleared", "after_days": 2, "chance": 0.6},
+        {"from": "present", "to": "cleared", "after_days": 7}
+      ],
+      "states": {"cleared": {"remove": true}}
+    },
+    "crop": {
+      "about": "A crop: sown, growing after 3 days, ripe after 7 more, harvested within 2 days of ripening (90%, else it rots for 4) and sown again a day later.",
+      "initial": "sown",
+      "damaged": "trampled",
+      "rules": [
+        {"from": "sown", "to": "growing", "after_days": 3},
+        {"from": "growing", "to": "ripe", "after_days": 7},
+        {"from": "ripe", "to": "harvested", "after_days": 2, "chance": 0.9},
+        {"from": "ripe", "to": "rotten", "after_days": 3},
+        {"from": "rotten", "to": "harvested", "after_days": 4},
+        {"from": "harvested", "to": "sown", "after_days": 1},
+        {"from": "trampled", "to": "sown", "after_days": 2}
+      ],
+      "states": {
+        "sown": {"scale_factor": [1, 0.1, 1], "color": [0.42, 0.33, 0.22], "data": {"crop": "sown"}},
+        "growing": {"scale_factor": [1, 0.5, 1], "color": [0.35, 0.6, 0.25], "data": {"crop": "growing"}},
+        "ripe": {"scale_factor": [1, 1, 1], "color": [0.85, 0.72, 0.3], "data": {"crop": "ripe"}},
+        "rotten": {"scale_factor": [1, 0.7, 1], "color": [0.35, 0.3, 0.2], "data": {"crop": "rotten"}},
+        "harvested": {"scale_factor": [1, 0.05, 1], "color": [0.55, 0.47, 0.3], "data": {"crop": "harvested"}},
+        "trampled": {"scale_factor": [1, 0.1, 1], "color": [0.4, 0.35, 0.25], "data": {"crop": "trampled"}}
+      }
+    }
+  }
+}

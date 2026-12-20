@@ -140,7 +140,7 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
         return Err("entity budget full".into());
     }
     let body = body_name(e);
-    let mut pt = Painter { e, tags: vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: b.region.clone(), era: b.era.clone() };
+    let mut pt = Painter { e, tags: vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: b.region.clone(), era: b.era.clone(), interior: String::new(), shell: false };
     // the plan's own footprint, centred on the building's
     let o = Obb { c: b.obb.c, half: Vec2::new(fp.width * 0.5, fp.depth * 0.5), angle: b.obb.angle };
     draw_interior(&mut pt, &fp, o, b.floor_y, true);
@@ -534,6 +534,11 @@ struct Painter<'a> {
     meshes: Vec<(String, crate::treegen::Mesh)>,
     region: String,
     era: String,
+    /// Non-empty: parts drawn are this building's interior (world streaming keeps them in the interior layer,
+    /// live only near the building) unless `shell` is set.
+    interior: String,
+    /// Drawing the outside of the building (exterior walls, their windows, the roof): seen from afar, so not interior.
+    shell: bool,
 }
 
 impl Painter<'_> {
@@ -548,7 +553,8 @@ impl Painter<'_> {
         let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
         let mut tags = self.tags.clone();
         tags.push(what.into());
-        let id = self.e.spawn_entity(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), ..Default::default() });
+        let interior = if self.shell { String::new() } else { self.interior.clone() };
+        let id = self.e.spawn_entity(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), interior, ..Default::default() });
         self.ids.push(id);
         true
     }
@@ -611,7 +617,7 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     let from_stats = |k: &str| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
-    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era };
+    let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era, interior: String::new(), shell: false };
     let beds = road_beds(pt.e, &plan.roads);
     for (k, r) in plan.roads.iter().enumerate() {
         draw_road(&mut pt, r, &beds, k);
@@ -1758,7 +1764,9 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
         let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
         let body = body_name(e);
-        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: String::new(), era: String::new() };
+        // the rooms, inner walls, furniture and stairs are the interior: live only near the building
+        let interior = if p.get("stream_interior").and_then(|v| v.as_bool()).unwrap_or(true) { name.clone() } else { String::new() };
+        let mut pt = Painter { e, tags: vec!["architect".into(), format!("building:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: String::new(), era: String::new(), interior, shell: false };
         draw_interior(&mut pt, &plan, o, floor, p.get("roof").and_then(|v| v.as_bool()).unwrap_or(false));
         let ids = pt.ids.len();
         let skipped = pt.skipped.clone();
@@ -1839,6 +1847,7 @@ fn draw_interior(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: b
         }
         let open_rooms: Vec<&str> = l.rooms.iter().filter(|r| r.open || r.kind == "stair").map(|r| r.id.as_str()).collect();
         for (axis, at, lo, hi, ext) in segs {
+            pt.shell = ext;
             // gaps: doors on this line, windows (drawn as glass)
             let mut cuts: Vec<(f32, f32, bool)> = vec![];
             for d in &l.doors {
@@ -1890,6 +1899,7 @@ fn draw_interior(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: b
             }
             draw(pt, s, hi, y, y + wall_h);
         }
+        pt.shell = false;
         // furniture and lights
         for it in &l.items {
             let col = pt_colour(&it.kind);
@@ -1938,6 +1948,7 @@ fn draw_interior(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: b
         }
     }
     if roof {
+        pt.shell = true;
         let top = floor + p.floors as f32 * p.floor_height_m;
         put_box(pt, "roof", [0.0, 0.0, p.width, p.depth], top - SLAB, top, [0.45, 0.35, 0.3], 0.0, true);
     }
