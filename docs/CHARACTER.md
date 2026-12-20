@@ -128,6 +128,13 @@ A game sets its own body, a glTF/glb model with animation clips, with `set_playe
   clip plays it whenever the character moves.
 - `clip_speeds: {walk: 1.4, run: 4.0}` gives the ground speed at which each clip plays at speed 1; playback speed
   follows the actual ground speed (0.3x to 3x) so the feet slide as little as the clip allows.
+- **Animation graph.** When the model has an idle clip and a walk or run (by the map or by name), the body is driven
+  by a default locomotion [animation graph](ANIMATION_GRAPHS.md) instead: idle, walk, run and sprint blend by
+  `speed` with their feet in step (each at its `clip_speeds` speed), with crouch, air and swim states added when the
+  model has clips for them. The character writes the parameters `speed`, `direction`, `grounded`, `crouch`, `aim`,
+  `state` (index of the action in the slot list) and `rate` (stretches the fastest clip above its speed) every frame;
+  `anim_graph_state {id}` on the body shows them. Other models (no idle, or a single clip) play clips by name as above.
+- The body has `foot_ik` on, so its feet meet slopes and props ([IK.md](IK.md)).
 - `yaw_offset` (degrees) turns a model that does not face +Z; `offset` (metres) raises or lowers it so its feet
   meet the ground; `color` tints it.
 - `model: "mannequin"` goes back to the built-in body.
@@ -167,9 +174,9 @@ A scripted check that the character runs, sprints and jumps:
 | `src/character/animation.rs` | **`drive_animation`: the only place the character talks to the animation system** |
 | `src/character/mannequin.rs` | the built-in body and its procedural poses |
 
-`drive_animation` today picks clips by name and sets `animation`/`animation_speed` on the body entity. When the
-animation graph runtime lands it should set graph parameters instead (`speed`, `direction`, `grounded`,
-`crouch`, `aim`, `state`), all of which `LocoState` already carries.
+`drive_animation` builds the default locomotion graph for the model (`locomotion_graph`) and writes its parameters
+from `LocoState` (`graph_params`); for models whose clips do not allow a graph it picks clips by name and sets
+`animation`/`animation_speed` on the body entity.
 
 ## Not done yet
 

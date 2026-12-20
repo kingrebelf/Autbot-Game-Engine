@@ -23,6 +23,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - New actions `sprint`, `walk`, `aim`, `toggle_view`, `shoulder_swap` (the left stick press moved from `run` to
   `sprint`); new `cam_*` and `char_*` settings; new tools `set_player_character` and `character_state`; `get_state`
   has `character`; `set_input` and `play_test` take `sprint`, `walk` and `aim`. See [docs/CHARACTER.md](docs/CHARACTER.md).
+- A glTF player body with an idle and a walk or run clip is driven by a default locomotion animation graph through
+  the parameters `speed`, `direction`, `grounded`, `crouch`, `aim` and `state` (feet in step between walk, run and
+  sprint); other models keep clips by name. The body plants its feet with `foot_ik`.
+- `screenshot` and `autbot shot` save `.jpg` files again (the image was RGBA, which JPEG cannot hold).
 
 ### Characters keep their feet on the ground: IK and retargeting
 - `foot_ik: true` on an animated humanoid plants its feet on the ground and on props under them: each foot follows

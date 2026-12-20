@@ -640,7 +640,7 @@ fn run_shot(o: Opts) -> Result<(), String> {
     if let Some(parent) = std::path::Path::new(&o.out).parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
     }
-    img.save(&o.out).map_err(|e| format!("cannot save {}: {e}", o.out))?;
+    crate::agent::save_image(&img, std::path::Path::new(&o.out)).map_err(|e| format!("cannot save {}: {e}", o.out))?;
     println!("saved {}", o.out);
     check_device()
 }

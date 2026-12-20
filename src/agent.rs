@@ -975,12 +975,18 @@ fn size(p: &Value) -> (u32, u32) {
     (p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(720) as u32)
 }
 
+/// Save a rendered image as PNG or JPEG (JPEG has no alpha: the image crate refuses RGBA for it).
+pub fn save_image(img: &image::RgbaImage, path: &Path) -> image::ImageResult<()> {
+    let jpeg = path.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("jpg") || x.eq_ignore_ascii_case("jpeg"));
+    if jpeg { image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().save(path) } else { img.save(path) }
+}
+
 /// Render the current view and save it. Returns the absolute path.
 fn shoot(e: &mut Engine, w: u32, h: u32, path: &Path) -> Result<String, String> {
     e.settle(20.0);
     let img = e.screenshot(w, h, false);
     ensure_parent(path)?;
-    img.save(path).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
+    save_image(&img, path).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
     Ok(abs_path(path))
 }
 

@@ -2216,7 +2216,7 @@ impl Engine {
             && !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-        img.save(&path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
+        crate::agent::save_image(&img, &path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
         let full = std::fs::canonicalize(&path).unwrap_or(path).display().to_string();
         Ok(full.strip_prefix(r"\\?\").map(String::from).unwrap_or(full))
     }
