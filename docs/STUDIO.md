@@ -21,7 +21,7 @@ Run over the agent API (`POST /rpc`) against the window above:
 
 | Check | Result |
 | --- | --- |
-| `describe_engine` | 213 tools in 31 categories |
+| `describe_engine` | 229 tools in 31 categories |
 | `place_on_surface` a cup `on` the table | rests on the table top, 9 of 9 contact points |
 | `validate_world` | floating cube flagged (`floating`, 1.59-2.68 m); the table was also flagged `tilted` and `unsupported` while it stood on a 25 degree slope, and passed once the ground was flattened |
 | `undo` / `redo` | the last spawn removed and restored (3 -> 2 -> 3 entities); a gizmo drag undone back to its start |
