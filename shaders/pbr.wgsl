@@ -1,0 +1,90 @@
+// ---------------------------------------------------------------------------
+// Textured PBR materials (src/pbr.rs): put in place of the stub in entity.wgsl on GPUs with texture binding
+// arrays. Every texture of every loaded model is one element of `pbr_tex`; a material names its textures by
+// slot. Until a slot's texture has streamed in (`pbr_resident`) the vertex colour stands in for it.
+// ---------------------------------------------------------------------------
+struct PbrMat {
+    base: vec4f,      // base colour factor
+    emissive: vec4f,  // emissive factor, w alpha cut-off
+    pbr: vec4f,       // metallic, roughness, normal scale, occlusion strength
+    tex: vec4u,       // base colour, normal, roughness(+metal), occlusion
+    tex2: vec4u,      // emissive, flags, metal (BeamNG), 0
+};
+@group(3) @binding(0) var<storage, read> pbr_mats: array<PbrMat>;
+@group(3) @binding(1) var<storage, read> pbr_resident: array<u32>;
+@group(3) @binding(2) var pbr_tex: binding_array<texture_2d<f32>, 1024>;
+@group(3) @binding(3) var pbr_samp: sampler;
+
+const PBR_NO_TEX: u32 = 0xffffffffu;
+
+fn pbr_has(t: u32) -> bool {
+    return t != PBR_NO_TEX && pbr_resident[t] != 0u;
+}
+
+fn pbr_at(t: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
+    return textureSampleGrad(pbr_tex[t], pbr_samp, uv, dux, duy);
+}
+
+fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
+    var o: PbrOut;
+    let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
+    let m = pbr_mats[mi];
+    let fl = m.tex2.y;
+    o.valid = true;
+    o.n = n_in;
+    o.alpha = 1.0;
+    o.cut = m.emissive.w;
+    // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
+    // texture streams in, and is the colour of painted car bodies)
+    o.albedo = vcol;
+    if ((fl & 1u) == 0u && pbr_has(m.tex.x)) {
+        let b = pbr_at(m.tex.x, uv, dux, duy);
+        o.albedo = b.rgb * m.base.rgb * tint;
+        o.alpha = b.a * m.base.a;
+    }
+    // roughness and metal
+    var rough = m.pbr.y;
+    var metal = m.pbr.x;
+    if (pbr_has(m.tex.z)) {
+        let r = pbr_at(m.tex.z, uv, dux, duy);
+        if ((fl & 4u) != 0u) {
+            rough = r.r;
+        } else {
+            rough *= r.g;
+            metal *= r.b;
+        }
+    }
+    if (pbr_has(m.tex2.z)) {
+        metal = pbr_at(m.tex2.z, uv, dux, duy).r;
+    }
+    o.rough = clamp(rough, 0.03, 1.0);
+    // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
+    // little of the colour as diffuse
+    o.f0 = mix(0.04, 0.7, metal);
+    o.albedo = o.albedo * mix(1.0, 0.35, metal);
+    o.ao = 1.0;
+    if (pbr_has(m.tex.w)) {
+        o.ao = mix(1.0, pbr_at(m.tex.w, uv, dux, duy).r, m.pbr.w);
+    }
+    o.emit = m.emissive.rgb;
+    if (pbr_has(m.tex2.x)) {
+        o.emit *= pbr_at(m.tex2.x, uv, dux, duy).rgb;
+    }
+    // normal map, in the frame the screen derivatives of position and uv give (no stored tangents)
+    if (pbr_has(m.tex.y)) {
+        let t = pbr_at(m.tex.y, uv, dux, duy).xyz * 2.0 - 1.0;
+        let dp2perp = cross(dpy, n_in);
+        let dp1perp = cross(n_in, dpx);
+        let T = dp2perp * dux.x + dp1perp * duy.x;
+        let B = dp2perp * dux.y + dp1perp * duy.y;
+        let mx = max(dot(T, T), dot(B, B));
+        if (mx > 1e-20) {
+            let k = inverseSqrt(mx);
+            // glTF's green points up the image, which is against v; DirectX maps (BeamNG) point down
+            let sy = select(-1.0, 1.0, (fl & 2u) != 0u);
+            let nt = vec3f(t.xy * m.pbr.z, max(t.z, 0.05));
+            o.n = normalize(T * (k * nt.x) + B * (k * nt.y * sy) + n_in * nt.z);
+        }
+    }
+    return o;
+}

@@ -1004,6 +1004,16 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
 
 // ------------------------------------------------------------------ fragment
 
+// Textured PBR materials (material 63): shaders/pbr.wgsl replaces this stub where the GPU has texture arrays.
+struct PbrOut { valid: bool, albedo: vec3f, n: vec3f, rough: f32, f0: f32, ao: f32, emit: vec3f, alpha: f32, cut: f32 };
+// PBR_STUB_BEGIN
+fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
+    var o: PbrOut;
+    o.valid = false;
+    return o;
+}
+// PBR_STUB_END
+
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
@@ -1122,6 +1132,22 @@ fn fs(i: VOut) -> @location(0) vec4f {
             s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
             s.rough = m.rough;
             s.ao = m.ao * mix(1.0, i.ao, 0.85);
+        }
+    } else if (mid == 63u) {
+        // textured PBR (glTF models, BeamNG vehicles): see pbr.wgsl
+        let p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        s.n = n;
+        s.albedo = i.color;
+        s.rough = 0.6;
+        s.ao = i.ao;
+        if (p.valid) {
+            if (p.cut > 0.0 && p.alpha < p.cut) { discard; }
+            s.albedo = clamp(p.albedo, vec3f(0.0), vec3f(1.0));
+            s.n = p.n;
+            s.rough = p.rough;
+            s.f0 = p.f0;
+            s.ao = p.ao * mix(1.0, i.ao, 0.85);
+            add = p.emit;
         }
     } else if (mid == M_GLASS) {
         // glass: lit() gives the sky's reflection and the sun's glint; the room behind is added
