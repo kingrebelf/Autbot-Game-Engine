@@ -232,7 +232,8 @@ pub fn primitive_meshes() -> Vec<(&'static str, Mesh)> {
 const MAX_GLTF_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_GLTF_VERTICES: usize = 20_000_000;
 
-fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data], mesh: &mut Mesh, depth: u32, skipped: &mut u32) -> anyhow::Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn gltf_node(file: &str, node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data], mesh: &mut Mesh, depth: u32, skipped: &mut u32) -> anyhow::Result<()> {
     if depth > 64 {
         anyhow::bail!("node hierarchy is deeper than 64 levels");
     }
@@ -251,6 +252,7 @@ fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], ima
             }
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = vertex_colors(&prim, buffers, images, positions.len());
+            let pbr = gltf_pbr(file, &prim, buffers, images);
             let start = mesh.vertices.len() as u32;
             let count = positions.len() as u32;
             // read the indices first and check them: an index past the end would read
@@ -272,15 +274,73 @@ fn gltf_node(node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer::Data], ima
                 // accessors may be shorter than the position list in a broken file
                 let n = normals.as_ref().and_then(|n| n.get(i)).copied().unwrap_or([0.0, 1.0, 0.0]);
                 let n = normal_xf.transform_vector3(Vec3::from(n)).normalize_or(Vec3::Y);
-                mesh.vert(wp, n, cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                match &pbr {
+                    Some((mi, uv)) => {
+                        let (layer, lod) = crate::pbr::split_index(*mi);
+                        mesh.vert_ex(wp, n, cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, 1.0, lod, layer);
+                    }
+                    None => {
+                        mesh.vert(wp, n, cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                    }
+                }
             }
             mesh.indices.extend(indices.into_iter().map(|i| i + start));
         }
     }
     for child in node.children() {
-        gltf_node(child, xf, buffers, images, mesh, depth + 1, skipped)?;
+        gltf_node(file, child, xf, buffers, images, mesh, depth + 1, skipped)?;
     }
     Ok(())
+}
+
+/// The textured material of a primitive (pbr.rs) and its first uv set, when the material has any texture and
+/// the GPU can draw them; the vertex colours are still baked as the stand-in while the textures stream in.
+pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data]) -> Option<(u32, Vec<[f32; 2]>)> {
+    if !crate::pbr::supported() {
+        return None;
+    }
+    let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
+    let uv: Vec<[f32; 2]> = reader.read_tex_coords(0)?.into_f32().collect();
+    let mat = prim.material();
+    let pbr = mat.pbr_metallic_roughness();
+    let mut lib = crate::pbr::lib();
+    let mut tex = |t: Option<gltf::texture::Texture>, srgb: bool| -> u32 {
+        let Some(t) = t else { return crate::pbr::NO_TEX };
+        let idx = t.source().index();
+        let Some(img) = images.get(idx) else { return crate::pbr::NO_TEX };
+        lib.texture(&format!("{file}#image{idx}"), srgb, || {
+            let (w, h) = (img.width, img.height);
+            let n = (w * h) as usize;
+            let px: Vec<u8> = match img.format {
+                gltf::image::Format::R8G8B8A8 if img.pixels.len() >= n * 4 => img.pixels[..n * 4].to_vec(),
+                gltf::image::Format::R8G8B8 if img.pixels.len() >= n * 3 => img.pixels[..n * 3].chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+                gltf::image::Format::R8G8 if img.pixels.len() >= n * 2 => img.pixels[..n * 2].chunks_exact(2).flat_map(|c| [c[0], c[1], 0, 255]).collect(),
+                gltf::image::Format::R8 if img.pixels.len() >= n => img.pixels[..n].iter().flat_map(|&c| [c, c, c, 255]).collect(),
+                _ => return None,
+            };
+            Some(crate::pbr::Source::Rgba { w, h, px: std::sync::Arc::new(px) })
+        })
+    };
+    // (textures on another uv set than the first are left out)
+    let set0 = |c: u32| c == 0;
+    let base_t = pbr.base_color_texture().filter(|i| set0(i.tex_coord())).map(|i| i.texture());
+    let mr_t = pbr.metallic_roughness_texture().filter(|i| set0(i.tex_coord())).map(|i| i.texture());
+    let normal = mat.normal_texture().filter(|i| set0(i.tex_coord()));
+    let occ = mat.occlusion_texture().filter(|i| set0(i.tex_coord()));
+    let emis_t = mat.emissive_texture().filter(|i| set0(i.tex_coord())).map(|i| i.texture());
+    let m = crate::pbr::GpuMaterial {
+        base: pbr.base_color_factor(),
+        emissive: {
+            let e = mat.emissive_factor();
+            let k = 1.0;
+            [e[0] * k, e[1] * k, e[2] * k, if mat.alpha_mode() == gltf::material::AlphaMode::Mask { mat.alpha_cutoff().unwrap_or(0.5) } else { 0.0 }]
+        },
+        pbr: [pbr.metallic_factor(), pbr.roughness_factor(), normal.as_ref().map_or(1.0, |n| n.scale()), occ.as_ref().map_or(1.0, |o| o.strength())],
+        tex: [tex(base_t, true), tex(normal.map(|n| n.texture()), false), tex(mr_t, false), tex(occ.map(|o| o.texture()), false)],
+        tex2: [tex(emis_t, true), 0, crate::pbr::NO_TEX, 0],
+    };
+    let mi = lib.material(&format!("{file}#material{}", mat.index().map_or(-1, |i| i as i64)), m)?;
+    Some((mi, uv))
 }
 
 /// Colour of each vertex of a primitive: its colour attribute times the material's base colour, times
@@ -347,7 +407,7 @@ pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
         roots = doc.nodes().filter(|n| !children.contains(&n.index())).collect();
     }
     for node in roots {
-        gltf_node(node, Mat4::IDENTITY, &buffers, &images, &mut mesh, 0, &mut skipped)?;
+        gltf_node(path, node, Mat4::IDENTITY, &buffers, &images, &mut mesh, 0, &mut skipped)?;
     }
     if mesh.indices.is_empty() {
         anyhow::bail!("no triangle meshes found in {path}{}", if skipped > 0 { format!(" ({skipped} primitive(s) skipped: not triangles, or indices out of range)") } else { String::new() });

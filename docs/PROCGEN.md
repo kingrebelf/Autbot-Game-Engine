@@ -799,13 +799,23 @@ motion (flight paths, wing beats, pecking, drifting, grazing, walking, darting) 
 from the time, the camera position and the animal's own seed, so nothing is simulated and animals cost nothing
 where none are in view. Animals react to the player: ground birds fly off within a few metres; ducks paddle away
 or flush; deer and antelope look up, then bound off with the tail raised; bison only move off when very close;
-fish dart away. Butterflies, dragonflies and fireflies do not mind. Each animal flees along one of four fixed
-directions of its own (a herd shares them), the one pointing most away from the player, so circling it does not
-swing it round; and it only runs while the player comes on (its motion is worked out from where the camera was
-the frame before): a player who stops finds it standing at a distance, watching. The large animals remember: the
-renderer keeps the last 16 places the player passed on foot (every 10 m, kept 150 s; `Globals::scare`), and an
-animal that one of them scared off stays away, wary and not grazing (deer and hunters out of sight in cover), for
-30 to 70 s after the player has gone, then walks back. Hunters keep the widest distance of all (they slip away from
+fish dart away. Butterflies, dragonflies and fireflies do not mind. Birds, ducks and fish go by how near the
+player is. The large animals run a timed flight of their own (`gz_flight` in veg.wgsl), so they move at their own
+pace however fast the player comes on: when the player's path comes within the animal's reach (`gz_wary`) it is
+startled, freezes for a moment with its head up (0.25 to 0.85 s, bison up to 2 s, each animal its own, so a herd
+breaks up in a ripple rather than as one), wheels round in about half a second, gathers speed to its kind's top
+speed and pulls up a fair way off (`gz_speed`: deer 6 m/s² to 11 m/s over 30 m, gazelles to 14 m/s, bison only a
+4.5 m/s trot over 10 m, wolves and big cats to 12 m/s over 60 m); its legs go from a walk to a bound with its
+real speed. It runs along one of four fixed directions of its herd's, the one pointing most away from where the
+player came in, so circling it does not swing it round. It stays off (deer and hunters slipping out of sight into
+cover) while the player is within a wider reach (1.5 times plus 10 m, so it does not flicker at the edge),
+puts its head down to graze again once calm, and 30 to 70 s after the player has gone it turns and walks back at
+0.8 m/s; startled again on the way, it stops, wheels and runs on from where it is. Nothing is simulated: the
+flight is worked out afresh every frame from the renderer's record of the player's path on foot (`Globals::scare`:
+up to 62 places 10 m apart, the player's place now, and a sphere round them so animals away from all of it skip the
+work), taken as straight steps between them, with the times the player crossed each animal's reach found exactly
+along them. Places near the player are kept however old (others go after 150 s once 150 m behind), so an animal
+never forgets it was startled and snaps home in view. Hunters keep the widest distance of all (they slip away from
 55 m). Hunts: a pack or a pride and the herd it lies up by carry the same hunt bits (`fauna::hunt_bits`: where the
 hunters lie from the herd's middle), from which the shader times a cycle of 2.5 to 4 minutes (`gz_hunt`): the
 hunters stand and look about, creep half way in, low, and in three cycles in five dash on through the herd's place,

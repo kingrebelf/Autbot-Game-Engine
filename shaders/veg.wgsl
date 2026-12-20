@@ -498,6 +498,153 @@ fn gz_wary(kind: u32) -> vec3f {
 }
 // How long an animal that fled the player stays off before it starts back (s)
 fn gz_hold(sid: u32) -> f32 { return 30.0 + 40.0 * rand_u(sid * 113u + 17u); }
+
+// How each kind runs from the player: x how hard it gets going (m/s²), y its top speed (m/s), z how hard it pulls up
+fn gz_speed(kind: u32) -> vec3f {
+    if (kind == 1u) { return vec3f(7.0, 14.0, 4.0); }
+    if (kind == 2u || kind == 8u) { return vec3f(2.0, 4.5, 1.5); }
+    if (kind >= 11u) { return vec3f(6.0, 12.0, 3.0); }
+    if (kind == 5u || kind == 6u || kind == 7u) { return vec3f(5.0, 11.0, 3.0); }
+    if (kind == 10u) { return vec3f(4.0, 6.0, 3.0); }
+    return vec3f(6.0, 11.0, 3.5);
+}
+// A run of l metres from a stand, tau seconds in: how far it has got and how fast it goes (k: gz_speed). It gathers
+// speed, holds it (if the run is long enough to reach it) and pulls up at the end.
+fn gz_run_at(tau: f32, l: f32, k: vec3f) -> vec2f {
+    if (l <= 1e-3 || tau <= 0.0) { return vec2f(0.0); }
+    let vp = min(k.y, sqrt(2.0 * l * k.x * k.z / (k.x + k.z)));
+    let t1 = vp / k.x;
+    let d1 = 0.5 * vp * t1;
+    let t3 = vp / k.z;
+    let d3 = 0.5 * vp * t3;
+    let t2 = max(l - d1 - d3, 0.0) / vp;
+    if (tau < t1) { return vec2f(0.5 * k.x * tau * tau, k.x * tau); }
+    if (tau < t1 + t2) { return vec2f(d1 + vp * (tau - t1), vp); }
+    let u = min(tau - t1 - t2, t3);
+    return vec2f(min(l - d3 + vp * u - 0.5 * k.z * u * u, l), max(vp - k.z * u, 0.0));
+}
+fn gz_run_time(l: f32, k: vec3f) -> f32 {
+    if (l <= 1e-3) { return 0.0; }
+    let vp = min(k.y, sqrt(2.0 * l * k.x * k.z / (k.x + k.z)));
+    return vp / k.x + vp / k.z + max(l - 0.5 * vp * vp / k.x - 0.5 * vp * vp / k.z, 0.0) / vp;
+}
+// One flight from the player, times in seconds from now (negative: past): te when it was startled, trs when it broke
+// into its run (after a moment frozen, watching), from s0 metres out along dir, tend when it pulled up, tout when
+// the player went off again (1e9: still about), back 1 if it was startled again on its way back.
+struct Flight { on: bool, te: f32, trs: f32, tend: f32, tout: f32, s0: f32, back: f32, dir: vec2f };
+// How far out along its line an animal is at time t, and how fast it goes (negative: coming back): w its walk back
+fn gz_flight_at(t: f32, f: Flight, run_d: f32, k: vec3f, hold: f32, w: f32) -> vec2f {
+    if (!f.on) { return vec2f(0.0); }
+    if (t < f.trs) { return vec2f(f.s0, 0.0); }
+    if (t < f.tend) { return vec2f(f.s0, 0.0) + gz_run_at(t - f.trs, run_d - f.s0, k); }
+    let calm = max(f.tout, f.tend) + hold;
+    if (t < calm) { return vec2f(run_d, 0.0); }
+    let s = run_d - w * (t - calm);
+    if (s <= 0.0) { return vec2f(0.0); }
+    return vec2f(s, -w * smoothstep(0.0, 1.0, t - calm));
+}
+// The player comes within reach at time te, from pe: a new flight, unless it is still off from the last one.
+fn gz_startle(f0: Flight, te: f32, pe: vec2f, h: vec2f, run_d: f32, k: vec3f, hold: f32, w: f32, react: f32, hc: u32, jit: f32) -> Flight {
+    var f = f0;
+    if (f.on && te < max(f.tout, f.tend) + hold) { f.tout = 1e9; return f; }
+    let s = gz_flight_at(te, f, run_d, k, hold, w).x;
+    // (a fresh flight takes the line of its herd away from the player; one startled on the way back keeps its line)
+    if (s < 0.05) { f.dir = fa_rot2(fa_flee(vec3f(h.x, 0.0, h.y), vec3f(pe.x, 0.0, pe.y), hc), jit); }
+    f.back = select(0.0, 1.0, s >= 0.05);
+    f.on = true;
+    f.te = te;
+    f.trs = te + react;
+    f.s0 = s;
+    f.tend = f.trs + gz_run_time(run_d - s, k);
+    f.tout = 1e9;
+    return f;
+}
+// A large animal's flight from the player, worked out afresh each frame from the renderer's record of where the
+// player has walked and when (G.scare: oldest first, the player's place now last), taken as straight steps between
+// those places: when the player came within gz_wary's reach of the animal's own place it was startled, and when
+// they went off again (a wider reach) its wait to come back began. So it runs at its own pace, however fast the
+// player came on, and stays where it ran to however the player moves about. Returns (in `face`) x, y the way it
+// faces, z how much that rules its heading (0: its own), w how alarmed it still is; (in `run`) x, y its line, z how
+// far out along it, w its speed (negative coming back).
+struct FlightPose { face: vec4f, run: vec4f };
+fn gz_flight(ipos: vec3f, cam_l: vec3f, trot: mat3x3f, kind: u32, sid: u32) -> FlightPose {
+    var o: FlightPose;
+    o.face = vec4f(0.0);
+    o.run = vec4f(0.0);
+    let wr = gz_wary(kind);
+    let k = gz_speed(kind);
+    let run_d = wr.z;
+    let r_in = wr.x;
+    let r_out = wr.x * 1.5 + 10.0;
+    let hold = gz_hold(sid);
+    let w = 0.8;
+    let slow = kind == 2u || kind == 8u;
+    let react = select(0.25 + 0.6 * rand_u(sid * 131u + 5u), 0.8 + 1.2 * rand_u(sid * 131u + 5u), slow);
+    let hc = u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u;
+    let jit = (rand_u(sid * 67u + 3u) - 0.5) * 0.7;
+    let h = ipos.xz;
+    // (well away from everywhere the player has been: nothing to work out)
+    let ball = G.scare[SCARE_N - 1u];
+    if (ball.w < 0.0 || length(ipos - (cam_l + transpose(trot) * ball.xyz)) > ball.w + r_out + 60.0) { return o; }
+    var f = Flight(false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec2f(0.0, 1.0));
+    var inside = false;
+    var have = false;
+    var pa = vec2f(0.0);
+    var ta = 0.0;
+    let back_rot = transpose(trot);
+    for (var i = 0u; i < SCARE_N - 1u; i++) {
+        let sc = G.scare[i];
+        if (sc.w > 1e5) { break; }
+        let pb = (cam_l + back_rot * sc.xyz).xz;
+        let tb = -sc.w;
+        if (!have) {
+            have = true;
+            if (length(pb - h) < r_in) { f = gz_startle(f, tb, pb, h, run_d, k, hold, w, react, hc, jit); inside = true; }
+        } else {
+            let e = pb - pa;
+            let q = pa - h;
+            let a = dot(e, e);
+            if (a > 1e-6) {
+                let b = dot(e, q);
+                let c = dot(q, q);
+                var s_at = 0.0;
+                if (!inside) {
+                    let dsc = b * b - a * (c - r_in * r_in);
+                    if (dsc >= 0.0) {
+                        let s1 = (-b - sqrt(dsc)) / a;
+                        if (s1 >= 0.0 && s1 <= 1.0) {
+                            f = gz_startle(f, mix(ta, tb, s1), pa + e * s1, h, run_d, k, hold, w, react, hc, jit);
+                            inside = true;
+                            s_at = s1;
+                        }
+                    }
+                }
+                if (inside) {
+                    // (where the step leaves the wider reach; already outside it, where the step starts)
+                    let dsc = b * b - a * (c - r_out * r_out);
+                    let s2 = select(s_at, max((-b + sqrt(max(dsc, 0.0))) / a, s_at), dsc >= 0.0);
+                    if (s2 <= 1.0) { f.tout = mix(ta, tb, s2); inside = false; }
+                }
+            }
+        }
+        pa = pb;
+        ta = tb;
+    }
+    if (!f.on) { return o; }
+    let sv = gz_flight_at(0.0, f, run_d, k, hold, w);
+    let calm = max(f.tout, f.tend) + hold;
+    // (it wheels round as it breaks into its run; startled on its way back it first stands facing home; it turns
+    // for home once its wait is over, and once home goes back to its own heading)
+    let wheel = smoothstep(f.trs - 0.15, f.trs + 0.35, 0.0);
+    let turn = max(f.back * (1.0 - wheel), smoothstep(calm - 0.5, calm + 1.5, 0.0));
+    let home = calm + run_d / w;
+    let settle = 1.0 - smoothstep(home, home + 2.0, 0.0);
+    let face = fa_rot2(f.dir, 3.1415927 * turn);
+    let alarm = smoothstep(f.te - 0.2, f.te + 0.1, 0.0) * (1.0 - smoothstep(f.tend + 5.0, f.tend + 25.0, 0.0));
+    o.face = vec4f(face, max(wheel, f.back) * settle, alarm);
+    o.run = vec4f(f.dir, sv.x, sv.y);
+    return o;
+}
 // A hunt, shared by the hunters and the herd they stalk (bits: fauna.rs hunt_bits): x where in its cycle (0..1),
 // y 1 if this time it ends in a chase, z the cycle's length (s). Lying up, a slow stalk to half way, then (if it
 // is a chase) a dash through the herd's place, and a walk back.
@@ -545,7 +692,7 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, camp: vec3f, wnd: vec4f, gp: vec2f, mem: vec4f, pl: vec4f) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, fl: vec4f, wnd: vec4f, gp: vec2f, fv: vec4f, pl: vec4f) -> FaunaPose {
     var o: FaunaPose;
     o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0; o.pat = vec3f(0.0);
     let sp = code >> 5u;
@@ -914,37 +1061,24 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         off = vec3f(mix(wa.x, wb.x, wm), 0.0, mix(wa.y, wb.y, wm));
         var walk = smoothstep(0.0, 0.03, wf) * (1.0 - smoothstep(0.20, 0.25, wf));
         a = fa_head(mix(normalize(wb - wa + vec2f(1e-4, 0.0)), normalize(wc - wb + vec2f(1e-4, 0.0)), smoothstep(0.80, 1.0, wf)));
-        // the player: heads come up and turn to watch; nearer, the animal bounds away (a deer with its white tail
-        // raised) and is gone into cover; antelope keep a wider distance in the open; bison only trot off a little;
-        // hunters keep well clear. It runs along a line of its own (its herd's, a little off), and only while you
-        // come on: if you stop, it stops too and stands watching; if you circle it, it holds its line. How it
-        // moves this frame comes from where the camera was the frame before, so the legs only go when it does.
-        // Once it has fled it stays off for a while (mem: the renderer's record of where the player has been,
-        // fauna_vs), then comes back at a walk.
+        // the player: heads come up and turn to watch; nearer, the animal is startled. It freezes for a moment with its
+        // head up, wheels round and runs (a deer with its white tail raised), gathering speed over a few strides,
+        // slows and stops a fair way off; antelope keep a wider distance in the open; bison only trot off a little;
+        // hunters keep well clear. How far it has got, how fast it is going and which way it faces come from
+        // fl/fv (fauna_vs gz_flight: worked out from where the player has walked and when), so the flight runs at
+        // the animal's own pace however fast the player comes on. It stays off while the player is about, then
+        // turns and comes back at a walk.
         let aw = fa_away(ipos, cam);
         let wr = gz_wary(kind);
-        var al = smoothstep(wr.x + 18.0, wr.x + 4.0, d);
-        let run_d = wr.z;
-        let fl = smoothstep(wr.x, wr.y, d);
-        let flp = smoothstep(wr.x, wr.y, length(ipos - camp));
-        let hc = u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u;
+        var al = max(smoothstep(wr.x + 18.0, wr.x + 4.0, d), fl.w);
+        let spd = abs(fv.w);
+        let out = clamp(fv.z / wr.z, 0.0, 1.0);
+        var fled = fl.z;
+        var run = smoothstep(0.3, 0.6, spd / gz_speed(kind).y) * smoothstep(1.5, 3.0, spd);
+        var face = fl.xy;
+        var flee = fv.xy * fv.z;
+        walk = max(walk * (1.0 - fled), smoothstep(0.1, 0.5, spd) * (1.0 - run));
         let jit = (r2 - 0.5) * 0.7;
-        let fd = fa_rot2(fa_flee(ipos, cam, hc), jit);
-        let mv = fd * (run_d * fl) - fa_rot2(fa_flee(ipos, camp, hc), jit) * (run_d * flp);
-        let spd = length(mv);
-        var fled = smoothstep(0.0, 0.05, fl);
-        var run = smoothstep(0.004, 0.02, spd) * fled;
-        var face = select(fd, mv / max(spd, 1e-5), run > 0.5);
-        var flee = fd * (run_d * fl);
-        // (the memory: off at its full distance while it holds, then walking back)
-        let md = fa_rot2(fa_flee(ipos, vec3f(mem.x, 0.0, mem.y), hc), jit);
-        let mw = smoothstep(-0.03, 0.03, mem.z - fl) * step(0.01, mem.z);
-        let back = step(gz_hold(sid), mem.w) * mw;
-        flee = mix(flee, md * (run_d * mem.z), mw);
-        fled = max(fled, smoothstep(0.0, 0.05, mem.z));
-        al = max(al, mem.z);
-        walk = mix(walk, 1.0, back * smoothstep(0.02, 0.1, mem.z));
-        face = mix(face, select(md, -md, back > 0.5), mw);
         var hunting = 0.0;
         var feed = 0.0;
         var lie = 0.0;
@@ -975,11 +1109,11 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
                 // the straggler, run down: it bolts the way the herd does but the hunters reach it a little past the
                 // herd's middle, where it goes down and lies until they leave, then fades (and is back in the herd,
                 // fading in, as the next cycle starts)
-                let fl = 0.3 * length(ho);
+                let fr = 0.3 * length(ho);
                 let v0 = smoothstep(0.598, 0.645, hu.x);
-                hm = -hd * fl * v0;
-                off.y += gz_rise(packed) * (fl / 45.0) * v0;
-                hv = fl * (v0 - smoothstep(0.598, 0.645, hu.x - dt_u)) / 0.25;
+                hm = -hd * fr * v0;
+                off.y += gz_rise(packed) * (fr / 45.0) * v0;
+                hv = fr * (v0 - smoothstep(0.598, 0.645, hu.x - dt_u)) / 0.25;
                 al = max(al, smoothstep(0.50, 0.58, hu.x));
                 face = mix(face, -hd, step(0.02, abs(hv)) * (1.0 - fled));
                 lie = smoothstep(0.638, 0.668, hu.x);
@@ -1000,12 +1134,14 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             fled = max(fled, step(0.1, abs(hv)));
         }
         // (deer, small deer and hunters slip out of sight into cover; the herds of the open stay in view)
-        if (kind == 0u || kind == 3u || kind == 4u || hunter) { gone = max(gone, smoothstep(0.7, 1.0, max(fl, mem.z))); }
+        if (kind == 0u || kind == 3u || kind == 4u || hunter) { gone = max(gone, smoothstep(0.7, 1.0, out)); }
         if (prey && hb != 0u) {
             let hu0 = gz_hunt(hb, t);
             gone = max(gone, gz_kill(hb, t, hu0.y).y * (1.0 - smoothstep(0.0, 0.04, hu0.x)));
         }
-        graze *= 1.0 - max(al, fled);
+        // (off where it ran to, once over its fright, it puts its head down again)
+        let settled = step(0.999, out) * (1.0 - smoothstep(0.0, 0.3, spd)) * (1.0 - fl.w);
+        graze *= 1.0 - max(al, fled * (1.0 - settled));
         a = fa_head(normalize(mix(fa_dir(a), face, fled) + face * 1e-3));
         off += vec3f(flee.x, 0.0, flee.y);
         // the gaits: a walk (each leg in turn) and a bound (forelegs together, hind legs together, the body rocking)
@@ -1248,21 +1384,11 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         gp = G.cam_pos.xz + (trot * (ipos - cam_l)).xz;
         wnd = vec4f(normalize(transpose(trot) * vec3f(0.9439, 0.0, 0.3304)), wind_gust(gp, G.cam_pos.w));
     }
-    // (a large animal remembers where the player has been lately: of the renderer's record of the player's path,
-    // the place that scared it most and how long ago; x, y that place (tile frame), z how scared it still is, w the
-    // seconds since)
-    var mem = vec4f(0.0, 0.0, 0.0, 1e9);
-    if (((packed >> 12u) & 7u) == 6u) {
-        let wr = gz_wary((packed >> 15u) & 15u);
-        let hold = gz_hold(sid);
-        for (var k = 0u; k < 16u; k++) {
-            let sc = G.scare[k];
-            if (sc.w > 1e5) { continue; }
-            let pt = cam_l + transpose(trot) * sc.xyz;
-            let v = smoothstep(wr.x, wr.y, length((ipos - pt).xz)) * (1.0 - smoothstep(hold, hold + 45.0, sc.w));
-            if (v > mem.z) { mem = vec4f(pt.x, pt.z, v, sc.w); }
-        }
-    }
+    // (a large animal's flight from the player: gz_flight)
+    var fp: FlightPose;
+    fp.face = vec4f(0.0);
+    fp.run = vec4f(0.0);
+    if (((packed >> 12u) & 7u) == 6u) { fp = gz_flight(ipos, cam_l, trot, (packed >> 15u) & 15u, sid); }
     // the season of the animal's own place, as the plants round it have it (veg vs: AX): x its phase (0 spring ..
     // 3 winter), y the winter's snow lying there, z the tropical dry season there, w how cold the place is (0 warm
     // .. 1 the cold of boreal country and colder); the camera's where the tile has no climate
@@ -1272,7 +1398,7 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         season_set(ax.c.w, tp);
         pl = vec4f(g_sea.x, winter_snow(g_sea_winter, tp, ax.c.z - 1.0), g_sea_dry * tropical_dry_share(ax.c.z - 1.0), 1.0 - smoothstep(0.30, 0.45, tp));
     }
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, cam_l - G.cam_delta.xyz * trot, wnd, gp, mem, pl);
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, fp.face, wnd, gp, fp.run, pl);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);

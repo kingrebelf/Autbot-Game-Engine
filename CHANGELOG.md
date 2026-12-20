@@ -19,6 +19,29 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
   walk in.
 
+### Textured PBR materials up to 8K
+- glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
+  metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,
+  only their colours were sampled once per vertex.
+- Textures stream in on a background thread within a memory budget; the old per-vertex colours stand in until
+  they arrive.
+- New settings: `texture_size` and `texture_budget` (set by the presets).
+
+### Global illumination
+- On GPUs that can ray trace, the light that does not come straight from the sun is traced too: sky light, the
+  green shade under trees, light bounced off sunlit ground and walls, and dark undersides and overhangs. Three grids
+  of light probes around the camera (2.5 m, 10 m and 40 m apart) are refreshed by rays a share at a time.
+- New settings: `gi` (on), `gi_probes` (set by the presets), `gi_bounce` (2).
+
+### Ray-traced shadows
+- On GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc), sun shadows are ray traced: the terrain as it
+  is drawn, every plant within `rt_distance` with its leaves cut out exactly, and every entity and car. Shadows
+  are as soft as the sun's disc makes them, sharp where things touch the ground and wider further away
+  (`sun_angle`), and mountains shade the valleys below them at any distance.
+- Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
+  foot.
+- New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby
