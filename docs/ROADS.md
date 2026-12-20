@@ -224,6 +224,9 @@ A scene's `build` list may call `road_network_build`.
 
 ## For the traffic AI
 
+The traffic AI itself (`traffic_start`, `src/traffic/`) is described in [TRAFFIC.md](TRAFFIC.md). It uses the
+queries below.
+
 `crate::roadnet::tools::with_network(engine, |net| ...)` runs code on the network of the body the engine is on.
 The queries on `RoadNetwork` (src/roadnet/mod.rs):
 

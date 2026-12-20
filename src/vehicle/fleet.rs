@@ -326,8 +326,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     ]
 }
 
-/// Console: `carlevels` (summary), `carlevel <id> <full|rigid|light|abstract|auto>`, `traffic <n> [kind]`
-/// (procedural cars on a loop round the player).
+/// Console: `carlevels` (summary), `carlevel <id> <full|rigid|light|abstract|auto>`, `trafficloop <n> [kind]`
+/// (procedural cars on a loop round the player; `traffic` is the traffic AI, src/traffic/).
 pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, String> {
     match cmd {
         "carlevels" => {
@@ -341,7 +341,7 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
             let r = t_set_level(e, &json!({"id": id, "level": l}))?;
             Ok(format!("vehicle {id}: {}", r["level"].as_str().unwrap_or("")))
         }
-        "traffic" => {
+        "trafficloop" => {
             let n: usize = args.first().and_then(|x| x.parse().ok()).unwrap_or(6).min(200);
             let kind = args.get(1).copied().unwrap_or("sedan");
             let site = e.sites[e.frame_body];

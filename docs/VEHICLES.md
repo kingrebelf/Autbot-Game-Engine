@@ -197,7 +197,8 @@ its skin (46 to 50 nodes), four wheels on axle nodes, and a rear-driven powertra
 gearbox, open differential, brakes). It is drawn with a mesh made at spawn (painted body, dark glass cabin,
 four wheels) bound to the lattice nodes the way flexbodies are, so the renderer treats it like any vehicle.
 Its wheels have no tyre nodes, so it runs at the rigid, light and abstract levels only. The console command
-`traffic [n] [kind]` puts n of them on a 40 m loop round the player.
+`trafficloop [n] [kind]` puts n of them on a 40 m loop round the player. The traffic AI that drives them over the
+road network (`traffic_start`, console `traffic`) is described in [TRAFFIC.md](TRAFFIC.md).
 
 ## Rust API for traffic
 
@@ -262,7 +263,7 @@ the light switches and, for the aircraft profile, `pitch`, `roll` and `yaw`; `ve
 progress.
 
 Console: `cars`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`, `carlevels`,
-`carlevel <id> <level|auto>`, `traffic [n] [kind]`, `carlights`, `carleft`, `carright`, `carhazards`, `tune <name>`.
+`carlevel <id> <level|auto>`, `trafficloop [n] [kind]`, `traffic ...` (the traffic AI, see [TRAFFIC.md](TRAFFIC.md)), `carlights`, `carleft`, `carright`, `carhazards`, `tune <name>`.
 
 Events: `vehicle_spawned`, `vehicle_collision` (ids, impulse, closing speed, place), `vehicle_level` (id, from,
 to, reason), `vehicle_damage` (energy absorbed, beams bent and broken, speed), `vehicle_part_broken`

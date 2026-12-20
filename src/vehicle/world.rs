@@ -1026,7 +1026,8 @@ pub fn save(e: &Engine) -> Value {
     json!({
         "physics": e.vehicles.cfg,
         "mounted": e.vehicles.mounted,
-        "list": e.vehicles.list.iter().map(|v| {
+        // traffic cars are not saved: the traffic manager (src/traffic/) makes its own again
+        "list": e.vehicles.list.iter().filter(|v| !v.name.starts_with("traffic:")).map(|v| {
             let (fwd, _, _) = v.sim.axes();
             let mut o = json!({"model": v.model, "config": v.config, "name": v.name, "paint": v.paints.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(), "position": [v.sim.com.x, v.sim.com.z], "yaw": fwd.x.atan2(-fwd.z).to_degrees(), "level": v.lv.pinned.map(|l| l.name()), "pin_level": v.lv.pinned.is_some()});
             super::editor::save_vehicle(v, &mut o);

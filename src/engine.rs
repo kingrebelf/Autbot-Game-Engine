@@ -831,6 +831,7 @@ impl Engine {
         // (the chase camera moves the player, so this comes after the player's own update)
         crate::vehicle::world::step(self, dt as f64);
         crate::roadnet::tools::step(self);
+        crate::traffic::world::step(self, dt as f64);
 
         // scripts
         {
@@ -2693,7 +2694,8 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
-            "carlevels" | "carlevel" | "traffic" => crate::vehicle::fleet::console(self, &cmd, args),
+            "carlevels" | "carlevel" | "trafficloop" => crate::vehicle::fleet::console(self, &cmd, args),
+            "traffic" => crate::traffic::tools::console(self, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
@@ -2749,6 +2751,7 @@ impl Engine {
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
             "roads": crate::roadnet::tools::save(self),
+            "traffic": crate::traffic::world::save(self),
         })
     }
 
@@ -2950,6 +2953,11 @@ impl Engine {
         }
         if let Some(d) = v.get("roads") {
             if let Err(e) = crate::roadnet::tools::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("traffic") {
+            if let Err(e) = crate::traffic::world::load(self, d) {
                 warnings.push(e);
             }
         }

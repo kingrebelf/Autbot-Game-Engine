@@ -1754,6 +1754,102 @@ Remove this body's road network, its markings and signal heads, and its roads an
 
 No parameters.
 
+## traffic
+
+### `traffic_start`
+
+Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `center` | array | no | Centre of the area [x, z] (default: the whole network, or round the player when only radius is given). |
+| `radius` | number | no | Radius of the area, m (default 500 with center). Range 10 to 100000. |
+| `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
+| `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `{started, cars, target_on_road, spawned, state}`
+
+### `traffic_stop`
+
+Stop the traffic on this body: every traffic car is removed and its parking spaces are freed.
+
+No parameters.
+
+Returns: `{stopped, cars_removed}`
+
+### `traffic_state`
+
+How traffic is doing: cars per simulation level (full, rigid, light, abstract), driving, parked, crashed, pulled over, mean speed, trips done, junction entries, lane changes, overtakes, the most congested roads, violations (red lights, speeding, wrong way, collisions) and CPU ms per frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roads` | integer | no | How many of the most congested roads to list (default 10). |
+| `violations` | integer | no | How many recent violations to list (default 20). |
+
+Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}`
+
+### `set_traffic`
+
+Change the running traffic's settings: density, car limits, personality mix, parking, hour, level radii. Cars come and go over the next seconds to meet a new density.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `same as traffic_state`
+
+### `dispatch_emergency`
+
+Send an emergency vehicle (a white van with flashing hazards) along the emergency route to a place. The cars ahead pull over to the kerb and stop until it has passed; it passes red lights slowly once cross traffic has stopped. It stays a minute at the destination.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `to` | array | no | Destination [x, z] (default: the player). |
+| `from` | array | no | Where it starts [x, z] (default: a road about 300 m from the destination). |
+
+Returns: `{id, from, to}`
+
+### `traffic_car`
+
+One traffic car's driver state: personality and its parameters, simulation level, where it is (lane or connector, distance, lateral offset), speed and desired speed, the car ahead and the gap, what it is doing and why (decision), its next turn and the light, the roads still to take, destination, lights, violations.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id (default: the one nearest the player). |
+
+Returns: `{id, body, personality, emergency, state, level, fleet_vehicle, position, on, s, lateral, speed_ms, desired_ms, accel, leader, gap_m, decision, next_turn, granted, route_roads, destination, indicator, brake_lights, hazards, pulling_over_for, overtaking, params, waiting_s, violations}`
+
+### `traffic_incident`
+
+Make a traffic car break down or crash where it is: it stops with its hazards on for a while and the traffic behind queues, changes lane or overtakes round it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id. |
+| `at` | array | no | Or: the driving car nearest this point [x, z]. |
+| `seconds` | number | no | How long it stays (default 180). Range 1 to 36000. |
+
+Returns: `{crashed, seconds}`
+
 ## saves
 
 ### `save_game`
