@@ -93,3 +93,11 @@ visits the few that reach it.
   huge edits are checked by every query on the body.
 - A flatten stores an absolute height. Take it from `query_terrain` at the spot (or leave `height` out, which uses
   the ground at the centre).
+
+## Pictures
+
+The same meadow hillside before and with 2,025 flatten edits (45 x 45 terraces, 6 m apart, a raised kerb every
+fifth row), rendered headless:
+
+![before](images/terrain_edits_before.jpg)
+![2,025 edits](images/terrain_edits_2025.jpg)
