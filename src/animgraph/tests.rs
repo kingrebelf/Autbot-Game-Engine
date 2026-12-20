@@ -21,7 +21,7 @@ fn write_model(tag: &str, clips: &[(&str, Vec<Chan>)]) -> String {
     let mut views = vec![];
     let mut accessors = vec![];
     let mut put = |bin: &mut Vec<u8>, bytes: Vec<u8>, acc: Value| -> usize {
-        while bin.len() % 4 != 0 {
+        while !bin.len().is_multiple_of(4) {
             bin.push(0);
         }
         views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len()}));

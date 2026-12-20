@@ -454,10 +454,9 @@ pub fn eval(n: &Node, rt: &mut Rt, cx: &mut Cx, w: f32, sync: Option<f32>, out: 
             // 4. evaluate oldest first and fold the poses
             let mut motion = Motion::default();
             let mut tmp = vec![];
-            for k in 0..n {
-                let e = &mut rt.chain[k];
+            for (k, (e, share)) in rt.chain.iter_mut().zip(&shares).enumerate() {
                 let c = if k == 0 { 1.0 } else { e.curve.apply(e.p) };
-                let mk = eval(&m.states[e.state].1, &mut e.rt, cx, w * shares[k], None, if k == 0 { &mut *out } else { &mut tmp });
+                let mk = eval(&m.states[e.state].1, &mut e.rt, cx, w * share, None, if k == 0 { &mut *out } else { &mut tmp });
                 if k == 0 {
                     motion = mk;
                 } else {
