@@ -21,3 +21,10 @@ autbot_crash.log
 
 # Build captures (capture_build / compare_builds).
 /builds/
+
+# Asset Manager: machine-specific roots, the index and generated files
+assets/asset_roots.json
+assets/index.jsonl
+assets/index.emb
+assets/thumbs/
+assets/imported/

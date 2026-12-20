@@ -124,6 +124,8 @@ flowchart TB
 | `src/player.rs` | 720 | First-person controller on a sphere: walking, wading, swimming and diving, flying, free fall and orbit under the bodies' gravity, air and water drag. |
 | `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
 | `src/sceneedit/` | 2,100 | Scene editing tools (category `editor`): parent/child links that children follow (`xform.rs`), the shared selection, gizmo transforms, duplication, prefabs (`prefab.rs`), hot reload by polling file times (`hotreload.rs`). Runs each frame from `agent::tick`. See SCENE_EDITING.md. |
+
+| `src/assets/` | 4,900 | Asset Manager: library roots, the background index (`index.rs`), offline search (`search.rs`), import and licences (`import.rs`), LODs, collision, thumbnails, skeleton checks, glTF/OBJ/GLB helpers (`geom.rs`). See [ASSETS.md](ASSETS.md). |
 | `src/script.rs` | 870 | Rhai engine, script functions, the shared entity list. |
 | `src/settings.rs` | 660 | Settings with ranges and documentation, presets. |
 

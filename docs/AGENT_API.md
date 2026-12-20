@@ -305,6 +305,24 @@ Every tool also accepts `_agent` and `_workspace`. Guide: [EDITING.md](EDITING.m
 | [`workspace_release`](tools-reference.md#workspace_release) | Release a claim. |
 | [`workspace_merge`](tools-reference.md#workspace_merge) | Accept a workspace's work and close it. |
 
+### assets
+
+| Tool | What it does |
+| --- | --- |
+| [`asset_roots`](tools-reference.md#asset_roots) | List, add or remove asset library folders (local, mapped drives, UNC shares); embeddings URL and Blender path. |
+| [`index_assets`](tools-reference.md#index_assets) | Index the library in a background thread, incrementally; returns a job id and progress. |
+| [`search_assets`](tools-reference.md#search_assets) | Offline search by meaning (synonyms, era and condition words, BM25), grouped for comma-separated lists, `like` for similar assets. |
+| [`asset_info`](tools-reference.md#asset_info) | Everything known about one asset, or the index summary and job progress. |
+| [`import_asset`](tools-reference.md#import_asset) | Copy or convert into the project with units and up axis fixed, materials described, LODs, collision and thumbnail; returns a mesh for spawn_entity. |
+| [`generate_lods`](tools-reference.md#generate_lods) | Levels of detail with meshoptimizer and screen-size thresholds. |
+| [`generate_collision`](tools-reference.md#generate_collision) | Box, convex hull, V-HACD convex decomposition or trimesh. |
+| [`asset_thumbnail`](tools-reference.md#asset_thumbnail) | Cached PNG preview of a model or texture (returned as an image). |
+| [`find_duplicates`](tools-reference.md#find_duplicates) | Exact and near duplicate assets. |
+| [`asset_license`](tools-reference.md#asset_license) | Read or record an asset's origin and licence. |
+| [`check_skeleton`](tools-reference.md#check_skeleton) | Bone mapping and compatibility of two skeletons for retargeting. |
+
+None of them change the world. Guide: [ASSETS.md](ASSETS.md).
+
 ## Worked example: build a camp and test it
 
 This sequence was run against this build, starting from the default world. Results are shortened.

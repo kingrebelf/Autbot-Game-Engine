@@ -1773,117 +1773,152 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
-## placement and validation
+## assets
 
-### `entity_bounds`
+### `asset_roots`
 
-World-space bounds of entities: the axis-aligned box, the oriented box (centre, half sizes, axes) and the mesh's own bounds, from the primitive or the glTF / building-kit mesh, its rotation and scale. Also names the placement rule each entity falls under.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `ids` | array | yes | Entity ids. |
-
-Returns: `{entities: [{id, name, mesh, rule, aabb: {min, max}, obb: {center, half_size, axes}, size, bottom, top, mesh_bounds}], missing}`
-
-### `place_on_surface`
-
-Put an entity where it physically belongs: resting on its lowest point on a floor, table top, pavement or the terrain; hanging under a ceiling; flat against a wall; or a vehicle with every tyre on the ground, the body fitted to the slope. Upright objects stay upright, others can follow the surface normal; objects that need room in front (vending machines, chairs) turn to face open space. The rule comes from the entity (see placement_rules) or 'rule'. Give id, or mesh (+ spawn fields) to spawn and place in one go. Moves the entity (sets snap_to_ground false) and reports what holds it up.
+List, add or remove the folders of the asset library (local folders, mapped drives such as Z:\Assets, or UNC shares such as \\server\share\assets; network roots are allowed because you configure them). Also sets the optional embeddings endpoint and the Blender path. Stored in assets/asset_roots.json. Changes no world state.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | integer | no | Entity to place. Minimum 0. |
-| `mesh` | string | no | Spawn this mesh first instead of placing an existing entity. |
-| `spawn` | object | no | With mesh: any spawn_entity fields (name, scale, rotation, color, tags, data...). |
-| `near` | [number, number, number] | no | A point at (or a little above) the surface wanted; the search starts 0.5 m above it and goes down. For ceiling rules it goes up, for wall rules sideways. Default: where the entity is. |
-| `on` | integer | no | Place it on (or under, or against) this entity. Minimum 0. |
-| `ray` | object | no | {origin: [x,y,z], dir: [x,y,z]}: the first surface the ray meets; an upward face means resting on it, a downward face hanging under it, a side a wall. |
-| `rule` | string | no | Placement rule to use instead of the entity's own (see placement_rules). |
-| `align_to_normal` | boolean | no | Tilt to the support's slope (default: the rule's; upright rules stay upright). |
-| `clearance` | number | no | Free space needed in front, metres (default: the rule's). Range 0 to 50. |
-| `keep_yaw` | boolean | no | Keep the heading even when the front is blocked (default false: turn to open space). |
+| `add` | string | no | Folder to add as a root. |
+| `remove` | string | no | Root path or name to remove. |
+| `name` | string | no | With add: a short name for the root. |
+| `licence` | string | no | With add: licence for everything under the root unless a file says otherwise (e.g. CC0, 'Synty EULA'). |
+| `origin` | string | no | With add: where the assets came from (store, author, marketplace). |
+| `embeddings_url` | string | no | OpenAI-compatible embeddings endpoint, e.g. http://max-ai:8080/v1/embeddings (llama-server). "" turns it off (the default). |
+| `embeddings_model` | string | no | Model name sent to the embeddings endpoint. |
+| `blender` | string | no | Path to the Blender executable used to convert FBX, USD and .blend files. Default: found on PATH. |
 
-Returns: `{id, rule, position, rotation, bounds: {min, max}, mode: below|wheels|ceiling|wall, support: {on: {kind, id?}, kinds, normal, height, slope_deg}, contacts, clearance: [{zone, metres, ok, blocked_by, terrain}], wheels?, turned_to_open_space, ok, spawned}`
+Returns: `{roots: [{path, name, licence, origin, reachable, indexed}], embeddings_url, blender}`
 
-### `placement_rules`
+### `index_assets`
 
-The placement rule table: for each kind of object (cup, chair, vending machine, telephone, vehicle, hanging light, streetlight, building, ...) the supports it needs, clearances, tilt and sink limits, and the keywords that select it. Add or replace rules with set (they last until the engine stops; put them in rules/placement.json to keep them).
+Index the asset library in a background thread (frames keep running): kind, format, size, content hash, mesh stats (vertices, triangles, materials, bounds, units, up axis, bones, clips), texture stats (resolution, channels, PBR role), audio stats, tags and licence. Incremental: unchanged files (same size and modified time) are kept. Returns a job id at once; asset_info {} or index_assets {status: true} shows progress.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | string | no | Only this rule. |
-| `set` | any | no | A rule object or a list: {name, keywords, support: [floor\|horizontal_surface\|wall\|ceiling\|terrain\|pavement\|wheels\|any], upright, align_to_normal, max_tilt_deg, gap_tolerance, max_sink, clearance: {front, seat, around, above}, foundation, door, allow_overlap, light, provides}. |
-| `reload` | boolean | no | Re-read rules/placement.json from the working directory. |
+| `root` | string | no | Only this root (path or name). Default: every root. |
+| `full` | boolean | no | Re-read every file, not only new and changed ones. |
+| `wait` | boolean | no | Run to the end before replying (for scripts and small libraries). |
+| `status` | boolean | no | Only report the current job's progress. |
+| `cancel` | boolean | no | Stop the running job (what it finished is kept). |
 
-Returns: `{rules: [...], changed, support_kinds}`
+Returns: `{job, state, files_found, processed, reused, analysed, removed, errors, assets}`
 
-### `validate_world`
+### `search_assets`
 
-Check the world for physically implausible placement: floating objects, things buried in or sunk into the ground, intersections, unsupported objects (centre of mass outside the support), the wrong kind of support (a vending machine on a table, a streetlight on a roof), tilted upright things, blocked clearances (vending machine fronts, chair seats), doors and entrances that cannot be reached, buildings and walls without foundations, things under water, broken transforms and lights hanging from nothing. Each object is judged by its placement rule (placement_rules). Covers architect-generated settlements too. Emits world_validated.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `region` | object | no | {x, z, radius}: only entities whose centre is inside (default: everything on this body). |
-| `ids` | array | no | Only these entities. |
-| `tag` | string | no | Only entities with this tag. |
-| `checks` | array | no | Only these issue kinds: bad_transform, floating, buried, in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation, under_water, light_unattached. |
-| `tolerance` | number | no | Intersections deeper than this count, metres (default 0.05). Range 0 to 10. |
-| `door_radius` | number | no | How far from a door open ground must be reachable, metres (default 25). Range 3 to 200. |
-| `max_issues` | integer | no | Most issues to return (default 500). Range 1 to 100000. |
-
-Returns: `{ok, summary, checked, total, counts: {kind: n}, issues: [{id, kind, severity: error|warning, message, suggestion, position, ...}], truncated, ms}`
-
-### `fix_world`
-
-Apply automatic fixes for validation issues: drop floating things onto their support, lift buried things out of the ground, nudge intersecting things apart (the smaller one moves), turn blocked objects to face open space, slide unsupported things back onto their support, stand tilted things upright, add a plinth under buildings without a foundation and repair broken transforms. Issues it cannot fix (doors, wrong support, water) are listed as skipped with the reason. Emits world_fixed.
+Search the asset index by meaning, offline: words in names, folders and tags with stemming and a built-in concept table (store = shop = market, fridge = refrigerator = cooler, car = vehicle = sedan, era and condition words), BM25 ranking, plus optional embeddings. A query with commas or 'and' is split into groups that share their style words ('weathered American convenience stores, refrigerated displays and period vehicles'). like: path finds similar assets. Each result says why it matched.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issues` | array | no | Issues from validate_world (each needs id and kind; the rest is kept). |
-| `region` | object | no | {x, z, radius}: validate this area and fix what is found. |
-| `ids` | array | no | Validate these entities and fix what is found. |
-| `all` | boolean | no | Validate and fix the whole body (required when nothing else selects). |
-| `kinds` | array | no | Only fix these issue kinds. |
-| `dry_run` | boolean | no | Work out the fixes without applying them. |
+| `query` | string | no | What to find, in words. |
+| `like` | string | no | Path or id of an asset: find similar ones instead. |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Results to return (default 20, per group for split queries). Range 1 to 500. |
+| `filters` | object | no | {min_tris, max_tris, has_skeleton, has_animation, licence, origin, format, root, pbr_role, min_size, max_size (largest dimension in metres)}. |
 
-Returns: `{changed: [{id, kind, action, from, to}], skipped: [{id, kind, reason}], added: [plinth ids], remaining, summary}`
+Returns: `{results: [{id, path, name, kind, score, why, ...}], groups?: [{clause, results}]}`
 
-## builds and regressions
+### `asset_info`
 
-### `capture_build`
-
-Record a build for regression checks: render a fixed set of camera views through the screenshot path and profile each, then write builds/<label>/ with the PNGs and build.json (git commit, engine version, settings, entity counts, frame times). Default views: the current camera, four sides and a top view of the scene's centre; capture later builds with views_from so compare_builds lines them up. The camera and time of day are put back afterwards.
+Everything known about one asset (index record, licence, import sidecar, cached thumbnail), read fresh from the file. Without path or id: the index summary (assets per kind, roots) and the progress of a running index job.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `label` | string | yes | Name of the build (folder name: letters, digits, _ - .). |
-| `views` | array | no | List of {name, camera: {x, y, z, yaw, pitch, look_at, body, lat, lon, alt}} (the screenshot camera fields). Default: made from the current scene. |
-| `views_from` | string | no | Reuse the views of this earlier build (for comparable captures). |
-| `bench_seconds` | number | no | Seconds of profiling spread over the views (default 2; 0 skips frame timing). Range 0 to 600. |
-| `time_of_day` | number | no | Hour for every view (default 12, so captures compare). Range 0 to 24. |
-| `width` | integer | no | Image width (default 1280). Range 64 to 7680. |
-| `height` | integer | no | Image height (default 720). Range 64 to 4320. |
-| `overwrite` | boolean | no | Replace an existing build with this label. |
+| `path` | string | no | Asset file path. |
+| `id` | string | no | Asset id from search_assets. |
 
-Returns: `{label, dir, views, perf: {mean_avg_ms}, git: {commit, branch, dirty}, entities, images: [{view, path}]}`
+Returns: `{asset, licence, sidecar?, thumbnail?} or {assets, kinds, roots, job}`
 
-### `compare_builds`
+### `import_asset`
 
-Compare two captured builds view by view: image RMSE and SSIM, the share of changed pixels, a diff heatmap PNG per view (in builds/<b>/diff_vs_<a>/), and frame times. Flags regressions over the thresholds; passed is true when there are none.
+Copy or convert an asset into the project (assets/imported/<name>/): glTF/GLB are copied (with their buffers and images), OBJ is converted to GLB, FBX/USD/.blend/DAE are converted through Blender when it is installed. Fixes units to metres (from metadata, or from the size: a 180 m chair is in centimetres) and the up axis to +Y, writes a neutral PBR material description and an .asset.json sidecar (source, licence, scale, LODs, collision). Returns a mesh path that spawn_entity accepts.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `a` | string | yes | The reference build's label. |
-| `b` | string | yes | The build to check against it. |
-| `thresholds` | object | no | {ssim_min: 0.97, rmse_max: 8 (0-255), perf_pct: 10, perf_min_ms: 0.5}: limits beyond which a view counts as a regression. |
-| `heatmaps` | boolean | no | Write diff heatmap PNGs (default true). |
+| `path` | string | yes | Source file (inside a root or local). |
+| `dest` | string | no | Destination folder (default assets/imported/<name>). |
+| `name` | string | no | Name of the imported asset (default: the file name). |
+| `scale` | number | no | Scale to metres, e.g. 0.01 for centimetres. Default: detected. Range 0.000001 to 1000000. |
+| `units` | string | no | Source units instead of a scale. auto (default) detects them. One of: auto, m, cm, mm, in, ft. |
+| `up_axis` | string | no | Source up axis. Default: detected (glTF is +Y). One of: y, z, -y, -z, x, -x. |
+| `generate` | object | no | {lods: true\|[ratios], collision: box\|convex\|convex_decomp\|trimesh, thumbnail: true\|size}. |
+| `compress_textures` | boolean | no | Also write BC7 (colour) / BC5 (normal maps) DDS files with mipmaps next to the textures. |
+| `overwrite` | boolean | no | Replace an earlier import of the same name. |
 
-Returns: `{passed, regressions: [{view, kind: image|perf, message}], views: [{view, rmse, ssim, changed_pixels, heatmap, perf: {a_ms, b_ms, change_pct}}], perf, notes, images}`
+Returns: `{mesh, dir, sidecar, scale, up_axis, materials, lods?, collision?, thumbnail?}`
 
-### `list_builds`
+### `generate_lods`
 
-Captured builds in builds/, oldest first, with commit, view count and mean frame time.
+Make levels of detail for a glTF/GLB/OBJ mesh with meshoptimizer: one GLB per level (<name>_lod1.glb ...) with triangle counts, error and the screen size (fraction of screen height) below which to switch.
 
-No parameters.
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `levels` | integer | no | Number of reduced levels (default 3). Range 1 to 8. |
+| `ratios` | array | no | Triangle ratios per level, e.g. [0.5, 0.25, 0.1]. Overrides levels. |
+| `out` | string | no | Output folder (default: next to the mesh). |
 
-Returns: `{builds: [{label, unix_time, commit, dirty, views, mean_avg_ms, entities, gpu}]}`
+Returns: `{lods: [{level, path, triangles, ratio, error, screen_size}]}`
+
+### `generate_collision`
+
+Make a collision shape for a mesh: box (bounds), convex (one hull), convex_decomp (V-HACD, several hulls for concave things) or trimesh (welded triangles, for static scenery). Written as <name>.collision.json.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `kind` | string | no | Shape kind (default convex). One of: box, convex, convex_decomp, trimesh. |
+| `max_hulls` | integer | no | convex_decomp: most hulls (default 16). Range 1 to 256. |
+| `resolution` | integer | no | convex_decomp: voxel resolution (default 64). Range 16 to 256. |
+| `out` | string | no | Output .json path (default next to the mesh). |
+
+Returns: `{kind, path, hulls|half_extents|triangles, ...}`
+
+### `asset_thumbnail`
+
+A PNG preview of a model (software-rendered 3/4 view with vertex and base colours) or a texture, cached in assets/thumbs/. Returned as an image over MCP.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (model or image). |
+| `size` | integer | no | Square size in pixels (default 256). Range 32 to 1024. |
+| `refresh` | boolean | no | Render again even if cached. |
+
+Returns: `{path, cached, width, height}`
+
+### `find_duplicates`
+
+Find duplicate assets in the index: exact (same content hash and size) and near (same geometry counts and bounds, or the same name with a copy/version suffix and similar size).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | string | no | Only this root (path or name). |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Most groups to return (default 100). Range 1 to 10000. |
+
+Returns: `{exact: [{hash, files, bytes_wasted}], near: [{reason, files}], wasted_bytes}`
+
+### `asset_license`
+
+Read or record where an asset came from and its licence. Reads licence files beside the asset, the root's licence and known stores (Kenney, Quaternius, Poly Haven, ambientCG: CC0; Mixamo; Synty; Megascans...). set writes a record to assets/licences.json (the library itself is never written).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (or a folder: applies to everything under it). |
+| `set` | object | no | {licence, origin, author, source (URL), notes, confirmed} to record. |
+
+Returns: `{path, licence, origin, author, source, notes, confirmed, from}`
+
+### `check_skeleton`
+
+Compare two skeletons (glTF/GLB files, or bone lists) for animation retargeting: rig type (Mixamo, UE5/Quaternius, Rigify, Unity humanoid...), bones mapped to a common humanoid set, missing and extra bones, hierarchy differences, and whether clips from one will play on the other.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | First file (path or id), e.g. the character. |
+| `b` | string | yes | Second file (path or id), e.g. the animation source. |
+
+Returns: `{compatible, rig_a, rig_b, exact_matches, mapped, missing_in_a, missing_in_b, hierarchy_mismatches, mapping}`
 

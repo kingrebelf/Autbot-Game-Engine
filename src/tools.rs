@@ -1008,6 +1008,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::placement::tools());
     v.extend(crate::validate::tools());
     v.extend(crate::builds::tools());
+    v.extend(crate::assets::tools());
     v
 }
 

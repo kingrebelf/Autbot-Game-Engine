@@ -126,6 +126,22 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `workspace_release`, `workspace_merge` (accept the work). Event `changed` reports each journal change.
 - Not journaled: camera, input, UI widgets, sounds, particles, vehicles, nav data. Guide: [docs/EDITING.md](docs/EDITING.md).
 
+## Asset library (Asset Manager)
+- `asset_roots {add, name?, licence?}` adds a library folder: local, a mapped drive or a `\\server\share` (network
+  paths are allowed only inside roots the person configured). `index_assets {}` indexes them in the background
+  (incremental; `asset_info {}` shows progress). Nothing here changes the world.
+- `search_assets {query}` finds assets by meaning offline (stemming, synonyms such as shop = store, cooler = fridge,
+  car = sedan, era and condition words, BM25). Split a shopping list with commas: each clause gets its own `groups`
+  entry and shares style words such as "weathered American". Every result has `why`. `like: path` finds similar ones;
+  `filters: {max_tris, has_skeleton, licence, max_size...}` narrows. `find_duplicates` lists exact and near copies.
+- `import_asset {path, generate: {lods: true, collision: "convex", thumbnail: true}}` copies or converts (OBJ to GLB;
+  FBX/USD/.blend through Blender) into `assets/imported/<name>/`, fixes centimetres and Z-up, writes an
+  `.asset.json` sidecar, and returns a `mesh` path for `spawn_entity`. Check `units_reason`; pass `scale`, `units`
+  or `up_axis` if the guess is wrong.
+- Also: `generate_lods`, `generate_collision {kind: box|convex|convex_decomp|trimesh}`, `asset_thumbnail` (an image),
+  `asset_info {path}`, `asset_license {path, set?}` (check before shipping), `check_skeleton {a, b}` (Mixamo, UE5/Quaternius,
+  Rigify bone mapping for retargeting). See [docs/ASSETS.md](docs/ASSETS.md).
+
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `earth`, `archipelago`, `desert`, `ice`, `moon`).

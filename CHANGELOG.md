@@ -74,6 +74,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   settings and entity counts; `compare_builds` reports per-view SSIM, RMSE, changed pixels, a diff heatmap and
   frame-time changes and flags regressions; `list_builds`. See [docs/BUILDS.md](docs/BUILDS.md).
 
+### Asset Manager: index, search and import your asset library
+- `asset_roots` adds library folders, including mapped drives and `\\server\share` paths (allowed only inside roots
+  you configure). `index_assets` indexes them in a background thread, incrementally (size and modified time), with
+  content hashes, mesh statistics (triangles, bounds, detected units and up axis, bones, clips), texture resolution
+  and PBR role, WAV duration, tags and licences. 100,000 assets load in about 0.2 s.
+- `search_assets` searches by meaning offline: stemming, a concept table of synonyms, era, condition and region
+  words, BM25 ranking, grouped results for comma-separated shopping lists, `why` for every hit, `like` for similar
+  assets and filters (triangles, skeleton, licence, size). Optional embeddings from an OpenAI-compatible endpoint
+  such as llama-server.
+- `import_asset` copies glTF/GLB, converts OBJ, and converts FBX, USD and .blend through Blender when installed;
+  fixes centimetres and Z-up, describes materials neutrally, can compress textures to BC7/BC5 DDS with mipmaps,
+  and writes an `.asset.json` sidecar. `generate_lods` (meshoptimizer), `generate_collision` (box, convex hull,
+  V-HACD decomposition, trimesh), `asset_thumbnail` (software-rendered PNG), `find_duplicates`, `check_skeleton`
+  (Mixamo, UE5/Quaternius, Rigify) and `asset_license` complete it. See docs/ASSETS.md.
+- New dependencies: `meshopt` (meshoptimizer), `xxhash-rust`; `image_dds` gains its `encode` feature.
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

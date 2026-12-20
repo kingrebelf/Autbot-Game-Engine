@@ -28,7 +28,9 @@ winit = "0.30.13"
 rapier3d-f64 = "0.36.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 roxmltree = "0.21.3"
-image_dds = { version = "0.7.2", default-features = false, features = ["ddsfile", "image"] }
+image_dds = { version = "0.7.2", default-features = false, features = ["ddsfile", "image", "encode"] }
+meshopt = "0.6"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 fontdue = "0.9.5"
 
 [build-dependencies]
