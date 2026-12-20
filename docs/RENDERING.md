@@ -395,7 +395,7 @@ interior-mapped rooms and are not affected.
 
 ## Ray-traced reflections
 
-![A rain-wet town street with rt_reflections off (left) and on (right)](images/rt_reflections_street.jpg)
+![A car on a rain-wet street with rt_reflections off (left) and on (right): the puddles round the car mirror it instead of the sky](images/rt_reflections_car.jpg)
 
 On GPUs that ray trace, glossy surfaces near the camera mirror the scene along a traced ray (`rt_reflections`, on;
 `rt_reflection` in `shaders/rt.wgsl`, called from `lit()` in `shaders/lighting.wgsl` and from `water.wgsl`). This
@@ -407,14 +407,21 @@ use the screen-space reflection and other surfaces reflect the sky.
   `rt_reflection_roughness` (0.35; fading in from 0.7 of it), within `rt_reflection_distance` of the camera
   (150 m on high; the presets set it, fading over the last quarter). A clear coat counts by its own roughness, so
   car paint mirrors the street even where the paint under it is rough. Leaves, needles and grass blades keep the
-  sky. Rain-wet porous ground has a film roughness of about 0.3, so a wet street traces; dry asphalt and soil do
-  not. Water traces with the same distance limit.
+  sky, and so do the plants' and the grass's whole modules (bark, rocks, animals: the code is compiled out of
+  them, `RT_REFLECT` in `lighting.wgsl`). Rain-wet porous ground has a film roughness of about 0.3, so a wet street
+  traces; dry asphalt and soil do not. Water traces with the same distance limit.
 - **One ray a pixel.** The ray leaves along the mirror direction turned by a GGX half vector drawn for that pixel
   and frame (`rt_refl_dir`), so a rough surface's reflection is a blur once TAA has averaged a few frames and a
   smooth one (puddle, glass, coat) stays sharp. There is no separate reflection denoiser: TAA is the temporal filter,
   and the roughness limit keeps the lobes narrow enough for it. The ray goes through the main acceleration structure
   (ground and entities, solid) and then the plants' one up to that hit, the leaf cards cut out by their texture
-  (`rt_reflection_plants`, on).
+  (`rt_reflection_plants`, on). The plants take two any-hit queries (the second short of the first hit), which
+  come to the nearest leaf or close to it: a closest-hit query that tests the leaf cards crashed lavapipe in a
+  fragment shader (as it had for the puddles' `rt_reflect`), and so did any-hit queries in a loop.
+- **The ground near the surface.** The ground in the acceleration structure is a coarser cut of the drawn one and
+  stands a few centimetres to decimetres above it in places, so a ray leaving a puddle at a low angle met it within a
+  metre or two and mirrored the grass beside the puddle. From a surface (not from water) the ground only stops the
+  ray once the ray has risen 0.4 m (plus 0.5 % of the distance) over its start; an earlier ground hit is passed.
 - **What the ray hits.** If last frame's picture shows the very point hit (reprojected, and the depth stored there is
   that point's within 2 % + 20 cm), its colour is taken from the picture: what is on screen reflects fully shaded,
   with its lamps, shadows, textures and fog. Otherwise (off screen, behind something, the far side of a car) the
@@ -432,9 +439,11 @@ use the screen-space reflection and other surfaces reflect the sky.
 - **Water.** Lakes and the sea take the traced reflection within the distance (no longer only last frame's picture),
   so the far side of a boat or the trees behind the camera show in them, and the steep faces of a swell mirror
   correctly (the screen march is still faded out there). Beyond the distance water uses the screen march as before.
-- **Cost.** One or two rays (the second only for off-screen hits in sunlight) per glossy pixel within the distance.
-  Measured on lavapipe (software Vulkan, 960 x 540, low preset): see the table in the pull request and the
-  [CHANGELOG](../CHANGELOG.md); not yet measured on a hardware ray tracing GPU.
+- **Cost.** One ray per glossy pixel within the distance, plus a shadow ray for hits off screen in sunlight, plus up
+  to three more where plants or the near ground are crossed. Lavapipe (software Vulkan, 960 x 540, low preset, mean of
+  two alternating 8-frame runs each): a rainy town street 996 ms off against 1,009 ms on (within noise); the same
+  street with a car filling the view (paint, glass, puddles) 1,259 against 1,458 ms (+16 %, the entity pass 160 to
+  231 ms); a sea shore, one run each, 1,044 against 1,352 ms. Not yet measured on a hardware ray tracing GPU.
 - **Limits.** Off-screen hits are shaded plainly (no textures, no local lights, one colour per entity mesh: a
   building's windows and walls average into one colour). The ground off screen is not the ground's own material.
   Reflections of reflections come only from the screen. Clear glass is not in the acceleration structure, so a

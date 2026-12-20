@@ -16,7 +16,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   presets set it: 60 to 400 m) and `rt_reflection_plants` (on). Off, and on GPUs without ray queries, nothing changes.
 - Plants are traced with any-hit queries (twice, to come near the nearest leaf): a closest-hit query that tests the
   leaf cards crashed lavapipe in a fragment shader, and so did those queries in a loop.
-- Lavapipe, 960 x 540, low preset, rainy town: RTR_NUMBERS
+- Lavapipe, 960 x 540, low preset, rainy town (mean of two alternating runs): street 996 ms off, 1,009 ms on; a car
+  filling the view 1,259 against 1,458 ms (+16 %); a sea shore (one run each) 1,044 against 1,352 ms. Not measured on
+  hardware ray tracing yet.
+- The plants' and the grass's pipelines leave the reflection code out: on lavapipe, carrying it made the near plants'
+  pass up to 8 times slower in the rain (14 to 112 ms) even with their tracing switched off at run time.
 - `docs/RENDERING.md` [Ray-traced reflections](docs/RENDERING.md#ray-traced-reflections); stale Limits lines fixed
   (water reflections, meshlets now off by default).
 
