@@ -623,16 +623,34 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let r = align_to_y(reflect(-v, n), s.up);
     let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
     var refl = env * occ * sky_vis * sd;
+    var env_coat = env * sky_vis * sd;
+    // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
+    // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
+    // lobe; where the ray escapes, what the screen-space march finds (things outside the acceleration structure: far
+    // hills, plants beyond its reach), else the sky. Leaves and blades (thin, foliage) keep the sky.
+    let thin = s.foliage > 0.5 || s.wrap > 0.0 || !RT_REFLECT;
+    let w_base = select(rt_refl_weight(rough, dist), 0.0, thin);
+    let w_coat = select(0.0, rt_refl_weight(s.coat.y, dist), coat > 0.0 && !thin);
     // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
     // ray tracer can tell what the reflected ray meets; the sky elsewhere
     let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
-    if (mirror > 0.0) {
+    if (max(w_base, w_coat) > 0.0) {
+        let rr = select(rough, min(rough, s.coat.y), w_coat > w_base);
+        let d = rt_refl_dir(n, v, rr, frag);
+        var sc = rt_reflection(rel + s.n * (0.03 + dist * 0.001), d, G.rt.w, 0.4 + dist * 0.005);
+        if (sc.a < 1.0) {
+            let m = reflect_scene(rel, d, frag);
+            sc = vec4f(m.rgb, m.a);
+        }
+        refl = mix(refl, sc.rgb, sc.a * w_base);
+        env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
+    } else if (mirror > 0.0) {
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
-        col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env * sky_vis * sd, amb * occ, nov, occ);
+        col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
     return col;
 }
@@ -725,6 +743,10 @@ fn shadow_gap(rel: vec3f, n: vec3f, view_dist: f32) -> f32 {
     let zb = mix(mix(z[0], z[1], w.x), mix(z[2], z[3], w.x), w.y);
     return max(lp.z - zb, 0.0) * m_per_z;
 }
+
+// Whether lit() may trace a reflection (rt_refl_weight) in this module: raytrace.rs rt_source makes it false in the
+// modules that carry the RT_NO_REFLECTIONS marker comment (the plants' and the grass's), so their pipelines do not carry the code.
+const RT_REFLECT: bool = true;
 
 // Standing water at the place being lit, 0..1: a material sets it where a puddle or pool lies (puddle_surface,
 // terrain.wgsl), and lit() then keeps the water's own surface and mirrors the scene in it as well as the sky.
@@ -1314,4 +1336,7 @@ fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { retu
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
 fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
+fn rt_refl_weight(rough: f32, dist: f32) -> f32 { return 0.0; }
+fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f { return reflect(-v, n); }
+fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f { return vec4f(0.0); }
 // RT_STUB_END

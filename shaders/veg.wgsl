@@ -1,3 +1,4 @@
+// RT_NO_REFLECTIONS: bark, rocks, animals and grass keep the sky in their reflection (lighting.wgsl RT_REFLECT)
 // Vegetation, deadwood and rocks: GPU-instanced via the culled visible lists.
 //
 // Layout of this file:

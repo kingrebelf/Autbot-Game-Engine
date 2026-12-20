@@ -149,6 +149,10 @@ pub struct Globals {
     /// Shadows of local lights (local_shadows.rs): x 0 off, 1 ray traced, 2 shadow maps (the engine puts 1 for on, the
     /// renderer what the GPU and this frame allow); y how many lights a pixel shadows (rays); z lights with maps; w 0.
     pub lshadow: [f32; 4],
+    /// Ray-traced reflections (rt.wgsl): x 1 = on (`rt_reflections`), y the roughness limit
+    /// (`rt_reflection_roughness`), z the distance (m, `rt_reflection_distance`), w 1 = plants in them
+    /// (`rt_reflection_plants`).
+    pub rtr: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -3627,7 +3631,7 @@ impl Renderer {
                     .into_iter()
                     .map(|k| {
                         let e = &f.entities[near[k]];
-                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }
+                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model), color: [e.gpu.color[0], e.gpu.color[1], e.gpu.color[2], e.gpu.params[0]] }
                     })
                     .collect()
             } else {
