@@ -1946,3 +1946,319 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
+## cinematics
+
+### `cutscene_create`
+
+Create an empty cutscene (a sequence) and save it as cinematics/<name>.json. Add tracks and keys with cutscene_add_track / cutscene_add_key, or write the whole JSON with cutscene_set, or build one from a shot list with create_cutscene.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Name: letters, digits, '_' or '-'. |
+| `duration` | number | yes | Seconds. Range 0.1 to 3600. |
+| `fps` | number | no | Frames per second (default 24). Range 1 to 240. |
+| `letterbox` | number | no | Letterbox aspect ratio, e.g. 2.39; 0 = none. Range 0 to 4. |
+
+Returns: `{name, duration, fps, path}`
+
+### `cutscene_get`
+
+A cutscene's whole sequence as JSON (the format of cinematics/<name>.json), or with summary: true just its tracks and counts.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `summary` | boolean | no | Only the tracks and counts. |
+
+Returns: `sequence | {name, duration, cameras, cuts, actors, dialogue...}`
+
+### `cutscene_list`
+
+Every cutscene (in memory and in cinematics/), with its length and track counts, and the one playing.
+
+No parameters.
+
+Returns: `{cutscenes: [{name, duration, ...}], playing}`
+
+### `cutscene_delete`
+
+Delete a cutscene (from memory and cinematics/).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+
+Returns: `{deleted}`
+
+### `cutscene_set`
+
+Replace a cutscene with a whole sequence object (see docs/CINEMATICS.md for the format). Dialogue lines that have no timing yet are timed by the voice director.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `sequence` | object | yes | The sequence: {duration, fps, letterbox, cameras, cuts, actors, dialogue, lights, environment, music, sfx, events, markers}. |
+
+Returns: `{name, timed_lines, issues}`
+
+### `cutscene_add_track`
+
+Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | camera, actor or light. One of: camera, actor, light. |
+| `track` | object | yes | The track's fields (see the description). |
+
+Returns: `{name, kind, tracks}`
+
+### `cutscene_add_key`
+
+Add a key to a track. kind camera (target: camera name; key {t, position, look_at | yaw/pitch, roll, focal_mm, sensor_mm, aperture, focus_distance, ease}), cut ({t, camera, transition: cut|dissolve|fade_to_black|whip, duration}), actor (target: entity id or name; channel transform {t, position, rotation} | animation {t, clip, speed, once, blend} | look_at {t, entity | point, weight} | expression {t, weights: {smile: 0.6}}), light (target: entity; {t, color, brightness, range}), environment ({t, values: {time_of_day, fog_density, cloud_cover, rain, snow, wind}, weather}), music ({t, action: cue|stop|intensity, cue, intensity, fade}), sfx ({t, sound, position, volume}), event ({t, kind: emit|command, name, data}), marker ({t, name}). Keys may come in any order.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | Track kind. One of: camera, cut, actor, light, environment, music, sfx, event, marker. |
+| `target` | any | no | The camera name, or the actor's / light's entity (id or name). |
+| `channel` | string | no | For actor keys: transform, animation, look_at or expression. One of: transform, animation, look_at, expression. |
+| `key` | object | yes | The key (see the description). |
+
+Returns: `{name, kind, keys}`
+
+### `cutscene_remove_key`
+
+Remove a key: by its index in the (time-sorted) track, or the key nearest to t. Same kind / target / channel as cutscene_add_key.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `kind` | string | yes | Track kind. One of: camera, cut, actor, light, environment, music, sfx, event, marker. |
+| `target` | any | no | The camera name, or the actor's / light's entity. |
+| `channel` | string | no | For actor keys: transform, animation, look_at or expression. One of: transform, animation, look_at, expression. |
+| `index` | integer | no | Index of the key. Minimum 0. |
+| `t` | number | no | Remove the key nearest this time instead. Minimum 0. |
+
+Returns: `{name, removed_t, keys}`
+
+### `cutscene_play`
+
+Play a cutscene: it takes the camera (the player's view and controls come back when it ends), moves actors, changes lights and the environment, plays dialogue with subtitles, music cues and sounds, and raises cutscene_started, cutscene_line, cutscene_cut, cutscene_marker and cutscene_finished events. The player skips with Esc, Enter or pad east (action skip_cutscene). Use step to advance time deterministically.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `from` | number | no | Start time in seconds. Minimum 0. |
+| `rate` | number | no | Speed (1 = real time, 0.5 slow motion, negative backwards). Range -8 to 8. |
+| `loop` | boolean | no | Start again at the end. |
+| `timeline` | boolean | no | Show the editor timeline strip (tracks, keys, cuts, playhead, current shot). |
+
+Returns: `{playing, duration, from, rate, loop}`
+
+### `cutscene_stop`
+
+Stop the cutscene: the camera goes back to the player. With restore: true actors, lights and environment go back to how they were before it started.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `restore` | boolean | no | Put back what the cutscene moved and changed. |
+
+Returns: `{stopped}`
+
+### `cutscene_pause`
+
+Pause or resume the cutscene (it keeps the camera while paused). Without 'paused' it toggles.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `paused` | boolean | no | true pauses, false resumes. |
+
+Returns: `{paused, t}`
+
+### `cutscene_seek`
+
+Scrub the playing (or paused) cutscene to a time, or step whole frames (frames: 1 is the next frame at the sequence's fps). Nothing fires on a seek; dialogue after the new time plays again when reached.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `t` | number | no | Time in seconds. Minimum 0. |
+| `frames` | integer | no | Step this many frames from the current time (negative goes back). Range -100000 to 100000. |
+
+Returns: `{t, frame}`
+
+### `cutscene_state`
+
+What the cutscene shows now: time, frame, active camera and the evaluated camera (position, direction, focal length, field of view, aperture, focus distance and depth-of-field limits), the transition, fade, subtitle, each actor (position, animation, look-at, expression weights, viseme weights), lights, environment, music. Use it to check a cutscene without watching it.
+
+No parameters.
+
+Returns: `{active, playing, name, t, duration, active_camera, camera, dof, subtitle, actors, ...}`
+
+### `cutscene_preview`
+
+Look at a cutscene without playing it: seek to t (or each of times) and take a screenshot from the cutscene camera, with letterbox and subtitles (and the timeline strip with timeline: true). Returns the images. The cutscene is left stopped afterwards unless it was already playing.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `t` | number | no | Time in seconds (default 0). Minimum 0. |
+| `times` | array | no | Several times; one image each. |
+| `path` | string | no | Image path (.png/.jpg); with several times _<i> is added before the extension. |
+| `width` | integer | no | Pixels (default 1280). Range 64 to 7680. |
+| `height` | integer | no | Pixels (default 720). Range 64 to 4320. |
+| `timeline` | boolean | no | Draw the editor timeline strip. |
+
+Returns: `{images: [{t, path, camera, subtitle}]}`
+
+### `cutscene_validate`
+
+Check a cutscene against the world: missing entities, keys outside its length, cuts to cameras that do not exist, a speaker with overlapping lines, cameras below the terrain, untimed dialogue, bad colours, weather or settings. With fix: true untimed lines are timed first.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Cutscene name. |
+| `fix` | boolean | no | Time untimed dialogue lines first. |
+
+Returns: `{ok, errors, warnings, issues: [{level, track, message}]}`
+
+### `create_cutscene`
+
+Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand, each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Cutscene name (default 'shots'). |
+| `shots` | array | yes | The shots (see the description). |
+
+Returns: `{name, duration, shots, dialogue, issues}`
+
+## voice
+
+### `voice_profile_set`
+
+Create or change a voice profile (saved as voices/<name>.json). Fields: apparent_age, timbre (feminine|masculine|neutral), pitch_base (Hz, 0 = from age and timbre), pitch_range (semitones), personality, texture {breathiness, roughness, nasality} (0..1), pace_wpm, emotional_baseline, baseline_intensity, stress_response {description, pace, pitch, range, energy, roughness}, relationships {name: text}, pronunciations {word: "ARPABET"}, notes. Fields not given keep their value.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name (usually the character's). |
+| `profile` | object | yes | The fields to set. |
+
+Returns: `{name, profile, pitch_hz}`
+
+### `voice_profile_get`
+
+A voice profile (a default one if none is saved under that name, with exists: false).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name. |
+
+Returns: `{name, exists, profile, pitch_hz, emotions}`
+
+### `voice_profile_list`
+
+Every saved voice profile with its age, timbre, pitch and pace.
+
+No parameters.
+
+Returns: `{voices: [{name, apparent_age, timbre, pitch_hz, pace_wpm, personality}]}`
+
+### `voice_profile_delete`
+
+Delete a voice profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Voice name. |
+
+Returns: `{deleted}`
+
+### `dialogue_line_set`
+
+Add or change a dialogue line of a cutscene. The voice director times it (words and phonemes from the text, the voice's pace and the direction), regenerates its lip sync and subtitles, and ripples the sequence: when an existing line gets longer or shorter, every later key, cut, line and event moves by the difference.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id (unique in the cutscene). |
+| `speaker` | string | no | Who speaks (matches an actor track's speaker for lip sync). |
+| `text` | string | no | What they say. |
+| `voice` | string | no | Voice profile (default: the speaker's name). |
+| `start` | number | no | Seconds from the start of the cutscene. Minimum 0. |
+| `after` | string | no | Start when this line ends (plus gap). |
+| `gap` | number | no | Seconds after 'after' (default 0.3; negative overlaps). Range -10 to 10. |
+| `audio` | string | no | A recorded take (.wav): words are aligned to it; "" goes back to the built-in voice. |
+| `direction` | object | no | Direction (see direct_performance). |
+| `ripple` | boolean | no | Move later keys by the change in length (default true). |
+
+Returns: `{line, start, duration, delta, rippled_keys, words}`
+
+### `direct_performance`
+
+Direct how a line is performed: emotion (neutral, happy, sad, angry, afraid, tender, sarcastic, tired, excited, surprised, stern, warm, worried, amused, whisper), intensity, emphasis [words], pauses [{after_word, seconds}], breaths [word indices], laughter [{after_word, seconds}], interruption {cut_at_word, overlap_previous}, pace, pitch (semitones). takes: N renders N seeded takes and reports each (select_take picks one). The line is re-timed and the sequence ripples.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `line` | string | yes | Line id. |
+| `emotion` | string | no | The emotion. One of: neutral, happy, sad, angry, afraid, tender, sarcastic, tired, excited, surprised, stern, warm, worried, amused, whisper, composed. |
+| `intensity` | number | no | 0..1. Range 0 to 1. |
+| `emphasis` | array | no | Words to stress. |
+| `pauses` | array | no | [{after_word, seconds}]. |
+| `breaths` | array | no | Word indices to breathe before. |
+| `laughter` | array | no | [{after_word, seconds}]. |
+| `interruption` | object | no | {cut_at_word: N (cut off after N words), overlap_previous: seconds}. |
+| `pace` | number | no | Tempo multiplier. Range 0.25 to 4. |
+| `pitch` | number | no | Semitones. Range -12 to 12. |
+| `takes` | integer | no | Render this many takes (1..8) and report them. Range 1 to 8. |
+
+Returns: `{line, direction, duration, delta, takes: [{take, duration, pitch_hz}]}`
+
+### `select_take`
+
+Choose which seeded take of a line is used (takes differ a little in tempo, pitch and accents). The line is re-timed and the sequence ripples.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `line` | string | yes | Line id. |
+| `take` | integer | yes | Take number (0 = the plain reading). Range 0 to 1000. |
+
+Returns: `{line, take, duration, delta}`
+
+### `dialogue_preview`
+
+A line as the voice director performs it: duration, words and phoneme timings, pitch range, the viseme sequence and audio levels. Plays it (at the speaker if it is placed) unless play: false.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+| `play` | boolean | no | Play the audio (default true). |
+
+Returns: `{line, duration, words, phonemes, pitch_hz, visemes, audio}`
+
+### `generate_facial_animation`
+
+Write a line's lip sync (viseme weight curves at 30 fps, from its phonemes with coarticulation) and basic expression curves (the emotion's pose easing in and out, blinks) into the speaking actor's track. The engine has no morph targets yet: the weights are in cutscene_state and the Rust API cinematic::facial_weights for a facial rig to bind.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+
+Returns: `{line, actor, frames, fps, expression, pose, blinks, viseme_share}`
+
+### `export_dialogue_wav`
+
+Write a line's audio (mono, 48 kHz, 16-bit) to a .wav file.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | string | no | Cutscene (default: the one playing). |
+| `id` | string | yes | Line id. |
+| `path` | string | yes | File ending in .wav. |
+
+Returns: `{path, seconds, samples}`
+
