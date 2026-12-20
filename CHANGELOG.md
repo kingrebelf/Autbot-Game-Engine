@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Autbot Studio fixes from the first real-window test
+- A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
+- The inspector's transform fields follow a gizmo drag live.
+- The stats HUD (F3) no longer draws under the Studio's panels; it is hidden while the Studio is open.
+- Toasts count correctly ("1 issue").
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
