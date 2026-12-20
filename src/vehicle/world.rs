@@ -993,6 +993,15 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
             Ok(format!("{} ({} kg, {} nodes, {} beams): you are driving it. W/S, A/D, Space handbrake, V out, R reset", r["title"].as_str().unwrap_or(""), r["mass_kg"], r["nodes"], r["beams"]))
         }
         "drive" | "vehicle" => {
+            // in third person the character walks to the door, gets in and out (src/interact/)
+            if e.vehicles.driving.is_some() && crate::interact::vehicle_exit(e) {
+                return Ok("getting out".into());
+            }
+            if e.vehicles.driving.is_none() {
+                if let Some(r) = crate::interact::vehicle_enter(e) {
+                    return r;
+                }
+            }
             if e.vehicles.driving.is_some() {
                 exit(e);
                 Ok("out of the vehicle".into())

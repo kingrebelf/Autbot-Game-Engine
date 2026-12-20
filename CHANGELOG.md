@@ -4,6 +4,27 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rag dolls, and characters that use the world
+- `ragdoll {id, mode: "full"|"powered"|"off"}` turns any humanoid glTF character, or the player's body (the
+  mannequin too), into a rag doll built from its skeleton: twelve capsules with human joint limits (knees and elbows
+  are hinges) and mass shares. `full` falls limp and gets up when it lies still, face up or face down, through a
+  get-up clip if the model has one; `powered` drives every part towards the animated pose with a strength, so a push
+  (`impulse {part | point, vector}`) makes it stagger and recover, and a big one knocks it down; `bones: "upper"`
+  simulates only part of the body (hit reactions). `ragdoll_state`; script `ragdoll(id, mode)`; events
+  `ragdoll_started`, `ragdoll_settled`, `got_up`. In third person long falls and cars at speed knock the player
+  down (`ragdoll_fall_height`, `ragdoll_vehicle_speed`, events `player_fell`, `vehicle_hit_character`).
+  See [docs/RAGDOLL.md](docs/RAGDOLL.md).
+- Contextual interactions: doors, chairs, benches, sofas, vehicle seats, pickups and people offer interaction points
+  by themselves, and `define_interaction` gives any entity its own (approach, facing, seat, hand and foot IK targets,
+  exit, clip). In third person the player sees an `{interact}` prompt (E, pad west): the character opens a door with
+  its hand on the handle and walks through, sits down, gets into a car with hands on the wheel and feet on the
+  pedals (V does it too) and out again, picks things up with one hand or both arms and carries them slower, drops or
+  throws them, and talks face to face. Running at a log or a low fence steps over or vaults it; on stairs each foot
+  is moved onto one tread. Characters near someone speaking a dialogue line look at them. NPCs do it all through
+  `interact {actor, target}`, pathfinding there first. `list_interactions`, `interaction_state`, script
+  `interact(actor, target)`, events `interaction_started`, `interaction_finished`, setting `char_interactions`.
+  See [docs/INTERACTIONS.md](docs/INTERACTIONS.md).
+
 ### Third person: a character and an over-the-shoulder camera
 - `Tab` (or `R3`, console `view 3p`, setting `view: "third"`) shows the player's character from behind the shoulder.
   First person stays the default; a game picks third person in its scene, and the choice is saved with scenes and

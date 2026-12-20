@@ -68,6 +68,10 @@ pub struct Character {
     land_timer: f32,
     was_driving: bool,
     meshes_ready: bool,
+    /// the mannequin's pose this frame after the pose stages (interactions, IK reaches, rag doll), local
+    /// transforms of `mannequin::skeleton`, and where it stands (site frame)
+    pub pose: Vec<crate::anim::Trs>,
+    pub place: Option<crate::skeleton::Xf>,
 }
 
 impl Default for Character {
@@ -86,6 +90,8 @@ impl Default for Character {
             land_timer: 0.0,
             was_driving: false,
             meshes_ready: false,
+            pose: vec![],
+            place: None,
         }
     }
 }
@@ -144,7 +150,12 @@ pub fn merge_actions(e: &Engine, mut i: crate::player::Input) -> crate::player::
 pub fn pre_update(e: &mut Engine, input: &crate::player::Input) {
     let third = active(e) && e.player.mode == crate::player::Mode::Walk;
     if third {
-        let t = tuning(&e.settings);
+        let mut t = tuning(&e.settings);
+        // carrying something slows the character down
+        let k = crate::interact::speed_factor(e);
+        t.walk *= k;
+        t.run *= k;
+        t.sprint *= k;
         let low_rock = blocked_above(e);
         let m = e.player.motor.get_or_insert_with(|| Motor::new(t));
         m.tuning = t;
@@ -222,9 +233,41 @@ pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
         update_camera(e, dt, input, st.speed);
     }
     // body
-    e.character.visible = e.settings.view != "first" && !driving;
+    e.character.visible = e.settings.view != "first" && (!driving || crate::interact::seated_in_vehicle(e));
     sync_body(e);
     animation::drive_animation(e, &st, dt);
+    pose_mannequin(e, dt);
+}
+
+/// Where the character's body stands (site frame, model space: feet at the origin, facing +Z): the player's
+/// feet and facing, unless an interaction places it (a seat, a car).
+pub fn player_place(e: &Engine) -> crate::skeleton::Xf {
+    let scale = e.character.cfg.scale.max(0.01);
+    if let Some(x) = crate::interact::place_override(e) {
+        return crate::skeleton::Xf { s: scale, ..x };
+    }
+    let site = e.sites[e.frame_body];
+    let feet = e.player.pos + e.player.up * e.character.cfg.offset as f64;
+    let local = site.to_local(feet);
+    let (ex, _, ez) = site.axes_at(feet);
+    let f = e.character.facing;
+    let yaw = f.dot(ex).atan2(f.dot(ez)) as f32;
+    crate::skeleton::Xf { t: local.as_vec3(), r: glam::Quat::from_rotation_y(yaw), s: scale }
+}
+
+/// The built-in mannequin's pose through the pose stages: interactions (sit, carry, reach, look), then the rag doll.
+fn pose_mannequin(e: &mut Engine, dt: f32) {
+    if !e.character.cfg.model.is_empty() {
+        e.character.pose.clear();
+        e.character.place = None;
+        return;
+    }
+    let place = player_place(e);
+    let mut pose = e.character.mannequin.local_pose();
+    crate::interact::pose_player(e, place, &mut pose);
+    crate::ragdoll::apply_player(e, place, &mut pose, dt);
+    e.character.pose = pose;
+    e.character.place = Some(place);
 }
 
 fn loco_state(e: &mut Engine, speed: f32, aiming: bool, dt: f32) -> LocoState {
@@ -390,11 +433,11 @@ fn sync_body(e: &mut Engine) {
         e.character.body_entity = Some(e.spawn_entity(ent));
     }
     let id = e.character.body_entity.unwrap_or(0);
-    let feet = e.player.pos + e.player.up * e.character.cfg.offset as f64;
-    let local = site.to_local(feet);
-    let (ex, _, ez) = site.axes_at(feet);
-    let f = e.character.facing;
-    let yaw = f.dot(ex).atan2(f.dot(ez)).to_degrees() as f32 + e.character.cfg.yaw_offset;
+    let _ = site;
+    let place = player_place(e);
+    let local = place.t;
+    let (yaw0, _, _) = place.r.to_euler(glam::EulerRot::YXZ);
+    let yaw = yaw0.to_degrees() + e.character.cfg.yaw_offset;
     let s = if e.character.visible { e.character.cfg.scale } else { 0.0 };
     let body = e.frame_body_name();
     let mut c = e.scripts.ctx.borrow_mut();
@@ -422,13 +465,28 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         }
         e.character.meshes_ready = true;
     }
-    let (r, u, f) = body_axes(e);
-    let rel = (b2r * e.player.pos + center).as_vec3();
-    let frame: Mat3 = (b2r * DMat3::from_cols(r, u, f)).as_mat3();
     let scale = e.character.cfg.scale.max(0.01);
-    let root = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::splat(scale));
+    let root = match e.character.place {
+        Some(pl) if e.character.pose.len() == mannequin::NODES => {
+            // the pose stages placed it: site frame -> body frame -> render frame
+            let site = e.sites[e.frame_body];
+            let pb = site.to_body(pl.t.as_dvec3());
+            let (ex, eu, ez) = site.axes_at(pb);
+            let to_body = |v: Vec3| ex * v.x as f64 + eu * v.y as f64 + ez * v.z as f64;
+            let cols = DMat3::from_cols(to_body(pl.r * Vec3::X), to_body(pl.r * Vec3::Y), to_body(pl.r * Vec3::Z));
+            let rel = (b2r * pb + center).as_vec3();
+            Mat4::from_translation(rel) * Mat4::from_mat3((b2r * cols).as_mat3()) * Mat4::from_scale(Vec3::splat(scale))
+        }
+        _ => {
+            let (r, u, f) = body_axes(e);
+            let rel = (b2r * e.player.pos + center).as_vec3();
+            let frame: Mat3 = (b2r * DMat3::from_cols(r, u, f)).as_mat3();
+            Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::splat(scale))
+        }
+    };
     let tint = e.character.cfg.color;
-    for (shape, m, col) in e.character.mannequin.pieces(root) {
+    let pieces = if e.character.pose.len() == mannequin::NODES { mannequin::pieces_pose(root, &e.character.pose) } else { e.character.mannequin.pieces(root) };
+    for (shape, m, col) in pieces {
         let Some(&mesh) = e.renderer.ent_meshes.get(mannequin::mesh_name(shape)) else { continue };
         ents.push(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [col[0] * tint[0], col[1] * tint[1], col[2] * tint[2], 1.0], params: [0.0; 4], shade: [0.0; 4] } });
     }

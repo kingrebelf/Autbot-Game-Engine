@@ -201,6 +201,8 @@ pub struct Engine {
     pub cinematic: crate::cinematic::Cinematic,
     /// The player's character in third person: body, facing, spring-arm camera (character/mod.rs)
     pub character: crate::character::Character,
+    /// contextual interactions: doors, seats, vehicles, pickups, stepping over, looking at people (interact/)
+    pub interact: crate::interact::Interact,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -382,6 +384,7 @@ impl Engine {
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
+            interact: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
             lights_drawn: 0,
@@ -910,7 +913,7 @@ impl Engine {
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
         let t = crate::perf::Stopwatch::new();
-        if self.vehicles.driving.is_none() {
+        if self.vehicles.driving.is_none() && !crate::ragdoll::player_locked(self) && !crate::interact::player_locked(self) {
             self.player.update(dt, input, &env);
         }
         self.renderer.perf.cpu("sim player", t.ms());
@@ -919,6 +922,9 @@ impl Engine {
         crate::vehicle::world::step(self, dt as f64);
         crate::roadnet::tools::step(self);
         crate::traffic::world::step(self, dt as f64);
+        // contextual interactions move the actors (interact/), then every rag doll takes a physics step (ragdoll.rs)
+        crate::interact::tick(self, dt, &input);
+        crate::ragdoll::step_all(self, dt);
         // the character's facing, state, camera and body (after the chase camera, which moves the player)
         crate::character::tick(self, dt, &input);
 
@@ -4481,7 +4487,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), ragdoll(id,mode) (full|powered|off; -1 the player), interact(actor,target) (doors, seats, vehicles, pickups; -1 the player), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

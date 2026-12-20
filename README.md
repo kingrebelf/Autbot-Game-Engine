@@ -212,6 +212,8 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
 | plant characters' feet on slopes, reach for things, play one character's clips on another | [docs/IK.md](docs/IK.md) |
+| knock characters down as rag dolls, make them stagger when pushed and get up again | [docs/RAGDOLL.md](docs/RAGDOLL.md) |
+| let characters open doors, sit, get into cars, pick things up, vault fences and face whoever talks | [docs/INTERACTIONS.md](docs/INTERACTIONS.md) |
 | play in third person, tune the character controller and camera, give a game its player model | [docs/CHARACTER.md](docs/CHARACTER.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -267,6 +269,7 @@ Two things set it apart:
 | Image | Temporal anti-aliasing and temporal upscaling (or NVIDIA DLSS), bloom, automatic exposure, AgX tone mapping. |
 | Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
 | Animation | glTF skeletons driven by JSON animation graphs: state machines with cross-fades, 1D and 2D blend spaces kept in phase, layers with bone masks, additive poses, root motion and events at clip times, authored by agents and scripts without recompiling. |
+| Rag dolls and interactions | Any humanoid, the player's body included, becomes a rapier rag doll of twelve capsules with human joint limits and mass shares: limp, or powered towards the animated pose so pushes make it stagger, then up again face up or face down. Characters use the world through interaction points with procedural IK poses: doors swing under the hand, seats and benches, car seats with hands on the wheel and feet on the pedals, carrying, vaulting, stair treads and looking at the speaker. See [docs/RAGDOLL.md](docs/RAGDOLL.md) and [docs/INTERACTIONS.md](docs/INTERACTIONS.md). |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
