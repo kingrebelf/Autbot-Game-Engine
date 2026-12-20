@@ -6,6 +6,7 @@ mod texcodec;
 mod agent;
 mod camera3p;
 mod character;
+mod charstudio;
 mod uikit;
 mod arches;
 mod caves;

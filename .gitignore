@@ -32,3 +32,6 @@ assets/index.jsonl
 assets/index.emb
 assets/thumbs/
 assets/imported/
+
+# Character Studio cache (generated people, made again from their profiles)
+characters/cache/

@@ -109,6 +109,26 @@ pub struct Model {
     morph_ofs: Vec<u32>,
     /// glTF node names ("" for unnamed nodes), one per node (animgraph bone masks, IK and retargeting)
     pub names: Vec<String>,
+    /// twist helper bones (node extras `{"twist": {"driver", "axis", "fraction"}}`): each turns about its axis by a
+    /// share of its driver's turn about the same axis, spreading a forearm's or upper arm's roll over its length
+    twists: Vec<Twist>,
+}
+
+/// A twist helper bone: `node` turns about `axis` (its own frame) by `fraction` of `driver`'s twist about that axis.
+#[derive(Clone, Debug)]
+struct Twist {
+    node: usize,
+    driver: usize,
+    axis: Vec3,
+    fraction: f32,
+}
+
+/// The part of rotation `q` about unit axis `a` (swing-twist decomposition).
+fn twist_about(q: Quat, a: Vec3) -> Quat {
+    let v = Vec3::new(q.x, q.y, q.z);
+    let p = a * v.dot(a);
+    let t = Quat::from_xyzw(p.x, p.y, p.z, q.w);
+    if t.length_squared() < 1e-12 { Quat::IDENTITY } else { t.normalize() }
 }
 
 impl Channel {
@@ -231,6 +251,13 @@ impl Model {
         if !by_name.is_empty() {
             return by_name;
         }
+        // other spellings of the same shape (visemes such as mbp or oo, expressions such as brow_raise)
+        if let Some(a) = crate::charstudio::human::face::alias(&key.to_ascii_lowercase()).filter(|a| *a != key) {
+            let by_alias: Vec<usize> = self.morph_names.iter().enumerate().filter(|(_, n)| *n == a).map(|(i, _)| i).collect();
+            if !by_alias.is_empty() {
+                return by_alias;
+            }
+        }
         key.parse::<usize>().ok().filter(|i| *i < self.morph_names.len()).into_iter().collect()
     }
 
@@ -246,6 +273,8 @@ impl Model {
     /// The bone palette of a pose: for every bone, its node's world matrix times its inverse bind matrix.
     pub fn palette(&self, pose: &[Trs], out: &mut Vec<Mat4>) {
         let mut world = vec![Mat4::IDENTITY; self.parents.len()];
+        let twisted = self.twisted(pose);
+        let pose = twisted.as_deref().unwrap_or(pose);
         for &n in &self.order {
             let local = pose.get(n).unwrap_or(&self.rest_pose[n]).mat();
             world[n] = match self.parents[n] {
@@ -255,6 +284,22 @@ impl Model {
         }
         out.clear();
         out.extend(self.bones.iter().map(|(n, ib)| world[*n] * *ib));
+    }
+
+    /// The pose with the twist helper bones turned by their drivers (None when the model has none).
+    pub fn twisted(&self, pose: &[Trs]) -> Option<Vec<Trs>> {
+        if self.twists.is_empty() {
+            return None;
+        }
+        let mut out: Vec<Trs> = (0..self.rest_pose.len()).map(|n| *pose.get(n).unwrap_or(&self.rest_pose[n])).collect();
+        for t in &self.twists {
+            let d = self.rest_pose[t.driver].r.inverse() * out[t.driver].r;
+            let tw = twist_about(d, t.axis);
+            let share = Quat::IDENTITY.slerp(tw, t.fraction.abs());
+            let share = if t.fraction < 0.0 { share.inverse() } else { share };
+            out[t.node].r = (self.rest_pose[t.node].r * share).normalize();
+        }
+        Some(out)
     }
 
     /// The vertices moved by a pose (on the CPU), with the morph targets at their default weights.
@@ -585,8 +630,9 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
     }
     let reach = rest.vertices.iter().zip(&far).map(|(v, f)| Vec3::from(v.pos).length() + f).fold(0.0, f32::max);
     let morph_ofs = morph_offsets(&mut morphs, rest.vertices.len());
-    let names = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names })
+    let names: Vec<String> = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
+    let twists = node_twists(path, &names);
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names, twists })
 }
 
 /// Sort morphs by vertex and give each vertex's first (n + 1 offsets).
@@ -600,6 +646,38 @@ fn morph_offsets(morphs: &mut [Morph], n: usize) -> Vec<u32> {
         ofs[i + 1] += ofs[i];
     }
     ofs
+}
+
+/// Twist helper bones declared in node extras (`{"twist": {"driver": "<node name>", "axis": [x, y, z], "fraction": f}}`).
+fn node_twists(path: &str, names: &[String]) -> Vec<Twist> {
+    let Some(v) = gltf_json(path) else { return vec![] };
+    let mut out = vec![];
+    for (i, n) in v["nodes"].as_array().into_iter().flatten().enumerate() {
+        let t = &n["extras"]["twist"];
+        let (Some(driver), Some(axis), Some(fraction)) = (t["driver"].as_str(), t["axis"].as_array(), t["fraction"].as_f64()) else { continue };
+        let Some(d) = names.iter().position(|x| x == driver) else { continue };
+        let a: Vec<f32> = axis.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+        if a.len() != 3 || i >= names.len() || d == i {
+            continue;
+        }
+        let axis = Vec3::new(a[0], a[1], a[2]).normalize_or_zero();
+        if axis != Vec3::ZERO && fraction.is_finite() {
+            out.push(Twist { node: i, driver: d, axis, fraction: (fraction as f32).clamp(-1.0, 1.0) });
+        }
+    }
+    out
+}
+
+/// The JSON of a .gltf file or a .glb's JSON chunk.
+fn gltf_json(path: &str) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let json: &[u8] = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
+        let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        bytes.get(20..20 + len).unwrap_or(&[])
+    } else {
+        &bytes
+    };
+    serde_json::from_slice::<Value>(json).ok()
 }
 
 /// Morph target names by mesh index (`mesh.extras.targetNames`, the usual place exporters put them), read from the
@@ -1375,7 +1453,7 @@ pub mod tests {
             })
             .collect();
         let morph_names = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach, morph_names, morph_default: vec![0.5, 0.0, 0.2], morphs, morph_ofs, names: vec![String::new(); bones] }, pose)
+        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach, morph_names, morph_default: vec![0.5, 0.0, 0.2], morphs, morph_ofs, names: vec![String::new(); bones], twists: vec![] }, pose)
     }
 
     #[test]
