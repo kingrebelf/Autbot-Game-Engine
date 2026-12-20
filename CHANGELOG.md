@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### World persistence: lifecycles, catch-up simulation, interior streaming
+
+- Entities can carry a `lifecycle`: a state, when it was entered on the simulation clock, and rules (inline or a
+  preset from the new `rules/lifecycle.json`: storefront, house, vehicle_wreck, litter, debris, crop; a game's own
+  file adds presets). Transitions are a pure function of (lifecycle, id, time), with seeded chances, so a damaged
+  storefront left for three days is in exactly the state it would be in had you watched: live entities are ticked a
+  few times a second, cells are caught up as they load, `get_entity` computes an unloaded entity's state on read.
+  `set` changes colour, mesh, scale, tags and data, restores the original look or removes the entity.
+- Catch-up hook registry (`world::catchup::register`): systems get each loading cell's entities and the days since
+  it was last live. Lifecycles are the built-in hook. A save's cell visits are now kept through loading (they were
+  overwritten by the load time when far cells were put away).
+- Interiors: entities with `interior` set live in their own cell layer (one per building by name) and are live only
+  within `interior_radius` (80 m) of their building. `plan_building {build: true}` marks its rooms, inner walls,
+  furniture and stairs (`stream_interior: false` to keep them on the surface). Five two-storey clinics: 651 live
+  entities instead of 1,675 with the camera at one of them.
+- New tools `set_lifecycle`, `lifecycle_presets`, `damage_entity` (obeys the destruction profile's causes) and
+  `skip_time`; events `lifecycle_changed`, `cell_caught_up`, `time_skipped`; setting `interior_radius`.
+
 ### Vehicles, roads and traffic
 - **Car-to-car collisions** in the soft-body system: every collision node against the other car's collision
   triangles at each 2000 Hz step, equal and opposite impulses, friction; both cars dent. Cars that may touch are
@@ -236,6 +254,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
 - Measured headless with 50,000 cubes spread over 20 km: CPU per frame 1.8 ms instead of 27 ms, flat while the
   camera flies across; saves half the size (16 MB instead of 33 MB).
+### Entities at city scale
+- The renderer no longer draws only the 16,384 nearest entities. It draws those at least 1.5 pixels across
+  (`entity_min_pixels`), the largest on screen first when more than `entity_budget` (131,072) are left, so a far
+  tower stays while the pebbles beside you share the budget. Small props dissolve out with distance instead of
+  popping. The instance buffer grows as needed, up to about a million.
+- Shadows from entities are thinned per cascade: a caster must cover a couple of texels in its cascade and be
+  `entity_shadow_pixels` (3) across on screen, so a dense city does not pay four times over.
+- Adding an entity mesh (a glTF prop, a building) no longer rebuilds every mesh: it writes only the new one (170 ms
+  down to under a millisecond with a town loaded, on a software GPU), so meshes can stream in while playing.
+- A world now holds up to 262,144 entities (was 20,000), and `plan_settlement` builds up to that; `max_entities`
+  accepts up to 262,144. `get_state` `render.entities` and the HUD report what was kept, dissolving and drawn.
 
 ### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
 - Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player

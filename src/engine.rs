@@ -439,6 +439,23 @@ impl Engine {
 
     fn advance_clock(&mut self, dt: f64) {
         let tod = self.tod() + dt * self.clock_rate() / self.cosmos.clock_day() * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// Move the simulation clock on by `days` of the home planet at once (`skip_time`): the sky, orbits and
+    /// seasons follow, and lifecycles catch up (live ones on the next pass, stored cells as they load).
+    pub fn skip_days(&mut self, days: f64) {
+        let tod = self.tod() + days * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// The hour of the home planet's day in full precision (`time_of_day` is its f32 copy).
+    pub fn clock_hours(&self) -> f64 {
+        self.tod()
+    }
+
+    /// Set the clock from hours past the start of the current day (may run past 24 or below 0).
+    fn set_clock_hours(&mut self, tod: f64) {
         self.day += (tod / 24.0).floor();
         self.tod_exact = tod.rem_euclid(24.0);
         self.tod_synced = (self.tod_exact as f32).min(23.999_998);
@@ -1630,7 +1647,7 @@ impl Engine {
                     if rel.length() > 400_000.0 {
                         // (too far to draw; its light still counts, as before)
                         return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0 }, gpu: EntGpu::zeroed() }),
+                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
                             None => Quick::Skip,
                         };
                     }
@@ -1988,6 +2005,16 @@ impl Engine {
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
+        let cull = crate::culling::CullFrame::new(s, &shadow_plan);
+        // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
+        let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
+            mpp: globals.screen[3],
+            min_pixels: s.entity_min_pixels,
+            budget: s.entity_budget as usize,
+            shadow_texel: [cull.views[1].mpp_const, cull.views[2].mpp_const, cull.views[3].mpp_const],
+            shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
+            shadow_min_pixels: s.entity_shadow_pixels,
+        });
         FrameOwned {
             globals,
             main_vp: vp,
@@ -2003,7 +2030,9 @@ impl Engine {
             earth,
             tile_xf,
             tile_aux,
-            entities: renderer::order_entities(ents),
+            entities: entities.ents,
+            entity_bounds: entities.bounds,
+            entity_stats: entities.stats,
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -2013,7 +2042,7 @@ impl Engine {
             grass_radius,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
             ground_d: self.forest.layer_radius(1),
-            cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
+            cull,
             shadow_node_counts,
             shadow_node_first,
             rebase,
@@ -2245,6 +2274,10 @@ impl Engine {
         let st = &self.renderer.stats;
         lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
         lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        let es = &st.entities;
+        if es.select.submitted > 0 {
+            lines.push(format!("entities {} of {} kept ({} small, {} over budget)  drawn {} in {} draws  shadows {:?}", es.select.selected, es.select.submitted, es.select.too_small, es.select.over_budget, es.drawn, es.draws, es.drawn_shadow));
+        }
         // per-stage timings, wrapped to the panel width
         for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
             let mut line = String::from(tag);
@@ -3736,8 +3769,14 @@ impl Engine {
                     None => (crate::world::get(self, id).ok_or(format!("no entity {id}"))?, true),
                 };
                 drop(c);
+                // a lifecycle is reported as it stands now (an unloaded entity's is computed on read)
+                let mut e = e;
+                let caught = crate::world::catchup::read_view(self, &mut e);
                 let mut v = serde_json::to_value(&e).unwrap();
                 v["physics"] = self.entity_physics(&e);
+                if let Some(c) = caught {
+                    v["lifecycle_caught_up"] = c;
+                }
                 if unloaded {
                     // kept in the world store: its cell is far from the camera
                     v["unloaded"] = json!(true);
@@ -4273,6 +4312,8 @@ pub struct FrameOwned {
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
+    pub entity_bounds: Vec<crate::ent_draw::EntBound>,
+    pub entity_stats: crate::ent_draw::SelectStats,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4306,6 +4347,8 @@ impl FrameOwned {
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
+            entity_bounds: &self.entity_bounds,
+            entity_stats: self.entity_stats,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,
@@ -4389,7 +4432,7 @@ cmd(console_command), emit(name,data) (raises a script_event that agents read wi
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
 air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
-Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
+Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),

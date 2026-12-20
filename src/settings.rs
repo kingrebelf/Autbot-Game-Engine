@@ -30,6 +30,8 @@ pub struct Settings {
     pub live_entity_budget: u32,
     /// Most entities brought live per frame (whole cells; at least one cell a frame).
     pub stream_apply_per_frame: u32,
+    /// Interiors (entities with `interior` set) are live only within this many metres of their building.
+    pub interior_radius: f32,
     pub grass_distance: f32,
     pub lod0: f32,
     pub lod1: f32,
@@ -159,6 +161,12 @@ pub struct Settings {
     /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
     pub tree_thin_pixels: f32,
     pub tree_thin_min_keep: f32,
+    /// Entities smaller than this many pixels across are not drawn (they dissolve out just above it).
+    pub entity_min_pixels: f32,
+    /// Most entity instances drawn in a frame; past it the largest on screen are kept (src/ent_draw.rs).
+    pub entity_budget: u32,
+    /// Entities cast shadows only when at least this many pixels across on screen (and big enough in the cascade).
+    pub entity_shadow_pixels: f32,
     /// Depth pre-pass for this many of the nearest vegetation LODs (0 = off): each pixel is shaded once.
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
@@ -200,6 +208,7 @@ impl Default for Settings {
             world_memory_mb: 512.0,
             live_entity_budget: 60_000,
             stream_apply_per_frame: 20_000,
+            interior_radius: 80.0,
             grass_distance: 55.0,
             lod0: 45.0,
             lod1: 170.0,
@@ -269,6 +278,9 @@ impl Default for Settings {
             ground_cache: true,
             tree_thin_pixels: 4.0,
             tree_thin_min_keep: 0.08,
+            entity_min_pixels: 1.5,
+            entity_budget: 131_072,
+            entity_shadow_pixels: 3.0,
             depth_prepass_lods: 3,
             render_scale: 1.0,
             upscaler: "taau".into(),
@@ -521,6 +533,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("world_memory_mb", 1.0, 1_000_000.0, "MB", Scope::Quality, "RAM for the entities of unloaded cells. Past it the least recently used cells are written to cache/world/ and read back on demand."),
     info("live_entity_budget", 100.0, 10_000_000.0, "", Scope::Quality, "Most live entities. When the cells in the stream radius hold more, the live radius shrinks (get_state world.budget_limited) and grows back when there is room."),
     info("stream_apply_per_frame", 1.0, 10_000_000.0, "", Scope::Quality, "Most entities brought live per frame (whole cells, at least one a frame), so arriving in a town does not stall a frame."),
+    info("interior_radius", 5.0, 5000.0, "m", Scope::Quality, "Interiors (entities with interior set, such as plan_building's rooms and furniture) are kept in their own layer of cells and are live only within this distance of their building (or inside it), whatever the stream radius; they unload at 1.25 times it."),
     info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
     info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
@@ -590,6 +603,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
+    info("entity_min_pixels", 0.0, 32.0, "px", Scope::Quality, "Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all."),
+    info("entity_budget", 1024.0, 1_048_576.0, "", Scope::Quality, "Most entity instances drawn per frame; past it the largest on screen are kept."),
+    info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
     info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
