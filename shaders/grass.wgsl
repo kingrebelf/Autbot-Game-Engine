@@ -1,3 +1,4 @@
+// RT_NO_REFLECTIONS: bark, rocks, animals and grass keep the sky in their reflection (lighting.wgsl RT_REFLECT)
 // Procedural grass: no buffers at all. Each instance is a tuft of blades on a
 // camera-snapped grid; position, height and density come from world functions.
 

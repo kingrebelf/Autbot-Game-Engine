@@ -17,6 +17,7 @@ struct LocalLight {
     pos_range: vec4f,
     color: vec4f,
     dir_inner: vec4f,
+    shadow: vec4f,
 };
 // The same buffer as `LocalLights` in lighting.wgsl, written here. n: x light count, y 1 = clustered, z next free
 // index (the allocator), w unused.

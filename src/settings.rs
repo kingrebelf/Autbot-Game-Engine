@@ -187,6 +187,13 @@ pub struct Settings {
     /// Bin the local lights into a grid of view clusters on the GPU so each pixel shades only the lights that reach
     /// it (lights.rs, light_clusters.wgsl). Off: every pixel loops over the 64 nearest.
     pub clustered_lights: bool,
+    /// Shadows of local lights (lamps, street lights, torches, fires) that have `shadows` (local_shadows.rs): ray
+    /// traced on GPUs that can, else from shadow maps.
+    pub local_shadows: bool,
+    /// With ray tracing: how many of the shadow-casting lights at each pixel, the brightest there, are shadowed (0..8).
+    pub local_shadow_lights: f32,
+    /// Without ray tracing: how many lights, the nearest, get shadow maps (0..8; 6 faces of 512 x 512 each).
+    pub local_shadow_maps: f32,
     /// Largest side of a model's textures (pbr.rs), 256 to 8192.
     pub texture_size: f32,
     /// Memory for models' textures (MB); textures that would not fit load at a smaller size.
@@ -252,6 +259,14 @@ pub struct Settings {
     pub upscaler: String,
     /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
     pub rt_denoise: bool,
+    /// Ray-traced reflections on glossy surfaces (wet streets, puddles, glass, car paint, metal, water): rt.wgsl.
+    pub rt_reflections: bool,
+    /// Surfaces rougher than this keep the sky alone in their reflection (0..1).
+    pub rt_reflection_roughness: f32,
+    /// How far from the camera surfaces trace their reflection (m); the presets set it.
+    pub rt_reflection_distance: f32,
+    /// The plants show in ray-traced reflections (their leaf cards cut out by texture).
+    pub rt_reflection_plants: bool,
     /// The clouds cast moving shadows on the ground, plants, entities, water and the mist (cloudshadow.rs).
     pub cloud_shadows: bool,
     /// Texels on a side of the cloud shadow map (it covers 24 km round the camera).
@@ -376,6 +391,9 @@ impl Default for Settings {
             gi_bounce: 2.0,
             max_lights: 2048.0,
             clustered_lights: true,
+            local_shadows: true,
+            local_shadow_lights: 4.0,
+            local_shadow_maps: 4.0,
             texture_size: 4096.0,
             texture_budget: 2048.0,
             texture_compression: true,
@@ -406,6 +424,10 @@ impl Default for Settings {
             anim_lod_distance: 60.0,
             upscaler: "taau".into(),
             rt_denoise: true,
+            rt_reflections: true,
+            rt_reflection_roughness: 0.35,
+            rt_reflection_distance: 150.0,
+            rt_reflection_plants: true,
             cloud_shadows: true,
             cloud_shadow_resolution: 512,
             hdr_output: "auto".into(),
@@ -457,6 +479,13 @@ impl Settings {
             "ultra" => 400.0,
             _ => 600.0,
         };
+        self.rt_reflection_distance = match name {
+            "low" => 60.0,
+            "medium" => 100.0,
+            "high" => 150.0,
+            "ultra" => 250.0,
+            _ => 400.0,
+        };
         self.gi_probes = match name {
             "low" => 512.0,
             "medium" => 1024.0,
@@ -474,6 +503,12 @@ impl Settings {
             "medium" => 1024.0,
             "high" => 2048.0,
             _ => 4096.0,
+        };
+        (self.local_shadow_lights, self.local_shadow_maps) = match name {
+            "low" => (1.0, 1.0),
+            "medium" => (2.0, 2.0),
+            "high" => (4.0, 4.0),
+            _ => (8.0, 8.0),
         };
         (self.texture_size, self.texture_budget) = match name {
             "low" => (1024.0, 512.0),
@@ -751,6 +786,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gi", 0.0, 1.0, "", Scope::Quality, "Global illumination on GPUs that can ray trace: the light of the sky and the sun bounced off the ground, the leaves and everything else, from 49,152 ray-traced light probes in three nested grids around the camera (2.5 m, 10 m and 40 m apart). Shade under trees turns green, sunlit ground lights what stands on it, overhangs and the undersides of things go dark. Needs raytracing; other GPUs keep the estimated sky light."),
     info("gi_probes", 64.0, 49152.0, "", Scope::Quality, "Light probes refreshed each frame. More reacts faster to moving light and moving fast; the presets set it (high 2048: every probe every 24 frames)."),
     info("max_lights", 0.0, 4096.0, "", Scope::Quality, "Most local lights (lamps, street lights, signs, fires, headlights) that shade a frame, those whose reach comes nearest the view first. With clustered_lights each pixel shades only the lights that reach it, so thousands cost little more than dozens. The presets set it (low 512, medium 1024, high 2048, ultra and extreme 4096)."),
+    info("local_shadows", 0.0, 1.0, "", Scope::Quality, "Shadows of local lights that cast them (street lights, lamps, lanterns, torches, spots, camp fires and fires; not candles, neon or headlights; set_light {shadows}). On GPUs that ray trace (with raytracing on), one ray a pixel to a random point of the light for the brightest few lights at each pixel (local_shadow_lights), against the ground, the entities and the plants, with soft edges from the light's size. Elsewhere, shadow maps for the nearest few lights (local_shadow_maps): the ground and the entities cast, plants do not."),
+    info("local_shadow_lights", 0.0, 8.0, "", Scope::Quality, "With ray tracing: how many shadow-casting lights at each pixel, the brightest there, are shadowed; the rest light it unshadowed. Each costs a ray a pixel. The presets set it (low 1, medium 2, high 4, ultra and extreme 8)."),
+    info("local_shadow_maps", 0.0, 8.0, "", Scope::Quality, "Without ray tracing: how many shadow-casting lights, the nearest in view, get shadow maps (six 512 x 512 faces each, one for a spot of up to 150 degrees). Maps are drawn again only when the light or an entity in its reach moves, at most 12 faces a frame, and each every 60 frames anyway. The presets set it (low 1, medium 2, high 4, ultra and extreme 8)."),
     info("clustered_lights", 0.0, 1.0, "", Scope::Quality, "Sort the local lights into a grid of 16 x 9 screen tiles and 24 depth slices on the GPU each frame, so every pixel loops over only the lights that can reach it. Off: every pixel loops over the 64 nearest lights (the old way)."),
     info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("texture_size", 256.0, 8192.0, "px", Scope::Quality, "Largest side of the textures of models and vehicles (base colour, normal, roughness, metal, occlusion, emissive maps), drawn per pixel with mip maps on GPUs with texture arrays. Up to 8192 (8K). Textures stream in after a model loads; until then its baked vertex colours stand in. Changing it reloads them. The presets set it (low 1K, medium 2K, high 4K, ultra and extreme 8K)."),
@@ -788,6 +826,10 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("hdr_output", 0.0, 0.0, "", Scope::Display, "HDR output on an HDR display: \"auto\" (default: on when the window's surface offers an HDR format and the display is in HDR mode, Windows HDR on), \"on\" (whenever the surface offers an HDR format) or \"off\". The picture is tone mapped to hdr_peak_nits instead of to white, with menus and HUD text at hdr_paper_white. Screenshots stay SDR. get_state shows `display.hdr`."),
     info("hdr_peak_nits", 0.0, 10000.0, "nits", Scope::Display, "The brightest the picture gets on an HDR display (the sun, its glints, sunlit cloud): about the display's peak brightness. 0 = what the display reports (Windows), else 1000."),
     info("hdr_paper_white", 0.0, 1000.0, "nits", Scope::Display, "How bright white paper, menus and HUD text are on an HDR display; the rest of the picture keeps its SDR brightness relative to it, with highlights above it up to hdr_peak_nits. 0 = the system's SDR content brightness (Windows), else 200."),
+    info("rt_reflections", 0.0, 1.0, "", Scope::Quality, "Ray-traced reflections on glossy surfaces (wet streets and puddles, glass, car paint, metal, polished floors, water) on GPUs that ray trace: one ray a pixel, spread by the surface's roughness and averaged over frames by TAA. What it hits is taken from the last frame's picture where that shows it, else shaded from its kind (the ground, a prop's colour, a plant) in the sun and the light probes' light. Off: puddles and water mirror only what is on screen, as without ray tracing."),
+    info("rt_reflection_roughness", 0.0, 1.0, "", Scope::Quality, "Surfaces smoother than this trace their reflection (fading in from 0.7 of it); rougher ones reflect the sky alone. 0.35 takes in rain-wet streets and stone (about 0.3); lower it to trace only puddles, glass, paint and polished metal."),
+    info("rt_reflection_distance", 0.0, 2000.0, "m", Scope::Quality, "How far from the camera surfaces trace their reflection (fading out over the last quarter); beyond, water mirrors what is on screen and the rest the sky. The presets set it (low 60, medium 100, high 150, ultra 250, extreme 400)."),
+    info("rt_reflection_plants", 0.0, 1.0, "", Scope::Quality, "Trees and bushes show in ray-traced reflections, their leaf cards cut out by their texture. Off: only the ground, buildings, vehicles and props are traced (plants on screen still show through the screen-space fallback)."),
     info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),

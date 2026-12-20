@@ -49,6 +49,8 @@ pub const MINIMAP_TEX: u32 = 192;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
+/// The pass uniforms of the local lights' shadow map faces start here (one per layer, local_shadows.rs).
+const PASS_LOCAL: u64 = 8;
 /// Top-down sky occlusion map: resolution and half extent in metres.
 const SKY_MAP_RES: u32 = 1024;
 const SKY_MAP_HALF: f32 = 160.0;
@@ -144,6 +146,13 @@ pub struct Globals {
     /// Shading models of characters and props (lighting.wgsl): x 1 = skin subsurface scattering (`skin_sss`), y 1 =
     /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`), w 0.
     pub shade: [f32; 4],
+    /// Shadows of local lights (local_shadows.rs): x 0 off, 1 ray traced, 2 shadow maps (the engine puts 1 for on, the
+    /// renderer what the GPU and this frame allow); y how many lights a pixel shadows (rays); z lights with maps; w 0.
+    pub lshadow: [f32; 4],
+    /// Ray-traced reflections (rt.wgsl): x 1 = on (`rt_reflections`), y the roughness limit
+    /// (`rt_reflection_roughness`), z the distance (m, `rt_reflection_distance`), w 1 = plants in them
+    /// (`rt_reflection_plants`).
+    pub rtr: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -268,6 +277,9 @@ pub struct LightGpu {
     pub color: [f32; 4],
     /// spot direction, w = cos of the spot's inner edge
     pub dir_inner: [f32; 4],
+    /// shadows (lights.rs, local_shadows.rs): x the first layer of its shadow maps (-1 none), y the radius of its
+    /// glowing part (m), z 1 = casts shadows, w 0 = six cube faces, else one map with this tan of half its field of view
+    pub shadow: [f32; 4],
 }
 
 /// Most local lights shading a frame (the nearest are kept; `max_lights` sets how many, lights.rs clusters them).
@@ -554,6 +566,10 @@ pub struct Renderer {
     p_vbake: Vec<[Lazy<wgpu::ComputePipeline>; 2]>,
     p_terrain_vc: Vec<[Lazy<wgpu::RenderPipeline>; 2]>,
     p_terrain_shadow_vc: Lazy<wgpu::RenderPipeline>,
+    /// The local lights' shadow maps (local_shadows.rs): as the cascades' depth pipelines but with depth clipping, so
+    /// the bulb or lamp a light sits in, nearer than the near plane, is left out instead of clamped over the face.
+    p_terrain_local_shadow: Lazy<wgpu::RenderPipeline>,
+    p_ent_local_shadow: wgpu::RenderPipeline,
     /// global illumination: the light probe refresh (gi_update.wgsl) and its buffers, on GPUs that ray trace
     p_gi: Option<Lazy<wgpu::ComputePipeline>>,
     bg_gi: Option<wgpu::BindGroup>,
@@ -627,6 +643,10 @@ pub struct Renderer {
     bg_light_clusters: wgpu::BindGroup,
     /// the lights were binned into clusters this frame
     lights_binned: bool,
+    /// The local lights' shadow maps (local_shadows.rs): the texture array, a view of all of it and one per layer;
+    /// made the first frame that needs them.
+    lshadow_tex: Option<(wgpu::Texture, wgpu::TextureView, Vec<wgpu::TextureView>)>,
+    lshadow: crate::local_shadows::Planner,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
     // text
@@ -718,6 +738,8 @@ pub struct RenderStats {
     pub rt: crate::raytrace::RtStats,
     /// The GPU can ray trace (raytrace.rs).
     pub rt_available: bool,
+    /// Shadows of local lights this frame (local_shadows.rs).
+    pub local_shadows: crate::local_shadows::Stats,
     /// textured materials (pbr.rs): whether the GPU draws them, and the textures (registered, on the GPU,
     /// MB, largest side loaded)
     pub textures_available: bool,
@@ -1027,7 +1049,7 @@ impl Renderer {
             view_formats: &[],
         });
         let earth_view = earth_tex.create_view(&Default::default());
-        let pass_buf = buf(&device, "pass", PASS_STRIDE * 8, wgpu::BufferUsages::UNIFORM | copy_dst);
+        let pass_buf = buf(&device, "pass", PASS_STRIDE * (PASS_LOCAL + 6 * crate::local_shadows::MAX_LIGHTS as u64), wgpu::BufferUsages::UNIFORM | copy_dst);
         let (shadow_tex, shadow_layers) = Self::make_shadow(&device, shadow_res);
         let sky_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sky lut"),
@@ -1144,6 +1166,13 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                // the local lights' shadow maps (local_shadows.rs)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 23,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                    count: None,
+                },
         ];
         if rt_on {
             globals_entries.extend(crate::raytrace::layout_entries());
@@ -1211,7 +1240,7 @@ impl Renderer {
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
         let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, rt.as_ref().map(|r| (r, &leaf_view, vis)))
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
         let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
@@ -1722,6 +1751,8 @@ impl Renderer {
             None => (None, None),
         };
         let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc_sh, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let prim_local = wgpu::PrimitiveState { cull_mode: None, ..Default::default() };
+        let p_terrain_local_shadow = lazy("terrain local light shadow", &l_nodes_vc_sh, &m_terrain, "vs_cached_shadow", None, &[], prim_local, depth_shadow.clone(), ms1, &[]);
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
         let p_water_pre = [&m_water, &m_water_s].map(|m| lazy("water depth", &l_nodes, m, "vs_depth", Some("fs_depth"), &hdr_nowrite, prim(None), depth_main(true, ge), msaa_state(false), &[]));
@@ -1761,6 +1792,7 @@ impl Renderer {
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
+        let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
         let l_ent_cl = match pbr.as_ref() {
             Some(p) => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&meshlet.bgl_draw), Some(&p.bgl)]),
@@ -1905,6 +1937,8 @@ impl Renderer {
             p_vbake,
             p_terrain_vc,
             p_terrain_shadow_vc,
+            p_terrain_local_shadow,
+            p_ent_local_shadow,
             p_gi,
             bg_gi,
             warmed: std::cell::Cell::new(0),
@@ -1948,6 +1982,8 @@ impl Renderer {
             p_light_clusters,
             bg_light_clusters,
             lights_binned: false,
+            lshadow_tex: None,
+            lshadow: Default::default(),
             bg_particles,
             p_particle,
             glyph_buf,
@@ -2085,6 +2121,7 @@ impl Renderer {
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
         cloud: &wgpu::TextureView,
+        local_shadows: &wgpu::TextureView,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -2103,6 +2140,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
                 wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(cloud) },
+                wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(local_shadows) },
         ];
         if let Some((rt, leaf, vis)) = rt {
             if tlas {
@@ -2197,13 +2235,17 @@ impl Renderer {
         // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
         // writes them in its own compute pass with the post bind group)
         let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
-        let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        // (local lights' shadow maps, local_shadows.rs: a stand-in until they are first needed, and in the shadow
+        // passes, which draw them)
+        let ls = self.lshadow_tex.as_ref().map_or(&self.dummy_depth_view, |t| &t.1);
+        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| gl(tlas, shadow, sky, fb, occ, vis, cloud, ls);
         let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
         let dummy = self.postfx.dummy_feedback();
         [
             // (shadow and sky / cloud bake: the white stand-in, for the bake writes the cloud map)
-            gc(false, &self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
+            gl(false, &self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white, &self.dummy_depth_view),
             gc(false, &self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
             main(self.postfx.feedback(0)),
             main(self.postfx.feedback(1)),
@@ -2764,6 +2806,26 @@ impl Renderer {
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
         // the cloud shadow map at the size this frame asks for (0: off)
         if self.cloud.ensure(&self.device, &self.queue, f.globals.cshadow[2] as u32) {
+            self.rebuild_scene_groups();
+        }
+        // the local lights' shadow maps, the first time a frame may want them (no ray tracing: local_shadows.rs)
+        if self.lshadow_tex.is_none() && f.globals.lshadow[0] > 0.5 && f.globals.lshadow[2] > 0.0 && (self.rt.is_none() || f.globals.rt[0] < 0.5) && !f.lights.is_empty() {
+            let layers = 6 * crate::local_shadows::MAX_LIGHTS as u32;
+            let res = crate::local_shadows::RES;
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("local light shadows"),
+                size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: layers },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let all = tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+            let one: Vec<wgpu::TextureView> = (0..layers).map(|l| tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: l, array_layer_count: Some(1), ..Default::default() })).collect();
+            self.lshadow_tex = Some((tex, all, one));
+            self.lshadow.reset();
             self.rebuild_scene_groups();
         }
         let hdr_now = if self.to_window { self.hdr.as_ref().map(|h| h.uniform) } else { None };
@@ -3328,16 +3390,57 @@ impl Renderer {
                 ml.idle();
             }
         }
+        let mut ls_faces: Vec<(crate::local_shadows::Face, Vec<bool>)> = vec![];
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
             // last frame's never linger); the compute pass below fills the clusters
             let n = f.lights.len().min(MAX_LIGHTS);
             self.lights_binned = f.lights_clustered && n > 0;
+            let mut lights: Vec<LightGpu> = f.lights[..n].to_vec();
+            // Shadows of local lights (local_shadows.rs): rays where this frame traces, else shadow maps for the
+            // nearest few, whose faces to draw this frame are planned here (and drawn after the sun's cascades)
+            let want = f.globals.lshadow[0] > 0.5 && n > 0;
+            let rays_ok = self.rt.is_some() && f.globals.rt[0] > 0.5 && vc_on;
+            let mode = if !want {
+                0
+            } else if rays_ok {
+                if f.globals.lshadow[1] > 0.0 { 1 } else { 0 }
+            } else if f.globals.lshadow[2] > 0.0 && self.lshadow_tex.is_some() {
+                2
+            } else {
+                0
+            };
+            if mode == 2 {
+                let casters: Vec<crate::local_shadows::Caster> = (0..n_ents)
+                    .map(|i| {
+                        let e = &f.entities[i];
+                        let m = &e.gpu.model;
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        let rot: Vec<i32> = (0..3).flat_map(|c| (0..3).map(move |r| (m[c][r] * 1000.0).round() as i32)).collect();
+                        std::hash::Hash::hash(&(e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count, rot), &mut h);
+                        crate::local_shadows::Caster { center: Vec3::new(m[3][0], m[3][1], m[3][2]), radius: f.entity_bounds[i].radius, key: std::hash::Hasher::finish(&h) }
+                    })
+                    .collect();
+                let faces = self.lshadow.plan(&mut lights, &f.cull_planes[0], f.globals.lshadow[2] as usize, cam, &casters);
+                for face in faces {
+                    let l = &lights[face.light];
+                    let lp = Vec3::new(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
+                    let seen: Vec<bool> = casters.iter().map(|c| c.center.distance(lp) - c.radius.min(1e6) < l.pos_range[3] && crate::local_shadows::sphere_in(&face.planes, c.center, c.radius)).collect();
+                    let pu = PassU { view_proj: face.view_proj.to_cols_array_2d(), params: [1, 1, 0, 1], _pad: [0; 44] };
+                    q.write_buffer(&self.pass_buf, (PASS_LOCAL + face.layer as u64) * PASS_STRIDE, bytemuck::bytes_of(&pu));
+                    ls_faces.push((face, seen));
+                }
+            } else {
+                self.lshadow.reset();
+            }
+            self.stats.local_shadows = crate::local_shadows::Stats { mode: ["off", "rays", "maps"][mode], maps: lights.iter().filter(|l| l.shadow[0] >= 0.0).count() as u32, faces: ls_faces.len() as u32 };
+            let ls = [mode as f32, f.globals.lshadow[1], f.globals.lshadow[2], 0.0];
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, lshadow) as u64, bytemuck::cast_slice(&ls));
             let h = crate::lights::LIGHTS_HEADER;
             let mut data = vec![0u8; h + n * std::mem::size_of::<LightGpu>()];
             data[..16].copy_from_slice(bytemuck::cast_slice(&[n as u32, self.lights_binned as u32, 0, 0]));
             data[16..h].copy_from_slice(bytemuck::cast_slice(&f.globals.view_proj));
-            data[h..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
+            data[h..].copy_from_slice(bytemuck::cast_slice(&lights));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
         let n_parts = f.particles.len().min(MAX_PARTICLES);
@@ -3528,7 +3631,7 @@ impl Renderer {
                     .into_iter()
                     .map(|k| {
                         let e = &f.entities[near[k]];
-                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }
+                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model), color: [e.gpu.color[0], e.gpu.color[1], e.gpu.color[2], e.gpu.params[0]] }
                     })
                     .collect()
             } else {
@@ -3673,6 +3776,43 @@ impl Renderer {
                     ml.draw(&mut pass, 2 + c);
                     draws += 1;
                     ent_stats.draws_shadow += 1;
+                }
+            }
+        }
+        // the local lights' shadow map faces planned above (local_shadows.rs): the near ground and the entities in reach
+        if let (false, Some(tex)) = (ls_faces.is_empty(), self.lshadow_tex.as_ref()) {
+            self.perf.gpu_mark(&mut enc, "local shadows");
+            let first_cnode = (f.shadow_node_first[0] as usize).min(n_snodes);
+            let n_cnodes = (f.shadow_node_counts[0] as usize).min(n_snodes - first_cnode);
+            for (face, seen) in &ls_faces {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("local light shadow"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &tex.2[face.layer as usize],
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_bind_group(0, &self.bg_shadow, &[]);
+                pass.set_bind_group(1, &self.bg_pass, &[((PASS_LOCAL + face.layer as u64) * PASS_STRIDE) as u32]);
+                // (the ground from the ground cache only: the cascade's nearest nodes)
+                if face.ground && vc_on && n_cnodes > 0 {
+                    pass.set_bind_group(2, &self.bg_terrain_shadow_vc, &[]);
+                    pass.set_index_buffer(self.grid_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.set_pipeline(self.p_terrain_local_shadow.get());
+                    pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
+                    draws += 1;
+                }
+                if n_ents > 0 && seen.iter().any(|b| *b) {
+                    pass.set_pipeline(&self.p_ent_local_shadow);
+                    pass.set_bind_group(2, &self.bg_ent, &[]);
+                    pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+                    pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], seen, 0..n_ents).0;
                 }
             }
         }

@@ -230,7 +230,7 @@ Console: `carlights`, `carleft`, `carright`, `carhazards`, `tune <name>`.
   Pedal, gear lever and other props (`clutch`, `throttle`, `hPattern`...) do not move yet.
 - Lamp glow is the lamp's own colour times a constant; BeamNG's separate `on` materials (other textures for lit
   lamps) are not used.
-- Local lights cast no shadows, and every vehicle's lit lamps share the 64 lights per frame with lamps and fires.
+- Vehicle lamps cast no shadows (they sit inside the car's glass and housing), and every vehicle's lit lamps share the 64 lights per frame with lamps and fires.
 - Ride height is applied along the spring, not solved for the body height; check `vehicle_state` after.
 - Tyre compounds only scale friction (no wear, heat or surface types beyond `ground_friction`).
 - The audio engine's engine voices do not read the tuning's sound curves yet.
