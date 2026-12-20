@@ -619,6 +619,10 @@ pub struct RenderStats {
     /// MB, largest side loaded)
     pub textures_available: bool,
     pub textures: (usize, usize, u64, u32),
+    /// CPU time of the last call that added entity meshes, the most such a call took, and how many there were.
+    pub mesh_add_ms: f32,
+    pub mesh_add_max_ms: f32,
+    pub mesh_adds: u32,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -2066,16 +2070,25 @@ impl Renderer {
 
     /// Register a mesh for entities (glTF import or generated).
     pub fn add_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> MeshRange {
+        let t = crate::perf::Stopwatch::new();
         let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
         self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
         self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
         self.upload_entity_meshes();
         self.ent_meshes.insert(name.to_string(), r);
+        self.note_mesh_add(t.ms());
         r
+    }
+
+    fn note_mesh_add(&mut self, ms: f32) {
+        self.stats.mesh_add_ms = ms;
+        self.stats.mesh_add_max_ms = self.stats.mesh_add_max_ms.max(ms);
+        self.stats.mesh_adds += 1;
     }
 
     /// Add many meshes with one upload (the building kit makes hundreds at once). Names already present are skipped.
     pub fn add_entity_meshes(&mut self, list: &[(String, Mesh)]) {
+        let t = crate::perf::Stopwatch::new();
         let mut any = false;
         for (name, mesh) in list {
             if self.ent_meshes.contains_key(name) || mesh.indices.is_empty() {
@@ -2089,6 +2102,7 @@ impl Renderer {
         }
         if any {
             self.upload_entity_meshes();
+            self.note_mesh_add(t.ms());
         }
     }
 
