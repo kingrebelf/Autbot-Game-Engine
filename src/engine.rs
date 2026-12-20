@@ -188,6 +188,8 @@ pub struct Engine {
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
     pub vehicles: crate::vehicle::world::Vehicles,
+    /// Cutscenes and the voice director (cinematic/).
+    pub cinematic: crate::cinematic::Cinematic,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -358,6 +360,7 @@ impl Engine {
             game_ui: Default::default(),
             editor: Default::default(),
             studio: Default::default(),
+            cinematic: Default::default(),
             anims: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
@@ -806,7 +809,7 @@ impl Engine {
             v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
             v
         };
-        let input = if self.console.open { Input::default() } else { self.input };
+        let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
@@ -900,6 +903,8 @@ impl Engine {
         crate::swell::falls_tick(self);
         crate::particles::tick(self, dt);
         self.renderer.perf.cpu("sim particles", t.ms());
+        // cutscenes: camera, actors, lights, dialogue, subtitles
+        crate::cinematic::tick(self, dt);
         self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
@@ -1140,6 +1145,9 @@ impl Engine {
     /// when the rig sets its own. "first" is the player's eyes; the other views stand back
     /// from the player with a long lens, which is what gives 2.5D its flat look.
     fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
+        if let Some(c) = crate::cinematic::camera_override(self) {
+            return c;
+        }
         let p = &self.player;
         let look = match self.settings.view.as_str() {
             "iso" => p.heading * 0.777 - p.up * 0.629,   // 39 degrees down
@@ -1184,6 +1192,7 @@ impl Engine {
         let t = self.utime();
         let pos = self.cosmos.positions(t);
         let rots: Vec<DMat3> = (0..pos.len()).map(|i| self.cosmos.orientation(i, t)).collect();
+        self.cinematic.aspect = width as f32 / height.max(1) as f32;
         let (eye, look, rig_fov) = self.camera_rig();
         let radius = self.cosmos.bodies[fb].def.radius;
         let cam_dir = if eye.length_squared() > 1.0 { eye.normalize() } else { DVec3::Y };
@@ -1220,7 +1229,7 @@ impl Engine {
 
         let s = &self.settings;
         let fwd = (a * look).as_vec3().normalize();
-        let cam_up = (a * self.player.up).as_vec3();
+        let cam_up = self.cinematic.roll_up(fwd, (a * self.player.up).as_vec3());
         let aspect = width as f32 / height.max(1) as f32;
         let fov = rig_fov.unwrap_or(s.fov).to_radians();
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.1);
@@ -2718,8 +2727,9 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
-            "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
+            "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
+            "cutscene" => crate::cinematic::console(self, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
     }
@@ -2771,6 +2781,8 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "acoustics": crate::audio::save(self),
+            "cinematics": crate::cinematic::save_scene(self),
         })
     }
 
@@ -2970,6 +2982,15 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Some(d) = v.get("acoustics")
+            && let Err(e) = crate::audio::load(self, d)
+        {
+            warnings.push(e);
+        }
+        if let Some(d) = v.get("cinematics")
+            && let Err(e) = crate::cinematic::load_scene(self, d) {
+                warnings.push(e);
+            }
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -4164,7 +4185,8 @@ script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
 quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
-volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
+volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> [surface] [shoe] | audio   sound
+music [state|off] [intensity] | mix [bus volume|mute|solo] | shoe <barefoot|sneaker|boot|heel|dress_shoe>   music, the mix, the player's shoes
 bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
 prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
@@ -4185,7 +4207,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

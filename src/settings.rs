@@ -142,6 +142,8 @@ pub struct Settings {
     pub volume_effects: f32,
     pub volume_music: f32,
     pub volume_ui: f32,
+    pub volume_dialogue: f32,
+    pub volume_vehicles: f32,
 }
 
 impl Default for Settings {
@@ -226,6 +228,8 @@ impl Default for Settings {
             volume_effects: 1.0,
             volume_music: 0.7,
             volume_ui: 0.6,
+            volume_dialogue: 1.0,
+            volume_vehicles: 0.9,
         }
     }
 }
@@ -520,6 +524,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("volume_effects", 0.0, 1.0, "", Scope::Display, "Volume of sound effects: footsteps, chopping, falling trees, splashes."),
     info("volume_music", 0.0, 1.0, "", Scope::Display, "Volume of music played by games."),
     info("volume_ui", 0.0, 1.0, "", Scope::Display, "Volume of interface sounds (saving, menus)."),
+    info("volume_dialogue", 0.0, 1.0, "", Scope::Display, "Volume of dialogue: characters speaking, narration."),
+    info("volume_vehicles", 0.0, 1.0, "", Scope::Display, "Volume of vehicle engines."),
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];

@@ -1,0 +1,31 @@
+{
+  "name": "Ruth",
+  "apparent_age": 72.0,
+  "timbre": "feminine",
+  "pitch_base": 0.0,
+  "pitch_range": 3.5,
+  "personality": "warm, authoritative, dry humour; says less than she knows",
+  "texture": {
+    "breathiness": 0.2,
+    "roughness": 0.32,
+    "nasality": 0.08
+  },
+  "pace_wpm": 138.0,
+  "emotional_baseline": "composed",
+  "baseline_intensity": 0.6,
+  "stress_response": {
+    "description": "sharper: clipped, louder, quicker, a harder edge; never shrill",
+    "pace": 1.15,
+    "pitch": 1.0,
+    "range": 1.3,
+    "energy": 1.25,
+    "roughness": 0.12
+  },
+  "relationships": {
+    "June": "protective and familiar: has looked after her since she was small, teases her gently, trusts her with the lamp"
+  },
+  "pronunciations": {
+    "shoal": "SH OW1 L"
+  },
+  "notes": "Weathered, slightly raspy; a lighthouse keeper for forty years."
+}

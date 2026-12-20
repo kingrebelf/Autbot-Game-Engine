@@ -179,7 +179,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
 | edit the world visually (Autbot Studio, F1) | [docs/STUDIO.md](docs/STUDIO.md) |
 | rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
-| change the volume, play and record sounds | [docs/AUDIO.md](docs/AUDIO.md) |
+| change the volume; play, place, mix and record sounds; dialogue, music, engines, rooms | [docs/AUDIO.md](docs/AUDIO.md) |
 | turn your world into a game you can ship | [docs/GAMES.md](docs/GAMES.md) |
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
@@ -200,6 +200,8 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | capture builds and catch visual and performance regressions | [docs/BUILDS.md](docs/BUILDS.md) |
 
 | index, search and import your asset library (LODs, collision, thumbnails, licences) | [docs/ASSETS.md](docs/ASSETS.md) |
+
+| make cutscenes with cameras, dialogue, subtitles, lip sync and directed voices | [docs/CINEMATICS.md](docs/CINEMATICS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
 | understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
 | measure and tune performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
@@ -219,7 +221,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 174 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 213 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
@@ -241,6 +243,10 @@ Two things set it apart:
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 
+| Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
+
+![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
+
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
@@ -250,6 +256,26 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+
+## Cinematics and voice
+
+Cutscenes are timelines of cameras with real lenses (focal length, sensor, aperture and focus), a cut track
+with cuts, dissolves, fades and whip pans, actors that move, animate, look and speak, dialogue with subtitles,
+lights, weather, music cues, sounds and events. A voice director keeps voice profiles (age, pitch, rasp,
+breathiness, pace, temperament, how the voice changes under stress), takes direction ("angry, 0.8, stress
+*every*", pauses, breaths, laughs, interruptions, takes), turns each line into timed words, phonemes and
+visemes for lip sync, and speaks it with a procedural formant voice, or aligns a recorded take. Change a line
+and everything after it moves with it. `create_cutscene` builds a whole scene from a shot list
+(establishing, over the shoulder, close-up, two-shot, tracking); `cutscene_state` and `dialogue_preview` let an
+agent check it without watching or listening. Try `cutscene play lighthouse` in the console.
+
+![The demo cutscene's timeline: cuts, cameras, actors with lip sync, dialogue, a light, music](docs/images/cinematic/timeline.png)
+
+| | |
+| --- | --- |
+| ![One line performed neutral and angry: phonemes, visemes and pitch](docs/images/cinematic/phonemes_neutral_vs_angry.png) | ![Letterbox, subtitle and the editor timeline strip](docs/images/cinematic/overlay.png) |
+
+Details: [docs/CINEMATICS.md](docs/CINEMATICS.md).
 
 ## Console commands
 
@@ -378,6 +404,8 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
     src/assets/         Asset Manager: library index, search, duplicates, import, LODs, collision, thumbnails
+
+    src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)
     src/script.rs       Rhai scripting API
     src/sceneedit/      scene editing: hierarchy, selection, transforms, prefabs, hot reload
     src/settings.rs     settings, ranges, presets, the user settings file
@@ -398,6 +426,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
 models, more than one simulated star system at a time, caves or overhangs, and verified
+
+So nobody has to look for them: multiplayer, physics for anything but the player, textures on imported
+models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
 Linux or macOS support.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).

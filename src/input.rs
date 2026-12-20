@@ -47,6 +47,7 @@ pub const BUILTIN: &[(&str, &[&str], &str)] = &[
     ("vehicle_reset", &["key:r"], "repair the vehicle you drive and set it upright"),
     ("fullscreen", &["key:f11"], "fullscreen on/off"),
     ("menu", &["pad:start"], "open the menu (Esc always does)"),
+    ("skip_cutscene", &["key:enter", "pad:east"], "skip the cutscene that is playing (Esc does too)"),
 ];
 
 /// Console command a built-in "press once" action runs.
