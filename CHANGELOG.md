@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ray tracing: less CPU per frame, no lay spikes, pipelines kept between runs
+- Only the passes that trace rays bind the ray tracing structures; culling, bakes, shadow maps and post bind the
+  globals without them. wgpu checked every plant instance at submit for each such binding: `render submit` with
+  ray tracing went from 11.8 to 1.7 ms on the lavapipe cruise bench (6.3 ms measured on an RTX 4090 before).
+- The plants' ray tracing structure is laid again in the background instead of in one frame (up to 30 ms spikes
+  in `rt instances` on a 4090). Lavapipe cruise bench: `rt instances` max 13.4 to 0.6 ms, `rt prepare` p99 6.6
+  to 2.0 ms.
+- Compiled pipelines are kept in `cache/pipelines-*.bin` on Vulkan and handed back to the driver at the next start
+  (`AUTBOT_PIPELINE_CACHE=0` turns it off). `AUTBOT_DUMP_SHADERS=<folder>` writes every shader module's text.
+- `bench` prints the median and p99 of `rt prepare`, `rt instances`, `rt build record`, `render submit` and
+  `render encode`.
+
 ### Characters keep their feet on the ground: IK and retargeting
 - `foot_ik: true` on an animated humanoid plants its feet on the ground and on props under them: each foot follows
   the height and slope of the terrain or the entity collider below it, the pelvis comes down so the lower foot
