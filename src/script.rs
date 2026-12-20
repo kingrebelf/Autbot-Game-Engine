@@ -79,9 +79,11 @@ impl ScriptPhys {
     }
 }
 
-/// Scripts cannot create more entities than this (a runaway `spawn` in `update`
-/// would otherwise grow without bound).
-pub const MAX_SCRIPT_ENTITIES: usize = 20_000;
+/// The world holds at most this many entities: scripts, `spawn_entity` and the architect stop there (a runaway
+/// `spawn` in `update` would otherwise grow without bound). It is a memory limit, not a drawing one: the renderer
+/// draws what is big enough on screen, within `entity_budget` (src/ent_draw.rs). An entity is about half a
+/// kilobyte on the CPU, so this is some 130 MB.
+pub const MAX_SCRIPT_ENTITIES: usize = 262_144;
 /// Log lines a script may queue per frame before the rest are dropped.
 const MAX_LOGS_PER_FRAME: usize = 200;
 

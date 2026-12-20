@@ -507,11 +507,8 @@ pub fn local_box(e: &Engine, ent: &Entity) -> LocalBox {
     if let Some(b) = bounds_cache().lock().unwrap().get(&ent.mesh) {
         return *b;
     }
-    let found = if let Some(r) = e.renderer.ent_meshes.get(&ent.mesh) {
-        let m = &e.renderer.ent_mesh_cpu;
-        let base = r.base_vertex.max(0) as usize;
-        let idx = m.indices.get(r.first_index as usize..(r.first_index + r.index_count) as usize).unwrap_or(&[]);
-        LocalBox::of_points(idx.iter().filter_map(|i| m.vertices.get(base + *i as usize)).map(|v| Vec3::from(v.pos)))
+    let found = if let Some((verts, idx)) = e.renderer.entity_mesh_data(&ent.mesh) {
+        LocalBox::of_points(idx.iter().filter_map(|i| verts.get(*i as usize)).map(|v| Vec3::from(v.pos)))
     } else if let Some(sp) = ent.mesh.strip_prefix("tree:") {
         e.archetypes.iter().find(|a| a.species.name == sp).and_then(|a| a.lods.first()).and_then(mesh_box)
     } else if ent.mesh.starts_with("arch:") {

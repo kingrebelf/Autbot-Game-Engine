@@ -249,6 +249,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
 - Measured headless with 50,000 cubes spread over 20 km: CPU per frame 1.8 ms instead of 27 ms, flat while the
   camera flies across; saves half the size (16 MB instead of 33 MB).
+### Entities at city scale
+- The renderer no longer draws only the 16,384 nearest entities. It draws those at least 1.5 pixels across
+  (`entity_min_pixels`), the largest on screen first when more than `entity_budget` (131,072) are left, so a far
+  tower stays while the pebbles beside you share the budget. Small props dissolve out with distance instead of
+  popping. The instance buffer grows as needed, up to about a million.
+- Shadows from entities are thinned per cascade: a caster must cover a couple of texels in its cascade and be
+  `entity_shadow_pixels` (3) across on screen, so a dense city does not pay four times over.
+- Adding an entity mesh (a glTF prop, a building) no longer rebuilds every mesh: it writes only the new one (170 ms
+  down to under a millisecond with a town loaded, on a software GPU), so meshes can stream in while playing.
+- A world now holds up to 262,144 entities (was 20,000), and `plan_settlement` builds up to that; `max_entities`
+  accepts up to 262,144. `get_state` `render.entities` and the HUD report what was kept, dissolving and drawn.
 
 ### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
 - Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player

@@ -170,8 +170,8 @@ A list of entity objects. The fields are those of [`spawn_entity`](tools-referen
 | `tags` | `[]` | |
 | `data` | `null` | Any JSON. |
 
-Loading entities restarts all scripts (their `init()` runs again). The engine accepts up to 20,000 entities and
-draws at most 4,096.
+Loading entities restarts all scripts (their `init()` runs again). The engine accepts up to 262,144 entities and
+draws those big enough on screen, the largest first within `entity_budget`.
 
 ## `scripts`
 

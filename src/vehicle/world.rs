@@ -615,7 +615,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let ft = f.transpose();
         let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
         for (first, verts) in flex::update(&mut v.vis, &local, 0.0008) {
-            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32 };
+            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
             e.renderer.write_entity_vertices(r, &verts);
         }
         let wp = site.to_body(o);

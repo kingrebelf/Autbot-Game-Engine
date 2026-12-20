@@ -159,6 +159,12 @@ pub struct Settings {
     /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
     pub tree_thin_pixels: f32,
     pub tree_thin_min_keep: f32,
+    /// Entities smaller than this many pixels across are not drawn (they dissolve out just above it).
+    pub entity_min_pixels: f32,
+    /// Most entity instances drawn in a frame; past it the largest on screen are kept (src/ent_draw.rs).
+    pub entity_budget: u32,
+    /// Entities cast shadows only when at least this many pixels across on screen (and big enough in the cascade).
+    pub entity_shadow_pixels: f32,
     /// Depth pre-pass for this many of the nearest vegetation LODs (0 = off): each pixel is shaded once.
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
@@ -276,6 +282,9 @@ impl Default for Settings {
             ground_cache: true,
             tree_thin_pixels: 4.0,
             tree_thin_min_keep: 0.08,
+            entity_min_pixels: 1.5,
+            entity_budget: 131_072,
+            entity_shadow_pixels: 3.0,
             depth_prepass_lods: 3,
             render_scale: 1.0,
             animated_vertex_budget: 4_000_000,
@@ -600,6 +609,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
+    info("entity_min_pixels", 0.0, 32.0, "px", Scope::Quality, "Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all."),
+    info("entity_budget", 1024.0, 1_048_576.0, "", Scope::Quality, "Most entity instances drawn per frame; past it the largest on screen are kept."),
+    info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
     info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),

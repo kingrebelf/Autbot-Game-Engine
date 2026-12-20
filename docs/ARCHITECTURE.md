@@ -119,6 +119,7 @@ flowchart TB
 | `src/vegtex.rs`, `src/groundtex.rs`, `src/vegtex_gpu.rs` | 1,510 | Procedural bark, leaf and ground textures and their upload. |
 | `src/impostor.rs` | 240 | Bakes the tree impostor atlases on the CPU. |
 | `src/renderer.rs` | 1,670 | wgpu resources and the frame's passes; screenshots. |
+| `src/ent_draw.rs` | 580 | Which entities are drawn (projected size, dissolve band, budget, shadow casters per cascade) and the sub-allocated arena that holds every entity mesh. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale). |
 | `src/shadows.rs` | 170 | Shadow cascade fitting and update scheduling. |
 | `src/culling.rs` | 50 | Per-frame inputs of the GPU culling pass. |
 | `src/hiz.rs` | 200 | The depth pyramid for occlusion culling. |
