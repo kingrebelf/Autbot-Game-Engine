@@ -46,9 +46,6 @@ const GULLY_MAX_CELL: f32 = 70.0;
 const MAX_GLYPHS: usize = 16384;
 /// side of the minimap texture: the most cells a minimap can have
 pub const MINIMAP_TEX: u32 = 192;
-/// Entities drawn per frame (the nearest when there are more). Entities that share a mesh are drawn
-/// together in one instanced call, so a town of thousands of boxes costs a few dozen draws.
-pub const MAX_ENTS: usize = 16384;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
@@ -230,6 +227,10 @@ pub struct MeshRange {
     pub first_index: u32,
     pub index_count: u32,
     pub base_vertex: i32,
+    /// Radius of a sphere round the mesh's origin that holds it (worked out when the mesh is added), for the
+    /// entity selection and culling (src/ent_draw.rs). Infinite for meshes whose vertices are rewritten while
+    /// they play (skinned and soft-body ones): those are always drawn.
+    pub radius: f32,
 }
 
 /// One particle for the GPU (see shaders/particle.wgsl).
@@ -264,13 +265,12 @@ pub const MAX_LIGHTS: usize = 4096;
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
 
+#[derive(Clone, Copy)]
 pub struct EntityDraw {
     pub mesh: MeshRange,
     pub gpu: EntGpu,
 }
 
-/// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i). Only the
-/// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
 /// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
 /// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
 /// textured materials (pbr.rs).
@@ -288,9 +288,13 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     }
 }
 
-fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool]) -> u32 {
-    let mut draws = 0;
-    let mut i = 0;
+/// Draw entities `range` in runs of the same mesh, one instanced call per run (instance i reads entity i). Only
+/// the entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces). Returns the draw
+/// calls and the instances drawn.
+fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool], range: std::ops::Range<usize>) -> (u32, u32) {
+    let (mut draws, mut drawn) = (0, 0);
+    let mut i = range.start;
+    let ents = &ents[..range.end];
     while i < ents.len() {
         if !seen[i] {
             i += 1;
@@ -303,23 +307,10 @@ fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bo
         }
         pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
         draws += 1;
+        drawn += (j - i) as u32;
         i = j;
     }
-    draws
-}
-
-/// The entities to draw this frame: the `MAX_ENTS` nearest the camera, grouped by mesh.
-pub fn order_entities(mut ents: Vec<EntityDraw>) -> Vec<EntityDraw> {
-    let dist = |e: &EntityDraw| {
-        let t = e.gpu.model[3];
-        t[0] * t[0] + t[1] * t[1] + t[2] * t[2]
-    };
-    if ents.len() > MAX_ENTS {
-        ents.select_nth_unstable_by(MAX_ENTS, |a, b| dist(a).total_cmp(&dist(b)));
-        ents.truncate(MAX_ENTS);
-    }
-    ents.sort_by_key(|e| (e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count));
-    ents
+    (draws, drawn)
 }
 
 pub struct FrameData<'a> {
@@ -348,7 +339,11 @@ pub struct FrameData<'a> {
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
+    /// the selected entities (src/ent_draw.rs): solid ones grouped by mesh, then the dissolving ones grouped by mesh
     pub entities: &'a [EntityDraw],
+    /// each entity's bounds, projected size and shadow cascades, parallel to `entities`
+    pub entity_bounds: &'a [crate::ent_draw::EntBound],
+    pub entity_stats: crate::ent_draw::SelectStats,
     /// sorted far to near
     pub particles: &'a [ParticleGpu],
     /// nearest first
@@ -546,8 +541,8 @@ pub struct Renderer {
     bgl_storage_r: wgpu::BindGroupLayout,
     bgl_storage_w: wgpu::BindGroupLayout,
     // entities
-    ent_vbuf: wgpu::Buffer,
-    ent_ibuf: wgpu::Buffer,
+    /// every entity mesh, sub-allocated in one vertex and one index buffer (src/ent_draw.rs)
+    ent_arena: crate::ent_draw::MeshArena,
     /// hardware ray tracing (raytrace.rs), when the GPU has ray queries
     rt: Option<crate::raytrace::Rt>,
     /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
@@ -564,18 +559,21 @@ pub struct Renderer {
     dlss_size: Option<(u32, u32)>,
     /// re-make the screen targets after this frame (DLSS fell back to TAAU)
     pending_resize: bool,
-    /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
-    rt_usage: wgpu::BufferUsages,
-    pub ent_mesh_cpu: Mesh,
-    /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
-    /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
-    ent_reach: HashMap<(u32, i32), f32>,
-    /// per entity mesh: the textured materials it uses and its radius (pbr.rs streaming priority)
+    /// per entity mesh, by (first index, base vertex): the textured materials it uses and its radius (pbr.rs
+    /// streaming priority). Worked out when first drawn; dropped when the mesh's arena range is freed (ranges are
+    /// reused, so a stale key would describe another mesh).
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
     /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
+    /// Dropped with `ent_pbr` when a range is freed, and cleared when the textured materials change.
     ent_glass: HashMap<(u32, i32), bool>,
+    /// how many textured materials there were when `ent_glass` was worked out
+    ent_glass_mats: usize,
     pub ent_meshes: HashMap<String, MeshRange>,
+    /// the instances of the frame's entities, `ent_cap` of them, grown (doubled) when a frame needs more, up to
+    /// `ent_ceiling`
     ent_buf: wgpu::Buffer,
+    ent_cap: usize,
+    ent_ceiling: usize,
     bg_ent: wgpu::BindGroup,
     particle_buf: wgpu::Buffer,
     lights_buf: wgpu::Buffer,
@@ -629,6 +627,9 @@ pub struct Renderer {
     p_ent_glass: wgpu::RenderPipeline,
     /// textured PBR materials (pbr.rs), where the GPU can draw them
     pbr: Option<crate::pbr::PbrGpu>,
+    /// the entities in their dissolve band (shaders/entity.wgsl fs_fade): kept apart so the discard does not cost
+    /// the solid ones their early depth test
+    p_ent_fade: wgpu::RenderPipeline,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
     pub stats: RenderStats,
@@ -671,6 +672,30 @@ pub struct RenderStats {
     pub textures: (usize, usize, u64, u32),
     /// how the textures are compressed and streamed (pbr.rs)
     pub texture_stream: crate::pbr::StreamStats,
+    /// The entities: what the selection kept, what each view drew, the instance buffer and the mesh arena.
+    pub entities: EntityStats,
+    /// CPU time of the last call that added entity meshes, the most such a call took, and how many there were.
+    pub mesh_add_ms: f32,
+    pub mesh_add_max_ms: f32,
+    pub mesh_adds: u32,
+}
+
+#[derive(Default, Clone, Copy, Debug, serde::Serialize)]
+pub struct EntityStats {
+    #[serde(flatten)]
+    pub select: crate::ent_draw::SelectStats,
+    /// instances drawn in the camera view (inside its frustum), and draw calls there
+    pub drawn: u32,
+    pub draws: u32,
+    /// instances drawn into shadow cascades 0, 1, 2, and draw calls for all three
+    pub drawn_shadow: [u32; 3],
+    pub draws_shadow: u32,
+    /// instances the instance buffer holds now, and the most it may grow to
+    pub instance_capacity: u32,
+    pub instance_ceiling: u32,
+    /// the mesh arena: bytes in use and allocated (vertices and indices), and how often it grew
+    pub arena_bytes: [u64; 2],
+    pub arena_grows: u32,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -1111,7 +1136,7 @@ impl Renderer {
         for a in archs {
             let mut ranges = vec![];
             for m in &a.lods {
-                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32 });
+                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32, radius: 0.0 });
                 all.vertices.extend_from_slice(&m.vertices);
                 all.indices.extend_from_slice(&m.indices);
             }
@@ -1127,7 +1152,7 @@ impl Renderer {
         for a in archs {
             let mut ranges = vec![];
             for m in &a.lowpoly {
-                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32 });
+                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32, radius: 0.0 });
                 all.vertices.extend_from_slice(&m.vertices);
                 all.indices.extend_from_slice(&m.indices);
             }
@@ -1304,19 +1329,21 @@ impl Renderer {
         let bg_grass_w = one(&tuft_buf, &bgl_storage_w);
 
         // --- entities
-        let ent_buf = buf(&device, "ents", (MAX_ENTS * std::mem::size_of::<EntGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let ent_size = std::mem::size_of::<EntGpu>();
+        let ent_ceiling = crate::ent_draw::MAX_INSTANCES.min(device.limits().max_storage_buffer_binding_size as usize / ent_size).min(device.limits().max_buffer_size as usize / ent_size);
+        let ent_cap = crate::ent_draw::FIRST_INSTANCES.min(ent_ceiling);
+        let ent_buf = buf(&device, "ents", (ent_cap * ent_size) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bg_ent = one(&ent_buf, &bgl_storage_r);
         let particle_buf = buf(&device, "particles", (MAX_PARTICLES * std::mem::size_of::<ParticleGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bg_particles = one(&particle_buf, &bgl_storage_r);
-        let mut ent_mesh_cpu = Mesh::default();
+        // (room for the primitives and a town's building kit before the first growth: 8 MiB of vertices, 4 of indices)
+        let mut ent_arena = crate::ent_draw::MeshArena::new(&device, 1 << 18, 1 << 20, rt_usage);
         let mut ent_meshes = HashMap::new();
         for (name, m) in crate::scene::primitive_meshes() {
-            ent_meshes.insert(name.to_string(), MeshRange { first_index: ent_mesh_cpu.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: ent_mesh_cpu.vertices.len() as i32 });
-            ent_mesh_cpu.vertices.extend_from_slice(&m.vertices);
-            ent_mesh_cpu.indices.extend_from_slice(&m.indices);
+            if let Some(r) = ent_arena.add(&device, &queue, &m) {
+                ent_meshes.insert(name.to_string(), r);
+            }
         }
-        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | rt_usage });
-        let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | rt_usage });
 
         // --- text
         let fs = wgpu::ShaderStages::FRAGMENT;
@@ -1599,6 +1626,7 @@ impl Renderer {
             None => l_storage.clone(),
         };
         let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        let p_ent_fade = render("entity fade", &l_ent, &m_ent, "vs", Some("fs_fade"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // (both faces: a car's far windows are seen through its near ones; it writes depth so the nearest wins)
         let p_ent_glass = render("entity glass", &l_ent, &m_ent, "vs_glass", Some("fs_glass"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
@@ -1753,8 +1781,7 @@ impl Renderer {
             tuft_cap,
             bgl_storage_r,
             bgl_storage_w,
-            ent_vbuf,
-            ent_ibuf,
+            ent_arena,
             rt,
             rt_leaf_view: leaf_view,
             denoise,
@@ -1764,13 +1791,13 @@ impl Renderer {
             dlss: crate::dlss::Dlss::new(&gpu.device, &gpu.adapter),
             dlss_size: None,
             pending_resize: false,
-            rt_usage,
-            ent_mesh_cpu,
-            ent_reach: HashMap::new(),
             ent_pbr: HashMap::new(),
             ent_glass: HashMap::new(),
+            ent_glass_mats: 0,
             ent_meshes,
             ent_buf,
+            ent_cap,
+            ent_ceiling,
             bg_ent,
             particle_buf,
             lights_buf,
@@ -1808,6 +1835,7 @@ impl Renderer {
             p_ent,
             p_ent_glass,
             pbr,
+            p_ent_fade,
             p_ent_shadow,
             p_text,
             stats: RenderStats::default(),
@@ -2228,23 +2256,46 @@ impl Renderer {
         self.vc_stamps.set(sum);
     }
 
-    /// Register a mesh for entities (glTF import or generated).
+    /// Register a mesh for entities (glTF import or generated). Only the new mesh is written to the GPU (the
+    /// arena, src/ent_draw.rs), so this is cheap enough to do while playing. An empty mesh gets an empty range.
     pub fn add_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> MeshRange {
-        let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
-        self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
-        self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-        self.upload_entity_meshes();
-        self.ent_meshes.insert(name.to_string(), r);
+        let t = crate::perf::Stopwatch::new();
+        let r = self.put_entity_mesh(name, mesh).unwrap_or(MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 });
+        self.note_mesh_add(t.ms());
         r
     }
 
-    /// Bounds (min, max) of an uploaded entity mesh in its own frame, from the CPU copy (Studio picking).
+    fn put_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> Option<MeshRange> {
+        let grows = self.ent_arena.grows;
+        let added = self.ent_arena.add(&self.device, &self.queue, mesh);
+        if self.ent_arena.grows != grows {
+            self.arena_moved();
+        }
+        let Some(mut r) = added else {
+            if !mesh.indices.is_empty() {
+                log::warn!("entity mesh '{name}' not added: the GPU's largest buffer is full");
+            }
+            return None;
+        };
+        // Skinned (anim.rs, "<mesh>#anim<id>") and soft-body (vehicle:<id>) meshes are rewritten every frame and can
+        // reach past their first pose: no bound, so they are always drawn and never culled.
+        if name.contains("#anim") || name.starts_with("vehicle:") {
+            r.radius = f32::INFINITY;
+        }
+        // (a reused range: nothing worked out for the mesh that held it before may be read for this one)
+        self.ent_pbr.remove(&(r.first_index, r.base_vertex));
+        self.ent_glass.remove(&(r.first_index, r.base_vertex));
+        self.ent_meshes.insert(name.to_string(), r);
+        Some(r)
+    }
+
+    /// Bounds (min, max) of an entity mesh in its own frame, from the arena's CPU copy (Studio picking).
     pub fn entity_mesh_bounds(&self, name: &str) -> Option<([f32; 3], [f32; 3])> {
         let r = self.ent_meshes.get(name)?;
-        let idx = self.ent_mesh_cpu.indices.get(r.first_index as usize..(r.first_index + r.index_count) as usize)?;
+        let (verts, idx) = self.ent_arena.mesh(*r)?;
         let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         for i in idx {
-            let v = self.ent_mesh_cpu.vertices.get((r.base_vertex as i64 + *i as i64) as usize)?;
+            let v = verts.get(*i as usize)?;
             for k in 0..3 {
                 lo[k] = lo[k].min(v.pos[k]);
                 hi[k] = hi[k].max(v.pos[k]);
@@ -2253,92 +2304,85 @@ impl Renderer {
         lo[0].is_finite().then_some((lo, hi))
     }
 
-    /// Add many meshes with one upload (the building kit makes hundreds at once). Names already present are skipped.
-    pub fn add_entity_meshes(&mut self, list: &[(String, Mesh)]) {
-        let mut any = false;
-        for (name, mesh) in list {
-            if self.ent_meshes.contains_key(name) || mesh.indices.is_empty() {
-                continue;
-            }
-            let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
-            self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
-            self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-            self.ent_meshes.insert(name.clone(), r);
-            any = true;
-        }
-        if any {
-            self.upload_entity_meshes();
-        }
+    /// The vertices and indices (relative to the first vertex) of a named entity mesh, from the arena's CPU copy.
+    pub fn entity_mesh_data(&self, name: &str) -> Option<(&[crate::treegen::Vertex], &[u32])> {
+        self.ent_arena.mesh(*self.ent_meshes.get(name)?)
     }
 
-    fn upload_entity_meshes(&mut self) {
-        self.ent_glass.clear();
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | self.rt_usage });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | self.rt_usage });
+    /// The arena's buffers were replaced, or ranges freed for reuse: entity BLASes built from them are made again.
+    fn arena_moved(&mut self) {
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_buffers_changed();
         }
     }
 
-    /// Drop the named meshes and close the gaps they leave. Returns how every surviving range moved
-    /// (old first index -> new range), so callers holding ranges (animations) can follow.
-    pub fn remove_entity_meshes(&mut self, gone: &std::collections::HashSet<String>) -> HashMap<u32, MeshRange> {
-        let mut moved = HashMap::new();
-        if gone.is_empty() || !gone.iter().any(|g| self.ent_meshes.contains_key(g)) {
-            return moved;
-        }
-        self.ent_reach.clear(); // the ranges move
-        self.ent_pbr.clear();
-        // ranges in buffer order (animated entities share one range under several names)
-        let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
-        ranges.sort_by_key(|r| r.first_index);
-        ranges.dedup_by_key(|r| r.first_index);
-        let old = std::mem::take(&mut self.ent_mesh_cpu);
-        // a range owns the vertices up to the next range's first vertex (every range, kept or not)
-        let mut bases: Vec<usize> = self.ent_meshes.values().map(|r| r.base_vertex.max(0) as usize).collect();
-        bases.push(old.vertices.len());
-        bases.sort_unstable();
-        bases.dedup();
-        for r in ranges {
-            let idx = &old.indices[r.first_index as usize..(r.first_index + r.index_count) as usize];
-            let b = r.base_vertex.max(0) as usize;
-            let end = bases.iter().copied().find(|x| *x > b).unwrap_or(old.vertices.len());
-            let nv = end - b;
-            let nr = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: r.index_count, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
-            self.ent_mesh_cpu.vertices.extend_from_slice(&old.vertices[b..(b + nv).min(old.vertices.len())]);
-            self.ent_mesh_cpu.indices.extend_from_slice(idx);
-            moved.insert(r.first_index, nr);
-        }
-        self.ent_meshes.retain(|n, _| !gone.contains(n));
-        for r in self.ent_meshes.values_mut() {
-            if let Some(nr) = moved.get(&r.first_index) {
-                *r = *nr;
-            }
-        }
-        self.upload_entity_meshes();
-        moved
+    fn note_mesh_add(&mut self, ms: f32) {
+        self.stats.mesh_add_ms = ms;
+        self.stats.mesh_add_max_ms = self.stats.mesh_add_max_ms.max(ms);
+        self.stats.mesh_adds += 1;
     }
 
-    /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame).
-    pub fn write_entity_vertices(&mut self, r: MeshRange, verts: &[crate::treegen::Vertex]) {
-        let start = r.base_vertex.max(0) as usize;
-        if start + verts.len() > self.ent_mesh_cpu.vertices.len() {
+    /// Add many meshes (the building kit makes hundreds at once), growing the arena at most once. Names already
+    /// present are skipped.
+    pub fn add_entity_meshes(&mut self, list: &[(String, Mesh)]) {
+        let t = crate::perf::Stopwatch::new();
+        let new: Vec<&(String, Mesh)> = list.iter().filter(|(name, mesh)| !self.ent_meshes.contains_key(name) && !mesh.indices.is_empty()).collect();
+        if new.is_empty() {
             return;
         }
-        self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
-        let size = std::mem::size_of::<crate::treegen::Vertex>();
-        self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
+        let (nv, ni) = new.iter().fold((0u64, 0u64), |a, (_, m)| (a.0 + m.vertices.len() as u64, a.1 + m.indices.len() as u64));
+        let grows = self.ent_arena.grows;
+        self.ent_arena.reserve(&self.device, &self.queue, nv.min(u32::MAX as u64) as u32, ni.min(u32::MAX as u64) as u32);
+        if self.ent_arena.grows != grows {
+            self.arena_moved();
+        }
+        for (name, mesh) in new {
+            self.put_entity_mesh(name, mesh);
+        }
+        self.note_mesh_add(t.ms());
+    }
+
+    /// Drop the named meshes: their ranges go back to the arena's free lists and are reused by later meshes.
+    /// Nothing else moves, so the returned map (old first index -> new range, for callers holding ranges) is
+    /// empty; it is kept so callers need not change if compaction is ever added.
+    pub fn remove_entity_meshes(&mut self, gone: &std::collections::HashSet<String>) -> HashMap<u32, MeshRange> {
+        let mut freed: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| gone.contains(*n)).map(|(_, r)| *r).collect();
+        if freed.is_empty() {
+            return HashMap::new();
+        }
+        self.ent_meshes.retain(|n, _| !gone.contains(n));
+        // (animated entities share one range under several names: free a range only when no name keeps it)
+        freed.sort_by_key(|r| r.first_index);
+        freed.dedup_by_key(|r| r.first_index);
+        for r in freed {
+            if !self.ent_meshes.values().any(|k| k.first_index == r.first_index && k.index_count > 0) {
+                self.ent_arena.free(r);
+                // (the range will hold another mesh: what was worked out for this one must not be read for it)
+                self.ent_pbr.remove(&(r.first_index, r.base_vertex));
+                self.ent_glass.remove(&(r.first_index, r.base_vertex));
+            }
+        }
+        self.arena_moved();
+        HashMap::new()
+    }
+
+    /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame), on the GPU and in
+    /// the arena's CPU copy (ray tracing and picking read the latest pose; when the arena grows its contents are
+    /// copied on the GPU, so the latest pose is kept there too).
+    pub fn write_entity_vertices(&mut self, r: MeshRange, verts: &[crate::treegen::Vertex]) {
+        let start = r.base_vertex.max(0) as u32;
+        if verts.is_empty() || !self.ent_arena.holds_vertices(start, verts.len() as u32) {
+            return;
+        }
+        self.ent_arena.write_vertices(&self.queue, start, verts);
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_vertices_changed(r.first_index, r.base_vertex);
         }
-        // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
-        // the parts that moved, so a rebuild must not bring back their first pose)
-        self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
     }
 
     /// Tell the texture streamer (pbr.rs) which textured materials the entities in view use, with the size of
     /// each entity on screen in pixels: the larger, the sooner and the sharper its textures load.
-    fn note_textured_views(ent_pbr: &mut HashMap<(u32, i32), (Vec<u32>, f32)>, cpu: &Mesh, height: u32, f: &FrameData, n_ents: usize, seen: &[bool]) {
+    fn note_textured_views(ent_pbr: &mut HashMap<(u32, i32), (Vec<u32>, f32)>, arena: &crate::ent_draw::MeshArena, height: u32, f: &FrameData, n_ents: usize, seen: &[bool]) {
         let vp = f.main_vp;
         // the projection's vertical scale (the view part of the matrix is a rotation)
         let proj_y = Vec3::new(vp.x_axis.y, vp.y_axis.y, vp.z_axis.y).length();
@@ -2351,11 +2395,11 @@ impl Renderer {
             let key = (e.mesh.first_index, e.mesh.base_vertex);
             let m = e.mesh;
             let (mats, radius) = ent_pbr.entry(key).or_insert_with(|| {
-                let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
                 let mut mats: Vec<u32> = vec![];
                 let mut r2 = 0f32;
                 for i in idx {
-                    if let Some(v) = cpu.vertices.get((m.base_vertex + *i as i32) as usize) {
+                    if let Some(v) = verts.get(*i as usize) {
                         r2 = r2.max(Vec3::from(v.pos).length_squared());
                         if v.flags & 255 == crate::pbr::M_PBR {
                             let mi = ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8);
@@ -2898,51 +2942,58 @@ impl Renderer {
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));
         }
-        let n_ents = f.entities.len().min(MAX_ENTS);
+        // the instance buffer grows (doubling) when the selection hands over more than it holds
+        if let Some(cap) = crate::ent_draw::instance_capacity(self.ent_cap, f.entities.len(), self.ent_ceiling) {
+            self.ent_buf = buf(&self.device, "ents", (cap * std::mem::size_of::<EntGpu>()) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+            self.bg_ent = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.bgl_storage_r, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.ent_buf.as_entire_binding() }] });
+            self.ent_cap = cap;
+        }
+        let n_ents = f.entities.len().min(self.ent_cap).min(f.entity_bounds.len());
         if n_ents > 0 {
             let data: Vec<EntGpu> = f.entities[..n_ents].iter().map(|e| e.gpu).collect();
             q.write_buffer(&self.ent_buf, 0, bytemuck::cast_slice(&data));
         }
-        // Which entities each view can see: a sphere round each (its mesh's reach from its origin, scaled) against
-        // the view's planes. A town is thousands of meshes, each a draw call in the main view and three cascades;
-        // most are behind the camera or outside a cascade.
+        // the solid entities come first, then the dissolving ones (drawn with the pipeline that can leave pixels out)
+        let n_solid = f.entities[..n_ents].partition_point(|e| e.gpu.model[0][3] <= 0.0);
+        // Which entities each view can see: the sphere round each (from the selection) against the view's planes;
+        // into a shadow cascade only the casters the selection chose for it. A town is thousands of meshes, each a
+        // draw call in the main view and three cascades; most are behind the camera or outside a cascade.
         let mut ents_seen: [Vec<bool>; 4] = Default::default();
         if n_ents > 0 {
-            let mut spheres: Vec<(Vec3, f32)> = Vec::with_capacity(n_ents);
-            let mut last: Option<((u32, i32), f32)> = None;
-            for e in &f.entities[..n_ents] {
-                let key = (e.mesh.first_index, e.mesh.base_vertex);
-                let reach = match last {
-                    Some((k, r)) if k == key => r,
-                    _ => {
-                        let (cpu, m) = (&self.ent_mesh_cpu, e.mesh);
-                        let r = *self.ent_reach.entry(key).or_insert_with(|| {
-                            let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
-                            idx.iter().map(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).map_or(f32::INFINITY, |v| Vec3::from(v.pos).length_squared())).fold(0.0, f32::max).sqrt()
-                        });
-                        last = Some((key, r));
-                        r
-                    }
-                };
-                let c = &e.gpu.model;
-                let scale = (0..3).map(|k| Vec3::new(c[k][0], c[k][1], c[k][2]).length_squared()).fold(0.0, f32::max).sqrt();
-                spheres.push((Vec3::new(c[3][0], c[3][1], c[3][2]), reach * scale * 1.01 + 0.01));
-            }
-            for (v, seen) in ents_seen.iter_mut().enumerate() {
+            let bounds = &f.entity_bounds[..n_ents];
+            let views: Vec<(usize, &mut Vec<bool>)> = ents_seen.iter_mut().enumerate().collect();
+            let test = |(v, seen): (usize, &mut Vec<bool>)| {
                 let planes = &f.cull_planes[v];
-                *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
+                let bit = if v == 0 { 0 } else { 1u8 << (v - 1) };
+                *seen = f.entities[..n_ents].iter().zip(bounds).map(|(e, b)| {
+                    let c = Vec3::new(e.gpu.model[3][0], e.gpu.model[3][1], e.gpu.model[3][2]);
+                    (v == 0 || b.shadow & bit != 0) && (!b.radius.is_finite() || planes.iter().all(|p| p.truncate().dot(c) + p.w >= -b.radius))
+                }).collect();
+            };
+            if n_ents > 16384 {
+                use rayon::prelude::*;
+                crate::engine::frame_pool().install(|| views.into_par_iter().for_each(test));
+            } else {
+                views.into_iter().for_each(test);
             }
             // which textured materials are on screen and how large (pbr.rs streams their textures by it)
             if self.pbr.is_some() && self.postfx.frame % 4 == 0 {
                 let h = self.internal_size().1;
-                Self::note_textured_views(&mut self.ent_pbr, &self.ent_mesh_cpu, h, f, n_ents, &ents_seen[0]);
+                Self::note_textured_views(&mut self.ent_pbr, &self.ent_arena, h, f, n_ents, &ents_seen[0]);
             }
         }
         // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
         if f.globals.wet[3] > 0.5 && n_ents > 0 {
-            let (cpu, cache) = (&self.ent_mesh_cpu, &mut self.ent_glass);
+            // (whether a textured material blends can change as materials are registered: work the answers out
+            // again when the number of materials changes)
+            let n_mats = crate::pbr::lib().materials().len();
+            if n_mats != self.ent_glass_mats {
+                self.ent_glass.clear();
+                self.ent_glass_mats = n_mats;
+            }
+            let (arena, cache) = (&self.ent_arena, &mut self.ent_glass);
             glass_seen = f.entities[..n_ents]
                 .iter()
                 .zip(&ents_seen[0])
@@ -2950,8 +3001,8 @@ impl Renderer {
                     let m = e.mesh;
                     seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
                         let mats = crate::pbr::lib().materials().to_vec();
-                        let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
-                        idx.iter().any(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
+                        let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
+                        idx.iter().any(|i| verts.get(*i as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
                     })
                 })
                 .collect();
@@ -2960,6 +3011,9 @@ impl Renderer {
         if f.globals.wet[3] > 0.5 && !glass_on {
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, wet) as u64 + 12, &0f32.to_le_bytes());
         }
+        let mut ent_stats = EntityStats { select: f.entity_stats, instance_capacity: self.ent_cap as u32, instance_ceiling: self.ent_ceiling as u32, arena_grows: self.ent_arena.grows, ..Default::default() };
+        let (used, cap) = self.ent_arena.bytes();
+        ent_stats.arena_bytes = [used, cap];
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
             // last frame's never linger); the compute pass below fills the clusters
@@ -3126,15 +3180,28 @@ impl Renderer {
                 vec![]
             };
             let baked: std::collections::HashSet<u32> = vc_jobs.iter().map(|j| j[0]).collect();
+            // Entities in the TLAS: those that cast a cascade shadow (big enough on screen and in their cascade, see
+            // ent_draw::select) or stand within the plants' reach, the largest on screen first and at most
+            // RT_ENTITY_BUDGET, so a dense city cannot crowd the plants and terrain out of the TLAS.
             let ents: Vec<crate::raytrace::EntInst> = if on {
-                f.entities.iter().map(|e| crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }).collect()
+                let reach = f.globals.rt[1];
+                let n = f.entities.len().min(f.entity_bounds.len());
+                let near: Vec<usize> = (0..n).filter(|&i| f.entity_bounds[i].shadow != 0 || Vec3::new(f.entities[i].gpu.model[3][0], f.entities[i].gpu.model[3][1], f.entities[i].gpu.model[3][2]).length() - f.entity_bounds[i].radius.min(1e6) < reach).collect();
+                let cand: Vec<crate::ent_draw::EntBound> = near.iter().map(|&i| f.entity_bounds[i]).collect();
+                crate::ent_draw::largest_first(&cand, crate::raytrace::RT_ENTITY_BUDGET)
+                    .into_iter()
+                    .map(|k| {
+                        let e = &f.entities[near[k]];
+                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }
+                    })
+                    .collect()
             } else {
                 vec![]
             };
             if f.rebase.is_some() {
                 rt.rebase();
             }
-            let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_vbuf, ent_vertices: &self.ent_mesh_cpu.vertices, ent_indices: &self.ent_mesh_cpu.indices };
+            let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_arena.vbuf, ent_vertices: &self.ent_arena.cpu_vertices, ent_indices: &self.ent_arena.cpu_indices };
             rt.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
             let off = rt.offset(cam);
             // global illumination: refresh a share of the light probes, then hand the result to the shaders
@@ -3243,9 +3310,12 @@ impl Renderer {
             if n_ents > 0 && c < 3 {
                 pass.set_pipeline(&self.p_ent_shadow);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
-                pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
-                pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1]);
+                pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+                pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                let (d, n) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1], 0..n_ents);
+                draws += d;
+                ent_stats.draws_shadow += d;
+                ent_stats.drawn_shadow[c] = n;
             }
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
@@ -3343,9 +3413,17 @@ impl Renderer {
                 if let Some(p) = self.pbr.as_ref() {
                     pass.set_bind_group(3, &p.bg, &[]);
                 }
-                pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
-                pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0]);
+                pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+                pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                let (d, n) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], 0..n_solid);
+                let (d2, n2) = if n_solid < n_ents {
+                    pass.set_pipeline(&self.p_ent_fade);
+                    draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], n_solid..n_ents)
+                } else {
+                    (0, 0)
+                };
+                draws += d + d2;
+                (ent_stats.draws, ent_stats.drawn) = (d + d2, n + n2);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
@@ -3447,9 +3525,9 @@ impl Renderer {
             if let Some(p) = self.pbr.as_ref() {
                 pass.set_bind_group(3, &p.bg, &[]);
             }
-            pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
-            pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &glass_seen);
+            pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+            pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &glass_seen, 0..n_ents).0;
             if n_parts > 0 {
                 pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
                 pass.set_pipeline(&self.p_particle);
@@ -3536,6 +3614,7 @@ impl Renderer {
         }
         self.stats.shadow_nodes = f.shadow_node_counts;
         self.stats.draw_calls = draws;
+        self.stats.entities = ent_stats;
     }
 
     /// Turn the read-back indirect arguments into instance / triangle counts.

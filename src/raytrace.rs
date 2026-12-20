@@ -30,6 +30,9 @@ pub const MASK_PLANT: u8 = 2;
 pub const MASK_ENTITY: u8 = 4;
 /// Most instances in the TLAS.
 pub const MAX_INSTANCES: u32 = 262_144;
+/// Most entity instances in the TLAS (the largest on screen are kept, see renderer.rs): leaves room for the plants
+/// and terrain however dense a city is.
+pub const RT_ENTITY_BUDGET: usize = 65_536;
 /// Most leaf triangles over all archetypes (22 bits of custom data).
 const MAX_LEAF_TRIS: usize = 1 << 22;
 /// Terrain nodes further than this are left out.

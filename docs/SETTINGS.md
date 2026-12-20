@@ -137,6 +137,9 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
 | `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
 | `glass_refraction` | true | | See-through glass: car windows (the interior and the world behind), bus shelters, lantern glass and glTF `BLEND` materials, drawn after the opaque scene with refraction, tint by thickness and Fresnel reflection. Building windows keep their rooms. Off: that glass is a dark mirror as before. See [RENDERING.md](RENDERING.md#glass-and-refraction). |
+| `entity_min_pixels` | 1.5 px | 0 to 32 | Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all. |
+| `entity_budget` | 131,072 | 1,024 to 1,048,576 | Most entity instances drawn per frame; past it the largest on screen are kept. |
+| `entity_shadow_pixels` | 3 px | 0 to 64 | Entities smaller than this on screen cast no shadow (casters must also cover `shadow_min_texels` in their cascade). |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
