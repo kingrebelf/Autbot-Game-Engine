@@ -1,0 +1,595 @@
+//! Traffic AI tests: plain networks built in memory, no engine, no GPU.
+
+use super::*;
+use crate::roadnet::{Config, RoadInput};
+
+fn flat(_: f32, _: f32) -> f32 {
+    0.0
+}
+
+fn road(pts: &[(f32, f32)], class: &str) -> RoadInput {
+    RoadInput { points: pts.iter().map(|p| vec![p.0, p.1]).collect(), class: Some(class.into()), ..Default::default() }
+}
+
+fn build(inputs: &[RoadInput]) -> RoadNetwork {
+    RoadNetwork::from_inputs(inputs, Config::default(), &flat).0
+}
+
+fn quiet() -> TrafficConfig {
+    TrafficConfig { density: 0.0, respawn: false, parked_share: 0.0, parking_trips: 0.0, hour: Some(12.0), ..Default::default() }
+}
+
+/// The lane of the road nearest `p` heading along `dir`.
+fn lane_at(net: &RoadNetwork, p: (f32, f32), dir: (f32, f32)) -> (LaneId, f32) {
+    let (l, s, _) = net.nearest_lane(Vec2::new(p.0, p.1), Some(Vec2::new(dir.0, dir.1))).unwrap();
+    (l, s)
+}
+
+/// Put a car at (lane, s) driving to (dest lane, dest s).
+fn place(sim: &mut TrafficSim, net: &RoadNetwork, at: (LaneId, f32), v: f32, to: (LaneId, f32), pers: Personality) -> CarId {
+    let mut c = spawn::new_car(sim, Seg::Lane(at.0), at.1, Some(pers));
+    c.v = v;
+    c.runs_red = false;
+    c.p.red_compliance = 1.0;
+    c.dest = Dest::Lane { lane: to.0, s: to.1 };
+    if at.0 != to.0 || to.1 < at.1 {
+        let r = net.route(at, to, &RouteOptions::default()).expect("route");
+        c.plan = spawn::plan_of(net, &r);
+    }
+    c.conn = c.plan.front().and_then(|r| driver::resolve(net, at.0, *r));
+    let id = c.id;
+    sim.cars.push(c);
+    sim.build_occ(net);
+    id
+}
+
+/// Two cars in the same lane or connector whose bodies overlap (lengthwise, and sideways), from their positions now.
+fn overlaps(sim: &TrafficSim) -> Vec<(CarId, CarId, f32)> {
+    let mut by: HashMap<Seg, Vec<usize>> = HashMap::new();
+    for (i, c) in sim.cars.iter().enumerate() {
+        if c.on_road() {
+            by.entry(c.seg).or_default().push(i);
+        }
+    }
+    let mut out = vec![];
+    for list in by.values() {
+        for (k, &a) in list.iter().enumerate() {
+            for &b in list.iter().skip(k + 1) {
+                let (ca, cb) = (&sim.cars[a], &sim.cars[b]);
+                let along = (ca.s - cb.s).abs() - (ca.len + cb.len) * 0.5;
+                let side = (ca.lat - cb.lat).abs() - (ca.width + cb.width) * 0.5;
+                if along < -0.05 && side < 0.0 {
+                    out.push((ca.id, cb.id, along));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Conflicting connectors with cars at their shared conflict point at the same time.
+fn conflict_breaches(sim: &TrafficSim, net: &RoadNetwork) -> Vec<String> {
+    let mut on: HashMap<ConnectorId, Vec<(usize, f32, f32)>> = HashMap::new();
+    for (i, c) in sim.cars.iter().enumerate() {
+        if !c.on_road() {
+            continue;
+        }
+        match c.seg {
+            Seg::Conn(k) => on.entry(k).or_default().push((i, c.s - c.len * 0.5, c.s + c.len * 0.5)),
+            Seg::Lane(_) => {
+                if let Some((k, base)) = c.prev_conn {
+                    on.entry(k).or_default().push((i, base + c.s - c.len * 0.5, base + c.s + c.len * 0.5));
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for (k, users) in &on {
+        let Some(con) = net.connector(*k) else { continue };
+        for cf in &con.conflicts {
+            let Some(others) = on.get(&cf.other) else { continue };
+            for (i, r, f) in users {
+                if !(*r - 0.5 < cf.s_self && cf.s_self < *f + 0.5) {
+                    continue;
+                }
+                for (j, r2, f2) in others {
+                    if *r2 - 0.5 < cf.s_other && cf.s_other < *f2 + 0.5 {
+                        out.push(format!("cars {} and {} at a {:?} conflict of {:?} and {:?}", sim.cars[*i].id, sim.cars[*j].id, cf.kind, k, cf.other));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn describe_stuck(sim: &TrafficSim, net: &RoadNetwork, c: &Car) -> String {
+    let (len, ctl) = match c.seg {
+        Seg::Lane(l) => (net.lane(l).map(|x| x.length).unwrap_or(0.0), c.conn.and_then(|k| net.connector(k)).map(|k| format!("{:?} {:?} from_s {:.1} sig {:?}", k.control, k.movement, k.from_s, net.signal_state(k.id, sim.t)))),
+        Seg::Conn(k) => (net.connector(k).map(|x| x.length).unwrap_or(0.0), None),
+    };
+    let mut head = c;
+    let mut seen = vec![c.id];
+    for _ in 0..80 {
+        match head.leader.and_then(|l| sim.car(l)) {
+            Some(n) if !seen.contains(&n.id) && n.v < 0.1 => {
+                seen.push(n.id);
+                head = n
+            }
+            _ => break,
+        }
+    }
+    let head_s = if head.id != c.id { format!(" | chain head car {} {:?} s {:.1} v {:.2}: {} next {:?} granted {:?} stopped_at {:?} leader {:?}", head.id, head.seg, head.s, head.v, head.why, head.conn, head.committed, head.stopped_at, head.leader) } else { String::new() };
+    format!("car {} {:?} s {:.1}/{len:.1} lat {:.2} v {:.2} stuck {:.0}s: {} (next {:?} {:?}, granted {:?}, stopped_at {:?}, plan {:?}, leader {:?} gap {:.1}, coarse {}, {}){}", c.id, c.seg, c.s, c.lat, c.v, c.stuck, c.why, c.conn, ctl, c.committed, c.stopped_at, c.plan, c.leader, c.gap, c.coarse, c.trace, head_s)
+}
+
+#[test]
+fn idm_keeps_gaps_behind_a_stopping_leader() {
+    let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
+    r.oneway = true;
+    r.lanes = Some(1);
+    r.lanes_forward = Some(1);
+    let mut net = build(&[r]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    assert_eq!(net.lanes_iter().count(), 1);
+    let (l, _) = lane_at(&net, (0.0, 2.0), (1.0, 0.0));
+    let end = net.lane(l).unwrap().length - 10.0;
+    let leader = place(&mut sim, &net, (l, 400.0), 14.0, (l, end), Personality::Normal);
+    for k in 0..12 {
+        let pers = [Personality::Aggressive, Personality::Normal, Personality::Calm, Personality::Learner][k % 4];
+        place(&mut sim, &net, (l, 380.0 - 25.0 * k as f32), 14.0, (l, end), pers);
+    }
+    let mut min_gap = f32::MAX;
+    for step in 0..900 {
+        if step == 50 {
+            // the leader brakes to a stop (a breakdown)
+            sim.crash(leader, 1e6, None);
+        }
+        sim.step(&mut net, 0.1);
+        if !overlaps(&sim).is_empty() {
+            for c in &sim.cars {
+                println!("{}", describe_stuck(&sim, &net, c));
+            }
+        }
+        assert!(overlaps(&sim).is_empty(), "rear-end collision at step {step}: {:?}", overlaps(&sim));
+        for c in &sim.cars {
+            if c.id != leader && c.gap.is_finite() {
+                min_gap = min_gap.min(c.gap);
+            }
+        }
+    }
+    let moving = sim.cars.iter().filter(|c| c.v > 0.05).count();
+    println!("min bumper gap {min_gap:.2} m, hard clamps {}, still moving {moving}", sim.stats.hard_clamps);
+    assert!(min_gap > 0.8, "gaps stay safe: {min_gap}");
+    assert_eq!(moving, 0, "the queue stands behind the stopped car");
+    assert_eq!(sim.stats.hard_clamps, 0, "IDM alone keeps the gaps");
+    // the queue: every follower behind the leader, in order
+    let ls = sim.car(leader).unwrap().s;
+    assert!(sim.cars.iter().all(|c| c.id == leader || c.s < ls));
+}
+
+fn junction_run(control: Option<Control>, secs: f32, label: &str) -> TrafficSim {
+    let mut net = build(&[road(&[(-400.0, 0.0), (400.0, 0.0)], "main"), road(&[(0.0, -400.0), (0.0, 400.0)], if control.is_some() { "street" } else { "main" })]);
+    let j = net.junctions_iter().find(|j| j.legs.len() == 4).unwrap().id;
+    if let Some(c) = control {
+        net.set_signal(j, Some(c), None).unwrap();
+    }
+    let want = control.unwrap_or(Control::Signal);
+    assert_eq!(net.junction(j).unwrap().control, Some(want), "{label}: junction control");
+    let mut cfg = quiet();
+    cfg.density = 4.0;
+    cfg.respawn = true;
+    cfg.hour = Some(17.0);
+    cfg.mix = PersonalityMix { calm: 0.3, normal: 0.5, aggressive: 0.0, elderly: 0.1, learner: 0.1 };
+    cfg.max_cars = 60;
+    let mut sim = TrafficSim::new(cfg);
+    spawn::fill(&mut sim, &mut net);
+    let mut max_queue = 0;
+    let mut breaches = vec![];
+    let steps = (secs / 0.1) as usize;
+    for step in 0..steps {
+        for c in sim.cars.iter_mut() {
+            c.runs_red = false;
+            c.p.red_compliance = 1.0;
+        }
+        sim.step(&mut net, 0.1);
+        let b = conflict_breaches(&sim, &net);
+        if !b.is_empty() && breaches.len() < 5 {
+            breaches.push(format!("step {step}: {:?}", b));
+        }
+        let ov = overlaps(&sim);
+        if !ov.is_empty() {
+            for (a, b, _) in &ov {
+                println!("{} / {}", describe_stuck(&sim, &net, sim.car(*a).unwrap()), describe_stuck(&sim, &net, sim.car(*b).unwrap()));
+            }
+        }
+        assert!(ov.is_empty(), "{label}: overlap at step {step}: {ov:?}");
+        let q = sim.cars.iter().filter(|c| c.v < 0.5 && c.hold_at.is_some()).count();
+        max_queue = max_queue.max(sim.cars.iter().filter(|c| c.v < 0.5 && matches!(c.seg, Seg::Lane(_)) && c.on_road()).count());
+        let _ = q;
+    }
+    let s = &sim.stats;
+    println!(
+        "{label}: {secs} s, {} cars, {} junction entries ({:.1}/min), trips {}, mean speed {:.1} km/h, most standing at once {max_queue}, red runs {}, stop-sign runs {}, max stuck {:.0} s, deadlocked {}, hard clamps {}",
+        s.cars, s.junction_entries, s.junction_entries as f32 / secs * 60.0, s.trips_done, s.mean_speed_ms * 3.6, s.red_runs, s.stop_sign_runs, s.max_stuck_s, s.deadlocked, s.hard_clamps
+    );
+    for c in sim.cars.iter().filter(|c| c.stuck > 60.0).take(10) {
+        println!("  {}", describe_stuck(&sim, &net, c));
+    }
+    let book = junction::Book::build(&sim, &net);
+    for c in sim.cars.iter().filter(|c| c.stuck > 60.0 && c.why == "waiting for the junction to clear") {
+        let Some(con) = c.conn.and_then(|k| net.connector(k)) else { continue };
+        for cf in &con.conflicts {
+            for u in book.users.get(&cf.other).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if u.rear < cf.s_other + junction::CLEAR {
+                    println!("  car {} blocked at {:?} by: {}", c.id, cf.other, describe_stuck(&sim, &net, &sim.cars[u.car]));
+                }
+            }
+        }
+    }
+    assert!(breaches.is_empty(), "{label}: conflicting movements met: {breaches:?}");
+    assert_eq!(s.red_runs, 0, "{label}: compliant drivers never enter on red");
+    assert_eq!(s.stop_sign_runs, 0, "{label}: everyone stops at stop signs");
+    assert_eq!(s.deadlocked, 0, "{label}: no deadlock");
+    assert!(s.junction_entries > 100, "{label}: traffic flows through the junction ({})", s.junction_entries);
+    assert!(max_queue >= 3, "{label}: queues form ({max_queue})");
+    sim
+}
+
+#[test]
+fn signal_junction_queues_discharge_and_conflicts_never_meet() {
+    junction_run(None, 600.0, "4-way signals");
+}
+
+#[test]
+fn all_way_stop_takes_turns_and_conflicts_never_meet() {
+    junction_run(Some(Control::AllWayStop), 600.0, "all-way stop");
+}
+
+#[test]
+fn red_light_queue_waits_then_goes() {
+    // one approach: the cars stop at red, nobody's front crosses the line on red, all go on green
+    let mut net = build(&[road(&[(-400.0, 0.0), (400.0, 0.0)], "main"), road(&[(0.0, -400.0), (0.0, 400.0)], "main")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (-200.0, 2.0), (1.0, 0.0));
+    let lane = net.lane(l).unwrap().clone();
+    let (to, _) = lane_at(&net, (200.0, 2.0), (1.0, 0.0));
+    // find a time when this approach turns red
+    let k = lane.successors.iter().copied().find(|k| net.connector(*k).unwrap().to == to).unwrap();
+    let mut t0 = 0.0;
+    while net.signal_state(k, t0) != SignalState::Red {
+        t0 += 0.5;
+    }
+    sim.t = t0;
+    let ids: Vec<CarId> = (0..6).map(|n| place(&mut sim, &net, (l, lane.length - 60.0 - 14.0 * n as f32), 12.0, (to, 150.0), Personality::Normal)).collect();
+    let mut queued = 0;
+    let mut through = 0;
+    for _ in 0..1500 {
+        let red = net.signal_state(k, sim.t) == SignalState::Red;
+        sim.step(&mut net, 0.1);
+        let standing = sim.cars.iter().filter(|c| c.v < 0.1 && c.seg == Seg::Lane(l)).count();
+        queued = queued.max(standing);
+        if red {
+            for c in &sim.cars {
+                if c.seg == Seg::Lane(l) {
+                    assert!(c.s + c.len * 0.5 <= lane.length + 0.05, "car {} over the stop line on red", c.id);
+                }
+            }
+        }
+        through = ids.iter().filter(|id| sim.car(**id).is_none_or(|c| c.seg != Seg::Lane(l))).count();
+    }
+    println!("queue of {queued}, {through} of 6 through, red runs {}", sim.stats.red_runs);
+    assert!(queued >= 5, "a queue forms at red ({queued})");
+    assert_eq!(through, 6, "the queue discharges on green");
+    assert_eq!(sim.stats.red_runs, 0);
+}
+
+#[test]
+fn mobil_overtakes_a_slow_car_on_a_two_lane_one_way() {
+    let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
+    r.oneway = true;
+    r.lanes = Some(2);
+    r.lanes_forward = Some(2);
+    let mut net = build(&[r]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let road = net.roads_iter().next().unwrap();
+    assert_eq!(road.lanes.len(), 2, "two lanes one way");
+    let kerb = road.lanes.iter().find(|l| l.index == 0).unwrap().id;
+    let end = net.lane(kerb).unwrap().length - 20.0;
+    let slow = place(&mut sim, &net, (kerb, 150.0), 6.0, (kerb, end), Personality::Elderly);
+    sim.cars[0].p.speed_factor = 0.4;
+    let fast = place(&mut sim, &net, (kerb, 80.0), 12.0, (kerb, end), Personality::Aggressive);
+    for step in 0..600 {
+        sim.step(&mut net, 0.1);
+        assert!(overlaps(&sim).is_empty(), "step {step}");
+        if sim.car(fast).is_none() {
+            break;
+        }
+    }
+    let (sf, ss) = (sim.car(fast).map(|c| c.s).unwrap_or(f32::MAX), sim.car(slow).map(|c| c.s).unwrap_or(0.0));
+    println!("lane changes {}, fast at {sf:.0}, slow at {ss:.0}", sim.stats.lane_changes);
+    assert!(sim.stats.lane_changes >= 1, "the fast car changed lane");
+    assert!(sf > ss + 10.0, "and got past the slow one");
+}
+
+#[test]
+fn overtakes_a_slow_car_in_the_opposing_lane_when_clear() {
+    let mut net = build(&[road(&[(-1500.0, 0.0), (1500.0, 0.0)], "lane")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (0.0, 1.0), (1.0, 0.0));
+    let lane = net.lane(l).unwrap().clone();
+    assert!(lane.overtaking && lane.opposing.is_some(), "an unmarked two-lane road allows overtaking");
+    let end = lane.length - 20.0;
+    let slow = place(&mut sim, &net, (l, 300.0), 3.0, (l, end), Personality::Learner);
+    sim.cars[0].p.speed_factor = 0.45;
+    let fast = place(&mut sim, &net, (l, 250.0), 6.0, (l, end), Personality::Aggressive);
+    for step in 0..1500 {
+        sim.step(&mut net, 0.1);
+        assert!(overlaps(&sim).is_empty(), "step {step}");
+    }
+    let (sf, ss) = (sim.car(fast).map(|c| c.s).unwrap_or(f32::MAX), sim.car(slow).map(|c| c.s).unwrap_or(0.0));
+    println!("overtakes {}, fast at {sf:.0}, slow at {ss:.0}", sim.stats.overtakes);
+    assert!(sim.stats.overtakes >= 1 && sf > ss, "overtook in the opposing lane");
+}
+
+#[test]
+fn yields_to_a_pedestrian_at_a_crossing_and_in_the_road() {
+    let mut net = build(&[road(&[(-500.0, 0.0), (500.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (-400.0, 1.0), (1.0, 0.0));
+    let (x, s_x) = sim.index.lane_crossings.get(&l).and_then(|v| v.first().copied()).expect("a mid-block crossing on the street");
+    let xing = net.crossing(x).unwrap().clone();
+    let mid = (geom::xz(xing.points[0]) + geom::xz(xing.points[1])) * 0.5;
+    let end = net.lane(l).unwrap().length - 10.0;
+    let car = place(&mut sim, &net, (l, (s_x - 120.0).max(5.0)), 11.0, (l, end), Personality::Normal);
+    let ped = Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos: mid, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3 };
+    let mut min_front_gap = f32::MAX;
+    for step in 0..400 {
+        sim.obstacles = if step < 300 { vec![ped] } else { vec![] };
+        sim.step(&mut net, 0.1);
+        let c = sim.car(car).unwrap();
+        if step < 300 {
+            let front = c.s + c.len * 0.5;
+            min_front_gap = min_front_gap.min(s_x - xing.width * 0.5 - front);
+        }
+    }
+    let c = sim.car(car).unwrap();
+    println!("closest front bumper to the crossing while someone was on it: {min_front_gap:.2} m; later at s {:.0} (crossing at {s_x:.0})", c.s);
+    assert!(min_front_gap > 0.3, "stops before the crossing");
+    assert!(c.s > s_x + 5.0, "goes on once it is clear");
+    // someone stepping into the road away from a crossing
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let car = place(&mut sim, &net, (l, 20.0), 11.0, (l, end), Personality::Normal);
+    let (p, d) = net.lane_point(l, 120.0).unwrap();
+    let walker = Obstacle { id: 2, kind: ObstacleKind::Pedestrian, pos: geom::xz(p) + geom::right(d) * 0.5, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3 };
+    for _ in 0..300 {
+        sim.obstacles = vec![walker];
+        sim.step(&mut net, 0.1);
+    }
+    let c = sim.car(car).unwrap();
+    assert!(c.s + c.len * 0.5 < 120.0 - 0.5 && c.v < 0.1, "stops for a person in the road (front at {:.1})", c.s + c.len * 0.5);
+}
+
+/// A congested two-lane street: slow cars spaced 22 m. Returns seconds for the test car to cover 900 m, and the most cars pulled over at once.
+fn congested_run(emergency: bool) -> (f32, usize) {
+    let mut net = build(&[road(&[(-1200.0, 0.0), (1200.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (-1100.0, 1.0), (1.0, 0.0));
+    let end = net.lane(l).unwrap().length - 5.0;
+    for k in 0..30 {
+        place(&mut sim, &net, (l, 80.0 + 22.0 * k as f32), 4.0, (l, end), Personality::Learner);
+    }
+    for c in sim.cars.iter_mut() {
+        c.p.speed_factor = 0.4;
+        c.p.overtakes = false;
+    }
+    // oncoming traffic, so nobody overtakes
+    let (o, _) = lane_at(&net, (1100.0, -1.0), (-1.0, 0.0));
+    let oend = net.lane(o).unwrap().length - 5.0;
+    for k in 0..40 {
+        place(&mut sim, &net, (o, 10.0 + 45.0 * k as f32), 10.0, (o, oend), Personality::Normal);
+    }
+    let start = 20.0;
+    let id = if emergency {
+        let p = net.lane_point(l, start).unwrap().0;
+        let q = net.lane_point(l, end).unwrap().0;
+        spawn::dispatch_emergency(&mut sim, &mut net, geom::xz(p), geom::xz(q)).unwrap()
+    } else {
+        place(&mut sim, &net, (l, start), 4.0, (l, end), Personality::Normal)
+    };
+    let mut pulled = 0;
+    for step in 0..6000 {
+        sim.step(&mut net, 0.1);
+        assert!(overlaps(&sim).is_empty(), "step {step}: {:?}", overlaps(&sim));
+        pulled = pulled.max(sim.stats.pulled_over);
+        let Some(c) = sim.car(id) else { return (sim.t as f32, pulled) };
+        if c.seg == Seg::Lane(l) && c.s >= start + 900.0 {
+            return (sim.t as f32, pulled);
+        }
+    }
+    (f32::INFINITY, pulled)
+}
+
+#[test]
+fn emergency_vehicle_gets_through_congestion_and_others_pull_over() {
+    let (t_normal, _) = congested_run(false);
+    let (t_em, pulled) = congested_run(true);
+    println!("900 m on a congested street: normal car {t_normal:.0} s, emergency vehicle {t_em:.0} s; up to {pulled} cars pulled over at once");
+    assert!(t_em < t_normal * 0.6, "the emergency vehicle is much faster");
+    assert!(pulled >= 3, "cars pull over");
+}
+
+#[test]
+fn parks_in_its_space() {
+    let mut net = build(&[road(&[(-400.0, 0.0), (400.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let sp = net.spaces_iter().filter(|s| s.lane.is_some() && s.lane_s > 150.0).min_by(|a, b| a.lane_s.total_cmp(&b.lane_s)).expect("kerbside parking on a street").clone();
+    let lane = sp.lane.unwrap();
+    let car = place(&mut sim, &net, (lane, 20.0), 10.0, (lane, sp.lane_s), Personality::Normal);
+    {
+        let i = sim.index_of(car).unwrap();
+        sim.cars[i].dest = Dest::Space { space: sp.id, lane, s: sp.lane_s };
+        sim.cars[i].space = Some(sp.id);
+    }
+    net.occupy(sp.id, car as u64 | TRAFFIC_TAG);
+    for _ in 0..800 {
+        sim.step(&mut net, 0.1);
+    }
+    let c = sim.car(car).unwrap();
+    let d = c.pos.unwrap().distance(geom::xz(sp.pos));
+    println!("state {}, {d:.2} m from the bay centre", state_name(&c.state));
+    assert!(matches!(c.state, CarState::Parked { .. }), "parked");
+    assert!(d < 0.5, "in its space");
+    assert_eq!(sim.stats.parked_ok, 1);
+}
+
+#[test]
+fn crash_blocks_a_lane_and_traffic_goes_round() {
+    let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
+    r.oneway = true;
+    r.lanes = Some(2);
+    r.lanes_forward = Some(2);
+    let mut net = build(&[r]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let road = net.roads_iter().next().unwrap().clone();
+    let kerb = road.lanes.iter().find(|l| l.index == 0).unwrap().id;
+    let end = net.lane(kerb).unwrap().length - 20.0;
+    let wreck = place(&mut sim, &net, (kerb, 300.0), 0.0, (kerb, end), Personality::Normal);
+    sim.crash(wreck, 1e6, None);
+    let ids: Vec<CarId> = (0..5).map(|k| place(&mut sim, &net, (kerb, 200.0 - 30.0 * k as f32), 12.0, (kerb, end), Personality::Normal)).collect();
+    for step in 0..900 {
+        sim.step(&mut net, 0.1);
+        assert!(overlaps(&sim).is_empty(), "step {step}");
+    }
+    let past = ids.iter().filter(|id| sim.car(**id).is_none_or(|c| c.s > 310.0 || c.seg != Seg::Lane(kerb))).count();
+    println!("{past} of 5 got round the wreck, lane changes {}", sim.stats.lane_changes);
+    assert_eq!(sim.car(wreck).unwrap().hazards, true);
+    assert_eq!(past, 5, "everyone changed lane round the crash");
+}
+
+/// A modern North American town from the architect, 200 cars for 10 simulated minutes.
+#[test]
+fn town_ten_minutes_no_deadlock() {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Flat, Ground};
+    use crate::architect::{Library, Profile as AP};
+    let lib = Library::get();
+    let rs = lib.resolve(&AP { era: "modern".into(), region: "north_america".into(), wealth: "middle".into(), settlement: "town".into(), overrides: serde_json::Value::Null }).unwrap();
+    let g = Flat { h: 60.0, water: 40.0 };
+    let plan = generate(&g, &rs, &Options { population: Some(8000), seed: 4, max_buildings: 600, ..Default::default() });
+    let (inputs, lots, cfg) = crate::roadnet::tools::from_settlement(&plan, "test");
+    let (mut net, _) = RoadNetwork::from_inputs(&inputs, cfg, &|x, z| g.height(x, z));
+    for l in lots {
+        net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
+    }
+    let st = net.stats();
+    let mut tc = TrafficConfig { max_cars: 200, density: 3.0, hour: Some(17.0), seed: 7, ..Default::default() };
+    tc.parked_share = 0.1;
+    let mut sim = TrafficSim::new(tc);
+    let t0 = std::time::Instant::now();
+    spawn::fill(&mut sim, &mut net);
+    let fill_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    // the camera in the middle: cars within 300 m update every step, the rest every half second
+    let centre = net.junctions_iter().fold(Vec2::ZERO, |a, j| a + geom::xz(j.pos)) / st.junctions.max(1) as f32;
+    sim.focus = Some(centre);
+    let mut breaches = 0;
+    let mut overlaps_n = 0;
+    let mut max_dead = 0;
+    let mut long_waits = 0;
+    let mut ms = vec![];
+    let mut fine_us = vec![];
+    let mut coarse_us = vec![];
+    let mut on_road = vec![];
+    let mut speeds = vec![];
+    let entries0 = sim.stats.junction_entries;
+    let mut prev: Vec<Car> = vec![];
+    for step in 0..6000 {
+        if std::env::var_os("TRAFFIC_DEBUG").is_some() {
+            prev = sim.cars.clone();
+            sim.build_occ(&net);
+            for i in 0..sim.cars.len() {
+                let c = &sim.cars[i];
+                if !c.on_road() {
+                    continue;
+                }
+                let close = sim.cars.iter().any(|o| o.id != c.id && o.on_road() && o.seg == c.seg && o.s > c.s && o.s - c.s < 12.0);
+                if !close {
+                    continue;
+                }
+                let path = driver::path_ahead(&sim, &net, i, 60.0);
+                let l = driver::find_leader(&sim, &net, i, &path, None);
+                if l.is_none() {
+                    println!("  NO LEADER for car {} {:?} s {:.2}: path {:?}; occ {:?}", c.id, c.seg, c.s, path, sim.occ.get(&c.seg).map(|v| v.iter().map(|o| (sim.cars[o.idx].id, o.s, o.lat)).collect::<Vec<_>>()));
+                }
+            }
+        }
+        sim.step(&mut net, 0.1);
+        if std::env::var_os("TRAFFIC_DEBUG").is_some() && overlaps_n == 0 && !overlaps(&sim).is_empty() {
+            for (a, b, _) in overlaps(&sim) {
+                for id in [a, b] {
+                    if let Some(p) = prev.iter().find(|c| c.id == id) {
+                        println!("  before: car {} {:?} s {:.2} v {:.2} why {} leader {:?} gap {:.2} coarse {} acc_dt {:.2} trace {} committed {:?} prev_conn {:?}", p.id, p.seg, p.s, p.v, p.why, p.leader, p.gap, p.coarse, p.acc_dt, p.trace, p.committed, p.prev_conn);
+                    }
+                }
+            }
+        }
+        ms.push(sim.stats.ms_step);
+        if sim.stats.us_per_fine_car > 0.0 {
+            fine_us.push(sim.stats.us_per_fine_car);
+        }
+        if sim.stats.us_per_coarse_car > 0.0 && sim.stats.ms_coarse > 0.0 {
+            coarse_us.push(sim.stats.us_per_coarse_car);
+        }
+        on_road.push(sim.stats.driving);
+        speeds.push(sim.stats.mean_speed_ms);
+        if step % 10 == 0 {
+            breaches += conflict_breaches(&sim, &net).len();
+            overlaps_n += overlaps(&sim).len();
+        }
+        max_dead = max_dead.max(sim.stats.deadlocked);
+        long_waits = long_waits.max(sim.cars.iter().filter(|c| c.stuck > 120.0).count());
+        if !overlaps(&sim).is_empty() && overlaps_n < 30 {
+            overlaps_n += 1;
+            for (a, b, d) in overlaps(&sim) {
+                println!("  overlap step {step}: {} / {} by {d:.2}", describe_stuck(&sim, &net, sim.car(a).unwrap()), describe_stuck(&sim, &net, sim.car(b).unwrap()));
+            }
+        }
+    }
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+    let s = &sim.stats;
+    let stuck: Vec<String> = sim.cars.iter().filter(|c| c.stuck > 60.0).take(12).map(|c| describe_stuck(&sim, &net, c)).collect();
+    let mut sorted = ms.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "town: {} lanes, {} junctions ({} signals), {} parking spaces; fill {fill_ms:.0} ms, {} cars ({} on road on average, {} parked at the end)\n  10 min: trips {}, junction entries {} ({:.0}/min), mean speed {:.1} km/h, lane changes {}, overtakes {}, parked {}, violations {} (red {}), stop-sign runs {}\n  deadlocked (stuck > {:.0} s) max {max_dead}, most cars waiting > 120 s at once {long_waits}, max stuck {:.0} s, hard clamps {}, conflict breaches {breaches}, overlaps {overlaps_n}\n  CPU per step: mean {:.3} ms, p99 {:.3} ms; per car decision: fine {:.1} us, coarse {:.1} us; {} spawned, {} despawned\n  stuck: {:?}",
+        st.lanes, st.junctions, st.signals, st.parking_spaces, s.cars, mean(&on_road.iter().map(|x| *x as f32).collect::<Vec<_>>()), s.parked,
+        s.trips_done, s.junction_entries - entries0, (s.junction_entries - entries0) as f32 / 10.0, mean(&speeds) * 3.6, s.lane_changes, s.overtakes, s.parked_ok, s.violations, s.red_runs, s.stop_sign_runs,
+        sim.cfg.stuck_s, s.max_stuck_s, s.hard_clamps,
+        mean(&ms), sorted[sorted.len() * 99 / 100], mean(&fine_us), mean(&coarse_us), s.spawned, s.despawned, stuck
+    );
+    let book = junction::Book::build(&sim, &net);
+    for c in sim.cars.iter().filter(|c| c.stuck > 60.0 && c.why == "waiting for the junction to clear") {
+        let Some(con) = c.conn.and_then(|k| net.connector(k)) else { continue };
+        for cf in &con.conflicts {
+            for u in book.users.get(&cf.other).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if u.rear < cf.s_other + junction::CLEAR {
+                    println!("  car {} blocked at {:?} by: {}", c.id, cf.other, describe_stuck(&sim, &net, &sim.cars[u.car]));
+                }
+            }
+        }
+    }
+    assert_eq!(max_dead, 0, "no deadlocks: no car stood still for no reason for {} s", sim.cfg.stuck_s);
+    assert_eq!(breaches, 0, "conflict points never shared");
+    assert_eq!(overlaps_n, 0, "no collisions");
+    assert!(s.trips_done > 50, "trips complete");
+    assert!(mean(&speeds) > 3.0, "traffic moves");
+}

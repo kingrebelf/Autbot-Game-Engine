@@ -192,7 +192,10 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
 | make trees (and later anything) choppable and destructible per game | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
-| drive BeamNG vehicle mods with soft-body damage and handling | [docs/VEHICLES.md](docs/VEHICLES.md) |
+| drive BeamNG vehicle mods with soft-body damage and handling; crashes between cars; simulation levels | [docs/VEHICLES.md](docs/VEHICLES.md) |
+| tune a vehicle: engine, gears, suspension, tyres, aero, damage zones, paint, lights, seats | [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md) |
+| turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
+| fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
@@ -200,6 +203,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
@@ -229,7 +233,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 220 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 262 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
@@ -242,6 +246,7 @@ Two things set it apart:
 | Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
 | Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
 | Vegetation | 24 kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Cities and people | The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
 | Wildlife | Insects, fish, birds, waterfowl, deer, herds of every biome and the wolves and big cats that hunt them, placed by rule and animated in the vertex shader with nothing simulated. Large animals notice you, freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
@@ -265,6 +270,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+| ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 
@@ -343,6 +349,29 @@ agent check it without watching or listening. Try `cutscene play lighthouse` in 
 | ![One line performed neutral and angry: phonemes, visemes and pitch](docs/images/cinematic/phonemes_neutral_vs_angry.png) | ![Letterbox, subtitle and the editor timeline strip](docs/images/cinematic/overlay.png) |
 
 Details: [docs/CINEMATICS.md](docs/CINEMATICS.md).
+
+## Vehicles, roads and traffic
+
+Vehicles are BeamNG mods driven by a soft-body simulation, and now they crash into each other: two cars dent
+each other at every one of the 2000 solver steps a second, with momentum conserved. Every car runs at one of four
+levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
+an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
+Built-in procedural sedans, hatchbacks and vans mean traffic needs no mods.
+
+`road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
+with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,
+stop and yield signs, roundabouts, crosswalks and sidewalks, kerbside and lot parking, motorway ramps, closures and
+lane-level routing with an emergency mode. Move a junction and only its roads, lanes and signals are rebuilt.
+`traffic_start {}` then fills it with drivers who follow the car ahead, change lane and overtake, obey the
+signals and signs, keep junctions clear, stop for pedestrians, park, pull over for ambulances and queue round
+crashes, with five personalities from calm to aggressive.
+
+Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
+tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
+its seats, doors and pedals for characters getting in.
+
+Details: [docs/VEHICLES.md](docs/VEHICLES.md), [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md),
+[docs/ROADS.md](docs/ROADS.md), [docs/TRAFFIC.md](docs/TRAFFIC.md).
 
 ## Console commands
 
@@ -472,6 +501,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
+    src/architect/      towns, cities of districts, roads, buildings and interiors by rule; building distance tiers
+    src/population/     residents: generation, daily life, perception and reactions, city events
+    src/nav/            pathfinding, NPC agents and avoidance
     src/assets/         Asset Manager: library index, search, duplicates, import, LODs, collision, thumbnails
 
     src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)

@@ -14,7 +14,7 @@
 //! the nearest ones (`sea`, water.wgsl stack_surf).
 
 use crate::arches::{Arch, Cell, CellKey};
-use crate::procgen::{BodyData, Stamp, WPos};
+use crate::procgen::{BodyData, Stamps, WPos};
 use crate::treegen::{Mesh, MAT_SOLID};
 use glam::{DMat3, DVec3, Vec3};
 use std::f32::consts::TAU;
@@ -649,7 +649,7 @@ fn stage(_i: usize) {
 }
 
 /// The sea stacks (and sea arches) of a cell on an exposed, cliffed coast, into `out`.
-pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Cell) {
+pub fn cell_coast(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &mut Cell) {
     if !body.has_water || body.climate.is_none() {
         return;
     }

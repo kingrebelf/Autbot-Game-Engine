@@ -1,7 +1,7 @@
 //! What navigation and maps need to know about a body's surface, behind a small trait
 //! so the search code can be tested on synthetic ground and run on worker threads.
 
-use crate::procgen::{BodyData, Stamp, WPos};
+use crate::procgen::{BodyData, Stamps, WPos};
 use crate::universe::Site;
 use glam::{DVec3, Vec3};
 use std::sync::Arc;
@@ -54,7 +54,7 @@ pub trait Ground: Sync {
 #[derive(Clone)]
 pub struct BodyProbe {
     pub data: Arc<BodyData>,
-    pub stamps: Arc<Vec<Stamp>>,
+    pub stamps: Arc<Stamps>,
     pub site: Site,
 }
 

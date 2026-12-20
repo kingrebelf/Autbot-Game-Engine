@@ -199,7 +199,7 @@ Returns: `{radius, counts: {species: n}}`
 
 ### `edit_terrain`
 
-Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. At most 128 edits.
+Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 65,536 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1198,6 +1198,132 @@ Where NPCs are and what they are doing: state (idle, planning, moving, waiting, 
 
 Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
 
+## population
+
+### `populate_district`
+
+Give a town, city or district built by the architect its people: residents with names, ages, homes (from the buildings' households), jobs (from the buildings' workplace capacity), working hours, family, friends and coworkers, personalities, likes, money and needs. They then live their days by themselves: sleep, work, school, meals, shopping, friends, bars, parks, worship. Calling it again for the same plan replaces its residents.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | A plan name (plan_settlement) or a city name (plan_city: all its districts). Default: every stored plan. |
+| `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
+| `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
+
+Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+
+### `population_info`
+
+What the population is doing now: counts by simulation tier (full, near, district, remote), activity, mood and district; average needs, mood and opinion of the player; money; how many residents have entities near the player; the settings.
+
+No parameters.
+
+Returns: `{residents, tiers, activities, moods, districts, average, money, entities, settings}`
+
+### `query_residents`
+
+Find residents by occupation, district, activity, mood, name, tier or place: who they are, what they are doing, where and in which tier.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occupation` | string | no | Part of an occupation, e.g. nurse, police, shop. |
+| `district` | string | no | Part of a district name. |
+| `activity` | string | no | sleep, home, work, school, eat, shopping, socialise, leisure, worship, errand, react. |
+| `mood` | string | no | calm, happy, excited, sad, stressed, scared, angry. |
+| `name` | string | no | Part of a name. |
+| `tier` | string | no | full, near, district or remote. |
+| `near` | array | no | [x, z]: only people within radius of here. |
+| `radius` | number | no | Metres around near (default 100). Range 0 to 1000000. |
+| `limit` | integer | no | Most to list (default 50). Range 1 to 1000. |
+
+Returns: `{count, residents: [{id, name, age, occupation, activity, mood, place, travelling, district, pos, tier, entity}]}`
+
+### `get_resident`
+
+Everything about one resident: identity, occupation and hours, home and workplace, relationships (named), personality, likes, money, needs, mood, memories, opinion of the player, what they are doing now and where.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Resident id. Minimum 0. |
+| `entity` | integer | no | Or the id of the entity standing for them. Minimum 0. |
+| `name` | string | no | Or their name (or part of it). |
+
+Returns: `resident`
+
+### `set_population`
+
+Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Simulate at all. |
+| `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
+| `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
+| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
+| `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
+| `idle_clip` | string | no | Standing clip (default idle). |
+| `events` | boolean | no | Dynamic city events on or off (default on). |
+| `event_rate` | number | no | How often events happen (default 1). Range 0 to 20. |
+
+Returns: `{settings}`
+
+### `population_stimulus`
+
+Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit("gunshot", "x,z").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What happened. |
+| `position` | array | no | [x, z] or [x, y, z] (default: the player). |
+| `intensity` | number | no | 0-1, how strong (default 0.8). Range 0 to 1. |
+| `radius` | number | no | Heard up to this far in metres (default by kind). Range 1 to 5000. |
+| `by` | string | no | Who did it: "player" (changes the player's reputation), a resident id, or nothing. |
+
+Returns: `{queued, threat, someone_hurt, feeling}`
+
+### `reputation`
+
+What residents think of the player, overall and per district: average opinion (-1 to 1), standing (feared, distrusted, unknown, liked, admired), how many remember something the player did, how many are hostile, and what crowds did recently. Opinions change with what people see and with gossip between friends.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `district` | string | no | Only districts whose name contains this. |
+
+Returns: `{opinion, standing, know_of_player, residents, districts, recent}`
+
+### `city_events`
+
+Dynamic city events going on now and the last ones that ended: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the day, building work, rain clearing the streets, traffic accidents and emergency responses. Events also come as city_event_started / city_event_ended / emergency_response from poll_events.
+
+No parameters.
+
+Returns: `{active, recent, holiday_today, enabled, rate}`
+
+### `trigger_event`
+
+Start a city event now, at the nearest fitting place to a position (default: the player): argument, performance, match, celebration (a parade), fireworks, closure, construction, accident or fire. Accidents and fires bring the nearest on-duty police, paramedics and firefighters.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What kind of event. |
+| `position` | array | no | [x, z] (default: the player). |
+| `hours` | number | no | How long it lasts (default by kind). Range 0.05 to 48. |
+
+Returns: `{id, kind, label, at, people, hours}`
+
+### `clear_population`
+
+Remove residents: those of one plan or city, or everyone.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | Plan or city name (default: everyone). |
+
+Returns: `{removed, residents}`
+
 ## destruction
 
 ### `set_destruction`
@@ -1335,6 +1461,8 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `tuning` | any | no | A saved tuning's name (tunings/<name>.json) or a tuning object (see vehicle_tune). |
+| `lights` | object | no | Light switches to start with: {headlights, indicator, hazards, fog}. |
 | `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
 | `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
@@ -1369,6 +1497,14 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off. |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `pitch` | number | no | Aircraft profile: elevator, -1 (nose down) to 1 (nose up). Range -1 to 1. |
+| `roll` | number | no | Aircraft profile: ailerons, -1 (roll left) to 1 (roll right). Range -1 to 1. |
+| `yaw` | number | no | Aircraft profile: rudder, -1 (left) to 1 (right). Range -1 to 1. |
 
 Returns: `{id, controls}`
 
@@ -1424,6 +1560,104 @@ The active vehicle physics profile and every profile with its settings.
 
 No parameters.
 
+### `vehicle_tune`
+
+Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redline, rev limiter, inertia, tcs), gearbox (ratios, reverse, final drive, shift points, auto/manual), suspension per axle (spring rate, bump and rebound damping, ride height, anti-roll), tyres (compound, grip, pressures), brakes (torque, front bias, parking, ABS), aero (Cd, frontal area, downforce front/rear), ballast, damage zones, paint, engine sound curves, boat and aircraft profiles, and jbeam vars. Fields merge into the vehicle's current tuning (null clears one); everything applies live except vars, which assemble the vehicle again in place, and paint, which redraws it. See docs/VEHICLE_EDITOR.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
+| `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
+| `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |
+| `brakes` | object | no | {torque_nm (all wheels together), bias_front 0..1, parking_torque_nm, abs} |
+| `aero` | object | no | {drag_coefficient, frontal_area m2, downforce_front, downforce_rear (N at 100 km/h), body_aero_scale} |
+| `ballast` | array | no | [{mass_kg, position: [x, y, z] car frame (x right, y up, z back), name}] |
+| `damage` | object | no | {zones: {front\|rear\|left\|right\|roof\|underbody: {deform, strength}}} multipliers |
+| `paint` | object | no | {preset (tuning_options lists them), slots: [{color '#rrggbb', metallic, roughness, clearcoat}]} |
+| `sound` | object | no | Engine sound curves: {cylinders, volume, pitch, layers: [{name, order, gain: [[rpm, gain]], load, roughness}], exhaust, crackle, intake} |
+| `water` | object | no | Boat profile: {buoyancy, hull_drag, lateral_drag, propeller_thrust, rudder}; null removes it |
+| `aircraft` | object | no | Aircraft profile: {wing_area, lift_slope, cl0, cl_max, cd0, induced, thrust, pitch_authority, roll_authority, yaw_authority}; null removes it |
+| `vars` | object | no | jbeam variables, e.g. {"$spring_F": 90000}: the vehicle is assembled again in place |
+| `description` | string | no | A note kept with the tuning. |
+| `load` | string | no | Start from this saved tuning (tunings/<name>.json) instead of the current one. |
+| `replace` | boolean | no | Start from nothing (the mod's values) instead of the current tuning. |
+| `rebuild` | boolean | no | Assemble again now when vars changed (default true). |
+
+Returns: `{id, applied, warnings, rebuilt?, needs_rebuild?, repaint_ms?, tuning, derived}`
+
+### `vehicle_tuning`
+
+A vehicle's tuning: the overlay it has, the effective values, the mod's imported values alongside, derived numbers (power and torque peaks, top speed per gear, 0-100 km/h estimate, mass, weight distribution, centre of mass), what was found (axles, springs, dampers, anti-roll bars, damage-zone beams, lamps, animated props) and the jbeam variables with their ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{tuning, effective, imported, derived, found, variables}`
+
+### `save_tuning`
+
+Save a vehicle's tuning (or a given tuning object) as tunings/<name>.json, to load onto any vehicle with vehicle_tune {load} or vehicle_spawn {tuning: name}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | 1-64 letters, digits, '-' or '_'. |
+| `id` | integer | no | Vehicle whose tuning to save (default: the one driven, or the only one). |
+| `tuning` | object | no | A tuning object to save instead. |
+| `description` | string | no | A note kept with it. |
+
+Returns: `{name, path, tuning}`
+
+### `list_tunings`
+
+The saved tunings in the tunings folder, with the sections each sets.
+
+No parameters.
+
+Returns: `{dir, tunings: [{name, description, sections}]}`
+
+### `delete_tuning`
+
+Delete a saved tuning.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Tuning name. |
+
+### `tuning_options`
+
+What a tuning can hold: sections, tyre compounds, paint presets, damage zones, light functions, the car frame, and the default sound, boat and aircraft profiles.
+
+No parameters.
+
+### `vehicle_lights`
+
+Switch a vehicle's lights: headlights (off, parking, low, high), high beam, indicators (left, right, off; they blink and cancel themselves after the turn), hazards, fog lights. Brake and reverse lights follow the car. Lit lamps glow and cast real light. The same fields work in vehicle_control.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `headlights` | any | no | off, parking, low, high, or true/false. |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off (or -1, 0, 1). |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `auto_cancel` | boolean | no | Indicators switch off when the steering comes back (default true). |
+
+Returns: `{id, lights, lamps}`
+
+### `vehicle_seats`
+
+Seats and the ways in, for animating characters getting in and out: per seat the hip point, head, feet, pedals and steering wheel (driver), its door (hinge, handle, back edge, swing), where to stand outside and an approach point clear of the door, in the car frame (x right, y up, z back from the reference node) and the world (site) frame. Found from the mod's seat and door node groups and props, with fallbacks from the body's size; notes say which.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{driver_side, ground_y, seats, doors, notes, world: {forward, up, heading, seats, doors}, car_frame}`
+
 ### `vehicle_levels`
 
 Vehicle simulation levels: full (soft body), rigid (one rigid body with suspension, tyres and drivetrain), light (kinematic car on a path) and abstract (route position only, not drawn). Shows how many vehicles are at each level, why, the CPU cost per level and per car, and recent car-to-car collisions; any parameter changes the level policy (saved with scenes as part of the vehicle physics).
@@ -1473,6 +1707,330 @@ Give a vehicle a route to drive: a polyline with speed limits and a cruising spe
 | `clear` | boolean | no | Remove the path. |
 
 Returns: `{id, length_m, progress_m, target_speed_ms, level, autopilot}`
+
+## roads
+
+### `road_network_build`
+
+Build the lane-level road network from an architect settlement plan, road polylines and/or the navigation roads: junctions where roads meet or cross, lanes by direction, connectors for every allowed turn, conflicts, control (signals, stop/yield signs, roundabouts, interchange ramps), sidewalks, crossings and parking. Replaces this body's network, draws markings and signal heads, and gives navigation the roads and sidewalks. See docs/ROADS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
+| `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
+| `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
+| `left_hand` | boolean | no | Left-hand traffic (default false). |
+| `signals` | boolean | no | Allow traffic signals and stop signs (default true; false for pre-modern settlements). |
+| `parking` | boolean | no | Kerbside and lot parking (default true). |
+| `yellow_centre` | boolean | no | North American double yellow centre lines. |
+| `draw` | boolean | no | Draw markings and signal heads (default true). |
+| `nav` | boolean | no | Send roads, sidewalks and crossings to navigation (default true). |
+
+Returns: `{from, stats: {roads, junctions, intersections, lanes, lane_km, connectors, conflicts, signals, crossings, parking_spaces, ...}, build_ms, report, check, nav, drawn}`
+
+### `road_network_info`
+
+The road network: counts, or one junction (legs, connectors with their signal state, banned turns, crossings, signal plan), one road (profile, lanes), one lane (with its polyline), the lane nearest a point, or lists of junctions and roads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `near` | [number, number] | no | [x, z]: the nearest lane. |
+| `list` | boolean | no | List junctions (not continuations) and roads. |
+
+### `create_intersection`
+
+Make a junction at a point on a road (or where two roads cross): the road is split there and the junction gets lanes, connectors and control. An existing junction within 4 m is reused (and its control set).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | X of the point. |
+| `z` | number | yes | Z of the point. |
+| `control` | string | no | Force the control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+
+Returns: `{junction, rebuilt, drawn, nav, check_ok}`
+
+### `move_intersection`
+
+Move a junction. The roads meeting there bend to follow and are rebuilt with their lanes, connectors, signals, crossings, parking, markings and navigation; only the junction, its neighbours and their roads are rebuilt.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `x` | number | no | New X. |
+| `z` | number | no | New Z. |
+| `by` | [number, number] | no | Move by [dx, dz] instead. |
+| `drape` | boolean | no | Re-drape the moved stretches on the ground (default true). |
+
+Returns: `{junction, moved_to, rebuilt: {junctions, roads, of_junctions, of_roads, ms}, drawn, nav, check_ok}`
+
+### `add_road`
+
+Add a road between two junctions or points (a point on a road splits it into a junction; elsewhere a dead end), with the class and cross-section given. Rebuilds the ends incrementally.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | any | yes | Junction id or [x, z]. |
+| `to` | any | yes | Junction id or [x, z]. |
+| `via` | array | no | Points [[x, z], ...] in between. |
+| `class` | string | no | motorway, highway, main, avenue, street (default), lane, track or path. |
+| `lanes` | integer | no | Total traffic lanes. Range 0 to 16. |
+| `oneway` | boolean | no | One way from 'from' to 'to'. |
+| `speed_kmh` | number | no | Speed limit. Range 5 to 250. |
+| `sidewalk_m` | number | no | Sidewalk width each side. Range 0 to 10. |
+| `parking` | boolean | no | Kerbside parking. |
+| `name` | string | no | Name. |
+
+Returns: `{road, rebuilt, drawn, nav, check_ok}`
+
+### `remove_road`
+
+Remove a road from the network (junctions left with no road go too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | yes | Road id. Minimum 0. |
+
+### `set_signal`
+
+Set how a junction is controlled and its signal timing: control (signal, stop, yield, all_way_stop, roundabout, none), fixed or actuated mode, cycle, greens per phase, offset, yellow, all-red, protected turns, an exclusive pedestrian phase. Or coordinate a corridor with green_wave. Settings survive rebuilds and are saved.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `control` | string | no | Junction control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+| `mode` | string | no | fixed or actuated. One of: fixed, actuated. |
+| `cycle_s` | number | no | Cycle length; greens are scaled to fit. Range 10 to 300. |
+| `greens` | array | no | Green seconds per phase, in order (signal_timing lists the phases). |
+| `offset_s` | number | no | Offset of the cycle (green waves). Range 0 to 300. |
+| `yellow_s` | number | no | Yellow time. Range 2 to 8. |
+| `all_red_s` | number | no | All-red time. Range 0 to 6. |
+| `protected_turns` | boolean | no | Separate protected phases for turns across traffic. |
+| `pedestrian_phase` | boolean | no | An exclusive phase when only people cross. |
+| `min_green_s` | number | no | Actuated: shortest green. Range 1 to 120. |
+| `max_green_s` | number | no | Actuated: longest green. Range 1 to 300. |
+| `gap_s` | number | no | Actuated: a phase ends when nobody has called for this long. Range 0.5 to 30. |
+| `reset` | boolean | no | Back to the planned timing. |
+| `green_wave` | object | no | {junctions: [ids in order], speed_kmh}: one common cycle and offsets so platoons meet green. |
+
+Returns: `{rebuilt, signal: {mode, cycle_s, offset_s, phases}, control} | {green_wave}`
+
+### `signal_timing`
+
+A signalled junction's phases and what every connector and crossing shows now (or at time t), plus any conflicting greens (should be none).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `t` | number | no | Simulation time in seconds (default now). |
+
+### `close_road`
+
+Close a road, one lane or a junction, now or for a time window. Routing and the connectors offered to traffic respect it; emergency vehicles ignore closures that are not physical.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `from_s` | number | no | Window start, simulation seconds (default now when a window is given). |
+| `to_s` | number | no | Window end, simulation seconds. |
+| `seconds` | number | no | Window length from its start (default 3600 when from_s is given). Minimum 0. |
+| `physical` | boolean | no | Blocked for everyone, emergency vehicles too (a collapse or crash). |
+| `reason` | string | no | Why (roadworks, event, crash...). |
+
+Returns: `{closure, target, window, physical, now}`
+
+### `reopen_road`
+
+Lift a closure by id, every closure of a road, lane or junction, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Closure id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `all` | boolean | no | Every closure. |
+
+### `add_parking`
+
+Add a parking lot: bays (perpendicular, or angled at 60 degrees) along aisles, kept clear of lanes and kerbside bays, entered from the nearest lane.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | Centre X. |
+| `z` | number | yes | Centre Z. |
+| `width` | number | no | Size along the aisles, metres (default 40). Range 8 to 1000. |
+| `depth` | number | no | Size across the aisles (default 32). Range 8 to 1000. |
+| `angle_deg` | number | no | Direction of the aisles: they run along (cos a, -sin a), 0 = east, 90 = north. Range -360 to 360. |
+| `kind` | string | no | perpendicular (default) or angled. One of: perpendicular, angled. |
+| `name` | string | no | Name. |
+
+Returns: `{lot, spaces, entry_lane, entry, drawn}`
+
+### `list_parking`
+
+Parking spaces (kerbside and in lots) near a point or everywhere, with pose, size, the lane to leave and whether each is taken.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Near this X. |
+| `z` | number | no | Near this Z. |
+| `radius` | number | no | Search radius (default 150). Minimum 1. |
+| `free_only` | boolean | no | Only free spaces. |
+| `limit` | integer | no | Most spaces to list (default 50). Range 1 to 5000. |
+
+### `route_vehicle`
+
+Lane-level route for a vehicle: A* over lanes and connectors with turn costs, stop and give-way delays, waits at red lights (read at the times the car gets there), lane changes and closures. emergency: may pass red lights, ignores non-physical closures, uses the opposing lane past a physical lane closure.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | [number, number] | no | [x, z] start (default the player). |
+| `to` | [number, number] | yes | [x, z] destination. |
+| `heading_deg` | number | no | Heading at the start (picks the side of the road): 0 north, 90 east. |
+| `emergency` | boolean | no | Emergency vehicle rules. |
+| `depart` | number | no | Departure time, simulation seconds (default now). |
+| `show` | boolean | no | Mark the route with spheres. |
+
+Returns: `{length_m, time_s, red_lights_passed, signal_wait_s, lanes, steps, points}`
+
+### `set_traffic_density`
+
+Traffic density in vehicles per hour per lane: a class's 24 hourly values or its peak (scaled over a typical day), a scale for everything, or a multiplier for an area. Signal splits follow.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `class` | string | no | motorway, highway, main, street, lane, track. |
+| `hourly` | array | no | 24 values for hours 0-23. |
+| `peak` | number | no | Peak value; the day follows a typical two-peak shape. Minimum 0. |
+| `scale` | number | no | Multiplier for everything (or for the area). Minimum 0. |
+| `area` | object | no | {center: [x, z], radius, scale, class?}: a multiplier inside a circle. |
+| `reset` | boolean | no | Back to the defaults. |
+
+### `road_network_check`
+
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+
+No parameters.
+
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+
+### `set_turn_rule`
+
+Allow or ban every movement from one road to another at a junction (a turn restriction, or allowing a U-turn the defaults ban).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `from_road` | integer | yes | Road traffic comes from. Minimum 0. |
+| `to_road` | integer | yes | Road traffic goes to. Minimum 0. |
+| `allow` | boolean | no | true allows, false bans (default). |
+
+### `road_network_clear`
+
+Remove this body's road network, its markings and signal heads, and its roads and walkways from navigation.
+
+No parameters.
+
+## traffic
+
+### `traffic_start`
+
+Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `center` | array | no | Centre of the area [x, z] (default: the whole network, or round the player when only radius is given). |
+| `radius` | number | no | Radius of the area, m (default 500 with center). Range 10 to 100000. |
+| `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
+| `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `{started, cars, target_on_road, spawned, state}`
+
+### `traffic_stop`
+
+Stop the traffic on this body: every traffic car is removed and its parking spaces are freed.
+
+No parameters.
+
+Returns: `{stopped, cars_removed}`
+
+### `traffic_state`
+
+How traffic is doing: cars per simulation level (full, rigid, light, abstract), driving, parked, crashed, pulled over, mean speed, trips done, junction entries, lane changes, overtakes, the most congested roads, violations (red lights, speeding, wrong way, collisions) and CPU ms per frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roads` | integer | no | How many of the most congested roads to list (default 10). |
+| `violations` | integer | no | How many recent violations to list (default 20). |
+
+Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}`
+
+### `set_traffic`
+
+Change the running traffic's settings: density, car limits, personality mix, parking, hour, level radii. Cars come and go over the next seconds to meet a new density.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `same as traffic_state`
+
+### `dispatch_emergency`
+
+Send an emergency vehicle (a white van with flashing hazards) along the emergency route to a place. The cars ahead pull over to the kerb and stop until it has passed; it passes red lights slowly once cross traffic has stopped. It stays a minute at the destination.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `to` | array | no | Destination [x, z] (default: the player). |
+| `from` | array | no | Where it starts [x, z] (default: a road about 300 m from the destination). |
+
+Returns: `{id, from, to}`
+
+### `traffic_car`
+
+One traffic car's driver state: personality and its parameters, simulation level, where it is (lane or connector, distance, lateral offset), speed and desired speed, the car ahead and the gap, what it is doing and why (decision), its next turn and the light, the roads still to take, destination, lights, violations.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id (default: the one nearest the player). |
+
+Returns: `{id, body, personality, emergency, state, level, fleet_vehicle, position, on, s, lateral, speed_ms, desired_ms, accel, leader, gap_m, decision, next_turn, granted, route_roads, destination, indicator, brake_lights, hazards, pulling_over_for, overtaking, params, waiting_s, violations}`
+
+### `traffic_incident`
+
+Make a traffic car break down or crash where it is: it stops with its hazards on for a while and the traffic behind queues, changes lane or overtakes round it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id. |
+| `at` | array | no | Or: the driving car nearest this point [x, z]. |
+| `seconds` | number | no | How long it stays (default 180). Range 1 to 36000. |
+
+Returns: `{crashed, seconds}`
 
 ## saves
 

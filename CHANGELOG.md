@@ -17,6 +17,50 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Blend shapes (glTF morph targets): clips that animate them play, and `set_morph_weights {id, weights:
   {"smile": 1}}` sets them by hand (facial expressions); `list_animations` and `animation_state` list them.
 
+### Vehicles, roads and traffic
+- **Car-to-car collisions** in the soft-body system: every collision node against the other car's collision
+  triangles at each 2000 Hz step, equal and opposite impulses, friction; both cars dent. Cars that may touch are
+  stepped together in islands, islands in parallel. Event `vehicle_collision`.
+- **Four simulation levels** (full soft body, rigid, light, abstract) with a distance and budget policy, hysteresis,
+  and seamless switches that keep dents, pose and speed. Built-in procedural sedans, hatchbacks and vans for traffic
+  without mods. Tools `vehicle_levels`, `set_vehicle_level`, `vehicle_path`; event `vehicle_level`; console
+  `carlevels`, `carlevel`, `trafficloop`. See docs/VEHICLES.md.
+- **Vehicle editor back end:** a sparse JSON tuning overlay applied live (torque curve, limits, gears, final drive,
+  per-axle springs, dampers and anti-roll mapped onto the mod's jbeam beams, tyre compounds, brakes and ABS, aero,
+  ballast, damage zones, paint slots, water and aircraft profiles) with derived numbers; named tunings in `tunings/`
+  saved with scenes; working lights and indicators that glow and cast light; dashboard gauges and moving needles and
+  steering wheel; seat, door and pedal positions for characters. Tools `vehicle_tune`, `vehicle_tuning`,
+  `save_tuning`, `list_tunings`, `delete_tuning`, `tuning_options`, `vehicle_lights`, `vehicle_seats`; keys L,
+  comma, period, slash. See docs/VEHICLE_EDITOR.md.
+- **Lane-level road network** (`src/roadnet`): lanes, junctions with connectors per movement, conflicts and
+  priority, signals (fixed and actuated, protected and permissive turns, pedestrian phases, green waves), stop and
+  yield signs, roundabouts, crossings and a sidewalk graph for walkers, kerbside and lot parking, motorway ramps,
+  bridges and tunnels, closures with time windows, density by hour, lane-level routing with an emergency mode,
+  incremental editing, painted markings and signal heads. 17 tools in a new "roads" category; scenes gain `roads`.
+  See docs/ROADS.md.
+- **Traffic AI** (`src/traffic`): IDM car following, MOBIL lane changes and overtaking, five driver personalities,
+  signal, sign, give-way and roundabout rules with conflict-point booking and box clear, pedestrians, crashes and
+  queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
+  near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
+  `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+### Living population: residents, daily life, reactions and city events
+- `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
+  households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
+  coworkers, personalities, likes, money, needs, moods, memories and an opinion of the player.
+- Residents live by themselves: each picks the next activity (sleep, work, school, meals, shopping, friends, bars,
+  parks, worship, errands) by weighing needs, character, hours, money and what is open; trips take real walking or
+  driving time. Rain keeps them out of parks.
+- Four levels of detail by distance: entities with pathfinding and perception near the player, simple walkers in
+  the neighbourhood, schedules only further away, bulk updates beyond 4 km. Saved with scenes and save games.
+- They see (field of view, shorter at night) and hear (by kind, muffled indoors) gunfire, explosions, fights,
+  crashes, the player's reckless driving and anything a game reports (`population_stimulus`, or `emit` from
+  scripts), and react through a behaviour tree: flee, watch, help or enjoy; serious things are reported.
+- `reputation`: what people think of the player, per district; friends pass it on.
+- City events: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the
+  day, building work, rain emptying the streets, rush-hour accidents, and emergency responses by the nearest
+  on-duty police, paramedics and firefighters. `city_events`, `trigger_event`.
+- NPCs step aside early for each other, the player, vehicles and moving objects (predictive avoidance).
+- Guide: docs/POPULATION.md.
 ### Autbot Studio fixes from the first real-window test
 - A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
 - The inspector's transform fields follow a gizmo drag live.
@@ -155,6 +199,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+### Terrain edits without the 128 limit
+- Up to 65,536 terrain edits (was 128). Edits are kept in a spatial hash grid (64 m cells, 1024 m cells for big
+  ones) on the CPU and the GPU, so a height query only visits the edits that can reach it: a town can use a flatten
+  per plot and a string of them along each road. The ground is the same, to the bit, as before for the same edits.
+- Adding edits one at a time is cheap (a `batch` of 5,000 `edit_terrain` calls), loading a scene with 10,000 edits
+  takes milliseconds, and `undo_terrain` works as before.
+- Cirque lakes and volcanoes have their own places in the GPU buffer and are no longer limited by the number of
+  edits. See docs/TERRAIN_EDITS.md.
 
 ### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
 - Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player

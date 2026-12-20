@@ -1759,7 +1759,7 @@ mod tests {
             let a = rng.next() * std::f64::consts::TAU;
             let s = (1.0 - z * z).sqrt();
             let dir = DVec3::new(s * a.cos(), z, s * a.sin());
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             if h < body.sea_level {
                 continue;
             }
@@ -1806,7 +1806,7 @@ mod tests {
         assert_eq!(ca.lut, cb.lut);
         let dir = DVec3::new(0.3, 0.5, -0.8).normalize();
         let p = WPos::from_d(dir * a.radius);
-        let h = a.height_dir(dir, &[]);
+        let h = a.height_dir(dir, crate::procgen::Stamps::none());
         assert_eq!(ca.point(&a, p, dir.as_vec3(), h), cb.point(&b2, p, dir.as_vec3(), h));
         assert_eq!(a.biome_name(p, dir.as_vec3(), h, 0.0), b2.biome_name(p, dir.as_vec3(), h, 0.0));
         // another seed gives another planet
@@ -1816,7 +1816,7 @@ mod tests {
         for _ in 0..200 {
             let d = DVec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5).normalize();
             let p = WPos::from_d(d * a.radius);
-            if a.biome_name(p, d.as_vec3(), a.height_dir(d, &[]), 0.0) != c.biome_name(p, d.as_vec3(), c.height_dir(d, &[]), 0.0) {
+            if a.biome_name(p, d.as_vec3(), a.height_dir(d, crate::procgen::Stamps::none()), 0.0) != c.biome_name(p, d.as_vec3(), c.height_dir(d, crate::procgen::Stamps::none()), 0.0) {
                 differ += 1;
             }
         }
@@ -1864,7 +1864,7 @@ mod tests {
             for ix in -n..=n {
                 let (x, z) = (ix as f64 * step, iz as f64 * step);
                 let dir = site.dir(x, z);
-                let h = body.height_dir(dir, &[]);
+                let h = body.height_dir(dir, crate::procgen::Stamps::none());
                 if body.has_water && h < body.sea_level {
                     continue;
                 }
@@ -1925,7 +1925,7 @@ mod tests {
         let site = crate::universe::Site::new(0, 320_000.0, SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1]);
         let at = |c: &Climate, body: &BodyData, x: f64, z: f64| {
             let dir = site.dir(x, z);
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             c.point(body, WPos::from_d(dir * body.radius), dir.as_vec3(), h)
         };
         for i in 0..400 {
@@ -1944,7 +1944,7 @@ mod tests {
             if dir.dot(site.up) > (90_000.0f64 / 320_000.0).cos() {
                 continue;
             }
-            let h = home.height_dir(dir, &[]);
+            let h = home.height_dir(dir, crate::procgen::Stamps::none());
             if h < home.sea_level {
                 continue;
             }
@@ -1980,7 +1980,7 @@ mod tests {
         for i in 0..3000 {
             let (ang, r) = (i as f64 * 2.399, 5_500.0 * ((i as f64 + 0.5) / 3000.0).sqrt());
             let dir = site.dir(r * ang.cos(), r * ang.sin());
-            assert_eq!(a.height_water_dir(dir, &[]), b.height_water_dir(dir, &[]), "changed {r:.0} m from the spawn");
+            assert_eq!(a.height_water_dir(dir, crate::procgen::Stamps::none()), b.height_water_dir(dir, crate::procgen::Stamps::none()), "changed {r:.0} m from the spawn");
         }
         let (mut land, mut n) = (0.0, 0.0);
         let mut rng = procgen::Rng::new(3);
@@ -1989,7 +1989,7 @@ mod tests {
             let ang = rng.next() * std::f64::consts::TAU;
             let s = (1.0 - z * z).sqrt();
             n += 1.0;
-            if b.height_dir(DVec3::new(s * ang.cos(), z, s * ang.sin()), &[]) >= b.sea_level { land += 1.0; }
+            if b.height_dir(DVec3::new(s * ang.cos(), z, s * ang.sin()), crate::procgen::Stamps::none()) >= b.sea_level { land += 1.0; }
         }
         assert!((0.26..0.36).contains(&(land / n)), "land {:.3}", land / n);
     }
@@ -2057,7 +2057,7 @@ mod tests {
             let a = rng.next() * std::f64::consts::TAU;
             let sn = (1.0 - z * z).sqrt();
             let dir = DVec3::new(sn * a.cos(), z, sn * a.sin());
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             if h < body.sea_level {
                 continue;
             }
@@ -2150,11 +2150,11 @@ mod tests {
             let a = rng.next() * std::f64::consts::TAU;
             let sn = (1.0 - z * z).sqrt();
             let dir = DVec3::new(sn * a.cos(), z, sn * a.sin());
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             if h < body.sea_level + 0.6 {
                 continue;
             }
-            let nrm = body.normal_dir(dir, &[], 2.0);
+            let nrm = body.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
             let slope = 1.0 - nrm.dot(dir.as_vec3());
             let name = body.biome_name(WPos::from_d(dir * body.radius), dir.as_vec3(), h, slope);
             if slope > 0.03 {
@@ -2183,7 +2183,7 @@ mod tests {
                     return true;
                 }
                 let d2 = (dir + t.as_dvec3() * (r * far / body.radius)).normalize();
-                let h2 = body.height_dir(d2, &[]);
+                let h2 = body.height_dir(d2, crate::procgen::Stamps::none());
                 h2 > body.sea_level - if coastal { 3.0 } else { 0.0 } && (coastal || body.biome_name(WPos::from_d(d2 * body.radius), d2.as_vec3(), h2, 0.0) == name)
             });
             if same {
@@ -2291,7 +2291,7 @@ mod tests {
             let z = rng.next() * 2.0 - 1.0;
             let a = rng.next() * std::f64::consts::TAU;
             let dir = DVec3::new((1.0 - z * z).sqrt() * a.cos(), z, (1.0 - z * z).sqrt() * a.sin());
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             if h < body.sea_level {
                 continue;
             }
@@ -2385,7 +2385,7 @@ mod showcase_probe {
             for ix in -40..=40 {
                 let (x, z) = (ix as f64 * 150.0, iz as f64 * 150.0);
                 let dir = site.dir(x, z);
-                let h = body.height_dir(dir, &[]);
+                let h = body.height_dir(dir, crate::procgen::Stamps::none());
                 if h < body.sea_level + 4.0 || x.hypot(z) < 500.0 {
                     continue;
                 }
@@ -2394,7 +2394,7 @@ mod showcase_probe {
                 let name = BIOMES[c.zonal_at(cp)].name;
                 let ok = [(300.0, 0.0), (-300.0, 0.0), (0.0, 300.0), (0.0, -300.0)].iter().all(|(dx, dz)| {
                     let d2 = site.dir(x + dx, z + dz);
-                    let h2 = body.height_dir(d2, &[]);
+                    let h2 = body.height_dir(d2, crate::procgen::Stamps::none());
                     h2 > body.sea_level + 2.0 && (h2 - h).abs() < 25.0 && BIOMES[c.zonal_at(c.point(&body, WPos::from_d(d2 * body.radius), d2.as_vec3(), h2))].name == name
                 });
                 if ok {
@@ -2428,7 +2428,7 @@ mod showcase_probe {
             let (lat, lon) = (rng.next() * 30.0 - 15.0, rng.next() * 360.0 - 180.0);
             let site = crate::universe::Site::new(0, body.radius, lat, lon);
             let d0 = site.dir(0.0, 0.0);
-            let h0 = body.height_dir(d0, &[]);
+            let h0 = body.height_dir(d0, crate::procgen::Stamps::none());
             if h0 < body.sea_level + 15.0 {
                 continue;
             }
@@ -2463,12 +2463,12 @@ mod showcase_probe {
                 let x = (i as f64 / n as f64 * 2.0 - 1.0) * km * 1000.0;
                 let z = (j as f64 / n as f64 * 2.0 - 1.0) * km * 1000.0;
                 let dir = site.dir(x, z);
-                let h = body.height_dir(dir, &[]);
+                let h = body.height_dir(dir, crate::procgen::Stamps::none());
                 let col = if h < body.sea_level {
                     [30u8, 60, 120]
                 } else {
                     let up = dir.as_vec3();
-                    let nrm = body.normal_dir(dir, &[], 30.0);
+                    let nrm = body.normal_dir(dir, crate::procgen::Stamps::none(), 30.0);
                     let slope = 1.0 - nrm.dot(up);
                     let cp = c.point(&body, WPos::from_d(dir * body.radius), up, h);
                     let alt = (h - body.sea_level).max(0.0);
@@ -2498,7 +2498,7 @@ mod showcase_probe {
             let r = (1.0 - z * z).sqrt();
             let dir = DVec3::new(r * a.cos(), z, r * a.sin());
             if dir.dot(site.up) > (90_000.0f64 / 320_000.0).cos() { continue; }
-            let h = body.height_dir(dir, &[]);
+            let h = body.height_dir(dir, crate::procgen::Stamps::none());
             if h < body.sea_level { continue; }
             let cp = c.point(&body, WPos::from_d(dir * body.radius), dir.as_vec3(), h);
             hist[((cp.moist * 8.0) as usize).min(7)][((cp.temp * 8.0) as usize).min(7)] += 1;
@@ -2529,7 +2529,7 @@ mod showcase_probe {
             DVec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin())
         };
         let mut hts = vec![0.0f32; w * h];
-        for j in 0..h { for i in 0..w { hts[j * w + i] = body.height_dir(dir_of(i, j), &[]); } }
+        for j in 0..h { for i in 0..w { hts[j * w + i] = body.height_dir(dir_of(i, j), crate::procgen::Stamps::none()); } }
         let wet: Vec<bool> = hts.iter().map(|&v| v < body.sea_level).collect();
         // water components (4-neighbour, wrapping in longitude)
         let mut comp = vec![usize::MAX; w * h];
@@ -2620,8 +2620,8 @@ mod new_world_tests {
             for i in 0..3000 {
                 let (ang, r) = (i as f64 * 2.399, HOME_KEEP * ((i as f64 + 0.5) / 3000.0).sqrt());
                 let dir = site.dir(r * ang.cos(), r * ang.sin());
-                let (h, wl) = b.height_water_dir(dir, &[]);
-                assert_eq!((h, wl), a.height_water_dir(dir, &[]), "seed {seed}: the land changed {r:.0} m from the spawn");
+                let (h, wl) = b.height_water_dir(dir, crate::procgen::Stamps::none());
+                assert_eq!((h, wl), a.height_water_dir(dir, crate::procgen::Stamps::none()), "seed {seed}: the land changed {r:.0} m from the spawn");
                 if r < 6000.0 && h > b.sea_level + 3.0 {
                     *near.entry(b.biome_name(procgen::WPos::from_d(dir * b.radius), dir.as_vec3(), h, 0.0)).or_default() += 1.0;
                 }
@@ -2637,8 +2637,8 @@ mod new_world_tests {
                 let ang = rng.next() * std::f64::consts::TAU;
                 let s = (1.0 - z * z).sqrt();
                 let dir = DVec3::new(s * ang.cos(), z, s * ang.sin());
-                let h = b.height_dir(dir, &[]);
-                land_old += (a.height_dir(dir, &[]) >= a.sea_level) as i32 as f32;
+                let h = b.height_dir(dir, crate::procgen::Stamps::none());
+                land_old += (a.height_dir(dir, crate::procgen::Stamps::none()) >= a.sea_level) as i32 as f32;
                 if h >= b.sea_level {
                     land += 1.0;
                     *far.entry(b.biome_name(procgen::WPos::from_d(dir * b.radius), dir.as_vec3(), h, 0.0)).or_default() += 1.0;

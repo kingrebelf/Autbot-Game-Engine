@@ -960,7 +960,7 @@ pub fn land_sample(body: &BodyData, n: usize, seed: u64) -> Vec<DVec3> {
         let a = rng.next() * std::f64::consts::TAU;
         let s = (1.0 - z * z).sqrt();
         let dir = DVec3::new(s * a.cos(), z, s * a.sin());
-        if !body.has_water || body.height_dir(dir, &[]) >= body.sea_level {
+        if !body.has_water || body.height_dir(dir, crate::procgen::Stamps::none()) >= body.sea_level {
             out.push(dir);
         }
     }
@@ -969,7 +969,7 @@ pub fn land_sample(body: &BodyData, n: usize, seed: u64) -> Vec<DVec3> {
 
 /// Slope of the ground as a tangent (rise over run), measured over 1 m like `query_terrain`.
 pub fn slope_tan(body: &BodyData, dir: DVec3) -> f32 {
-    let c = body.normal_dir(dir, &[], 1.0).dot(dir.as_vec3()).clamp(1.0e-4, 1.0);
+    let c = body.normal_dir(dir, crate::procgen::Stamps::none(), 1.0).dot(dir.as_vec3()).clamp(1.0e-4, 1.0);
     (1.0 - c * c).sqrt() / c
 }
 
@@ -1184,7 +1184,7 @@ mod tests {
     fn height_hash(body: &BodyData, n: usize) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for d in dirs(n, 0x60_1d) {
-            hash = (hash ^ body.height_dir(d, &[]).to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            hash = (hash ^ body.height_dir(d, crate::procgen::Stamps::none()).to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
         }
         hash
     }
@@ -1201,13 +1201,13 @@ mod tests {
                 assert!(!b.shape.as_ref().unwrap().field, "{name}: the default shape needs no field");
                 assert_eq!((b.min_height, b.max_height), (plain.min_height, plain.max_height));
                 for d in dirs(400, 5) {
-                    assert_eq!(b.height_dir(d, &[]).to_bits(), plain.height_dir(d, &[]).to_bits(), "{name}");
+                    assert_eq!(b.height_dir(d, crate::procgen::Stamps::none()).to_bits(), plain.height_dir(d, crate::procgen::Stamps::none()).to_bits(), "{name}");
                 }
             }
         }
         let (plain, b) = (planet("earthlike", 42, None, true), planet("earthlike", 42, Some(json!("default")), true));
         for d in dirs(400, 6) {
-            assert_eq!(b.height_dir(d, &[]).to_bits(), plain.height_dir(d, &[]).to_bits());
+            assert_eq!(b.height_dir(d, crate::procgen::Stamps::none()).to_bits(), plain.height_dir(d, crate::procgen::Stamps::none()).to_bits());
         }
         // Hashes of 3000 heights per planet, printed by the same function built into the code as it
         // was before the shape knobs (commit 6e6ba44). Bit-exact, so only checked where they were
@@ -1237,7 +1237,7 @@ mod tests {
         // relief scales every height about sea level
         let half = earth(Some(json!({"relief": 0.5})), false);
         for d in dirs(300, 7) {
-            let (a, b) = (plain.height_dir(d, &[]), half.height_dir(d, &[]));
+            let (a, b) = (plain.height_dir(d, crate::procgen::Stamps::none()), half.height_dir(d, crate::procgen::Stamps::none()));
             assert!((b - (sea + 0.5 * (a - sea))).abs() < 0.02, "relief 0.5: {a} -> {b}");
         }
         let (def, gentle, dramatic, flat) = (slopes(&plain, 3000, 11), slopes(&earth(Some(json!("gentle")), false), 3000, 11), slopes(&earth(Some(json!("dramatic")), false), 3000, 11), slopes(&earth(Some(json!("flat")), false), 3000, 11));
@@ -1255,7 +1255,7 @@ mod tests {
         // valley_depth 0 leaves no river cut: no land point is lower than without rivers (but for a river delta's
         // fan, which raises the sea bed off a river's mouth, see delta.rs)
         let dry = earth(Some(json!({"valley_depth": 0})), false);
-        assert!(dirs(300, 8).iter().all(|d| dry.height_dir(*d, &[]) >= plain.height_dir(*d, &[]) - 0.01 || plain.height_river(WPos::from_d(*d * plain.radius), d.as_vec3(), &[]).1.delta > 0.0));
+        assert!(dirs(300, 8).iter().all(|d| dry.height_dir(*d, crate::procgen::Stamps::none()) >= plain.height_dir(*d, crate::procgen::Stamps::none()) - 0.01 || plain.height_river(WPos::from_d(*d * plain.radius), d.as_vec3(), crate::procgen::Stamps::none()).1.delta > 0.0));
         // terraces: a plateau world has both more level ground and more cliffs than the default
         let mesa = slopes(&earth(Some(json!("plateau")), false), 3000, 11);
         assert!(level(&mesa) > 0.5 && pct(&mesa, 0.97) > 45.0, "plateau: level {} p97 {}", level(&mesa), pct(&mesa, 0.97));
@@ -1294,7 +1294,7 @@ mod tests {
             let (p, up) = (WPos::from_d(d * over.radius), d.as_vec3());
             let s = over.height_layers(p, up, u32::MAX);
             let q = sh.field_q(sh.field_cf(&over, p, up, s.land()));
-            let (a, b) = (plain.height_dir(d, &[]), over.height_dir(d, &[]));
+            let (a, b) = (plain.height_dir(d, crate::procgen::Stamps::none()), over.height_dir(d, crate::procgen::Stamps::none()));
             if q.rug == 1.0 && q.mtn == 1.0 && q.val == 1.0 && q.rel == 1.0 {
                 // away from the borders of the two biomes: not one bit of difference
                 assert_eq!(a.to_bits(), b.to_bits());
@@ -1321,14 +1321,14 @@ mod tests {
                 crossings += 1;
                 // 0.5 degrees are 2.8 km here: steps of about 2 m. The multipliers change slowly ...
                 let at = |i: f64| meridian(lat + 0.5 * i / 1400.0);
-                let h: Vec<f32> = (0..=1400).map(|i| over.height_dir(at(i as f64), &[])).collect();
+                let h: Vec<f32> = (0..=1400).map(|i| over.height_dir(at(i as f64), crate::procgen::Stamps::none())).collect();
                 let r: Vec<f32> = (0..=1400).map(|i| rug_at(lat + 0.5 * i as f64 / 1400.0)).collect();
                 assert!(r.windows(2).all(|w| (w[1] - w[0]).abs() < 0.02), "the ruggedness multiplier steps");
                 // ... and the ground has no step: across the biggest 2 m rise of the walk, eight
                 // quarter-metre steps each rise a fraction of it
                 let worst = (0..1400).max_by(|a, b| (h[a + 1] - h[*a]).abs().total_cmp(&(h[b + 1] - h[*b]).abs())).unwrap();
                 let rise = (h[worst + 1] - h[worst]).abs();
-                let fine: Vec<f32> = (0..=8).map(|k| over.height_dir(at(worst as f64 + k as f64 / 8.0), &[])).collect();
+                let fine: Vec<f32> = (0..=8).map(|k| over.height_dir(at(worst as f64 + k as f64 / 8.0), crate::procgen::Stamps::none())).collect();
                 let step = fine.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
                 println!("border at latitude {lat}: steepest 2 m rise {rise:.2} m, steepest 0.25 m rise inside it {step:.2} m");
                 assert!(step < rise * 0.3 + 0.05, "a step of {step} m in the ground at the biome border (latitude {lat})");
@@ -1473,7 +1473,7 @@ mod tests {
             let b = earth(Some(n.clone()), false);
             let dt = t0.elapsed().as_secs_f32();
             let s = slopes(&b, 6000, 77);
-            let hs: Vec<f32> = land_sample(&b, 6000, 77).iter().map(|d| b.height_dir(*d, &[]) - b.sea_level).collect();
+            let hs: Vec<f32> = land_sample(&b, 6000, 77).iter().map(|d| b.height_dir(*d, crate::procgen::Stamps::none()) - b.sea_level).collect();
             let mean = hs.iter().sum::<f32>() / hs.len() as f32;
             let top = hs.iter().cloned().fold(0.0f32, f32::max);
             println!("{:28} build {dt:.2}s kappa {:.2} | slope p50 {:.1} p95 {:.1} p99 {:.1} p99.9 {:.1} max {:.1} | walk30 {:.3} | land {} mean {mean:.0} m top {top:.0} m | level(<5deg) {:.2}",
@@ -1517,7 +1517,7 @@ mod tests {
             if d.y.abs() > 0.6 {
                 continue;
             }
-            let h = plain.height_dir(d, &[]);
+            let h = plain.height_dir(d, crate::procgen::Stamps::none());
             if !(55.0..140.0).contains(&h) {
                 continue;
             }
@@ -1537,7 +1537,7 @@ mod tests {
         for p in SHAPE_PRESETS {
             let u = system(1337, Some(json!(p.0)), None, Some([lat, lon]));
             let b = body_of(&u, 1337);
-            println!("{:10} walkability {:.3}, ground at the site {:.0} m", p.0, b.walkability(30.0), b.height_dir(best.1, &[]));
+            println!("{:10} walkability {:.3}, ground at the site {:.0} m", p.0, b.walkability(30.0), b.height_dir(best.1, crate::procgen::Stamps::none()));
             write(p.0, 1337, &u);
         }
         // 2. a border: the prairie level, the rest of the planet rougher than usual
@@ -1556,7 +1556,7 @@ mod tests {
                 continue;
             }
             // the levelled prairie must still be dry land, here and 1.2 km around
-            let dry = |q: DVec3| b.height_dir(q, &[]) > b.zero_level() + 20.0;
+            let dry = |q: DVec3| b.height_dir(q, crate::procgen::Stamps::none()) > b.zero_level() + 20.0;
             if !dry(d) || ![(1200.0, 0.0), (-1200.0, 0.0), (0.0, 1200.0), (0.0, -1200.0)].iter().all(|(e, n)| dry(step(d, *e, *n, b.radius))) {
                 continue;
             }
@@ -1603,7 +1603,7 @@ mod steep_probe {
             let (s, _) = b.height_layers_reg(p, up, u32::MAX, Some(&mut reg));
             let q = sh.field_q(sh.field_cf(&b, p, up, s.land()));
             let sc = (q.tcap / (sh.kappa * q.rel * (q.mtn * s.pm + q.rug * s.pr)).max(0.000001)).min(1.0);
-            println!("{deg:.1} deg: h {:.0} mtn {:.0} rug {:.1} pm {:.3} pr {:.3} sc {sc:.4} alpine {:.2} crag {:.2} river {:.2}", b.height_dir(*d, &[]), s.mtn_r, s.rug_r, s.pm, s.pr, reg[9], reg[10], reg[8]);
+            println!("{deg:.1} deg: h {:.0} mtn {:.0} rug {:.1} pm {:.3} pr {:.3} sc {sc:.4} alpine {:.2} crag {:.2} river {:.2}", b.height_dir(*d, crate::procgen::Stamps::none()), s.mtn_r, s.rug_r, s.pm, s.pr, reg[9], reg[10], reg[8]);
         }
     }
 }

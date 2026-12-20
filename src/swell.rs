@@ -279,14 +279,14 @@ mod tests {
             let (ang, r) = (hashf3(i, 0, 0, 77) as f64 * std::f64::consts::TAU, 25_000.0 * (hashf3(i, 1, 0, 77) as f64).sqrt());
             let (x, z) = (r * ang.cos(), r * ang.sin());
             let dir = site.dir(x, z);
-            let (h, rv) = d.height_river(WPos::from_d(dir * d.radius), dir.as_vec3(), &[]);
+            let (h, rv) = d.height_river(WPos::from_d(dir * d.radius), dir.as_vec3(), crate::procgen::Stamps::none());
             if rv.d < 4.0 && h < rv.wl && rv.wl > d.sea_level + 1.0 {
                 wet += 1;
                 if rv.fall > 0.3 {
                     // (how far the water drops within 8 m: a fall, or rapids)
                     let drop = [(8.0, 0.0), (-8.0, 0.0), (0.0, 8.0), (0.0, -8.0)].iter().map(|(dx, dz)| {
                         let e = site.dir(x + dx, z + dz);
-                        let (he, re) = d.height_river(WPos::from_d(e * d.radius), e.as_vec3(), &[]);
+                        let (he, re) = d.height_river(WPos::from_d(e * d.radius), e.as_vec3(), crate::procgen::Stamps::none());
                         if he < re.wl { (re.wl - rv.wl).abs() } else { 0.0 }
                     }).fold(0.0f32, f32::max);
                     falls.push((r.round(), x.round(), z.round(), rv.wl, drop));

@@ -1,0 +1,453 @@
+//! Populating the network: how many cars the density profiles ask for, the first fill, spawning and recycling
+//! to keep the density, trips (random destinations or parking space to parking space), parked cars leaving,
+//! and emergency vehicles.
+
+use super::driver;
+use super::*;
+
+const PAINTS: [[f32; 3]; 10] = [
+    [0.5, 0.05, 0.04],
+    [0.04, 0.12, 0.45],
+    [0.7, 0.7, 0.7],
+    [0.05, 0.05, 0.05],
+    [0.6, 0.45, 0.05],
+    [0.15, 0.3, 0.12],
+    [0.85, 0.85, 0.82],
+    [0.25, 0.25, 0.28],
+    [0.35, 0.02, 0.15],
+    [0.1, 0.3, 0.5],
+];
+
+/// A new car at a place, without a trip yet.
+pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Personality>) -> Car {
+    let id = sim.next_id;
+    sim.next_id += 1;
+    let r = [sim.rand(), sim.rand(), sim.rand()];
+    let pers = personality.unwrap_or_else(|| {
+        let x = sim.rand();
+        sim.cfg.mix.pick(x)
+    });
+    let kind = match (sim.rand() * 10.0) as u32 {
+        0..=4 => BodyKind::Sedan,
+        5..=7 => BodyKind::Hatch,
+        _ => BodyKind::Van,
+    };
+    let (len, width) = kind.size();
+    let p = pers.params(r);
+    let paint = PAINTS[(sim.rand() * PAINTS.len() as f32) as usize % PAINTS.len()];
+    let signals = sim.rand() < p.indicator_use;
+    let runs_red = sim.rand() > p.red_compliance;
+    Car {
+        id,
+        body: kind,
+        len,
+        width,
+        paint,
+        personality: pers,
+        p,
+        emergency: false,
+        signals,
+        runs_red,
+        seg,
+        s,
+        v: 0.0,
+        a: 0.0,
+        v0: 10.0,
+        lat: 0.0,
+        lat_target: 0.0,
+        plan: VecDeque::new(),
+        conn: None,
+        committed: None,
+        prev_conn: None,
+        dest: match seg {
+            Seg::Lane(l) => Dest::Lane { lane: l, s },
+            Seg::Conn(_) => Dest::Lane { lane: LaneId { road: 0, lane: 0 }, s: 0.0 },
+        },
+        state: CarState::Driving,
+        stopped_at: None,
+        wait: 0.0,
+        stuck: 0.0,
+        yield_to: None,
+        overtake: None,
+        lc_cooldown: 2.0,
+        lane_wait: 0.0,
+        maneuver: None,
+        space: None,
+        pos: None,
+        heading: Vec2::X,
+        y: 0.0,
+        indicator: 0,
+        brake: false,
+        hazards: false,
+        leader: None,
+        gap: f32::INFINITY,
+        why: "",
+        hold_at: None,
+        violations: vec![],
+        speeding_t: 0.0,
+        speeding_flagged: false,
+        external: false,
+        fleet: None,
+        level: "abstract",
+        coarse: false,
+        acc_dt: 0.0,
+        trip_start: sim.t,
+        last_detector: f64::NEG_INFINITY,
+        path_rev: 0,
+        finished: false,
+        remove: false,
+        trace: "spawned",
+    }
+}
+
+/// Plan roads from a route: the roads it enters after the start road, in order.
+pub fn plan_of(net: &RoadNetwork, route: &crate::roadnet::route::Route) -> VecDeque<RoadId> {
+    let mut out = VecDeque::new();
+    // a new entry whenever the road or its direction changes (a U-turn stays on the same road)
+    let key = |l: &LaneId| (l.road, net.lane(*l).map(|x| x.dir == Dir::Forward));
+    let mut last = route.lanes.first().map(key);
+    for l in route.lanes.iter().skip(1) {
+        let k = key(l);
+        if Some(k) != last {
+            out.push_back(RoadId(l.road));
+            last = Some(k);
+        }
+    }
+    out
+}
+
+fn pick_lane(sim: &mut TrafficSim) -> Option<(LaneId, f32)> {
+    let total = sim.index.lane_weight_total;
+    if sim.index.lanes.is_empty() || total <= 0.0 {
+        return None;
+    }
+    let mut x = sim.rand() * total;
+    for (l, w) in &sim.index.lanes {
+        if x < *w {
+            return Some((*l, *w));
+        }
+        x -= w;
+    }
+    sim.index.lanes.last().copied()
+}
+
+/// Give car `i` (on a lane) a new trip. False when no destination could be reached.
+pub fn new_trip(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) -> bool {
+    let Seg::Lane(from) = sim.cars[i].seg else { return false };
+    let s0 = sim.cars[i].s;
+    let origin = net.lane_point(from, s0).map(|p| geom::xz(p.0)).unwrap_or_default();
+    let emergency = sim.cars[i].emergency;
+    let opt = RouteOptions { emergency, depart: sim.t, ..Default::default() };
+    let id = sim.cars[i].id;
+    for attempt in 0..6 {
+        let want_space = attempt < 3 && sim.rand() < sim.cfg.parking_trips && !sim.index.spaces.is_empty();
+        let (dest, space) = if want_space {
+            let k = (sim.rand() * sim.index.spaces.len() as f32) as usize % sim.index.spaces.len();
+            let sp = sim.index.spaces[k];
+            if net.occupancy.contains_key(&sp) {
+                continue;
+            }
+            let Some(space) = net.space(sp) else { continue };
+            let Some(lane) = space.lane else { continue };
+            if geom::xz(space.pos).distance(origin) < 80.0 {
+                continue;
+            }
+            (Dest::Space { space: sp, lane, s: space.lane_s }, Some(sp))
+        } else {
+            let Some((l, len)) = pick_lane(sim) else { return false };
+            let s = len * (0.2 + 0.6 * sim.rand());
+            let p = net.lane_point(l, s).map(|p| geom::xz(p.0)).unwrap_or_default();
+            if p.distance(origin) < 120.0 && attempt < 5 {
+                continue;
+            }
+            (Dest::Lane { lane: l, s }, None)
+        };
+        let (dl, ds) = match dest {
+            Dest::Lane { lane, s } | Dest::Space { lane, s, .. } => (lane, s),
+        };
+        let Ok(route) = net.route((from, s0), (dl, ds), &opt) else { continue };
+        if let Some(sp) = space {
+            if !net.occupy(sp, id as u64 | TRAFFIC_TAG) {
+                continue;
+            }
+        }
+        let r = sim.rand();
+        let c = &mut sim.cars[i];
+        if let Some(old) = c.space.take() {
+            if net.occupancy.get(&old) == Some(&(id as u64 | TRAFFIC_TAG)) && Some(old) != space {
+                net.vacate(old);
+            }
+        }
+        c.space = space;
+        c.dest = dest;
+        c.plan = plan_of(net, &route);
+        c.conn = c.plan.front().and_then(|r| driver::resolve(net, from, *r));
+        c.finished = false;
+        c.trip_start = sim.t;
+        c.runs_red = r > c.p.red_compliance;
+        c.path_rev += 1;
+        return true;
+    }
+    false
+}
+
+/// Cars the density profiles ask for in the area now (vehicles per hour per lane / speed = cars per metre).
+pub fn target_count(sim: &TrafficSim, net: &RoadNetwork) -> f32 {
+    let hour = sim.hour;
+    let mut n = 0.0;
+    for (l, len) in &sim.index.lanes {
+        let Some(lane) = net.lane(*l) else { continue };
+        let q = net.density_on(RoadId(l.road), hour);
+        n += q / (3600.0 * lane.speed_limit.max(3.0)) * len;
+    }
+    n * sim.cfg.density
+}
+
+/// Put a car on a lane at s with a trip. None when no trip could be found.
+pub fn add_car(sim: &mut TrafficSim, net: &mut RoadNetwork, lane: LaneId, s: f32, v: f32, personality: Option<Personality>) -> Option<CarId> {
+    let mut c = new_car(sim, Seg::Lane(lane), s, personality);
+    c.v = v;
+    let id = c.id;
+    sim.cars.push(c);
+    let i = sim.cars.len() - 1;
+    if !new_trip(sim, net, i) {
+        sim.cars.pop();
+        return None;
+    }
+    // seen at once by the next spawns' checks
+    sim.occ.entry(Seg::Lane(lane)).or_default().push(Occ { s, idx: i, lat: 0.0, reverse: false });
+    sim.stats.spawned += 1;
+    Some(id)
+}
+
+/// A parked car in a space.
+pub fn add_parked(sim: &mut TrafficSim, net: &mut RoadNetwork, sp: SpaceId) -> Option<CarId> {
+    let space = net.space(sp)?.clone();
+    let lane = space.lane?;
+    if net.occupancy.contains_key(&sp) {
+        return None;
+    }
+    let mut c = new_car(sim, Seg::Lane(lane), space.lane_s, None);
+    let r = sim.rand() as f64;
+    c.state = CarState::Parked { until: sim.t + 30.0 + r * 1500.0 };
+    c.space = Some(sp);
+    c.dest = Dest::Space { space: sp, lane, s: space.lane_s };
+    c.pos = Some(geom::xz(space.pos));
+    c.heading = space.heading;
+    let id = c.id;
+    net.occupy(sp, id as u64 | TRAFFIC_TAG);
+    sim.cars.push(c);
+    sim.stats.spawned += 1;
+    Some(id)
+}
+
+/// May a car join lane `l` at `s` now: nobody close ahead or coming from behind (on the lane or on a connector
+/// that leads into it)?
+pub fn merge_free(sim: &TrafficSim, net: &RoadNetwork, l: LaneId, s: f32, me: CarId) -> bool {
+    let near = sim.occ.get(&Seg::Lane(l)).is_some_and(|v| v.iter().any(|o| sim.cars[o.idx].id != me && o.s > s - 25.0 && o.s < s + 8.0));
+    if near {
+        return false;
+    }
+    if s < 25.0 {
+        if let Some(lane) = net.lane(l) {
+            for p in &lane.predecessors {
+                if sim.occ.get(&Seg::Conn(*p)).is_some_and(|v| !v.is_empty()) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Is a stretch of lane free of cars?
+fn lane_free(sim: &TrafficSim, lane: LaneId, s0: f32, s1: f32) -> bool {
+    sim.occ.get(&Seg::Lane(lane)).is_none_or(|v| v.iter().all(|o| o.s < s0 || o.s > s1))
+}
+
+/// The first population: cars spread over the lanes at the density asked for, and parked cars.
+pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
+    sim.ensure_index(net);
+    sim.build_occ(net);
+    let target = target_count(sim, net).min(sim.cfg.max_cars as f32);
+    let total: f32 = sim.index.lanes.iter().map(|(l, len)| net.lane(*l).map(|x| net.density_on(RoadId(l.road), sim.hour) / (3600.0 * x.speed_limit.max(3.0)) * len).unwrap_or(0.0)).sum();
+    let lanes = sim.index.lanes.clone();
+    if total > 0.0 {
+        for (l, len) in lanes {
+            let Some(lane) = net.lane(l) else { continue };
+            let w = net.density_on(RoadId(l.road), sim.hour) / (3600.0 * lane.speed_limit.max(3.0)) * len;
+            let want = w / total * target;
+            let mut n = want.floor() as usize;
+            if sim.rand() < want.fract() {
+                n += 1;
+            }
+            let lim = lane.speed_limit;
+            let n = n.min((len / 12.0) as usize);
+            let mut ss: Vec<f32> = (0..n).map(|_| 3.0 + sim.rand() * (len - 6.0).max(0.0)).collect();
+            ss.sort_by(|a, b| a.total_cmp(b));
+            let mut last = f32::NEG_INFINITY;
+            for s in ss {
+                if s - last < 12.0 {
+                    continue;
+                }
+                last = s;
+                let v = lim * (0.4 + 0.3 * sim.rand());
+                add_car(sim, net, l, s, v, None);
+            }
+        }
+    }
+    // parked cars
+    let spaces = sim.index.spaces.clone();
+    let max_parked = sim.cfg.max_cars;
+    let mut parked = 0;
+    for sp in spaces {
+        if parked >= max_parked {
+            break;
+        }
+        if sim.rand() < sim.cfg.parked_share {
+            if add_parked(sim, net, sp).is_some() {
+                parked += 1;
+            }
+        }
+    }
+}
+
+/// Once a second: spawn to keep the density, remove cars that wandered off.
+pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
+    let target = target_count(sim, net).min(sim.cfg.max_cars as f32);
+    sim.stats.target = target;
+    if let Some((c, r)) = sim.cfg.area {
+        let c = Vec2::from(c);
+        for car in sim.cars.iter_mut() {
+            if car.pos.is_some_and(|p| p.distance(c) > r * 1.5 + 200.0) && car.fleet.is_none() {
+                car.remove = true;
+            }
+        }
+    }
+    if !sim.cfg.respawn {
+        return;
+    }
+    let driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && !c.emergency).count();
+    let total = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving | CarState::Crashed { .. })).count();
+    if (driving as f32) < target && total < sim.cfg.max_cars {
+        let k = (((target - driving as f32) * 0.1).ceil() as usize).clamp(1, 8);
+        for _ in 0..k {
+            // a parked car leaves, or a car comes onto the network
+            if sim.rand() < 0.35 {
+                let t = sim.t;
+                if let Some(c) = sim.cars.iter_mut().find(|c| matches!(c.state, CarState::Parked { until } if until > t + 60.0)) {
+                    c.state = CarState::Parked { until: t };
+                    continue;
+                }
+            }
+            for _ in 0..5 {
+                let Some((l, len)) = pick_lane(sim) else { break };
+                let s = 3.0 + sim.rand() * (len - 6.0).max(0.0);
+                if !lane_free(sim, l, s - 20.0, s + 20.0) || !merge_free(sim, net, l, s, 0) {
+                    continue;
+                }
+                let p = net.lane_point(l, s).map(|p| geom::xz(p.0)).unwrap_or_default();
+                if sim.focus.is_some_and(|f| f.distance(p) < 160.0) {
+                    continue;
+                }
+                let v = net.lane(l).map(|x| x.speed_limit * 0.5).unwrap_or(5.0);
+                if add_car(sim, net, l, s, v, None).is_some() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// After each step: finished trips get a new one (or the car goes), stuck cars are recovered if asked.
+pub fn after_step(sim: &mut TrafficSim, net: &mut RoadNetwork) {
+    let target = sim.stats.target.max(1.0);
+    let mut driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count() as f32;
+    for i in 0..sim.cars.len() {
+        if sim.cars[i].finished && !sim.cars[i].remove {
+            if sim.cfg.respawn && driving <= target * 1.05 && !sim.cars[i].emergency {
+                if !new_trip(sim, net, i) {
+                    sim.cars[i].remove = true;
+                    driving -= 1.0;
+                }
+            } else {
+                sim.cars[i].remove = true;
+                driving -= 1.0;
+            }
+        }
+        if sim.recover && sim.cars[i].stuck > sim.cfg.stuck_s * 2.0 && sim.cars[i].fleet.is_none() {
+            sim.cars[i].remove = true;
+            sim.stats.recovered += 1;
+        }
+    }
+}
+
+/// A parked car pulls out of its space when the lane is clear.
+pub fn leave_space(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) {
+    let t = sim.t;
+    let Some(sp) = sim.cars[i].space else {
+        sim.cars[i].remove = true;
+        return;
+    };
+    let Some(space) = net.space(sp).cloned() else {
+        sim.cars[i].remove = true;
+        return;
+    };
+    let Some(lane) = space.lane else {
+        sim.cars[i].remove = true;
+        return;
+    };
+    if !merge_free(sim, net, lane, space.lane_s, sim.cars[i].id) {
+        sim.cars[i].state = CarState::Parked { until: t + 3.0 };
+        return;
+    }
+    let mut pts = space.entry.clone();
+    pts.reverse();
+    if pts.len() < 2 {
+        pts = vec![space.pos, net.lane_point(lane, space.lane_s).map(|p| p.0).unwrap_or(space.pos)];
+    }
+    let len = geom::length(&pts);
+    let c = &mut sim.cars[i];
+    c.seg = Seg::Lane(lane);
+    c.s = space.lane_s;
+    c.lat = 0.0;
+    c.lat_target = 0.0;
+    c.plan.clear();
+    c.conn = None;
+    c.committed = None;
+    c.prev_conn = None;
+    c.maneuver = Some(Maneuver { points: pts, s: 0.0, len });
+    c.state = CarState::Leaving;
+    c.path_rev += 1;
+}
+
+/// Send an emergency vehicle from near `from` to `to`. It drives the emergency route, passes red lights with
+/// care, and the cars ahead pull over.
+pub fn dispatch_emergency(sim: &mut TrafficSim, net: &mut RoadNetwork, from: Vec2, to: Vec2) -> Result<CarId, String> {
+    sim.ensure_index(net);
+    let (fl, fs, _) = net.nearest_lane(from, None).ok_or("no lane near the start")?;
+    let (tl, ts, _) = net.nearest_lane(to, None).ok_or("no lane near the destination")?;
+    let opt = RouteOptions { emergency: true, depart: sim.t, ..Default::default() };
+    let route = net.route((fl, fs), (tl, ts), &opt)?;
+    let mut c = new_car(sim, Seg::Lane(fl), fs, Some(Personality::Normal));
+    c.body = BodyKind::Van;
+    let (len, width) = BodyKind::Van.size();
+    c.len = len;
+    c.width = width;
+    c.emergency = true;
+    c.paint = [0.9, 0.9, 0.9];
+    c.p.idm.a = 2.5;
+    c.p.idm.b = 3.0;
+    c.p.idm.t = 1.0;
+    c.p.critical_gap = 3.0;
+    c.signals = true;
+    c.runs_red = false;
+    c.dest = Dest::Lane { lane: tl, s: ts };
+    c.plan = plan_of(net, &route);
+    c.conn = c.plan.front().and_then(|r| driver::resolve(net, fl, *r));
+    c.v = net.lane(fl).map(|l| l.speed_limit * 0.5).unwrap_or(5.0);
+    let id = c.id;
+    sim.cars.push(c);
+    sim.stats.spawned += 1;
+    Ok(id)
+}
