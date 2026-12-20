@@ -67,7 +67,17 @@ At start-up, and whenever `vehicle_list` runs, the engine looks in:
 | `info*.json` | model and configuration names |
 
 Parts that are not in the mod are looked for in the other mounted content (the `common` vehicle first), as
-BeamNG does.
+BeamNG does. Meshes go the same way: a flexbody or prop mesh the model's own `.dae` files lack is found by its
+node name in any `.dae` under `vehicles/common` (stock wheels sit in `common/wheels/wheels_collection/*.dae`,
+tyres in `common/tires/tires.dae`, brakes in `common/disc_brakes.dae`), and the shared `*.materials.json` there
+are read after the model's own. A Collada material binds to the definition whose `mapTo` names it, the newest
+`version` first (stock cars keep an old version 0 entry beside the version 1.5 one); the JSON key is only a
+fallback.
+
+Doors, bonnets and boots in newer BeamNG cars are held shut by couplers (an `advancedCouplerControl`
+controller naming a section with `couplerNodes`) rather than latch beams. A coupler whose two nodes meet when
+the car is built starts latched: a stiff link that breaks at `autoCouplingStrength` with its `breakGroup`, after
+which the car's own "pop open" beams swing the panel. `vehicle_spawn` reports how many as `latches`.
 
 ### Where flexbody meshes are put
 

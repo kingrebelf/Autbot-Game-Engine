@@ -7,6 +7,7 @@
 //! distance walked, so the feet keep pace with the ground.
 
 use super::LocoState;
+use crate::anim::Trs;
 use crate::camera3p::Spring;
 use crate::treegen::Mesh;
 use glam::{Mat4, Quat, Vec3};
@@ -228,29 +229,25 @@ impl Mannequin {
         (pelvis, r)
     }
 
+    /// The pose as local transforms of [`skeleton`] (its 12 bones, then the hand and foot tips): what the pose
+    /// stages (interactions, IK, rag doll) work on.
+    pub fn local_pose(&self) -> Vec<Trs> {
+        let (pelvis_off, rot) = self.pose();
+        let (skel, _) = skeleton();
+        let mut out = skel.rest.clone();
+        for (i, (_, parent, _)) in BONES.iter().enumerate() {
+            out[i].r = rot[i];
+            if parent.is_none() {
+                out[i].t += pelvis_off;
+            }
+        }
+        out
+    }
+
     /// World-from-model matrices of every piece with its shape and colour, for a body whose model space is `root`
     /// (feet at the origin, facing +Z, metres).
     pub fn pieces(&self, root: Mat4) -> Vec<(Shape, Mat4, [f32; 3])> {
-        let (pelvis_off, rot) = self.pose();
-        let mut world: Vec<Mat4> = vec![Mat4::IDENTITY; BONES.len()];
-        for (i, (_, parent, joint)) in BONES.iter().enumerate() {
-            let mut t = Vec3::from(*joint);
-            if parent.is_none() {
-                t += pelvis_off;
-            }
-            let local = Mat4::from_rotation_translation(rot[i], t);
-            world[i] = match parent {
-                Some(p) => world[BONES.iter().position(|x| x.0 == *p).unwrap()] * local,
-                None => root * local,
-            };
-        }
-        PIECES
-            .iter()
-            .map(|(b, shape, c, size, col)| {
-                let i = BONES.iter().position(|x| x.0 == *b).unwrap();
-                (*shape, world[i] * Mat4::from_scale_rotation_translation(Vec3::from(*size), Quat::IDENTITY, Vec3::from(*c)), *col)
-            })
-            .collect()
+        pieces_pose(root, &self.local_pose())
     }
 
     #[cfg(test)]
@@ -261,6 +258,49 @@ impl Mannequin {
             .flat_map(|(_, m, _)| [-0.5f32, 0.5].into_iter().flat_map(move |x| [-0.5f32, 0.5].into_iter().flat_map(move |y| [-0.5f32, 0.5].into_iter().map(move |z| m.transform_point3(Vec3::new(x, y, z)).y))))
             .fold(f32::MAX, f32::min)
     }
+}
+
+/// Nodes in [`skeleton`]: 12 bones and 4 tips.
+pub const NODES: usize = 16;
+
+/// The mannequin's skeleton (pelvis, spine, chest, head, arms and legs, plus a tip at each hand and foot) in its
+/// rest pose, with its humanoid map: the rig its pose stages and its rag doll use.
+pub fn skeleton() -> (crate::skeleton::Skeleton, crate::skeleton::HumanoidMap) {
+    const NAMES: [&str; 12] = ["hips", "spine", "chest", "head", "upper_arm_l", "lower_arm_l", "upper_arm_r", "lower_arm_r", "upper_leg_l", "lower_leg_l", "upper_leg_r", "lower_leg_r"];
+    let mut names: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
+    let idx = |b: Bone| BONES.iter().position(|x| x.0 == b).unwrap();
+    let mut parents: Vec<Option<usize>> = BONES.iter().map(|(_, p, _)| p.map(idx)).collect();
+    let mut rest: Vec<Trs> = BONES.iter().map(|(_, _, j)| Trs { t: Vec3::from(*j), r: Quat::IDENTITY, s: Vec3::ONE }).collect();
+    for (name, parent, y) in [("hand_l", Bone::ForearmL, -0.3), ("hand_r", Bone::ForearmR, -0.3), ("foot_l", Bone::ShinL, -0.44), ("foot_r", Bone::ShinR, -0.44)] {
+        names.push(name.into());
+        parents.push(Some(idx(parent)));
+        rest.push(Trs { t: Vec3::new(0.0, y, 0.0), r: Quat::IDENTITY, s: Vec3::ONE });
+    }
+    let skel = crate::skeleton::Skeleton::new(names.clone(), parents, rest);
+    let mut map = crate::skeleton::HumanoidMap { bones: vec![], convention: "mannequin".into() };
+    for (i, n) in names.iter().enumerate() {
+        map.set(n, Some(i));
+    }
+    (skel, map)
+}
+
+/// The pieces for a pose of [`skeleton`] (local transforms) in model space `root`.
+pub fn pieces_pose(root: Mat4, pose: &[Trs]) -> Vec<(Shape, Mat4, [f32; 3])> {
+    let mut world: Vec<Mat4> = vec![Mat4::IDENTITY; BONES.len()];
+    for (i, (_, parent, _)) in BONES.iter().enumerate() {
+        let local = Mat4::from_rotation_translation(pose[i].r, pose[i].t);
+        world[i] = match parent {
+            Some(p) => world[BONES.iter().position(|x| x.0 == *p).unwrap()] * local,
+            None => root * local,
+        };
+    }
+    PIECES
+        .iter()
+        .map(|(b, shape, c, size, col)| {
+            let i = BONES.iter().position(|x| x.0 == *b).unwrap();
+            (*shape, world[i] * Mat4::from_scale_rotation_translation(Vec3::from(*size), Quat::IDENTITY, Vec3::from(*c)), *col)
+        })
+        .collect()
 }
 
 #[cfg(test)]

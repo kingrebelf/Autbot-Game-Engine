@@ -123,6 +123,10 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `char_jump_buffer` | 0.15 s | 0 to 1 | Third person: a jump pressed this long before landing happens on landing. |
 | `char_slope_limit` | 48° | 5 to 89 | Third person: steepest walkable ground; steeper slides. |
 | `char_crouch_height` | 1.15 m | 0.5 to 1.72 | Third person: eye height crouched. |
+| `char_interactions` | on | | Third person: the `{interact}` prompt for doors, seats, vehicles, pickups and people, stepping over and vaulting ([INTERACTIONS.md](INTERACTIONS.md)). |
+| `ragdoll_fall_height` | 8 m | 0 to 1,000 | Third person: a fall from higher knocks the player down as a rag doll; 0 never ([RAGDOLL.md](RAGDOLL.md)). |
+| `ragdoll_vehicle_speed` | 4 m/s | 0 to 100 | A car touching a character faster than this knocks it down; 0 never. |
+| `ragdoll_knockdown` | 2.5 m/s | 0 to 50 | A push of a powered rag doll's whole body above this knocks it down. |
 
 ## Quality settings
 

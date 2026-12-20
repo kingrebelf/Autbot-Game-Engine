@@ -1059,6 +1059,8 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::animgraph::tools());
     v.extend(crate::ik::tools());
+    v.extend(crate::ragdoll::tools());
+    v.extend(crate::interact::tools());
     v.extend(crate::retarget::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());

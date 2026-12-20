@@ -670,6 +670,8 @@ pub struct Anims {
     pub library: crate::animgraph::Library,
     /// inverse kinematics state (ik.rs)
     pub ik: crate::ik::IkWorld,
+    /// rag dolls (ragdoll.rs)
+    pub ragdolls: crate::ragdoll::Ragdolls,
 }
 
 impl Anims {
@@ -884,7 +886,7 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
 /// palette and weights are uploaded; on the CPU fallback, its skinned vertices.
 pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs], morph: &[f32]) {
     // (nothing plays, no graph and no IK at work: this pose stays until something changes)
-    let ik = e.anims.ik.ents.contains_key(&id);
+    let ik = e.anims.ik.ents.contains_key(&id) || e.anims.ragdolls.active(id) || e.interact.posing(id);
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
     i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none() && !ik;
     let range = i.range;
@@ -1005,7 +1007,12 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         let Some(mut pose) = e.anims.pose(id, &model) else { continue };
         // 3. post-processing: inverse kinematics (ik.rs) on the decided pose
         let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
+        // contextual interactions (interact/): sitting, carrying, stepping over... before IK, reaches after it
+        crate::interact::pose_pre(e, id, &model, &mut pose);
         crate::ik::apply(e, id, &model, &mut pose, ik_dt);
+        crate::interact::pose_post(e, id, &model, &mut pose);
+        // 3b. the rag doll (ragdoll.rs): the physics pose wins by weight
+        crate::ragdoll::apply_entity(e, id, &model, &mut pose, ik_dt);
         // 4. skinning: GPU palette, or CPU fallback
         let morph = e.anims.morph(id, &model);
         upload_pose(e, id, &model, &pose, &morph);

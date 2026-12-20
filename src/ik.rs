@@ -394,7 +394,11 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         // lock the foot where it touched down while the clip keeps it in contact
         if f.contact {
             if f.lock.is_none() {
-                f.lock = Some(free);
+                // on stairs, plant the whole foot on a tread instead of across a nosing
+                let fwd = (ent.r * rig.forward).with_y(0.0).normalize_or(Vec3::Z);
+                let foot = 0.14 * leg;
+                let d = tread_shift(&|o: f32| ground(free.x + fwd.x * o, free.z + fwd.z * o, free.y + 0.6 * leg).map(|g| g.0).unwrap_or(f32::NEG_INFINITY), foot, 0.8 * foot);
+                f.lock = Some(free + fwd * d);
             }
             if f.lock.is_some_and(|l| (l - free).length() > 0.3 * leg) {
                 f.lock = Some(free);
@@ -448,6 +452,33 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         skel.set_world_rot(pose, world, c, tilt * foot_rot);
     }
     json!({"pelvis_offset": st.pelvis, "feet": {"left": report[0], "right": report[1]}})
+}
+
+/// Stride adaptation on stairs: how far (along the foot, forward positive) to move a foot that is touching down
+/// so that its heel and toe stand on the same tread. `g(o)` is the ground height `o` metres ahead of the ankle;
+/// `foot` the distance from the ankle to the toe; at most `max` either way. 0 on flat ground or a slope.
+pub fn tread_shift(g: &dyn Fn(f32) -> f32, foot: f32, max: f32) -> f32 {
+    let heel = foot * 0.35;
+    let step = |d: f32| (g(d + foot) - g(d - heel)).abs();
+    let here = step(0.0);
+    // (on a slope the difference stays the same wherever the foot goes, so nothing moves)
+    if !here.is_finite() || here < 0.04 {
+        return 0.0;
+    }
+    let n = 12;
+    let mut best = (here, 0.0f32);
+    for k in 1..=n {
+        for d in [max * k as f32 / n as f32, -max * k as f32 / n as f32] {
+            let v = step(d);
+            if v.is_finite() && v < here * 0.5 && v + 1e-4 < best.0 {
+                best = (v, d);
+            }
+        }
+        if best.1 != 0.0 && best.0 < 0.01 {
+            break;
+        }
+    }
+    best.1
 }
 
 /// Reach targets for one frame (after foot planting). Targets and poles are in model space.
@@ -533,7 +564,7 @@ pub fn reach(rig: &Rig, pose: &mut [Trs], world: &mut Vec<Xf>, reaches: &[Reach]
 // ------------------------------------------------------------------ engine stage
 
 /// Rig of a model, built once (and again when the entity overrides its humanoid map).
-fn rig_for(ik: &mut IkWorld, key: &str, model: &crate::anim::Model, overrides: Option<&Value>) -> Result<Arc<Rig>, String> {
+pub(crate) fn rig_for(ik: &mut IkWorld, key: &str, model: &crate::anim::Model, overrides: Option<&Value>) -> Result<Arc<Rig>, String> {
     let k = match overrides {
         Some(o) => format!("{key}#{o}"),
         None => key.to_string(),
@@ -574,7 +605,7 @@ pub fn describe_map(e: &mut crate::engine::Engine, mesh: &str, model: &crate::an
 }
 
 /// The site-frame transform that places an entity's model, and its body.
-fn placement(e: &crate::engine::Engine, ent: &crate::scene::Entity) -> (Xf, usize) {
+pub(crate) fn placement(e: &crate::engine::Engine, ent: &crate::scene::Entity) -> (Xf, usize) {
     let b = e.body_index(&ent.body).unwrap_or(e.cosmos.home);
     let mut p = Vec3::from(ent.position);
     if ent.snap_to_ground {
@@ -801,6 +832,20 @@ mod tests {
     use super::*;
     use crate::skeleton::tests::{build, humanoid};
     use std::f32::consts::FRAC_PI_2;
+
+    #[test]
+    fn a_foot_on_a_stair_edge_moves_onto_one_tread() {
+        // treads 0.28 m deep, 0.18 m risers; the edge of the next step is 0.1 m ahead of the ankle
+        let stairs = |o: f32| ((o - 0.1) / 0.28).floor().max(-1.0) * 0.18 + 0.18;
+        let foot = 0.25;
+        let d = tread_shift(&stairs, foot, 0.2);
+        assert!(d != 0.0, "the foot should move off the edge");
+        let heel = foot * 0.35;
+        assert!((stairs(d + foot) - stairs(d - heel)).abs() < 0.01, "heel and toe on one tread after moving {d}");
+        // flat ground and an even slope leave the foot where it is
+        assert_eq!(tread_shift(&|_| 0.0, foot, 0.2), 0.0);
+        assert_eq!(tread_shift(&|o| 0.3 * o, foot, 0.2), 0.0);
+    }
 
     fn apply_points(a: Vec3, b: Vec3, c: Vec3, (root, mid): (Quat, Quat)) -> (Vec3, Vec3) {
         let c1 = b + mid * (c - b);
