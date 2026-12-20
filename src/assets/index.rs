@@ -1206,7 +1206,8 @@ mod tests {
     fn background_job_reports_progress() {
         let (st, _) = library("job");
         let r = index_tool(&st, &json!({})).unwrap();
-        assert_eq!(r["state"], "running");
+        // the tool returns at once with the job's status; a small library on a fast runner can already be done
+        assert!(r["state"] == "running" || r["state"] == "done", "{r}");
         for _ in 0..200 {
             if job_status().is_some_and(|s| s.state != "running") {
                 break;

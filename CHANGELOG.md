@@ -47,6 +47,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Blend shapes (glTF morph targets): clips that animate them play, and `set_morph_weights {id, weights:
   {"smile": 1}}` sets them by hand (facial expressions); `list_animations` and `animation_state` list them.
 
+### Autbot Studio fixes from the first real-window test
+- A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
+- The inspector's transform fields follow a gizmo drag live.
+- The stats HUD (F3) no longer draws under the Studio's panels; it is hidden while the Studio is open.
+- Toasts count correctly ("1 issue").
+
+### Cities of districts, jobs and building distance tiers
+- `plan_city` plans and builds a city of districts with their own identities: a downtown of office towers round a
+  plaza, residential neighbourhoods by wealth, a shopping district with a mall, an industrial estate with warehouses,
+  factories and rail yards, a waterfront with marinas where water is near, parks and sports grounds, construction
+  sites (fenced lot, tower crane, scaffolding), a rural fringe of farms and an airport with terminal and hangars.
+  Districts are laid out round the centre without overlapping, joined by arterial roads and highways, and named on
+  maps and the minimap. Ask for districts by kind (`districts: [{kind, wealth?, population?}]`), in words, or get
+  a full city. Rules in `rules/architect/districts.json`; new building types: office tower, hangar, airport
+  terminal, marina, boathouse, construction site, rail yard, park, sports ground and barn. `clear_city` removes it.
+- Every building in a stored plan now carries `district` and `jobs` (workplace capacity from its use and floor
+  area; 0 for homes), for population simulation.
+- Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
+  furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
+  walk in.
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
@@ -97,6 +117,51 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `audio_state` reports all of it in numbers (per-bus meters and ducking, placed voices with Doppler, low-pass and
   doors, reverb, dialogue lines, music bar and beat, engines). Console: `music`, `mix`, `shoe`.
 - Figures in `docs/images/audio/`, rendered by `cargo test audio_figures -- --ignored`.
+### Compressed textures and mip streaming
+- Model and vehicle textures stay block-compressed on GPUs with BC formats: BC7 for colour, BC5 for normal maps,
+  BC4 for roughness, metal and occlusion, a quarter to an eighth of the memory (an 8K map with its mips: 85 MB
+  instead of 341 MB). BeamNG's DDS files in BC formats go up as they are; PNG, JPG and glTF images are encoded on
+  the textures thread and kept in `cache/pbr/`, so the second load is instant. The sample Skyline R34 takes 29 MB
+  instead of 159 MB at the same sizes.
+- Mip streaming: every texture gets its small levels (256 px and below) first, so models are textured within a
+  frame or two; larger levels follow a level at a time, the models largest on screen first, and when the budget
+  is short the top levels of textures not seen lately are dropped.
+- Normal maps rebuild z from x and y, so two-channel (BC5) normal maps from DDS files are now right.
+- New settings: `texture_compression` and `texture_streaming` (both on). `get_state` has `render.texture_stream`.
+### Thousands of local lights (clustered lighting)
+- Up to 4096 lamps, street lights, signs, fires and headlights now light a frame, instead of 64. A compute pass
+  sorts them into 16 x 9 x 24 clusters of the view each frame, and each pixel shades only the lights of its
+  cluster, so a night city with thousands of lights costs little more than a village with dozens.
+- New settings: `max_lights` (set by the presets: low 512, medium 1024, high 2048, ultra and extreme 4096) and
+  `clustered_lights` (on; off goes back to the 64 nearest). `list_lights` also reports `max` and `clustered`.
+### Temporal upscaling, DLSS and a denoiser for the ray-traced shadows
+- `render_scale` below 1 now upscales temporally (`upscaler: "taau"`, the default): the TAA history is kept at
+  the window's resolution and each frame's jittered samples are resolved into it, with more jitter positions the
+  lower the scale. At 0.5 a quarter of the pixels are shaded and the picture keeps far more detail than the old
+  bilinear stretch (`upscaler: "off"`). Named scales: `render_scale: "quality"`, `"balanced"`, `"performance"`,
+  `"ultra_performance"`.
+- NVIDIA DLSS Super Resolution behind the cargo feature `dlss` (off by default; needs NVIDIA's DLSS SDK, the
+  Vulkan SDK and clang to build, Vulkan only): `upscaler: "dlss"`, quality mode from `render_scale`. Falls back to
+  TAAU where it is not built in or not supported. Not yet run on NVIDIA hardware; see
+  [RENDERING.md](docs/RENDERING.md#dlss) for how to build it and why Ray Reconstruction and Frame Generation are not
+  wired.
+- Ray-traced sun shadows are denoised (`rt_denoise`, on): the one ray a pixel is accumulated over frames with
+  reprojection and neighbourhood clamping, then filtered along surfaces by three edge-aware a-trous passes
+  (SVGF-style), so penumbrae under trees are smooth instead of grainy, also without TAA and while moving.
+- `get_state` has `upscaling` (render resolution, the upscaler in effect, DLSS status).
+### Wet streets, puddles and see-through glass
+- Rain now wets the world over time and it dries again: surfaces soak within a minute or two of rain and dry over
+  about a quarter of an hour after it stops (faster in sun and wind), puddles fill more slowly and last longer. Porous stone,
+  brick and soil darken most; smooth surfaces get a glossy film of water. `get_sky` shows how wet it is.
+- Puddles form in the low spots of level roads, cobbles, paving, dirt tracks and kerbs of towns (gutters and
+  wheel ruts first, then broad dips), as well as on open ground: near-mirror water that reflects the sky and, near
+  the camera, the street around it (from the screen, and ray traced where the GPU can), with rings from the drops
+  while it rains.
+- Car windows, bus shelters, lantern glass and glTF materials with `alphaMode: BLEND` are see-through: drawn after
+  the rest of the scene, they bend what lies behind them by refraction, tint it by the glass's thickness and mirror
+  the sky by Fresnel. A car's interior shows through its windows. Clear glass no longer casts shadows. Building
+  windows keep their rooms.
+- New settings: `wetness` (-1 = follows the rain), `puddles` (on), `glass_refraction` (on).
 
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,

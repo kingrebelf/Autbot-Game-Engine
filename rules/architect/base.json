@@ -43,5 +43,12 @@
       "fire_exit":  {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.305}
     }
   },
+  "jobs": {
+    "_about": "Workplace capacity for population simulation: gross floor area (footprint x floors) per job, by plumbing occupancy group, then by building category. Homes have no jobs; fixed counts win.",
+    "m2_per_job": {"business": 20, "mercantile": 40, "restaurant": 20, "bar": 25, "factory": 60, "storage": 150, "educational": 50, "assembly": 90, "worship": 300, "stadium": 600, "hotel": 70, "dormitory": 120},
+    "category_m2_per_job": {"civic": 40, "commercial": 40, "industrial": 80, "transport": 120, "leisure": 150, "religious": 400, "agricultural": 400, "defensive": 120},
+    "fixed": {"city_park": 6, "sports_ground": 4, "construction_site": 40, "lighthouse": 2, "clock_tower": 1, "stone_circle": 0, "barrow": 0, "pyramid": 4, "aqueduct_tower": 1},
+    "min_jobs": 1
+  },
   "materials": {"walls": ["render"], "roofs": ["tile"], "roads": "asphalt", "wall_colors": [[0.85, 0.82, 0.76]], "roof_colors": [[0.45, 0.27, 0.2]], "roof": "gable"}
 }

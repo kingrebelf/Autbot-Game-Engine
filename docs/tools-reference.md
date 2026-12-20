@@ -926,6 +926,60 @@ Forget a stored plan and delete the entities it spawned.
 
 Returns: `{name, removed_entities}`
 
+### `plan_city`
+
+Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near). |
+| `x` | number | no | Centre X (default: the player). |
+| `z` | number | no | Centre Z (default: the player). |
+| `population` | integer | no | Total people; scales the districts' default sizes (districts given a population keep it). Range 1 to 50000000. |
+| `seed` | integer | no | Variation seed (default 1). Same seed and knobs give the same city. Minimum 0. |
+| `max_buildings` | integer | no | Most buildings in any one district (default 1500); a bigger district is planned as its core. Range 10 to 20000. |
+| `airport` | boolean | no | Include an airport in the default set (default true; never before the industrial era). |
+| `essentials_only` | boolean | no | Leave out street furniture (fields stay on the rural fringe). |
+| `name` | string | no | Name to keep the city under (default 'city'). Planning again with the same name replaces it. |
+| `build` | boolean | no | Spawn it in the world. |
+| `clear_vegetation` | boolean | no | When building: clear the forest from the districts and fell trees along the roads (default true). |
+| `field_planes` | boolean | no | When building: draw fields as flat coloured planes. |
+| `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
+| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
+
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}`
+
+### `clear_city`
+
+Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | City name (default 'city'). |
+
+Returns: `{name, removed_plans, removed_entities}`
+
+### `city_lod`
+
+Building distance tiers for every built settlement and city. Beyond cluster_m each 200 m block is drawn as one merged proxy; facade_m..cluster_m the exterior kit meshes; near_m..facade_m the same with window interiors (rooms behind the glass, lamps at night); within near_m of a door the furnished interior is spawned (nearest first, at most max_interiors); within enter_m of the door the shell opens so the player walks in. Pass any setting to change it; returns the settings and what is loaded now.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `near_m` | number | no | Interiors within this distance of a front door (default 100). Range 0 to 2000. |
+| `facade_m` | number | no | Detailed facades within this distance (default 500). Range 0 to 20000. |
+| `cluster_m` | number | no | Blocks beyond this distance become merged proxies (default 2000). Range 0 to 100000. |
+| `enter_m` | number | no | The shell opens within this distance of the door, or inside the footprint (default 6). Range 0 to 50. |
+| `max_interiors` | integer | no | Most interiors loaded at once (default 3). Range 0 to 16. |
+| `enabled` | boolean | no | Turn the tiers off (everything drawn as built, no interiors) or on. |
+
+Returns: `{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}`
+
 ## scenes
 
 ### `save_scene`
@@ -1282,15 +1336,17 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. |
-| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only). |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
+| `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
-Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}`
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}`
 
 ### `vehicle_info`
 
@@ -1302,7 +1358,7 @@ What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, whic
 
 ### `vehicle_state`
 
-Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).
+Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1375,6 +1431,56 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 The active vehicle physics profile and every profile with its settings.
 
 No parameters.
+
+### `vehicle_levels`
+
+Vehicle simulation levels: full (soft body), rigid (one rigid body with suspension, tyres and drivetrain), light (kinematic car on a path) and abstract (route position only, not drawn). Shows how many vehicles are at each level, why, the CPU cost per level and per car, and recent car-to-car collisions; any parameter changes the level policy (saved with scenes as part of the vehicle physics).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `auto` | boolean | no | Let the policy pick levels by distance and budget (false: vehicles keep their level; the driven car and cars in a crash still go full). |
+| `full_budget` | integer | no | Soft-body cars allowed besides the driven car and cars in or near a crash (default 3). |
+| `rigid_budget` | integer | no | Rigid-body cars allowed (default 12). |
+| `full_radius` | number | no | Within this distance of the viewer (m) a car may be full (default 60). Range 0 to 100000. |
+| `rigid_radius` | number | no | ... rigid (default 150). Range 0 to 100000. |
+| `light_radius` | number | no | ... light (default 600); beyond it, cars with a path go abstract. Range 0 to 100000. |
+| `hysteresis` | number | no | A car keeps its level until this fraction beyond the radius (default 0.15). Range 0 to 2. |
+| `min_dwell` | number | no | Seconds at a level before a car may be demoted again (default 1). Range 0 to 60. |
+| `collision_hold` | number | no | Seconds a car stays full after touching another (default 5). Range 0 to 600. |
+| `near_time` | number | no | Look-ahead in seconds: cars about to collide go full (default 1). Range 0 to 5. |
+| `collisions` | boolean | no | Vehicle-to-vehicle collisions on (default true). |
+| `contact_radius` | number | no | Half thickness of the collision shell round each car triangle, m (default 0.05). Range 0.01 to 0.2. |
+| `contact_friction` | number | no | Friction between cars (default 0.5). Range 0 to 2. |
+
+Returns: `{settings, counts: {full, rigid, light, abstract}, timings_ms: {frame, policy, collisions, full, rigid, light, abstract, per_car_average, solver_steps, islands, candidate_pairs}, vehicles: [{id, name, level, reason, pinned, max_level, distance_m, speed_ms, has_path, cost_ms}], recent_collisions}`
+
+### `set_vehicle_level`
+
+Put a vehicle at a simulation level now: full, rigid, light or abstract (abstract needs a path), or 'auto' to hand it back to the policy. The change keeps its shape (dents survive), pose and speed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `level` | string | yes | full, rigid, light, abstract or auto. One of: full, rigid, light, abstract, auto. |
+| `pin` | boolean | no | Keep it there (default true); false lets the policy change it again. |
+
+Returns: `{id, level, pinned}`
+
+### `vehicle_path`
+
+Give a vehicle a route to drive: a polyline with speed limits and a cruising speed. Light and abstract cars follow it kinematically; rigid and full cars drive it with pedals and steering (autopilot). Cars slow for bends, for the car ahead and stop at the end.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `points` | array | no | [[x, z], ...] or [[x, y, z], ...] in the site frame, at least two. |
+| `speed_limits` | any | no | m/s: one number for the whole path, or one per point (applies to the segment that starts there). |
+| `target_speed` | number | no | Cruising speed, m/s (default 13.9, 50 km/h). Range 0 to 100. |
+| `loop` | boolean | no | Join the last point back to the first. |
+| `autopilot` | boolean | no | Rigid and full cars drive the path themselves (default true). |
+| `clear` | boolean | no | Remove the path. |
+
+Returns: `{id, length_m, progress_m, target_speed_ms, level, autopilot}`
 
 ## saves
 
@@ -2042,7 +2148,7 @@ Returns: `{presets: [{name, about, light}]}`
 
 ### `set_light`
 
-Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to 64 lights shade a frame (those nearest the view); they cast no shadows.
+Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it; they cast no shadows.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2075,11 +2181,11 @@ Returns: `{id}`
 
 ### `list_lights`
 
-Every entity with a light, and how many lights shade the current frame.
+Every entity with a light, how many lights shade the current frame (fires and explosions included), the most that may (max_lights) and whether they are clustered.
 
 No parameters.
 
-Returns: `{lights: [{id, name, position, light}], drawn}`
+Returns: `{lights: [{id, name, position, light}], drawn, max, clustered}`
 
 ## editing
 
