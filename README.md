@@ -371,11 +371,26 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 
 ![Hair lit from behind: before (left) and after (right)](docs/images/rendering/skin_hair.jpg)
 
-Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest): 26.6 ms a frame with ray
-tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is about 10 ms against 6 ms; the rest was the
-CPU recording the ray-tracing work, which has since been cut (plants in their own acceleration structure, rebuilt
-only when they change). Ray tracing is on by default where the GPU has it. Not done yet: shadows from local
-lights, ray-traced reflections beyond puddles, DLSS Ray Reconstruction and frame generation, meshlet geometry.
+- **Shadows from lamps and fires.** Street lights, lamps, torches, campfires and explosions cast shadows. With ray
+  tracing, each pixel traces soft shadow rays to the few lights that light it most; without it, the nearest lights
+  get shadow maps. Settings `local_shadows`, `local_shadow_lights`, `local_shadow_maps`; `set_light {shadows}`.
+
+![Street lights at night without (left) and with (right) their shadows](docs/images/rendering/local_light_shadows.jpg)
+
+- **Ray-traced reflections.** Wet roads, puddles, glass, car paint, metal and water reflect what is really around
+  them, including what is off screen or behind the camera, where screen-space reflections showed only sky.
+  Settings `rt_reflections`, `rt_reflection_roughness`, `rt_reflection_distance`, `rt_reflection_plants`.
+
+![A wet street: screen-space reflection (left) and ray-traced reflections (right), the puddle now mirrors the car](docs/images/rendering/rt_reflections.jpg)
+
+- **Meshlets.** Buildings, props and vehicles can be drawn through GPU cluster culling (`meshlets`): in a downtown
+  street it cuts draw calls from 1,022 to 632 and triangles from 1.4 M to 0.4 M, but on an RTX 4090 the frame was
+  0.5 ms slower, so it is off by default.
+
+Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest, 900 frames): 14.9 ms a frame
+(67 fps) with ray tracing and GI on, 10.1 ms (99 fps) with `raytracing` off. After the first start following an
+update, the engine is ready in about 2 seconds (its shader pipelines are cached). Ray tracing is on by default where
+the GPU has it. Not done yet: DLSS Ray Reconstruction and frame generation, virtual texturing.
 
 ## A persistent, streamed world
 
