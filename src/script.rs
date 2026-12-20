@@ -2,7 +2,7 @@
 //! entities (`fn update(dt)` runs every frame, `ID` is the entity id) or as
 //! named global scripts. Scripts talk to the world through the functions below.
 
-use crate::procgen::{self, BodyData, Stamp};
+use crate::procgen::{self, BodyData, Stamps};
 use crate::scene::Entity;
 use crate::universe::Site;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ pub struct ScriptCtx {
     pub player_pos: [f32; 3],
     pub time: f64,
     /// the body the player is on: surface data, local site frame, terrain edits
-    pub world: Option<(Arc<BodyData>, Site, Arc<Vec<Stamp>>)>,
+    pub world: Option<(Arc<BodyData>, Site, Arc<Stamps>)>,
     /// true while the player is on the home planet (entities spawned there need no body name)
     pub home_body: bool,
     pub commands: Vec<String>,
@@ -1128,10 +1128,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn test_world() -> (Arc<BodyData>, Site, Arc<Vec<Stamp>>) {
+    fn test_world() -> (Arc<BodyData>, Site, Arc<Stamps>) {
         let (t, b) = crate::procgen::preset("earthlike", 320_000.0).unwrap();
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
-        (Arc::new(body), Site::new(0, 320_000.0, 10.0, 20.0), Arc::new(vec![]))
+        (Arc::new(body), Site::new(0, 320_000.0, 10.0, 20.0), Arc::new(Stamps::default()))
     }
 
     fn with_entity(script: &str) -> Scripts {

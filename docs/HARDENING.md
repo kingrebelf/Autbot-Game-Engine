@@ -47,7 +47,7 @@ HTTP and over MCP stdio (about 190 calls per transport, 0 failures).
 | A scene's settings overrode `--preset`, `--time` and `--set` on the command line. | Order is now: defaults, settings file, scene, the player's quality and display choices, `--preset`, `--set`, `--time`. |
 | A scene that failed half-way through loading left the world half replaced. | The whole file is validated before anything is applied. Unknown or bad settings become warnings in the result. |
 | Entity ids in a scene could collide or be zero; NaN positions were accepted. | Ids are renumbered when they clash; values are sanitised. |
-| More than 128 terrain edits: the GPU used the first 128 and the CPU used all of them, so collision and visuals disagreed. | Edits stop at 128 with a clear error. |
+| More than 128 terrain edits: the GPU used the first 128 and the CPU used all of them, so collision and visuals disagreed. | Edits stop at 128 with a clear error. (Since then the spatial edit grid lets the CPU and GPU both use every edit, up to 65,536: see TERRAIN_EDITS.md.) |
 | glTF: a short accessor or an index past the end panicked; node transforms were ignored so multi-part models collapsed to the origin. | Bounds are checked, node hierarchy is applied, file size and vertex count are capped, only triangle lists are accepted. |
 | Scripts: `spawn(...)` from the docs never worked because `spawn` is a reserved word in Rhai. | Works now (custom syntax), and `spawn_entity(...)` is an ordinary alias. |
 | Scripts could loop forever, spawn without limit or flood the console. | Operation, call-depth and size limits; 20,000 entities; log lines per frame capped. |

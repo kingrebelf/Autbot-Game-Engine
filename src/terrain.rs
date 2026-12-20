@@ -7,7 +7,7 @@
 //! Selection runs in the body's own frame in f64; nodes are handed to the GPU
 //! camera-relative, so the surface stays jitter-free at any radius.
 
-use crate::procgen::{BodyData, Stamp, WPos};
+use crate::procgen::{BodyData, Stamps, WPos};
 use bytemuck::{Pod, Zeroable};
 use glam::{DMat3, DVec3, DVec4};
 use std::collections::HashMap;
@@ -92,7 +92,7 @@ pub struct BodyView<'a> {
     /// stable id for the bounds cache
     pub id: u32,
     pub data: &'a BodyData,
-    pub stamps: &'a [Stamp],
+    pub stamps: &'a Stamps,
     /// camera position in the body's frame
     pub cam: DVec3,
     /// body centre relative to the camera, render frame

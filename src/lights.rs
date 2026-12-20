@@ -479,14 +479,12 @@ mod tests {
     /// The compute pass bins as `bin` does: on the GPU, each cluster holds the same lights.
     #[test]
     fn gpu_binning_matches_cpu() {
-        // needs a graphics adapter: hosted CI runners have none (see tests/cli.rs and ci.yml)
-        if std::env::var("AUTBOT_GPU_TESTS").map(|v| v != "1").unwrap_or(true) {
-            eprintln!("skipped: set AUTBOT_GPU_TESTS=1 to run GPU tests");
-            return;
-        }
         use wgpu::util::DeviceExt;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
+            eprintln!("gpu_binning_matches_cpu: no GPU adapter here, skipped");
+            return;
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: None,
             required_features: wgpu::Features::empty(),
