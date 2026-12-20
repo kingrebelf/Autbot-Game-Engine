@@ -1087,7 +1087,9 @@ impl Engine {
             let before = self.forest.resident_tiles();
             std::thread::sleep(std::time::Duration::from_millis(8));
             self.stream(512);
-            if self.forest.pending_count() == 0 && self.forest.resident_tiles() == before {
+            // and the world cells being loaded around the camera (they arrive from the store's thread)
+            crate::world::tick(self, 0.0);
+            if self.forest.pending_count() == 0 && self.forest.resident_tiles() == before && crate::world::pending_loads(self) == 0 {
                 break;
             }
             if t0.elapsed().as_secs_f32() > max_secs {

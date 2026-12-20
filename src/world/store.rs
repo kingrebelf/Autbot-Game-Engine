@@ -189,6 +189,11 @@ pub struct Store {
     jobs: Option<Sender<Job>>,
     done: Option<Receiver<Done>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Cells with `want_live` (so a frame looks at those, not at every cell).
+    wanting: std::collections::HashSet<CellKey>,
+    /// Something changed since the last `maintain` (it is skipped otherwise: a still camera costs nothing).
+    dirty: bool,
+    last_budget: u64,
     /// Errors from the thread (a cell file that could not be written or read), for get_state and the console.
     pub errors: Vec<String>,
     /// Cells written to disk and read back, since the start.
@@ -208,7 +213,7 @@ impl Drop for Store {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, errors: vec![], spills: 0, unspills: 0 }
+        Store { cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, wanting: Default::default(), dirty: false, last_budget: u64::MAX, errors: vec![], spills: 0, unspills: 0 }
     }
 
     fn send(&mut self, job: Job) {
@@ -229,6 +234,7 @@ impl Store {
     pub fn clear(&mut self) {
         self.cells.clear();
         self.ids.clear();
+        self.wanting.clear();
         self.max_id = 0;
         self.epoch = self.epoch.wrapping_add(1);
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -240,6 +246,7 @@ impl Store {
 
     fn touch(&mut self, k: CellKey) -> &mut Cell {
         self.clock += 1;
+        self.dirty = true;
         let clock = self.clock;
         let c = self.cells.entry(k).or_insert_with(Cell::new);
         c.used = clock;
@@ -422,7 +429,11 @@ impl Store {
         if c.live {
             return false;
         }
-        c.want_live = true;
+        if !c.want_live {
+            c.want_live = true;
+            self.wanting.insert(k);
+            self.dirty = true;
+        }
         match &c.data {
             Data::Empty | Data::Decoded(..) => true,
             Data::Ram(b) => {
@@ -449,7 +460,9 @@ impl Store {
         if let Some(c) = self.cells.get_mut(&k)
             && !c.live {
                 c.want_live = false;
+                self.dirty = true;
             }
+        self.wanting.remove(&k);
     }
 
     pub fn is_ready(&self, k: CellKey) -> bool {
@@ -458,7 +471,12 @@ impl Store {
 
     /// Cells whose load is done, waiting to be applied.
     pub fn ready(&self) -> Vec<(CellKey, u32)> {
-        self.cells.iter().filter(|(k, _)| self.is_ready(**k)).map(|(k, c)| (*k, c.count)).collect()
+        self.wanting.iter().filter(|k| self.is_ready(**k)).map(|k| (*k, self.cells[k].count)).collect()
+    }
+
+    /// Cells the streamer has asked for and not yet taken.
+    pub fn wanting(&self) -> impl Iterator<Item = &CellKey> {
+        self.wanting.iter()
     }
 
     /// Make a ready cell live: its entities leave the store and go to the caller (for the live list).
@@ -477,6 +495,7 @@ impl Store {
         c.rev = c.rev.wrapping_add(1);
         c.inflight = None;
         let last = c.last_visit;
+        self.wanting.remove(&k);
         for e in &ents {
             self.ids.remove(&e.id);
         }
@@ -522,6 +541,7 @@ impl Store {
     }
 
     fn apply(&mut self, msg: Done) {
+        self.dirty = true;
         let epoch = self.epoch;
         let (ep, k, rev) = match &msg {
             Done::Encoded(e, k, r, _) | Done::Decoded(e, k, r, _) | Done::Written(e, k, r, _) => (*e, *k, *r),
@@ -571,6 +591,11 @@ impl Store {
     }
 
     fn maintain(&mut self, ram_budget: u64) {
+        if !std::mem::take(&mut self.dirty) && ram_budget >= self.last_budget {
+            self.last_budget = ram_budget;
+            return;
+        }
+        self.last_budget = ram_budget;
         let epoch = self.epoch;
         // decoded cells nobody wants any more go back to bytes: kept ones as they were, edited ones encoded again
         let mut jobs = vec![];

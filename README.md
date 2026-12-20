@@ -166,6 +166,7 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| World streaming | The surface is cut into 256 m cells; entities of far cells are unloaded into a world store (RAM, then disk) and come back as the camera nears, with a look-ahead along its velocity. 50,000 entities over 20 km cost 1.8 ms of CPU a frame instead of 27 ms. Saves keep every entity. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md). |
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
 
 ![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)

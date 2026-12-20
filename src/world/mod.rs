@@ -257,7 +257,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     for k in wanted {
         w.store.request_load(k);
     }
-    let unwanted: Vec<CellKey> = w.store.cells.iter().filter(|(k, c)| c.want_live && !w.desired.contains_key(k)).map(|(k, _)| *k).collect();
+    let unwanted: Vec<CellKey> = w.store.wanting().filter(|k| !w.desired.contains_key(k)).copied().collect();
     for k in unwanted {
         w.store.cancel_load(k);
     }
@@ -381,6 +381,11 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
         }
     }
     n
+}
+
+/// Cells asked for and not live yet (screenshots and `settle` wait for them).
+pub fn pending_loads(e: &Engine) -> usize {
+    if e.settings.world_streaming { e.world.store.wanting().count() } else { 0 }
 }
 
 /// Called when a cell becomes live again, with the simulated days since it was last live (None: first visit
@@ -574,7 +579,7 @@ pub fn stats_json(e: &Engine) -> Value {
     let s = &w.store;
     let stored_cells = s.cells.values().filter(|c| !c.live && c.count > 0).count();
     let live_cells = w.desired.keys().filter(|k| s.is_live(**k)).count();
-    let pending = s.cells.values().filter(|c| !c.live && c.want_live).count();
+    let pending = s.wanting().count();
     let fb = e.frame_body;
     json!({
         "enabled": e.settings.world_streaming,

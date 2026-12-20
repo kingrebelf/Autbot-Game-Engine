@@ -104,6 +104,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Saves (format 2) and scenes list every entity, live or stored, plus each cell's last visit on the simulation
   clock (for the catch-up simulation of districts nobody watched, a later phase). Files with more than 5,000
   entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
+- Measured headless with 50,000 cubes spread over 20 km: CPU per frame 1.8 ms instead of 27 ms, flat while the
+  camera flies across; saves half the size (16 MB instead of 33 MB).
 
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the

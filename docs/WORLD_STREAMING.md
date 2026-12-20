@@ -5,6 +5,9 @@ the entities of the cells near the camera live (in the list every frame walks, d
 the rest away in the **world store**: compactly in RAM, and on disk when RAM runs short. As the camera comes
 near, a cell's entities come back. The frame's cost follows what is near, not what exists.
 
+![20,000 tall cubes over 6 km, world streaming off: every one is live and drawn](images/world_streaming_off.jpg)
+![The same with world streaming on: only the cells within the live radius (600 m here, the tree distance) are live](images/world_streaming_on.jpg)
+
 The code is in `src/world/`: `cells.rs` (the cell grid), `store.rs` (the store and its thread), `stream.rs`
 (what should be live) and `mod.rs` (the engine side: the per-frame step, tools, saves).
 
@@ -80,6 +83,9 @@ asked for again, so an edit made while a cell is loading is never lost.
   as stored cells are decoded). `update_entities` and `delete_entities` take `include_unloaded` too; their
   default is true when the filter is by `ids`, false otherwise.
 - `apply_impulse` on an unloaded entity brings it back live first.
+- Loads arrive from the store's thread in real time, not in simulated frames: `step` does not wait for them
+  (a `step {frames: 600}` call takes milliseconds), but `screenshot`, `profile` and every tool that settles
+  streaming first do, and `wait` lets them in.
 - `clear_settlement` removes a town's parts wherever they are kept.
 - `world_stats` (also `get_state` -> `world`): live and stored entities and cells, RAM and disk bytes, loads in
   flight, the radius in use, camera speed and look-ahead, the last cells loaded.
@@ -126,6 +132,27 @@ since it was last live (`None` the first time). It is where the catch-up simulat
 | `stream_apply_per_frame` | 20,000 | Most entities brought live per frame. |
 
 All are machine settings (kept with the quality settings, not in saves).
+
+## Measured
+
+Headless on lavapipe (software Vulkan, 4 cores), `--preset low --set tree_distance=600` (so the live radius is
+600 m), 50,000 cubes spread over 20 x 20 km, the camera flown across in 1.5 km hops (13 stops). CPU per frame is
+the simulation step (`step`, wall time per frame) plus building the frame (`profile`'s `cpu_frame_build_ms`).
+
+| | main (all 50,000 live) | world streaming |
+| --- | --- | --- |
+| live entities | 50,000 | 212 to 257 (49,750 stored in 7,000 cells) |
+| CPU per frame, mean over the flight | 27.0 ms (sim 8.7 + build 18.2) | 1.8 ms (sim 0.24 + build 1.6) |
+| of which world streaming | | 0.003 ms standing, 0.01 to 0.1 ms at 250 m/s (up to 0.46 ms right after a scene load) |
+| RAM of stored cells | | 12.6 MB (about 250 bytes an entity) |
+| fill: 10 `batch` calls of 5,000 spawns | refused past 20,000 (loaded as a scene) | 0.9 s |
+| `save_game` / `load_game` | 0.8 s / 1.0 s, 33 MB | 0.7 s / 0.7 s, 16 MB |
+
+A drive at 250 m/s (one `set_camera` and one `step` a frame) measured a look-ahead of about 1 km and at most 17
+cells waiting at any moment, each arriving within the next half second. A far entity changed while unloaded
+(`update_entity`) kept its change through `save_game`, `load_game` and a visit. With `world_memory_mb: 1`, 228
+of 620 cells went to disk and came back on a visit; with `live_entity_budget: 100` the radius in use shrank from
+600 m to one cell (256 m) and 91 entities stayed live.
 
 ## Limits and next steps
 
