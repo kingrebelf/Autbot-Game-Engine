@@ -2361,6 +2361,10 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     if let Some(g) = k.get("g") {
         return serde_json::from_value::<BridgeSpec>(g.clone()).ok().map(|s| bridge(&s));
     }
+    if let Some(m) = k.get("m") {
+        // road markings (src/roadnet/draw.rs)
+        return serde_json::from_value::<crate::roadnet::draw::MarkSpec>(m.clone()).ok().map(|s| crate::roadnet::draw::mark_mesh(&s));
+    }
     if let Some(r) = k.get("r") {
         let region = k.get("region").and_then(|v| v.as_str()).unwrap_or("");
         return serde_json::from_value::<RoadSpec>(r.clone()).ok().map(|s| road(&s, region));

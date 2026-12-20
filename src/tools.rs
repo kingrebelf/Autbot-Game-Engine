@@ -1027,6 +1027,8 @@ fn build() -> Vec<Tool> {
     v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());
     v.extend(crate::vehicle::world::tools());
+    v.extend(crate::roadnet::tools::tools());
+    v.extend(crate::traffic::tools::tools());
     v.extend(crate::savegame::tools());
     v.extend(crate::input::tools());
     v.extend(crate::audio::tools());

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 229 tools. They are available three ways, with the same names and
+You control a running game engine through 261 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -215,6 +215,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+- **Lane-level roads:** after `plan_settlement`, call `road_network_build {settlement: name}` (or pass
+  `roads: [{points, class, lanes, oneway}]`) for lanes, junctions with a connector per allowed turn, signals, stop and
+  yield signs, roundabouts, crossings, sidewalks, parking and motorway ramps. `road_network_info {junction | road | near}`
+  and `road_network_check` inspect it; `move_intersection`, `add_road`, `remove_road`, `create_intersection` edit it
+  and rebuild only what they touch. `set_signal` (with `green_wave`), `signal_timing`, `set_turn_rule`, `close_road` /
+  `reopen_road`, `set_traffic_density`, `add_parking` / `list_parking`, `route_vehicle {to, emergency?}`. Saved with
+  scenes under `roads`. Guide: [docs/ROADS.md](docs/ROADS.md).
 
 ## Placement, validation and build checks
 - **Put things where they belong:** `place_on_surface {id | mesh + spawn, near: [x,y,z] | on: id | ray: {origin, dir}}`
@@ -287,6 +294,21 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).
+- **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
+  and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and
+  sets the policy; `set_vehicle_level {id, level|auto, pin?}`; `vehicle_path {id, points, target_speed}` gives a car a
+  route. `vehicle_spawn {model: "procedural", config: "sedan"|"hatch"|"van"}` needs no mod. Event `vehicle_level`.
+- **Editing and tuning:** `vehicle_tuning {id}` (effective, imported and derived values; read it first), `vehicle_tune
+  {id, ...}` (a sparse overlay applied live; `null` clears a field; check `needs_rebuild`), `save_tuning` /
+  `list_tunings` / `delete_tuning`, `tuning_options`, `vehicle_lights` (headlights, indicators, hazards...),
+  `vehicle_seats` (seat, door and pedal points in car and world frames, for placing characters). Guide:
+  [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md).
+- **Traffic:** after `road_network_build`, `traffic_start {center?, radius?, density?, max_cars?, seed?}` fills the
+  roads with drivers (IDM following, MOBIL lane changes, signals, signs, give way, pedestrians, parking, crashes).
+  `traffic_state` (counts per level, speeds, congestion, violations, ms per frame), `traffic_car {id?}` (one driver's
+  decision and why), `set_traffic`, `dispatch_emergency {to}`, `traffic_incident {at}`, `traffic_stop`. Events
+  `traffic_violation`. Settings save with scenes, the cars do not. Guide: [docs/TRAFFIC.md](docs/TRAFFIC.md).
 - Details: [docs/VEHICLES.md](docs/VEHICLES.md).
 
 ## Play-testing

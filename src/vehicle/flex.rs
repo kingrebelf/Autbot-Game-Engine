@@ -37,6 +37,75 @@ pub struct Chunk {
     pub nodes: Vec<u32>,
     pub last: Vec<Vec3>,
     pub dirty: bool,
+    /// an animated prop (steering wheel, gauge needle): turned about an axis by `angle` (dash.rs sets it)
+    pub rig: Option<Rig>,
+}
+
+/// How an animated prop turns: about `axis` through `pivot` (vehicle space at rest), carried by the frame of
+/// its three nodes.
+#[derive(Clone, Debug)]
+pub struct Rig {
+    /// the prop's index in `VehicleDef::props`, and its function (steering, rpm, wheelspeed...)
+    pub prop: usize,
+    pub func: String,
+    pub pivot: Vec3,
+    pub axis: Vec3,
+    /// the three nodes' frame at rest, and its inverse
+    pub m_rest: glam::Mat3,
+    pub inv_rest: glam::Mat3,
+    pub p0_rest: Vec3,
+    /// radians, right-handed about `axis`
+    pub angle: f32,
+    last_angle: f32,
+}
+
+/// Paint finish per slot (tuning.rs `PaintSlot`): metallic, roughness, clear coat, all 0..1.
+#[derive(Clone, Copy, Debug)]
+pub struct Finish {
+    pub metallic: f32,
+    pub roughness: f32,
+    pub clearcoat: f32,
+}
+
+impl Default for Finish {
+    fn default() -> Self {
+        Finish { metallic: 0.0, roughness: 0.4, clearcoat: 1.0 }
+    }
+}
+
+/// Prop functions that move a mesh, and whether they turn like a steering wheel (true) or a needle.
+pub fn animated(func: &str) -> Option<bool> {
+    match func {
+        "steering" => Some(true),
+        "rpm" | "rpmTacho" | "rpmtacho" | "tacho" | "wheelspeed" | "airspeed" | "speedo" | "fuel" | "watertemp" | "oiltemp" | "turboBoost" | "boost" => Some(false),
+        _ => None,
+    }
+}
+
+/// The direction a mesh is thinnest in (the normal of a steering wheel's rim or a gauge face), by the
+/// smallest eigenvector of the covariance of its points.
+pub fn thin_axis(pts: &[Vec3]) -> (Vec3, Vec3) {
+    let n = pts.len().max(1) as f32;
+    let c = pts.iter().copied().sum::<Vec3>() / n;
+    let mut m = [[0.0f32; 3]; 3];
+    for p in pts {
+        let d = *p - c;
+        let a = d.to_array();
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += a[i] * a[j];
+            }
+        }
+    }
+    let cov = glam::Mat3::from_cols_array_2d(&m);
+    // power iteration on (trace I - cov) finds the smallest eigenvector of cov
+    let tr = cov.x_axis.x + cov.y_axis.y + cov.z_axis.z + 1e-6;
+    let shifted = glam::Mat3::from_diagonal(Vec3::splat(tr)) - cov;
+    let mut v = Vec3::new(0.3, 0.9, 0.2).normalize();
+    for _ in 0..64 {
+        v = (shifted * v).normalize_or(Vec3::Y);
+    }
+    (c, v)
 }
 
 pub struct Visual {
@@ -116,7 +185,13 @@ fn rot_matrix(rot_deg: DVec3) -> DMat4 {
 }
 
 /// Build the drawable vehicle. `paints` are the configuration's paints (linear RGBA).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
+    build_with(vfs, d, paints, &[])
+}
+
+/// `build` with a finish (metallic, roughness, clear coat) per paint slot.
+pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Finish]) -> Visual {
     let rest: Vec<DVec3> = d.nodes.iter().map(|n| n.pos).collect();
     // which meshes are wanted, and from which files
     let wanted: HashSet<String> = d.flexbodies.iter().map(|f| f.mesh.clone()).chain(d.props.iter().map(|p| p.mesh.clone())).filter(|m| !m.is_empty() && m != "SPOTLIGHT" && m != "POINTLIGHT").collect();
@@ -154,7 +229,7 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         Groups(Vec<u32>),
         Frame([u32; 3]),
     }
-    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor)> = vec![];
+    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor, Option<(usize, Vec3)>)> = vec![];
     for f in &d.flexbodies {
         let Some(m) = meshes.get(&f.mesh) else {
             if wanted.contains(&f.mesh) {
@@ -187,24 +262,27 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         if cand.len() < 3 {
             cand = all.clone();
         }
-        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand)));
+        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand), None));
     }
-    for p in &d.props {
+    for (pi, p) in d.props.iter().enumerate() {
         let Some(m) = meshes.get(&p.mesh) else { continue };
         let mut parts = m.parts.clone();
+        // the point a needle turns about: the mesh's own origin
+        let mut origin = m.world.w_axis.truncate().as_vec3();
         if m.world.w_axis.truncate().length() < 0.02 {
             // modelled at the origin: it sits at the reference node, moved by baseTranslation
             let at = rest[p.id_ref] + p.base_translation;
+            origin = at.as_vec3();
             for q in parts.iter_mut() {
                 for v in q.pos.iter_mut() {
                     *v += at.as_vec3();
                 }
             }
         }
-        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32])));
+        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32]), Some((pi, origin))));
     }
 
-    for (name, parts, anchor) in jobs {
+    for (name, parts, anchor, prop) in jobs {
         let mut verts: Vec<Vertex> = vec![];
         let mut binds: Vec<Bind> = vec![];
         let mut idx: Vec<u32> = vec![];
@@ -213,6 +291,12 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
             if vm.kind == Kind::Hidden {
                 continue;
             }
+            // lamps: which light function lights this material (the layer byte of a lamp vertex)
+            let glow_lamp = d.glow_map.get(&part.material).is_some_and(|g| {
+                let on = g.get("on").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+                ["light", "lamp", "signal", "glow"].iter().any(|w| on.contains(w))
+            });
+            let lamp_fn = if vm.kind == Kind::Lamp || glow_lamp { Some(super::lights::material_function(&part.material, &d.glow_map).unwrap_or(super::lights::F_GENERIC)) } else { None };
             let b: Vec<Option<Bind>> = match &anchor {
                 Anchor::Groups(cand) => part.pos.par_iter().zip(part.nrm.par_iter()).map(|(p, n)| bind(&rest, cand, p.as_dvec3(), n.as_dvec3())).collect(),
                 Anchor::Frame(f) => {
@@ -230,7 +314,11 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
             let mut remap = vec![u32::MAX; part.pos.len()];
             for (i, bb) in b.into_iter().enumerate() {
                 let Some(bb) = bb else { continue };
-                let s = vm.shade(part.uv[i], paints);
+                let mut s = vm.shade_with(part.uv[i], paints, finish);
+                if let Some(f) = lamp_fn {
+                    s.material = super::materials::M_VEH_LAMP;
+                    s.layer = f;
+                }
                 remap[i] = base + (verts.len() as u32 - base);
                 verts.push(Vertex {
                     pos: part.pos[i].to_array(),
@@ -249,7 +337,35 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
                 }
             }
         }
+        let rig = match (&anchor, prop) {
+            (Anchor::Frame(f), Some((pi, origin))) if !verts.is_empty() => d.props.get(pi).and_then(|p| animated(&p.func).map(|wheel| (p, wheel))).and_then(|(p, wheel)| {
+                let pts: Vec<Vec3> = verts.iter().map(|v| Vec3::from(v.pos)).collect();
+                let (centre, mut axis) = thin_axis(&pts);
+                // towards the driver (+y is the back of the car in vehicle space)
+                if axis.y < 0.0 {
+                    axis = -axis;
+                }
+                let m = frame(rest[f[0] as usize], rest[f[1] as usize], rest[f[2] as usize]);
+                (m.determinant().abs() > 1e-14).then(|| Rig {
+                    prop: pi,
+                    func: p.func.clone(),
+                    pivot: if wheel { centre } else { origin },
+                    axis,
+                    m_rest: m.as_mat3(),
+                    inv_rest: m.inverse().as_mat3(),
+                    p0_rest: rest[f[0] as usize].as_vec3(),
+                    angle: 0.0,
+                    last_angle: 0.0,
+                })
+            }),
+            _ => None,
+        };
         push_chunk(&mut vis, name, verts, binds, idx);
+        if let Some(r) = rig {
+            if let Some(c) = vis.chunks.last_mut() {
+                c.rig = Some(r);
+            }
+        }
     }
 
     // tyres
@@ -283,7 +399,7 @@ fn push_chunk(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<Bin
     nodes.sort_unstable();
     nodes.dedup();
     let last = vec![Vec3::splat(f32::MAX); nodes.len()];
-    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true });
+    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None });
 }
 
 /// A tyre of the wheel's size, bound to its tyre and hub nodes, so it squashes, rolls and goes flat.
@@ -367,9 +483,45 @@ fn tyre_mesh(rest: &[DVec3], d: &VehicleDef, wi: usize) -> (Vec<Vertex>, Vec<Bin
 pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Vertex>)> {
     let mut out = vec![];
     for ch in vis.chunks.iter_mut() {
-        let moved = ch.dirty || ch.nodes.iter().zip(ch.last.iter()).any(|(&n, l)| (local[n as usize] - *l).length_squared() > eps * eps);
+        let turned = ch.rig.as_ref().is_some_and(|r| (r.angle - r.last_angle).abs() > 0.002);
+        let moved = turned || ch.dirty || ch.nodes.iter().zip(ch.last.iter()).any(|(&n, l)| (local[n as usize] - *l).length_squared() > eps * eps);
         if !moved {
             continue;
+        }
+        if let Some(r) = ch.rig.as_mut() {
+            r.last_angle = r.angle;
+            if r.angle.abs() > 1e-4 {
+                // turn in rest space, then carry by the nodes' frame
+                let rot = glam::Mat3::from_axis_angle(r.axis.normalize_or(Vec3::Z), r.angle);
+                let r = r.clone();
+                for (k, &n) in ch.nodes.iter().enumerate() {
+                    ch.last[k] = local[n as usize];
+                }
+                ch.dirty = false;
+                let verts: Vec<Vertex> = ch
+                    .binds
+                    .par_iter()
+                    .zip(ch.verts.par_iter())
+                    .map(|(b, v0)| {
+                        let p0 = local[b.n[0] as usize];
+                        let (e1, e2, e3) = frame_f(p0, local[b.n[1] as usize], local[b.n[2] as usize]);
+                        let q = rot * (Vec3::from(v0.pos) - r.pivot) + r.pivot;
+                        let c = r.inv_rest * (q - r.p0_rest);
+                        let nr = rot * (r.m_rest * Vec3::from(b.nc));
+                        let nc = r.inv_rest * nr;
+                        let p = p0 + e1 * c.x + e2 * c.y + e3 * c.z;
+                        let nn = (e1 * nc.x + e2 * nc.y + e3 * nc.z).normalize_or_zero();
+                        let mut v = *v0;
+                        if p.is_finite() {
+                            v.pos = p.to_array();
+                            v.normal = pack_snorm(nn);
+                        }
+                        v
+                    })
+                    .collect();
+                out.push((ch.first, verts));
+                continue;
+            }
         }
         for (k, &n) in ch.nodes.iter().enumerate() {
             ch.last[k] = local[n as usize];
