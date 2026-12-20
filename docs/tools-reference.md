@@ -257,8 +257,8 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
-| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
-| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `foot_ik` | boolean | no | Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik). |
+| `animation_source` | string | no | Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). "" for the model's own. |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -296,8 +296,8 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
-| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
-| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `foot_ik` | boolean | no | Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik). |
+| `animation_source` | string | no | Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). "" for the model's own. |
 
 Returns: `{id}`
 
@@ -1645,19 +1645,7 @@ The clips of a glTF model (by entity id or by file): name and length in seconds.
 | `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
 | `mesh` | string | no | Or the model file itself. |
 
-Returns: `{mesh, clips: [{name, seconds}], morph_targets: [names]}`
-
-### `set_morph_weights`
-
-Set morph target (blend shape) weights of an animated glTF entity, such as facial expressions: they override what its clip says until set to null. Targets by name (list_animations) or index.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | integer | yes | The entity. |
-| `weights` | object | yes | {target: weight}: a name or index, and a weight (0 none, 1 full; null gives the target back to the clip), e.g. {"smile": 1, "blink": 0.5}. |
-| `clear` | boolean | no | First give every target back to the clip. |
-
-Returns: `{id, morph_weights: {name: weight}}`
+Returns: `{mesh, clips: [{name, seconds}]}`
 
 ### `play_animation`
 
@@ -1680,55 +1668,72 @@ What an animated entity is playing: clip, time in it, length, whether it finishe
 | --- | --- | --- | --- |
 | `id` | integer | yes | The entity. |
 
-Returns: `{clip, time, seconds, finished, blending, morph_weights?} or null when it has not been animated`
+Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
 
-### `define_anim_graph`
+### `set_ik_target`
 
-Check an animation graph (state machines, blend spaces, layers with bone masks, additive poses, root motion, events; JSON schema in docs/ANIMATION_GRAPHS.md) and keep it under a name for set_anim_graph. Pass mesh (or id) to check clip and bone names against a model too.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | yes | Name to keep it under. |
-| `graph` | object | yes | The graph: {params, node \| layers, root_motion?, events?}. |
-| `mesh` | string | no | A .gltf/.glb model to check clip and bone names against. |
-| `id` | integer | no | Or an entity whose model to check against. Minimum 0. |
-
-Returns: `{name, params: [{name, kind}], layers, states, root_motion}`
-
-### `set_anim_graph`
-
-Drive an entity's glTF model with an animation graph (an object, or the name of one from define_anim_graph); null or "" goes back to the plain animation clip. Checked against the model's clips and bones. Stored on the entity (field anim_graph), so scenes and saves keep it.
+Reach with a limb of an animated glTF character: put a hand, a foot or any bone chain on a point or on an entity (plus an offset in its frame), or make the head look at it. The weight blends in over blend_time and the target follows a moving entity every frame. Building block for opening doors, holding a wheel, carrying with both hands.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | integer | yes | The entity. Minimum 0. |
-| `graph` | any | yes | Graph object, a defined graph's name, or null to remove. |
-| `params` | object | no | Parameter values to start with, {name: value}. |
+| `id` | integer | yes | The animated entity. |
+| `chain` | string | yes | hand_l, hand_r, foot_l, foot_r, head (look at the target), or the name of any bone: the chain then runs from `root` (default two bones up) to it (two-bone IK for 3 joints, FABRIK for more) |
+| `target` | [number, number, number] | no | Point [x,y,z] in the site frame. Or pass entity. |
+| `entity` | integer | no | Reach for this entity instead of a point. |
+| `offset` | [number, number, number] | no | With entity: offset in the entity's own frame, in its unscaled units (scale applies), e.g. a door handle. |
+| `weight` | number | no | How much of the way to go, 0 to 1 (default 1). Range 0 to 1. |
+| `blend_time` | number | no | Seconds to blend in from the current weight (default 0.3). Range 0 to 60. |
+| `pole` | [number, number, number] | no | Point [x,y,z] the elbow or knee should point towards (default: keep the pose's own bend). |
+| `root` | string | no | For a bone chain: the bone the chain starts from. |
 
-Returns: `{id, params, layers, states, root_motion}`
+Returns: `{id, chain, targets}`
 
-### `set_anim_param`
+### `clear_ik_target`
 
-Set parameters of an entity's animation graph: one (name, value) or many (params: {name: value}). Floats take numbers, bools true/false; a trigger set to true is used up by the transition it fires.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | integer | yes | The entity. Minimum 0. |
-| `name` | string | no | Parameter name. |
-| `value` | any | no | Its value (number, or true/false). |
-| `params` | object | no | Several at once: {name: value, ...}. |
-
-Returns: `{id, params: {every parameter: value}}`
-
-### `anim_graph_state`
-
-What an entity's animation graph is doing: current state, every layer's machines (states being blended, weights, normalised times, transition progress), blend weights and clip times, parameters, root motion and events of the last frame.
+Let go: blend a reach target set by set_ik_target back out (one chain, or all of the entity's).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | integer | yes | The entity. Minimum 0. |
+| `id` | integer | yes | The entity. |
+| `chain` | string | no | The chain to release (default: all). |
+| `blend_time` | number | no | Seconds to blend out (default 0.3). Range 0 to 60. |
 
-Returns: `{state, params, layers: [...], root_motion: {node, mode, delta, yaw_deg}, events}`
+Returns: `{id, released}`
+
+### `ik_state`
+
+What IK did to an entity last frame: foot contact, locks, ground height and lift under each foot, pelvis offset, and each reach target's weight and remaining distance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+
+Returns: `{id, foot_ik, feet: {pelvis_offset, feet: {left, right}}, targets}`
+
+### `humanoid_map`
+
+Which bone of a glTF model plays each humanoid bone (hips, spine, chest, neck, head, arms, legs, feet, toes, eyes), detected from the bone names (Mixamo, Unreal/Quaternius, Blender/Rigify, VRM, CesiumMan-style numbered chains). Overrides: the entity's data.humanoid_map {bone: node name}, or a file <model>.humanoid.json beside the model. Foot IK, reach targets and retargeting use it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
+| `mesh` | string | no | Or the model file itself. |
+| `override` | any | no | Try overrides without saving them: {bone: node name or index, ...} (null removes a bone). |
+
+Returns: `{mesh, convention, humanoid, legs, arms, bones: {hips: name, ...}, missing, forward, leg_length, nodes}`
+
+### `retarget_animation`
+
+Retarget clips from one humanoid glTF model onto another (rotations relative to each rest pose, hip movement scaled by hip height, the target keeps its bone lengths). With out, writes a copy of the target model with the clips added (.glb stays .glb; a .gltf gets an embedded buffer and must be written to its own folder). Without out, keeps them in memory. Either way an entity with mesh `to` and animation_source `from` plays them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | yes | The model whose clips to take (.gltf/.glb). |
+| `to` | string | yes | The model to put them on (.gltf/.glb). |
+| `clips` | array | no | Clip names to take (default: all). |
+| `out` | string | no | Write the target model with the retargeted clips here (.glb or .gltf). |
+
+Returns: `{from, to, clips: [{name, seconds}], out?, scale, bones}`
 
 ## particles
 

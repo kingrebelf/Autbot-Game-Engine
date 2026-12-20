@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 134 tools. They are available three ways, with the same names and
+You control a running game engine through 139 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -93,6 +93,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   times. `define_anim_graph {name, graph}`, `set_anim_graph {id, graph}`, `set_anim_param {id, name, value | params}`,
   `anim_graph_state {id}`; entity fields `anim_graph`, `anim_params` (saved with scenes); events `anim_event {id, name}`.
   Scripts: `set_anim_param`, `anim_trigger`, `anim_state`, `anim_events`, `anim_root_motion`. See [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md).
+- **IK and retargeting:** `foot_ik: true` plants a humanoid's feet on slopes and props (no sliding); `set_ik_target {id, chain:
+  "hand_l"|"hand_r"|"foot_l"|"foot_r"|"head"|<bone>, target | entity + offset, weight, blend_time}` reaches or looks,
+  `clear_ik_target` lets go, `ik_state` shows what it did. `animation_source: "other.glb"` plays another humanoid's
+  clips (retargeted); `retarget_animation {from, to, out?}` writes them into a file; `humanoid_map` shows the bone
+  map (override in `data.humanoid_map`). See [docs/IK.md](docs/IK.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
   sun at 1 m. Fires and explosions light their surroundings. Up to 64 per frame, no shadows. `list_lights`,

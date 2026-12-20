@@ -544,6 +544,8 @@ pub fn entity_fields() -> Vec<Param> {
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
         any("anim_graph", "Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none."),
         obj("anim_params", "Animation graph parameter values, {name: number | bool}."),
+        boolean("foot_ik", "Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik)."),
+        string("animation_source", "Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). \"\" for the model's own."),
     ]
 }
 
@@ -975,6 +977,8 @@ fn build() -> Vec<Tool> {
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
     v.extend(crate::animgraph::tools());
+    v.extend(crate::ik::tools());
+    v.extend(crate::retarget::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
     v

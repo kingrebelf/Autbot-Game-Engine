@@ -74,6 +74,7 @@ These describe the world. They are saved in scenes.
 | `gravity_scale` | 1 | 0 to 100 | Multiplies all gravity. 1 is what the bodies' masses give. |
 | `player_gravity_scale` | 2 | 0 to 100 | Extra factor on gravity for the walking player. 2 gives a firm jump; 1 is realistic. |
 | `air_drag` | on | | Air slows moving things: terminal velocity when falling, and orbits inside an atmosphere decay. |
+| `foot_ik` | on | | Foot IK for entities with `foot_ik: true`: feet stand on the ground and props, turned to the slope, hips lowered, no sliding ([IK.md](IK.md)). Off turns it off everywhere. |
 | `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
 | `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
 | `weather_regional` | on | | Every place has its own weather from its climate and the clock: deserts mostly clear, rainforest with showers and afternoon storms, fronts drifting east over the temperate lands, grey skies over taiga and tundra with snow in the cold season. The place the camera is in sets `cloud_cover`, `rain` and `snow` every frame, and the clouds everywhere else show their own place's weather (from orbit too). Setting `cloud_cover`, `rain` or `snow` yourself, or a weather preset, turns it off and that weather covers the planet; `weather regional` turns it back on. `get_sky` shows the weather where the camera is. |

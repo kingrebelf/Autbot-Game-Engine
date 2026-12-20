@@ -69,6 +69,12 @@ pub struct Entity {
     /// Parameter values of the animation graph ({name: number | bool}).
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub anim_params: serde_json::Map<String, serde_json::Value>,
+    /// Inverse kinematics plants the feet of a humanoid model on the ground under them (ik.rs).
+    #[serde(skip_serializing_if = "is_false")]
+    pub foot_ik: bool,
+    /// Play the clips of another glTF model, retargeted onto this one by humanoid bone map (retarget.rs).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub animation_source: String,
     /// A lamp, torch or other light carried by the entity (see lights.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<crate::lights::EntityLight>,
@@ -118,6 +124,8 @@ impl Default for Entity {
             animation_once: false,
             anim_graph: serde_json::Value::Null,
             anim_params: serde_json::Map::new(),
+            foot_ik: false,
+            animation_source: String::new(),
             light: None,
         }
     }
@@ -448,6 +456,9 @@ impl Entity {
             let keep: Vec<String> = self.anim_params.keys().take(256).cloned().collect();
             self.anim_params.retain(|k, _| keep.contains(k));
         }
+        if self.animation_source.len() > 1024 {
+            self.animation_source.clear();
+        }
         fix(&mut self.velocity, 0.0, 1.0e5);
         self.density = if self.density.is_finite() { self.density.clamp(0.0, 1.0e6) } else { 0.0 };
         self.mass = if self.mass.is_finite() { self.mass.clamp(0.0, 1.0e15) } else { 0.0 };
@@ -490,7 +501,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), light: Some(Default::default()) };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()) };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

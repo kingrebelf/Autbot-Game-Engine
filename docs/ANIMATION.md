@@ -63,6 +63,14 @@ For example a fox that walks until the player comes close, then stops to look:
         if !near && get_anim(ID) != "Walk" { play_anim(ID, "Walk"); }
     }
 
+## Feet on the ground, reaching, other models' clips
+
+`foot_ik: true` plants a humanoid's feet on the ground and props under it (turned to the slope, hips lowered,
+no sliding); `set_ik_target {id, chain: "hand_r", target | entity}` reaches for a point or an object and
+`chain: "head"` looks at it; `animation_source: "other.glb"` plays another humanoid model's clips on this one,
+and `retarget_animation` writes them into a new file. `humanoid_map` shows which bone is which. All of it is
+described in [IK.md](IK.md).
+
 ## Colours
 
 On GPUs with texture arrays a model's textures (base colour, normal, metallic-roughness, occlusion, emissive)
