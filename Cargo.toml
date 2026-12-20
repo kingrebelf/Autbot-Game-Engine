@@ -46,6 +46,11 @@ uuid = { version = "1", optional = true }
 default = []
 dlss = ["dep:dlss_wgpu", "dep:uuid"]
 
+[dev-dependencies]
+# (the shader determinism test compiles WGSL to SPIR-V; wgpu only enables naga's spv-out with its Vulkan backend,
+# which macOS builds leave out)
+naga = { version = "30.0.2", features = ["spv-out", "wgsl-in"] }
+
 [build-dependencies]
 winresource = "0.1.34"
 
