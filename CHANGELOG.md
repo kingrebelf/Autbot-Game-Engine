@@ -4,6 +4,70 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Vehicles, roads and traffic
+- **Car-to-car collisions** in the soft-body system: every collision node against the other car's collision
+  triangles at each 2000 Hz step, equal and opposite impulses, friction; both cars dent. Cars that may touch are
+  stepped together in islands, islands in parallel. Event `vehicle_collision`.
+- **Four simulation levels** (full soft body, rigid, light, abstract) with a distance and budget policy, hysteresis,
+  and seamless switches that keep dents, pose and speed. Built-in procedural sedans, hatchbacks and vans for traffic
+  without mods. Tools `vehicle_levels`, `set_vehicle_level`, `vehicle_path`; event `vehicle_level`; console
+  `carlevels`, `carlevel`, `trafficloop`. See docs/VEHICLES.md.
+- **Vehicle editor back end:** a sparse JSON tuning overlay applied live (torque curve, limits, gears, final drive,
+  per-axle springs, dampers and anti-roll mapped onto the mod's jbeam beams, tyre compounds, brakes and ABS, aero,
+  ballast, damage zones, paint slots, water and aircraft profiles) with derived numbers; named tunings in `tunings/`
+  saved with scenes; working lights and indicators that glow and cast light; dashboard gauges and moving needles and
+  steering wheel; seat, door and pedal positions for characters. Tools `vehicle_tune`, `vehicle_tuning`,
+  `save_tuning`, `list_tunings`, `delete_tuning`, `tuning_options`, `vehicle_lights`, `vehicle_seats`; keys L,
+  comma, period, slash. See docs/VEHICLE_EDITOR.md.
+- **Lane-level road network** (`src/roadnet`): lanes, junctions with connectors per movement, conflicts and
+  priority, signals (fixed and actuated, protected and permissive turns, pedestrian phases, green waves), stop and
+  yield signs, roundabouts, crossings and a sidewalk graph for walkers, kerbside and lot parking, motorway ramps,
+  bridges and tunnels, closures with time windows, density by hour, lane-level routing with an emergency mode,
+  incremental editing, painted markings and signal heads. 17 tools in a new "roads" category; scenes gain `roads`.
+  See docs/ROADS.md.
+- **Traffic AI** (`src/traffic`): IDM car following, MOBIL lane changes and overtaking, five driver personalities,
+  signal, sign, give-way and roundabout rules with conflict-point booking and box clear, pedestrians, crashes and
+  queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
+  near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
+  `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+### Living population: residents, daily life, reactions and city events
+- `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
+  households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
+  coworkers, personalities, likes, money, needs, moods, memories and an opinion of the player.
+- Residents live by themselves: each picks the next activity (sleep, work, school, meals, shopping, friends, bars,
+  parks, worship, errands) by weighing needs, character, hours, money and what is open; trips take real walking or
+  driving time. Rain keeps them out of parks.
+- Four levels of detail by distance: entities with pathfinding and perception near the player, simple walkers in
+  the neighbourhood, schedules only further away, bulk updates beyond 4 km. Saved with scenes and save games.
+- They see (field of view, shorter at night) and hear (by kind, muffled indoors) gunfire, explosions, fights,
+  crashes, the player's reckless driving and anything a game reports (`population_stimulus`, or `emit` from
+  scripts), and react through a behaviour tree: flee, watch, help or enjoy; serious things are reported.
+- `reputation`: what people think of the player, per district; friends pass it on.
+- City events: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the
+  day, building work, rain emptying the streets, rush-hour accidents, and emergency responses by the nearest
+  on-duty police, paramedics and firefighters. `city_events`, `trigger_event`.
+- NPCs step aside early for each other, the player, vehicles and moving objects (predictive avoidance).
+- Guide: docs/POPULATION.md.
+### Autbot Studio fixes from the first real-window test
+- A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
+- The inspector's transform fields follow a gizmo drag live.
+- The stats HUD (F3) no longer draws under the Studio's panels; it is hidden while the Studio is open.
+- Toasts count correctly ("1 issue").
+
+### Cities of districts, jobs and building distance tiers
+- `plan_city` plans and builds a city of districts with their own identities: a downtown of office towers round a
+  plaza, residential neighbourhoods by wealth, a shopping district with a mall, an industrial estate with warehouses,
+  factories and rail yards, a waterfront with marinas where water is near, parks and sports grounds, construction
+  sites (fenced lot, tower crane, scaffolding), a rural fringe of farms and an airport with terminal and hangars.
+  Districts are laid out round the centre without overlapping, joined by arterial roads and highways, and named on
+  maps and the minimap. Ask for districts by kind (`districts: [{kind, wealth?, population?}]`), in words, or get
+  a full city. Rules in `rules/architect/districts.json`; new building types: office tower, hangar, airport
+  terminal, marina, boathouse, construction site, rail yard, park, sports ground and barn. `clear_city` removes it.
+- Every building in a stored plan now carries `district` and `jobs` (workplace capacity from its use and floor
+  area; 0 for homes), for population simulation.
+- Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
+  furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
+  walk in.
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
@@ -54,6 +118,51 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `audio_state` reports all of it in numbers (per-bus meters and ducking, placed voices with Doppler, low-pass and
   doors, reverb, dialogue lines, music bar and beat, engines). Console: `music`, `mix`, `shoe`.
 - Figures in `docs/images/audio/`, rendered by `cargo test audio_figures -- --ignored`.
+### Compressed textures and mip streaming
+- Model and vehicle textures stay block-compressed on GPUs with BC formats: BC7 for colour, BC5 for normal maps,
+  BC4 for roughness, metal and occlusion, a quarter to an eighth of the memory (an 8K map with its mips: 85 MB
+  instead of 341 MB). BeamNG's DDS files in BC formats go up as they are; PNG, JPG and glTF images are encoded on
+  the textures thread and kept in `cache/pbr/`, so the second load is instant. The sample Skyline R34 takes 29 MB
+  instead of 159 MB at the same sizes.
+- Mip streaming: every texture gets its small levels (256 px and below) first, so models are textured within a
+  frame or two; larger levels follow a level at a time, the models largest on screen first, and when the budget
+  is short the top levels of textures not seen lately are dropped.
+- Normal maps rebuild z from x and y, so two-channel (BC5) normal maps from DDS files are now right.
+- New settings: `texture_compression` and `texture_streaming` (both on). `get_state` has `render.texture_stream`.
+### Thousands of local lights (clustered lighting)
+- Up to 4096 lamps, street lights, signs, fires and headlights now light a frame, instead of 64. A compute pass
+  sorts them into 16 x 9 x 24 clusters of the view each frame, and each pixel shades only the lights of its
+  cluster, so a night city with thousands of lights costs little more than a village with dozens.
+- New settings: `max_lights` (set by the presets: low 512, medium 1024, high 2048, ultra and extreme 4096) and
+  `clustered_lights` (on; off goes back to the 64 nearest). `list_lights` also reports `max` and `clustered`.
+### Temporal upscaling, DLSS and a denoiser for the ray-traced shadows
+- `render_scale` below 1 now upscales temporally (`upscaler: "taau"`, the default): the TAA history is kept at
+  the window's resolution and each frame's jittered samples are resolved into it, with more jitter positions the
+  lower the scale. At 0.5 a quarter of the pixels are shaded and the picture keeps far more detail than the old
+  bilinear stretch (`upscaler: "off"`). Named scales: `render_scale: "quality"`, `"balanced"`, `"performance"`,
+  `"ultra_performance"`.
+- NVIDIA DLSS Super Resolution behind the cargo feature `dlss` (off by default; needs NVIDIA's DLSS SDK, the
+  Vulkan SDK and clang to build, Vulkan only): `upscaler: "dlss"`, quality mode from `render_scale`. Falls back to
+  TAAU where it is not built in or not supported. Not yet run on NVIDIA hardware; see
+  [RENDERING.md](docs/RENDERING.md#dlss) for how to build it and why Ray Reconstruction and Frame Generation are not
+  wired.
+- Ray-traced sun shadows are denoised (`rt_denoise`, on): the one ray a pixel is accumulated over frames with
+  reprojection and neighbourhood clamping, then filtered along surfaces by three edge-aware a-trous passes
+  (SVGF-style), so penumbrae under trees are smooth instead of grainy, also without TAA and while moving.
+- `get_state` has `upscaling` (render resolution, the upscaler in effect, DLSS status).
+### Wet streets, puddles and see-through glass
+- Rain now wets the world over time and it dries again: surfaces soak within a minute or two of rain and dry over
+  about a quarter of an hour after it stops (faster in sun and wind), puddles fill more slowly and last longer. Porous stone,
+  brick and soil darken most; smooth surfaces get a glossy film of water. `get_sky` shows how wet it is.
+- Puddles form in the low spots of level roads, cobbles, paving, dirt tracks and kerbs of towns (gutters and
+  wheel ruts first, then broad dips), as well as on open ground: near-mirror water that reflects the sky and, near
+  the camera, the street around it (from the screen, and ray traced where the GPU can), with rings from the drops
+  while it rains.
+- Car windows, bus shelters, lantern glass and glTF materials with `alphaMode: BLEND` are see-through: drawn after
+  the rest of the scene, they bend what lies behind them by refraction, tint it by the glass's thickness and mirror
+  the sky by Fresnel. A car's interior shows through its windows. Clear glass no longer casts shadows. Building
+  windows keep their rooms.
+- New settings: `wetness` (-1 = follows the rain), `puddles` (on), `glass_refraction` (on).
 
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
@@ -117,6 +226,80 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   down to under a millisecond with a town loaded, on a software GPU), so meshes can stream in while playing.
 - A world now holds up to 262,144 entities (was 20,000), and `plan_settlement` builds up to that; `max_entities`
   accepts up to 262,144. `get_state` `render.entities` and the HUD report what was kept, dissolving and drawn.
+
+### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
+- Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player
+  at the console): the tool, its author (`_agent`, accepted by every tool), its workspace (`_workspace`), its
+  transaction and each changed thing before and after (entities by id, terrain edits, global scripts, settings,
+  and the star system and felled trees for the tools that change them). `history` lists it; the event `changed`
+  reports each new change.
+- `undo` / `redo`, also Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) in the game window and `undo` / `redo` / `history` at
+  the console. A batch is one step; deleted entities come back with their ids; a loaded scene can be undone.
+- Transactions: `begin_transaction`, `commit_transaction` (undoes as one step), `abort_transaction`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's; conflicts with later edits by others are listed (`partial`, `force`).
+- Workspaces: `workspace_create`, `workspace_claim`, `workspace_release`, `workspace_list`, `workspace_merge`. A
+  claimed region refuses edits by other authors. `journal_config` sets the limits (500 changes, 256 MB).
+  Guide: [docs/EDITING.md](docs/EDITING.md).
+
+### Scene editing: hierarchy, selection, prefabs, hot reload
+- Entities can have a parent (`set_parent`); children follow wherever the parent moves, whether a tool, a script
+  or physics moves it. `hierarchy` shows the tree compactly even for 16,000 entities. Deleting a parent hands its
+  children to the grandparent, or deletes them with `children: "delete"`.
+- A selection shared by the Studio UI and agents (`select`, `get_selection`, event `selection_changed`), and
+  `transform_entities`: move, turn and scale like a gizmo, around the centre, each origin or a point, in world or
+  local space, with snapping. `duplicate_entities` copies with children.
+- Prefabs: `create_prefab` saves entities to `prefabs/<name>.json`, `spawn_prefab` places them (turned, scaled,
+  on the ground), `list_prefabs`, and `update_prefab` pushes changes to every instance while keeping what an
+  instance changed itself.
+- Hot reload: glTF models (and their textures), `.rhai` script files, prefab files and a watched scene reload when
+  they change on disk, without a restart (`hot_reload`, event `hot_reloaded`). See docs/SCENE_EDITING.md.
+
+### Physically correct placement and a world validator
+- `place_on_surface` puts an object where it physically belongs, by a rule for its kind: a cup on the table top under
+  the point, a chair on the floor turned to face open space, a vending machine with 1 m free in front, a hanging
+  lamp under the ceiling, a telephone flat on a wall, a car with all four tyres on the ground and its body fitted to
+  the slope. It can spawn and place in one call and reports what holds the object up.
+- The rules are data (`rules/placement.json`, `placement_rules`): supports (floor, horizontal surface, wall,
+  ceiling, terrain, pavement, wheels), clearances, tilt and sink limits, chosen by name, mesh, tags or
+  `data.placement`. `entity_bounds` gives world boxes from primitive and glTF / building-kit mesh bounds.
+- `validate_world` finds floating, buried and intersecting objects, unsupported ones (centre of mass off the
+  support), the wrong kind of support, tilted upright things, blocked clearances, unreachable doors, buildings and
+  walls without foundations, things under water, broken transforms and lights hanging from nothing, including in
+  architect towns. 16,000 entities take well under a second. `fix_world` drops, lifts, nudges apart, turns, adds
+  plinths and lists what it could not fix. See [docs/PLACEMENT.md](docs/PLACEMENT.md).
+
+### Build captures and regression checks
+- `capture_build` renders fixed views of the scene and profiles them into `builds/<label>/` with the git commit,
+  settings and entity counts; `compare_builds` reports per-view SSIM, RMSE, changed pixels, a diff heatmap and
+  frame-time changes and flags regressions; `list_builds`. See [docs/BUILDS.md](docs/BUILDS.md).
+
+### Asset Manager: index, search and import your asset library
+- `asset_roots` adds library folders, including mapped drives and `\\server\share` paths (allowed only inside roots
+  you configure). `index_assets` indexes them in a background thread, incrementally (size and modified time), with
+  content hashes, mesh statistics (triangles, bounds, detected units and up axis, bones, clips), texture resolution
+  and PBR role, WAV duration, tags and licences. 100,000 assets load in about 0.2 s.
+- `search_assets` searches by meaning offline: stemming, a concept table of synonyms, era, condition and region
+  words, BM25 ranking, grouped results for comma-separated shopping lists, `why` for every hit, `like` for similar
+  assets and filters (triangles, skeleton, licence, size). Optional embeddings from an OpenAI-compatible endpoint
+  such as llama-server.
+- `import_asset` copies glTF/GLB, converts OBJ, and converts FBX, USD and .blend through Blender when installed;
+  fixes centimetres and Z-up, describes materials neutrally, can compress textures to BC7/BC5 DDS with mipmaps,
+  and writes an `.asset.json` sidecar. `generate_lods` (meshoptimizer), `generate_collision` (box, convex hull,
+  V-HACD decomposition, trimesh), `asset_thumbnail` (software-rendered PNG), `find_duplicates`, `check_skeleton`
+  (Mixamo, UE5/Quaternius, Rigify) and `asset_license` complete it. See docs/ASSETS.md.
+- New dependencies: `meshopt` (meshoptimizer), `xxhash-rust`; `image_dds` gains its `encode` feature.
+
+### Autbot Studio, the visual editor
+- F1 in the game window (or `autbot studio`, `--studio`, the console command `studio`) opens Autbot Studio over the
+  live world: a scene tree with search and drag to re-parent, an inspector for every entity field (with the Rhai
+  script linted as you type), move/rotate/scale gizmos with world/local axes and snapping, click and box selection,
+  an asset browser to drag models into the view, a terrain brush, time and weather sliders, console, history and
+  validation tabs, play-in-editor, a physics preview that puts things back, collider and bounds overlays, and a
+  top-down second view. Every edit is an ordinary tool call, so it is journaled like an agent's.
+- New agent tools `studio` and `studio_state` open, drive and read the editor (131 tools).
+- The controls screen moved to H only; F1 now opens the editor.
+- Panels are drawn with egui 0.38 (`egui`, `egui-wgpu`, `egui-winit`). See docs/STUDIO.md.
 
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the

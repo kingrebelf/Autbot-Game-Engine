@@ -240,11 +240,14 @@ pub struct Tool {
     pub images: bool,
     pub returns: &'static str,
     pub handler: Handler,
+    /// Whether successful calls change the world and are journaled for undo (see editor/mod.rs);
+    /// `None` = decided by the tool's name (`editor::mutates`).
+    pub edits: Option<bool>,
 }
 
 impl Tool {
     pub fn new(name: &'static str, category: &'static str, doc: &'static str) -> Self {
-        Tool { name, alias: "", category, doc, params: vec![], open: false, images: false, returns: "", handler: Handler::Core }
+        Tool { name, alias: "", category, doc, params: vec![], open: false, images: false, returns: "", handler: Handler::Core, edits: None }
     }
     pub fn alias(mut self, a: &'static str) -> Self {
         self.alias = a;
@@ -268,6 +271,17 @@ impl Tool {
     }
     pub fn returns(mut self, r: &'static str) -> Self {
         self.returns = r;
+        self
+    }
+    /// Journal this tool's changes (undo, history), whatever its name.
+    #[allow(dead_code)]
+    pub fn edits(mut self) -> Self {
+        self.edits = Some(true);
+        self
+    }
+    /// Never journal this tool.
+    pub fn read_only(mut self) -> Self {
+        self.edits = Some(false);
         self
     }
     pub fn run(mut self, f: RunFn) -> Self {
@@ -392,14 +406,20 @@ fn place_params() -> Vec<Param> {
 
 pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcError> {
     let tool = find(method).ok_or_else(|| unknown(method))?;
+    // `_agent` and `_workspace` (author and workspace for the change journal) are accepted by every tool
+    let stripped = crate::editor::strip_meta(params).map_err(|m| RpcError::invalid_params(format!("{method}: {m}")))?;
+    let (params, meta) = match &stripped {
+        Some((p, m)) => (p, m.clone()),
+        None => (params, Default::default()),
+    };
     tool.validate(params).map_err(RpcError::invalid_params)?;
     let null_obj = json!({});
     let params = if params.is_null() { &null_obj } else { params };
-    let r = match tool.handler {
+    let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
         Handler::Core => e.api(tool.core_method(), params),
         Handler::Run(f) => f(e, params),
         Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
-    };
+    });
     if let Ok(v) = &r {
         crate::agent::after_call(e, tool, v);
     }
@@ -411,6 +431,14 @@ pub fn handle(e: &mut Engine, req: ApiRequest) {
     let ApiRequest { method, params, reply } = req;
     if let Some(tool) = find(&method)
         && let Handler::Deferred(f) = tool.handler {
+            let params = match crate::editor::strip_meta(&params) {
+                Ok(Some((p, _))) => p,
+                Ok(None) => params,
+                Err(m) => {
+                    let _ = reply.send(Err(RpcError::invalid_params(format!("{method}: {m}"))));
+                    return;
+                }
+            };
             match tool.validate(&params) {
                 Ok(()) => f(e, &params, reply),
                 Err(m) => {
@@ -682,7 +710,7 @@ fn build() -> Vec<Tool> {
             .param(vec3("velocity", "[x,y,z] in m/s to add, whatever the mass."))
             .returns("{id, velocity, mass}"),
         Tool::new("list_materials", "entities", "The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.").returns("{materials: [{name, density, restitution, friction, floats_in_water}]}"),
-        Tool::new("delete_entity", "entities", "Delete one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("string"),
+        Tool::new("delete_entity", "entities", "Delete one entity. Its children go to its parent (keeping their place) unless children is \"delete\".").param(int("id", "Entity id.").min(0.0).req()).param(string("children", "reparent (default) or delete (the whole subtree).").choices(&["reparent", "delete"])).returns("string"),
         Tool::new("get_entity", "entities", "Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
         Tool::new("list_entities", "entities", "Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
         Tool::new("query_entities", "entities", "Find entities by id, tag, name, mesh, distance or script. All filters must match.")
@@ -705,6 +733,7 @@ fn build() -> Vec<Tool> {
             .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}.").req())
             .param(boolean("all", "Required to be true when the filter is empty (deletes everything)."))
             .param(boolean("include_unloaded", "Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids)."))
+            .param(string("children", "Children of deleted entities: reparent (default, to the deleted entity's parent) or delete.").choices(&["reparent", "delete"]))
             .returns("{deleted: [ids]}")
             .run(a::delete_entities),
         Tool::new("batch", "entities", "Run many calls in one request, in order, within one frame. Use it to build things fast (hundreds of spawns) or to make a group of edits appear at once.")
@@ -772,7 +801,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -953,6 +982,37 @@ fn build() -> Vec<Tool> {
             .param(string("name", "Plan name (default 'settlement')."))
             .returns("{name, removed_entities}")
             .run(ar::clear_settlement),
+        Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.")
+            .params(place_params())
+            .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near)."))
+            .param(num("x", "Centre X (default: the player)."))
+            .param(num("z", "Centre Z (default: the player)."))
+            .param(int("population", "Total people; scales the districts' default sizes (districts given a population keep it).").range(1.0, 5.0e7))
+            .param(int("seed", "Variation seed (default 1). Same seed and knobs give the same city.").min(0.0))
+            .param(int("max_buildings", "Most buildings in any one district (default 1500); a bigger district is planned as its core.").range(10.0, 20000.0))
+            .param(boolean("airport", "Include an airport in the default set (default true; never before the industrial era)."))
+            .param(boolean("essentials_only", "Leave out street furniture (fields stay on the rural fringe)."))
+            .param(string("name", "Name to keep the city under (default 'city'). Planning again with the same name replaces it."))
+            .param(boolean("build", "Spawn it in the world."))
+            .param(boolean("clear_vegetation", "When building: clear the forest from the districts and fell trees along the roads (default true)."))
+            .param(boolean("field_planes", "When building: draw fields as flat coloured planes."))
+            .param(boolean("nav", "Also pass every road, building and place to navigation (district names are always sent when building)."))
+            .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
+            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}")
+            .run(ar::plan_city),
+        Tool::new("clear_city", "architect", "Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.")
+            .param(string("name", "City name (default 'city')."))
+            .returns("{name, removed_plans, removed_entities}")
+            .run(ar::clear_city),
+        Tool::new("city_lod", "architect", "Building distance tiers for every built settlement and city. Beyond cluster_m each 200 m block is drawn as one merged proxy; facade_m..cluster_m the exterior kit meshes; near_m..facade_m the same with window interiors (rooms behind the glass, lamps at night); within near_m of a door the furnished interior is spawned (nearest first, at most max_interiors); within enter_m of the door the shell opens so the player walks in. Pass any setting to change it; returns the settings and what is loaded now.")
+            .param(num("near_m", "Interiors within this distance of a front door (default 100).").range(0.0, 2000.0))
+            .param(num("facade_m", "Detailed facades within this distance (default 500).").range(0.0, 20000.0))
+            .param(num("cluster_m", "Blocks beyond this distance become merged proxies (default 2000).").range(0.0, 100000.0))
+            .param(num("enter_m", "The shell opens within this distance of the door, or inside the footprint (default 6).").range(0.0, 50.0))
+            .param(int("max_interiors", "Most interiors loaded at once (default 3).").range(0.0, 16.0))
+            .param(boolean("enabled", "Turn the tiers off (everything drawn as built, no interiors) or on."))
+            .returns("{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}")
+            .run(crate::architect::lod::city_lod),
         // ------------------------------------------------------------ scenes
         Tool::new("save_scene", "scenes", "Save settings, terrain edits, entities, scripts and the player to a .json file.").param(string("path", "File path ending in .json.").req()).returns("{path}"),
         Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),
@@ -968,8 +1028,11 @@ fn build() -> Vec<Tool> {
             .run(a::scene_diff),
     ];
     v.extend(crate::navmap_api::tools());
+    v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());
     v.extend(crate::vehicle::world::tools());
+    v.extend(crate::roadnet::tools::tools());
+    v.extend(crate::traffic::tools::tools());
     v.extend(crate::savegame::tools());
     v.extend(crate::input::tools());
     v.extend(crate::audio::tools());
@@ -978,6 +1041,13 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::editor::tools());
+    v.extend(crate::sceneedit::tools());
+    v.extend(crate::placement::tools());
+    v.extend(crate::validate::tools());
+    v.extend(crate::builds::tools());
+    v.extend(crate::assets::tools());
+    v.extend(crate::studio::tools());
     v.extend(crate::cinematic::tools::tools());
     v.extend(crate::world::tools());
     v
@@ -1072,7 +1142,7 @@ mod tests {
 
     #[test]
     fn signature_and_markdown_cover_every_tool() {
-        assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id} -> string");
+        assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id, children?} -> string");
         assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, physics?, weather?, ...}"));
         let md = markdown();
         for t in registry() {

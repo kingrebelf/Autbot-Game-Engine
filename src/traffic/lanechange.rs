@@ -1,0 +1,187 @@
+//! Lane changes (MOBIL: Kesting, Treiber and Helbing 2007) on multi-lane roads, for the route and for
+//! overtaking, and overtaking in the opposing lane on two-lane roads where the centre line allows it (or round a
+//! stopped obstacle) when the opposing lane is clear.
+
+use super::driver::{self};
+use super::idm;
+use super::*;
+
+pub enum Action {
+    Change(LaneId),
+    Overtake { passing: CarId, shift: f32 },
+}
+
+/// The car ahead of and behind position `s` in a lane (by bumper gaps), ignoring car `me`.
+fn around(sim: &TrafficSim, lane: LaneId, s: f32, me: usize) -> (Option<(usize, f32)>, Option<(usize, f32)>) {
+    let mut lead: Option<(usize, f32)> = None;
+    let mut fol: Option<(usize, f32)> = None;
+    let my_len = sim.cars[me].len;
+    if let Some(list) = sim.occ.get(&Seg::Lane(lane)) {
+        for o in list {
+            if o.idx == me || o.reverse {
+                continue;
+            }
+            let oc = &sim.cars[o.idx];
+            let gap = (o.s - s).abs() - (my_len + oc.len) * 0.5;
+            if o.s >= s {
+                if lead.is_none_or(|l| gap < l.1) {
+                    lead = Some((o.idx, gap));
+                }
+            } else if fol.is_none_or(|f| gap < f.1) {
+                fol = Some((o.idx, gap));
+            }
+        }
+    }
+    (lead, fol)
+}
+
+fn acc(sim: &TrafficSim, i: usize, lead: Option<(usize, f32)>) -> f32 {
+    let c = &sim.cars[i];
+    let v0 = c.v0.max(2.0);
+    match lead {
+        Some((l, gap)) => idm::accel(&c.p.idm, c.v, v0, gap, c.v - sim.cars[l].v),
+        None => idm::free(&c.p.idm, c.v, v0),
+    }
+}
+
+fn acc_behind(sim: &TrafficSim, f: usize, gap: f32, leader_v: f32) -> f32 {
+    let c = &sim.cars[f];
+    idm::accel(&c.p.idm, c.v, c.v0.max(2.0), gap, c.v - leader_v)
+}
+
+/// Should car `i` change lane (MOBIL) or start overtaking now?
+pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action> {
+    let c = &sim.cars[i];
+    let Seg::Lane(l) = c.seg else { return None };
+    if c.committed.is_some() || c.yield_to.is_some() || c.overtake.is_some() || c.lc_cooldown > 0.0 || (c.lat - c.lat_target).abs() > 0.3 || !matches!(c.state, CarState::Driving) {
+        return None;
+    }
+    let lane = net.lane(l)?;
+    let dist_exit = lane.length - c.s;
+    let required = c.plan.front().map(|r| driver::lanes_for(net, l, *r)).unwrap_or_default();
+    let mandatory = !required.is_empty() && !required.contains(&l);
+    if dist_exit < if mandatory { 4.0 } else { 20.0 } || c.s < 3.0 {
+        return None;
+    }
+    let (lead_now, fol_now) = around(sim, l, c.s, i);
+    let a_me = acc(sim, i, lead_now);
+    // MOBIL over the neighbours in the same direction
+    let mut best: Option<(f32, LaneId)> = None;
+    let (steps, dir) = driver::lane_steps(net, l, &required);
+    for (cand, side) in [(lane.left, 1), (lane.right, -1)] {
+        let Some(b) = cand else { continue };
+        let Some(bl) = net.lane(b) else { continue };
+        if net.lane_closed(b, sim.t, c.emergency) {
+            continue;
+        }
+        let s2 = c.s * bl.length / lane.length.max(0.1);
+        let (lead_b, fol_b) = around(sim, b, s2, i);
+        if lead_b.is_some_and(|x| x.1 < 1.0) || fol_b.is_some_and(|x| x.1 < 1.0) {
+            continue;
+        }
+        let b_safe = if mandatory && dist_exit < 60.0 { 4.5 } else { 3.0 };
+        let a_me2 = acc(sim, i, lead_b);
+        if a_me2 < -b_safe {
+            continue;
+        }
+        let mut gain_others = 0.0;
+        if let Some((f, gap)) = fol_b {
+            let a_f2 = acc_behind(sim, f, gap, c.v);
+            if a_f2 < -b_safe {
+                continue;
+            }
+            let a_f = match lead_b {
+                Some((ld, g2)) => acc_behind(sim, f, gap + g2 + c.len, sim.cars[ld].v),
+                None => idm::free(&sim.cars[f].p.idm, sim.cars[f].v, sim.cars[f].v0.max(2.0)),
+            };
+            gain_others += a_f2 - a_f;
+        }
+        if let Some((o, gap)) = fol_now {
+            let a_o = acc_behind(sim, o, gap, c.v);
+            let a_o2 = match lead_now {
+                Some((ld, g2)) => acc_behind(sim, o, gap + g2 + c.len, sim.cars[ld].v),
+                None => idm::free(&sim.cars[o].p.idm, sim.cars[o].v, sim.cars[o].v0.max(2.0)),
+            };
+            gain_others += a_o2 - a_o;
+        }
+        // route: towards the lanes that make the next turn, away from them only far from the junction
+        let bias = if required.is_empty() {
+            0.0
+        } else if mandatory {
+            if side == dir && steps > 0 { 0.6 + 150.0 / dist_exit.max(5.0) } else { -2.0 }
+        } else if required.contains(&b) {
+            0.0
+        } else {
+            -(0.3 + 120.0 / dist_exit.max(5.0))
+        };
+        // a slight pull towards the kerb lanes (keep the fast lane free)
+        let kerb = if side < 0 { 0.08 } else { -0.02 };
+        let incentive = a_me2 - a_me + c.p.politeness * gain_others + bias + kerb;
+        if incentive > c.p.lc_threshold && best.is_none_or(|bb| incentive > bb.0) {
+            best = Some((incentive, b));
+        }
+    }
+    if let Some((_, b)) = best {
+        return Some(Action::Change(b));
+    }
+    // overtaking in the opposing lane on a two-lane road
+    if lane.left.is_none() && lane.right.is_none() {
+        if let (Some(opp), Some((li, gap))) = (lane.opposing, lead_now) {
+            return overtake(sim, net, i, lane, opp, li, gap);
+        }
+    }
+    None
+}
+
+fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: LaneId, li: usize, gap: f32) -> Option<Action> {
+    let c = &sim.cars[i];
+    let ld = &sim.cars[li];
+    let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. }) && ld.v < 0.5;
+    let slow = ld.v0 < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
+    if !(stopped_obstacle || (slow && lane.overtaking && c.p.overtakes)) || gap > 35.0 || c.emergency && !stopped_obstacle && !slow {
+        return None;
+    }
+    let ol = net.lane(opp)?;
+    let shift = (ol.offset - lane.offset) * if lane.dir == Dir::Forward { 1.0 } else { -1.0 };
+    let v_pass = if stopped_obstacle { 6.0f32.max(c.v) } else { (c.v0 * 1.1).max(ld.v + 3.0) };
+    let rel = (v_pass - ld.v).max(3.0);
+    let d_rel = gap + ld.len + c.len + 10.0;
+    let t_pass = d_rel / rel;
+    let d_pass = t_pass * (ld.v + rel);
+    let remaining = lane.length - c.s;
+    if remaining < d_pass + 25.0 {
+        return None;
+    }
+    // the opposing lane must be clear for the whole manoeuvre
+    let (dist_onc, v_onc) = oncoming(sim, net, c, lane, opp);
+    let v_onc = v_onc.max(ol.speed_limit * 0.9);
+    if dist_onc < t_pass * (v_pass + v_onc) + 40.0 {
+        return None;
+    }
+    // cars entering the opposing lane from the far junction in the meantime
+    if remaining < d_pass + ol.speed_limit * t_pass + 20.0 {
+        return None;
+    }
+    Some(Action::Overtake { passing: ld.id, shift })
+}
+
+/// Nearest car coming the other way in the opposing lane ahead of car `c`: (distance, its speed).
+pub fn oncoming(sim: &TrafficSim, net: &RoadNetwork, c: &Car, lane: &Lane, opp: LaneId) -> (f32, f32) {
+    let Some(ol) = net.lane(opp) else { return (f32::INFINITY, 0.0) };
+    let s_o = ol.length - c.s * ol.length / lane.length.max(0.1);
+    let mut best = (f32::INFINITY, 0.0);
+    if let Some(list) = sim.occ.get(&Seg::Lane(opp)) {
+        for o in list {
+            if o.reverse || o.idx >= sim.cars.len() || sim.cars[o.idx].id == c.id {
+                continue;
+            }
+            if o.s < s_o + 2.0 {
+                let d = s_o - o.s;
+                if d < best.0 {
+                    best = (d.max(0.0), sim.cars[o.idx].v);
+                }
+            }
+        }
+    }
+    best
+}

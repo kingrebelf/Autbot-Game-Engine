@@ -13,13 +13,18 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [One lighting model](#one-lighting-model)
 - [Shadows](#shadows)
 - [Ray-traced shadows](#ray-traced-shadows)
+- [Shadow denoiser](#shadow-denoiser)
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
+- [Local lights (clustered)](#local-lights-clustered)
+- [Wet weather and puddles](#wet-weather-and-puddles)
+- [Glass and refraction](#glass-and-refraction)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
+- [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
 - [Terrain, water, vegetation, grass, entities](#terrain-water-vegetation-grass-entities)
 - [Screenshots](#screenshots)
@@ -44,12 +49,14 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 
 | # | Pass | What it does |
 | --- | --- | --- |
-| 1 | Compute | Bakes the sky lookup texture. Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
+| 1 | Compute | Bakes the sky lookup texture. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
 | 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
-| 5 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
-| 6 | Post-processing | Volumetric mist (half resolution) and its composite, TAA, screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
+| 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
+| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
+| 7 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
+| 8 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
 Vegetation is drawn before terrain in the main pass because trunks and crowns near the camera hide much of the
 ground, which saves work in the terrain shader. The sky only fills pixels nothing else covered. Water is last
@@ -105,8 +112,9 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
   - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
     vertices.
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
-  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance; TAA averages
-  the rays over frames.
+  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance. The
+  [shadow denoiser](#shadow-denoiser) turns the one ray a pixel into a smooth penumbra; without it
+  (`rt_denoise: false`) only TAA averages the rays over frames.
 - **Distance.** Within `rt_distance` everything casts traced shadows. Beyond, the plants' shadows come from the
   cascades and the terrain's still from rays, so mountains shade valleys at any distance, not only within
   `shadow_distance`. The hand-over is dithered.
@@ -116,6 +124,35 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
 - **Off.** `raytracing: false` uses the cascades with the same contact-hardening blur. `AUTBOT_RAYTRACING=0` at
   start-up keeps ray queries off the GPU entirely (for a driver that misbehaves). The cascades are still drawn
   with ray tracing on: the volumetric mist reads them for its sun shafts.
+
+## Shadow denoiser
+
+`rt_denoise` (on), with ray-traced shadows only (`src/denoise.rs`, `shaders/denoise.wgsl`). One ray a pixel gives
+a binary answer, lit or not, so a penumbra is a speckle of lit and unlit pixels that TAA alone has to average,
+and a frame without TAA (or a moving camera, where TAA's history is clamped away) shows the grain. The denoiser
+works like SVGF (Schied et al. 2017):
+
+1. **Trace.** After the main pass, a compute pass reconstructs each pixel's surface and face normal from the
+   depth buffer and traces the same ray `lit()` would (same disc sampling, same bias, same "everything within
+   `rt_distance`, terrain beyond" rule).
+2. **Accumulate.** The result is blended into a per-pixel history reprojected with last frame's camera (taps
+   that saw another surface, judged by view distance, are dropped). The history keeps the mean, the second
+   moment and its length, so it knows its own variance; it is clamped to what the 3 x 3 neighbourhood sees now,
+   so a shadow that moves or a leaf that sways pulls it along at once instead of leaving a ghost. New rays count
+   at least 10% (`denoise.y` in the globals), up to 32 frames.
+3. **Filter.** Three a-trous passes (5 x 5 B-spline, steps of 1, 2 and 4 pixels) smooth along surfaces: a
+   neighbour counts less the further it is in depth, the more its normal differs, and the more its visibility
+   differs relative to the local noise (the variance estimate). Contact shadows and shadow edges on another
+   surface stay sharp; the speckle inside a penumbra goes.
+4. **Use.** The next frame's `lit()` reprojects the surface it shades into that image and uses the denoised
+   visibility where a tap saw the same surface; where none did (a surface just uncovered, the edge of the screen,
+   after a cut) it traces its own ray as before. So the shadows of moving things are one frame late, and newly
+   uncovered ground starts grainy and clears within a few frames.
+
+The forward renderer has no visibility buffer before shading, which is why the denoised result is used one frame
+later instead of the same frame; a deferred visibility pass would need a full depth pre-pass of every material.
+The rays traced are about the same as before (one a pixel in the compute pass; `lit()` now traces only where the
+history misses, and no longer for every overdrawn fragment). Five 16-bit RGBA images at the internal resolution.
 
 ## Global illumination
 
@@ -153,15 +190,172 @@ arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `te
   panels keep the paint worked out from the palette, mask and configuration, now with the panel's normal map.
   Normal maps need no stored tangents: the tangent frame comes from screen derivatives of position and uv.
 - **Size and budget.** Textures load at their own size up to `texture_size` (256 to 8192, so 8K where the source
-  is 8K), within `texture_budget` MB of GPU memory: one that would not fit loads at half the size, and again,
-  until it does. DDS files load from their own mip level of the right size. The presets set both (high 4K and
-  2 GB, ultra 8K and 4 GB). Changing `texture_size` reloads every texture.
-- **Streaming.** Decoding and mip generation run on a background thread; finished textures go up to the GPU at
-  most 96 MB a frame. Until a texture is there, the model is drawn with the colours baked into its vertices (as
-  every model was before), so nothing is ever blank: it sharpens as its textures arrive.
+  is 8K), within `texture_budget` MB of GPU memory, counted at their compressed size. DDS files load from their own
+  mip level of the right size. The presets set both (high 4K and 2 GB, ultra 8K and 4 GB). Changing
+  `texture_size` or `texture_compression` reloads every texture.
+- **Block compression** (`texture_compression`, on). Where the GPU takes BC formats (desktop Vulkan, DirectX 12
+  and Metal on Macs that have them; the log says `available, BC compressed`), textures stay compressed on the GPU:
+
+  | Map | Format | 8K with mips |
+  | --- | --- | --- |
+  | base colour, emissive, glTF metallic-roughness | BC7 (sRGB for colour; BC3 for a map with alpha larger than 2048 x 2048, which BC7 encodes too slowly) | 85 MB |
+  | normal | BC5 (x and y; the shader rebuilds z) | 85 MB |
+  | roughness, metal (BeamNG), occlusion | BC4 | 43 MB |
+  | anything, without BC | RGBA8 | 341 MB |
+
+  A DDS file already in BC1, BC2, BC3, BC4, BC5 or BC7 with a full mip chain goes up as it is, sliced from the
+  file with no decoding. Everything else (PNG, JPG, glTF images, DDS files without mips or in other formats) is
+  decoded and encoded on the textures thread with `block_compression`'s CPU encoders (a pure Rust port of
+  Intel's ISPC kernels, so it builds on Windows with MSVC and MinGW, Linux and macOS), in their fastest modes,
+  using up to three threads of its own (never rayon's pool, which the frame uses). Encoded chains are kept in
+  `cache/pbr/` beside the executable under a hash of the source bytes, the map's role, `texture_size`, the
+  compression and the encoder version: the next load reads them back instead of encoding
+  (`AUTBOT_TEXTURE_CACHE=0` turns the cache off, `AUTBOT_CACHE_DIR` moves it, `AUTBOT_TEXTURE_CACHE_MB` caps it,
+  8 GB by default; the files used longest ago go first). GPUs without BC formats keep RGBA8.
+- **Mip streaming** (`texture_streaming`, on). A new texture first gets its levels of 256 px and below (a few
+  hundred KB at most, from the DDS, the cache, or a small copy encoded in milliseconds), so a model is textured
+  within a frame or two of loading; its full chain is encoded afterwards, behind every new texture's small
+  levels. Then larger levels go up one level at a time, the largest last, in order of the size on screen of the
+  models using them (every fourth frame the renderer notes which textured materials the entities in view use and
+  how many pixels tall they are). Each texture's level is planned within the budget (`texcodec::plan_targets`):
+  every texture keeps its small levels; then, a level at a time round all textures, each rises towards the level
+  its model's size on screen needs (about two texels per pixel), most visible first; then, while room is left,
+  towards `texture_size`. A texture not seen for three seconds needs only its small levels, so when the budget is
+  short its top levels are the ones dropped. A texture gaining or losing levels is made again at its new size,
+  the levels it keeps copied over on the GPU, and its view swapped in the bind group; larger levels are read back
+  from the DDS bytes, the disk cache or memory. With `texture_streaming` off each texture's levels go up all at
+  once (still within the budget). Until a texture is on the GPU the model is drawn with the colours baked into
+  its vertices (as every model was before), so nothing is ever blank: it sharpens as its levels arrive (at most
+  96 MB a frame).
+- **Measuring.** `get_state` has `render.textures` (registered, on the GPU, MB, largest side on the GPU) and
+  `render.texture_stream`: `compression`, `mb` and `mb_uncompressed` (the same levels as RGBA8), `formats`,
+  `at_target` and `streaming_in`, `encoding`, `cache_hits`, `dds_direct`, `encoded` and `encode_seconds`, and
+  times in seconds from a model's first texture registration: `first_ready_s`, `all_ready_s` (small levels of
+  every texture ready), `full_ready_s` (every full chain ready), `first_textured_s`, `all_textured_s` and
+  `last_upload_s` (handed to the GPU; a headless engine draws frames only for screenshots). `autbot shot`
+  prints the same.
 - **Limits.** 1024 textures and 4096 materials in all. Metals keep the engine's grey reflection (their colour
-  goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
+  goes into the diffuse). Textures on a second uv set and texture transforms are left out. Materials with
+  `alphaMode: BLEND` are see-through, drawn in the glass pass ([Glass and refraction](#glass-and-refraction)).
   The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
+
+### Next: full virtual texturing
+
+Mip streaming keeps whole levels per texture: a car seen from one side still has the other side's texels on the
+GPU, and an 8K map seen close up needs its whole 64 MB top level. Feedback-driven virtual texturing would keep
+only the pages (tiles of 128 x 128 texels) that the screen samples:
+
+1. **Page table and physical cache.** One large atlas texture of pages per format (BC7, BC5, BC4), e.g. 16384 x
+   16384 (256 MB in BC7) of 136 x 136 texel pages (128 plus a 4-texel border for filtering), and per texture a
+   small page table (one texel per page per mip, R32Uint: atlas slot) in place of the binding array. The shader
+   turns uv and the mip it samples into a page-table lookup, then samples the atlas (borders give bilinear and
+   anisotropic filtering within a page; trilinear needs two lookups).
+2. **Feedback pass.** The entity shader writes, at low resolution (an eighth of the screen, or one pixel in 16
+   by a dither), the texture, page x, y and mip it wants into a feedback buffer, read back two or three frames
+   late (`map_async`, never waited on).
+3. **Residency.** On the CPU the requested pages are counted and sorted (coarse mips first, then by how many
+   pixels asked); missing pages are read from a page file prepared on first load (the cache already keeps the
+   encoded chains: they would be cut into bordered pages once) and copied into free atlas slots; the pages
+   asked for least recently are evicted. Page tables point at the nearest coarser resident page meanwhile, so
+   nothing is ever missing, only blurrier for a few frames.
+4. **Costs.** Two dependent texture reads per sample, page borders (about 13% more memory at 128 px pages), the
+   feedback pass and its readback latency. Pages stay BC-compressed, so no transcoding. wgpu has no sparse
+   (tiled) resources, so the atlas and page table approach is the portable one.
+## Local lights (clustered)
+
+Lamps, street lights, signs, torches, fires, explosions and the lamps of entities are point and spot lights
+(`src/lights.rs`, [LIGHTS.md](LIGHTS.md)). Up to `max_lights` of them shade a frame (4096 at most; the presets set
+512 to 4096), those whose reach comes nearest the camera first, so a city at night can have thousands lit at once.
+
+- **Clusters.** Each frame a compute pass (`shaders/light_clusters.wgsl`, one workgroup per screen tile) cuts the
+  view into 16 x 9 screen tiles by 24 depth slices (slice 0 up to 2 m, then each about 1.39 times deeper than the
+  last, the last from 3 km to infinity): 3456 clusters. It gathers the lights whose sphere of reach touches each
+  tile, keeping their order (nearest first, at most 2048 a tile), and then for each slice those that reach into it,
+  and writes per cluster an offset and a count into one list of light indices (262,144 entries for the frame).
+- **Shading.** `local_lights` in `shaders/lighting.wgsl` projects the point being lit with the same view-projection,
+  finds its cluster and loops over that cluster's lights only. Every pass that calls `lit()` (terrain, plants, grass,
+  entities, particles) finds the cluster from the point's position, not from its pixel, so passes drawn at another
+  size agree. A point outside the view, or every point with `clustered_lights` off, loops over the 64 nearest
+  lights as before.
+- **Buffer.** One read-only storage buffer at group 0 binding 11 holds the counts, the view-projection, the lights,
+  the cluster grid and the index list (about 1.3 MB); the compute pass has its own writable binding of it.
+  `lights::bin` is the same binning on the CPU; the tests check that no light that reaches a point is missing from
+  its cluster and that the GPU's clusters match the CPU's.
+- **Cost.** A pixel loops over the lights of its cluster: in a town of 3000 scattered lights (2 to 27 m reach),
+  the tests measure 8 to 9 per point on average instead of 3000. The binning pass is one dispatch of 144
+  workgroups (about 1 ms on lavapipe, the CPU rasteriser).
+- **Limits.** Local lights cast no shadows. Lights do not cross bodies. A cluster holding thousands of large
+  lights (a few hundred overlapping at one spot) is still slow to shade.
+## Wet weather and puddles
+
+Rain wets the world and it dries again afterwards (`src/weather.rs` `Wetness`, `lit()` in `shaders/lighting.wgsl`).
+
+![A town street in a downpour, before (left) and with wetness and puddles (right)](images/wet_street_puddles.jpg)
+
+- **Wetness over time.** The engine keeps two numbers that follow the rain in real seconds: how wet open surfaces
+  are and how full the puddles are. Surfaces soak within a minute or two of rain (a downpour in about a minute, a
+  drizzle in a few); puddles fill more slowly, to a level set by how hard it rains. When the rain stops the film
+  of water evaporates at a steady rate, a soaked surface drying in about a quarter of an hour under a grey sky
+  (20 minutes in still air) and much faster in sun and wind; puddles last about three times as long as the film. A scene or screenshot that starts in
+  rain starts soaked. `get_sky` shows both under `weather` (`wetness`, `puddles`). `wetness` 0..1 holds a value
+  whatever the weather (-1, the default, follows the rain).
+- **Porous and smooth surfaces.** What is open to the sky (the sky visibility of the surface, so not under trees)
+  and faces up gets wet; steep faces carry less. Porous materials (rough: stone, brick, concrete, soil, bark,
+  thatch) darken most, to about half their brightness, as water fills their pores; smooth ones (glass, metal,
+  gloss paint) hardly darken. Once the pores are full a film of water lies on top and lowers the roughness
+  (to about 0.07 on smooth surfaces, 0.3 on porous ones), so highlights tighten and the sky shows in them. The
+  film's smoothing fades from 80 m to 600 m away, where a pixel covers bumps the normal does not have (else
+  distant wet slopes glint white like snow).
+- **Puddles.** Water collects in the low spots of level ground: on the terrain (open soil and worn ground, not on
+  slopes, sand, rock, the shore or much under trees) and on the building kit's roads, cobbles, paving, dirt tracks
+  and kerbs (materials 43 to 46 and 55; more than about 2 degrees of slope and none lies). Each material has a
+  lowness: broad dips a few metres across from noise, plus its own hollows, the gutters along a road's edges and
+  its wheel ruts, the joints between setts and slabs, the ruts of a dirt track. The water rises through these in
+  order as the puddles fill, so in a drizzle the joints and gutters fill first and in a downpour the dips join up
+  into sheets. A puddle is level (the material's bump is gone), smooth (roughness 0.02), reflects like water
+  (f0 0.02), shows the bed darker through it, and while it rains carries rings from the drops (`rain_rings_fine`).
+  `puddles false` turns them off.
+- **What a puddle reflects.** The sky, from the sky model, everywhere. Within about 80 m of the camera also the
+  scene: last frame's picture, marched along the reflected ray as the water does (`reflect_scene`), and where that
+  cannot tell (the reflected thing is off screen or hidden), on GPUs that ray trace, one ray against the
+  acceleration structure (`rt_reflect` in `shaders/rt.wgsl`) against the ground and the entities (plants are left
+  out: a closest-hit query that tests leaf cards crashed the software Vulkan driver in a fragment shader, and the
+  screen already shows most trees): what it meets is shaded roughly (a plain surface of the kind hit in the light
+  probes' light, and the sun unless a second ray finds it shaded), so buildings and cars darken the sky in the
+  puddle where they stand. Without ray tracing the sky shows there instead.
+
+## Glass and refraction
+
+![A car's side windows with glass_refraction off (left) and on (right): the seats and the street beyond show](images/car_glass_refraction.jpg)
+
+Glass that has something real behind it is see-through (`glass_refraction`, on): car windows (BeamNG material
+`M_VEH_GLASS`, 60), the building kit's glass with no room behind it (bus shelters, lantern glass, the north lights
+of sawtooth roofs, a fountain's water) and glTF materials with `alphaMode: BLEND`. Building windows keep their
+interior-mapped rooms and are not affected.
+
+- **Pass.** After the opaque scene (and the water) the HDR target is copied, and a glass pass draws only those
+  triangles over it (`fs_glass` in `shaders/entity.wgsl`), both faces, writing depth so the nearest pane wins;
+  the particles follow in the same pass so smoke in front of a window stays in front. The opaque pass skips these
+  triangles. No glass in view: no copy and no pass. TAA, bloom and the rest run on the result as usual (the
+  renderer is single-sample, so there is no MSAA resolve to worry about).
+- **Refraction.** The view ray is bent by Snell's law at the glass (n = 1.5); the scene copy is read where the
+  bent ray lands a short way behind the pane (4 cm for panes, whose two faces undo each other's bending, so only
+  curved and wavy glass shifts what is behind it; 25 cm for glTF objects). A lookup that would leave the screen
+  reads straight behind instead.
+- **Absorption.** The light that gets through is tinted by Beer-Lambert over the path through the glass, which
+  grows at a slant: car glass 4.5 mm with a faint green, the kit's glass 8 mm tinted by its colour (the
+  fountain's water a deeper green). Fresnel (Schlick, f0 0.04) takes the reflected share at both faces.
+- **Reflection.** `lit()` with a black, smooth (roughness 0.02) surface gives the sky's reflection, the sun's
+  glint and the lamps' highlights. A glTF `BLEND` material is its own lit colour by its alpha over the refracted
+  scene, plus the reflection.
+- **Shadows.** Clear glass casts no shadow in the cascades and is left out of the ray-tracing acceleration
+  structure, so sunlight reaches a car's seats and a bus shelter's bench. glTF `BLEND` materials still cast
+  cascade shadows.
+- **Limits.** One layer: glass seen through other glass shows the first pane only (both are drawn; the nearer
+  wins). What lies behind is read from the screen, so things off screen are not refracted in. Car glass has one
+  tint for every mod (BeamNG's glass textures say little about it). glTF `BLEND` is see-through only on GPUs with
+  texture arrays (elsewhere it stays opaque, as before), and `KHR_materials_transmission` and `volume` are not
+  read. With `glass_refraction` off this glass is drawn as before, as a dark mirror.
 
 ## Sky occlusion map
 
@@ -219,7 +413,81 @@ ghosting. Besides smoothing edges, TAA is what integrates the dithered effects i
 taps, the cross-fade between tree levels of detail and the leaf alpha edges.
 
 `msaa` (1 or 4 samples, restart needed) is available in addition. `sharpen` restores the crispness TAA takes away.
-`render_scale` renders the scene at a fraction (or multiple) of the window's resolution.
+`render_scale` renders the scene at a fraction (or multiple) of the window's resolution; see the next section.
+
+## Upscaling: render scale, TAAU and DLSS
+
+`render_scale` (1) renders the scene at a fraction of the window's resolution: 0.5 draws a quarter of the pixels.
+Names work too: `native` 1, `ultra_quality` 0.77, `quality` 0.67, `balanced` 0.58, `performance` 0.5,
+`ultra_performance` 0.33 (`set_settings {"render_scale": "balanced"}`). Above 1 it supersamples. Text, HUD and
+menus are always drawn at the window's resolution. `upscaler` chooses how the picture gets back up:
+
+- **`taau`** (default): temporal upscaling inside the TAA pass. The history is kept at the window's resolution.
+  Each output pixel takes the frame's samples nearest its centre, weighted by distance (a Gaussian fit of
+  Blackman-Harris, in output pixels); the jitter cycles through more positions the lower the scale (8 per output
+  pixel an input pixel covers, `jitter_phases`: 16 at 1, 32 at 0.5, 64 at 0.33 and below), so every output pixel
+  is hit squarely now and then, and a sample that lands squarely counts for more in the blend. The history is
+  reprojected with motion from the depth and last frame's camera, sampled Catmull-Rom, and clipped to the
+  neighbourhood's colour spread. Bloom, exposure, tone mapping and grading then run at the window's resolution.
+  At `render_scale` 1 the pass is exactly the old TAA.
+- **`off`**: TAA at the internal resolution, then the final pass stretches the picture (bilinear). This is how
+  `render_scale` worked before.
+- **`dlss`**: NVIDIA DLSS Super Resolution ([below](#dlss)). Where it is not built in or not supported it falls
+  back to `taau`; `get_state` shows `upscaling.upscaler` (what is in effect), `upscaling.render_resolution` and
+  `upscaling.dlss` (why not, if not).
+
+Limits: there are no per-object motion vectors, so animated models, cars and swaying leaves are reprojected as if
+they stood still and rely on the colour clipping (faint trails behind fast thin things at low scales). Texture
+LOD is not biased for the lower resolution (wgpu samplers have no mip bias), so textures are a little softer
+than a native frame's at low scales. The AO, bounce light and shadow denoiser work at the internal resolution.
+
+### DLSS
+
+DLSS comes through the [`dlss_wgpu`](https://github.com/bevyengine/dlss_wgpu) crate, the one Bevy uses. Its release
+6.0.1 targets wgpu 30 (this engine's) and DLSS SDK 310.9.1. It works only with wgpu's **Vulkan** backend (no
+DirectX 12 path), so with the feature built in the engine makes a Vulkan instance through `dlss_wgpu` (unless
+`WGPU_BACKEND` names another backend or `AUTBOT_DLSS=0`). It is a cargo feature, `dlss`, off by default, because
+building it needs NVIDIA's SDK.
+
+Building on Windows (Ben's RTX 4090):
+
+1. Read and accept the [DLSS SDK licence](https://github.com/NVIDIA/DLSS/blob/v310.9.1/LICENSE.txt), then
+   `git clone --branch v310.9.1 https://github.com/NVIDIA/DLSS C:\sdk\DLSS`.
+2. Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (its installer sets `VULKAN_SDK`) and LLVM/clang
+   (`winget install LLVM.LLVM`; bindgen needs `libclang`, set `LIBCLANG_PATH=C:\Program Files\LLVM\bin` if it
+   is not found).
+3. In PowerShell: `$env:DLSS_SDK = "C:\sdk\DLSS"` (an absolute path), then
+   `cargo build --release --features dlss`.
+4. Copy `C:\sdk\DLSS\lib\Windows_x86_64\rel\nvngx_dlss.dll` next to `autbot.exe` (and, when shipping, the
+   licence text from section 9.5 of the SDK's `doc/DLSS_Programming_Guide_Release.pdf`).
+5. Run with `--set upscaler=dlss --set render_scale=quality` (or from the console: `set upscaler dlss`).
+   The log says `DLSS Super Resolution: available`; `get_state` shows `upscaling.upscaler: "dlss"`.
+
+On Linux the same with `export DLSS_SDK=...` and `libnvidia-ngx-dlss.so.310.9.1` beside the executable.
+
+What is wired: the HDR scene colour before tone mapping (with DLSS's own auto exposure), the reverse-Z depth,
+camera motion vectors at the render resolution (`fs_motion` in `postfx.wgsl`: unjittered, current minus previous,
+in uv; scaled by minus the render size, as Bevy does), the jitter in render pixels (+y down) and a reset after
+camera cuts. The quality mode follows `render_scale`: 0.9 and above DLAA, 0.62 Quality, 0.54 Balanced, 0.42
+Performance, below that Ultra Performance; the render resolution is the one DLSS asks for. DLSS writes the TAA
+history target at the window's size and bloom, exposure and tone mapping follow as usual. If DLSS fails at run
+time the engine logs it and falls back to `taau`.
+
+**Not verified on hardware.** The integration was built and type-checked against `dlss_wgpu` 6.0.1's API, but
+the cloud machines have no NVIDIA GPU and the SDK cannot be fetched there, so it has not been run. The jitter
+and motion-vector signs follow Bevy's working integration; if the picture smears or shimmers with DLSS, those
+signs are the first thing to check (`dlss::jitter_pixels`, `fs_motion`).
+
+**DLSS Ray Reconstruction** is in `dlss_wgpu` (`DlssRayReconstruction`) but not wired: it replaces the
+denoisers and the upscaler together and needs a G-buffer the forward renderer does not make (diffuse albedo,
+specular albedo, normals, roughness, and the colour of the noisy ray-traced lighting before any denoising). Every
+material shader would have to write those as extra render targets in the main pass. Until then the
+[shadow denoiser](#shadow-denoiser) does that job for the sun's shadows.
+
+**Frame generation** (DLSS 3/4 Frame Generation) is not available to wgpu: NVIDIA ships it through Streamline
+with Reflex, which hooks the swap chain (DirectX 12, and Vulkan only through Streamline's own layer), and
+`dlss_wgpu` does not wrap it. It would need Streamline bindings and control of the present path that wgpu does
+not expose. Not done.
 
 ## Bloom, exposure and tone mapping
 
@@ -282,7 +550,12 @@ and the feedback effects have settled.
 | --- | --- |
 | Shadows | `shadow_resolution`, `shadow_distance`, `shadow_strength`, `shadow_update_near/mid/far`, `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Ambient light | `sky_occlusion`, `ao`, `bounce` |
+| Local lights | `max_lights`, `clustered_lights` |
 | Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
+| Anti-aliasing and upscaling | `taa`, `msaa`, `sharpen`, `render_scale`, `upscaler` |
+| Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
+| Wet weather | `rain`, `wetness`, `puddles` |
+| Glass | `glass_refraction` |
 | Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
 
@@ -290,11 +563,12 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
 ## Limits
 
-- One light source, the star. No lamps: emissive entities glow and bloom but do not light their surroundings.
-- Indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame.
-- No reflections of the scene in water.
+- Local lights (lamps, fires) cast no shadows; only the star does. At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
+- Without ray tracing, indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame. With it, traced light probes carry two bounces ([Global illumination](#global-illumination)).
+- Water and puddles reflect only what is on screen (and, for puddles on ray-tracing GPUs, the ground and entities); glass is a single layer.
 - Clouds are not volumes and cast no shadows.
-- TAA can leave faint trails behind thin fast-moving geometry.
-- Entities have a colour, not textures or materials; glTF materials are reduced to their base colour.
+- TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
+- Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
+- The ground and plants keep their procedural textures; only models and vehicles use texture files.
 - On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a
   suspected engine fault, listed in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).

@@ -1,0 +1,562 @@
+//! Road network tests (no GPU, no engine).
+
+use super::geom::{self, xz};
+use super::*;
+
+fn flat(_: f32, _: f32) -> f32 {
+    0.0
+}
+
+fn road(pts: &[(f32, f32)], class: &str) -> RoadInput {
+    RoadInput { points: pts.iter().map(|p| vec![p.0, p.1]).collect(), class: Some(class.into()), ..Default::default() }
+}
+
+fn build(inputs: &[RoadInput]) -> RoadNetwork {
+    RoadNetwork::from_inputs(inputs, Config::default(), &flat).0
+}
+
+fn intersections(n: &RoadNetwork) -> Vec<&Junction> {
+    n.junctions_iter().filter(|j| j.legs.len() >= 3).collect()
+}
+
+/// A grid of streets, `k` x `k` junctions `step` apart (each street one polyline across).
+fn grid(k: usize, step: f32, class: &str) -> Vec<RoadInput> {
+    let span = (k - 1) as f32 * step;
+    let mut v = vec![];
+    for i in 0..k {
+        let c = i as f32 * step;
+        v.push(road(&[(-20.0, c), (span + 20.0, c)], class));
+        v.push(road(&[(c, -20.0), (c, span + 20.0)], class));
+    }
+    v
+}
+
+#[test]
+fn t_junction_connectors_and_control() {
+    let n = build(&[road(&[(-200.0, 0.0), (200.0, 0.0)], "main"), road(&[(0.0, 0.0), (0.0, 200.0)], "street")]);
+    let js = intersections(&n);
+    assert_eq!(js.len(), 1, "one T junction");
+    let j = js[0];
+    assert_eq!(j.legs.len(), 3);
+    assert_eq!(j.kind, Some(JunctionKind::Intersection));
+    // main road 1+1 lanes, street 1+1: west: straight + right, east: straight + left, stem: left + right
+    assert_eq!(j.connectors.len(), 6, "{:?}", j.connectors.iter().map(|c| (c.from, c.to, c.movement)).collect::<Vec<_>>());
+    for c in &j.connectors {
+        assert_ne!(c.from.road, c.to.road, "no U-turns at a T");
+        assert_ne!(c.movement, Movement::UTurn);
+        let (fl, tl) = (n.lane(c.from).unwrap(), n.lane(c.to).unwrap());
+        assert_eq!(fl.to_junction, j.id, "connectors leave lanes arriving here");
+        assert_eq!(tl.from_junction, j.id, "and enter lanes leaving here");
+    }
+    // the stem (heading north into the main road) turns left (west) and right (east)
+    let street = j.legs.iter().find(|l| n.road(l.road).unwrap().profile.class == "street").unwrap();
+    let stem: Vec<Movement> = j.connectors.iter().filter(|c| c.from.road == street.road.0).map(|c| c.movement).collect();
+    assert!(stem.contains(&Movement::Left) && stem.contains(&Movement::Right), "{stem:?}");
+    // traffic from the west turning into the street (south, +z) turns right
+    let west_in = j.connectors.iter().filter(|c| c.from.road != street.road.0 && c.to.road == street.road.0).map(|c| (n.lane(c.from).unwrap().points[0].x < 0.0, c.movement)).collect::<Vec<_>>();
+    assert!(west_in.contains(&(true, Movement::Right)) && west_in.contains(&(false, Movement::Left)), "{west_in:?}");
+    // a main road and a street: stop sign on the street, priority on the main road
+    assert_eq!(street.control, Control::Stop);
+    assert!(j.legs.iter().filter(|l| l.road != street.road).all(|l| l.control == Control::None && l.major));
+    // the turn from the stem gives way to straight traffic on the main road
+    for c in j.connectors.iter().filter(|c| c.from.road == street.road.0) {
+        for cf in &c.conflicts {
+            let o = n.connector(cf.other).unwrap();
+            if o.movement == Movement::Straight {
+                assert!(cf.yields, "stem {:?} must yield to main straight", c.movement);
+            }
+        }
+    }
+    // stop lines on the street's arriving lane only
+    let stops: Vec<&Lane> = n.lanes_iter().filter(|l| l.stop_line.is_some()).collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].id.road, street.road.0);
+    assert!(n.check().ok, "{:?}", n.check().errors);
+}
+
+#[test]
+fn four_way_signals_never_give_conflicting_greens() {
+    for (a, b, lanes) in [("main", "main", None), ("avenue", "main", None), ("main", "street", Some(4))] {
+        let mut r1 = road(&[(-200.0, 0.0), (200.0, 0.0)], a);
+        r1.lanes = lanes;
+        let n = build(&[r1, road(&[(0.0, -200.0), (0.0, 200.0)], b)]);
+        let j = intersections(&n)[0];
+        assert_eq!(j.control, Some(Control::Signal), "{a} x {b}");
+        let ctl = j.signal.as_ref().unwrap();
+        assert!(ctl.violations(j).is_empty(), "{:?}", ctl.violations(j));
+        // every movement gets green at some point; no two protected greens conflict; nobody drives over a
+        // crossing on a protected green while people walk on it
+        let mut served = std::collections::HashSet::new();
+        let mut t = 0.0;
+        while t < ctl.cycle_s as f64 * 2.0 {
+            let green: Vec<&Connector> = j.connectors.iter().filter(|c| n.signal_state(c.id, t) == SignalState::Green).collect();
+            for c in j.connectors.iter().filter(|c| matches!(n.signal_state(c.id, t), SignalState::Green | SignalState::Permissive)) {
+                served.insert(c.id);
+            }
+            for x in &green {
+                for y in &green {
+                    if x.id < y.id {
+                        assert!(!x.conflicts.iter().any(|c| c.other == y.id), "{a}x{b} t={t}: protected {:?} {:?} and {:?} {:?} conflict", x.id, x.movement, y.id, y.movement);
+                    }
+                }
+                for (cx, _) in &x.crossings {
+                    assert_ne!(n.crossing_state(*cx, t), signals::WalkState::Walk, "t={t}: protected {:?} over a walking crossing", x.id);
+                }
+            }
+            t += 0.5;
+        }
+        assert_eq!(served.len(), j.connectors.len(), "{a}x{b}: every movement is served");
+        // people get to walk on every crossing
+        for x in &j.crossings {
+            let walks = (0..(ctl.cycle_s as i32 * 2)).any(|k| n.crossing_state(x.id, k as f64 * 0.5) == signals::WalkState::Walk);
+            assert!(walks, "crossing {:?} never walks", x.id);
+        }
+        // four approaches x (left, straight, right) at least, no U-turns at signals
+        assert!(j.connectors.len() >= 12);
+        assert!(j.connectors.iter().all(|c| c.movement != Movement::UTurn));
+    }
+}
+
+#[test]
+fn split_phasing_and_roundabout() {
+    // five legs: a roundabout by rule
+    let mut v = vec![road(&[(-150.0, 0.0), (0.0, 0.0)], "main"), road(&[(0.0, 0.0), (150.0, 0.0)], "main"), road(&[(0.0, 0.0), (0.0, 150.0)], "main"), road(&[(0.0, 0.0), (-100.0, -100.0)], "main"), road(&[(0.0, 0.0), (100.0, -110.0)], "main")];
+    let n = build(&v);
+    let j = intersections(&n)[0];
+    assert_eq!(j.kind, Some(JunctionKind::Roundabout));
+    assert!(j.connectors.iter().all(|c| c.control == Control::Roundabout));
+    // somebody always yields at each crossing point, and an entering car yields to one on the ring
+    for c in &j.connectors {
+        for cf in &c.conflicts {
+            let o = n.connector(cf.other).unwrap();
+            let back = o.conflicts.iter().find(|x| x.other == c.id).unwrap();
+            assert_ne!(cf.yields, back.yields, "exactly one gives way");
+        }
+    }
+    assert!(n.check().ok, "{:?}", n.check().errors);
+    // the same junction forced to signals: split phases, still no conflicting greens
+    v.truncate(5);
+    let mut n = build(&v);
+    let jid = intersections(&n)[0].id;
+    n.set_signal(jid, Some(Control::Signal), None).unwrap();
+    let j = n.junction(jid).unwrap();
+    let ctl = j.signal.as_ref().unwrap();
+    assert!(ctl.phases.len() >= 5);
+    assert!(ctl.violations(j).is_empty(), "{:?}", ctl.violations(j));
+}
+
+#[test]
+fn oneway_is_respected() {
+    // a one-way street running north (from z=200 to the main road at z=0)
+    let mut ow = road(&[(0.0, 200.0), (0.0, 0.0)], "street");
+    ow.oneway = true;
+    let n = build(&[road(&[(-200.0, 0.0), (200.0, 0.0)], "main"), ow]);
+    let rid = n.roads_iter().find(|r| r.profile.class == "street").unwrap().id;
+    let r = n.road(rid).unwrap();
+    assert!(r.profile.oneway());
+    assert!(r.lanes.iter().all(|l| l.dir == Dir::Forward));
+    // nobody turns into it from the main road
+    let j = intersections(&n)[0];
+    assert!(j.connectors.iter().all(|c| c.to.road != rid.0), "no connector enters a one-way street against its flow");
+    assert!(j.connectors.iter().any(|c| c.from.road == rid.0));
+    // a route from the main road to the far end of the one-way street fails: it can only be left
+    let res = n.route_points(Vec2::new(-150.0, 2.0), Vec2::new(0.0, 190.0), None, &RouteOptions::default());
+    assert!(res.is_err(), "no way up a one-way street: {:?}", res.map(|r| r.lanes));
+    // the validator reports the one-way's dead end
+    let rep = n.check();
+    assert!(rep.errors.iter().any(|e| e.contains("one-way")), "{:?}", rep.errors);
+}
+
+#[test]
+fn routing_avoids_closures_and_emergency_passes() {
+    let mut n = build(&grid(3, 150.0, "street"));
+    assert!(n.check().ok, "{:?}", n.check().errors);
+    let opt = RouteOptions::default();
+    let from = Vec2::new(-10.0, 1.5);
+    let to = Vec2::new(300.0, 300.0);
+    let r0 = n.route_points(from, to, Some(Vec2::X), &opt).unwrap();
+    assert!(r0.length > 500.0 && r0.length < 800.0, "{}", r0.length);
+    // close the first road the route uses after the start
+    let used: Vec<u32> = r0.lanes.iter().map(|l| l.road).collect();
+    let victim = RoadId(*used.iter().find(|r| **r != used[0]).unwrap());
+    n.close(ClosureTarget::Road(victim), None, false, "roadworks");
+    let r1 = n.route_points(from, to, Some(Vec2::X), &opt).unwrap();
+    assert!(r1.lanes.iter().all(|l| l.road != victim.0), "the route avoids the closed road");
+    // connectors into a closed road are not offered
+    for l in n.lanes_iter() {
+        for c in n.next_connectors(l.id, 0.0) {
+            assert_ne!(c.to.road, victim.0);
+        }
+    }
+    // an emergency vehicle may use a road closed for roadworks
+    let re = n.route_points(from, to, Some(Vec2::X), &RouteOptions { emergency: true, ..Default::default() }).unwrap();
+    assert!(re.lanes.iter().any(|l| l.road == victim.0), "emergency ignores a non-physical closure");
+    // a time window: closed only later, so the route now is the original
+    n.reopen(None, Some(ClosureTarget::Road(victim)));
+    n.close(ClosureTarget::Road(victim), Some([1000.0, 2000.0]), false, "event");
+    let r2 = n.route_points(from, to, Some(Vec2::X), &opt).unwrap();
+    assert!((r2.length - r0.length).abs() < 1.0);
+    let r3 = n.route_points(from, to, Some(Vec2::X), &RouteOptions { depart: 1000.0, ..Default::default() }).unwrap();
+    assert!(r3.lanes.iter().all(|l| l.road != victim.0));
+    // a physical closure of one lane: the emergency vehicle drives against the flow in the opposing lane
+    n.reopen(None, Some(ClosureTarget::Road(victim)));
+    let lane = r0.lanes.iter().find(|l| l.road == victim.0).copied().unwrap();
+    n.close(ClosureTarget::Lane(lane), None, true, "crash");
+    let r4 = n.route_points(from, to, Some(Vec2::X), &RouteOptions { emergency: true, ..Default::default() }).unwrap();
+    let contra = r4.steps.iter().any(|s| s.kind == route::StepKind::Contraflow);
+    assert!(contra || r4.lanes.iter().all(|l| *l != lane), "past a physical closure: contraflow or around");
+}
+
+#[test]
+fn emergency_route_runs_the_red_light() {
+    let n = build(&[road(&[(-300.0, 0.0), (300.0, 0.0)], "main"), road(&[(0.0, -300.0), (0.0, 300.0)], "main")]);
+    let j = intersections(&n)[0];
+    // the straight movement eastwards
+    let east = j.connectors.iter().find(|c| c.movement == Movement::Straight && n.lane(c.from).unwrap().points[0].x < -100.0).unwrap();
+    let cycle = j.signal.as_ref().unwrap().cycle_s as f64;
+    // leave so as to arrive at the start of its red (time from the start to the stop line ~ 270 m at 50 km/h)
+    let from = Vec2::new(-280.0, 2.0);
+    let probe = n.route_points(from, Vec2::new(280.0, 2.0), Some(Vec2::X), &RouteOptions { emergency: true, ..Default::default() }).unwrap();
+    let arrive = probe.steps.iter().find(|s| s.connector == Some(east.id)).map(|s| s.arrive).unwrap();
+    let mut depart = 0.0;
+    let mut best = 0.0;
+    let mut t = 0.0;
+    while t < cycle {
+        let w = n.signal_wait(east.id, arrive + t);
+        if w > best {
+            best = w;
+            depart = t;
+        }
+        t += 0.5;
+    }
+    assert!(best > 10.0, "there is a long red");
+    let normal = n.route_points(from, Vec2::new(280.0, 2.0), Some(Vec2::X), &RouteOptions { depart, ..Default::default() }).unwrap();
+    let em = n.route_points(from, Vec2::new(280.0, 2.0), Some(Vec2::X), &RouteOptions { depart, emergency: true, ..Default::default() }).unwrap();
+    assert_eq!(normal.red_lights_passed, 0);
+    assert!(normal.signal_wait_s > 5.0 || normal.length > em.length + 50.0, "the car waits or goes round: {normal:?}");
+    assert_eq!(em.red_lights_passed, 1, "the ambulance goes through on red");
+    assert!(em.steps.iter().any(|s| s.passes_red && s.connector == Some(east.id)));
+    assert!(em.time_s < normal.time_s);
+}
+
+#[test]
+fn moving_a_junction_keeps_everything_connected() {
+    let mut n = build(&grid(4, 120.0, "street"));
+    let lanes_before = n.lanes_iter().count();
+    let rep0 = n.check();
+    assert!(rep0.ok, "{:?}", rep0.errors);
+    assert_eq!(rep0.largest_component, lanes_before, "a grid is strongly connected");
+    let total_j = n.junctions_iter().count();
+    // an interior junction (120, 120)
+    let j = n.junctions_iter().min_by(|a, b| xz(a.pos).distance(Vec2::new(120.0, 120.0)).total_cmp(&xz(b.pos).distance(Vec2::new(120.0, 120.0)))).unwrap().id;
+    let rb = n.move_junction(j, Vec2::new(135.0, 108.0), None).unwrap();
+    assert!(rb.junctions.len() <= 5 && rb.junctions.len() < total_j, "incremental: {} of {total_j} junctions", rb.junctions.len());
+    assert!(rb.roads.len() < n.roads_iter().count());
+    assert!((xz(n.junction(j).unwrap().pos) - Vec2::new(135.0, 108.0)).length() < 0.01);
+    // roads end at the moved junction
+    for r in n.roads_iter().filter(|r| r.a == j || r.b == j) {
+        let end = if r.a == j { r.centre[0] } else { *r.centre.last().unwrap() };
+        assert!(xz(end).distance(Vec2::new(135.0, 108.0)) < 0.01);
+    }
+    let rep = n.check();
+    assert!(rep.ok, "{:?}", rep.errors);
+    assert_eq!(rep.largest_component, n.lanes_iter().count(), "still strongly connected");
+    // connectors start where their lanes end
+    for c in n.connectors_iter() {
+        let l = n.lane(c.from).unwrap();
+        let p = geom::at(&l.points, c.from_s).0;
+        assert!(p.distance(c.points[0]) < 0.05, "connector {:?} starts off its lane", c.id);
+        let t = n.lane(c.to).unwrap();
+        assert!(geom::at(&t.points, c.to_s).0.distance(*c.points.last().unwrap()) < 0.05);
+    }
+    // the same as a rebuild from scratch
+    let mut fresh = n.clone();
+    fresh.rebuild_all();
+    assert_eq!(serde_json::to_string(&fresh.stats()).unwrap(), serde_json::to_string(&n.stats()).unwrap());
+    // add a diagonal road between two junctions and remove it again
+    let ja = n.junctions_iter().min_by(|a, b| xz(a.pos).length().total_cmp(&xz(b.pos).length())).unwrap().id;
+    let (rid, rb2) = n.add_road(edit::End::Junction(ja), edit::End::Junction(j), &[], &road(&[], "street"), &flat).unwrap();
+    assert!(rb2.junctions.len() < total_j);
+    assert!(n.check().ok, "{:?}", n.check().errors);
+    n.remove_road(rid).unwrap();
+    assert!(n.check().ok, "{:?}", n.check().errors);
+    // a new junction in the middle of a road
+    let (nj, _) = n.create_intersection(Vec2::new(60.0, 0.5), None).unwrap();
+    assert_eq!(n.junction(nj).unwrap().legs.len(), 2);
+    let (_, _) = n.add_road(edit::End::Junction(nj), edit::End::Point(Vec3::new(60.0, 0.0, -80.0)), &[], &road(&[], "street"), &flat).unwrap();
+    assert_eq!(n.junction(nj).unwrap().legs.len(), 3);
+    let rep = n.check();
+    assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+}
+
+#[test]
+fn ramps_merge_into_the_kerb_lane() {
+    let n = build(&[road(&[(-600.0, 0.0), (600.0, 0.0)], "highway"), road(&[(0.0, 0.0), (0.0, 300.0)], "street")]);
+    let j = intersections(&n)[0];
+    assert_eq!(j.kind, Some(JunctionKind::Interchange));
+    let hw: Vec<RoadId> = j.legs.iter().filter(|l| l.rank >= 4).map(|l| l.road).collect();
+    assert_eq!(hw.len(), 2);
+    let on: Vec<&Connector> = j.connectors.iter().filter(|c| c.movement == Movement::Merge).collect();
+    let off: Vec<&Connector> = j.connectors.iter().filter(|c| c.movement == Movement::Diverge).collect();
+    assert_eq!(on.len(), 2, "an on-ramp to each direction");
+    assert_eq!(off.len(), 2, "an off-ramp from each direction");
+    for c in &on {
+        let to = n.lane(c.to).unwrap();
+        assert!(hw.contains(&RoadId(c.to.road)));
+        assert_eq!(to.index, 0, "on-ramps merge into the kerb (right) lane");
+        assert!(c.to_s > 100.0, "through an acceleration lane: {}", c.to_s);
+        assert!(c.grade_separated && c.ramp_point.is_some());
+        // the merge comes in from the kerb side (right of travel in right-hand traffic)
+        let (p, t) = geom::at(&to.points, c.to_s * 0.5);
+        let q = geom::project(&c.points, xz(p)).2;
+        assert!(xz(q - p).dot(geom::right(t)) > 1.0, "the acceleration lane runs on the right");
+        assert_eq!(c.control, Control::Yield);
+    }
+    for c in &off {
+        let from = n.lane(c.from).unwrap();
+        assert_eq!(from.index, 0, "off-ramps leave from the kerb lane");
+        assert!(c.from_s < from.length - 100.0, "from a deceleration lane");
+    }
+    // no at-grade turn from the highway
+    for c in j.connectors.iter().filter(|c| hw.contains(&RoadId(c.from.road))) {
+        assert!(matches!(c.movement, Movement::Straight | Movement::Diverge), "{:?}", c.movement);
+    }
+    // highway straight traffic does not conflict with ramps
+    for c in j.connectors.iter().filter(|c| c.movement == Movement::Straight && hw.contains(&RoadId(c.from.road))) {
+        assert!(c.conflicts.iter().all(|cf| cf.kind == ConflictKind::Merge), "{:?}", c.conflicts.iter().map(|x| x.kind).collect::<Vec<_>>());
+    }
+    // the network is connected and you can get on and off
+    let rep = n.check();
+    assert!(rep.ok, "{:?}", rep.errors);
+    let r = n.route_points(Vec2::new(-2.0, 280.0), Vec2::new(500.0, 3.0), None, &RouteOptions::default()).unwrap();
+    assert!(r.steps.iter().any(|s| s.connector.map(|c| n.connector(c).unwrap().movement == Movement::Merge).unwrap_or(false)));
+}
+
+#[test]
+fn bridges_and_tunnels_on_lanes_and_grade_separation() {
+    let mut a = road(&[(-200.0, 0.0), (200.0, 0.0)], "main");
+    a.bridges = vec![[170.0, 230.0]];
+    let n = build(&[a, road(&[(0.0, -200.0), (0.0, 200.0)], "street")]);
+    // the street passes under the bridge: no junction
+    assert!(intersections(&n).is_empty(), "a bridge crosses without a junction");
+    let r = n.roads_iter().find(|r| r.profile.class == "main").unwrap();
+    assert!(r.lanes.iter().all(|l| l.structures.iter().any(|s| s.0 == StructureKind::Bridge && s.2 - s.1 > 50.0)));
+}
+
+fn lane_overlaps(n: &RoadNetwork, s: &ParkingSpace) -> bool {
+    for l in n.lanes_iter() {
+        for w in l.points.windows(2) {
+            let (a, b) = (xz(w[0]), xz(w[1]));
+            let len = a.distance(b);
+            if len < 0.01 || a.distance(xz(s.pos)) > 60.0 {
+                continue;
+            }
+            if geom::obb_overlap(xz(s.pos), s.heading, Vec2::new(s.length * 0.5, s.width * 0.5), (a + b) * 0.5, (b - a) / len, Vec2::new(len * 0.5, l.width * 0.5)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn parking_spaces_clear_of_lanes_and_each_other() {
+    let mut n = build(&grid(3, 160.0, "street"));
+    let kerb: usize = n.roads_iter().map(|r| r.parking.len()).sum();
+    assert!(kerb > 50, "streets have kerbside bays: {kerb}");
+    // a lot beside the first street, angled and perpendicular
+    let a = n.add_lot(Vec3::new(80.0, 0.0, -30.0), Vec2::new(60.0, 34.0), 0.0, SpaceKind::Perpendicular, "shop", vec![]);
+    let b = n.add_lot(Vec3::new(240.0, 0.0, 80.0), Vec2::new(50.0, 40.0), 90.0, SpaceKind::Angled, "office", vec![]);
+    for id in [a, b] {
+        let lot = n.lots[id as usize].as_ref().unwrap();
+        assert!(lot.spaces.len() > 10, "lot {id}: {}", lot.spaces.len());
+        assert!(lot.entry_lane.is_some() && lot.entry.len() > 2);
+    }
+    for s in n.spaces_iter() {
+        assert!(!lane_overlaps(&n, s), "space {:?} overlaps a lane", s.id);
+        assert!(s.lane.is_some() && s.entry.len() >= 2);
+        let l = n.lane(s.lane.unwrap()).unwrap();
+        assert!(geom::at(&l.points, s.lane_s).0.distance(s.entry[0]) < 0.5, "entry starts on its lane");
+    }
+    let rep = n.check();
+    if rep.parking_overlaps > 0 {
+        let sp: Vec<&ParkingSpace> = n.spaces_iter().collect();
+        for (k, a) in sp.iter().enumerate() {
+            for b in &sp[k + 1..] {
+                if geom::obb_overlap(xz(a.pos), a.heading, Vec2::new(a.length * 0.5, a.width * 0.5), xz(b.pos), b.heading, Vec2::new(b.length * 0.5, b.width * 0.5)) {
+                    println!("overlap {:?} {:?} at {} {}", a.id, b.id, a.pos, b.pos);
+                }
+            }
+        }
+    }
+    assert_eq!(rep.parking_overlaps, 0);
+    // occupancy
+    let sid = n.spaces_iter().next().unwrap().id;
+    assert!(n.occupy(sid, 7));
+    assert!(!n.occupy(sid, 8));
+    assert!(n.parking_near(xz(n.space(sid).unwrap().pos), 1.0)[0].1);
+    n.vacate(sid);
+    // a lot over a road loses the bays on the road
+    let c = n.add_lot(Vec3::new(160.0, 0.0, 0.0), Vec2::new(60.0, 40.0), 0.0, SpaceKind::Perpendicular, "over the road", vec![]);
+    let lot = n.lots[c as usize].as_ref().unwrap();
+    for s in &lot.spaces {
+        assert!(!lane_overlaps(&n, s));
+    }
+}
+
+#[test]
+fn signals_actuated_and_green_wave() {
+    let mut n = build(&[road(&[(-500.0, 0.0), (500.0, 0.0)], "main"), road(&[(-200.0, -200.0), (-200.0, 200.0)], "main"), road(&[(100.0, -200.0), (100.0, 200.0)], "main")]);
+    let sig: Vec<JunctionId> = n.junctions_iter().filter(|j| j.signal.is_some()).map(|j| j.id).collect();
+    assert_eq!(sig.len(), 2);
+    let offs = n.green_wave(&sig, 50.0 / 3.6).unwrap();
+    assert_eq!(offs.len(), 2);
+    let c0 = n.junction(sig[0]).unwrap().signal.as_ref().unwrap().cycle_s;
+    let c1 = n.junction(sig[1]).unwrap().signal.as_ref().unwrap().cycle_s;
+    assert!((c0 - c1).abs() < 0.5, "a common cycle: {c0} {c1}");
+    // actuated: with calls only for one phase it stays green; a call for another switches it
+    let j = sig[0];
+    n.set_signal(j, None, Some(signals::SignalConfig { mode: SignalMode::Actuated, ..Default::default() })).unwrap();
+    let jn = n.junction(j).unwrap();
+    let ctl = jn.signal.as_ref().unwrap();
+    let p0 = ctl.phases[0].movements.iter().find(|m| m.1).unwrap().0;
+    let p1 = ctl.phases.iter().skip(1).find_map(|p| p.movements.iter().find(|m| m.1 && !ctl.phases[0].movements.iter().any(|x| x.0 == m.0))).unwrap().0;
+    let (c_a, c_b) = (ConnectorId { junction: j.0, idx: p0 }, ConnectorId { junction: j.0, idx: p1 });
+    for k in 0..200 {
+        let t = k as f64 * 0.5;
+        n.detector_call(c_a, t);
+        n.update_signals(t);
+    }
+    assert_eq!(n.signal_state(c_a, 100.0), SignalState::Green, "rests in the called phase");
+    assert_eq!(n.signal_state(c_b, 100.0), SignalState::Red);
+    n.detector_call(c_b, 100.0);
+    let mut switched = false;
+    for k in 0..240 {
+        let t = 100.0 + k as f64 * 0.5;
+        n.update_signals(t);
+        if matches!(n.signal_state(c_b, t), SignalState::Green | SignalState::Permissive) {
+            switched = true;
+            break;
+        }
+    }
+    assert!(switched, "a waiting car gets its green");
+}
+
+#[test]
+fn markings_and_walk_graph() {
+    let n = build(&[road(&[(-200.0, 0.0), (200.0, 0.0)], "main"), road(&[(0.0, -200.0), (0.0, 200.0)], "main")]);
+    let mut tris = 0;
+    for r in n.roads_iter() {
+        let m = n.road_markings(r.id, true);
+        assert_eq!(m.tris.len(), m.paint.len());
+        tris += m.tris.len();
+        let spec = draw::MarkSpec::from(&m, Vec3::ZERO);
+        let mesh = draw::mark_mesh(&spec);
+        assert_eq!(mesh.indices.len(), m.tris.len() * 3);
+    }
+    assert!(tris > 200, "lines, stop lines, crossings and arrows: {tris}");
+    assert_eq!(n.signal_heads().len(), 4);
+    // sidewalks, corners and crossings make one walking network
+    let g = n.walk_graph();
+    assert!(g.edges.iter().filter(|e| e.kind == "crossing").count() >= 4);
+    assert_eq!(g.components(), 1, "one walking network");
+    assert!(!n.nav_footpaths().is_empty());
+}
+
+#[test]
+fn saved_and_loaded() {
+    let mut n = build(&grid(3, 140.0, "street"));
+    let j = intersections(&n)[0].id;
+    n.set_signal(j, Some(Control::Signal), Some(signals::SignalConfig { cycle_s: Some(80.0), ..Default::default() })).unwrap();
+    n.close(ClosureTarget::Road(RoadId(0)), Some([5.0, 50.0]), true, "test");
+    n.add_lot(Vec3::new(70.0, 0.0, -30.0), Vec2::new(40.0, 30.0), 0.0, SpaceKind::Perpendicular, "lot", vec![]);
+    let s = serde_json::to_string(&n).unwrap();
+    let mut back: RoadNetwork = serde_json::from_str(&s).unwrap();
+    back.rebuild_all();
+    for id in 0..back.lots.len() as u32 {
+        back.build_lot(id);
+    }
+    assert_eq!(serde_json::to_string(&back.stats()).unwrap(), serde_json::to_string(&n.stats()).unwrap());
+    assert!((back.junction(j).unwrap().signal.as_ref().unwrap().cycle_s - 80.0).abs() < 0.5);
+    assert!(s.len() < 400_000, "derived data is not saved: {} bytes", s.len());
+}
+
+#[test]
+fn settlement_plan_gives_a_connected_network() {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Flat, Ground};
+    use crate::architect::{Library, Profile as AP};
+    let lib = Library::get();
+    for (era, region, wealth, kind, pop) in [("modern", "north_america", "middle", "town", Some(8000)), ("modern", "western_europe", "middle", "city", None), ("medieval", "western_europe", "middle", "village", None)] {
+        let rs = lib.resolve(&AP { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: kind.into(), overrides: serde_json::Value::Null }).unwrap();
+        let g = Flat { h: 60.0, water: 40.0 };
+        let plan = generate(&g, &rs, &Options { population: pop, seed: 4, max_buildings: 600, ..Default::default() });
+        let t0 = std::time::Instant::now();
+        let (inputs, lots, cfg) = tools::from_settlement(&plan, "test");
+        let (mut n, rep) = RoadNetwork::from_inputs(&inputs, cfg, &|x, z| g.height(x, z));
+        let nl = lots.len();
+        if n.config.parking {
+            for l in lots {
+                n.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
+            }
+        }
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let st = n.stats();
+        let chk = n.check();
+        println!(
+            "{era}/{region}/{kind}: {} plan roads -> {} roads, {} junctions ({} intersections), {} lanes ({} km), {} connectors, {} conflicts, {} signals, {} stop, {} yield, {} roundabouts, {} interchanges, {} crossings, {} parking spaces ({} lots of {nl}), build {ms:.0} ms; check: {} errors, {} warnings, largest component {}/{} lanes, walk pieces {}; dups dropped {}, grade separated {}",
+            plan.roads.len(), st.roads, st.junctions, st.intersections, st.lanes, st.lane_km, st.connectors, st.conflicts, st.signals, st.stop_controlled, st.yield_controlled, st.roundabouts, st.interchanges, st.crossings, st.parking_spaces, st.lots, chk.errors.len(), chk.warnings.len(), chk.largest_component, chk.lanes, chk.walk_components, rep.duplicates_dropped, rep.grade_separated
+        );
+        for e in chk.errors.iter().take(8) {
+            println!("  error: {e}");
+        }
+        for w in chk.warnings.iter().take(12) {
+            println!("  warning: {w}");
+        }
+        if std::env::var_os("RN_DEBUG").is_some() {
+            for (k, c) in n.lane_components().iter().enumerate() {
+                let roads: std::collections::BTreeSet<u32> = c.iter().map(|l| l.road).collect();
+                println!("  component {k}: {} lanes, roads {:?}", c.len(), roads);
+            }
+            for r in n.roads_iter() {
+                println!("  road {} {} {} a={} ({:?}) b={} ({:?}) len {:.0} {:?}..{:?}", r.id.0, r.name, r.profile.class, r.a.0, n.junction(r.a).unwrap().kind, r.b.0, n.junction(r.b).unwrap().kind, r.length, geom::v3(r.centre[0]), geom::v3(*r.centre.last().unwrap()));
+            }
+            for j in n.junctions_iter() {
+                println!("  junction {} {:?} conns {} banned {:?}", j.id.0, j.kind, j.connectors.len(), j.banned.iter().map(|b| (b.from.0, b.to.0, b.movement, b.reason.clone())).collect::<Vec<_>>());
+            }
+            for r in plan.roads.iter() {
+                println!("  plan road {} {} lanes {} w {} {:?}..{:?}", r.id, r.class, r.lanes, r.width_m, r.points[0], r.points.last().unwrap());
+            }
+        }
+        assert!(st.lanes > 20 && st.intersections > 3, "{era}: a real network");
+        assert_eq!(chk.signal_violations, 0);
+        assert_eq!(chk.parking_overlaps, 0);
+        // fully connected: every lane can reach every other (dead-end streets turn round)
+        assert!(chk.largest_component as f32 >= chk.lanes as f32 * 0.98, "{era}/{kind}: largest strongly connected part {} of {} lanes; errors {:?}", chk.largest_component, chk.lanes, chk.errors.iter().take(5).collect::<Vec<_>>());
+        if era == "medieval" {
+            assert_eq!(st.signals, 0, "no traffic lights in a medieval village");
+            assert_eq!(st.parking_spaces, 0);
+        } else {
+            assert!(st.crossings > 0);
+        }
+        for s in n.spaces_iter() {
+            assert!(!lane_overlaps(&n, s), "{era}: space {:?} overlaps a lane", s.id);
+        }
+        assert!(ms < 20_000.0);
+    }
+}
+
+/// The entity shader carries the road paint material (`M_MARK`): it must still parse and validate, built the
+/// way renderer::module builds it (CPU only, the same naga front end the renderer uses).
+#[test]
+fn entity_shader_with_road_paint_validates() {
+    use wgpu::naga;
+    let src = include_str!("../../shaders/entity.wgsl");
+    assert!(src.contains("const M_MARK: u32 = 63u;"));
+    assert_eq!(crate::roadnet::draw::M_MARK, 63);
+    let full = format!("{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/planet.wgsl"), include_str!("../../shaders/lighting.wgsl"), src);
+    let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("entity.wgsl: {}", e.emit_to_string(&full)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("entity.wgsl: {}", e.emit_to_string(&full)));
+}

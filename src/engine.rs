@@ -137,7 +137,7 @@ pub struct Engine {
     tod_exact: f64,
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
-    rigid: HashMap<u32, RigidState>,
+    pub(crate) rigid: HashMap<u32, RigidState>,
     /// One rigid-body simulation per body that has dynamic entities.
     sims: HashMap<usize, crate::rigid::Sim>,
     pub archetypes: Vec<Archetype>,
@@ -148,7 +148,7 @@ pub struct Engine {
     pub renderer: Renderer,
     pub player: Player,
     pub scripts: Scripts,
-    script_inited: HashSet<String>,
+    pub(crate) script_inited: HashSet<String>,
     pub console: Console,
     pub admin: bool,
     pub time: f64,
@@ -162,6 +162,9 @@ pub struct Engine {
     /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
     /// wet: the rainbow after a shower).
     pub rain_after: f32,
+    /// How wet open surfaces are and how full the puddles (weather.rs `Wetness`), following the rain; None until
+    /// the first frame, which starts soaked if it is already raining.
+    pub wetness: Option<crate::weather::Wetness>,
     /// The camera's place for the weather by place (`weather.rs`), from the last frame: (unit direction in the
     /// body frame, the sun's direction there, climate moisture, temperature, winter snow). None off the home planet.
     pub wx_place: Option<(Vec3, Vec3, f32, f32, f32)>,
@@ -170,18 +173,26 @@ pub struct Engine {
     mesh_failures: HashMap<String, String>,
     /// Agent tooling state: events, waits, recording, snapshots (see agent.rs).
     pub agent: crate::agent::AgentState,
+    /// The change journal: undo, redo, transactions, workspaces (editor/mod.rs).
+    pub editor: crate::editor::Editor,
     /// Help overlay and pause menu (see ui.rs).
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
     pub nav: crate::navmap_api::NavState,
+    /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
+    pub population: crate::population::PopState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Autbot Studio, the visual editor (see studio/mod.rs).
+    pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// hierarchy, selection, prefabs and hot reload (sceneedit/)
+    pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
     pub vehicles: crate::vehicle::world::Vehicles,
     /// Cutscenes and the voice director (cinematic/).
@@ -209,7 +220,7 @@ pub struct Engine {
 }
 
 #[derive(Default, Clone)]
-struct RigidState {
+pub(crate) struct RigidState {
     pos: [f32; 3],
     still: f64,
     asleep: bool,
@@ -347,6 +358,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            wetness: None,
             wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
@@ -354,11 +366,15 @@ impl Engine {
             agent: Default::default(),
             ui: Default::default(),
             nav: Default::default(),
+            population: Default::default(),
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            editor: Default::default(),
+            studio: Default::default(),
             cinematic: Default::default(),
             anims: Default::default(),
+            sceneedit: Default::default(),
             vehicles: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
@@ -376,9 +392,10 @@ impl Engine {
         };
         e.configure_forest();
         e.renderer.set_render_scale(e.settings.render_scale);
+        e.renderer.set_upscaler(&e.settings.upscaler);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
-        e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
+        e.console.print("H: controls   F1: Autbot Studio   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
         e
     }
 
@@ -768,8 +785,22 @@ impl Engine {
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        // model textures: size limit, budget, compression and streaming (pbr.rs; here as well as when a frame is
+        // drawn, so textures registered before the first frame load at the right size)
+        {
+            let s = &self.settings;
+            crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
+        }
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
+        self.wetness = Some(match self.wetness {
+            None => crate::weather::Wetness::soaked(self.settings.rain),
+            Some(w) => {
+                // (the sun dries: strong by day under a clear sky)
+                let day = ((self.tod() as f32 - 6.0) / 12.0 * std::f32::consts::PI).sin().max(0.0);
+                w.step(self.settings.rain, dt, day * (1.0 - self.settings.cloud_cover), self.settings.wind)
+            }
+        });
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
             let (pressed, _) = self.poll_actions();
@@ -794,6 +825,8 @@ impl Engine {
         }
         self.time += dt as f64;
         self.advance_clock(dt as f64);
+        // building distance tiers: block proxies far away, furnished interiors close by
+        crate::architect::lod::tick(self, dt);
         self.frame_times.push(dt);
         if self.frame_times.len() > 60 {
             self.frame_times.remove(0);
@@ -857,6 +890,8 @@ impl Engine {
         self.step_entities(dt as f64);
         // (the chase camera moves the player, so this comes after the player's own update)
         crate::vehicle::world::step(self, dt as f64);
+        crate::roadnet::tools::step(self);
+        crate::traffic::world::step(self, dt as f64);
 
         // scripts
         {
@@ -900,6 +935,7 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
+        crate::population::tick(self, dt);
         crate::navmap_api::tick(self, dt);
         self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
@@ -1099,8 +1135,13 @@ impl Engine {
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
-    fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
+    pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
+    pub(crate) fn wake_entity(&mut self, id: u32) {
+        self.rigid.remove(&id);
     }
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
@@ -1555,6 +1596,9 @@ impl Engine {
             frame_pool().install(|| list.par_iter()
                 .with_min_len(256)
                 .map(|e| {
+                    if e.hidden {
+                        return Quick::Skip;
+                    }
                     if e.mesh.starts_with("tree:") {
                         return Quick::Slow;
                     }
@@ -1657,6 +1701,7 @@ impl Engine {
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
+            crate::vehicle::editor::lights(self, b2r, center, &mut lights);
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -1698,7 +1743,7 @@ impl Engine {
             }
             _ => vec![],
         };
-        let lights = crate::lights::pick(lights);
+        let lights = crate::lights::pick(lights, self.settings.max_lights as usize);
         self.lights_drawn = lights.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
@@ -1891,6 +1936,15 @@ impl Engine {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
                 _ => [0.0; 4],
             },
+            wet: {
+                let w = if s.wetness >= 0.0 {
+                    crate::weather::Wetness { surface: s.wetness, puddles: s.wetness }
+                } else {
+                    self.wetness.unwrap_or_default()
+                };
+                // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
+                [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
+            },
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1904,11 +1958,13 @@ impl Engine {
             // (the renderer fills in w, the first probe to refresh)
             // (w: the probes to refresh a frame, for the renderer, which puts the first one's number there)
             gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
+            // (the renderer fills in x and z, where the GPU ray traces and the history is good)
+            denoise: [0.0, 0.1, if s.raytracing && s.rt_denoise { 1.0 } else { 0.0 }, 0.0],
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
-        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32);
+        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
@@ -1954,6 +2010,7 @@ impl Engine {
             entity_stats: entities.stats,
             particles,
             lights,
+            lights_clustered: self.settings.clustered_lights,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -2029,6 +2086,18 @@ impl Engine {
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
 
+    /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
+    pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
+        self.mesh_failures.remove(name);
+        let prefix = format!("{name}#");
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
+        self.anims.forget(name);
+        let moved = self.renderer.remove_entity_meshes(&gone);
+        self.anims.remap(&moved);
+        crate::vehicle::world::remap(&mut self.vehicles, &moved);
+        self.check_mesh(name)
+    }
+
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
     pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
@@ -2043,7 +2112,8 @@ impl Engine {
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
-        let hud = self.settings.hud;
+        // the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar
+        let hud = self.settings.hud && !crate::studio::active(self);
         let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
         self.renderer.perf.cpu("build frame", t.ms());
@@ -2330,6 +2400,7 @@ impl Engine {
             self.configure_forest();
         }
         self.renderer.set_render_scale(s.render_scale);
+        self.renderer.set_upscaler(&s.upscaler);
         if s.shadow_resolution != old.shadow_resolution {
             self.renderer.set_shadow_resolution(s.shadow_resolution);
         }
@@ -2354,6 +2425,7 @@ impl Engine {
         let (px, pz) = (p.x as f32, p.z as f32);
         match cmd.as_str() {
             "help" => Ok(HELP.to_string()),
+            "studio" => crate::studio::console(self, args),
             "fly" => {
                 self.need_admin()?;
                 self.player.mode = if self.player.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
@@ -2765,6 +2837,9 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
+            "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
+            "carlevels" | "carlevel" | "trafficloop" => crate::vehicle::fleet::console(self, &cmd, args),
+            "traffic" => crate::traffic::tools::console(self, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
@@ -2822,21 +2897,25 @@ impl Engine {
             "universe": self.cosmos.universe,
             "day": self.day,
             "terrain_edits": self.stamps,
-            // every entity, live or unloaded in the world store, by id
-            "entities": crate::world::all_entities(self),
+            // every entity, live or unloaded in the world store, by id (the architect's distance-tier proxies and
+            // streamed interiors, and the population's resident bodies, are rebuilt at run time, not saved)
+            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
             "world": crate::world::save_json(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
+            "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "roads": crate::roadnet::tools::save(self),
+            "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
         })
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 6] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 7] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -3019,6 +3098,11 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Some(d) = v.get("population") {
+            if let Err(e) = crate::population::load(self, d) {
+                warnings.push(e);
+            }
+        }
         if let Some(d) = v.get("destruction") {
             if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
@@ -3026,6 +3110,16 @@ impl Engine {
         }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("roads") {
+            if let Err(e) = crate::roadnet::tools::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("traffic") {
+            if let Err(e) = crate::traffic::world::load(self, d) {
                 warnings.push(e);
             }
         }
@@ -3177,6 +3271,7 @@ impl Engine {
             "frame_ms": self.frame_ms,
             "gpu": self.renderer.adapter_name,
             "resolution": [self.renderer.width, self.renderer.height],
+            "upscaling": {"render_resolution": self.renderer.internal_size(), "upscaler": self.renderer.upscaler_active, "asked": self.settings.upscaler, "dlss": self.renderer.dlss_status()},
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
             "perf": self.renderer.perf.json(),
@@ -3627,11 +3722,12 @@ impl Engine {
             "delete_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let mut c = self.scripts.ctx.borrow_mut();
-                let n = c.entities.len();
-                c.entities.retain(|e| e.id != id);
-                let gone = c.entities.len() < n;
-                drop(c);
-                if gone || crate::world::take(self, id).is_some() { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
+                if !c.entities.iter().any(|e| e.id == id) {
+                    drop(c);
+                    return if crate::world::take(self, id).is_some() { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) };
+                }
+                let gone = crate::sceneedit::delete_with_children(&mut c.entities, &[id].into_iter().collect(), p["children"].as_str() == Some("delete"));
+                Ok(json!(if gone.len() > 1 { format!("deleted {id} and {} descendants", gone.len() - 1) } else { format!("deleted {id}") }))
             }
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
@@ -3722,7 +3818,9 @@ impl Engine {
                               "day_length_s": self.cosmos.solar_day(b), "year_s": year, "year_fraction": if year > 0.0 { json!((t / year).rem_euclid(1.0)) } else { Value::Null }},
                     // (the weather where the camera is: by place, from its climate, unless set by hand)
                     "weather": {"by_place": self.settings.weather_regional && !self.settings.weather_auto, "cloud_cover": self.settings.cloud_cover, "rain": self.settings.rain, "snow": self.settings.snow,
-                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3)},
+                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3),
+                                // (how wet the surfaces are and how full the puddles, following the rain: weather.rs Wetness)
+                                "wetness": self.wetness.unwrap_or_default().surface, "puddles": self.wetness.unwrap_or_default().puddles},
                     "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
                             "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
                             "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
@@ -4180,6 +4278,7 @@ pub struct FrameOwned {
     pub entity_stats: crate::ent_draw::SelectStats,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
+    pub lights_clustered: bool,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>, [f32; 4])>,
     pub post: [f32; 4],
@@ -4214,6 +4313,7 @@ impl FrameOwned {
             entity_stats: self.entity_stats,
             particles: &self.particles,
             lights: &self.lights,
+            lights_clustered: self.lights_clustered,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px, view)| (*v, *n, px.as_slice(), *view)),
             post: self.post,
@@ -4239,7 +4339,8 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+toggles    F fly, N noclip, F1 Autbot Studio (editor), H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+studio [on|off|play|state]     open or close Autbot Studio, the visual editor (also F1)
 fly | noclip | walk            change movement mode (admin); flying speeds up with height, all the way to orbit
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
@@ -4264,6 +4365,7 @@ planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flor
 spawn <mesh> [x y z] | delete <id> | entities
 world | world on | world off    world streaming: live and stored entities, cells, memory, radius
 flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain   terrain edits at your feet
+undo [n] | redo [n] | history [n]   take back or redo changes to the world (Ctrl+Z / Ctrl+Y), list the journal
 census [r]                     count vegetation around you
 script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
