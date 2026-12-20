@@ -12,9 +12,11 @@
 //! same plan on every machine.
 
 pub mod agent;
+pub mod city;
 pub mod floorplan;
 pub mod geom;
 pub mod kit;
+pub mod lod;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
@@ -67,7 +69,7 @@ fn parse(name: &str, s: &str) -> Value {
     serde_json::from_str(s).unwrap_or_else(|e| panic!("rules/architect/{name}: {e}"))
 }
 
-fn read_override(name: &str, builtin: &'static str) -> String {
+pub(crate) fn read_override(name: &str, builtin: &'static str) -> String {
     // A rules/architect folder next to the executable (or in the working
     // directory) replaces the built-in file of the same name.
     let mut paths = vec![std::path::PathBuf::from("rules/architect").join(name)];
