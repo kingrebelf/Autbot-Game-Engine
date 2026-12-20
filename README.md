@@ -166,6 +166,8 @@ Two things set it apart:
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
 
+![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
+
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-problems).
