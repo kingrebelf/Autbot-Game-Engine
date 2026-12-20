@@ -65,6 +65,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   is short the top levels of textures not seen lately are dropped.
 - Normal maps rebuild z from x and y, so two-channel (BC5) normal maps from DDS files are now right.
 - New settings: `texture_compression` and `texture_streaming` (both on). `get_state` has `render.texture_stream`.
+### Thousands of local lights (clustered lighting)
+- Up to 4096 lamps, street lights, signs, fires and headlights now light a frame, instead of 64. A compute pass
+  sorts them into 16 x 9 x 24 clusters of the view each frame, and each pixel shades only the lights of its
+  cluster, so a night city with thousands of lights costs little more than a village with dozens.
+- New settings: `max_lights` (set by the presets: low 512, medium 1024, high 2048, ultra and extreme 4096) and
+  `clustered_lights` (on; off goes back to the 64 nearest). `list_lights` also reports `max` and `clustered`.
 
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,

@@ -196,40 +196,85 @@ struct LocalLight {
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
     dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
 };
-struct LocalLights { n: vec4u, l: array<LocalLight, 64> };
-@group(0) @binding(11) var<uniform> LL: LocalLights;
+// The lights buffer (lights.rs): n.x light count, n.y 1 = clustered (light_clusters.wgsl filled `grid` and `idx`),
+// vp the view-projection the clusters were cut with; the lights nearest first; per cluster (offset, count) into idx.
+struct LocalLights {
+    n: vec4u,
+    vp: mat4x4f,
+    l: array<LocalLight, 4096>,
+    grid: array<vec2u, 3456>,
+    idx: array<u32>,
+};
+@group(0) @binding(11) var<storage, read> LL: LocalLights;
+// (lights.rs CLUSTER_X, CLUSTER_Y, CLUSTER_Z, SLICE_Z0, SLICE_R, FALLBACK_LIGHTS)
+const LC_X: f32 = 16.0;
+const LC_Y: f32 = 9.0;
+const LC_Z: u32 = 24u;
+const LC_Z0: f32 = 2.0;
+const LC_LOG_R: f32 = 0.332419;
+const LC_FALLBACK: u32 = 64u;
+
+// The cluster a camera-relative point falls in, or -1 outside the view.
+fn light_cluster(rel: vec3f) -> i32 {
+    let c = LL.vp * vec4f(rel, 1.0);
+    if (c.w <= 0.0) { return -1; }
+    let ndc = c.xy / c.w;
+    if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return -1; }
+    let tx = min(u32((ndc.x * 0.5 + 0.5) * LC_X), 15u);
+    let ty = min(u32((0.5 - ndc.y * 0.5) * LC_Y), 8u);
+    var k = 0u;
+    if (c.w >= LC_Z0) {
+        k = u32(clamp(1.0 + floor(log(c.w / LC_Z0) / LC_LOG_R), 1.0, f32(LC_Z - 1u)));
+    }
+    return i32((ty * 16u + tx) * LC_Z + k);
+}
+
+fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
+    let d = li.pos_range.xyz - rel;
+    let dist2 = dot(d, d);
+    let range = li.pos_range.w;
+    if (dist2 > range * range) { return vec3f(0.0); }
+    let dist = sqrt(dist2);
+    let L = d / max(dist, 1e-4);
+    // inverse square, eased to zero at the range so lights have an edge you cannot see
+    let x = dist / range;
+    let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
+    var att = window * window / (dist2 + 0.25);
+    if (li.color.w > -1.5) {
+        let c = dot(-L, li.dir_inner.xyz);
+        att *= smoothstep(li.color.w, li.dir_inner.w, c);
+    }
+    if (att <= 0.0) { return vec3f(0.0); }
+    let ndl_raw = dot(n, L);
+    let ndl = clamp((ndl_raw + wrap) / (1.0 + wrap), 0.0, 1.0);
+    var c = albedo * ndl;
+    if (ndl_raw > 0.0) {
+        let h = normalize(v + L);
+        let a = max(rough * rough, 0.02);
+        let nov = max(dot(n, v), 1e-3);
+        let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        c += vec3f(PI * min(d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr, 8.0) * ndl_raw);
+    }
+    return c * li.color.rgb * att;
+}
 
 fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     var col = vec3f(0.0);
-    let cnt = min(LL.n.x, 64u);
-    for (var i = 0u; i < cnt; i++) {
-        let li = LL.l[i];
-        let d = li.pos_range.xyz - rel;
-        let dist2 = dot(d, d);
-        let range = li.pos_range.w;
-        if (dist2 > range * range) { continue; }
-        let dist = sqrt(dist2);
-        let L = d / max(dist, 1e-4);
-        // inverse square, eased to zero at the range so lights have an edge you cannot see
-        let x = dist / range;
-        let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
-        var att = window * window / (dist2 + 0.25);
-        if (li.color.w > -1.5) {
-            let c = dot(-L, li.dir_inner.xyz);
-            att *= smoothstep(li.color.w, li.dir_inner.w, c);
+    let total = min(LL.n.x, 4096u);
+    if (total == 0u) { return col; }
+    let cl = select(-1, light_cluster(rel), LL.n.y == 1u);
+    if (cl >= 0) {
+        // only the lights whose reach touches this pixel's cluster
+        let g = LL.grid[cl];
+        for (var j = 0u; j < g.y; j++) {
+            col += shade_local(LL.l[LL.idx[g.x + j]], albedo, n, v, rel, rough, f0, wrap);
         }
-        if (att <= 0.0) { continue; }
-        let ndl_raw = dot(n, L);
-        let ndl = clamp((ndl_raw + wrap) / (1.0 + wrap), 0.0, 1.0);
-        var c = albedo * ndl;
-        if (ndl_raw > 0.0) {
-            let h = normalize(v + L);
-            let a = max(rough * rough, 0.02);
-            let nov = max(dot(n, v), 1e-3);
-            let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-            c += vec3f(PI * min(d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr, 8.0) * ndl_raw);
+    } else {
+        // no cluster (off screen, or clustering off): the nearest lights
+        let cnt = min(total, LC_FALLBACK);
+        for (var i = 0u; i < cnt; i++) {
+            col += shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap);
         }
-        col += c * li.color.rgb * att;
     }
     return col;
 }

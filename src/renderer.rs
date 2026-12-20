@@ -250,8 +250,8 @@ pub struct LightGpu {
     pub dir_inner: [f32; 4],
 }
 
-/// Most local lights shading a frame (the nearest are kept).
-pub const MAX_LIGHTS: usize = 64;
+/// Most local lights shading a frame (the nearest are kept; `max_lights` sets how many, lights.rs clusters them).
+pub const MAX_LIGHTS: usize = 4096;
 
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
@@ -328,6 +328,8 @@ pub struct FrameData<'a> {
     pub particles: &'a [ParticleGpu],
     /// nearest first
     pub lights: &'a [LightGpu],
+    /// bin the lights into clusters on the GPU (light_clusters.wgsl); else every pixel loops over the first `FALLBACK_LIGHTS`
+    pub lights_clustered: bool,
     pub glyphs: &'a [Glyph],
     /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR,
     /// view: [shift u, shift v, scale, rotation] from the screen's minimap to the image, see text.wgsl)
@@ -529,6 +531,10 @@ pub struct Renderer {
     bg_ent: wgpu::BindGroup,
     particle_buf: wgpu::Buffer,
     lights_buf: wgpu::Buffer,
+    p_light_clusters: wgpu::ComputePipeline,
+    bg_light_clusters: wgpu::BindGroup,
+    /// the lights were binned into clusters this frame
+    lights_binned: bool,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
     // text
@@ -944,8 +950,8 @@ impl Renderer {
                 },
                 // variants inside the biomes (biomes.rs `vary_rows`)
                 uniform_entry(12, false, ALL),
-                // local lights (lights.rs)
-                uniform_entry(11, false, ALL),
+                // local lights and their clusters (lights.rs)
+                storage_entry(11, true, ALL),
                 // last frame's finished colour (for reflections in water)
                 wgpu::BindGroupLayoutEntry {
                     binding: 10,
@@ -977,7 +983,16 @@ impl Renderer {
         };
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
-        let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let lights_buf = buf(&device, "lights", crate::lights::LIGHTS_BUFFER as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        // clustered lights (lights.rs): a compute pass sorts the lights into the clusters of the view
+        let (p_light_clusters, bg_light_clusters) = {
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light clusters"), entries: &[storage_entry(0, false, wgpu::ShaderStages::COMPUTE)] });
+            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("light clusters"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/light_clusters.wgsl").into()) });
+            let l = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("light clusters"), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+            let p = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("light clusters"), layout: Some(&l), module: &m, entry_point: Some("bin"), compilation_options: Default::default(), cache: None });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("light clusters bg"), layout: &bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: lights_buf.as_entire_binding() }] });
+            (p, bg)
+        };
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
         let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
@@ -1673,6 +1688,9 @@ impl Renderer {
             bg_ent,
             particle_buf,
             lights_buf,
+            p_light_clusters,
+            bg_light_clusters,
+            lights_binned: false,
             bg_particles,
             p_particle,
             glyph_buf,
@@ -2738,11 +2756,15 @@ impl Renderer {
             }
         }
         {
-            // local lights: a count, then the lights (always written, so last frame's never linger)
+            // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
+            // last frame's never linger); the compute pass below fills the clusters
             let n = f.lights.len().min(MAX_LIGHTS);
-            let mut data = vec![0u8; 16 + n * std::mem::size_of::<LightGpu>()];
-            data[..4].copy_from_slice(&(n as u32).to_le_bytes());
-            data[16..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
+            self.lights_binned = f.lights_clustered && n > 0;
+            let h = crate::lights::LIGHTS_HEADER;
+            let mut data = vec![0u8; h + n * std::mem::size_of::<LightGpu>()];
+            data[..16].copy_from_slice(bytemuck::cast_slice(&[n as u32, self.lights_binned as u32, 0, 0]));
+            data[16..h].copy_from_slice(bytemuck::cast_slice(&f.globals.view_proj));
+            data[h..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
         let n_parts = f.particles.len().min(MAX_PARTICLES);
@@ -2807,6 +2829,12 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
+            if self.lights_binned {
+                self.perf.gpu_mark_cp(&mut cpass, "light clusters");
+                cpass.set_pipeline(&self.p_light_clusters);
+                cpass.set_bind_group(0, &self.bg_light_clusters, &[]);
+                cpass.dispatch_workgroups((crate::lights::CLUSTER_X * crate::lights::CLUSTER_Y) as u32, 1, 1);
+            }
             self.perf.gpu_mark_cp(&mut cpass, "sky bake");
             cpass.set_pipeline(&self.p_skybake);
             cpass.set_bind_group(0, &self.bg_skybake, &[]);

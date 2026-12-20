@@ -102,6 +102,11 @@ pub struct Settings {
     pub gi_probes: f32,
     /// How strong the bounced light of the GI is (1 = as traced).
     pub gi_bounce: f32,
+    /// Most local lights (lamps, fires, headlights) shading a frame, nearest first; up to 4096.
+    pub max_lights: f32,
+    /// Bin the local lights into a grid of view clusters on the GPU so each pixel shades only the lights that reach
+    /// it (lights.rs, light_clusters.wgsl). Off: every pixel loops over the 64 nearest.
+    pub clustered_lights: bool,
     /// Largest side of a model's textures (pbr.rs), 256 to 8192.
     pub texture_size: f32,
     /// Memory for models' textures (MB); textures that would not fit load at a smaller size.
@@ -208,6 +213,8 @@ impl Default for Settings {
             gi: true,
             gi_probes: 2048.0,
             gi_bounce: 2.0,
+            max_lights: 2048.0,
+            clustered_lights: true,
             texture_size: 4096.0,
             texture_budget: 2048.0,
             texture_compression: true,
@@ -277,6 +284,12 @@ impl Settings {
             "high" => 2048.0,
             "ultra" => 4096.0,
             _ => 8192.0,
+        };
+        self.max_lights = match name {
+            "low" => 512.0,
+            "medium" => 1024.0,
+            "high" => 2048.0,
+            _ => 4096.0,
         };
         (self.texture_size, self.texture_budget) = match name {
             "low" => (1024.0, 512.0),
@@ -504,6 +517,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("rt_distance", 0.0, 2000.0, "m", Scope::Quality, "How far plants and props cast ray-traced shadows; beyond, the shadow cascades take over (terrain is traced at any distance). The presets set it."),
     info("gi", 0.0, 1.0, "", Scope::Quality, "Global illumination on GPUs that can ray trace: the light of the sky and the sun bounced off the ground, the leaves and everything else, from 49,152 ray-traced light probes in three nested grids around the camera (2.5 m, 10 m and 40 m apart). Shade under trees turns green, sunlit ground lights what stands on it, overhangs and the undersides of things go dark. Needs raytracing; other GPUs keep the estimated sky light."),
     info("gi_probes", 64.0, 49152.0, "", Scope::Quality, "Light probes refreshed each frame. More reacts faster to moving light and moving fast; the presets set it (high 2048: every probe every 24 frames)."),
+    info("max_lights", 0.0, 4096.0, "", Scope::Quality, "Most local lights (lamps, street lights, signs, fires, headlights) that shade a frame, those whose reach comes nearest the view first. With clustered_lights each pixel shades only the lights that reach it, so thousands cost little more than dozens. The presets set it (low 512, medium 1024, high 2048, ultra and extreme 4096)."),
+    info("clustered_lights", 0.0, 1.0, "", Scope::Quality, "Sort the local lights into a grid of 16 x 9 screen tiles and 24 depth slices on the GPU each frame, so every pixel loops over only the lights that can reach it. Off: every pixel loops over the 64 nearest lights (the old way)."),
     info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("texture_size", 256.0, 8192.0, "px", Scope::Quality, "Largest side of the textures of models and vehicles (base colour, normal, roughness, metal, occlusion, emissive maps), drawn per pixel with mip maps on GPUs with texture arrays. Up to 8192 (8K). Textures stream in after a model loads; until then its baked vertex colours stand in. Changing it reloads them. The presets set it (low 1K, medium 2K, high 4K, ultra and extreme 8K)."),
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
