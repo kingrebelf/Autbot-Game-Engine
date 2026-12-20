@@ -196,7 +196,16 @@ impl Fields {
 
 /// Run an entity's graph for one frame and write its pose to `inst.pose`. Returns false when the
 /// entity has no (working) graph, so its plain `animation` clip plays instead.
-pub fn drive(e: &mut crate::engine::Engine, id: u32, mesh: &str, model: &Model, f: Fields, dt: f32, out: &mut FrameOut) -> bool {
+pub fn drive(e: &mut crate::engine::Engine, id: u32, mesh: &str, model: &Model, mut f: Fields, dt: f32, out: &mut FrameOut) -> bool {
+    // the model the graph was compiled against changed (animation_source set or cleared): build it again, since
+    // its clip indices belong to the old model
+    if f.changed.is_none()
+        && let Some(i) = e.anims.inst.get(&id)
+        && i.graph.is_some()
+        && i.graph_key != mesh
+    {
+        f.changed = Some(i.graph_src.clone());
+    }
     if let Some(src) = f.changed {
         let built = if src.is_null() {
             None
@@ -218,6 +227,7 @@ pub fn drive(e: &mut crate::engine::Engine, id: u32, mesh: &str, model: &Model, 
         let Some(i) = e.anims.inst.get_mut(&id) else { return false };
         i.graph = built;
         i.graph_src = src;
+        i.graph_key = mesh.to_string();
     }
     if !f.has_graph {
         return false;
@@ -296,17 +306,24 @@ pub fn finish(e: &mut crate::engine::Engine, mut out: FrameOut) {
 // ------------------------------------------------------------------ tools
 
 fn entity_model(e: &mut crate::engine::Engine, id: u32) -> Result<(String, Arc<Model>), String> {
-    let mesh = {
+    let (mesh, source) = {
         let c = e.scripts.ctx.borrow();
-        c.entities.iter().find(|x| x.id == id).map(|x| x.mesh.clone()).ok_or(format!("no entity {id}"))?
+        c.entities.iter().find(|x| x.id == id).map(|x| (x.mesh.clone(), x.animation_source.clone())).ok_or(format!("no entity {id}"))?
     };
     let lower = mesh.to_ascii_lowercase();
     if !lower.ends_with(".gltf") && !lower.ends_with(".glb") {
         return Err(format!("entity {id} has mesh '{mesh}', not a glTF model: only .gltf and .glb models are animated"));
     }
     crate::agent::check_path(&mesh, None)?;
-    let m = e.anims.model(&mesh)?;
-    Ok((mesh, m))
+    // (with animation_source the graph runs on the retargeted clips: anim::tick compiles it against them)
+    // (returns the key graphs are compiled under: the mesh, or the retargeted model's key)
+    if source.is_empty() {
+        let m = e.anims.model(&mesh)?;
+        Ok((mesh, m))
+    } else {
+        let m = crate::retarget::model_for(e, &mesh, &source)?;
+        Ok((crate::retarget::key(&mesh, &source), m))
+    }
 }
 
 fn summary(g: &Graph) -> Value {

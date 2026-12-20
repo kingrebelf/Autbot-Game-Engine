@@ -643,6 +643,8 @@ pub struct Inst {
     pub graph: Option<Box<crate::animgraph::GraphInst>>,
     /// The `anim_graph` value the graph was built from (rebuilt when the entity's field changes).
     pub graph_src: Value,
+    /// the model key (mesh, or retargeted model) the graph was compiled against
+    pub graph_key: String,
     /// seconds since IK last ran on it (animation level of detail skips frames)
     ik_dt: f32,
 }
@@ -684,7 +686,7 @@ impl Anims {
     }
 
     pub fn add(&mut self, id: u32, mesh: &str, range: crate::renderer::MeshRange) {
-        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false, morph_set: vec![], pose: vec![], graph: None, graph_src: Value::Null, ik_dt: 0.0 });
+        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false, morph_set: vec![], pose: vec![], graph: None, graph_src: Value::Null, graph_key: String::new(), ik_dt: 0.0 });
     }
 
     /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.

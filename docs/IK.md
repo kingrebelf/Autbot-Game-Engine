@@ -5,7 +5,8 @@ on sloped ground, steps and props instead of floating or sinking, they stop slid
 reach for points and objects with their hands, and they look at things. Clips made for one skeleton can be
 played on another (retargeting).
 
-All of this is a pose post-process: each frame the clips decide a pose, IK changes it, then it is skinned.
+All of this is a pose post-process: each frame the clips or the animation graph decide a pose, IK changes it,
+then it is skinned on the GPU.
 Entities that use none of it cost nothing.
 
 ![Foot IK on a 26 degree slope: without (left) and with (right)](images/foot_ik.jpg)
@@ -143,5 +144,8 @@ There are no script functions for IK yet: set `foot_ik` and `animation_source` w
 - `src/ik.rs`: the solvers (`two_bone_points`, `two_bone`, `fabrik`, `chain_fabrik`, `look_at`), `Rig` (map and
   measurements per model), `plant_feet`, `reach`, and `apply`, the stage itself.
 - `src/retarget.rs`: `plan`, `retarget_pose`, `bake`, `write_with_clips`, and the cached retargeted models.
-- The stage runs in `anim::tick` between the pose (`Anims::current_pose`) and skinning (`Anims::skin_pose`):
-  `crate::ik::apply(e, id, &model, &mut pose, dt)`.
+- The stage runs in `anim::tick` after the pose is decided (graph or clip, `Anims::pose`) and the animation level
+  of detail says the entity is due (`anim::due`), and before skinning (`anim::upload_pose`, GPU or CPU):
+  `crate::ik::apply(e, id, &model, &mut pose, dt)`, where `dt` is the time since IK last ran on that entity (far
+  characters are posed every few frames). An entity with `animation_source` runs its graph and IK on the
+  retargeted model (`retarget::model_for`).
