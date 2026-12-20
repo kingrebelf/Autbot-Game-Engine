@@ -25,7 +25,56 @@ browser you drag models from, a terrain brush, time and weather sliders, undo hi
 play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
 the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
 
-![Autbot Studio](docs/images/studio.png)
+![Autbot Studio: scene tree, inspector, gizmo, asset browser and top view (a rendered preview of the panels over a village picture; the panel contents are sample data)](docs/images/studio.png)
+
+### Undo, transactions and workspaces for many agents
+
+Every change to the world, by an agent, the editor or the player, goes into a change journal: who made it, in
+which workspace and transaction, and each thing before and after. `undo` / `redo` (Ctrl+Z / Ctrl+Y) take back a
+call, a whole `batch` or a whole transaction; `rollback_changes` reverts one agent's work and keeps everyone
+else's, listing conflicts; workspaces let an agent claim an area so others' edits there are refused. Every tool
+accepts `_agent` and `_workspace`. Guide: [docs/EDITING.md](docs/EDITING.md).
+
+### Hierarchy, prefabs and hot reload
+
+Entities form a parent and child hierarchy (children follow their parent however it moves). `select`,
+`transform_entities` (what a gizmo does: move, rotate, scale about a pivot, with snapping) and `duplicate_entities`
+work on the shared selection. `create_prefab` saves a group as `prefabs/<name>.json`, `spawn_prefab` places copies
+and `update_prefab` pushes edits to every copy while keeping each copy's own changes. Models, scripts and prefabs
+reload when their files change, without a restart. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
+
+![One street-lamp prefab placed five times with different turns and sizes](docs/images/scene_editing_prefabs.jpg)
+
+### Physically correct placement and the world validator
+
+Objects rest where they physically can. `place_on_surface {mesh: "models/cup.glb", near: [x, y, z]}` puts a cup on
+the table top under the point, a chair on the floor turned to face open space, a hanging lamp under the ceiling, a
+car with all four tyres on the slope. `validate_world` checks a whole world (16,000 entities in well under a second)
+for floating, buried, intersecting and unsupported objects, the wrong kind of support, blocked clearances,
+unreachable doors, buildings without foundations and lights hanging from nothing; `fix_world` repairs what it can.
+Rules are data (`rules/placement.json`). `capture_build` and `compare_builds` catch visual and frame-time
+regressions between builds. See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
+
+![Placement rules and the world validator](docs/images/placement_validator.png)
+
+### Asset Manager
+
+Point the engine at your asset library (local folders, mapped drives or `\\server\share` paths) and it indexes
+every model, texture, material, animation and sound in the background: triangles, bounds and units, skeletons and
+clips, texture resolution and PBR role, audio length, tags and licence. Search it in plain words, offline:
+
+    autbot call asset_roots '{"add": "Z:/Asset Library"}'
+    autbot call index_assets '{}'
+    autbot call search_assets '{"query": "weathered American convenience stores, refrigerated displays and period vehicles"}'
+
+Synonyms and era words are understood (shop = store, cooler = fridge, car = sedan; weathered, 1950s, retro), a
+list split by commas comes back in groups that share their style words, and every result says why it matched.
+`import_asset` then copies or converts the pick (OBJ, and FBX/USD/.blend through Blender) into the project in
+metres with +Y up, with levels of detail, a collision hull and a thumbnail, ready for `spawn_entity`. Also
+`find_duplicates`, `check_skeleton` (Mixamo, UE5/Quaternius, Rigify retargeting) and `asset_license`.
+See [docs/ASSETS.md](docs/ASSETS.md).
+
+![Thumbnails drawn by the Asset Manager: the example cottage, and a rock with its generated LODs](docs/images/asset_manager.png)
 
 ## Play it in 60 seconds
 
@@ -170,7 +219,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 142 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 174 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
@@ -190,18 +239,9 @@ Two things set it apart:
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
+| Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
-
-### Editing: undo, transactions, workspaces
-
-Every change to the world, by an agent, the editor or the player, goes into a change journal: who made it, in
-which workspace and transaction, and each thing before and after. `undo` / `redo` (Ctrl+Z / Ctrl+Y) take back a
-call, a whole `batch` or a whole transaction; `rollback_changes` reverts one agent's work and keeps everyone
-else's, listing conflicts; workspaces let an agent claim an area so others' edits there are refused. Every tool
-accepts `_agent` and `_workspace`. Guide: [docs/EDITING.md](docs/EDITING.md).
-
-| Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
@@ -210,18 +250,6 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
-
-## Physically correct placement
-
-Objects rest where they physically can. `place_on_surface {mesh: "models/cup.glb", near: [x, y, z]}` puts a cup on
-the table top under the point, a chair on the floor turned to face open space, a hanging lamp under the ceiling, a
-car with all four tyres on the slope. `validate_world` checks a whole world (16,000 entities in well under a second)
-for floating, buried, intersecting and unsupported objects, the wrong kind of support, blocked clearances,
-unreachable doors, buildings without foundations and lights hanging from nothing; `fix_world` repairs what it can.
-Rules are data (`rules/placement.json`). `capture_build` and `compare_builds` catch visual and frame-time
-regressions between builds. See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
-
-![Placement rules and the world validator](docs/images/placement_validator.png)
 
 ## Console commands
 
@@ -264,25 +292,6 @@ Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
 value with `set`. `render_scale` below 1 renders at a lower resolution for more speed.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-
-## Asset Manager
-
-Point the engine at your asset library (local folders, mapped drives or `\\server\share` paths) and it indexes
-every model, texture, material, animation and sound in the background: triangles, bounds and units, skeletons and
-clips, texture resolution and PBR role, audio length, tags and licence. Search it in plain words, offline:
-
-    autbot call asset_roots '{"add": "Z:/Asset Library"}'
-    autbot call index_assets '{}'
-    autbot call search_assets '{"query": "weathered American convenience stores, refrigerated displays and period vehicles"}'
-
-Synonyms and era words are understood (shop = store, cooler = fridge, car = sedan; weathered, 1950s, retro), a
-list split by commas comes back in groups that share their style words, and every result says why it matched.
-`import_asset` then copies or converts the pick (OBJ, and FBX/USD/.blend through Blender) into the project in
-metres with +Y up, with levels of detail, a collision hull and a thumbnail, ready for `spawn_entity`. Also
-`find_duplicates`, `check_skeleton` (Mixamo, UE5/Quaternius, Rigify retargeting) and `asset_license`.
-See [docs/ASSETS.md](docs/ASSETS.md).
-
-![Thumbnails drawn by the Asset Manager: the example cottage, and a rock with its generated LODs](docs/images/asset_manager.png)
 
 ## Connecting an AI agent
 

@@ -528,6 +528,9 @@ pub fn local_box(e: &Engine, ent: &Entity) -> LocalBox {
 
 /// Parent entity id (0 = none). Scene editing adds `Entity::parent`; until then `data.placement.parent`.
 pub fn parent_of(ent: &Entity) -> u32 {
+    if ent.parent != 0 {
+        return ent.parent;
+    }
     ent.data.pointer("/placement/parent").and_then(|v| v.as_u64()).unwrap_or(0) as u32
 }
 
