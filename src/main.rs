@@ -50,6 +50,7 @@ mod universe;
 mod nav;
 mod maps;
 mod navmap_api;
+mod population;
 mod destruction;
 mod earth;
 mod savegame;

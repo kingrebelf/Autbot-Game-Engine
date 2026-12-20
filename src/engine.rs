@@ -172,6 +172,8 @@ pub struct Engine {
     pub ui: crate::ui::Ui,
     /// Navigation (roads, buildings, NPC agents) and the minimap (see navmap_api.rs).
     pub nav: crate::navmap_api::NavState,
+    /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
+    pub population: crate::population::PopState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     /// Save slots, play time and autosave (see savegame.rs).
@@ -347,6 +349,7 @@ impl Engine {
             agent: Default::default(),
             ui: Default::default(),
             nav: Default::default(),
+            population: Default::default(),
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
@@ -874,6 +877,7 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
+        crate::population::tick(self, dt);
         crate::navmap_api::tick(self, dt);
         self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
@@ -2748,6 +2752,7 @@ impl Engine {
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
+            "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
         })
@@ -2936,6 +2941,11 @@ impl Engine {
         }
         if let Some(n) = v.get("nav") {
             if let Err(e) = crate::navmap_api::load(self, n) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("population") {
+            if let Err(e) = crate::population::load(self, d) {
                 warnings.push(e);
             }
         }
