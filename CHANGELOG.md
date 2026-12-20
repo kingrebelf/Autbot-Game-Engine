@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Animation graphs
+- glTF characters can be driven by an animation graph written in JSON: state machines (transitions on float, bool and
+  trigger parameters, exit time, cross-fade duration and curve, any-state transitions, priority, nested machines),
+  1D and 2D blend spaces (cartesian or directional) whose clips stay in phase, layers with bone masks ("upper body from
+  spine_01"), additive poses, root motion (applied to the entity or reported in place) and named events at clip times
+  that fire once per loop and only from the dominant clip.
+- New tools `define_anim_graph`, `set_anim_graph`, `set_anim_param` and `anim_graph_state`; entity fields
+  `anim_graph` and `anim_params`, saved with scenes and save games; agent event `anim_event`. Errors point at the
+  bad value in the JSON with a "did you mean".
+- Scripts: `set_anim_param`, `anim_trigger`, `get_anim_param`, `anim_state`, `anim_events`, `anim_root_motion`.
+- The plain `animation` clip and `play_animation` work as before. See docs/ANIMATION_GRAPHS.md.
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

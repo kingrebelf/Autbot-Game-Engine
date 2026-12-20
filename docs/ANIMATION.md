@@ -4,6 +4,11 @@ Entities whose mesh is a glTF model (`.gltf` or `.glb`) play the model's animati
 (skinned meshes, up to four bones per vertex) and parts that move on their own nodes (a propeller, a door).
 Changing clip blends from the old pose over a quarter of a second.
 
+For more than one clip at a time (state machines, blend spaces by speed or direction, upper-body layers,
+additive poses, root motion and footstep events) give the entity an animation graph: see
+[ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md). A plain `animation` clip, as below, is the simplest case and keeps
+working unchanged.
+
 ## Agents
 
 ```
@@ -48,6 +53,6 @@ model, animated or not. The entity's `color` multiplies it: use `[1, 1, 1]` for 
 
 - Skinning runs on the CPU every frame; all animated entities together may have up to 400,000 vertices.
 - Morph targets (blend shapes) and cubic spline tangents are not used (cubic spline keys are played linearly).
-- No layered or additive clips, root motion or inverse kinematics yet: the entity moves where you put it, and
-  the clip moves its limbs.
+- Layered and additive clips, blend spaces and root motion need an animation graph
+  ([ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md)); a plain clip moves the limbs and the entity stays where you put it.
 - Each animated entity holds its own copy of the model's vertices on the GPU.

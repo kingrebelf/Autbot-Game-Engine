@@ -257,6 +257,8 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
+| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -294,6 +296,8 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
+| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
 
 Returns: `{id}`
 
@@ -1665,6 +1669,54 @@ What an animated entity is playing: clip, time in it, length, whether it finishe
 | `id` | integer | yes | The entity. |
 
 Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
+
+### `define_anim_graph`
+
+Check an animation graph (state machines, blend spaces, layers with bone masks, additive poses, root motion, events; JSON schema in docs/ANIMATION_GRAPHS.md) and keep it under a name for set_anim_graph. Pass mesh (or id) to check clip and bone names against a model too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Name to keep it under. |
+| `graph` | object | yes | The graph: {params, node \| layers, root_motion?, events?}. |
+| `mesh` | string | no | A .gltf/.glb model to check clip and bone names against. |
+| `id` | integer | no | Or an entity whose model to check against. Minimum 0. |
+
+Returns: `{name, params: [{name, kind}], layers, states, root_motion}`
+
+### `set_anim_graph`
+
+Drive an entity's glTF model with an animation graph (an object, or the name of one from define_anim_graph); null or "" goes back to the plain animation clip. Checked against the model's clips and bones. Stored on the entity (field anim_graph), so scenes and saves keep it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+| `graph` | any | yes | Graph object, a defined graph's name, or null to remove. |
+| `params` | object | no | Parameter values to start with, {name: value}. |
+
+Returns: `{id, params, layers, states, root_motion}`
+
+### `set_anim_param`
+
+Set parameters of an entity's animation graph: one (name, value) or many (params: {name: value}). Floats take numbers, bools true/false; a trigger set to true is used up by the transition it fires.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+| `name` | string | no | Parameter name. |
+| `value` | any | no | Its value (number, or true/false). |
+| `params` | object | no | Several at once: {name: value, ...}. |
+
+Returns: `{id, params: {every parameter: value}}`
+
+### `anim_graph_state`
+
+What an entity's animation graph is doing: current state, every layer's machines (states being blended, weights, normalised times, transition progress), blend weights and clip times, parameters, root motion and events of the last frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+
+Returns: `{state, params, layers: [...], root_motion: {node, mode, delta, yaw_deg}, events}`
 
 ## particles
 

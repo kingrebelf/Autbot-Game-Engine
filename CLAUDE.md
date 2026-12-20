@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 133 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -85,6 +85,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
   Textured models keep their colours. See [docs/ANIMATION.md](docs/ANIMATION.md).
+- **Animation graphs:** JSON state machines (conditions on parameters, exit time, cross-fades, any-state, priority,
+  nesting), 1D/2D blend spaces with synced feet, layers with bone masks, additive poses, root motion and events at clip
+  times. `define_anim_graph {name, graph}`, `set_anim_graph {id, graph}`, `set_anim_param {id, name, value | params}`,
+  `anim_graph_state {id}`; entity fields `anim_graph`, `anim_params` (saved with scenes); events `anim_event {id, name}`.
+  Scripts: `set_anim_param`, `anim_trigger`, `anim_state`, `anim_events`, `anim_root_motion`. See [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
   sun at 1 m. Fires and explosions light their surroundings. Up to 64 per frame, no shadows. `list_lights`,
@@ -210,6 +215,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds) ui_prompt(id,action,text)
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
+    set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
 
 Example: a lantern that bobs and spins.
