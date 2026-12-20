@@ -543,7 +543,7 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         Some(v) => color(v, "eyes.color")?,
         None => {
             let names: &[&str] = if melanin > 0.45 || er < 0.45 { &["brown", "dark_brown", "brown"] } else if er < 0.7 { &["blue", "grey", "blue"] } else { &["green", "hazel", "amber"] };
-            named(*rng.pick(names))
+            named(rng.pick(names))
         }
     };
 
@@ -575,7 +575,7 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
     };
     let natural = {
         let names: &[&str] = if melanin > 0.4 { &["black", "dark_brown", "black"] } else { &["dark_brown", "brown", "blonde", "auburn", "brown", "black", "ginger"] };
-        named(*rng.pick(names))
+        named(rng.pick(names))
     };
     let grey = (((age - 38.0) / 35.0).clamp(0.0, 1.0) + rng.normal(0.1)).clamp(0.0, 1.0);
     let greyed = |c: [f32; 3]| -> [f32; 3] {
@@ -709,7 +709,7 @@ pub fn named(n: &str) -> [f32; 3] {
 
 /// A garment's usual colour and pattern, drawn from the seed.
 fn default_color(kind: &str, rng: &mut Rng) -> ([f32; 3], &'static str) {
-    let pick = |rng: &mut Rng, names: &[&str]| named(*rng.pick(names));
+    let pick = |rng: &mut Rng, names: &[&str]| named(rng.pick(names));
     match kind {
         "jeans" => (pick(rng, &["denim", "denim", "navy", "charcoal", "black"]), "denim"),
         "trousers" => (pick(rng, &["charcoal", "khaki", "navy", "black", "olive_drab", "brown"]), "plain"),

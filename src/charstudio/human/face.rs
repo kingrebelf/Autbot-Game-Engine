@@ -285,10 +285,10 @@ impl Fields<'_> {
         if a == 0.0 {
             return Vec3::ZERO;
         }
-        let (w, upper, _) = self.lips(q, surf);
+        let (w, _, _) = self.lips(q, surf);
         let m = self.m;
         let toward = (m.mouth_v - q.y).clamp(-0.03, 0.03) * 0.35;
-        Vec3::new(0.0, toward * (if upper > 0.5 { 1.0 } else { 1.0 }), -0.006) * w * a
+        Vec3::new(0.0, toward, -0.006) * w * a
     }
 
     fn lip_under(&self, q: Vec3, a: f32, surf: Surf) -> Vec3 {
@@ -312,6 +312,7 @@ impl Fields<'_> {
 // ------------------------------------------------------------------ meshes
 
 /// A UV sphere: rings from the back pole (-w) to the front pole (+w) of a frame.
+#[allow(clippy::too_many_arguments)]
 fn sphere_piece(p: &mut Piece, c: Vec3, r: f32, rot: Quat, rings: usize, segs: usize, col: &dyn Fn(Vec3) -> [f32; 4], cap: f32) {
     // cap: the largest angle from the front pole to make (pi: the whole sphere)
     let base = p.pos.len() as u32;
@@ -522,7 +523,7 @@ pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
                 let root = cl + dir * r;
                 // lashes curl out and up (down for the lower lid)
                 let out = (dir + Vec3::new(0.0, if upper { 0.9 } else { -0.7 }, 0.0)).normalize();
-                let l = len * (0.45 + 0.55 * (1.0 - tt * tt).max(0.0)) * (if tt * side > 0.0 || side < 0.0 && tt > 0.0 { 1.0 } else { 1.0 });
+                let l = len * (0.45 + 0.55 * (1.0 - tt * tt).max(0.0));
                 row.push((root, root + out * l));
             }
             let base = p.pos.len() as u32;

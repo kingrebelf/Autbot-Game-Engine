@@ -261,9 +261,9 @@ pub fn mesh(body: &Body, g: &Grid) -> Raw {
                     for i in ix * B..((ix + 1) * B).min(nx - 1) {
                         let mut v = [0.0f32; 8];
                         let mut neg = 0;
-                        for c in 0..8 {
-                            v[c] = val(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
-                            neg += (v[c] < 0.0) as usize;
+                        for (c, vc) in v.iter_mut().enumerate() {
+                            *vc = val(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+                            neg += (*vc < 0.0) as usize;
                         }
                         if neg == 0 || neg == 8 {
                             continue;

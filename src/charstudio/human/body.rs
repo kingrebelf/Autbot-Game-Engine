@@ -511,7 +511,8 @@ fn hand(b: &mut B, g: usize, sfx: &str, side: f32, wr: Vec3, d: Vec3, pn: Vec3, 
     b.add(g, 0.008 * lh / 0.19, ellipsoid(wr + d * lh * 0.17 + across * pw * 0.3 - pn * lh * 0.04, Vec3::new(lh * 0.095, lh * 0.14, lh * 0.07), d, -pn));
     b.add(g, 0.008 * lh / 0.19, ellipsoid(wr + d * lh * 0.2 - across * pw * 0.32 - pn * lh * 0.03, Vec3::new(lh * 0.07, lh * 0.14, lh * 0.055), d, -pn));
     // fingers: across offset, knuckle along the hand, (proximal, middle, distal) lengths, radius, spread (deg)
-    let fingers: [(&str, f32, f32, [f32; 3], f32, f32); 4] = [
+    type Finger<'a> = (&'a str, f32, f32, [f32; 3], f32, f32);
+    let fingers: [Finger; 4] = [
         ("index", 0.33, 0.47, [0.235, 0.14, 0.105], 0.05, 5.0),
         ("middle", 0.11, 0.48, [0.255, 0.16, 0.11], 0.052, 0.0),
         ("ring", -0.11, 0.465, [0.24, 0.15, 0.105], 0.049, -5.0),

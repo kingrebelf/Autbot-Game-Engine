@@ -173,7 +173,7 @@ impl Skinner {
             mw_free: HashMap::new(),
             mw_dirty: None,
             mw_grown: false,
-            max_bytes: device.limits().max_storage_buffer_binding_size as u64,
+            max_bytes: device.limits().max_storage_buffer_binding_size,
             pal_buf: storage(device, "skin palette", 0),
             pal_cpu: vec![],
             pal_free: HashMap::new(),

@@ -230,7 +230,7 @@ pub fn generate(r: &profile::Resolved) -> Character {
     let mut w: Vec<rig::W> = wr.iter().map(|x| x.0).collect();
     let region: Vec<rig::Region> = wr.iter().map(|x| x.1).collect();
     rig::smooth(&mut w, &s.tris, 3, 0.5);
-    let mut w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
+    let w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
     let col = tone::skin_colors(r, &body, &s.pos, &s.nrm);
     let mut pieces = vec![];
     let (dressed, layers) = {

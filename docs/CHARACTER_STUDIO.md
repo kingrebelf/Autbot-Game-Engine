@@ -6,7 +6,7 @@ with a humanoid skeleton, skin weights, 28 face blend shapes and idle, walk and 
 The same profile always gives the same person, and anything the profile leaves out is drawn from its seed. One
 call can make a crowd of different people.
 
-![A line-up of generated people](images/charstudio_lineup.jpg)
+![Eight of the presets' people, from Maya (8) to Walter (84), in the engine](images/charstudio_lineup.jpg)
 
 The file is an ordinary glTF model, so everything that works on models works on these people:
 `set_player_character`, `spawn_entity`, clips, animation graphs, `foot_ik`, IK targets, `animation_source`
@@ -119,9 +119,9 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. |
 | Clips | `idle` (8 s, breathing and weight shifts), `walk` (about 1.1 s a cycle) and `run`, made for the body's own proportions and posture. |
 
-![Face blend shapes](images/charstudio_face.jpg)
+![Face blend shapes: neutral, smile + cheek_raise, aa + brow_up + eyes_wide](images/charstudio_face.jpg)
 
-![Walking with a retargeted clip](images/charstudio_walk.jpg)
+![Kenji (orange cap) walks with the Xbot test model's walk retargeted through animation_source; Amara (red top) walks with her own generated clip](images/charstudio_walk.jpg)
 
 ## Numbers
 
@@ -130,7 +130,7 @@ These are from a release build on a 4-core machine with no other load. The peopl
 | Detail | Vertices (all pieces) | Triangles | Body skin vertices | Generation |
 | --- | --- | --- | --- | --- |
 | crowd | about 24,000 | about 39,000 | about 13,000 | about 0.2 s |
-| standard | about 75,000 | about 120,000 | about 48,000 | about 0.7 s |
+| standard | about 75,000 | about 120,000 | about 48,000 | about 0.7 s (0.6 to 1.2 s inside a running engine) |
 | hero | about 220,000 | about 340,000 | about 135,000 | about 1.8 s |
 
 A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail reaches it, and the
