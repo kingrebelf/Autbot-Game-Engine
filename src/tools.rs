@@ -681,7 +681,7 @@ fn build() -> Vec<Tool> {
             .param(vec3("velocity", "[x,y,z] in m/s to add, whatever the mass."))
             .returns("{id, velocity, mass}"),
         Tool::new("list_materials", "entities", "The materials table: density (kg/m^3), bounce and friction of each material an entity can be made of.").returns("{materials: [{name, density, restitution, friction, floats_in_water}]}"),
-        Tool::new("delete_entity", "entities", "Delete one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("string"),
+        Tool::new("delete_entity", "entities", "Delete one entity. Its children go to its parent (keeping their place) unless children is \"delete\".").param(int("id", "Entity id.").min(0.0).req()).param(string("children", "reparent (default) or delete (the whole subtree).").choices(&["reparent", "delete"])).returns("string"),
         Tool::new("get_entity", "entities", "Full JSON of one entity.").param(int("id", "Entity id.").min(0.0).req()).returns("entity"),
         Tool::new("list_entities", "entities", "Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.").param(string("tag", "Only entities with this tag.")).returns("[{id, name, mesh, position, tags, has_script}]"),
         Tool::new("query_entities", "entities", "Find entities by id, tag, name, mesh, distance or script. All filters must match.")
@@ -701,6 +701,7 @@ fn build() -> Vec<Tool> {
         Tool::new("delete_entities", "entities", "Delete every entity that matches a filter.")
             .param(obj("filter", "Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}.").req())
             .param(boolean("all", "Required to be true when the filter is empty (deletes everything)."))
+            .param(string("children", "Children of deleted entities: reparent (default, to the deleted entity's parent) or delete.").choices(&["reparent", "delete"]))
             .returns("{deleted: [ids]}")
             .run(a::delete_entities),
         Tool::new("batch", "entities", "Run many calls in one request, in order, within one frame. Use it to build things fast (hundreds of spawns) or to make a group of edits appear at once.")
@@ -974,6 +975,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::sceneedit::tools());
     v
 }
 
@@ -1066,7 +1068,7 @@ mod tests {
 
     #[test]
     fn signature_and_markdown_cover_every_tool() {
-        assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id} -> string");
+        assert_eq!(find("delete_entity").unwrap().signature(), "delete_entity {id, children?} -> string");
         assert!(find("set_settings").unwrap().signature().starts_with("set_settings {preset?, physics?, weather?, ...}"));
         let md = markdown();
         for t in registry() {

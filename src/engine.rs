@@ -180,6 +180,8 @@ pub struct Engine {
     pub game_ui: crate::game_ui::GameUi,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// hierarchy, selection, prefabs and hot reload (sceneedit/)
+    pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
     pub vehicles: crate::vehicle::world::Vehicles,
     /// Smoke, fire, sparks, dust and other particle effects.
@@ -351,6 +353,7 @@ impl Engine {
             saves: Default::default(),
             game_ui: Default::default(),
             anims: Default::default(),
+            sceneedit: Default::default(),
             vehicles: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
@@ -1972,9 +1975,21 @@ impl Engine {
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
 
+    /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
+    pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
+        self.mesh_failures.remove(name);
+        let prefix = format!("{name}#");
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
+        self.anims.forget(name);
+        let moved = self.renderer.remove_entity_meshes(&gone);
+        self.anims.remap(&moved);
+        crate::vehicle::world::remap(&mut self.vehicles, &moved);
+        self.check_mesh(name)
+    }
+
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
-    fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name); // the file may have been written since the last try
         if self.mesh_for(name).is_some() {
             return Ok(());
@@ -3506,9 +3521,11 @@ impl Engine {
             "delete_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;
                 let mut c = self.scripts.ctx.borrow_mut();
-                let n = c.entities.len();
-                c.entities.retain(|e| e.id != id);
-                if c.entities.len() < n { Ok(json!(format!("deleted {id}"))) } else { Err(format!("no entity {id}")) }
+                if !c.entities.iter().any(|e| e.id == id) {
+                    return Err(format!("no entity {id}"));
+                }
+                let gone = crate::sceneedit::delete_with_children(&mut c.entities, &[id].into_iter().collect(), p["children"].as_str() == Some("delete"));
+                Ok(json!(if gone.len() > 1 { format!("deleted {id} and {} descendants", gone.len() - 1) } else { format!("deleted {id}") }))
             }
             "get_entity" => {
                 let id = p["id"].as_u64().ok_or("id required")? as u32;

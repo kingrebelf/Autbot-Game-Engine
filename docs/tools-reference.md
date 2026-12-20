@@ -319,11 +319,12 @@ Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}
 
 ### `delete_entity`
 
-Delete one entity.
+Delete one entity. Its children go to its parent (keeping their place) unless children is "delete".
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Entity id. Minimum 0. |
+| `children` | string | no | reparent (default) or delete (the whole subtree). One of: reparent, delete. |
 
 Returns: `string`
 
@@ -388,6 +389,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
+| `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
 
@@ -1772,4 +1774,147 @@ Every entity with a light, and how many lights shade the current frame.
 No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
+
+## editor
+
+### `hierarchy`
+
+The entity tree: id, name, mesh, tags and children. Compact for big worlds: limit the depth (deeper levels collapse to a descendant count), start at one root, or filter by text in name, mesh or tag (matches are shown with their ancestors).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | integer | no | Start at this entity (default: every top-level entity). Minimum 0. |
+| `depth` | integer | no | Levels to show (1 = only the roots, with descendant counts). Range 1 to 1000. |
+| `filter` | string | no | Only entities whose name, mesh or a tag contains this text (case-insensitive), with their ancestors. |
+| `limit` | integer | no | Most nodes to return (default 2000). Range 1 to 100000. |
+
+Returns: `{total, parented, returned, truncated, tree: [{id, name, mesh, tags?, children?, descendants?}]}`
+
+### `set_parent`
+
+Make entities children of another entity (parent 0 makes them top-level again). Children follow their parent wherever it moves (tools, scripts, physics). Loops are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | yes | The entities to re-parent. |
+| `parent` | integer | yes | The new parent's id, or 0 for none. Minimum 0. |
+| `keep_world` | boolean | no | true (default): they stay where they are. false: their position/rotation/scale are read as relative to the parent. |
+
+Returns: `{ids, parent, keep_world}`
+
+### `select`
+
+Set the editor selection that the Studio UI and agents share (event selection_changed). ids or filter replace it; add and remove change it; clear empties it first; children adds every descendant.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Select exactly these entities. |
+| `filter` | object | no | Select what query_entities would find: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
+| `add` | array | no | Add these ids to the selection. |
+| `remove` | array | no | Take these ids out of the selection. |
+| `clear` | boolean | no | Empty the selection first. |
+| `children` | boolean | no | Also select every descendant of the selected entities. |
+
+Returns: `same as get_selection`
+
+### `get_selection`
+
+The selected entities: ids (last is the active one), their combined bounds (approximate: each entity's unit box through its transform) and the pivot transform_entities uses for "center".
+
+No parameters.
+
+Returns: `{ids, count, active, bounds: {min, max, center, size}, pivot, entities}`
+
+### `transform_entities`
+
+Move, rotate and scale entities like a gizmo does (default: the selection). Children follow. Rotation is Euler degrees [yaw, pitch, roll]; scale is a factor (number or [x,y,z]).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to transform (default: the selection). Children of listed entities move with them. |
+| `translate` | [number, number, number] | no | Offset in metres [x, y, z]. |
+| `rotate` | [number, number, number] | no | Rotation [yaw, pitch, roll] in degrees. |
+| `scale` | any | no | Scale factor: a number or [x, y, z]. Entities also spread from the pivot. |
+| `pivot` | any | no | "center" (default: centre of the entities' positions), "each" (every entity around its own origin) or a point [x, y, z]. |
+| `space` | string | no | world (default): along the world axes. local: along each entity's own axes. One of: world, local. |
+| `snap` | object | no | {move: metres, angle: degrees, scale: step, absolute?: bool}. Rounds the deltas; with absolute: true rounds the resulting positions, angles and scales to the grid instead. |
+
+Returns: `{count, children_moved, entities: [{id, position, rotation, scale}]}`
+
+### `duplicate_entities`
+
+Copy entities with everything below them (default: the selection). Copies keep the hierarchy; copied roots stay siblings of the originals. The copies become the selection.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to copy (default: the selection). |
+| `offset` | [number, number, number] | no | Move the copies by [x, y, z] metres (default none). |
+| `select` | boolean | no | Select the copies (default true). |
+
+Returns: `{ids, roots, map: {old: new}}`
+
+### `create_prefab`
+
+Save entities (default: the selection) with their children, scripts, data, lights and materials as a reusable prefab in prefabs/<name>.json, relative to the first root's position. With several roots the first becomes the prefab's root.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Prefab name (letters, digits, _ - . and spaces). |
+| `ids` | array | no | Entities (default: the selection). |
+| `path` | string | no | Write here instead of prefabs/<name>.json (.json). |
+| `overwrite` | boolean | no | Replace an existing file (default true). |
+
+Returns: `{name, path, entities}`
+
+### `spawn_prefab`
+
+Place a copy of a prefab: root entity plus children, all tagged prefab:<name> and linked through data.prefab (for update_prefab). Without a position it lands on the ground in front of the player.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name (prefabs/<name>.json). |
+| `path` | string | no | Or the prefab file. |
+| `position` | [number, number, number] | no | Where the prefab's root goes [x, y, z]. |
+| `rotation` | [number, number, number] | no | Turn the whole prefab [yaw, pitch, roll] degrees. |
+| `scale` | any | no | Scale the whole prefab: a number or [x, y, z]. |
+| `snap_to_ground` | boolean | no | Put the root on the terrain; position[1] is then the height above it. |
+| `select` | boolean | no | Select the new root. |
+
+Returns: `{name, path, root, ids, position}`
+
+### `list_prefabs`
+
+The prefabs in prefabs/ (or another folder) with their entity count, root mesh and how many instances are in the world.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | no | Folder (default prefabs). |
+
+Returns: `{dir, prefabs: [{name, path, entities, root_mesh, instances}]}`
+
+### `update_prefab`
+
+Push a prefab to every instance in the world. With from, first save that edited instance back to the prefab file. Fields an instance changed itself (overrides) are kept; nodes added to or removed from the prefab are added and removed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name. |
+| `path` | string | no | Or the prefab file. |
+| `from` | integer | no | Root id of an edited instance to save into the prefab first. Minimum 0. |
+
+Returns: `{path, instances, updated, added, removed, overrides_kept}`
+
+### `hot_reload`
+
+Reload files the world uses when they change on disk, without a restart: glTF/GLB models of entities (and their .bin and textures), .rhai files named by an entity's data.script_file, prefab files of instances, a scene file if given, and extra paths. Polled once a second; on by default. Event hot_reloaded.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Turn watching on or off. |
+| `paths` | array | no | Extra files to watch (replaces the previous list). With force: reload exactly these. |
+| `scene` | string | no | Watch this scene file and load it again when it changes ("" stops). |
+| `now` | boolean | no | Check the files now instead of waiting for the next poll. |
+| `force` | boolean | no | Reload every watched file (or the given paths) now, changed or not. |
+
+Returns: `{enabled, watching, files, scene, reloaded: [{kind, path, ...}], last}`
 

@@ -27,6 +27,7 @@ mod procgen;
 mod shape;
 mod renderer;
 mod scene;
+mod sceneedit;
 mod script;
 mod settings;
 mod splash;

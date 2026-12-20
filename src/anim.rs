@@ -370,6 +370,13 @@ impl Anims {
         }
     }
 
+    /// Drop a model and every instance of it (hot reload): the next frame loads it again.
+    pub fn forget(&mut self, mesh: &str) {
+        self.models.remove(mesh);
+        self.inst.retain(|_, i| i.mesh != mesh);
+        self.free.remove(mesh);
+    }
+
     pub fn remove(&mut self, id: u32) {
         if let Some(i) = self.inst.remove(&id) {
             self.free.entry(i.mesh).or_default().push(i.range);
