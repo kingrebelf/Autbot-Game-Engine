@@ -239,6 +239,8 @@ impl AgentState {
 /// Called once per engine update (also while paused). Turns world changes into
 /// events, completes waits and long-polls, and samples the recorder.
 pub fn tick(e: &mut Engine, dt: f32) {
+    // children follow their parents, selection, hot reload (sceneedit)
+    crate::sceneedit::tick(e, dt);
     e.agent.clock += dt as f64;
     let now = e.time;
 
@@ -605,9 +607,7 @@ pub fn update_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn delete_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let fl = guarded_filter(p, "delete_entities")?;
     let ids: HashSet<u32> = select(e, &fl).into_iter().map(|(ent, _)| ent.id).collect();
-    e.scripts.ctx.borrow_mut().entities.retain(|ent| !ids.contains(&ent.id));
-    let mut deleted: Vec<u32> = ids.into_iter().collect();
-    deleted.sort_unstable();
+    let deleted = crate::sceneedit::delete_with_children(&mut e.scripts.ctx.borrow_mut().entities, &ids, p["children"].as_str() == Some("delete"));
     Ok(json!({"count": deleted.len(), "deleted": deleted}))
 }
 
