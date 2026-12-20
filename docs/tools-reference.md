@@ -916,6 +916,60 @@ Forget a stored plan and delete the entities it spawned.
 
 Returns: `{name, removed_entities}`
 
+### `plan_city`
+
+Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near). |
+| `x` | number | no | Centre X (default: the player). |
+| `z` | number | no | Centre Z (default: the player). |
+| `population` | integer | no | Total people; scales the districts' default sizes (districts given a population keep it). Range 1 to 50000000. |
+| `seed` | integer | no | Variation seed (default 1). Same seed and knobs give the same city. Minimum 0. |
+| `max_buildings` | integer | no | Most buildings in any one district (default 1500); a bigger district is planned as its core. Range 10 to 20000. |
+| `airport` | boolean | no | Include an airport in the default set (default true; never before the industrial era). |
+| `essentials_only` | boolean | no | Leave out street furniture (fields stay on the rural fringe). |
+| `name` | string | no | Name to keep the city under (default 'city'). Planning again with the same name replaces it. |
+| `build` | boolean | no | Spawn it in the world. |
+| `clear_vegetation` | boolean | no | When building: clear the forest from the districts and fell trees along the roads (default true). |
+| `field_planes` | boolean | no | When building: draw fields as flat coloured planes. |
+| `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
+| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
+
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}`
+
+### `clear_city`
+
+Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | City name (default 'city'). |
+
+Returns: `{name, removed_plans, removed_entities}`
+
+### `city_lod`
+
+Building distance tiers for every built settlement and city. Beyond cluster_m each 200 m block is drawn as one merged proxy; facade_m..cluster_m the exterior kit meshes; near_m..facade_m the same with window interiors (rooms behind the glass, lamps at night); within near_m of a door the furnished interior is spawned (nearest first, at most max_interiors); within enter_m of the door the shell opens so the player walks in. Pass any setting to change it; returns the settings and what is loaded now.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `near_m` | number | no | Interiors within this distance of a front door (default 100). Range 0 to 2000. |
+| `facade_m` | number | no | Detailed facades within this distance (default 500). Range 0 to 20000. |
+| `cluster_m` | number | no | Blocks beyond this distance become merged proxies (default 2000). Range 0 to 100000. |
+| `enter_m` | number | no | The shell opens within this distance of the door, or inside the footprint (default 6). Range 0 to 50. |
+| `max_interiors` | integer | no | Most interiors loaded at once (default 3). Range 0 to 16. |
+| `enabled` | boolean | no | Turn the tiers off (everything drawn as built, no interiors) or on. |
+
+Returns: `{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}`
+
 ## scenes
 
 ### `save_scene`

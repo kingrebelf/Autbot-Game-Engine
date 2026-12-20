@@ -315,16 +315,13 @@ fn update(e: &mut Engine) {
     // interiors
     let mut cands: Vec<((String, usize), f32)> = vec![];
     let mut sites: HashMap<(String, usize), Site> = HashMap::new();
-    for (plan, b) in agent::stored_buildings(None) {
+    for (plan, b) in agent::sites_near(me, s.near_m * 1.25) {
         let k = (plan, b.id);
         if !st.shells.contains_key(&k) || !has_interior(&b) {
             continue;
         }
-        let d = Vec2::from(b.door).distance(me);
-        if d <= s.near_m * 1.25 {
-            cands.push((k.clone(), d));
-            sites.insert(k, b);
-        }
+        cands.push((k.clone(), Vec2::from(b.door).distance(me)));
+        sites.insert(k, b);
     }
     let want: Vec<(String, usize)> = pick_interiors(&cands, &s);
     let dist: HashMap<(String, usize), f32> = cands.iter().cloned().collect();

@@ -109,6 +109,19 @@ pub fn stored_buildings(name: Option<&str>) -> Vec<(String, super::settlement::S
     out
 }
 
+/// Building sites whose front door lies within `r` of `p` (clones of only those), for the distance tiers.
+pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Site)> {
+    let plans = PLANS.lock().unwrap();
+    let mut out = vec![];
+    for (k, st) in plans.iter() {
+        if st.entities.is_empty() || Vec2::from(st.plan.centre).distance(p) > st.plan.radius_m * 2.5 + r + 500.0 {
+            continue;
+        }
+        out.extend(st.plan.buildings.iter().filter(|b| Vec2::from(b.door).distance(p) <= r).map(|b| (k.clone(), b.clone())));
+    }
+    out
+}
+
 /// The entities each stored plan spawned.
 pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
     PLANS.lock().unwrap().iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
