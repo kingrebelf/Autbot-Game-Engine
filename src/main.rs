@@ -71,6 +71,7 @@ mod vehicle;
 mod particles;
 mod lights;
 mod prompts;
+mod cinematic;
 
 use engine::Engine;
 use player::Mode;
@@ -1313,6 +1314,11 @@ impl App {
         }
         // --- playing: Esc always opens the menu; every other key is a source for the input map
         if code == KeyCode::Escape {
+            // a cutscene takes Esc first: it skips the cutscene instead of opening the menu
+            if pressed && !repeat && st.engine.cinematic.takes_input() {
+                crate::cinematic::skip(&mut st.engine);
+                return;
+            }
             if pressed && !repeat {
                 st.engine.ui.open_menu(&mut st.engine.agent);
                 st.engine.input_raw.clear();

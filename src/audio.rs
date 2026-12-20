@@ -1361,6 +1361,18 @@ fn music_json(e: &Engine) -> Value {
     })
 }
 
+// --- cinematics hook: cinematic::voice::play_line_audio plays dialogue through this. Rewire it to the dialogue
+// bus when that lands; it only needs a mono buffer, a rate, an optional site-frame position and a name.
+/// Play a mono buffer (effects bus), placed in the world when `position` is given. False when sound is off.
+pub fn play_samples(e: &mut Engine, data: Arc<Vec<f32>>, rate: f32, position: Option<[f64; 3]>, name: &str) -> bool {
+    if e.audio.tx.is_none() {
+        return false;
+    }
+    let (gain, pan) = position.map(|p| place(e, p)).unwrap_or((1.0, 0.0));
+    e.audio.send(Cmd::Play(Play { sound: Sound::Sample { data, channels: 1, rate }, gain, pan, pitch: 1.0, bus: dsp::BUS_EFFECTS, name: name.to_string() }));
+    true
+}
+
 pub fn state(e: &Engine) -> Value {
     let m = &e.audio.meters;
     let s = &e.settings;
