@@ -38,6 +38,13 @@ of 8000 asks for about 800 cars on its roads at rush hour at density 1 (before, 
 left such a town at a quarter of that, which looked empty on camera). The hour follows the game clock unless
 `hour` is set. `parked_share` of the area's parking spaces start with a car in them.
 
+`traffic_start` places the whole target at once: each lane gets its share spread along it at least 12 m apart, and
+what a short lane cannot hold carries over to the next lanes. (Before, random places that fell too close together
+were dropped, so a town that asked for 825 cars started with 338 and took about three minutes of respawning, at most
+8 cars a second, to fill up: the first look was always thin.) A town of 8000 has about 140 lane-km of roads, so even
+800 cars is one car per 170 m of lane on average; it looks busy on the main roads, while the quiet residential lanes
+stay quiet. `density: 2` or 3 makes a congested rush hour.
+
 Each car gets a trip. A share of trips (`parking_trips`) ends in a reserved parking space: the car parks, waits a
 while, then leaves and starts a new trip. The other trips end at a random place on the road, and the car starts a new
 trip from there. With `respawn`, cars are spawned at free places on the road (never on top of another car or in the
