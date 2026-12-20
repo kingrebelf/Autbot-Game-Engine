@@ -235,7 +235,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 376 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 377 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -260,6 +260,7 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading with textured materials, ray-traced sun shadows with a denoiser (soft cascaded shadows without ray tracing), ray-traced light-probe global illumination, up to 4,096 clustered local lights, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts, wet surfaces and reflecting puddles, see-through glass with refraction. |
 | Image | Temporal anti-aliasing and temporal upscaling (or NVIDIA DLSS), bloom, automatic exposure, AgX tone mapping. |
+| Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
@@ -280,6 +281,10 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
+
+![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
+
+![GPU-skinned characters and a fox casting ray-traced shadows in their walking pose](docs/images/gpu_skinning_rt_shadows.jpg)
 
 ## Graphics: ray tracing, global illumination, textures, lights and weather
 

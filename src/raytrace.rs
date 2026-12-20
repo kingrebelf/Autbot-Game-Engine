@@ -7,7 +7,10 @@
 //! - **plants**: one BLAS per vegetation archetype (its finest mesh), instanced for every plant of the tiles within
 //!   `rt_distance` of the camera. Bark, rock and caps are opaque; the leaf cards are a second, non-opaque geometry
 //!   that the shaders test against the leaf texture (rt.wgsl `rt_leaf_alpha`);
-//! - **entities**: one BLAS per entity mesh, rebuilt when an animated or soft-body mesh writes new vertices.
+//! - **entities**: one BLAS per entity mesh, rebuilt when an animated or soft-body mesh writes new vertices. GPU-skinned
+//!   characters (src/skin.rs) are rebuilt in the frame encoder right after the skinning dispatch that posed them,
+//!   before the TLAS build, so their shadows follow the pose; moving meshes use fast-build BLASes and share a
+//!   per-frame vertex budget (`DYNAMIC_BLAS_VERTICES`).
 //!
 //! The TLAS lives in the render frame of the frame its plants were last laid in, shifted by the camera's move
 //! since (`Globals::rt_off`), so the plant list is only rewritten when tiles stream in or out. The shaders
@@ -148,7 +151,17 @@ struct EntAs {
     index: wgpu::Buffer,
     first_vertex: u32,
     built: bool,
+    /// its vertices move (skinned characters, soft-body vehicles): made again with PREFER_FAST_BUILD the first time
+    /// they do, since it is rebuilt every time they move
+    dynamic: bool,
 }
+
+/// Vertices of moving entity meshes (skinned characters, soft-body vehicles) whose BLASes may be rebuilt in one
+/// frame. wgpu 30 can only rebuild a BLAS, not refit it (AccelerationStructureUpdateMode::PreferUpdate falls back to
+/// a rebuild), so each new pose costs a full build; past this budget the rest wait for the next frame, nearest-first
+/// order being the renderer's entity order. Animation level of detail (`anim::due`) already re-skins far and unseen
+/// characters only every 2nd to 16th frame, so a crowd rarely reaches it.
+pub const DYNAMIC_BLAS_VERTICES: u32 = 600_000;
 
 /// What ray tracing has in it this frame (HUD, `get_state`).
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -158,6 +171,10 @@ pub struct RtStats {
     pub plants: u32,
     pub entities: u32,
     pub blas_builds: u32,
+    /// BLASes of moving entity meshes (skinned characters, soft-body vehicles) rebuilt this frame
+    pub dynamic_builds: u32,
+    /// moving entity meshes whose rebuild waits for the next frame (over DYNAMIC_BLAS_VERTICES)
+    pub dynamic_deferred: u32,
 }
 
 /// The node of the ground cache a terrain instance is made from (Renderer::render).
@@ -288,8 +305,12 @@ fn geo<'a>(size: &'a wgpu::BlasTriangleGeometrySizeDescriptor, vertex_buffer: &'
 }
 
 fn new_blas(device: &wgpu::Device, label: &str, sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>) -> wgpu::Blas {
+    new_blas_flags(device, label, sizes, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE)
+}
+
+fn new_blas_flags(device: &wgpu::Device, label: &str, sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>, flags: wgpu::AccelerationStructureFlags) -> wgpu::Blas {
     device.create_blas(
-        &wgpu::CreateBlasDescriptor { label: Some(label), flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
+        &wgpu::CreateBlasDescriptor { label: Some(label), flags, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
         wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: sizes },
     )
 }
@@ -482,6 +503,7 @@ impl Rt {
     /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
     pub fn entity_buffers_changed(&mut self) {
         self.ents.clear();
+        self.ent_dirty.clear();
     }
 
     /// An entity mesh got new vertices (animation, soft-body vehicles).
@@ -551,6 +573,7 @@ impl Rt {
             }
         }
         // entities: a BLAS per mesh, built when new, after the buffers were rebuilt or when its vertices moved
+        let mut dyn_verts = 0u32;
         // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
         let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
         for e in ents {
@@ -569,16 +592,34 @@ impl Rt {
                 let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
                 let blas = new_blas(device, "rt entity", vec![size.clone()]);
                 let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
-                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false });
+                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false });
             }
-            if let Some(a) = self.ents.get(&k)
-                && (!a.built || self.ent_dirty.contains(&(e.first_index, e.base_vertex)))
-                && !builds.iter().any(|b| matches!(b, Which::Entity(x) if *x == k))
-            {
-                builds.push(Which::Entity(k));
+            if builds.iter().any(|b| matches!(b, Which::Entity(x) if *x == k)) {
+                continue;
+            }
+            let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
+            if let Some(a) = self.ents.get_mut(&k) {
+                if !a.built {
+                    builds.push(Which::Entity(k));
+                    self.ent_dirty.remove(&(e.first_index, e.base_vertex));
+                } else if dirty {
+                    // moved vertices (a new skinned pose): rebuild within the frame's budget, the rest next frame
+                    if dyn_verts > 0 && dyn_verts + a.size.vertex_count > DYNAMIC_BLAS_VERTICES {
+                        st.dynamic_deferred += 1;
+                        continue;
+                    }
+                    dyn_verts += a.size.vertex_count;
+                    if !a.dynamic {
+                        a.dynamic = true;
+                        a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD);
+                    }
+                    builds.push(Which::Entity(k));
+                    st.dynamic_builds += 1;
+                    self.ent_dirty.remove(&(e.first_index, e.base_vertex));
+                }
             }
         }
-        self.ent_dirty.clear();
+        // (dirty meshes not drawn this frame stay dirty: they are rebuilt when they are drawn again)
         st.blas_builds = builds.len() as u32;
 
         // --- top level: [dummy, plants (laid again only when tiles change), terrain, entities]

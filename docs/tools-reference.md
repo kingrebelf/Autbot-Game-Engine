@@ -2490,7 +2490,19 @@ The clips of a glTF model (by entity id or by file): name and length in seconds.
 | `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
 | `mesh` | string | no | Or the model file itself. |
 
-Returns: `{mesh, clips: [{name, seconds}]}`
+Returns: `{mesh, clips: [{name, seconds}], morph_targets: [names]}`
+
+### `set_morph_weights`
+
+Set morph target (blend shape) weights of an animated glTF entity, such as facial expressions: they override what its clip says until set to null. Targets by name (list_animations) or index.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `weights` | object | yes | {target: weight}: a name or index, and a weight (0 none, 1 full; null gives the target back to the clip), e.g. {"smile": 1, "blink": 0.5}. |
+| `clear` | boolean | no | First give every target back to the clip. |
+
+Returns: `{id, morph_weights: {name: weight}}`
 
 ### `play_animation`
 
@@ -2513,7 +2525,7 @@ What an animated entity is playing: clip, time in it, length, whether it finishe
 | --- | --- | --- | --- |
 | `id` | integer | yes | The entity. |
 
-Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
+Returns: `{clip, time, seconds, finished, blending, morph_weights?} or null when it has not been animated`
 
 ## particles
 

@@ -569,6 +569,9 @@ pub struct Renderer {
     /// how many textured materials there were when `ent_glass` was worked out
     ent_glass_mats: usize,
     pub ent_meshes: HashMap<String, MeshRange>,
+    /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
+    /// mesh arena's vertex buffer (which has STORAGE usage for it)
+    pub skin: crate::skin::Skinner,
     /// the instances of the frame's entities, `ent_cap` of them, grown (doubled) when a frame needs more, up to
     /// `ent_ceiling`
     ent_buf: wgpu::Buffer,
@@ -1337,7 +1340,7 @@ impl Renderer {
         let particle_buf = buf(&device, "particles", (MAX_PARTICLES * std::mem::size_of::<ParticleGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let bg_particles = one(&particle_buf, &bgl_storage_r);
         // (room for the primitives and a town's building kit before the first growth: 8 MiB of vertices, 4 of indices)
-        let mut ent_arena = crate::ent_draw::MeshArena::new(&device, 1 << 18, 1 << 20, rt_usage);
+        let mut ent_arena = crate::ent_draw::MeshArena::new(&device, 1 << 18, 1 << 20, rt_usage | wgpu::BufferUsages::STORAGE);
         let mut ent_meshes = HashMap::new();
         for (name, m) in crate::scene::primitive_meshes() {
             if let Some(r) = ent_arena.add(&device, &queue, &m) {
@@ -1795,6 +1798,7 @@ impl Renderer {
             ent_glass: HashMap::new(),
             ent_glass_mats: 0,
             ent_meshes,
+            skin: crate::skin::Skinner::new(&gpu.device),
             ent_buf,
             ent_cap,
             ent_ceiling,
@@ -2314,6 +2318,11 @@ impl Renderer {
         if let Some(rt) = self.rt.as_mut() {
             rt.entity_buffers_changed();
         }
+    }
+
+    /// Whether the entity vertex buffer can be skinned on the GPU (it is bound whole as a storage buffer).
+    pub fn gpu_skinning_ok(&self) -> bool {
+        self.ent_arena.vbuf.size() <= self.device.limits().max_storage_buffer_binding_size as u64
     }
 
     fn note_mesh_add(&mut self, ms: f32) {
@@ -3011,6 +3020,8 @@ impl Renderer {
         if f.globals.wet[3] > 0.5 && !glass_on {
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, wet) as u64 + 12, &0f32.to_le_bytes());
         }
+        // what the main view sees of animated entities, for their level of detail next frame
+        self.skin.observe(f.entities[..n_ents].iter().map(|e| (e.mesh.base_vertex, &e.gpu.model)), &f.cull_planes[0]);
         let mut ent_stats = EntityStats { select: f.entity_stats, instance_capacity: self.ent_cap as u32, instance_ceiling: self.ent_ceiling as u32, arena_grows: self.ent_arena.grows, ..Default::default() };
         let (used, cap) = self.ent_arena.bytes();
         ent_stats.arena_bytes = [used, cap];
@@ -3086,6 +3097,17 @@ impl Renderer {
         let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        // animated entities: their new poses into the entity vertex buffer, before anything draws it
+        if self.gpu_skinning_ok() {
+            self.skin.dispatch(&self.device, &self.queue, &mut enc, &self.ent_arena.vbuf, self.ent_arena.grows as u64);
+            // skinned characters cast ray-traced shadows in their new pose: their BLASes are rebuilt below
+            // (Rt::prepare), after this dispatch and before the TLAS build, in this same encoder
+            if let Some(rt) = self.rt.as_mut() {
+                for &(fi, bv) in &self.skin.last_ranges {
+                    rt.entity_vertices_changed(fi, bv);
+                }
+            }
+        }
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
             if self.lights_binned {

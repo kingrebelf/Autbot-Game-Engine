@@ -2274,6 +2274,10 @@ impl Engine {
         let st = &self.renderer.stats;
         lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
         lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        if !self.anims.inst.is_empty() {
+            let gpu = self.renderer.skin.len() > 0;
+            lines.push(format!("animated {}  posed {}  {}k verts  {} skinning", self.anims.inst.len(), self.anims.posed, self.anims.total_vertices / 1000, if gpu { "gpu" } else { "cpu" }));
+        }
         let es = &st.entities;
         if es.select.submitted > 0 {
             lines.push(format!("entities {} of {} kept ({} small, {} over budget)  drawn {} in {} draws  shadows {:?}", es.select.selected, es.select.submitted, es.select.too_small, es.select.over_budget, es.drawn, es.draws, es.drawn_shadow));

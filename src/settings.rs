@@ -171,6 +171,13 @@ pub struct Settings {
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
+    // animation
+    /// Most vertices all animated glTF entities may have together (each holds its own copy on the GPU).
+    pub animated_vertex_budget: u32,
+    /// Skin animated entities with a compute shader (off: on the CPU, the old way).
+    pub gpu_skinning: bool,
+    /// Animated entities farther than this (metres) get a new pose less often; 0 = every frame.
+    pub anim_lod_distance: f32,
     /// How a frame rendered below the window's resolution reaches it: one of `UPSCALERS`.
     /// "taau" resolves the temporal history at the window's size, "dlss" hands the frame to NVIDIA DLSS
     /// (builds with the `dlss` feature on Vulkan; otherwise TAAU), "off" stretches the picture.
@@ -283,6 +290,9 @@ impl Default for Settings {
             entity_shadow_pixels: 3.0,
             depth_prepass_lods: 3,
             render_scale: 1.0,
+            animated_vertex_budget: 4_000_000,
+            gpu_skinning: true,
+            anim_lod_distance: 60.0,
             upscaler: "taau".into(),
             rt_denoise: true,
             msaa: 4,
@@ -608,6 +618,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
+    info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),
+    info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
+    info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
     info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
     info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
