@@ -107,9 +107,10 @@ pub struct Globals {
     pub swell: [f32; 4],
     /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
     pub swell2: [f32; 4],
-    /// Where the player has walked lately, for the large animals' memory of being scared off (veg.wgsl fauna_vs):
-    /// xyz the place relative to the camera in the render frame, w seconds since (1e9 = unused). The renderer fills
-    /// it (`Renderer::scare`).
+    /// Where the player has walked lately, oldest first, with the player's place now last while on foot, for the
+    /// large animals' flight from the player (veg.wgsl gz_flight): xyz the place relative to the camera in the render
+    /// frame, w seconds since (1e9 = unused, and so is every entry after it). The renderer fills it
+    /// (`Renderer::scare`).
     pub scare: [[f32; 4]; SCARE_POINTS],
     /// Sky effects: x wet air, the rain now or lately (0..1: it fades over some minutes once the rain stops; the
     /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
@@ -131,10 +132,41 @@ pub struct Globals {
 /// How many sea stacks the water knows about at once.
 pub const STACK_SLOTS: usize = 12;
 
-/// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).
-pub const SCARE_POINTS: usize = 16;
+/// Slots in Globals::scare (common.wgsl SCARE_N): the places of the player's recent path the animals remember, the
+/// player's place now, and a sphere round them all. The places are a few steps apart (m); one is forgotten once it
+/// is both old (s) and well behind the player (m), or when the record is full. (An animal works out its flight from
+/// the record alone, so forgetting where it was startled while it is still off would send it home in one frame:
+/// the places near the player are kept however old.)
+pub const SCARE_POINTS: usize = 64;
+const SCARE_PATH: usize = SCARE_POINTS - 2;
 const SCARE_STEP: f32 = 10.0;
 const SCARE_KEEP: f32 = 150.0;
+const SCARE_NEAR: f32 = 150.0;
+
+/// Globals::scare from the record of the player's path: oldest first, then `now` (the player's place this frame, if
+/// on foot), relative to `cam`, the rest unused; the last slot a sphere holding them all (xyz its centre, w its
+/// radius; w -1 when there are none), so animals well away from all of it skip the record.
+fn fill_scare(out: &mut [[f32; 4]; SCARE_POINTS], path: &[(Vec3, f32)], now: Option<Vec3>, cam: Vec3, t: f32) {
+    let pts: Vec<(Vec3, f32)> = path.iter().copied().chain(now.map(|p| (p, t))).take(SCARE_POINTS - 1).collect();
+    *out = [[0.0, 0.0, 0.0, 1e9]; SCARE_POINTS];
+    for (s, (p, t0)) in out.iter_mut().zip(&pts) {
+        *s = [p.x - cam.x, p.y - cam.y, p.z - cam.z, (t - t0).max(0.0)];
+    }
+    out[SCARE_POINTS - 1] = if pts.is_empty() {
+        [0.0, 0.0, 0.0, -1.0]
+    } else {
+        let (lo, hi) = pts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
+        let c = (lo + hi) * 0.5;
+        let r = pts.iter().map(|(p, _)| p.distance(c)).fold(0.0, f32::max);
+        [c.x - cam.x, c.y - cam.y, c.z - cam.z, r]
+    };
+}
+
+/// Forgets the places of the player's path (oldest first) that are both old and far behind, or that overflow it.
+fn trim_scare(path: &mut Vec<(Vec3, f32)>, cam: Vec3, t: f32) {
+    let drop = path.iter().take_while(|(p, t0)| t < *t0 || (t - t0 >= SCARE_KEEP && p.distance(cam) > SCARE_NEAR)).count();
+    path.drain(..drop.max(path.len().saturating_sub(SCARE_PATH)));
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -2137,16 +2169,13 @@ impl Renderer {
         let delta = cam - self.prev_cam;
         // the player's path on foot, a place every few steps, for the animals to remember (Globals::scare)
         let t = globals.cam_pos[3];
-        self.scare.retain(|(_, t0)| t >= *t0 && t - *t0 < SCARE_KEEP);
-        if cam.y - globals.light3[0] < 8.0 && self.scare.last().is_none_or(|(p, t0)| p.distance(cam) > SCARE_STEP || (t - t0 > 6.0 && p.distance(cam) > 2.0)) {
+        trim_scare(&mut self.scare, cam, t);
+        let on_foot = cam.y - globals.light3[0] < 8.0;
+        if on_foot && self.scare.last().is_none_or(|(p, t0)| p.distance(cam) > SCARE_STEP || (t - t0 > 6.0 && p.distance(cam) > 2.0)) {
             self.scare.push((cam, t));
-            if self.scare.len() > SCARE_POINTS {
-                self.scare.remove(0);
-            }
+            trim_scare(&mut self.scare, cam, t);
         }
-        for (k, s) in globals.scare.iter_mut().enumerate() {
-            *s = self.scare.get(k).map_or([0.0, 0.0, 0.0, 1e9], |(p, t0)| [p.x - cam.x, p.y - cam.y, p.z - cam.z, t - t0]);
-        }
+        fill_scare(&mut globals.scare, &self.scare, on_foot.then_some(cam), cam, t);
         let valid = frame > 0 && delta.length() < 60.0;
         globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
@@ -3247,5 +3276,45 @@ impl Drop for Renderer {
         for h in self.warm_threads.borrow_mut().drain(..) {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod scare_tests {
+    use super::*;
+
+    /// The record keeps where the player was near, however old, and drops what is both old and far behind.
+    #[test]
+    fn the_path_keeps_near_places_and_forgets_far_old_ones() {
+        let mut path: Vec<(Vec3, f32)> = (0..10).map(|k| (Vec3::new(k as f32 * 10.0, 0.0, 0.0), k as f32)).collect();
+        // standing still at the end of it, long after: all within reach, all kept
+        trim_scare(&mut path, Vec3::new(90.0, 0.0, 0.0), 1000.0);
+        assert_eq!(path.len(), 10);
+        // walked on 200 m: the old places now behind by more than SCARE_NEAR go
+        trim_scare(&mut path, Vec3::new(290.0, 0.0, 0.0), 1000.0);
+        assert!(path.iter().all(|(p, _)| p.x >= 290.0 - SCARE_NEAR), "{path:?}");
+        // never over its size
+        let mut long: Vec<(Vec3, f32)> = (0..200).map(|k| (Vec3::X * k as f32, k as f32)).collect();
+        trim_scare(&mut long, Vec3::ZERO, 200.0);
+        assert_eq!(long.len(), SCARE_PATH);
+        assert_eq!(long.last().unwrap().1, 199.0);
+    }
+
+    /// The uniform holds the places oldest first, the player's place now after them, then the bounding sphere.
+    #[test]
+    fn the_uniform_lists_the_path_then_now_then_a_sphere() {
+        let mut out = [[0.0; 4]; SCARE_POINTS];
+        let cam = Vec3::new(5.0, 1.0, 0.0);
+        fill_scare(&mut out, &[(Vec3::ZERO, 10.0), (Vec3::new(10.0, 0.0, 0.0), 12.0)], Some(cam), cam, 15.0);
+        assert_eq!(out[0], [-5.0, -1.0, 0.0, 5.0]);
+        assert_eq!(out[1], [5.0, -1.0, 0.0, 3.0]);
+        assert_eq!(out[2], [0.0, 0.0, 0.0, 0.0]);
+        assert!(out[3][3] > 1e5);
+        let ball = out[SCARE_POINTS - 1];
+        assert!((ball[3] - 5.0).abs() < 0.2, "{ball:?}");
+        // flying: no place now, and nothing at all is a sphere of radius -1
+        fill_scare(&mut out, &[], None, cam, 15.0);
+        assert!(out[0][3] > 1e5);
+        assert_eq!(out[SCARE_POINTS - 1][3], -1.0);
     }
 }

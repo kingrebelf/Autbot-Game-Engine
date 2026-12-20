@@ -41,9 +41,11 @@ struct Globals {
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
     swell: vec4f,              // swell::phases: how far each of the swell's four waves has run (cycles, 0..1)
     swell2: vec4f,             // x the surf's phase (cycles), y the wind setting
-    // where the player has walked lately (the large animals remember being scared off: veg.wgsl fauna_vs): xyz the
-    // place relative to the camera, in the render frame; w seconds since (over 1e5: unused)
-    scare: array<vec4f, 16>,
+    // where the player has walked lately, oldest first and the player's place now last while on foot (the large
+    // animals' flight from the player: veg.wgsl gz_flight): xyz the place relative to the camera, in the render
+    // frame; w seconds since (over 1e5: unused, and so is every entry after it). The last slot: a sphere round them
+    // all, xyz its centre, w its radius (-1: none)
+    scare: array<vec4f, 64>,
     sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w 0
     weather: vec4f,            // x 1 = weather by place (wx_state), 0 = the settings rule the planet; y the camera's climate moisture, z its coldness, w 0
     // the sea stacks nearest the camera (water.wgsl stack_surf), two rows each: xyz foot at the water line (render
@@ -55,6 +57,9 @@ struct Globals {
     // xyz: add to a render-frame point to get it in the acceleration structure's frame; w 0
     rt_off: vec4f,
 };
+
+// (renderer.rs SCARE_POINTS)
+const SCARE_N: u32 = 64u;
 
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(2) var shadow_map: texture_depth_2d_array;
