@@ -4,6 +4,37 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Audio engine: 3D sound, rooms, dialogue, music, engines, footsteps
+- **3D voices:** sounds placed at a position or carried by an entity follow it every frame: distance attenuation
+  with per-sound `min_distance`, `max_distance` and `rolloff`, equal-power panning, Doppler from the relative
+  velocity (the voice is read at a fractional rate), air absorption, and occlusion by terrain and walls (a low-pass
+  and a dip in level).
+- **Rooms and doors:** `define_acoustic_zone` (box or sphere, a reverb preset or parameters, doors), `set_portal`,
+  `list_acoustic_zones`, `remove_acoustic_zone`. Sounds from another zone come through the nearest open door and
+  are muffled by closed ones. Zones are saved with scenes (`acoustics`).
+- **Reverb that follows you:** a Freeverb-style reverb on a send bus glides between 12 presets (`outdoor_open`,
+  `forest`, `street_canyon`, `small_room`, `bathroom`, `hall`, `cathedral`, `cave`, `tunnel`, `garage`,
+  `car_interior`, `underwater`); outdoors it picks forest, street canyon or open from the surroundings.
+- **Mixing:** new `dialogue` and `vehicles` buses and a reverb return; `set_mix` / `get_mix` with per-bus volume,
+  mute, solo, low-pass and a sidechain ducking matrix (dialogue ducks music 9 dB, ambience 6, effects 4, vehicles 5
+  by default). New settings `volume_dialogue` and `volume_vehicles`.
+- **Dialogue:** `play_dialogue` with speaker, priority 0..10 and a policy (interrupt, queue, drop), at most N lines
+  at once, placed or not; a synthesised `babble` voice for tests. Rust API for cinematics: `play_dialogue`,
+  `dialogue_playing`, `dialogue_status`, `stop_dialogue`.
+- **Adaptive music:** `set_music`, `music_stinger`, `music_state`. A procedural score in a key with pad, bass,
+  percussion and arpeggio layers brought in by intensity, eight states with their own progressions and tempos,
+  changes on the bar line, stingers on the beat, optional `.wav` stems. Off unless a game turns it on.
+- **Vehicle engines:** every vehicle near the listener has a synthesised engine (inline-4, V6, V8, flat-six, V12 or
+  electric) following its rpm, throttle and gear changes, with exhaust pops, turbo whistle and blow-off;
+  `vehicle_sound`, and `set_engine_sound` for code.
+- **Footsteps:** 15 surfaces (grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow,
+  mud, water, leaves) and 5 shoes (barefoot, sneaker, boot, heel, dress shoe). The player's follow the ground,
+  snow cover and the entity stood on; `set_footsteps`; entities use `data.shoe`; `set_anim_sounds` plays sounds at
+  animation clip times (foot contacts).
+- `audio_state` reports all of it in numbers (per-bus meters and ducking, placed voices with Doppler, low-pass and
+  doors, reverb, dialogue lines, music bar and beat, engines). Console: `music`, `mix`, `shoe`.
+- Figures in `docs/images/audio/`, rendered by `cargo test audio_figures -- --ignored`.
+
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
   metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,

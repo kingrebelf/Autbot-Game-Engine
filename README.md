@@ -117,7 +117,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
 | rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
-| change the volume, play and record sounds | [docs/AUDIO.md](docs/AUDIO.md) |
+| change the volume; play, place, mix and record sounds; dialogue, music, engines, rooms | [docs/AUDIO.md](docs/AUDIO.md) |
 | turn your world into a game you can ship | [docs/GAMES.md](docs/GAMES.md) |
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
@@ -165,6 +165,9 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
+
+![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 
@@ -301,6 +304,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
+    src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)
     src/script.rs       Rhai scripting API
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
@@ -316,7 +320,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Not in this build
 
-So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
+So nobody has to look for them: multiplayer, physics for anything but the player, textures on imported
 models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
 Linux or macOS support.
 
