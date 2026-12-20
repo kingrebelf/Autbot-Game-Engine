@@ -418,6 +418,10 @@ impl Skinner {
             let inside = planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r);
             self.seen.insert(base, (inside, c.length()));
         }
+        // watched but not drawn at all (too far, or past the nearest entities the renderer draws): out of view
+        for base in self.watch.keys() {
+            self.seen.entry(*base).or_insert((false, f32::INFINITY));
+        }
     }
 }
 
