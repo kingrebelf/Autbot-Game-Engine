@@ -4,6 +4,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ray-traced reflections
+- On GPUs that ray trace, glossy surfaces near the camera mirror the scene along a traced ray: rain-wet streets and
+  stone, puddles, glass (car windows, shop windows, bus shelters), car paint and its clear coat, metal, polished floors
+  and water. One ray a pixel, spread over the surface's GGX lobe and averaged by TAA. A hit that last frame's picture
+  shows takes its colour from there (fully lit); others are shaded plainly from their kind (ground, the entity's
+  mean colour and glow, the plant's leaf colour) in the light probes' light and the sun, with a shadow ray. Where the
+  ray escapes the screen-space march still fills in, then the sky. Puddles no longer show the bright sky under a car
+  or beside a wall the screen cannot see.
+- Settings `rt_reflections` (on), `rt_reflection_roughness` (0.35), `rt_reflection_distance` (150 m on high; the
+  presets set it: 60 to 400 m) and `rt_reflection_plants` (on). Off, and on GPUs without ray queries, nothing changes.
+- Plants are traced with any-hit queries (twice, to come near the nearest leaf): a closest-hit query that tests the
+  leaf cards crashed lavapipe in a fragment shader, and so did those queries in a loop.
+- Lavapipe, 960 x 540, low preset, rainy town: RTR_NUMBERS
+- `docs/RENDERING.md` [Ray-traced reflections](docs/RENDERING.md#ray-traced-reflections); stale Limits lines fixed
+  (water reflections, meshlets now off by default).
+
 ### Meshlets off by default
 - `meshlets` now defaults to off. Measured on an RTX 4090 at 2560 x 1440 in a downtown street: 8.1 ms a frame with it
   on against 7.6 ms off (the main entity pass 0.96 against 0.77 ms GPU, p99 11.3 against 8.6 ms), although it

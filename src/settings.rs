@@ -252,6 +252,14 @@ pub struct Settings {
     pub upscaler: String,
     /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
     pub rt_denoise: bool,
+    /// Ray-traced reflections on glossy surfaces (wet streets, puddles, glass, car paint, metal, water): rt.wgsl.
+    pub rt_reflections: bool,
+    /// Surfaces rougher than this keep the sky alone in their reflection (0..1).
+    pub rt_reflection_roughness: f32,
+    /// How far from the camera surfaces trace their reflection (m); the presets set it.
+    pub rt_reflection_distance: f32,
+    /// The plants show in ray-traced reflections (their leaf cards cut out by texture).
+    pub rt_reflection_plants: bool,
     /// The clouds cast moving shadows on the ground, plants, entities, water and the mist (cloudshadow.rs).
     pub cloud_shadows: bool,
     /// Texels on a side of the cloud shadow map (it covers 24 km round the camera).
@@ -406,6 +414,10 @@ impl Default for Settings {
             anim_lod_distance: 60.0,
             upscaler: "taau".into(),
             rt_denoise: true,
+            rt_reflections: true,
+            rt_reflection_roughness: 0.35,
+            rt_reflection_distance: 150.0,
+            rt_reflection_plants: true,
             cloud_shadows: true,
             cloud_shadow_resolution: 512,
             hdr_output: "auto".into(),
@@ -456,6 +468,13 @@ impl Settings {
             "high" => 250.0,
             "ultra" => 400.0,
             _ => 600.0,
+        };
+        self.rt_reflection_distance = match name {
+            "low" => 60.0,
+            "medium" => 100.0,
+            "high" => 150.0,
+            "ultra" => 250.0,
+            _ => 400.0,
         };
         self.gi_probes = match name {
             "low" => 512.0,
@@ -788,6 +807,10 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("hdr_output", 0.0, 0.0, "", Scope::Display, "HDR output on an HDR display: \"auto\" (default: on when the window's surface offers an HDR format and the display is in HDR mode, Windows HDR on), \"on\" (whenever the surface offers an HDR format) or \"off\". The picture is tone mapped to hdr_peak_nits instead of to white, with menus and HUD text at hdr_paper_white. Screenshots stay SDR. get_state shows `display.hdr`."),
     info("hdr_peak_nits", 0.0, 10000.0, "nits", Scope::Display, "The brightest the picture gets on an HDR display (the sun, its glints, sunlit cloud): about the display's peak brightness. 0 = what the display reports (Windows), else 1000."),
     info("hdr_paper_white", 0.0, 1000.0, "nits", Scope::Display, "How bright white paper, menus and HUD text are on an HDR display; the rest of the picture keeps its SDR brightness relative to it, with highlights above it up to hdr_peak_nits. 0 = the system's SDR content brightness (Windows), else 200."),
+    info("rt_reflections", 0.0, 1.0, "", Scope::Quality, "Ray-traced reflections on glossy surfaces (wet streets and puddles, glass, car paint, metal, polished floors, water) on GPUs that ray trace: one ray a pixel, spread by the surface's roughness and averaged over frames by TAA. What it hits is taken from the last frame's picture where that shows it, else shaded from its kind (the ground, a prop's colour, a plant) in the sun and the light probes' light. Off: puddles and water mirror only what is on screen, as without ray tracing."),
+    info("rt_reflection_roughness", 0.0, 1.0, "", Scope::Quality, "Surfaces smoother than this trace their reflection (fading in from 0.7 of it); rougher ones reflect the sky alone. 0.35 takes in rain-wet streets and stone (about 0.3); lower it to trace only puddles, glass, paint and polished metal."),
+    info("rt_reflection_distance", 0.0, 2000.0, "m", Scope::Quality, "How far from the camera surfaces trace their reflection (fading out over the last quarter); beyond, water mirrors what is on screen and the rest the sky. The presets set it (low 60, medium 100, high 150, ultra 250, extreme 400)."),
+    info("rt_reflection_plants", 0.0, 1.0, "", Scope::Quality, "Trees and bushes show in ray-traced reflections, their leaf cards cut out by their texture. Off: only the ground, buildings, vehicles and props are traced (plants on screen still show through the screen-space fallback)."),
     info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),

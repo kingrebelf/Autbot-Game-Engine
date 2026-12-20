@@ -19,6 +19,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Local lights (clustered)](#local-lights-clustered)
 - [Wet weather and puddles](#wet-weather-and-puddles)
 - [Glass and refraction](#glass-and-refraction)
+- [Ray-traced reflections](#ray-traced-reflections)
 - [Skin, hair and layered materials](#skin-hair-and-layered-materials)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
@@ -355,7 +356,9 @@ Rain wets the world and it dries again afterwards (`src/weather.rs` `Wetness`, `
   out: a closest-hit query that tests leaf cards crashed the software Vulkan driver in a fragment shader, and the
   screen already shows most trees): what it meets is shaded roughly (a plain surface of the kind hit in the light
   probes' light, and the sun unless a second ray finds it shaded), so buildings and cars darken the sky in the
-  puddle where they stand. Without ray tracing the sky shows there instead.
+  puddle where they stand. Without ray tracing the sky shows there instead. With `rt_reflections` on (GPUs that ray
+  trace) puddles, wet streets and every other glossy surface trace their reflection instead: see
+  [Ray-traced reflections](#ray-traced-reflections).
 
 ## Glass and refraction
 
@@ -389,6 +392,54 @@ interior-mapped rooms and are not affected.
   tint for every mod (BeamNG's glass textures say little about it). glTF `BLEND` is see-through only on GPUs with
   texture arrays (elsewhere it stays opaque, as before), and `KHR_materials_transmission` and `volume` are not
   read. With `glass_refraction` off this glass is drawn as before, as a dark mirror.
+
+## Ray-traced reflections
+
+![A rain-wet town street with rt_reflections off (left) and on (right)](images/rt_reflections_street.jpg)
+
+On GPUs that ray trace, glossy surfaces near the camera mirror the scene along a traced ray (`rt_reflections`, on;
+`rt_reflection` in `shaders/rt.wgsl`, called from `lit()` in `shaders/lighting.wgsl` and from `water.wgsl`). This
+covers wet streets and stone, puddles, glass (car windows, shop windows, bus shelters), car paint and its clear
+coat, metal, polished floors and water. Elsewhere, and with the setting off, nothing changes: puddles and water
+use the screen-space reflection and other surfaces reflect the sky.
+
+- **Which surfaces.** Every surface shaded by `lit()` whose roughness after the wet film is below
+  `rt_reflection_roughness` (0.35; fading in from 0.7 of it), within `rt_reflection_distance` of the camera
+  (150 m on high; the presets set it, fading over the last quarter). A clear coat counts by its own roughness, so
+  car paint mirrors the street even where the paint under it is rough. Leaves, needles and grass blades keep the
+  sky. Rain-wet porous ground has a film roughness of about 0.3, so a wet street traces; dry asphalt and soil do
+  not. Water traces with the same distance limit.
+- **One ray a pixel.** The ray leaves along the mirror direction turned by a GGX half vector drawn for that pixel
+  and frame (`rt_refl_dir`), so a rough surface's reflection is a blur once TAA has averaged a few frames and a
+  smooth one (puddle, glass, coat) stays sharp. There is no separate reflection denoiser: TAA is the temporal filter,
+  and the roughness limit keeps the lobes narrow enough for it. The ray goes through the main acceleration structure
+  (ground and entities, solid) and then the plants' one up to that hit, the leaf cards cut out by their texture
+  (`rt_reflection_plants`, on).
+- **What the ray hits.** If last frame's picture shows the very point hit (reprojected, and the depth stored there is
+  that point's within 2 % + 20 cm), its colour is taken from the picture: what is on screen reflects fully shaded,
+  with its lamps, shadows, textures and fog. Otherwise (off screen, behind something, the far side of a car) the
+  point is shaded from its kind: the ground a plain earth colour (sand within 2.5 m of the water, snow when it
+  lies, darker when wet), an entity the mean colour of its mesh (vertex colours weighted by triangle area) tinted by
+  its own colour, with its glow (packed into the 22 free bits of its instance's custom data, `raytrace.rs
+  ent_custom`), a plant its leaf texture or bark brown; lit by the light probes (or the sky's estimate) and by the
+  sun unless a second ray finds the point in shadow.
+- **Misses and the screen.** Where the traced ray escapes, `lit()` still tries the screen-space march
+  (`reflect_scene`) along the same direction, which finds what lies outside the acceleration structure (far hills,
+  plants beyond the ray tracer's reach, entities over the ray tracer's budget); where that also fails, the sky. So on these
+  GPUs ray tracing comes first and the screen fills in, the other way round from the puddle path without it: the
+  traced hit is exact (the screen march takes 20 coarse steps and guesses thickness, so it misses thin things and
+  finds false hits behind objects) and still uses the screen's fully lit colour wherever that is the true hit.
+- **Water.** Lakes and the sea take the traced reflection within the distance (no longer only last frame's picture),
+  so the far side of a boat or the trees behind the camera show in them, and the steep faces of a swell mirror
+  correctly (the screen march is still faded out there). Beyond the distance water uses the screen march as before.
+- **Cost.** One or two rays (the second only for off-screen hits in sunlight) per glossy pixel within the distance.
+  Measured on lavapipe (software Vulkan, 960 x 540, low preset): see the table in the pull request and the
+  [CHANGELOG](../CHANGELOG.md); not yet measured on a hardware ray tracing GPU.
+- **Limits.** Off-screen hits are shaded plainly (no textures, no local lights, one colour per entity mesh: a
+  building's windows and walls average into one colour). The ground off screen is not the ground's own material.
+  Reflections of reflections come only from the screen. Clear glass is not in the acceleration structure, so a
+  reflection sees through windows into the room or car behind. Reflections lag fast-moving things by a frame where
+  they come from the screen.
 
 ## Skin, hair and layered materials
 
@@ -816,7 +867,7 @@ and the feedback effects have settled.
 | Local lights | `max_lights`, `clustered_lights` |
 | Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale`, `cloud_shadows`, `cloud_shadow_resolution` |
 | Anti-aliasing and upscaling | `taa`, `msaa`, `sharpen`, `render_scale`, `upscaler` |
-| Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
+| Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce`, `rt_reflections`, `rt_reflection_roughness`, `rt_reflection_distance`, `rt_reflection_plants` |
 | Wet weather | `rain`, `wetness`, `puddles` |
 | Glass | `glass_refraction` |
 | Buildings and props | `meshlets`, `occlusion_culling`, `entity_budget`, `entity_min_pixels` |
@@ -831,12 +882,12 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
 - Local lights (lamps, fires) cast no shadows; only the star does. At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
 - Without ray tracing, indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame. With it, traced light probes carry two bounces ([Global illumination](#global-illumination)).
-- Water and puddles reflect only what is on screen (and, for puddles on ray-tracing GPUs, the ground and entities); glass is a single layer.
+- Without ray tracing (or with `rt_reflections` off) water and puddles reflect only what is on screen and other glossy surfaces only the sky. With it, reflections are one ray a pixel averaged by TAA, with no denoiser of their own, and what they hit off screen is shaded plainly ([Ray-traced reflections](#ray-traced-reflections)). Glass is a single layer.
 - Clouds cast shadows within 12 km of the camera only; the mist's shafts through them reach `shadow_distance`.
 - HDR output has not been seen on a real HDR display yet ([HDR output](#hdr-output)); screenshots are SDR.
 - TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
-- Entity cluster culling has been measured on lavapipe only; it is on by default because the picture is the same
-  and the frame was not slower there. Turn `meshlets` off if a GPU shows a problem.
+- Entity cluster culling (`meshlets`) is off by default: on an RTX 4090 it was about 0.5 ms slower than the instanced
+  path at street level ([Entity clusters](#entity-clusters-meshlets)).
 - Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
 - The ground and plants keep their procedural textures; only models and vehicles use texture files.
 - On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a

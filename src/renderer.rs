@@ -144,6 +144,10 @@ pub struct Globals {
     /// Shading models of characters and props (lighting.wgsl): x 1 = skin subsurface scattering (`skin_sss`), y 1 =
     /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`), w 0.
     pub shade: [f32; 4],
+    /// Ray-traced reflections (rt.wgsl): x 1 = on (`rt_reflections`), y the roughness limit
+    /// (`rt_reflection_roughness`), z the distance (m, `rt_reflection_distance`), w 1 = plants in them
+    /// (`rt_reflection_plants`).
+    pub rtr: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -3528,7 +3532,7 @@ impl Renderer {
                     .into_iter()
                     .map(|k| {
                         let e = &f.entities[near[k]];
-                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }
+                        crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model), color: [e.gpu.color[0], e.gpu.color[1], e.gpu.color[2], e.gpu.params[0]] }
                     })
                     .collect()
             } else {
