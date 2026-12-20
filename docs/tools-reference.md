@@ -1487,11 +1487,11 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 | `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
 | `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
-Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}`
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, flexbodies_replaced, flexbodies_off_their_nodes, level}`
 
 ### `vehicle_info`
 
-What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.
+What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, what could not be drawn, and flexbodies whose meshes did not sit among their nodes as read (drawn.flexbody_placement: the share of vertices outside, the reading used, the jbeam placement, the Collada file).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

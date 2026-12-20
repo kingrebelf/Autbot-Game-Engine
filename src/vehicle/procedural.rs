@@ -229,7 +229,7 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
     let rest: Vec<DVec3> = d.nodes.iter().map(|n| n.pos).collect();
     let body: Vec<u32> = d.nodes.iter().enumerate().filter(|(_, n)| n.collision).map(|(i, _)| i as u32).collect();
     let paint = paints.first().copied().unwrap_or([0.5, 0.5, 0.52, 1.0]);
-    let mut vis = Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 3, triangles: 0 };
+    let mut vis = Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 3, triangles: 0, placement: vec![] };
     let vert = |p: DVec3, n: DVec3, col: [f32; 4], mat: u32, rough: f32| Vertex {
         pos: p.as_vec3().to_array(),
         normal: pack_snorm(n.as_vec3()),

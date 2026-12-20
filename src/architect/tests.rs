@@ -40,6 +40,12 @@ fn every_combination_resolves() {
                     for cl in [&rs.roads.arterial_class, &rs.roads.street_class, &rs.roads.lane_class] {
                         assert!(rs.roads.classes.contains_key(cl), "{e}/{r}/{w}/{s}: road class '{cl}' unknown");
                     }
+                    assert!(rs.roads.exit_class.is_empty() || rs.roads.classes.contains_key(&rs.roads.exit_class), "{e}/{r}/{w}/{s}: exit class '{}' unknown", rs.roads.exit_class);
+                    // from the modern era on, the main roads are paved
+                    if matches!(&*e.to_string(), "modern" | "near_future" | "far_future") && w != "poor" && matches!(&*s.to_string(), "town" | "city" | "suburb") {
+                        let main = &rs.roads.classes[&rs.roads.arterial_class];
+                        assert!(!matches!(main.surface.as_str(), "gravel" | "dirt"), "{e}/{r}/{w}/{s}: main roads ({}) are {}", rs.roads.arterial_class, main.surface);
+                    }
                     n += 1;
                 }
             }

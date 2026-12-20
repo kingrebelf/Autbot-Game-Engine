@@ -389,7 +389,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "position": [x, spawn_at.y, z], "yaw": yaw,
         "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
         "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
-        "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(),
+        "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(), "flexbodies_replaced": vis.placement.iter().filter(|p| p.used != "raw vertices (as BeamNG)").count(), "flexbodies_off_their_nodes": vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).count(),
         "level": want_level.min(if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full }).name(),
     });
     e.vehicles.list.push(Vehicle {
@@ -775,7 +775,9 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "engine": {"idle_rpm": v.sim.drivetrain.idle_rpm, "max_rpm": v.sim.drivetrain.max_rpm, "gears": v.sim.drivetrain.top_gear()},
         "parts": d.parts.iter().map(|(s, p)| format!("{s}: {p}")).collect::<Vec<_>>(),
         "missing_parts": d.missing, "stand_ins": d.substitutes, "warnings": d.warnings.iter().take(40).collect::<Vec<_>>(),
-        "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures},
+        "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures,
+            // flexbodies whose vertices did not sit among their nodes as BeamNG reads them (flex::place_flexbody)
+            "flexbody_placement": v.vis.placement, "flexbodies_off_their_nodes": v.vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).map(|p| format!("{} ({}): {:.0}% of its vertices outside its nodes' box, {} of {} bound to other nodes (none of its groups' nodes near), largest bind coefficient {:.1}", p.mesh, p.part, p.outside_used * 100.0, p.rebound, p.vertices, p.max_coefficient)).collect::<Vec<_>>()},
         "solver": v.sim.report(),
     }))
 }
@@ -933,9 +935,9 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(obj("lights", "Light switches to start with: {headlights, indicator, hazards, fog}."))
             .param(string("level", "Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level.").choices(&["full", "rigid", "light"]))
             .param(boolean("pin_level", "Keep the given level: the level policy leaves this vehicle alone."))
-            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}")
+            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, flexbodies_replaced, flexbodies_off_their_nodes, level}")
             .run(t_spawn),
-        Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.")
+        Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, what could not be drawn, and flexbodies whose meshes did not sit among their nodes as read (drawn.flexbody_placement: the share of vertices outside, the reading used, the jbeam placement, the Collada file).")
             .param(int("id", "Vehicle id (default: the one driven, or the only one)."))
             .run(t_info),
         Tool::new("vehicle_state", "vehicles", "Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.")
