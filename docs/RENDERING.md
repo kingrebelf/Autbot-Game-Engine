@@ -49,16 +49,14 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 
 | # | Pass | What it does |
 | --- | --- | --- |
-| 1 | Compute | Bakes the sky lookup texture. Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
+| 1 | Compute | Bakes the sky lookup texture. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
 | 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
 | 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
-| 6 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
-| 7 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
-| 4b | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
-| 5 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
-| 6 | Post-processing | Volumetric mist (half resolution) and its composite, TAA, screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
+| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
+| 7 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
+| 8 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
 Vegetation is drawn before terrain in the main pass because trunks and crowns near the camera hide much of the
 ground, which saves work in the terrain shader. The sky only fills pixels nothing else covered. Water is last
@@ -559,12 +557,12 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
 ## Limits
 
-- Local lights (lamps, fires) cast no shadows; only the star does. Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
-- Indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame.
-- No reflections of the scene in water.
+- Local lights (lamps, fires) cast no shadows; only the star does. At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
+- Without ray tracing, indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame. With it, traced light probes carry two bounces ([Global illumination](#global-illumination)).
+- Water and puddles reflect only what is on screen (and, for puddles on ray-tracing GPUs, the ground and entities); glass is a single layer.
 - Clouds are not volumes and cast no shadows.
 - TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
 - Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
-- Entities have a colour, not textures or materials; glTF materials are reduced to their base colour.
+- The ground and plants keep their procedural textures; only models and vehicles use texture files.
 - On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a
   suspected engine fault, listed in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
