@@ -43,6 +43,9 @@ pub struct PhysicsCfg {
     pub aero: f64,
     /// steps per second (2000 like BeamNG; lower is faster and less exact, higher is stiffer and steadier)
     pub rate: f64,
+    /// simulation levels (full soft body, rigid, light, abstract), their budgets and radii, and car-to-car
+    /// collisions (levels.rs)
+    pub levels: super::levels::LevelCfg,
 }
 
 impl Default for PhysicsCfg {
@@ -68,6 +71,7 @@ impl PhysicsCfg {
             ground_friction: 1.0,
             aero: 1.0,
             rate: RATE,
+            levels: Default::default(),
         };
         Some(match name {
             "softbody" => base,
@@ -246,11 +250,11 @@ pub struct Sim {
     pub x: Vec<DVec3>,
     pub v: Vec<DVec3>,
     f: Vec<DVec3>,
-    pub(crate) inv_m: Vec<f64>,
+    pub inv_m: Vec<f64>,
     pub m: Vec<f64>,
     pub(crate) fric: Vec<f64>,
     pub(crate) sfric: Vec<f64>,
-    collide: Vec<bool>,
+    pub collide: Vec<bool>,
     pub beams: Vec<Beam>,
     groups: Vec<String>,
     group_broken: Vec<bool>,
@@ -519,7 +523,7 @@ impl Sim {
         s
     }
 
-    fn update_com(&mut self) {
+    pub fn update_com(&mut self) {
         let mut c = DVec3::ZERO;
         let mut v = DVec3::ZERO;
         for i in 0..self.x.len() {
@@ -555,6 +559,18 @@ impl Sim {
         self.dt_rest += dt.clamp(0.0, 0.1);
         // at most 0.1 s of simulation per frame: a long hitch slows the car down instead of freezing the game
         let mut n = 0;
+        self.frame_begin(dt, cfg);
+        while self.dt_rest >= h && n < (0.1 / h) as usize {
+            self.step(h, cfg);
+            self.dt_rest -= h;
+            n += 1;
+        }
+        self.update_com();
+    }
+
+    /// Once a frame before its steps: drivetrain (pedals, gears, aids), steering, ABS. `advance` calls it; a
+    /// caller stepping several vehicles together (levels.rs) calls it and then `step` itself.
+    pub fn frame_begin(&mut self, dt: f64, cfg: &PhysicsCfg) {
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
@@ -564,12 +580,6 @@ impl Sim {
             let locking = cfg.abs && brake > 0.1 && speed.abs() > 3.0 && w.contacts > 0 && (w.omega * w.def.radius).abs() < speed.abs() * 0.82;
             w.abs_cut = if locking { (w.abs_cut + dt * 25.0).min(0.85) } else { (w.abs_cut - dt * 12.0).max(0.0) };
         }
-        while self.dt_rest >= h && n < (0.1 / h) as usize {
-            self.step(h, cfg);
-            self.dt_rest -= h;
-            n += 1;
-        }
-        self.update_com();
     }
 
     fn steering(&mut self, dt: f64, cfg: &PhysicsCfg, speed: f64) {

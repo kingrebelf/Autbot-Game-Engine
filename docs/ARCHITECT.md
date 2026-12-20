@@ -104,6 +104,10 @@ circle is kept only where a street really ends. When drawn, a street that ends o
 its carriageway, its last 12 m come level with that road's surface, and the other road's kerb is dropped across the
 mouth. Two pieces of one street that meet end to end meet level.
 
+To make a plan's roads drivable, call `road_network_build {settlement: "<name>"}`: it builds lanes, junctions with
+signals and signs, crossings, sidewalks and parking from the plan's roads and car parks, with rules from its era.
+See [ROADS.md](ROADS.md).
+
 ## Interiors
 
 `plan_building` lays out rooms by plan type (single, row, corridor, hall, courtyard; flats and hotel rooms get their

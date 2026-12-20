@@ -102,6 +102,10 @@ them with `nav_add` (and the same JSON goes into saved scenes under `nav`):
   footprint defaults to the bounds of the rooms. Floor heights default to 3.2 m per level above the ground at the
   building. Every building and room becomes a named place (`"The Grey Goose"`, `"The Grey Goose/bedroom"`).
 - `nav_info` lists what is known; `nav_clear {what}` removes it.
+- The lane-level road network (`road_network_build`, [ROADS.md](ROADS.md)) feeds navigation too: its roads replace
+  the vehicle roads they came from (named `rn:road:<id>`), and its sidewalks, corners and pedestrian crossings are
+  added as footpaths (`rn:walk:*`), so people walk on the sidewalks and cross at crossings. For a vehicle's route
+  lane by lane, with signals, turns and closures, use `route_vehicle`.
 
 ## NPCs
 

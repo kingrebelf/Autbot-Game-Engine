@@ -51,8 +51,8 @@ const POISSON: array<vec2f, 8> = array<vec2f, 8>(
     vec2f(-0.326, -0.406), vec2f(-0.840, -0.074), vec2f(-0.696, 0.457), vec2f(-0.203, 0.621),
     vec2f(0.962, -0.195), vec2f(0.473, -0.480), vec2f(0.519, 0.767), vec2f(0.185, -0.893));
 
-// Soft cascaded shadows: 8 rotated Poisson taps with a world-space penumbra
-// that stays the same width in every cascade.
+// Soft cascaded shadows: 8 rotated Poisson taps over a penumbra as wide as the sun's disc makes it at the
+// distance of the caster (found by 8 more taps), the same in every cascade.
 fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
     if (view_dist > G.cascade_splits.w) { return 1.0; }
     let noise = ign(frag);
@@ -70,11 +70,30 @@ fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
     let lp = m * vec4f(rel_pos + bias_n, 1.0);
     let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
-    let radius = max(0.055 * uv_per_m, texel * 1.1);
     let a = noise * 6.2831853;
     let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
-    var s = 0.0;
     var pd = POISSON;
+    // Contact-hardening (PCSS): a shadow is as soft as the sun's disc makes it at the distance from the thing
+    // that casts it: sharp where a trunk meets the ground, wide under a high crown. The blockers are searched
+    // over the widest penumbra a caster up to 40 m above could give (G.rt.z: tan of the sun's angular radius).
+    let m_per_z = 1.0 / max(length(vec3f(m[0].z, m[1].z, m[2].z)), 1e-9);
+    let dims = vec2f(textureDimensions(shadow_map));
+    let search = max(40.0 * G.rt.z * uv_per_m, texel * 2.0);
+    var blk = 0.0;
+    var nblk = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let suv = uv + rot * pd[i] * search;
+        let z = textureLoad(shadow_map, vec2i(clamp(suv, vec2f(0.0), vec2f(0.9999)) * dims), c, 0);
+        if (z < lp.z) {
+            blk += z;
+            nblk += 1.0;
+        }
+    }
+    if (nblk == 0.0) { return 1.0; }
+    let gap_m = max(lp.z - blk / nblk, 0.0) * m_per_z;
+    // (at least the old fixed blur, which also hides the map's texels)
+    let radius = clamp(gap_m * G.rt.z * uv_per_m, max(0.02 * uv_per_m, texel * 1.1), search);
+    var s = 0.0;
     for (var i = 0; i < 8; i++) {
         s += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + rot * pd[i] * radius, c, lp.z);
     }
@@ -271,7 +290,17 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         sun *= exp(-wdepth * WATER_EXT / max(L.y, 0.25)) * (1.0 + caust);
     }
     // planet-scale terminator: no sun where it is below the surface's own horizon
-    var sh = mix(s.leak, 1.0, shadow_soft(rel, n, dist, frag)) * smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ;
+    // (ray traced where the GPU can, see rt.wgsl: -1 = the cascades alone, -2..-1 = the cascades for the
+    // plants and that much terrain visibility)
+    var shv = rt_sun_visibility(rel, n, dist, frag);
+    if (shv >= 0.0) {
+        shv = mix(1.0, shv, G.misc.z);
+    } else if (shv < -1.5) {
+        shv = min(shadow_soft(rel, n, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
+    } else {
+        shv = shadow_soft(rel, n, dist, frag);
+    }
+    var sh = mix(s.leak, 1.0, shv) * smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ;
     // and the shadows of the clouds, seen from above them
     sh *= cloud_shadow(rel, s.up);
     // the sky functions expect +Y up: express directions in the surface's own frame
@@ -329,13 +358,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
+    // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
+    // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
+    let gi = gi_ambient(rel, n);
+    // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
+    if (G.rt_off.w > 0.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
+    if (gi.w > 0.0) {
+        amb = mix(amb, gi.rgb, gi.w);
+    }
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
     amb += NIGHT_SKY * (G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
-    col += albedo * (amb * occ + ss.rgb * s.ao);
+    col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
@@ -801,3 +838,11 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
     }
     return col / f32(n);
 }
+
+// ---------------------------------------------------------------- ray tracing
+// Sun visibility by ray tracing, or -1 for the shadow map alone. On GPUs with ray queries the renderer puts
+// shaders/rt.wgsl in place of this stub (raytrace.rs `with_rt`).
+// RT_STUB_BEGIN
+fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
+fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
+// RT_STUB_END
