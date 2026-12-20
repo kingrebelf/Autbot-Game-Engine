@@ -203,6 +203,8 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| build missions as data (objectives, dialogue, choices, checkpoints), test every branch, use the visual mission editor | [docs/MISSIONS.md](docs/MISSIONS.md) |
+| add inventory, shops, property, XP, factions, police and wanted levels, stealth, combat, a phone and side activities | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) |
 | build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
@@ -233,9 +235,15 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 264 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 373 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
-  planets, place objects, attach scripts, run play-tests, save and load scenes.
+  planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
+- **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
+  alternate endings), and inventory, shops, property, XP, factions, crime and the police, stealth, combat,
+  interactions, a phone and side activities are systems configured in JSON. A designer or an agent builds a
+  whole campaign without touching Rust, checks every branch automatically (`simulate_player`) and edits it in a
+  visual mission editor while the game runs. See [docs/MISSIONS.md](docs/MISSIONS.md) and
+  [examples/crime-city](examples/crime-city).
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
   wherever it moves), share one selection, are moved, turned and scaled like a gizmo (pivots, local space,
   snapping), duplicated with their children and saved as prefabs that update their instances. Models, scripts and
@@ -271,6 +279,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+| ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
@@ -509,6 +518,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
     src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)
     src/script.rs       Rhai scripting API
+    src/gameplay/       missions (graphs, validator, simulator) and gameplay systems as pure rules
+    src/gameplay_api.rs gameplay glue: tools, HUD, hot reload of missions/ and gameplay/, saves
+    tools/mission-editor/  the visual mission editor (served at /missions/editor)
     src/sceneedit/      scene editing: hierarchy, selection, transforms, prefabs, hot reload
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them

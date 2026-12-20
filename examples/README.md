@@ -1,6 +1,6 @@
 # Examples
 
-Five small examples. Each one was run against this build, uses only the public console,
+Five small examples and one small game. Each one was run against this build, uses only the public console,
 API and scripting features, and needs no downloaded assets.
 
 Run every command from the project folder, because scene files refer to models by paths relative to it.
@@ -14,6 +14,7 @@ if yours uses another port.
 | [Agent play-test](#3-agent-play-test) | `agent_playtest.ps1` | Driving the player and checking results |
 | [glTF import](#4-gltf-import) | `gltf_import.json`, `assets/cottage.gltf`, `assets/make_cottage.ps1` | Importing a model, a hand-written scene |
 | [A new planet](#5-a-new-planet) | `define_planet.ps1`, `aqua_planet.json` | Terrain recipes, `define_body`, surveying by latitude and longitude, `scatter` |
+| [Crime City](#6-crime-city) | `crime-city/` | A game whose whole campaign is data: missions with branching choices, shops, factions, police, phone, side activities |
 
 ## 1. Village on a flattened meadow
 
@@ -125,3 +126,18 @@ Output of the run that produced `aqua_planet.json`:
 
 and try `orbit`, `goto Pebble` and `goto Terra` in the console. The recipe is explained line by line in
 [docs/PROCGEN.md](../docs/PROCGEN.md#worked-example-the-planet-aqua).
+
+## 6. Crime City
+
+A small open-world crime game made only of JSON: `crime-city/missions/*.json` (six missions: Ruth asks for help at
+the diner, you help the driver and outrun the triads, or walk away and find other work; both roads meet at the
+garage; two side jobs) and `crime-city/gameplay/definitions.json` (items, a gun store and a fence, factions,
+crimes and the police, weapons, interactions, phone contacts, two properties, a street race, a delivery and a
+hunt). Nothing in it is compiled into the engine.
+
+    autbot.exe --game examples\crime-city
+
+Walk to the diner marker to start the first mission; press `1`-`4` to answer in dialogue. With the engine running,
+open http://127.0.0.1:7777/missions/editor to see and edit the missions as graphs; saved changes take effect at
+once. As an agent: `list_missions`, `simulate_player {campaign: true}` (plays every branch of every mission),
+`start_mission {id: "meet_the_contact", autoplay: true}`. See [docs/MISSIONS.md](../docs/MISSIONS.md).

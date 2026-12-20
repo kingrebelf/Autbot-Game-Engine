@@ -75,6 +75,8 @@ mod audio_reverb;
 mod audio_spatial;
 mod package;
 mod game_ui;
+mod gameplay;
+mod gameplay_api;
 mod rigid;
 mod anim;
 mod skin;

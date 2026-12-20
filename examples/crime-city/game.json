@@ -1,0 +1,21 @@
+{
+  "name": "Crime City",
+  "version": "0.1.0",
+  "description": "A small open-world crime example. Its whole campaign (missions, choices, shops, factions, police, phone, side activities) is JSON in missions/ and gameplay/: nothing in it is compiled into the engine.",
+  "start_scene": "scenes/start.json",
+  "window_title": "Crime City",
+  "preset": "high",
+  "agent_api": true,
+  "admin": true,
+  "destruction": "light",
+  "actions": [
+    {
+      "name": "interact",
+      "bindings": [
+        "key:e",
+        "pad:west"
+      ],
+      "doc": "talk, open, pick up"
+    }
+  ]
+}

@@ -33,7 +33,7 @@ fn water_level(e: &Engine) -> f32 {
 }
 
 /// World position of an entity (applies snap_to_ground).
-fn entity_pos(e: &Engine, ent: &Entity) -> Vec3 {
+pub fn entity_pos(e: &Engine, ent: &Entity) -> Vec3 {
     let p = Vec3::from(ent.position);
     if ent.snap_to_ground { Vec3::new(p.x, ground(e, p.x, p.z) + p.y, p.z) } else { p }
 }
@@ -766,7 +766,7 @@ fn ray_entity(ent: &Entity, wp: Vec3, o: Vec3, d: Vec3, max_t: f32) -> Option<Ra
 }
 
 /// March the terrain height field; returns the distance of the first crossing.
-fn ray_terrain(e: &Engine, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
+pub fn ray_terrain(e: &Engine, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
     let mut t = 0.0f32;
     let above = |t: f32| {
         let p = o + d * t;
