@@ -1,0 +1,449 @@
+//! GPU skinning of animated glTF entities (shaders/skin.wgsl).
+//!
+//! Each model's bind-space vertices and bone influences are uploaded once. Every animated entity keeps its own
+//! range of the entity vertex buffer (so drawing, shadows and culling are unchanged) and a slot of bone matrices
+//! in one palette buffer. Per frame the CPU only writes the palettes of the entities that need a new pose
+//! ([`Skinner::set_palette`]); one compute dispatch at the start of the frame then writes their skinned positions
+//! and normals into their vertex ranges. When the entity vertex buffer is rebuilt (a mesh was added or removed)
+//! every registered entity is skinned again from its last palette, so none falls back to its rest pose.
+//! Morph targets (blend shapes) are applied in the same pass, in bind space before the bones move the vertex.
+
+use bytemuck::{Pod, Zeroable};
+use glam::Mat4;
+use std::collections::HashMap;
+
+/// A model's bind-space vertex as the skinning shader reads it (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
+pub struct SrcVert {
+    pub pos: [f32; 3],
+    /// snorm8x3, the high byte is copied to the skinned vertex
+    pub normal: u32,
+    /// four bone indices, u16 each
+    pub bones: [u32; 2],
+    /// four weights, unorm16 each
+    pub weights: [u32; 2],
+}
+
+impl SrcVert {
+    pub fn new(pos: [f32; 3], normal: u32, bones: [u16; 4], weights: [f32; 4]) -> Self {
+        let w = weights.map(|x| (x.clamp(0.0, 1.0) * 65535.0).round() as u32);
+        SrcVert {
+            pos,
+            normal,
+            bones: [bones[0] as u32 | (bones[1] as u32) << 16, bones[2] as u32 | (bones[3] as u32) << 16],
+            weights: [w[0] | w[1] << 16, w[2] | w[3] << 16],
+        }
+    }
+}
+
+/// How one morph target moves one vertex in bind space (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
+pub struct MorphGpu {
+    pub target: u32,
+    pub dp: [f32; 3],
+    pub dn: [f32; 3],
+    pub pad: u32,
+}
+
+/// What a model gives the skinner once: its bind-space vertices, and its morph targets (blend shapes): for vertex
+/// v the morphs `morph_ofs[v]..morph_ofs[v + 1]` (empty `morph_ofs`: none), `targets` weights per entity.
+#[derive(Default)]
+pub struct Source {
+    pub verts: Vec<SrcVert>,
+    pub morph_ofs: Vec<u32>,
+    pub morphs: Vec<MorphGpu>,
+    pub targets: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+struct Job {
+    dst: u32,
+    src: u32,
+    count: u32,
+    pal: u32,
+    wg0: u32,
+    /// first of the model's morph offsets, or NONE
+    mofs: u32,
+    /// first of the entity's morph weights
+    mw: u32,
+    pad: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    /// first vertex of the entity's range in the entity vertex buffer, and its first index (the key ranges move by)
+    dst: u32,
+    first_index: u32,
+    src: u32,
+    count: u32,
+    pal: u32,
+    bones: u32,
+    mofs: u32,
+    mw: u32,
+    targets: u32,
+}
+
+/// A model's place in the source buffers.
+#[derive(Clone, Copy)]
+struct ModelSlot {
+    src: u32,
+    count: u32,
+    bones: u32,
+    mofs: u32,
+    targets: u32,
+}
+
+const WG: u32 = 64;
+/// Workgroups per row of a dispatch (rows are added past this).
+const WG_X: u32 = 32_768;
+
+pub struct Skinner {
+    pipeline: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    src_buf: wgpu::Buffer,
+    src_cpu: Vec<SrcVert>,
+    models: HashMap<String, ModelSlot>,
+    src_dirty: bool,
+    mofs_buf: wgpu::Buffer,
+    mofs_cpu: Vec<u32>,
+    morph_buf: wgpu::Buffer,
+    morph_cpu: Vec<MorphGpu>,
+    mw_buf: wgpu::Buffer,
+    mw_cpu: Vec<f32>,
+    mw_free: HashMap<u32, Vec<u32>>,
+    mw_dirty: Option<(usize, usize)>,
+    mw_grown: bool,
+    pal_buf: wgpu::Buffer,
+    pal_cpu: Vec<[[f32; 4]; 4]>,
+    /// free palette slots by bone count
+    pal_free: HashMap<u32, Vec<u32>>,
+    pal_dirty: Option<(usize, usize)>,
+    pal_grown: bool,
+    job_buf: wgpu::Buffer,
+    slots: HashMap<u32, Slot>,
+    pending: Vec<u32>,
+    bind: Option<(wgpu::BindGroup, u64)>,
+    vbuf_gen: u64,
+    /// animated ranges to watch (base vertex -> reach in model units), set by the animation tick
+    pub watch: HashMap<i32, f32>,
+    /// what the last rendered frame saw of them: base vertex -> (inside the main view, distance from the camera)
+    pub seen: HashMap<i32, (bool, f32)>,
+    /// entities skinned by the last dispatch, and their vertices
+    pub last_jobs: usize,
+    pub last_vertices: usize,
+    /// the mesh ranges (first index, base vertex) the last dispatch wrote: their ray tracing BLASes are rebuilt
+    /// after it, in the same encoder (Renderer::render, Rt::entity_vertices_changed)
+    pub last_ranges: Vec<(u32, i32)>,
+}
+
+fn storage(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.max(256).next_multiple_of(256), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+}
+
+impl Skinner {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("skin"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/skin.wgsl").into()) });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("skin"), layout: None, module: &module, entry_point: Some("skin"), compilation_options: Default::default(), cache: None });
+        let params = device.create_buffer(&wgpu::BufferDescriptor { label: Some("skin params"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        Skinner {
+            pipeline,
+            params,
+            src_buf: storage(device, "skin src", 0),
+            src_cpu: vec![],
+            models: HashMap::new(),
+            src_dirty: false,
+            mofs_buf: storage(device, "skin morph offsets", 0),
+            mofs_cpu: vec![],
+            morph_buf: storage(device, "skin morphs", 0),
+            morph_cpu: vec![],
+            mw_buf: storage(device, "skin morph weights", 0),
+            mw_cpu: vec![],
+            mw_free: HashMap::new(),
+            mw_dirty: None,
+            mw_grown: false,
+            pal_buf: storage(device, "skin palette", 0),
+            pal_cpu: vec![],
+            pal_free: HashMap::new(),
+            pal_dirty: None,
+            pal_grown: false,
+            job_buf: storage(device, "skin jobs", 0),
+            slots: HashMap::new(),
+            pending: vec![],
+            bind: None,
+            vbuf_gen: 0,
+            watch: HashMap::new(),
+            seen: HashMap::new(),
+            last_jobs: 0,
+            last_vertices: 0,
+            last_ranges: vec![],
+        }
+    }
+
+    pub fn has(&self, id: u32) -> bool {
+        self.slots.contains_key(&id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Forget every entity (switching to CPU skinning). Model data stays uploaded.
+    pub fn clear(&mut self) {
+        let ids: Vec<u32> = self.slots.keys().copied().collect();
+        for id in ids {
+            self.unregister(id);
+        }
+    }
+
+    /// Start skinning an entity: `model` names the model (its source vertices are uploaded the first time),
+    /// `src` makes them, `range` is the entity's own range of the entity vertex buffer.
+    pub fn register(&mut self, id: u32, model: &str, bones: u32, src: impl FnOnce() -> Source, range: crate::renderer::MeshRange) {
+        self.unregister(id);
+        let m = *self.models.entry(model.to_string()).or_insert_with(|| {
+            let v = src();
+            let base = self.src_cpu.len() as u32;
+            self.src_cpu.extend_from_slice(&v.verts);
+            self.src_dirty = true;
+            let mofs = if v.morph_ofs.len() == v.verts.len() + 1 && !v.morphs.is_empty() {
+                let at = self.mofs_cpu.len() as u32;
+                let first = self.morph_cpu.len() as u32;
+                self.mofs_cpu.extend(v.morph_ofs.iter().map(|o| o + first));
+                self.morph_cpu.extend_from_slice(&v.morphs);
+                at
+            } else {
+                NONE
+            };
+            ModelSlot { src: base, count: v.verts.len() as u32, bones, mofs, targets: if mofs == NONE { 0 } else { v.targets } }
+        });
+        let (sbase, count, bones) = (m.src, m.count, m.bones);
+        let mw = if m.targets == 0 {
+            0
+        } else {
+            match self.mw_free.get_mut(&m.targets).and_then(|v| v.pop()) {
+                Some(p) => p,
+                None => {
+                    let p = self.mw_cpu.len() as u32;
+                    self.mw_cpu.resize(self.mw_cpu.len() + m.targets as usize, 0.0);
+                    self.mw_grown = true;
+                    p
+                }
+            }
+        };
+        let pal = match self.pal_free.get_mut(&bones).and_then(|v| v.pop()) {
+            Some(p) => p,
+            None => {
+                let p = self.pal_cpu.len() as u32;
+                self.pal_cpu.resize(self.pal_cpu.len() + bones as usize, Mat4::IDENTITY.to_cols_array_2d());
+                self.pal_grown = true;
+                p
+            }
+        };
+        self.slots.insert(id, Slot { dst: range.base_vertex.max(0) as u32, first_index: range.first_index, src: sbase, count, pal, bones, mofs: m.mofs, mw, targets: m.targets });
+    }
+
+    pub fn unregister(&mut self, id: u32) {
+        if let Some(s) = self.slots.remove(&id) {
+            self.pal_free.entry(s.bones).or_default().push(s.pal);
+            if s.targets > 0 {
+                self.mw_free.entry(s.targets).or_default().push(s.mw);
+            }
+            self.pending.retain(|p| *p != id);
+        }
+    }
+
+    /// Follow entity ranges that moved when the renderer closed gaps in its buffer (old first index -> new range).
+    pub fn remap(&mut self, moved: &HashMap<u32, crate::renderer::MeshRange>) {
+        for s in self.slots.values_mut() {
+            if let Some(r) = moved.get(&s.first_index) {
+                s.first_index = r.first_index;
+                s.dst = r.base_vertex.max(0) as u32;
+            }
+        }
+    }
+
+    /// The bone matrices (world * inverse bind) of an entity's new pose; it is skinned at the next dispatch.
+    pub fn set_palette(&mut self, id: u32, mats: &[Mat4]) {
+        let Some(s) = self.slots.get(&id) else { return };
+        let (a, n) = (s.pal as usize, (s.bones as usize).min(mats.len()));
+        for (k, m) in mats[..n].iter().enumerate() {
+            self.pal_cpu[a + k] = m.to_cols_array_2d();
+        }
+        self.pal_dirty = Some(match self.pal_dirty {
+            Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
+            None => (a, a + n),
+        });
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+        }
+    }
+
+    /// An entity's morph target weights (one per target of its model); it is skinned at the next dispatch.
+    pub fn set_morph(&mut self, id: u32, weights: &[f32]) {
+        let Some(s) = self.slots.get(&id) else { return };
+        let (a, n) = (s.mw as usize, (s.targets as usize).min(weights.len()));
+        if n == 0 {
+            return;
+        }
+        self.mw_cpu[a..a + n].copy_from_slice(&weights[..n]);
+        self.mw_dirty = Some(match self.mw_dirty {
+            Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
+            None => (a, a + n),
+        });
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+        }
+    }
+
+    /// Skin every entity with a new palette (or all of them when the vertex buffer is new: `vbuf_gen` changed).
+    /// `vbuf` is the entity vertex buffer, which needs STORAGE usage.
+    pub fn dispatch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, vbuf: &wgpu::Buffer, vbuf_gen: u64) {
+        self.last_jobs = 0;
+        self.last_vertices = 0;
+        self.last_ranges.clear();
+        if vbuf_gen != self.vbuf_gen {
+            self.vbuf_gen = vbuf_gen;
+            self.pending = self.slots.keys().copied().collect();
+        }
+        if self.pending.is_empty() || self.slots.is_empty() {
+            return;
+        }
+        let mut rebind = false;
+        if self.src_dirty {
+            self.src_dirty = false;
+            let bytes = std::mem::size_of_val(&self.src_cpu[..]) as u64;
+            if self.src_buf.size() < bytes {
+                self.src_buf = storage(device, "skin src", bytes * 2);
+                rebind = true;
+            }
+            queue.write_buffer(&self.src_buf, 0, bytemuck::cast_slice(&self.src_cpu));
+            for (buf, data, label) in [(&mut self.mofs_buf, bytemuck::cast_slice::<u32, u8>(&self.mofs_cpu), "skin morph offsets"), (&mut self.morph_buf, bytemuck::cast_slice::<MorphGpu, u8>(&self.morph_cpu), "skin morphs")] {
+                if data.is_empty() {
+                    continue;
+                }
+                if buf.size() < data.len() as u64 {
+                    *buf = storage(device, label, data.len() as u64 * 2);
+                    rebind = true;
+                }
+                queue.write_buffer(buf, 0, data);
+            }
+        }
+        if self.mw_grown {
+            self.mw_grown = false;
+            let bytes = std::mem::size_of_val(&self.mw_cpu[..]) as u64;
+            if self.mw_buf.size() < bytes {
+                self.mw_buf = storage(device, "skin morph weights", bytes * 2);
+                rebind = true;
+                self.mw_dirty = Some((0, self.mw_cpu.len()));
+            }
+        }
+        if let Some((lo, hi)) = self.mw_dirty.take() {
+            queue.write_buffer(&self.mw_buf, (lo * 4) as u64, bytemuck::cast_slice(&self.mw_cpu[lo..hi]));
+        }
+        if self.pal_grown {
+            self.pal_grown = false;
+            let bytes = std::mem::size_of_val(&self.pal_cpu[..]) as u64;
+            if self.pal_buf.size() < bytes {
+                self.pal_buf = storage(device, "skin palette", bytes * 2);
+                rebind = true;
+                self.pal_dirty = Some((0, self.pal_cpu.len()));
+            }
+        }
+        if let Some((lo, hi)) = self.pal_dirty.take() {
+            queue.write_buffer(&self.pal_buf, (lo * 64) as u64, bytemuck::cast_slice(&self.pal_cpu[lo..hi]));
+        }
+        // jobs, each with its first workgroup; ranges past the end of the vertex buffer are skipped
+        let vcount = (vbuf.size() / 32) as u32;
+        let mut ids = std::mem::take(&mut self.pending);
+        ids.sort_unstable();
+        let mut jobs = Vec::with_capacity(ids.len());
+        let mut total = 0u32;
+        for id in ids {
+            let Some(s) = self.slots.get(&id) else { continue };
+            if s.count == 0 || s.dst + s.count > vcount {
+                continue;
+            }
+            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, mofs: s.mofs, mw: s.mw, pad: 0 });
+            total += s.count.div_ceil(WG);
+            self.last_vertices += s.count as usize;
+            self.last_ranges.push((s.first_index, s.dst as i32));
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        self.last_jobs = jobs.len();
+        let bytes = std::mem::size_of_val(&jobs[..]) as u64;
+        if self.job_buf.size() < bytes {
+            self.job_buf = storage(device, "skin jobs", bytes * 2);
+            rebind = true;
+        }
+        queue.write_buffer(&self.job_buf, 0, bytemuck::cast_slice(&jobs));
+        let wg_x = total.min(WG_X);
+        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&[jobs.len() as u32, wg_x, total, 0]));
+        let vb_key = self.vbuf_gen;
+        if rebind || self.bind.as_ref().is_none_or(|(_, k)| *k != vb_key) {
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("skin"),
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.src_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.pal_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: self.job_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: vbuf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.params.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: self.mofs_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: self.morph_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: self.mw_buf.as_entire_binding() },
+                ],
+            });
+            self.bind = Some((bg, vb_key));
+        }
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("skin"), timestamp_writes: None });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind.as_ref().unwrap().0, &[]);
+        pass.dispatch_workgroups(wg_x, total.div_ceil(wg_x), 1);
+    }
+
+    /// Record what the main view saw of the watched animated ranges this frame (for animation level of detail).
+    /// `draws` are (base vertex, camera-relative model matrix); `planes` the main view's cull planes.
+    pub fn observe<'a>(&mut self, draws: impl Iterator<Item = (i32, &'a [[f32; 4]; 4])>, planes: &[glam::Vec4]) {
+        self.seen.clear();
+        if self.watch.is_empty() {
+            return;
+        }
+        for (base, m) in draws {
+            let Some(reach) = self.watch.get(&base) else { continue };
+            let c = glam::Vec3::new(m[3][0], m[3][1], m[3][2]);
+            let scale = (0..3).map(|k| glam::Vec3::new(m[k][0], m[k][1], m[k][2]).length()).fold(0.0, f32::max);
+            // (a pose can reach further than the rest pose: half as much again)
+            let r = reach * scale * 1.5 + 0.5;
+            let inside = planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r);
+            self.seen.insert(base, (inside, c.length()));
+        }
+        // watched but not drawn at all (too far, or past the nearest entities the renderer draws): out of view
+        for base in self.watch.keys() {
+            self.seen.entry(*base).or_insert((false, f32::INFINITY));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The skinning shader parses and validates on the CPU (the same front end the renderer uses at start-up), and
+    /// its structs are laid out like the Rust ones.
+    #[test]
+    fn skin_shader_validates() {
+        use wgpu::naga;
+        let src = include_str!("../shaders/skin.wgsl");
+        let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("skin.wgsl: {}", e.emit_to_string(src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("skin.wgsl: {}", e.emit_to_string(src)));
+        let size = |name: &str| module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).map(|(_, t)| t.inner.size(module.to_ctx())).unwrap();
+        assert_eq!(size("Src") as usize, std::mem::size_of::<super::SrcVert>());
+        assert_eq!(size("Job") as usize, std::mem::size_of::<super::Job>());
+        assert_eq!(size("Morph") as usize, std::mem::size_of::<super::MorphGpu>());
+    }
+}

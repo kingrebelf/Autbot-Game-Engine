@@ -62,6 +62,19 @@ pub struct Entity {
     /// Play the clip once and hold its last pose (event animation_finished) instead of looping.
     #[serde(skip_serializing_if = "is_false")]
     pub animation_once: bool,
+    /// Animation graph driving the glTF model instead of `animation`: a graph object, or the name of
+    /// one made with define_anim_graph (replaced by the graph itself when first used). See animgraph.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub anim_graph: serde_json::Value,
+    /// Parameter values of the animation graph ({name: number | bool}).
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub anim_params: serde_json::Map<String, serde_json::Value>,
+    /// Inverse kinematics plants the feet of a humanoid model on the ground under them (ik.rs).
+    #[serde(skip_serializing_if = "is_false")]
+    pub foot_ik: bool,
+    /// Play the clips of another glTF model, retargeted onto this one by humanoid bone map (retarget.rs).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub animation_source: String,
     /// A lamp, torch or other light carried by the entity (see lights.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<crate::lights::EntityLight>,
@@ -134,6 +147,10 @@ impl Default for Entity {
             animation: String::new(),
             animation_speed: 1.0,
             animation_once: false,
+            anim_graph: serde_json::Value::Null,
+            anim_params: serde_json::Map::new(),
+            foot_ik: false,
+            animation_source: String::new(),
             light: None,
             stream: None,
             lifecycle: None,
@@ -148,6 +165,26 @@ impl Entity {
     pub fn rotation_quat(&self) -> Quat {
         let r = self.rotation;
         Quat::from_euler(EulerRot::YXZ, r[0].to_radians(), r[1].to_radians(), r[2].to_radians())
+    }
+
+    /// The shading of the entity's plain materials, from its data (entity.wgsl Ent.shade): `"shading"` is "skin",
+    /// "hair" (or "fur"), "cloth" (or "sheen", "velvet") or "clearcoat" (or "car_paint"); `"shading_strength"`
+    /// scales it (default 1); `"dirt"` 0..1 lays dirt over the entity. Materials of a glTF model with a shading
+    /// model of their own keep theirs.
+    pub fn shade(&self) -> [f32; 4] {
+        let Some(d) = self.data.as_object() else { return [0.0, 0.0, 1.0, 0.0] };
+        let model = match d.get("shading").and_then(|v| v.as_str()).map(|s| s.to_ascii_lowercase()) {
+            Some(s) => match s.as_str() {
+                "skin" => 1.0,
+                "hair" | "fur" => 2.0,
+                "cloth" | "sheen" | "velvet" | "fabric" => 3.0,
+                "clearcoat" | "clear_coat" | "car_paint" | "carpaint" => 4.0,
+                _ => 0.0,
+            },
+            None => 0.0,
+        };
+        let num = |k: &str, def: f64, hi: f64| d.get(k).and_then(|v| v.as_f64()).filter(|x| x.is_finite()).map_or(def, |x| x.clamp(0.0, hi)) as f32;
+        [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), 0.0]
     }
 }
 
@@ -236,7 +273,7 @@ pub fn plane() -> Mesh {
 }
 
 /// Make every triangle wind counter-clockwise when seen from its normal side.
-fn fix_winding(m: &mut Mesh) {
+pub fn fix_winding(m: &mut Mesh) {
     for t in m.indices.chunks_mut(3) {
         let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
@@ -326,11 +363,14 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     }
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
     let mat = prim.material();
-    let blend = mat.alpha_mode() == gltf::material::AlphaMode::Blend;
-    // (without uvs only a see-through material is worth registering, untextured)
+    let shading = gltf_shading(&mat);
+    let hair = shading.shade & 15 == crate::pbr::SHADE_HAIR;
+    // (hair cards are drawn opaque with a dithered cut-out, which TAA smooths, not sorted in the glass pass)
+    let blend = mat.alpha_mode() == gltf::material::AlphaMode::Blend && !hair;
+    // (without uvs only a see-through material, or one with a shading model of its own, is worth registering)
     let uv: Vec<[f32; 2]> = match reader.read_tex_coords(0) {
         Some(t) => t.into_f32().collect(),
-        None if blend => vec![],
+        None if blend || shading.shade != 0 => vec![],
         None => return None,
     };
     let textured = !uv.is_empty();
@@ -366,14 +406,116 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
         emissive: {
             let e = mat.emissive_factor();
             let k = 1.0;
-            [e[0] * k, e[1] * k, e[2] * k, if mat.alpha_mode() == gltf::material::AlphaMode::Mask { mat.alpha_cutoff().unwrap_or(0.5) } else { 0.0 }]
+            // (w: the alpha cut-off; -1 a hair material that was BLEND: cut out by a dither of its alpha)
+            let cut = match mat.alpha_mode() {
+                gltf::material::AlphaMode::Mask => mat.alpha_cutoff().unwrap_or(0.5),
+                gltf::material::AlphaMode::Blend if hair => -1.0,
+                _ => 0.0,
+            };
+            [e[0] * k, e[1] * k, e[2] * k, cut]
         },
         pbr: [pbr.metallic_factor(), pbr.roughness_factor(), normal.as_ref().map_or(1.0, |n| n.scale()), occ.as_ref().map_or(1.0, |o| o.strength())],
         tex: [tex(base_t, Role::Color), tex(normal.map(|n| n.texture()), Role::Normal), tex(mr_t, Role::Data), tex(occ.map(|o| o.texture()), Role::Mask)],
-        tex2: [tex(emis_t, Role::Color), if blend { crate::pbr::F_BLEND } else { 0 }, crate::pbr::NO_TEX, 0],
+        tex2: [tex(emis_t, Role::Color), if blend { crate::pbr::F_BLEND } else { 0 }, crate::pbr::NO_TEX, shading.shade],
+        ext: shading.ext,
+        layer: shading.layer,
+        sheen: shading.sheen,
     };
     let mi = lib.material(&format!("{file}#material{}", mat.index().map_or(-1, |i| i as i64)), m)?;
     Some((mi, uv))
+}
+
+/// A glTF material's shading model (pbr.rs SHADE_*, lighting.wgsl): what it is and its parameters.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shading {
+    pub shade: u32,
+    pub ext: [f32; 4],
+    pub layer: [f32; 4],
+    pub sheen: [f32; 4],
+}
+
+/// The shading model of a glTF material, from its extensions and its name:
+/// - skin: KHR_materials_diffuse_transmission (its colour tints the scattering, its factor the strength), or a name
+///   with "skin" in it; KHR_materials_volume's attenuation colour then sets how far each colour scatters;
+/// - hair: a name with "hair", "fur", "beard", "eyebrow" or "lash" in it, or KHR_materials_anisotropy on a material
+///   that is not a metal (brushed metal keeps the standard model), its rotation turning the strand direction;
+/// - a clear coat: KHR_materials_clearcoat (factor, roughness), or a name with "car_paint", "carpaint" or
+///   "clearcoat" in it;
+/// - a sheen: KHR_materials_sheen (colour, roughness), or a name with "velvet", "fabric" or "cloth" in it.
+///
+/// (The extensions' textures are not read: their factors hold across the material.)
+pub fn gltf_shading(mat: &gltf::Material) -> Shading {
+    use crate::pbr::{HAIR_SPEC, SHADE_COAT, SHADE_HAIR, SHADE_SHEEN, SHADE_SKIN, SKIN_SSS};
+    let name = mat.name().unwrap_or("").to_ascii_lowercase();
+    let has = |w: &[&str]| w.iter().any(|k| name.contains(k));
+    let ext = |k: &str| mat.extension_value(k).filter(|v| v.is_object());
+    let num = |v: Option<&serde_json::Value>, k: &str, def: f32| v.and_then(|v| v.get(k)).and_then(|x| x.as_f64()).map_or(def, |x| x as f32);
+    let rgb = |v: Option<&serde_json::Value>, k: &str, def: [f32; 3]| -> [f32; 3] {
+        match v.and_then(|v| v.get(k)).and_then(|x| x.as_array()) {
+            Some(a) if a.len() >= 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(def[i] as f64).clamp(0.0, 1.0) as f32),
+            _ => def,
+        }
+    };
+    let mut s = Shading::default();
+    let metal = mat.pbr_metallic_roughness().metallic_factor();
+    let base = mat.pbr_metallic_roughness().base_color_factor();
+    let dt = ext("KHR_materials_diffuse_transmission");
+    let aniso = ext("KHR_materials_anisotropy");
+    if dt.is_some_and(|_| num(dt, "diffuseTransmissionFactor", 0.0) > 0.0) || has(&["skin"]) {
+        s.shade = SHADE_SKIN;
+        s.ext = SKIN_SSS;
+        if dt.is_some() {
+            // the colour light comes through in tints how far each colour scatters (red the furthest)
+            let c = rgb(dt, "diffuseTransmissionColorFactor", [1.0; 3]);
+            let mx = c[0].max(c[1]).max(c[2]).max(1e-3);
+            for i in 0..3 {
+                s.ext[i] = (SKIN_SSS[i] * c[i] / mx).max(0.02);
+            }
+            s.ext[3] = num(dt, "diffuseTransmissionFactor", 1.0).clamp(0.0, 1.0);
+        }
+        let vol = ext("KHR_materials_volume");
+        if vol.is_some_and(|v| v.get("attenuationColor").is_some()) {
+            // Beer-Lambert: the colour left after the attenuation distance; a colour that is lost slowly goes further
+            let c = rgb(vol, "attenuationColor", [1.0; 3]);
+            let len = c.map(|x| -1.0 / x.clamp(0.01, 0.999).ln());
+            let mx = len[0].max(len[1]).max(len[2]);
+            for i in 0..3 {
+                s.ext[i] = (SKIN_SSS[0] * len[i] / mx).max(0.02);
+            }
+        }
+    } else if has(&["hair", "fur", "beard", "eyebrow", "lash"]) || aniso.is_some() && metal < 0.5 {
+        s.shade = SHADE_HAIR;
+        s.ext = HAIR_SPEC;
+        if aniso.is_some() {
+            // glTF's anisotropy runs along the texture's u axis, turned by the rotation
+            s.ext[2] = num(aniso, "anisotropyStrength", 1.0).clamp(0.0, 1.0).max(0.2);
+            s.ext[3] = num(aniso, "anisotropyRotation", 0.0) - std::f32::consts::FRAC_PI_2;
+        }
+    }
+    let cc = ext("KHR_materials_clearcoat");
+    if cc.is_some_and(|_| num(cc, "clearcoatFactor", 0.0) > 0.0) {
+        s.shade |= SHADE_COAT;
+        s.layer[0] = num(cc, "clearcoatFactor", 0.0).clamp(0.0, 1.0);
+        s.layer[1] = num(cc, "clearcoatRoughnessFactor", 0.0).clamp(0.0, 1.0);
+    } else if has(&["car_paint", "carpaint", "clearcoat", "clear_coat"]) {
+        s.shade |= SHADE_COAT;
+        s.layer[0] = 1.0;
+        s.layer[1] = 0.03;
+    }
+    let sh = ext("KHR_materials_sheen");
+    let sc = rgb(sh, "sheenColorFactor", [0.0; 3]);
+    if sh.is_some() && sc.iter().any(|c| *c > 0.0) {
+        s.shade |= SHADE_SHEEN;
+        s.sheen = [sc[0], sc[1], sc[2], 0.0];
+        s.layer[2] = num(sh, "sheenRoughnessFactor", 0.0).clamp(0.0, 1.0);
+    } else if sh.is_none() && has(&["velvet", "fabric", "cloth"]) {
+        // (a sheen of the cloth's own colour, lightened)
+        s.shade |= SHADE_SHEEN;
+        let l = |c: f32| (c * 0.5 + 0.25).min(1.0);
+        s.sheen = [l(base[0]), l(base[1]), l(base[2]), 0.0];
+        s.layer[2] = 0.5;
+    }
+    s
 }
 
 /// Colour of each vertex of a primitive: its colour attribute times the material's base colour, times
@@ -473,6 +615,13 @@ impl Entity {
             }
             self.animation.truncate(n);
         }
+        if self.anim_params.len() > 256 {
+            let keep: Vec<String> = self.anim_params.keys().take(256).cloned().collect();
+            self.anim_params.retain(|k, _| keep.contains(k));
+        }
+        if self.animation_source.len() > 1024 {
+            self.animation_source.clear();
+        }
         fix(&mut self.velocity, 0.0, 1.0e5);
         self.density = if self.density.is_finite() { self.density.clamp(0.0, 1.0e6) } else { 0.0 };
         self.mass = if self.mass.is_finite() { self.mass.clamp(0.0, 1.0e15) } else { 0.0 };
@@ -515,7 +664,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, light: Some(Default::default()), parent: 4, hidden: false, stream: Some(false), lifecycle: None, interior: String::new() };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()), parent: 4, hidden: false, stream: Some(false), lifecycle: None, interior: String::new() };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

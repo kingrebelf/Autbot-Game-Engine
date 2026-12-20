@@ -74,6 +74,7 @@ These describe the world. They are saved in scenes.
 | `gravity_scale` | 1 | 0 to 100 | Multiplies all gravity. 1 is what the bodies' masses give. |
 | `player_gravity_scale` | 2 | 0 to 100 | Extra factor on gravity for the walking player. 2 gives a firm jump; 1 is realistic. |
 | `air_drag` | on | | Air slows moving things: terminal velocity when falling, and orbits inside an atmosphere decay. |
+| `foot_ik` | on | | Foot IK for entities with `foot_ik: true`: feet stand on the ground and props, turned to the slope, hips lowered, no sliding ([IK.md](IK.md)). Off turns it off everywhere. |
 | `fog_density` | 0.00005 /m | 0 to 0.01 | Fog density at ground level. |
 | `fog_falloff` | 0.0018 /m | 0 to 1 | How fast fog thins with height. |
 | `weather_regional` | on | | Every place has its own weather from its climate and the clock: deserts mostly clear, rainforest with showers and afternoon storms, fronts drifting east over the temperate lands, grey skies over taiga and tundra with snow in the cold season. The place the camera is in sets `cloud_cover`, `rain` and `snow` every frame, and the clouds everywhere else show their own place's weather (from orbit too). Setting `cloud_cover`, `rain` or `snow` yourself, or a weather preset, turns it off and that weather covers the planet; `weather regional` turns it back on. `get_sky` shows the weather where the camera is. |
@@ -91,6 +92,37 @@ These describe the world. They are saved in scenes.
 | `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |
 | `saturation` | 1.05 | 0 to 3 | Colour saturation. 1 is neutral. |
 | `wind` | 1 | 0 to 10 | Wind strength: vegetation sway, gusts, the sea's chop and whitecaps, the height of the swell (about 0.5 m crest to trough at 1, 4 m at 4 and above) and of the surf on the beaches. |
+
+### Camera and character
+
+Saved in scenes, so a game decides its camera and how its player moves. Details in [CHARACTER.md](CHARACTER.md).
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `view` | `first` | `first`, `third`, `iso`, `top`, `side` | Camera rig: the player's eyes, over the shoulder of the player's character (`1p` / `3p` accepted; `Tab` switches), or the 2.5D views. |
+| `view_distance` | 45 m | 5 to 2,000 | Camera distance in the 2.5D views. |
+| `cam_distance` | 3.4 m | 0.5 to 20 | Third person: head to camera (the mouse wheel changes it). |
+| `cam_height` | 0.95 | 0.2 to 1.6 | Third person: height of the orbit point, as a fraction of the eye height. |
+| `cam_shoulder` | 0.55 m | 0 to 3 | Third person: side offset over the shoulder. |
+| `cam_aim_distance` | 1.9 m | 0.3 to 10 | Third person: camera distance while aiming. |
+| `cam_aim_shoulder` | 0.75 m | 0 to 3 | Third person: side offset while aiming. |
+| `cam_aim_fov` | 50° | 10 to 120 | Third person: field of view while aiming. |
+| `cam_sprint_fov` | 6° | 0 to 30 | Third person: extra field of view at full sprint. |
+| `cam_smoothing` | 0.12 s | 0 to 1 | Third person: how long the camera takes to settle. 0 = rigid. |
+| `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | -89 to 0 / 0 to 89 | Third person: look limits. |
+| `cam_collision` | on | | Third person: pull the camera in when terrain, trunks, rocks or entities block the view of the character. |
+| `char_walk_speed` | 1.7 m/s | 0.1 to 30 | Third person: walking pace (`Alt`, or a lightly pushed stick). |
+| `char_run_speed` | 4.2 m/s | 0.1 to 30 | Third person: default pace. |
+| `char_sprint_speed` | 7 m/s | 0.1 to 40 | Third person: sprint (`Shift`). |
+| `char_crouch_speed` | 1.6 m/s | 0.1 to 20 | Third person: crouched. |
+| `char_accel` / `char_decel` | 18 / 22 m/s² | 0.5 to 200 | Third person: speeding up and slowing down on the ground. |
+| `char_air_control` | 0.25 | 0 to 1 | Third person: steering in the air, as a fraction of `char_accel`. |
+| `char_jump_speed` | 5.6 m/s | 0 to 30 | Third person: upward speed of a jump. |
+| `char_turn_rate` | 720°/s | 30 to 5,000 | Third person: how fast the character turns to face its movement. |
+| `char_coyote_time` | 0.15 s | 0 to 1 | Third person: a jump still works this long after walking off an edge. |
+| `char_jump_buffer` | 0.15 s | 0 to 1 | Third person: a jump pressed this long before landing happens on landing. |
+| `char_slope_limit` | 48° | 5 to 89 | Third person: steepest walkable ground; steeper slides. |
+| `char_crouch_height` | 1.15 m | 0.5 to 1.72 | Third person: eye height crouched. |
 
 ## Quality settings
 
@@ -140,6 +172,11 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `entity_min_pixels` | 1.5 px | 0 to 32 | Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all. |
 | `entity_budget` | 131,072 | 1,024 to 1,048,576 | Most entity instances drawn per frame; past it the largest on screen are kept. |
 | `entity_shadow_pixels` | 3 px | 0 to 64 | Entities smaller than this on screen cast no shadow (casters must also cover `shadow_min_texels` in their cascade). |
+| `cloud_shadows` | true | true / false | The clouds cast shadows that drift with them over the ground, plants, entities and water, and shape the mist's sun shafts. A compute pass marches the clouds towards the sun over 24 km round the camera each frame. Weaker as the sky closes over (overcast already dims the sun). See [RENDERING.md](RENDERING.md#cloud-shadows-and-light-shafts). |
+| `cloud_shadow_resolution` | 512 px | 64 to 2,048 | Texels on a side of the cloud shadow map (512: 47 m a texel). Presets: low 256, medium and high 512, ultra and extreme 1024. |
+| `skin_sss` | true | | Skin shading for materials marked as skin (glTF name *skin*, `KHR_materials_diffuse_transmission`, or entity `data.shading: "skin"`): pre-integrated subsurface scattering reddens terminators and shadow edges on curved parts, two specular lobes, and thin parts (ears) glow red against the sun. Off: plain shading. See [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials). |
+| `hair_shading` | true | | Hair shading for materials marked as hair or fur (glTF name *hair*, *fur*, *beard*, `KHR_materials_anisotropy` on a non-metal, or `data.shading: "hair"`): two shifted highlights along the strands, light through the hair against the sun, and dithered cut-outs that TAA smooths. Off: plain shading and hard cut-outs. |
+| `material_layers` | true | | Clear coat (`KHR_materials_clearcoat`, car paint) and sheen (`KHR_materials_sheen`, velvet and cloth) layers, and an entity's dirt (`data.dirt` 0..1), all reacting to wetness. Off: plain shading. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
@@ -165,6 +202,9 @@ These are personal taste. The player's choice is remembered.
 | `vignette` | 0.25 | 0 to 1 | Darkening towards the corners. |
 | `white_balance` | 0.15 | -1 to 1 | Colour temperature: -1 cool, +1 warm. |
 | `exposure_speed` | 1.5 /s | 0.05 to 20 | How fast the automatic exposure adapts. |
+| `hdr_output` | auto | auto, on, off | HDR output on an HDR display. `auto`: on when the window's surface offers an HDR format (scRGB, else HDR10) and the display is in HDR mode (Windows HDR on); `on`: whenever the surface offers one; `off`: SDR. Screenshots stay SDR. See [RENDERING.md](RENDERING.md#hdr-output). |
+| `hdr_peak_nits` | 1000 | 0 to 10,000 | The brightest the picture gets on an HDR display (sun, glints, sunlit cloud). 0 = the peak the display reports (Windows), else 1000. |
+| `hdr_paper_white` | 200 | 0 to 1,000 | Brightness of white (paper, menus, HUD text) on an HDR display; the picture below it is as in SDR. 0 = the system's SDR content brightness (Windows), else 200. |
 | `vsync` | false | | Sync to the display refresh rate. **Takes effect after a restart.** |
 | `hud` | true | | Show the stats HUD (`F3`). |
 | `volume` | 0.8 | 0 to 1 | Master volume. 0 is silent. |

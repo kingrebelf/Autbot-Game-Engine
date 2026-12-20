@@ -4,6 +4,73 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Third person: a character and an over-the-shoulder camera
+- `Tab` (or `R3`, console `view 3p`, setting `view: "third"`) shows the player's character from behind the shoulder.
+  First person stays the default; a game picks third person in its scene, and the choice is saved with scenes and
+  save games (`view` is now a world setting).
+- The camera is a spring arm: it orbits with the mouse or right stick within pitch limits, settles with critically
+  damped springs (the same at any frame rate, no jitter at speed), pulls in at once when the ground, a tree trunk, a
+  rock or an entity gets between it and the character and eases back out, and never sits under the ground or astride
+  the water surface. Hold the right mouse button (`LT`) to aim: closer, over the shoulder, narrower view, the character
+  faces where you look. `Q` swaps shoulders, the mouse wheel zooms, sprinting widens the view slightly.
+- The character moves relative to the camera and turns to face its way: jog by default, `Shift` sprints, `Alt` walks,
+  `Ctrl`/`C` crouches; acceleration curves, jumps with coyote time and a jump buffer, a slope limit with sliding, and
+  ground snapping on the way down. Swimming, flying and vehicles work as before (getting out of a car puts the
+  character beside the driver's door).
+- The body is a mannequin built in code with procedural walk, run, crouch, jump, fall, land, swim and aim poses, or
+  a game's own glTF model: `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall, land,
+  crouch_idle, crouch_walk, swim, aim}}` with fallbacks for missing clips and playback matched to the ground speed.
+- New actions `sprint`, `walk`, `aim`, `toggle_view`, `shoulder_swap` (the left stick press moved from `run` to
+  `sprint`); new `cam_*` and `char_*` settings; new tools `set_player_character` and `character_state`; `get_state`
+  has `character`; `set_input` and `play_test` take `sprint`, `walk` and `aim`. See [docs/CHARACTER.md](docs/CHARACTER.md).
+- A glTF player body with an idle and a walk or run clip is driven by a default locomotion animation graph through
+  the parameters `speed`, `direction`, `grounded`, `crouch`, `aim` and `state` (feet in step between walk, run and
+  sprint); other models keep clips by name. The body plants its feet with `foot_ik`.
+- `screenshot` and `autbot shot` save `.jpg` files again (the image was RGBA, which JPEG cannot hold).
+
+### Characters keep their feet on the ground: IK and retargeting
+- `foot_ik: true` on an animated humanoid plants its feet on the ground and on props under them: each foot follows
+  the height and slope of the terrain or the entity collider below it, the pelvis comes down so the lower foot
+  reaches, feet lock in place while the clip has them down (no foot sliding), and it all blends smoothly. The
+  setting `foot_ik` turns it off everywhere.
+- `set_ik_target {id, chain, target | entity + offset, weight, blend_time, pole?}` puts a hand, a foot or any bone
+  chain on a point or an entity (followed every frame), or makes the head look at it, turning spine, neck, head and
+  eyes within limits; `clear_ik_target` lets go; `ik_state` shows contacts, locks, pelvis offset and reach errors.
+- Solvers: analytic two-bone IK with a pole vector and a soft limit near full extension, FABRIK for chains of any
+  length with joint limits, look-at with weight spread over the spine.
+- `humanoid_map {id | mesh}` shows which bone plays hips, spine, neck, head, arms, legs, feet, toes and eyes, detected
+  from Mixamo, Unreal/Quaternius, Blender/Rigify, VRM and numbered (CesiumMan) names; override with
+  `data.humanoid_map` or a `<model>.humanoid.json` file.
+- Retargeting: `animation_source: "other.glb"` plays another humanoid model's clips on an entity, and
+  `retarget_animation {from, to, clips?, out?}` writes them into a copy of the target model. Rotations carry over
+  relative to each rest pose (different bind orientations and T- or A-poses work), the hips' movement is scaled by
+  hip height, and the target keeps its own bone lengths. See [docs/IK.md](docs/IK.md).
+
+### Animation graphs
+- glTF characters can be driven by an animation graph written in JSON: state machines (transitions on float, bool and
+  trigger parameters, exit time, cross-fade duration and curve, any-state transitions, priority, nested machines),
+  1D and 2D blend spaces (cartesian or directional) whose clips stay in phase, layers with bone masks ("upper body from
+  spine_01"), additive poses, root motion (applied to the entity or reported in place) and named events at clip times
+  that fire once per loop and only from the dominant clip.
+- New tools `define_anim_graph`, `set_anim_graph`, `set_anim_param` and `anim_graph_state`; entity fields
+  `anim_graph` and `anim_params`, saved with scenes and save games; agent event `anim_event`. Errors point at the
+  bad value in the JSON with a "did you mean".
+- Scripts: `set_anim_param`, `anim_trigger`, `get_anim_param`, `anim_state`, `anim_events`, `anim_root_motion`.
+- The plain `animation` clip and `play_animation` work as before. See docs/ANIMATION_GRAPHS.md.
+
+### Crowds of animated characters: GPU skinning
+- Animated glTF characters are skinned by a compute shader instead of on the CPU. The CPU only works out each
+  pose's bone matrices: with 200 CesiumMan characters the animation step fell from 36 ms to about 0.5 ms of CPU a frame.
+- The fixed limit of 400,000 animated vertices is now the setting `animated_vertex_budget` (4 million by default).
+- Animation level of detail: characters beyond `anim_lod_distance` (60 m) or out of view get a new pose every 2nd
+  to 16th frame; clips still advance every frame, so `step` and `animation_state` stay exact.
+- `gpu_skinning: false` goes back to CPU skinning. The HUD shows how many characters are animated and posed.
+- Normals of skinned vertices stay correct under non-uniform bone scale.
+- With ray tracing on, skinned characters cast ray-traced shadows in their current pose: their ray tracing
+  structures are rebuilt right after each skinning dispatch (within a per-frame budget).
+- Blend shapes (glTF morph targets): clips that animate them play, and `set_morph_weights {id, weights:
+  {"smile": 1}}` sets them by hand (facial expressions); `list_animations` and `animation_state` list them.
+
 ### World persistence: lifecycles, catch-up simulation, interior streaming
 
 - Entities can carry a `lifecycle`: a state, when it was entered on the simulation clock, and rules (inline or a
@@ -86,6 +153,44 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
   furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
   walk in.
+### Ray tracing costs less CPU time per frame
+- The plants now have their own top-level acceleration structure, built only when they are laid again (a tile
+  within `rt_distance` streams in or out, or the camera has moved 400 m), instead of every frame with the terrain.
+  The terrain and entities' structure, rebuilt nearly every frame in flight, holds a few hundred instances, and is
+  not rebuilt at all when nothing changed. Both are sized to what they hold (wgpu walks every slot on the CPU at
+  each build). Tiles that change out of reach no longer lay the plants again. The picture is unchanged.
+- New CPU timers in `profile` / `bench`: `rt prepare` (`rt blas setup`, `rt instances`, `rt build record`),
+  `rt total`, `render finish`, `render submit`. `bench` prints the ray tracing counts.
+- Ray tracing now needs a GPU that binds at least two acceleration structures per shader stage (Vulkan and
+  DirectX 12 ray query drivers allow many more).
+### HDR output and cloud shadows
+- **HDR output** (`hdr_output` auto/on/off, `hdr_peak_nits` 1000, `hdr_paper_white` 200): on an HDR display the
+  window is presented as scRGB (Rgba16Float, extended linear sRGB) or else HDR10 (Rgb10a2Unorm, BT.2100 PQ), using
+  wgpu 30's surface colour spaces. The tone curve continues above paper white to the display's peak (the SDR picture
+  is kept below a knee), and menus and HUD text sit at paper white. `auto` turns it on only when the surface offers
+  an HDR format and the display reports HDR mode (re-checked every 2 s); 0 for peak or paper white takes the
+  display's own figures (Windows). Screenshots, the splash and Autbot Studio stay SDR. `get_state` reports
+  `display`. Not yet seen on a real HDR display (see RENDERING.md).
+- **Cloud shadows** (`cloud_shadows`, on; `cloud_shadow_resolution` 512): the clouds cast moving shadows on the
+  ground, plants, entities and water, from a shadow map baked each frame by marching the sky's own clouds towards
+  the sun over 24 km round the camera. The volumetric mist reads it too, so its sun shafts fall through the gaps
+  between clouds. `get_state` reports `cloud_shadows`.
+### Skin, hair and layered materials
+- Skin shading (`skin_sss`, on): pre-integrated subsurface scattering from the surface's curvature (red
+  terminators and shadow edges on noses, ears and lips), two specular lobes, and light through thin parts read from
+  the shadow map's depth, so ears glow red against the sun. For glTF materials with
+  `KHR_materials_diffuse_transmission` (and `KHR_materials_volume`'s attenuation colour) or "skin" in their name.
+- Hair shading (`hair_shading`, on): Kajiya-Kay with Marschner's two shifted highlights along the strands, light
+  through hair against the sun, and alpha cut-outs dithered per frame for TAA (hair `BLEND` materials are drawn
+  opaque that way instead of sorted). For "hair", "fur", "beard" materials and `KHR_materials_anisotropy` on non-metals.
+- Layered materials (`material_layers`, on): `KHR_materials_clearcoat` (a second smooth lobe with its own sky
+  reflection; BeamNG car paint gets one too), `KHR_materials_sheen` (Charlie sheen for velvet and cloth), and an
+  entity dirt layer, all reacting to wetness: dirt turns to mud, wet cloth loses its sheen.
+- Any entity, primitives included, can opt in through its data: `{"shading": "skin" | "hair" | "cloth" |
+  "clearcoat", "shading_strength", "dirt"}`.
+- Test models in `assets/shading/` (a head with ears, hair cards, car paint, velvet), written by
+  `tools/make_shading_assets.py`. See docs/RENDERING.md, "Skin, hair and layered materials".
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,

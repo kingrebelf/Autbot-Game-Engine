@@ -257,6 +257,10 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
+| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `foot_ik` | boolean | no | Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik). |
+| `animation_source` | string | no | Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). "" for the model's own. |
 | `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
 | `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
 | `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
@@ -297,6 +301,10 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
+| `anim_graph` | any | no | Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none. |
+| `anim_params` | object | no | Animation graph parameter values, {name: number \| bool}. |
+| `foot_ik` | boolean | no | Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik). |
+| `animation_source` | string | no | Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). "" for the model's own. |
 | `lifecycle` | any | no | What happens to it over game days: {preset: "storefront", state: "damaged", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets. |
 | `interior` | string | no | Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells). |
 | `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
@@ -469,6 +477,9 @@ Hold movement input like a player. Inputs you leave out are released, so {} stop
 | `run` | boolean | no | Hold run. |
 | `jump` | boolean | no | Hold jump. In water: swim up. |
 | `crouch` | boolean | no | Hold crouch. In water: dive and swim down. |
+| `sprint` | boolean | no | Third person: hold sprint. |
+| `walk` | boolean | no | Third person: hold walk (slow). |
+| `aim` | boolean | no | Third person: hold aim (camera over the shoulder, the character faces where the camera looks). |
 | `actions` | array | no | Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement. |
 
 Returns: `{ok}`
@@ -502,7 +513,7 @@ Scripted play-test: hold inputs for a time, step by step, with fixed time steps,
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `start` | object | no | Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is. |
-| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
+| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, crouch?, sprint?, walk?, aim?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
 | `checks` | array | no | Checks to run at the end (same format as assert_state). |
 | `dt` | number | no | Step length in seconds (default 1/60). Range 0.001 to 0.1. |
 | `sample_hz` | number | no | Path samples per simulated second (default 4). Range 0.1 to 60. |
@@ -2492,7 +2503,19 @@ The clips of a glTF model (by entity id or by file): name and length in seconds.
 | `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
 | `mesh` | string | no | Or the model file itself. |
 
-Returns: `{mesh, clips: [{name, seconds}]}`
+Returns: `{mesh, clips: [{name, seconds}], morph_targets: [names]}`
+
+### `set_morph_weights`
+
+Set morph target (blend shape) weights of an animated glTF entity, such as facial expressions: they override what its clip says until set to null. Targets by name (list_animations) or index.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `weights` | object | yes | {target: weight}: a name or index, and a weight (0 none, 1 full; null gives the target back to the clip), e.g. {"smile": 1, "blink": 0.5}. |
+| `clear` | boolean | no | First give every target back to the clip. |
+
+Returns: `{id, morph_weights: {name: weight}}`
 
 ### `play_animation`
 
@@ -2515,7 +2538,120 @@ What an animated entity is playing: clip, time in it, length, whether it finishe
 | --- | --- | --- | --- |
 | `id` | integer | yes | The entity. |
 
-Returns: `{clip, time, seconds, finished, blending} or null when it has not been animated`
+Returns: `{clip, time, seconds, finished, blending, morph_weights?} or null when it has not been animated`
+
+### `define_anim_graph`
+
+Check an animation graph (state machines, blend spaces, layers with bone masks, additive poses, root motion, events; JSON schema in docs/ANIMATION_GRAPHS.md) and keep it under a name for set_anim_graph. Pass mesh (or id) to check clip and bone names against a model too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Name to keep it under. |
+| `graph` | object | yes | The graph: {params, node \| layers, root_motion?, events?}. |
+| `mesh` | string | no | A .gltf/.glb model to check clip and bone names against. |
+| `id` | integer | no | Or an entity whose model to check against. Minimum 0. |
+
+Returns: `{name, params: [{name, kind}], layers, states, root_motion}`
+
+### `set_anim_graph`
+
+Drive an entity's glTF model with an animation graph (an object, or the name of one from define_anim_graph); null or "" goes back to the plain animation clip. Checked against the model's clips and bones. Stored on the entity (field anim_graph), so scenes and saves keep it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+| `graph` | any | yes | Graph object, a defined graph's name, or null to remove. |
+| `params` | object | no | Parameter values to start with, {name: value}. |
+
+Returns: `{id, params, layers, states, root_motion}`
+
+### `set_anim_param`
+
+Set parameters of an entity's animation graph: one (name, value) or many (params: {name: value}). Floats take numbers, bools true/false; a trigger set to true is used up by the transition it fires.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+| `name` | string | no | Parameter name. |
+| `value` | any | no | Its value (number, or true/false). |
+| `params` | object | no | Several at once: {name: value, ...}. |
+
+Returns: `{id, params: {every parameter: value}}`
+
+### `anim_graph_state`
+
+What an entity's animation graph is doing: current state, every layer's machines (states being blended, weights, normalised times, transition progress), blend weights and clip times, parameters, root motion and events of the last frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. Minimum 0. |
+
+Returns: `{state, params, layers: [...], root_motion: {node, mode, delta, yaw_deg}, events}`
+
+### `set_ik_target`
+
+Reach with a limb of an animated glTF character: put a hand, a foot or any bone chain on a point or on an entity (plus an offset in its frame), or make the head look at it. The weight blends in over blend_time and the target follows a moving entity every frame. Building block for opening doors, holding a wheel, carrying with both hands.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The animated entity. |
+| `chain` | string | yes | hand_l, hand_r, foot_l, foot_r, head (look at the target), or the name of any bone: the chain then runs from `root` (default two bones up) to it (two-bone IK for 3 joints, FABRIK for more) |
+| `target` | [number, number, number] | no | Point [x,y,z] in the site frame. Or pass entity. |
+| `entity` | integer | no | Reach for this entity instead of a point. |
+| `offset` | [number, number, number] | no | With entity: offset in the entity's own frame, in its unscaled units (scale applies), e.g. a door handle. |
+| `weight` | number | no | How much of the way to go, 0 to 1 (default 1). Range 0 to 1. |
+| `blend_time` | number | no | Seconds to blend in from the current weight (default 0.3). Range 0 to 60. |
+| `pole` | [number, number, number] | no | Point [x,y,z] the elbow or knee should point towards (default: keep the pose's own bend). |
+| `root` | string | no | For a bone chain: the bone the chain starts from. |
+
+Returns: `{id, chain, targets}`
+
+### `clear_ik_target`
+
+Let go: blend a reach target set by set_ik_target back out (one chain, or all of the entity's).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `chain` | string | no | The chain to release (default: all). |
+| `blend_time` | number | no | Seconds to blend out (default 0.3). Range 0 to 60. |
+
+Returns: `{id, released}`
+
+### `ik_state`
+
+What IK did to an entity last frame: foot contact, locks, ground height and lift under each foot, pelvis offset, and each reach target's weight and remaining distance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+
+Returns: `{id, foot_ik, feet: {pelvis_offset, feet: {left, right}}, targets}`
+
+### `humanoid_map`
+
+Which bone of a glTF model plays each humanoid bone (hips, spine, chest, neck, head, arms, legs, feet, toes, eyes), detected from the bone names (Mixamo, Unreal/Quaternius, Blender/Rigify, VRM, CesiumMan-style numbered chains). Overrides: the entity's data.humanoid_map {bone: node name}, or a file <model>.humanoid.json beside the model. Foot IK, reach targets and retargeting use it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | An entity whose mesh is a .gltf/.glb model. |
+| `mesh` | string | no | Or the model file itself. |
+| `override` | any | no | Try overrides without saving them: {bone: node name or index, ...} (null removes a bone). |
+
+Returns: `{mesh, convention, humanoid, legs, arms, bones: {hips: name, ...}, missing, forward, leg_length, nodes}`
+
+### `retarget_animation`
+
+Retarget clips from one humanoid glTF model onto another (rotations relative to each rest pose, hip movement scaled by hip height, the target keeps its bone lengths). With out, writes a copy of the target model with the clips added (.glb stays .glb; a .gltf gets an embedded buffer and must be written to its own folder). Without out, keeps them in memory. Either way an entity with mesh `to` and animation_source `from` plays them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | yes | The model whose clips to take (.gltf/.glb). |
+| `to` | string | yes | The model to put them on (.gltf/.glb). |
+| `clips` | array | no | Clip names to take (default: all). |
+| `out` | string | no | Write the target model with the retargeted clips here (.glb or .gltf). |
+
+Returns: `{from, to, clips: [{name, seconds}], out?, scale, bones}`
 
 ## particles
 
@@ -4753,4 +4889,30 @@ Move the simulation clock on by days and/or hours at once (sky, orbits, seasons 
 | `hours` | number | no | Hours to skip (added to days). Range 0 to 87600. |
 
 Returns: `{skipped_days, day, time_of_day, now_day}`
+
+## character
+
+### `set_player_character`
+
+Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model "mannequin" (or "") is the built-in body. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `model` | string | no | Path to a .gltf/.glb file, or "mannequin". |
+| `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
+| `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
+| `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
+| `yaw_offset` | number | no | Degrees added to the model's heading (glTF faces +Z; 180 for a model facing -Z). |
+| `offset` | number | no | Metres to raise (or lower) the model so its feet meet the ground. Range -10 to 10. |
+| `color` | [number, number, number] | no | Colour multiplier [r, g, b] (1,1,1 = the model's own). |
+
+Returns: `{model, scale, clips: {slot: resolved clip or null}, available_clips, warnings}`
+
+### `character_state`
+
+The camera mode (view) and the player's character: grounded, speed, vertical speed, stance (stand/crouch), action (the animation slot: idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim), aiming, sliding, facing, model and clip, and the third-person camera (distance, shoulder, blocked, fov). get_state has the same under 'character'.
+
+No parameters.
+
+Returns: `{view, camera, character: {active, visible, grounded, speed, stance, action, ...}}`
 

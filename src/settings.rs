@@ -49,6 +49,8 @@ pub struct Settings {
     pub player_gravity_scale: f32,
     /// Air and water slow moving things down (terminal velocity, decaying low orbits).
     pub air_drag: bool,
+    /// master switch for foot IK on entities with foot_ik (ik.rs)
+    pub foot_ik: bool,
     pub fog_density: f32,
     pub fog_falloff: f32,
     /// How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus, 1 overcast.
@@ -108,6 +110,54 @@ pub struct Settings {
     pub view: String,
     /// How far the camera stands from the player in the 2.5D views, metres.
     pub view_distance: f32,
+    /// Third person: distance from the character's head back to the camera.
+    pub cam_distance: f32,
+    /// Third person: height of the point the camera orbits, as a fraction of the character's eye height (crouching lowers it).
+    pub cam_height: f32,
+    /// Third person: how far to the side of the head the camera sits (the shoulder_swap action picks the side).
+    pub cam_shoulder: f32,
+    /// Third person: camera distance while aiming.
+    pub cam_aim_distance: f32,
+    /// Third person: shoulder offset while aiming.
+    pub cam_aim_shoulder: f32,
+    /// Third person: vertical field of view while aiming (fov otherwise).
+    pub cam_aim_fov: f32,
+    /// Third person: extra field of view at full sprint (0 = off).
+    pub cam_sprint_fov: f32,
+    /// Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid.
+    pub cam_smoothing: f32,
+    /// Third person: lowest the camera can look (negative is down).
+    pub cam_pitch_min: f32,
+    /// Third person: highest the camera can look.
+    pub cam_pitch_max: f32,
+    /// Third person: walking pace (the walk action, or a lightly pushed stick).
+    pub char_walk_speed: f32,
+    /// Third person: the default pace with the stick pushed fully.
+    pub char_run_speed: f32,
+    /// Third person: sprint (the sprint or run action).
+    pub char_sprint_speed: f32,
+    /// Third person: moving crouched.
+    pub char_crouch_speed: f32,
+    /// Third person: how fast the character speeds up on the ground.
+    pub char_accel: f32,
+    /// Third person: how fast the character slows down and stops on the ground.
+    pub char_decel: f32,
+    /// Third person: steering in the air as a fraction of char_accel.
+    pub char_air_control: f32,
+    /// Third person: upward speed of a jump (with player_gravity_scale 2 about 0.8 m high).
+    pub char_jump_speed: f32,
+    /// Third person: how fast the character turns to face where it moves.
+    pub char_turn_rate: f32,
+    /// Third person: a jump still works this long after walking off an edge.
+    pub char_coyote_time: f32,
+    /// Third person: a jump pressed this long before landing happens on landing.
+    pub char_jump_buffer: f32,
+    /// Third person: steepest walkable ground; steeper slopes slide the character down.
+    pub char_slope_limit: f32,
+    /// Third person: eye height when crouched (the capsule shrinks with it).
+    pub char_crouch_height: f32,
+    /// Third person: pull the camera in when terrain, trees, rocks or entities block the view of the character.
+    pub cam_collision: bool,
     /// -1 cool .. +1 warm.
     pub white_balance: f32,
     /// Temporal anti-aliasing.
@@ -140,6 +190,14 @@ pub struct Settings {
     /// See-through glass with refraction (car windows, bus shelters, glTF BLEND materials) in a pass after the
     /// opaque scene; off draws them as before (dark mirrors).
     pub glass_refraction: bool,
+    /// Skin shading model (lighting.wgsl skin_diffuse): pre-integrated subsurface scattering and light through thin
+    /// parts against the sun, for materials marked as skin.
+    pub skin_sss: bool,
+    /// Hair shading model (lighting.wgsl hair_spec): two shifted highlights along the strands and dithered cut-outs,
+    /// for materials marked as hair or fur.
+    pub hair_shading: bool,
+    /// Clear coat (car paint) and sheen (cloth) layers of materials that have them (lighting.wgsl lit_layers).
+    pub material_layers: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -171,12 +229,29 @@ pub struct Settings {
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
+    // animation
+    /// Most vertices all animated glTF entities may have together (each holds its own copy on the GPU).
+    pub animated_vertex_budget: u32,
+    /// Skin animated entities with a compute shader (off: on the CPU, the old way).
+    pub gpu_skinning: bool,
+    /// Animated entities farther than this (metres) get a new pose less often; 0 = every frame.
+    pub anim_lod_distance: f32,
     /// How a frame rendered below the window's resolution reaches it: one of `UPSCALERS`.
     /// "taau" resolves the temporal history at the window's size, "dlss" hands the frame to NVIDIA DLSS
     /// (builds with the `dlss` feature on Vulkan; otherwise TAAU), "off" stretches the picture.
     pub upscaler: String,
     /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
     pub rt_denoise: bool,
+    /// The clouds cast moving shadows on the ground, plants, entities, water and the mist (cloudshadow.rs).
+    pub cloud_shadows: bool,
+    /// Texels on a side of the cloud shadow map (it covers 24 km round the camera).
+    pub cloud_shadow_resolution: u32,
+    /// HDR output to the window: one of `HDR_OUTPUTS`. "auto" uses HDR when the display offers it and is in HDR mode.
+    pub hdr_output: String,
+    /// The brightest the picture gets on an HDR display (nits; 0 = what the display reports).
+    pub hdr_peak_nits: f32,
+    /// How bright white paper, menus and HUD text are on an HDR display (nits; 0 = the system's SDR white level).
+    pub hdr_paper_white: f32,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -220,6 +295,7 @@ impl Default for Settings {
             gravity_scale: 1.0,
             player_gravity_scale: 2.0,
             air_drag: true,
+            foot_ik: true,
             fog_density: 0.00005,
             fog_falloff: 0.0018,
             cloud_cover: 0.35,
@@ -252,6 +328,30 @@ impl Default for Settings {
             style: "photoreal".into(),
             view: "first".into(),
             view_distance: 45.0,
+            cam_distance: 3.4,
+            cam_height: 0.95,
+            cam_shoulder: 0.55,
+            cam_aim_distance: 1.9,
+            cam_aim_shoulder: 0.75,
+            cam_aim_fov: 50.0,
+            cam_sprint_fov: 6.0,
+            cam_smoothing: 0.12,
+            cam_pitch_min: -70.0,
+            cam_pitch_max: 60.0,
+            char_walk_speed: 1.7,
+            char_run_speed: 4.2,
+            char_sprint_speed: 7.0,
+            char_crouch_speed: 1.6,
+            char_accel: 18.0,
+            char_decel: 22.0,
+            char_air_control: 0.25,
+            char_jump_speed: 5.6,
+            char_turn_rate: 720.0,
+            char_coyote_time: 0.15,
+            char_jump_buffer: 0.15,
+            char_slope_limit: 48.0,
+            char_crouch_height: 1.15,
+            cam_collision: true,
             white_balance: 0.15,
             taa: true,
             raytracing: true,
@@ -267,6 +367,9 @@ impl Default for Settings {
             texture_compression: true,
             texture_streaming: true,
             glass_refraction: true,
+            skin_sss: true,
+            hair_shading: true,
+            material_layers: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -283,8 +386,16 @@ impl Default for Settings {
             entity_shadow_pixels: 3.0,
             depth_prepass_lods: 3,
             render_scale: 1.0,
+            animated_vertex_budget: 4_000_000,
+            gpu_skinning: true,
+            anim_lod_distance: 60.0,
             upscaler: "taau".into(),
             rt_denoise: true,
+            cloud_shadows: true,
+            cloud_shadow_resolution: 512,
+            hdr_output: "auto".into(),
+            hdr_peak_nits: 1000.0,
+            hdr_paper_white: 200.0,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -337,6 +448,11 @@ impl Settings {
             "high" => 2048.0,
             "ultra" => 4096.0,
             _ => 8192.0,
+        };
+        self.cloud_shadow_resolution = match name {
+            "low" => 256,
+            "medium" | "high" => 512,
+            _ => 1024,
         };
         self.max_lights = match name {
             "low" => 512.0,
@@ -459,6 +575,10 @@ impl Settings {
         if !map.contains_key(key) {
             return Err(format!("unknown setting '{key}'"));
         }
+        let value = match (key, value.as_str()) {
+            ("view", Some(v)) => serde_json::Value::String(view_alias(v).to_string()),
+            _ => value,
+        };
         map.insert(key.to_string(), value);
         let t: Settings = serde_json::from_value(obj).map_err(|e| format!("bad value for {key}: {e}"))?;
         if !STYLES.contains(&t.style.as_str()) {
@@ -469,6 +589,9 @@ impl Settings {
         }
         if !UPSCALERS.contains(&t.upscaler.as_str()) {
             return Err(format!("no upscaler called '{}' (choices: {})", t.upscaler, UPSCALERS.join(", ")));
+        }
+        if !HDR_OUTPUTS.contains(&t.hdr_output.as_str()) {
+            return Err(format!("no hdr_output called '{}' (choices: {})", t.hdr_output, HDR_OUTPUTS.join(", ")));
         }
         *self = t;
         Ok(())
@@ -545,6 +668,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gravity_scale", 0.0, 100.0, "x", Scope::World, "Multiplier on all gravity. 1 = what the masses of the bodies give."),
     info("player_gravity_scale", 0.0, 100.0, "x", Scope::World, "Extra multiplier on gravity for the walking player: 2 gives firm arcade jumps (default), 1 is realistic."),
     info("air_drag", 0.0, 1.0, "", Scope::World, "Air and water slow moving things down: terminal velocity when falling, low orbits decay. false = no drag from air (water still resists)."),
+    info("foot_ik", 0.0, 1.0, "", Scope::World, "Foot IK for entities that ask for it (entity field foot_ik): feet stand on the ground and props under them, turned to the slope, hips lowered, no foot sliding. false turns it off everywhere."),
     info("fog_density", 0.0, 0.01, "1/m", Scope::World, "Fog density at ground level."),
     info("fog_falloff", 0.0, 1.0, "1/m", Scope::World, "How fast fog thins with height."),
     info("cloud_cover", 0.0, 1.0, "", Scope::World, "How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light."),
@@ -573,7 +697,31 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("sharpen", 0.0, 1.0, "x", Scope::Display, "Sharpening after anti-aliasing."),
     info("vignette", 0.0, 1.0, "x", Scope::Display, "Darkening towards the corners."),
     info("exposure_speed", 0.05, 20.0, "1/s", Scope::Display, "How fast the automatic exposure adapts."),
-    info("view", 0.0, 0.0, "", Scope::Display, "Camera rig: \"first\" (the player's eyes, default), \"iso\" (2.5D, looking down at an angle from behind the player), \"top\" (straight down) or \"side\" (side-scroller). Mouse and movement keys work as before."),
+    info("view", 0.0, 0.0, "", Scope::World, "Camera rig: \"first\" (the player's eyes, default), \"third\" (over the shoulder of the player's character: see docs/CHARACTER.md; \"1p\" and \"3p\" are accepted too), \"iso\" (2.5D, looking down at an angle from behind the player), \"top\" (straight down) or \"side\" (side-scroller). Saved with scenes and save games, so a game picks its camera. Mouse and movement keys work as before."),
+    info("cam_distance", 0.5, 20.0, "m", Scope::World, "Third person: distance from the character's head back to the camera."),
+    info("cam_height", 0.2, 1.6, "x", Scope::World, "Third person: height of the point the camera orbits, as a fraction of the character's eye height (crouching lowers it)."),
+    info("cam_shoulder", 0.0, 3.0, "m", Scope::World, "Third person: how far to the side of the head the camera sits (the shoulder_swap action picks the side)."),
+    info("cam_aim_distance", 0.3, 10.0, "m", Scope::World, "Third person: camera distance while aiming."),
+    info("cam_aim_shoulder", 0.0, 3.0, "m", Scope::World, "Third person: shoulder offset while aiming."),
+    info("cam_aim_fov", 10.0, 120.0, "deg", Scope::World, "Third person: vertical field of view while aiming (fov otherwise)."),
+    info("cam_sprint_fov", 0.0, 30.0, "deg", Scope::World, "Third person: extra field of view at full sprint (0 = off)."),
+    info("cam_smoothing", 0.0, 1.0, "s", Scope::World, "Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid."),
+    info("cam_pitch_min", -89.0, 0.0, "deg", Scope::World, "Third person: lowest the camera can look (negative is down)."),
+    info("cam_pitch_max", 0.0, 89.0, "deg", Scope::World, "Third person: highest the camera can look."),
+    info("char_walk_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: walking pace (the walk action, or a lightly pushed stick)."),
+    info("char_run_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: the default pace with the stick pushed fully."),
+    info("char_sprint_speed", 0.1, 40.0, "m/s", Scope::World, "Third person: sprint (the sprint or run action)."),
+    info("char_crouch_speed", 0.1, 20.0, "m/s", Scope::World, "Third person: moving crouched."),
+    info("char_accel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character speeds up on the ground."),
+    info("char_decel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character slows down and stops on the ground."),
+    info("char_air_control", 0.0, 1.0, "x", Scope::World, "Third person: steering in the air as a fraction of char_accel."),
+    info("char_jump_speed", 0.0, 30.0, "m/s", Scope::World, "Third person: upward speed of a jump (with player_gravity_scale 2 about 0.8 m high)."),
+    info("char_turn_rate", 30.0, 5000.0, "deg/s", Scope::World, "Third person: how fast the character turns to face where it moves."),
+    info("char_coyote_time", 0.0, 1.0, "s", Scope::World, "Third person: a jump still works this long after walking off an edge."),
+    info("char_jump_buffer", 0.0, 1.0, "s", Scope::World, "Third person: a jump pressed this long before landing happens on landing."),
+    info("char_slope_limit", 5.0, 89.0, "deg", Scope::World, "Third person: steepest walkable ground; steeper slopes slide the character down."),
+    info("char_crouch_height", 0.5, 1.72, "m", Scope::World, "Third person: eye height when crouched (the capsule shrinks with it)."),
+    info("cam_collision", 0.0, 1.0, "", Scope::World, "Third person: pull the camera in when terrain, tree trunks, rocks or entities get between it and the character, and ease back out after."),
     info("view_distance", 5.0, 2000.0, "m", Scope::Display, "Distance from the camera to the player in the iso, top and side views."),
     info("tonemap", 0.0, 0.0, "", Scope::Display, "Tone curve: \"agx\" (filmic, default) or \"aces\"."),
     info("style", 0.0, 0.0, "", Scope::Display, "Art style of the whole picture: \"photoreal\" (default), \"toon\", \"lowpoly\", \"pixel\", \"sketch\" or \"painterly\". The world stays the same; only how it is drawn changes."),
@@ -590,6 +738,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
     info("texture_compression", 0.0, 1.0, "", Scope::Quality, "Block-compress the textures of models and vehicles where the GPU takes BC formats (desktop GPUs): colour maps to BC7, normal maps to BC5, one-channel maps to BC4, a quarter to an eighth of the memory of RGBA8 (an 8K map with its mips is about 85 MB instead of 341 MB). DDS files in a BC format go up as they are. Encoded textures are kept in cache/pbr/ so the next load is instant. Changing it reloads them."),
     info("texture_streaming", 0.0, 1.0, "", Scope::Quality, "Stream the mip levels of model textures: every texture gets its small levels (256 px and below) first, then larger levels a level at a time, the models largest on screen first; within texture_budget the top levels of textures not seen for a while are dropped first. false = each texture's levels go up all at once."),
+    info("skin_sss", 0.0, 1.0, "", Scope::Quality, "Skin shading for materials marked as skin (glTF material named *skin*, KHR_materials_diffuse_transmission, or an entity with data {\"shading\": \"skin\"}): light scatters under the skin, so the terminator and shadow edges glow red on curved parts (nose, ears, lips), with two specular lobes, and thin parts (ears, fingers) glow red when the sun is behind them. Off: plain shading."),
+    info("hair_shading", 0.0, 1.0, "", Scope::Quality, "Hair shading for materials marked as hair or fur (glTF material named *hair*, *fur* or *beard*, KHR_materials_anisotropy, or data {\"shading\": \"hair\"}): two highlights along the strands (a white one shifted to the tip, a coloured broader one to the root), light through the hair against the sun, and dithered cut-out edges that TAA smooths. Off: plain shading and hard cut-outs."),
+    info("material_layers", 0.0, 1.0, "", Scope::Quality, "Layered materials: a clear coat (KHR_materials_clearcoat, car paint, data {\"shading\": \"clearcoat\"}) with its own sharp reflection over the base, a sheen (KHR_materials_sheen, velvet and cloth, data {\"shading\": \"cloth\"}) that lights the rim, and an entity's dirt layer (data {\"dirt\": 0..1}), all reacting to wetness. Off: plain shading."),
     info("glass_refraction", 0.0, 1.0, "", Scope::Quality, "See-through glass: car windows (showing the car's interior and the world behind), bus shelters, lantern glass and glTF materials with alphaMode BLEND are drawn in a pass after the opaque scene, bending what lies behind them by refraction, tinted by the glass's thickness and mirroring the sky by Fresnel. Building windows keep their rooms. Off draws that glass as dark mirrors as before."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
@@ -608,7 +759,15 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
+    info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),
+    info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
+    info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
     info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
+    info("cloud_shadows", 0.0, 1.0, "", Scope::Quality, "The clouds cast shadows that drift over the land with them: on the ground, plants, entities, water and the mist, whose sun shafts then fall through the gaps between clouds. A compute pass marches the clouds towards the sun over 24 km round the camera each frame. Weaker as the sky closes over (an overcast sky already dims the sun everywhere)."),
+    info("cloud_shadow_resolution", 64.0, 2048.0, "px", Scope::Quality, "Texels on a side of the cloud shadow map, which covers 24 km round the camera (512: one texel for 47 m). The presets set it (low 256, medium and high 512, ultra and extreme 1024)."),
+    info("hdr_output", 0.0, 0.0, "", Scope::Display, "HDR output on an HDR display: \"auto\" (default: on when the window's surface offers an HDR format and the display is in HDR mode, Windows HDR on), \"on\" (whenever the surface offers an HDR format) or \"off\". The picture is tone mapped to hdr_peak_nits instead of to white, with menus and HUD text at hdr_paper_white. Screenshots stay SDR. get_state shows `display.hdr`."),
+    info("hdr_peak_nits", 0.0, 10000.0, "nits", Scope::Display, "The brightest the picture gets on an HDR display (the sun, its glints, sunlit cloud): about the display's peak brightness. 0 = what the display reports (Windows), else 1000."),
+    info("hdr_paper_white", 0.0, 1000.0, "nits", Scope::Display, "How bright white paper, menus and HUD text are on an HDR display; the rest of the picture keeps its SDR brightness relative to it, with highlights above it up to hdr_peak_nits. 0 = the system's SDR content brightness (Windows), else 200."),
     info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
@@ -755,11 +914,23 @@ pub fn weather_at(days: f64, seed: u32) -> (f32, f32, f32, f32) {
     (cover.max(foggy), rain, fog, wind)
 }
 /// Camera rigs for the `view` setting.
-pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
+pub const VIEWS: &[&str] = &["first", "third", "iso", "top", "side"];
+
+/// The view name for what a person may type: "1p" is "first", "3p" is "third".
+pub fn view_alias(name: &str) -> &str {
+    match name {
+        "1p" | "fp" | "firstperson" | "first_person" => "first",
+        "3p" | "tp" | "thirdperson" | "third_person" => "third",
+        n => n,
+    }
+}
 
 /// Art styles, in the order of the id the shaders see (`G.style.x`).
 /// Ways to bring a frame rendered at `render_scale` up to the window (`Settings::upscaler`).
 pub const UPSCALERS: &[&str] = &["taau", "dlss", "off"];
+
+/// Choices of `Settings::hdr_output`.
+pub const HDR_OUTPUTS: &[&str] = &["auto", "on", "off"];
 
 /// Named render scales (`set_settings {"render_scale": "balanced"}`), the usual upscaler quality modes.
 pub const RENDER_SCALE_PRESETS: &[(&str, f32)] = &[("native", 1.0), ("ultra_quality", 0.77), ("quality", 0.67), ("balanced", 0.58), ("performance", 0.5), ("ultra_performance", 0.33)];

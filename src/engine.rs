@@ -199,6 +199,8 @@ pub struct Engine {
     pub vehicles: crate::vehicle::world::Vehicles,
     /// Cutscenes and the voice director (cinematic/).
     pub cinematic: crate::cinematic::Cinematic,
+    /// The player's character in third person: body, facing, spring-arm camera (character/mod.rs)
+    pub character: crate::character::Character,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -379,6 +381,7 @@ impl Engine {
             anims: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
+            character: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
             lights_drawn: 0,
@@ -512,7 +515,8 @@ impl Engine {
     /// a sea or lake, negative above it, None where there is no water under the camera.
     pub fn camera_water_depth(&self) -> Option<f64> {
         let d = self.body();
-        let eye = self.player.eye();
+        // (in third person the camera stands behind the character)
+        let eye = crate::character::camera(self).map_or(self.player.eye(), |c| c.0);
         if !d.has_water || eye.length_squared() < 1.0 {
             return None;
         }
@@ -539,7 +543,7 @@ impl Engine {
         self.cosmos.find(name).ok_or_else(|| format!("no body called '{name}' (bodies: {})", self.cosmos.bodies.iter().map(|b| b.def.name.clone()).collect::<Vec<_>>().join(", ")))
     }
 
-    fn body_or_home(&self, name: &str) -> usize {
+    pub(crate) fn body_or_home(&self, name: &str) -> usize {
         self.body_index(name).unwrap_or(self.cosmos.home)
     }
 
@@ -878,6 +882,9 @@ impl Engine {
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
+        // third person: the motor, the stance and the camera's pitch limits (character/mod.rs)
+        let input = crate::character::merge_actions(self, input);
+        crate::character::pre_update(self, &input);
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
@@ -912,6 +919,8 @@ impl Engine {
         crate::vehicle::world::step(self, dt as f64);
         crate::roadnet::tools::step(self);
         crate::traffic::world::step(self, dt as f64);
+        // the character's facing, state, camera and body (after the chase camera, which moves the player)
+        crate::character::tick(self, dt, &input);
 
         // scripts
         {
@@ -1225,6 +1234,9 @@ impl Engine {
     /// from the player with a long lens, which is what gives 2.5D its flat look.
     fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
         if let Some(c) = crate::cinematic::camera_override(self) {
+            return c;
+        }
+        if let Some(c) = crate::character::camera(self) {
             return c;
         }
         let p = &self.player;
@@ -1653,7 +1665,7 @@ impl Engine {
                     }
                     let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                     let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } })
+                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
                 })
                 .collect())
         };
@@ -1720,7 +1732,7 @@ impl Engine {
                 let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } });
                 }
             }
         }
@@ -1826,7 +1838,7 @@ impl Engine {
                 let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
                 let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0 + above], params: [0.0, rock[0], rock[1], rock[2]] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0 + above], params: [0.0, rock[0], rock[1], rock[2]], shade: [0.0; 4] } });
             };
             for a in &list {
                 let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
@@ -1857,17 +1869,10 @@ impl Engine {
                 draw(crate::seastacks::block_name(b.variant as usize), b.centre, rot, scale, b.tint, [splash, 0.0, b.temp], b.above);
             }
         }
-        // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
-        if self.settings.view != "first"
-            && let Some(mesh) = self.mesh_for("cylinder")
-            && let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
-                let h = self.player.eye_height + 0.1;
-                let wp = self.player.pos + self.player.up * (h as f64 * 0.5);
-                let rel = (b2r * wp + center).as_vec3();
-                let (ex, eu, ez) = self.sites[fb].axes_at(wp);
-                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::new(0.5, h, 0.5));
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [0.75, 0.12, 0.08, 1.0], params: [0.0; 4] } });
+        // Seen from outside (third person and the 2.5D views) the player has a body: the built-in mannequin
+        // (a glTF body set with set_player_character is an entity, drawn with the others)
+        if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+            crate::character::draw(self, b2r, center, &mut ents);
         }
         extra.truncate(crate::forest::TILE_CAP);
         let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
@@ -1971,6 +1976,7 @@ impl Engine {
                 // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
                 [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
             },
+            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1986,6 +1992,8 @@ impl Engine {
             gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
             // (the renderer fills in x and z, where the GPU ray traces and the history is good)
             denoise: [0.0, 0.1, if s.raytracing && s.rt_denoise { 1.0 } else { 0.0 }, 0.0],
+            // (the renderer bakes the map at this size, or none when the strength is 0)
+            cshadow: crate::cloudshadow::uniform(s.cloud_shadows, s.cloud_shadow_resolution, overcast, atmosphere),
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
@@ -2137,6 +2145,19 @@ impl Engine {
         ))
     }
 
+    /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`).
+    pub fn render_window(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
+        let hud = self.settings.hud;
+        let t = crate::perf::Stopwatch::new();
+        let f = self.build_frame(w, h, hud);
+        self.renderer.perf.cpu("build frame", t.ms());
+        self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
+        self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
+        let t = crate::perf::Stopwatch::new();
+        self.renderer.render_window(&f.as_frame(), out);
+        self.renderer.perf.cpu("render encode", t.ms());
+    }
+
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
         // the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar
         let hud = self.settings.hud && !crate::studio::active(self);
@@ -2196,7 +2217,7 @@ impl Engine {
             && !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-        img.save(&path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
+        crate::agent::save_image(&img, &path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
         let full = std::fs::canonicalize(&path).unwrap_or(path).display().to_string();
         Ok(full.strip_prefix(r"\\?\").map(String::from).unwrap_or(full))
     }
@@ -2275,6 +2296,10 @@ impl Engine {
         let st = &self.renderer.stats;
         lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
         lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        if !self.anims.inst.is_empty() {
+            let gpu = self.renderer.skin.len() > 0;
+            lines.push(format!("animated {}  posed {}  {}k verts  {} skinning", self.anims.inst.len(), self.anims.posed, self.anims.total_vertices / 1000, if gpu { "gpu" } else { "cpu" }));
+        }
         let es = &st.entities;
         if es.select.submitted > 0 {
             lines.push(format!("entities {} of {} kept ({} small, {} over budget)  drawn {} in {} draws  shadows {:?}", es.select.selected, es.select.submitted, es.select.too_small, es.select.over_budget, es.drawn, es.draws, es.drawn_shadow));
@@ -2385,7 +2410,7 @@ impl Engine {
     }
 
     /// Name to store on things placed on the body the player is on ("" for the home planet).
-    fn frame_body_name(&self) -> String {
+    pub(crate) fn frame_body_name(&self) -> String {
         if self.frame_body == self.cosmos.home {
             String::new()
         } else {
@@ -2695,6 +2720,16 @@ impl Engine {
                 Ok(format!("style {name}"))
             }
             "view" => {
+                // ("view toggle" is the toggle_view action: first <-> third person; from the 2.5D views back to first)
+                let toggled;
+                let args: Vec<&str> = match args.first().copied() {
+                    Some("toggle") => {
+                        toggled = if self.settings.view == "first" { "third" } else { "first" };
+                        vec![toggled]
+                    }
+                    Some(a) => std::iter::once(crate::settings::view_alias(a)).chain(args.iter().skip(1).copied()).collect(),
+                    None => vec![],
+                };
                 let Some(name) = args.first().copied() else {
                     return Ok(format!("view {} at {} m (choices: {})", self.settings.view, self.settings.view_distance, crate::settings::VIEWS.join(", ")));
                 };
@@ -2705,6 +2740,7 @@ impl Engine {
                     self.settings.view_distance = d.parse::<f32>().map_err(|_| "the distance must be a number of metres".to_string())?.clamp(5.0, 2000.0);
                 }
                 self.settings.view = name.to_string();
+                self.character.cam.reset();
                 Ok(format!("view {name}"))
             }
             "physics" => {
@@ -2861,6 +2897,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "shoulder" | "character" => crate::character::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
             "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
@@ -2925,8 +2962,9 @@ impl Engine {
             "terrain_edits": self.stamps,
             // every entity, live or unloaded in the world store, by id (the architect's distance-tier proxies and
             // streamed interiors, and the population's resident bodies, are rebuilt at run time, not saved)
-            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
+            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG)).collect::<Vec<_>>(),
             "world": crate::world::save_json(self),
+            "character": crate::character::save(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
@@ -3168,6 +3206,12 @@ impl Engine {
             }
         // a new world store for the scene's entities (the far ones go to it now), and the cells' last visits
         crate::world::after_load(self, v.get("world"), entities_replaced);
+        if let Some(d) = v.get("character") {
+            if let Err(e) = crate::character::load(self, d) {
+                warnings.push(format!("character: {e}"));
+            }
+        }
+        self.character.cam.reset();
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -3295,7 +3339,8 @@ impl Engine {
             "forest_density_here": data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up)),
             "body": {"name": data.name, "radius": data.radius, "gravity": self.gravity_vec(fb, self.player.pos).length(), "sea_level": if data.has_water { json!(data.sea_level) } else { Value::Null },
                      "air_density": crate::physics::air_density(crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64, self.player.pos.length() - data.radius)},
-            "camera": {"underwater": self.camera_underwater(), "water_depth": self.camera_water_depth()},
+            "camera": {"underwater": self.camera_underwater(), "water_depth": self.camera_water_depth(), "view": self.settings.view},
+            "character": crate::character::state_json(self)["character"],
             "sun": {"elevation_deg": sky.sun_dir.dot(dir).clamp(-1.0, 1.0).asin().to_degrees(), "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
             "clock": {"universe_time": self.utime(), "rate": self.clock_rate(), "running": self.clock_rate() != 0.0 && !self.agent.paused,
                       "day_length_s": self.cosmos.clock_day(), "year_s": self.cosmos.year(self.cosmos.home)},
@@ -3306,6 +3351,8 @@ impl Engine {
             "frame_ms": self.frame_ms,
             "gpu": self.renderer.adapter_name,
             "resolution": [self.renderer.width, self.renderer.height],
+            "display": self.renderer.hdr_status.json(&self.settings.hdr_output, self.renderer.hdr.as_ref().map(|h| (h.mode, h.uniform))),
+            "cloud_shadows": {"on": self.renderer.cloud_shadow_resolution() > 0, "resolution": self.renderer.cloud_shadow_resolution(), "area_m": 2.0 * crate::cloudshadow::HALF_SIDE},
             "upscaling": {"render_resolution": self.renderer.internal_size(), "upscaler": self.renderer.upscaler_active, "asked": self.settings.upscaler, "dlss": self.renderer.dlss_status()},
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
@@ -3969,6 +4016,9 @@ impl Engine {
                 self.input.run = p["run"].as_bool().unwrap_or(false);
                 self.input.jump = p["jump"].as_bool().unwrap_or(false);
                 self.input.crouch = p["crouch"].as_bool().unwrap_or(false);
+                self.input.sprint = p["sprint"].as_bool().unwrap_or(false);
+                self.input.walk = p["walk"].as_bool().unwrap_or(false);
+                self.input.aim = p["aim"].as_bool().unwrap_or(false);
                 let mut held = std::collections::HashSet::new();
                 if let Some(list) = p["actions"].as_array() {
                     for a in list {
@@ -4434,7 +4484,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

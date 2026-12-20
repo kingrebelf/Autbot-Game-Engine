@@ -120,6 +120,17 @@ fn shape_collider(e: &Entity) -> ColliderBuilder {
     }
 }
 
+/// Cast a ray straight down at site (x, z) from height `top` through `depth` metres onto an entity's
+/// collider (the shape the physics gives it) standing at `pos`. Returns the height and normal of the hit
+/// (foot IK stands feet on props and other entities with this).
+pub fn ray_down(e: &Entity, pos: DVec3, x: f64, z: f64, top: f64, depth: f64) -> Option<(f64, DVec3)> {
+    let mut c = shape_collider(e).translation(rv(pos)).build();
+    c.set_rotation(rq(quat(e.rotation)));
+    let ray = rp::Ray::new(rv(DVec3::new(x, top, z)), rv(DVec3::NEG_Y));
+    let hit = rapier3d_f64::parry::query::RayCast::cast_ray_and_get_normal(c.shape(), c.position(), &ray, depth, true)?;
+    Some((top - hit.time_of_impact, gv(hit.normal).normalize_or(DVec3::Y)))
+}
+
 fn signature(e: &Entity) -> String {
     format!("{}|{:?}|{}|{}|{}|{:?}|{:?}|{}", e.mesh, e.scale, e.material, e.density, e.mass, e.restitution, e.friction, e.upright)
 }

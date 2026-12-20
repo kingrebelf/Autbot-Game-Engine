@@ -26,7 +26,9 @@ pub const BUILTIN: &[(&str, &[&str], &str)] = &[
     ("back", &["key:s", "key:arrowdown", "pad:ly-"], "walk back"),
     ("left", &["key:a", "key:arrowleft", "pad:lx-"], "step left"),
     ("right", &["key:d", "key:arrowright", "pad:lx+"], "step right"),
-    ("run", &["key:shiftleft", "key:shiftright", "pad:lstick", "pad:lb"], "run; 6x speed when flying"),
+    ("run", &["key:shiftleft", "key:shiftright", "pad:lb"], "run; sprint in third person; 6x speed when flying"),
+    ("sprint", &["pad:lstick"], "sprint in third person (run in first person)"),
+    ("walk", &["key:altleft"], "walk slowly in third person (hold)"),
     ("jump", &["key:space", "pad:south"], "jump, swim up; up when flying"),
     ("crouch", &["key:controlleft", "key:c", "pad:east"], "dive and swim down; down when flying"),
     ("look_left", &["pad:rx-"], "turn left (gamepad)"),
@@ -34,6 +36,9 @@ pub const BUILTIN: &[(&str, &[&str], &str)] = &[
     ("look_up", &["pad:ry+"], "look up (gamepad)"),
     ("look_down", &["pad:ry-"], "look down (gamepad)"),
     ("primary", &["mouse:left", "pad:rt"], "swing the axe"),
+    ("aim", &["mouse:right", "pad:lt"], "aim over the shoulder in third person (hold)"),
+    ("toggle_view", &["key:tab", "pad:rstick"], "switch between first and third person"),
+    ("shoulder_swap", &["key:q", "pad:right"], "third person: move the camera to the other shoulder"),
     ("fly", &["key:f", "pad:north"], "fly on/off"),
     ("noclip", &["key:n"], "noclip on/off"),
     ("console", &["key:backquote", "key:t"], "open the console"),
@@ -70,6 +75,8 @@ pub fn builtin_command(action: &str) -> Option<&'static str> {
         "vehicle_indicator_left" => "carleft",
         "vehicle_indicator_right" => "carright",
         "vehicle_hazards" => "carhazards",
+        "toggle_view" => "view toggle",
+        "shoulder_swap" => "shoulder",
         _ => return None,
     })
 }
@@ -444,9 +451,12 @@ impl InputMap {
             forward: (v("forward") - v("back")).clamp(-1.0, 1.0),
             right: (v("right") - v("left")).clamp(-1.0, 1.0),
             up: jump as i32 as f32 - crouch as i32 as f32,
-            run: self.down("run"),
+            run: self.down("run") || self.down("sprint"),
             jump,
             crouch,
+            sprint: self.down("sprint"),
+            walk: self.down("walk"),
+            aim: self.down("aim"),
         }
     }
 

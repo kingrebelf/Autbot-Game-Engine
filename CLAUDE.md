@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 376 tools. They are available three ways, with the same names and
+You control a running game engine through 388 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -110,10 +110,28 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `vehicle_sound`; `set_footsteps {shoe}`; `set_anim_sounds` times sounds to clips. `audio_state` gives meters,
   placed voices, reverb, dialogue and music in numbers, so you can check sound without ears; `record_audio {path,
   seconds}` writes a `.wav`. See [docs/AUDIO.md](docs/AUDIO.md).
+- **Third person:** `set_settings {view: "third"}` (console `view 3p`, key `Tab`) shows the player's character over the
+  shoulder; first person is the default. `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall,
+  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a built-in
+  mannequin). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
+  `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
-  Textured models keep their colours. See [docs/ANIMATION.md](docs/ANIMATION.md).
+  Textured models keep their colours. Skinning runs on the GPU, so crowds of hundreds of characters are cheap
+  (`animated_vertex_budget`, default 4 million vertices; far and unseen ones are posed less often,
+  `anim_lod_distance`). Blend shapes (morph targets, e.g. faces) play with clips or are set by hand with
+  `set_morph_weights {id, weights: {"smile": 1}}`. See [docs/ANIMATION.md](docs/ANIMATION.md).
+- **Animation graphs:** JSON state machines (conditions on parameters, exit time, cross-fades, any-state, priority,
+  nesting), 1D/2D blend spaces with synced feet, layers with bone masks, additive poses, root motion and events at clip
+  times. `define_anim_graph {name, graph}`, `set_anim_graph {id, graph}`, `set_anim_param {id, name, value | params}`,
+  `anim_graph_state {id}`; entity fields `anim_graph`, `anim_params` (saved with scenes); events `anim_event {id, name}`.
+  Scripts: `set_anim_param`, `anim_trigger`, `anim_state`, `anim_events`, `anim_root_motion`. See [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md).
+- **IK and retargeting:** `foot_ik: true` plants a humanoid's feet on slopes and props (no sliding); `set_ik_target {id, chain:
+  "hand_l"|"hand_r"|"foot_l"|"foot_r"|"head"|<bone>, target | entity + offset, weight, blend_time}` reaches or looks,
+  `clear_ik_target` lets go, `ik_state` shows what it did. `animation_source: "other.glb"` plays another humanoid's
+  clips (retargeted); `retarget_animation {from, to, out?}` writes them into a file; `humanoid_map` shows the bone
+  map (override in `data.humanoid_map`). See [docs/IK.md](docs/IK.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
   sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered), no shadows. `list_lights`,
@@ -369,6 +387,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds) ui_prompt(id,action,text)
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
+    set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
     game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
     item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)

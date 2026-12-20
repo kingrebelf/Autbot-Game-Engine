@@ -144,10 +144,12 @@ under two minutes of flying with `Shift` held.
 | --- | --- |
 | Mouse | look around |
 | W A S D | move |
-| Shift | run on foot; 6x speed when flying |
+| Shift | run on foot (sprint in third person); 6x speed when flying |
 | Space | jump on foot; up when flying |
 | Ctrl or C | down when flying |
-| Mouse wheel | flying speed |
+| Tab | first / third person: your character seen over the shoulder |
+| Right mouse button | third person: aim (hold) |
+| Mouse wheel | flying speed; third-person camera distance |
 | F | fly on / off |
 | N | noclip on / off (fly through everything) |
 | Esc | menu and settings; Esc again resumes |
@@ -208,6 +210,9 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
+| plant characters' feet on slopes, reach for things, play one character's clips on another | [docs/IK.md](docs/IK.md) |
+| play in third person, tune the character controller and camera, give a game its player model | [docs/CHARACTER.md](docs/CHARACTER.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
@@ -235,7 +240,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 376 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 388 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -260,6 +265,8 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading with textured materials, ray-traced sun shadows with a denoiser (soft cascaded shadows without ray tracing), ray-traced light-probe global illumination, up to 4,096 clustered local lights, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts, wet surfaces and reflecting puddles, see-through glass with refraction. |
 | Image | Temporal anti-aliasing and temporal upscaling (or NVIDIA DLSS), bloom, automatic exposure, AgX tone mapping. |
+| Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
+| Animation | glTF skeletons driven by JSON animation graphs: state machines with cross-fades, 1D and 2D blend spaces kept in phase, layers with bone masks, additive poses, root motion and events at clip times, authored by agents and scripts without recompiling. |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
@@ -270,16 +277,23 @@ Two things set it apart:
 ![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
+| Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
 
-Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
+Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-problems).
 
 | | |
 | --- | --- |
+| ![Third person in the forest](docs/images/third_person_forest.jpg) | ![Aiming over the shoulder](docs/images/third_person_aim.jpg) |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
+| ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | |
+
+![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
+
+![GPU-skinned characters and a fox casting ray-traced shadows in their walking pose](docs/images/gpu_skinning_rt_shadows.jpg)
 
 ## Graphics: ray tracing, global illumination, textures, lights and weather
 
@@ -329,11 +343,26 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 
 ![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
 
-Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest, 600 frames): 26.7 ms a frame
-with ray tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is 9.7 ms against 6.0 ms; most of
-the difference is the CPU recording the ray-tracing work, which is the next thing to speed up. Ray tracing is on
-by default where the GPU has it. Not done yet: shadows from local lights, ray-traced reflections beyond puddles,
-DLSS Ray Reconstruction and frame generation, skin and hair shading, HDR display output.
+- **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
+  the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
+  on, the picture goes out as scRGB or HDR10, with highlights up to the display's peak brightness and the
+  interface at paper white (`hdr_output`, `hdr_peak_nits`, `hdr_paper_white`).
+
+![Cloud shadows from the air: before (top) and after (bottom)](docs/images/rendering/cloud_shadows.jpg)
+
+- **Skin, hair, car paint and cloth.** Skin scatters light under its surface, so shadow edges warm and ears glow
+  red against the sun; hair has the two strand highlights of real hair and lets light through; car paint gets a
+  clear coat, cloth a velvet sheen, and dirt turns to mud in the rain. glTF materials opt in by their extensions
+  or names (skin, hair, clearcoat, cloth), and any entity by its data. Settings `skin_sss`, `hair_shading`,
+  `material_layers`.
+
+![Hair lit from behind: before (left) and after (right)](docs/images/rendering/skin_hair.jpg)
+
+Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest): 26.6 ms a frame with ray
+tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is about 10 ms against 6 ms; the rest was the
+CPU recording the ray-tracing work, which has since been cut (plants in their own acceleration structure, rebuilt
+only when they change). Ray tracing is on by default where the GPU has it. Not done yet: shadows from local
+lights, ray-traced reflections beyond puddles, DLSS Ray Reconstruction and frame generation, meshlet geometry.
 
 ## A persistent, streamed world
 
@@ -526,7 +555,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
     src/renderer.rs     wgpu renderer: pipelines and passes
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
-    src/player.rs       first-person controller: walk, fly, noclip, orbit
+    src/player.rs       the player's physics: walk, swim, fly, noclip, orbit
+    src/character/      third-person character: motor, mannequin body, animation adapter (docs/CHARACTER.md)
+    src/camera3p.rs     third-person spring-arm camera
     src/scene.rs        entities, primitive meshes, glTF import
     src/architect/      towns, cities of districts, roads, buildings and interiors by rule; building distance tiers
     src/population/     residents: generation, daily life, perception and reactions, city events

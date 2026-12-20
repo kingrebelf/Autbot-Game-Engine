@@ -578,6 +578,10 @@ pub fn entity_fields() -> Vec<Param> {
         string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
         num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
+        any("anim_graph", "Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none."),
+        obj("anim_params", "Animation graph parameter values, {name: number | bool}."),
+        boolean("foot_ik", "Plant the feet of a humanoid glTF model on the ground and props under them, turned to the slope, with the hips lowered and feet locked while the clip has them down (see humanoid_map; global setting foot_ik)."),
+        string("animation_source", "Play the clips of another humanoid glTF model on this one, retargeted by humanoid bone map (list_animations then lists those clips). \"\" for the model's own."),
         any("lifecycle", "What happens to it over game days: {preset: \"storefront\", state: \"damaged\", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets."),
         string("interior", "Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells)."),
         boolean("stream", "World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream)."),
@@ -771,6 +775,9 @@ fn build() -> Vec<Tool> {
             .param(boolean("run", "Hold run."))
             .param(boolean("jump", "Hold jump. In water: swim up."))
             .param(boolean("crouch", "Hold crouch. In water: dive and swim down."))
+            .param(boolean("sprint", "Third person: hold sprint."))
+            .param(boolean("walk", "Third person: hold walk (slow)."))
+            .param(boolean("aim", "Third person: hold aim (camera over the shoulder, the character faces where the camera looks)."))
             .param(arr("actions", "Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement."))
             .returns("{ok}"),
         Tool::new("wait", "play-testing", "Let the simulation run for N seconds of real time, then reply.")
@@ -785,7 +792,7 @@ fn build() -> Vec<Tool> {
             .run(a::step),
         Tool::new("play_test", "play-testing", "Scripted play-test: hold inputs for a time, step by step, with fixed time steps, then check the outcome. Returns the recorded path, the console output and pass/fail for every check.")
             .param(obj("start", "Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is."))
-            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
+            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, crouch?, sprint?, walk?, aim?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
             .param(arr("checks", "Checks to run at the end (same format as assert_state)."))
             .param(num("dt", "Step length in seconds (default 1/60).").range(0.001, 0.1))
             .param(num("sample_hz", "Path samples per simulated second (default 4).").range(0.1, 60.0))
@@ -1050,6 +1057,9 @@ fn build() -> Vec<Tool> {
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
+    v.extend(crate::animgraph::tools());
+    v.extend(crate::ik::tools());
+    v.extend(crate::retarget::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
     v.extend(crate::gameplay_api::tools());
@@ -1062,6 +1072,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::studio::tools());
     v.extend(crate::cinematic::tools::tools());
     v.extend(crate::world::tools());
+    v.extend(crate::character::tools());
     v
 }
 

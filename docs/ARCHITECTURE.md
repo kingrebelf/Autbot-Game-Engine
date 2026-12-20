@@ -107,6 +107,7 @@ flowchart TB
 | `src/universe.rs` | 1,200 | Universe > Galaxy > StarSystem > Body; the simulation clock's geometry: Kepler orbits, rotations, frames, spheres of influence, bulk properties from any two values, gravity and tide, sun direction, phases and eclipses. |
 | `src/world/` | 1,700 | World streaming: cube-sphere cell keys per body (`cells.rs`), the world store of unloaded entities with its encode/decode/spill thread (`store.rs`), what should be live (`stream.rs`), the per-frame step, tools and saves (`mod.rs`). See [WORLD_STREAMING.md](WORLD_STREAMING.md). |
 | `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
+| `src/animgraph/` | 2,400 | Animation graphs: the JSON definition and its checks (`def.rs`), the runtime of state machines, blend spaces, layers, root motion and events (`eval.rs`), the tools and script functions (`mod.rs`). Each frame it writes an animated entity's local pose to `anim::Inst::pose`, which skinning reads. See [ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md). |
 | `src/placement.rs`, `src/validate.rs` | 2,800 | Entity bounds (oriented boxes from primitives and mesh bounds), the placement rule table (`rules/placement.json`), a spatial grid of entity boxes with ray casts, the resting-pose solver (`place_on_surface`), the world validator and its fixes (`validate_world`, `fix_world`). Pure over a `Ground` trait, so unit-tested without the engine. See [PLACEMENT.md](PLACEMENT.md). |
 | `src/builds.rs` | 560 | Build captures (views and frame times in `builds/<label>/`) and comparisons: RMSE, SSIM, diff heatmaps, frame-time regressions. See [BUILDS.md](BUILDS.md). |
 | `src/destruction.rs` | 1,220 | Destruction profiles, the wood toughness model, per-tree change records applied to generated tiles (`Forest::edits`), felling physics, loose slots for falling trees, the destruction tools, console commands and saves. See [DESTRUCTION.md](DESTRUCTION.md). |
@@ -126,6 +127,8 @@ flowchart TB
 | `src/postfx.rs` | 270 | The post-processing chain and its history targets. |
 | `src/perf.rs` | 300 | GPU timestamp queries per stage and CPU timings. |
 | `src/player.rs` | 720 | First-person controller on a sphere: walking, wading, swimming and diving, flying, free fall and orbit under the bodies' gravity, air and water drag. |
+| `src/character/` | 1550 | Third-person character (docs/CHARACTER.md): the locomotion motor `player.rs` runs when the view is third person (curves, sprint, crouch, coyote time, jump buffer, slopes, ground snap), the procedural mannequin body, `drive_animation` (the one adapter to the animation system), the body entity, tools and scene save/load. |
+| `src/camera3p.rs` | 330 | Third-person spring-arm camera: critically damped springs, collision pull-in along the boom, aim mode. |
 | `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
 | `src/sceneedit/` | 2,100 | Scene editing tools (category `editor`): parent/child links that children follow (`xform.rs`), the shared selection, gizmo transforms, duplication, prefabs (`prefab.rs`), hot reload by polling file times (`hotreload.rs`). Runs each frame from `agent::tick`. See SCENE_EDITING.md. |
 
