@@ -748,7 +748,7 @@ peak.
   grows by doubling (up to 1,048,576). Shadow casters must cover `shadow_min_texels` in their cascade and be
   `entity_shadow_pixels` across on screen. All entity meshes live in one sub-allocated arena; adding one writes
   only that mesh, and a full arena doubles with a GPU copy. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale).
-  With `meshlets` on (the default) the instances that pass this selection are not drawn mesh by mesh but culled
+  With `meshlets` on (off by default: on an RTX 4090 at street level it cost about 0.5 ms a frame more than it saved) the instances that pass this selection are not drawn mesh by mesh but culled
   cluster by cluster on the GPU: see the next section.
 
 ## Entity clusters (meshlets)

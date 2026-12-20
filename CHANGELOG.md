@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Meshlets off by default
+- `meshlets` now defaults to off. Measured on an RTX 4090 at 2560 x 1440 in a downtown street: 8.1 ms a frame with it
+  on against 7.6 ms off (the main entity pass 0.96 against 0.77 ms GPU, p99 11.3 against 8.6 ms), although it
+  cuts draw calls from 1,022 to 632 and camera triangles from 1.4 M to 0.4 M. Turn it on with `set_settings {"meshlets": true}`.
+
 ### Cities: buildings and props culled cluster by cluster on the GPU
 - Entity meshes are cut into clusters of up to 124 triangles (meshoptimizer) when they are added. A compute pass
   culls the clusters against the view (frustum, normal cone, last frame's depth pyramid, too small to cover a
