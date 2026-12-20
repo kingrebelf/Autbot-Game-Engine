@@ -1,0 +1,126 @@
+{
+  "name": "diner_intro",
+  "duration": 6.0,
+  "fps": 24.0,
+  "letterbox": 2.39,
+  "subtitles": true,
+  "cameras": [
+    {
+      "name": "shot1_establishing",
+      "keys": [
+        {
+          "t": 0.0,
+          "position": [
+            50.0,
+            202.47816,
+            -60.0
+          ],
+          "look_at": [
+            40.0,
+            193.47816,
+            -38.0
+          ],
+          "yaw": 0.0,
+          "pitch": 0.0,
+          "roll": 0.0,
+          "focal_mm": 24.0,
+          "sensor_mm": 36.0,
+          "aperture": 8.0,
+          "focus_distance": 0.0
+        },
+        {
+          "t": 3.0,
+          "position": [
+            48.8,
+            201.39816,
+            -57.36
+          ],
+          "look_at": [
+            40.0,
+            193.47816,
+            -38.0
+          ],
+          "yaw": 0.0,
+          "pitch": 0.0,
+          "roll": 0.0,
+          "focal_mm": 24.0,
+          "sensor_mm": 36.0,
+          "aperture": 8.0,
+          "focus_distance": 0.0
+        }
+      ],
+      "ease": "ease_in_out"
+    },
+    {
+      "name": "shot2_wide",
+      "keys": [
+        {
+          "t": 3.0,
+          "position": [
+            41.5,
+            195.96216,
+            -39.8
+          ],
+          "look_at": [
+            40.0,
+            195.66216,
+            -32.8
+          ],
+          "yaw": 0.0,
+          "pitch": 0.0,
+          "roll": 0.0,
+          "focal_mm": 28.0,
+          "sensor_mm": 36.0,
+          "aperture": 5.6,
+          "focus_distance": 0.0
+        },
+        {
+          "t": 6.0,
+          "position": [
+            41.44,
+            195.95016,
+            -39.52
+          ],
+          "look_at": [
+            40.0,
+            195.66216,
+            -32.8
+          ],
+          "yaw": 0.0,
+          "pitch": 0.0,
+          "roll": 0.0,
+          "focal_mm": 28.0,
+          "sensor_mm": 36.0,
+          "aperture": 5.6,
+          "focus_distance": 0.0
+        }
+      ],
+      "ease": "ease_in_out"
+    }
+  ],
+  "cuts": [
+    {
+      "t": 0.0,
+      "camera": "shot1_establishing",
+      "transition": "cut"
+    },
+    {
+      "t": 3.0,
+      "camera": "shot2_wide",
+      "transition": "cut"
+    }
+  ],
+  "actors": [],
+  "dialogue": [],
+  "lights": [],
+  "environment": [],
+  "music": [],
+  "sfx": [],
+  "events": [],
+  "markers": [
+    {
+      "t": 0.0,
+      "name": "start"
+    }
+  ]
+}

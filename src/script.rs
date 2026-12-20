@@ -50,6 +50,10 @@ pub struct ScriptCtx {
     pub ui_requests: Vec<(String, String, serde_json::Value)>,
     /// Particle requests from scripts: (preset, site position, entity to follow, emitter to stop).
     pub particle_requests: Vec<(String, [f64; 3], Option<u32>, Option<u32>)>,
+    /// The gameplay state scripts may read (vars, money, wanted, items, missions), refreshed every frame.
+    pub game: serde_json::Value,
+    /// Gameplay operations scripts asked for: (op, params), carried out after the scripts run.
+    pub game_requests: Vec<(String, serde_json::Value)>,
     /// A cutscene holds the camera (set by cinematic::tick).
     pub cutscene_playing: bool,
 }
@@ -144,6 +148,22 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("ui_remove", 1, "ui_remove(id): take a widget off the screen"),
     ("ui_toast", 2, "ui_toast(text, seconds): a short message that fades"),
     ("ui_prompt", 3, "ui_prompt(id, action, text): a button prompt at the bottom of the screen, e.g. ui_prompt(\"door\", \"interact\", \"Open\") shows [E] Open, or [Square] Open on a PlayStation pad"),
+    ("game", 2, "game(op, #{...}): run a gameplay operation (shop_buy, wanted_set, combat_fire, activity_start... any gameplay tool) after the scripts ran"),
+    ("game_var", 1, "game_var(name) -> a world-state variable shared with missions (() if unset)"),
+    ("set_game_var", 2, "set_game_var(name, value): set a world-state variable (missions and conditions see it)"),
+    ("game_flag", 1, "game_flag(name) -> true when the variable is set (not false, 0 or empty)"),
+    ("money", 0, "money() -> the player's money"),
+    ("add_money", 1, "add_money(amount): give (or with a negative amount take) money"),
+    ("wanted_level", 0, "wanted_level() -> 0..5 stars"),
+    ("item_count", 1, "item_count(item) -> how many the player carries"),
+    ("give_item", 2, "give_item(item, count)"),
+    ("take_item", 2, "take_item(item, count)"),
+    ("report_crime", 1, "report_crime(crime): the player committed a crime here (witnesses may call the police)"),
+    ("mission_start", 1, "mission_start(id): start a mission"),
+    ("mission_state", 1, "mission_state(id) -> available, locked, active, done or failed"),
+    ("mission_choose", 1, "mission_choose(index): pick a dialogue choice in the mission waiting for one"),
+    ("player_level", 0, "player_level() -> the player's level"),
+    ("player_health", 0, "player_health() -> the player's health"),
     ("action_label", 1, "action_label(name) -> the key or button for an action on the device in use: \"E\", \"A\", \"Cross\"..."),
     ("input_device", 0, "input_device() -> \"keyboard\", \"xbox\", \"playstation\" or \"nintendo\": what the player is using (button prompts follow it)"),
     ("play_sound_at", 4, "play_sound_at(name, x, y, z): a sound at a place; it is panned and fades with distance"),
@@ -189,6 +209,17 @@ fn json_to_dyn(v: &serde_json::Value) -> Dynamic {
         serde_json::Value::Array(a) => Dynamic::from_array(a.iter().map(json_to_dyn).collect()),
         _ => Dynamic::UNIT,
     }
+}
+
+/// Like dyn_to_json but keeps object maps (for gameplay operations).
+fn dyn_to_json_deep(d: &Dynamic) -> serde_json::Value {
+    if let Some(m) = d.read_lock::<rhai::Map>() {
+        return serde_json::Value::Object(m.iter().map(|(k, v)| (k.to_string(), dyn_to_json_deep(v))).collect());
+    }
+    if let Some(a) = d.read_lock::<Array>() {
+        return serde_json::Value::Array(a.iter().map(dyn_to_json_deep).collect());
+    }
+    dyn_to_json(d)
 }
 
 fn dyn_to_json(d: &Dynamic) -> serde_json::Value {
@@ -694,6 +725,58 @@ impl Scripts {
                 c.ui_requests.push(("toast".into(), String::new(), serde_json::json!({"text": text, "seconds": seconds})));
             }
         });
+        // gameplay framework (gameplay_api.rs): reads come from a copy made each frame, changes are queued
+        fn game_push(c: &Rc<RefCell<ScriptCtx>>, op: &str, p: serde_json::Value) {
+            let mut c = c.borrow_mut();
+            if c.game_requests.len() < 256 {
+                c.game_requests.push((op.to_string(), p));
+            }
+        }
+        let c = ctx.clone();
+        r.register_fn("game", move |op: &str, m: rhai::Map| {
+            let obj: serde_json::Map<String, serde_json::Value> = m.iter().map(|(k, v)| (k.to_string(), dyn_to_json_deep(v))).collect();
+            game_push(&c, op, serde_json::Value::Object(obj));
+        });
+        let c = ctx.clone();
+        r.register_fn("game_var", move |name: &str| -> Dynamic { c.borrow().game.get("vars").and_then(|v| v.get(name)).map(json_to_dyn).unwrap_or(Dynamic::UNIT) });
+        let c = ctx.clone();
+        r.register_fn("set_game_var", move |name: &str, value: Dynamic| game_push(&c, "set_var", serde_json::json!({"var": name, "value": dyn_to_json_deep(&value)})));
+        let c = ctx.clone();
+        r.register_fn("game_flag", move |name: &str| -> bool {
+            match c.borrow().game.get("vars").and_then(|v| v.get(name)) {
+                None | Some(serde_json::Value::Null) => false,
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
+                Some(serde_json::Value::String(s)) => !s.is_empty(),
+                Some(_) => true,
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("money", move || -> i64 { c.borrow().game.get("money").and_then(|v| v.as_i64()).unwrap_or(0) });
+        let c = ctx.clone();
+        r.register_fn("add_money", move |amount: i64| game_push(&c, "money_add", serde_json::json!({"amount": amount, "reason": "script"})));
+        let c = ctx.clone();
+        r.register_fn("wanted_level", move || -> i64 { c.borrow().game.get("wanted").and_then(|v| v.as_i64()).unwrap_or(0) });
+        let c = ctx.clone();
+        r.register_fn("item_count", move |item: &str| -> i64 { c.borrow().game.get("items").and_then(|v| v.get(item)).and_then(|v| v.as_i64()).unwrap_or(0) });
+        let c = ctx.clone();
+        r.register_fn("give_item", move |item: &str, count: i64| game_push(&c, "inventory_add", serde_json::json!({"item": item, "count": count.max(1)})));
+        let c = ctx.clone();
+        r.register_fn("take_item", move |item: &str, count: i64| game_push(&c, "inventory_remove", serde_json::json!({"item": item, "count": count.max(1)})));
+        let c = ctx.clone();
+        r.register_fn("report_crime", move |crime: &str| game_push(&c, "law_commit", serde_json::json!({"crime": crime})));
+        let c = ctx.clone();
+        r.register_fn("mission_start", move |id: &str| game_push(&c, "mission_start", serde_json::json!({"id": id})));
+        let c = ctx.clone();
+        r.register_fn("mission_state", move |id: &str| -> String {
+            c.borrow().game.get("missions").and_then(|m| m.get(id)).and_then(|v| v.as_str()).unwrap_or("locked").to_string()
+        });
+        let c = ctx.clone();
+        r.register_fn("mission_choose", move |index: i64| game_push(&c, "mission_choose", serde_json::json!({"index": index.max(0)})));
+        let c = ctx.clone();
+        r.register_fn("player_level", move || -> i64 { c.borrow().game.get("level").and_then(|v| v.as_i64()).unwrap_or(1) });
+        let c = ctx.clone();
+        r.register_fn("player_health", move || -> f64 { c.borrow().game.get("health").and_then(|v| v.as_f64()).unwrap_or(100.0) });
         let c = ctx.clone();
         r.register_fn("ui_prompt", move |id: &str, action: &str, text: &str| {
             let mut c = c.borrow_mut();
@@ -863,6 +946,13 @@ impl Scripts {
                 self.call(&key, &ast, "update", id, dt);
             }
         }
+    }
+
+    /// Evaluate a condition written as a script expression (`{"script": ...}` in gameplay conditions).
+    pub fn eval_bool(&self, src: &str) -> Option<bool> {
+        let mut scope = Scope::new();
+        scope.push_constant("ID", -1i64);
+        self.rhai.eval_with_scope::<Dynamic>(&mut scope, src).ok().and_then(|d| d.as_bool().ok())
     }
 
     pub fn eval(&mut self, src: &str) -> Result<String, String> {
@@ -1075,6 +1165,9 @@ mod tests {
                 "ui_remove" => vec!["\"a\""],
                 "ui_toast" => vec!["\"a\"", "2.0"],
                 "ui_prompt" => vec!["\"a\"", "\"jump\"", "\"Jump\""],
+                "game" => vec!["\"inventory_state\"", "#{}"],
+                "game_var" | "game_flag" | "item_count" | "report_crime" | "mission_start" | "mission_state" => vec!["\"x\""],
+                "set_game_var" | "give_item" | "take_item" => vec!["\"x\"", "1"],
                 "action_label" => vec!["\"jump\""],
                 "spawn" | "spawn_entity" => vec!["\"cube\"", "0.0", "0.0", "0.0"],
                 "terrain_height" => vec!["0.0", "0.0"],
