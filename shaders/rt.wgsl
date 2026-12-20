@@ -2,13 +2,16 @@
 // Hardware ray tracing (src/raytrace.rs). Only in modules built for a GPU with ray queries: the renderer
 // puts `enable wgpu_ray_query;` in front and this file in place of the stub at the end of lighting.wgsl.
 //
-// The acceleration structure holds the terrain's kept vertices (one BLAS per ground cache place),
-// the plants near the camera (one BLAS per archetype: bark, rock and caps opaque, leaf cards cut
-// out by their texture), and the entities. Its frame is the render frame of the frame it was built
-// in: a point `rel` of this frame is `rel + G.rt_off.xyz` in it.
+// Two acceleration structures: `rt_tlas` holds the terrain's kept vertices (one BLAS per ground cache
+// place) and the entities, all opaque; `rt_tlas_plants` the plants near the camera (one BLAS per
+// archetype: bark, rock and caps opaque, leaf cards cut out by their texture). They are apart so the
+// CPU rebuilds the ~15,000 plant instances only when tiles change (raytrace.rs). A ray is traced in the
+// main one first, then in the plants' up to the main hit. Their frame is the render frame of the frame
+// the plants were laid in: a point `rel` of this frame is `rel + G.rt_off.xyz` in it.
 // ---------------------------------------------------------------------------
 
 @group(0) @binding(14) var rt_tlas: acceleration_structure;
+@group(0) @binding(19) var rt_tlas_plants: acceleration_structure;
 // Instance custom data: bits 22-23 what it is (0 plant, 1 terrain, 2 entity); for a plant bits 0-21 are
 // where its leaf triangles start in rt_leaf (only the leaf geometry is not opaque, so only those reach the
 // candidate loops below).
@@ -37,32 +40,55 @@ fn rt_leaf_alpha(c: RayIntersection) -> f32 { return rt_leaf_rgba(c).a; }
 
 // Is anything between `o` and `o + d * tmax` (render frame, camera-relative)?
 fn rt_occluded(o_rel: vec3f, d: vec3f, tmin: f32, tmax: f32, mask: u32) -> bool {
-    var rq: ray_query;
-    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, mask, tmin, tmax, o_rel + G.rt_off.xyz, d));
-    while (rayQueryProceed(&rq)) {
+    let o = o_rel + G.rt_off.xyz;
+    // the terrain and the entities: all opaque, no candidates to test
+    if ((mask & ~RT_MASK_PLANT) != 0u) {
+        var rq: ray_query;
+        rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, mask, tmin, tmax, o, d));
+        while (rayQueryProceed(&rq)) {}
+        if (rayQueryGetCommittedIntersection(&rq).kind != RAY_QUERY_INTERSECTION_NONE) { return true; }
+    }
+    if ((mask & RT_MASK_PLANT) == 0u) { return false; }
+    var rp: ray_query;
+    rayQueryInitialize(&rp, rt_tlas_plants, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, mask, tmin, tmax, o, d));
+    while (rayQueryProceed(&rp)) {
         // only the leaf cards are not opaque: test their texture
-        let c = rayQueryGetCandidateIntersection(&rq);
+        let c = rayQueryGetCandidateIntersection(&rp);
         if (rt_leaf_alpha(c) > 0.5) {
-            rayQueryConfirmIntersection(&rq);
+            rayQueryConfirmIntersection(&rp);
         }
     }
-    let h = rayQueryGetCommittedIntersection(&rq);
-    return h.kind != RAY_QUERY_INTERSECTION_NONE;
+    return rayQueryGetCommittedIntersection(&rp).kind != RAY_QUERY_INTERSECTION_NONE;
 }
 
 // Closest hit along a ray: x = distance (-1 when nothing), y = what was hit (instance custom data >> 22:
 // 0 plant, 1 terrain, 2 entity), z = the instance's custom data, w = 0.
 fn rt_closest(o_rel: vec3f, d: vec3f, tmin: f32, tmax: f32, mask: u32) -> vec4f {
-    var rq: ray_query;
-    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_NONE, mask, tmin, tmax, o_rel + G.rt_off.xyz, d));
-    while (rayQueryProceed(&rq)) {
-        let c = rayQueryGetCandidateIntersection(&rq);
-        if (rt_leaf_alpha(c) > 0.5) {
-            rayQueryConfirmIntersection(&rq);
+    let o = o_rel + G.rt_off.xyz;
+    var out = vec4f(-1.0, 0.0, 0.0, 0.0);
+    var tm = tmax;
+    if ((mask & ~RT_MASK_PLANT) != 0u) {
+        var rq: ray_query;
+        rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_NONE, mask, tmin, tmax, o, d));
+        while (rayQueryProceed(&rq)) {}
+        let h = rayQueryGetCommittedIntersection(&rq);
+        if (h.kind != RAY_QUERY_INTERSECTION_NONE) {
+            out = vec4f(h.t, f32(h.instance_custom_data >> 22u), f32(h.instance_custom_data & 0x3fffffu), 0.0);
+            tm = h.t;
         }
     }
-    let h = rayQueryGetCommittedIntersection(&rq);
-    if (h.kind == RAY_QUERY_INTERSECTION_NONE) { return vec4f(-1.0, 0.0, 0.0, 0.0); }
+    if ((mask & RT_MASK_PLANT) == 0u) { return out; }
+    // the plants, up to the main hit
+    var rp: ray_query;
+    rayQueryInitialize(&rp, rt_tlas_plants, RayDesc(RAY_FLAG_NONE, mask, tmin, tm, o, d));
+    while (rayQueryProceed(&rp)) {
+        let c = rayQueryGetCandidateIntersection(&rp);
+        if (rt_leaf_alpha(c) > 0.5) {
+            rayQueryConfirmIntersection(&rp);
+        }
+    }
+    let h = rayQueryGetCommittedIntersection(&rp);
+    if (h.kind == RAY_QUERY_INTERSECTION_NONE) { return out; }
     return vec4f(h.t, f32(h.instance_custom_data >> 22u), f32(h.instance_custom_data & 0x3fffffu), 0.0);
 }
 
@@ -150,7 +176,7 @@ fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 {
 // shadow), a = 1; or a = 0 when the ray escapes and the sky shows.
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
     if (G.rt.x < 0.5) { return vec4f(0.0); }
-    // (the ground and the entities, solid: no leaf cards to cut out, so no candidates to test. rt_closest, which
+    // (the ground and the entities, solid, in the main TLAS: no leaf cards to cut out, so no candidates to test. rt_closest, which
     // tests the leaves, crashed lavapipe here in a fragment shader; the screen shows most trees anyway)
     var rq: ray_query;
     rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, 0.0, tmax, o_rel + G.rt_off.xyz, d));
