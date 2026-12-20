@@ -1140,6 +1140,9 @@ struct Join {
     other: usize,
     at_end: bool,
     cont: bool,
+    /// how far back from the end the road comes to the other's level: 12 m, longer where the two beds stand
+    /// far apart in height, so the ramp averages 1 in 12 (1 in 8 at its steepest; see `road_beds`)
+    len: f32,
 }
 
 /// The drawn bed of a road, worked out for every road before any is drawn, so that a street meeting
@@ -1161,7 +1164,7 @@ struct Bed {
     bridges: Vec<(f32, f32)>,
     spans: Vec<(f32, f32, f32, f32)>,
     joins: Vec<Join>,
-    /// (s, side, half width) where another road comes in: the kerb is dropped across its mouth
+    /// (s, side, carriageway half width) where another road comes in: the kerb is dropped across its mouth
     mouths: Vec<(f32, f32, f32)>,
 }
 
@@ -1299,6 +1302,34 @@ impl Bed {
 
 const RAMP_G: f32 = 0.06;
 
+/// Run per rise of a road's embankment (1:2, a bank that grass and a mower can hold).
+const BANK_RUN: f32 = 2.0;
+/// Widest an embankment gets before the road is held up by a retaining wall instead.
+const BANK_MAX_M: f32 = 12.0;
+/// How far out the foot of a retaining wall stands from the road edge (kit::road draws a verge this steep as a wall).
+pub(crate) const WALL_FOOT_M: f32 = 0.35;
+
+/// How far out from the road edge `e` (going `dir`) the embankment under a road whose edge is at height `top`
+/// meets the ground (0.3 m below it, so it is not lost under the drawn terrain), at most 1 in `BANK_RUN`; at least
+/// `min`. Where no such bank fits within `BANK_MAX_M` the answer is `WALL_FOOT_M`: a retaining wall.
+fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, min: f32) -> f32 {
+    let drop_at = |d: f32| {
+        let q = e + dir * d;
+        top - (ground(q.x, q.y) - 0.3)
+    };
+    // first guess from the fill at the edge, then out a metre at a time (the ground may fall away further)
+    let mut d = min.max(drop_at(0.0) * BANK_RUN).min(BANK_MAX_M);
+    loop {
+        if drop_at(d) <= d / BANK_RUN {
+            return d;
+        }
+        if d >= BANK_MAX_M {
+            return WALL_FOOT_M.min(min);
+        }
+        d = (d + 1.0).min(BANK_MAX_M);
+    }
+}
+
 /// Beds for all the roads of a plan, with their junctions: a road whose end lies on another road's
 /// surface stops half a metre inside that road's carriageway and its surface meets that road's; the
 /// other road's kerb is dropped across the mouth. Two roads that end at the same point meet level.
@@ -1346,9 +1377,10 @@ fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
                     let (q, _) = geom::poly_at(xz, if at_end { (len - 6.0).max(0.0) } else { 6.0f32.min(len) });
                     let (p, tan) = geom::poly_at(ox, so);
                     let side = (q - p).dot(Vec2::new(-tan.y, tan.x)).signum();
-                    mouths[o].push((so, side, r.width_m * 0.5));
+                    // (the carriageway's half width: the street's own sidewalks run on to meet this road's)
+                    mouths[o].push((so, side, r.width_m * 0.5 - drawn_sidewalk(r)));
                 }
-                joins.push(Join { other: o, at_end, cont });
+                joins.push(Join { other: o, at_end, cont, len: JOIN_M });
             }
         }
         if sb - sa < 1.0 {
@@ -1356,7 +1388,7 @@ fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
         }
         cuts.push((sa, sb, joins));
     }
-    roads
+    let mut beds: Vec<Bed> = roads
         .iter()
         .zip(cuts)
         .zip(mouths)
@@ -1366,8 +1398,25 @@ fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
             b.mouths = m;
             b
         })
-        .collect()
+        .collect();
+    // a street meeting a road that stands higher or lower (a main road on fill across a hillside) climbs to it at
+    // 1 in 12 on average, over at most 45% of its length (and 48 m), instead of a steep ramp in its last 12 m
+    for k in 0..beds.len() {
+        for ji in 0..beds[k].joins.len() {
+            let (other, at_end) = (beds[k].joins[ji].other, beds[k].joins[ji].at_end);
+            let b = &beds[k];
+            let end = if at_end { b.n } else { 0 };
+            let (p, _) = geom::poly_at(&b.xz, b.s_of(end));
+            let dh = (beds[other].top_at(p) - b.top(end, 0.0)).abs();
+            let room = ((b.sb - b.sa) * 0.45).max(JOIN_M);
+            beds[k].joins[ji].len = (dh * 12.0).clamp(JOIN_M, room.min(48.0));
+        }
+    }
+    beds
 }
+
+/// How far back from its end a road comes level with the road it meets (at least).
+const JOIN_M: f32 = 12.0;
 
 fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
     use super::kit;
@@ -1388,10 +1437,10 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
     let deck_at = |s: f32| bd.deck_at(s);
     let approach = |s: f32| bd.approach(s);
     let on_bridge = |s: f32| bd.on_bridge(s);
-    // how far into a junction this row is: 1 at the end that meets another road, 0 from 12 m back
+    // how far into a junction this row is: 1 at the end that meets another road, 0 from `len` back (a smooth ramp)
     let join_w = |s: f32, j: &Join| -> f32 {
         let de = if j.at_end { bd.sb - s } else { s - bd.sa };
-        let x = (1.0 - de / 12.0).clamp(0.0, 1.0);
+        let x = (1.0 - de / j.len).clamp(0.0, 1.0);
         x * x * (3.0 - 2.0 * x)
     };
     let mut i0 = 0;
@@ -1415,6 +1464,24 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
             // street is carriageway only: its sidewalks and banks stop at the other road's edge)
             let js: Vec<(&Join, f32)> = bd.joins.iter().map(|j| (j, join_w(s, j))).filter(|(_, w)| *w > 0.0).collect();
             let in_mouth = js.iter().any(|(j, _)| !j.cont && geom::dist_point_poly(p, &beds[j.other].xz).0 < beds[j.other].hw + 0.3);
+            // top of the carriageway at offset o: the bed (or the deck), brought to the other road's own surface at
+            // a junction: just above it where it runs onto that road (so it is not lost under it), level with it
+            // where two pieces meet end to end
+            let carriage_top = |o2: f32| -> f32 {
+                let q = p + side * o2;
+                let mut top = if bridge { deck + 0.12 } else { (bed(i, o2) + 0.06).max(approach(s) + 0.12) };
+                for (j, w) in &js {
+                    let ob = &beds[j.other];
+                    let target = if j.cont {
+                        let end = if j.at_end { n } else { 0 };
+                        0.5 * (bd.top(end, o2) + ob.top_at(q))
+                    } else {
+                        ob.top_at(q) + 0.03
+                    };
+                    top += (target - top) * w;
+                }
+                top
+            };
             let mut row = vec![];
             for &o in &offs {
                 // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
@@ -1426,11 +1493,13 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
                 } else if (bridge || at_abutment) && o.abs() > hw + 0.01 {
                     o.signum() * hw
                 } else if o.abs() > hw + 0.01 {
-                    // where the road stands on fill (bridge approaches), the bank runs out at 1:1.5
-                    let e = p + side * o.signum() * hw;
-                    let top = (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12);
-                    let fill = top - pt.e.ground(e.x, e.y);
-                    o.signum() * (hw + (o.abs() - hw).max(fill * 1.5 + 0.3))
+                    // where the road stands on fill, the bank is graded down to the ground at 1:2, or the road is
+                    // held up by a retaining wall where the ground falls away too steeply for a bank
+                    let dir = side * o.signum();
+                    let e = p + dir * hw;
+                    // (from the edge as drawn: a street rising to meet a road on fill banks down from its raised end)
+                    let top = carriage_top(o.signum() * hw);
+                    o.signum() * (hw + bank_reach(&|x, z| pt.e.ground(x, z), e, dir, top, o.abs() - hw))
                 } else {
                     o
                 };
@@ -1441,21 +1510,9 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
                 let y = if a2 > hw + 0.01 {
                     if bridge { deck + 0.12 } else if at_abutment { (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12) } else { pt.e.ground(q.x, q.y) - 0.3 }
                 } else {
-                    let mut top = if bridge { deck + 0.12 } else { (bed(i, o2) + 0.06).max(approach(s) + 0.12) };
-                    // at a junction the surface comes to the other road's own: just above it where it runs onto
-                    // that road (so it is not lost under it), level with it where two pieces meet end to end
-                    for (j, w) in &js {
-                        let ob = &beds[j.other];
-                        let target = if j.cont {
-                            let end = if j.at_end { n } else { 0 };
-                            0.5 * (bd.top(end, o2) + ob.top_at(q))
-                        } else {
-                            ob.top_at(q) + 0.03
-                        };
-                        top += (target - top) * w;
-                    }
+                    let top = carriage_top(o2);
                     // the kerb is dropped across the mouth of a street coming in
-                    let dropped = bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw + 1.0 && side * o > 0.0);
+                    let dropped = bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw + 0.5 && side * o > 0.0);
                     top + if sidewalk > 0.0 && a > inner + 0.01 && !in_mouth && !dropped { 0.15 } else { 0.0 }
                 };
                 row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());

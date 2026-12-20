@@ -62,6 +62,9 @@ fn apply_settings(cfg: &mut TrafficConfig, p: &Value) -> Result<(), String> {
     if let Some(x) = p.get("respawn").and_then(Value::as_bool) {
         cfg.respawn = x;
     }
+    if let Some(x) = f("far_draw_radius") {
+        cfg.far_draw_radius = x.clamp(0.0, 5000.0);
+    }
     Ok(())
 }
 
@@ -131,10 +134,11 @@ fn state(e: &Engine, roads: usize, viol: usize) -> Value {
             "mean_speed_kmh": r2(s.mean_speed_ms * 3.6),
             "trips_done": s.trips_done, "junction_entries": s.junction_entries, "lane_changes": s.lane_changes, "overtakes": s.overtakes, "parked_ok": s.parked_ok,
             "spawned": s.spawned, "despawned": s.despawned,
-            "deadlocked": s.deadlocked, "max_stuck_s": r2(s.max_stuck_s), "recovered": s.recovered,
+            "deadlocked": s.deadlocked, "max_stuck_s": r2(s.max_stuck_s), "recovered": s.recovered, "bodies_recovered": s.bodies_recovered,
+            "far_cars_drawn": s.far_drawn,
             "violations": {"total": s.violations, "by_kind_recent": by_kind, "recent": sim.violations.iter().rev().take(viol).map(violation_json).collect::<Vec<_>>()},
             "congestion": cong,
-            "ms": {"frame": r2(m.frame_ms), "sim_step": r2(s.ms_step), "glue": r2(m.glue_ms), "decisions_fine": r2(s.ms_fine), "decisions_coarse": r2(s.ms_coarse), "us_per_fine_car": r2(s.us_per_fine_car), "us_per_coarse_car": r2(s.us_per_coarse_car)},
+            "ms": {"frame": r2(m.frame_ms), "sim_step": r2(s.ms_step), "glue": r2(m.glue_ms), "far_cars": r2(m.far_ms), "decisions_fine": r2(s.ms_fine), "decisions_coarse": r2(s.ms_coarse), "us_per_fine_car": r2(s.us_per_fine_car), "us_per_coarse_car": r2(s.us_per_coarse_car)},
         })
     })
     .unwrap_or_else(|| json!({"running": false}))
@@ -211,7 +215,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{any, arr, boolean, int, num, obj, string, Tool};
     let settings = |t: Tool| {
         t.param(num("density", "Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1).").range(0.0, 20.0))
-            .param(int("max_cars", "Most cars on the road at once (default 200); parked cars are extra, up to the same number."))
+            .param(int("max_cars", "Most cars on the road at once (default 1000); parked cars are extra, up to the same number."))
             .param(obj("personalities", "Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0."))
             .param(num("parked_share", "Share of the parking spaces in the area with a car in them at the start (default 0.3).").range(0.0, 1.0))
             .param(num("parking_trips", "Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip.").range(0.0, 1.0))
@@ -220,6 +224,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(int("max_materialized", "Most cars with a body at once (default 40)."))
             .param(num("coarse_radius", "Abstract cars further than this from the camera update every half second (default 300 m).").range(0.0, 100000.0))
             .param(boolean("respawn", "Keep the density by spawning cars and giving finished cars new trips (default true)."))
+            .param(num("far_draw_radius", "Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off).").range(0.0, 5000.0))
     };
     vec![
         settings(Tool::new("traffic_start", "traffic", "Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.")

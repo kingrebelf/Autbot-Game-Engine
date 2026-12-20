@@ -53,11 +53,13 @@ pub struct Vehicles {
     defs: HashMap<String, Arc<VehicleDef>>,
     /// steps all vehicles together (collisions, levels policy, timings)
     pub fleet: super::levels::Fleet,
+    /// the drawn road surfaces of the body in view (decks.rs), part of the ground vehicles stand on
+    pub decks: Arc<super::decks::Decks>,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()) }
     }
 }
 
@@ -259,14 +261,30 @@ pub fn list_models(e: &mut Engine) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
+/// The ground vehicles stand on: the terrain, or a drawn road where one stands above it (decks.rs).
+pub(crate) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
     let rt = &e.cosmos.bodies[b];
     let (site, data, stamps) = (e.sites[b], rt.data.clone(), e.body_stamps[b].clone());
-    move |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64
+    let decks = (e.vehicles.decks.key.0 == b && !e.vehicles.decks.is_empty()).then(|| e.vehicles.decks.clone());
+    move |x: f64, z: f64| {
+        let g = data.height_dir(site.dir(x, z), &stamps) as f64;
+        match decks.as_ref().and_then(|d| d.height(x, z)) {
+            Some(h) => g.max(h),
+            None => g,
+        }
+    }
+}
+
+/// Rebuild the drawn road surfaces when the settlements change, a scene is loaded or the body in view changes.
+pub fn refresh_decks(e: &mut Engine) {
+    if e.vehicles.decks.key != super::decks::wanted_key(e) {
+        e.vehicles.decks = Arc::new(super::decks::build(e));
+    }
 }
 
 pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.vehicles.scan();
+    refresh_decks(e);
     let want = p.get("model").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let procedural = want == "procedural";
     let models: Vec<String> = e.vehicles.vfs.models().into_iter().filter(|m| m != "common").collect();
@@ -371,7 +389,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "position": [x, spawn_at.y, z], "yaw": yaw,
         "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
         "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
-        "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(),
+        "missing_parts": def.missing, "stand_ins": def.substitutes, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(), "flexbodies_replaced": vis.placement.iter().filter(|p| p.used != "raw vertices (as BeamNG)").count(), "flexbodies_off_their_nodes": vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).count(),
         "level": want_level.min(if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full }).name(),
     });
     e.vehicles.list.push(Vehicle {
@@ -412,6 +430,9 @@ pub fn remap(vs: &mut Vehicles, moved: &HashMap<u32, MeshRange>) {
 
 pub fn step(e: &mut Engine, dt: f64) {
     if e.vehicles.list.is_empty() || dt <= 0.0 {
+        if dt > 0.0 && crate::traffic::world::running(e) {
+            refresh_decks(e);
+        }
         return;
     }
     let cfg = e.vehicles.cfg.clone();
@@ -419,6 +440,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         return;
     }
     let t0 = std::time::Instant::now();
+    refresh_decks(e);
     let fb = e.frame_body;
     let driving = e.vehicles.driving;
     let input = if e.console.open { crate::player::Input::default() } else { e.input };
@@ -442,7 +464,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         let site = e.sites[fb];
         let com = v.sim.com;
         // the ground under it: a grid of heights, rebuilt when the car nears its edge or the terrain changes
-        let version = Arc::as_ptr(&e.body_stamps[fb]) as usize;
+        let version = Arc::as_ptr(&e.body_stamps[fb]) as usize ^ (Arc::as_ptr(&e.vehicles.decks) as usize).rotate_left(17);
         if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
             let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground_fn);
             g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
@@ -587,7 +609,7 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
     let target = com + up * 0.6;
     let mut cam = target - dir * dist + DVec3::Y * height;
     // never under the ground
-    let g = e.ground_on(body, cam.x, cam.z) as f64;
+    let g = site_ground(e, body)(cam.x, cam.z);
     cam.y = cam.y.max(g + 0.5);
     let eye_h = e.player.eye_height as f64;
     let cam_b = site.to_body(cam);
@@ -665,7 +687,7 @@ pub fn exit(e: &mut Engine) {
         let (_, _, left) = v.sim.axes();
         let mut p = v.sim.com + DVec3::new(left.x, 0.0, left.z).normalize_or(DVec3::X) * 1.8;
         let b = v.body;
-        p.y = e.ground_on(b, p.x, p.z) as f64 + 0.05;
+        p.y = site_ground(e, b)(p.x, p.z) + 0.05;
         let site = e.sites[b];
         let pb = site.to_body(p);
         e.player.pos = pb;
@@ -753,7 +775,9 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "engine": {"idle_rpm": v.sim.drivetrain.idle_rpm, "max_rpm": v.sim.drivetrain.max_rpm, "gears": v.sim.drivetrain.top_gear()},
         "parts": d.parts.iter().map(|(s, p)| format!("{s}: {p}")).collect::<Vec<_>>(),
         "missing_parts": d.missing, "stand_ins": d.substitutes, "warnings": d.warnings.iter().take(40).collect::<Vec<_>>(),
-        "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures},
+        "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures,
+            // flexbodies whose vertices did not sit among their nodes as BeamNG reads them (flex::place_flexbody)
+            "flexbody_placement": v.vis.placement, "flexbodies_off_their_nodes": v.vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).map(|p| format!("{} ({}): {:.0}% of its vertices outside its nodes' box, {} of {} bound to other nodes (none of its groups' nodes near), largest bind coefficient {:.1}", p.mesh, p.part, p.outside_used * 100.0, p.rebound, p.vertices, p.max_coefficient)).collect::<Vec<_>>()},
         "solver": v.sim.report(),
     }))
 }
@@ -911,9 +935,9 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(obj("lights", "Light switches to start with: {headlights, indicator, hazards, fog}."))
             .param(string("level", "Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level.").choices(&["full", "rigid", "light"]))
             .param(boolean("pin_level", "Keep the given level: the level policy leaves this vehicle alone."))
-            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}")
+            .returns("{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, flexbodies_replaced, flexbodies_off_their_nodes, level}")
             .run(t_spawn),
-        Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, and what could not be drawn.")
+        Tool::new("vehicle_info", "vehicles", "What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, which stock parts were missing and what stood in for them, what could not be drawn, and flexbodies whose meshes did not sit among their nodes as read (drawn.flexbody_placement: the share of vertices outside, the reading used, the jbeam placement, the Collada file).")
             .param(int("id", "Vehicle id (default: the one driven, or the only one)."))
             .run(t_info),
         Tool::new("vehicle_state", "vehicles", "Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.")

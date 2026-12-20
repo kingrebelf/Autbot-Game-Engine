@@ -273,27 +273,33 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     let total: f32 = sim.index.lanes.iter().map(|(l, len)| net.lane(*l).map(|x| net.density_on(RoadId(l.road), sim.hour) / (3600.0 * x.speed_limit.max(3.0)) * len).unwrap_or(0.0)).sum();
     let lanes = sim.index.lanes.clone();
     if total > 0.0 {
+        // each lane gets its share, spread evenly along it (with jitter) at least 12 m apart; what a lane cannot
+        // hold (a short lane, a failed placement) carries over to the next lanes, so the network starts with the
+        // asked-for number of cars, not a fraction of it (random places dropped when too close lost over half)
+        let mut carry = 0.0f32;
         for (l, len) in lanes {
             let Some(lane) = net.lane(l) else { continue };
             let w = net.density_on(RoadId(l.road), sim.hour) / (3600.0 * lane.speed_limit.max(3.0)) * len;
-            let want = w / total * target;
-            let mut n = want.floor() as usize;
-            if sim.rand() < want.fract() {
+            let want = w / total * target + carry;
+            let mut n = want.max(0.0).floor() as usize;
+            if sim.rand() < want.max(0.0).fract() {
                 n += 1;
             }
             let lim = lane.speed_limit;
-            let n = n.min((len / 12.0) as usize);
-            let mut ss: Vec<f32> = (0..n).map(|_| 3.0 + sim.rand() * (len - 6.0).max(0.0)).collect();
-            ss.sort_by(|a, b| a.total_cmp(b));
-            let mut last = f32::NEG_INFINITY;
-            for s in ss {
-                if s - last < 12.0 {
-                    continue;
+            let room = (len - 6.0).max(0.0);
+            let n = n.min((room / 12.0) as usize);
+            let mut placed = 0usize;
+            if n > 0 {
+                let slot = room / n as f32;
+                for k in 0..n {
+                    let s = 3.0 + slot * (k as f32 + 0.5) + (sim.rand() - 0.5) * (slot - 12.0).max(0.0);
+                    let v = lim * (0.4 + 0.3 * sim.rand());
+                    if add_car(sim, net, l, s, v, None).is_some() {
+                        placed += 1;
+                    }
                 }
-                last = s;
-                let v = lim * (0.4 + 0.3 * sim.rand());
-                add_car(sim, net, l, s, v, None);
             }
+            carry = (want - placed as f32).clamp(-1.0, 8.0);
         }
     }
     // parked cars

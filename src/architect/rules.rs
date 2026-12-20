@@ -238,8 +238,10 @@ pub struct RoadRules {
     pub pattern: String,
     pub classes: BTreeMap<String, RoadClass>,
     pub alignments: BTreeMap<String, Alignment>,
-    /// Class used for roads that leave the settlement.
+    /// Class of the main roads: through the centre, and the roads that leave the settlement.
     pub arterial_class: String,
+    /// Class of the roads that leave a grid town from its edge (country roads); empty = `arterial_class`.
+    pub exit_class: String,
     pub street_class: String,
     pub lane_class: String,
     pub path_class: String,
@@ -266,6 +268,7 @@ impl Default for RoadRules {
             classes: BTreeMap::new(),
             alignments: BTreeMap::new(),
             arterial_class: "main".into(),
+            exit_class: String::new(),
             street_class: "street".into(),
             lane_class: "lane".into(),
             path_class: "path".into(),

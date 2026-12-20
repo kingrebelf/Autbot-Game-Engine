@@ -225,6 +225,9 @@ pub fn car_frame(s: &Sim) -> (DMat3, DVec3) {
     (DMat3::from_cols(-left, up, -fwd), s.x[s.refn[0]])
 }
 
+/// Traffic cars further than this from the camera cast no real light (their lamps still glow).
+pub const TRAFFIC_LIGHT_RANGE: f64 = 150.0;
+
 /// Local lights for the vehicles on the body in view (engine.rs, with the entities' lights).
 pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::renderer::LightGpu>) {
     let fb = e.frame_body;
@@ -238,6 +241,10 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
         let wp = site.to_body(v.sim.com);
         let rel0 = b2r * wp + center;
         if rel0.length() > 1500.0 {
+            continue;
+        }
+        // traffic cars light the road only near the camera; further away their lamp glow is enough
+        if v.name.starts_with("traffic:") && rel0.length() > TRAFFIC_LIGHT_RANGE {
             continue;
         }
         let (ex, eu, ez) = site.axes_at(wp);

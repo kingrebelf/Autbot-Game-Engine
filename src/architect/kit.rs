@@ -1725,6 +1725,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let inner = hw - s.sidewalk;
     let walk = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
     let curb = Mat::new(M_CURB, [0.62, 0.62, 0.6]);
+    let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
     let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(2) };
     let origin = Vec3::from(s.origin);
     // markings: lanes in the layer (0 none, 1 centre line, 2+ lanes), plus half the carriageway width
@@ -1741,8 +1742,19 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
         for j in 0..cols - 1 {
             let (oa, ob) = (s.offsets[j], s.offsets[j + 1]);
             let mid = (oa + ob) * 0.5;
-            let m = if mid.abs() > hw { verge } else if s.sidewalk > 0.2 && mid.abs() > inner + 0.15 { walk } else if s.sidewalk > 0.2 && mid.abs() > inner { curb } else { mm };
             let p = [Vec3::from(ra[j]) - origin, Vec3::from(ra[j + 1]) - origin, Vec3::from(rb[j + 1]) - origin, Vec3::from(rb[j]) - origin];
+            // a verge steeper than 1:1 is a retaining wall holding the road up (agent.rs grades banks at 1:2 and
+            // builds a wall where the ground falls away too steeply for one)
+            let steep = |a: Vec3, b: Vec3| (a.y - b.y).abs() > Vec2::new(a.x - b.x, a.z - b.z).length().max(0.01);
+            let m = if mid.abs() > hw {
+                if steep(p[0], p[1]) || steep(p[3], p[2]) { wall } else { verge }
+            } else if s.sidewalk > 0.2 && mid.abs() > inner + 0.15 {
+                walk
+            } else if s.sidewalk > 0.2 && mid.abs() > inner {
+                curb
+            } else {
+                mm
+            };
             // the cross product of the diagonals: robust for quads that are not quite flat
             let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };

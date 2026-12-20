@@ -78,7 +78,7 @@
       "notes": ["Towns on a survey grid; country roads run dead straight on section lines (one mile apart) whatever the terrain.", "Wide streets, big setbacks and lots, detached houses in timber and siding, car parking everywhere; suburbs of curving streets and cul-de-sacs; downtown towers in big cities."],
       "roads": {"grid_orientation": "north", "alignments": {"suburban": {"wander": 0.3}}, "classes": {"main": {"lanes": 4, "lane_width_m": 3.66}, "street": {"lane_width_m": 3.35}, "rural": {"label": "Section-line road", "lanes": 2, "lane_width_m": 3.35, "shoulder_m": 1.0, "design_speed_kmh": 90, "max_grade_pct": 10, "surface": "gravel", "alignment": "section_line", "frontage": false, "color": [0.5, 0.46, 0.4]}}},
       "by_era": {
-        "modern": {"roads": {"arterial_class": "rural", "grid_spacing_m": [120, 200]}, "layout": {"frontage_m": [15, 25], "depth_m": [30, 45], "setback_front_m": [6, 9]}, "population": {"density_per_ha": 25}},
+        "modern": {"roads": {"exit_class": "rural", "grid_spacing_m": [120, 200], "classes": {"rural": {"label": "County road (section line)", "surface": "asphalt", "color": [0.24, 0.24, 0.26]}}}, "layout": {"frontage_m": [15, 25], "depth_m": [30, 45], "setback_front_m": [6, 9]}, "population": {"density_per_ha": 25}},
         "industrial": {"roads": {"grid_spacing_m": [80, 120]}, "housing": {"working": {"terraced_house": 0.5, "bungalow": 0.0}, "middle": {"villa_victorian": 1}}}
       },
       "materials": {"walls": ["siding", "brick", "render"], "roofs": ["asphalt_shingle"], "wall_colors": [[0.92, 0.92, 0.9], [0.75, 0.8, 0.85], [0.85, 0.82, 0.7], [0.7, 0.45, 0.35]], "roof_colors": [[0.3, 0.3, 0.32], [0.4, 0.32, 0.28]]}

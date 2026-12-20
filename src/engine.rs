@@ -1745,6 +1745,7 @@ impl Engine {
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
+            crate::traffic::world::draw_far(self, b2r, center, &mut ents);
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -3022,6 +3023,8 @@ impl Engine {
             return Err("a scene must be a JSON object with any of: settings, universe, terrain_edits, entities, scripts, player".into());
         }
         let legacy = v.get("universe").is_none();
+        // the drawn road surfaces vehicles drive on are read again from the entities the scene brings
+        crate::vehicle::decks::scene_loaded();
         let mut warnings = vec![];
         // everything is parsed and checked first, so a bad scene leaves the world untouched
         let new_settings = match v.get("settings") {
