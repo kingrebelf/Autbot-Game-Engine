@@ -728,6 +728,9 @@ fn build() -> Vec<Tool> {
             .param(boolean("run", "Hold run."))
             .param(boolean("jump", "Hold jump. In water: swim up."))
             .param(boolean("crouch", "Hold crouch. In water: dive and swim down."))
+            .param(boolean("sprint", "Third person: hold sprint."))
+            .param(boolean("walk", "Third person: hold walk (slow)."))
+            .param(boolean("aim", "Third person: hold aim (camera over the shoulder, the character faces where the camera looks)."))
             .param(arr("actions", "Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement."))
             .returns("{ok}"),
         Tool::new("wait", "play-testing", "Let the simulation run for N seconds of real time, then reply.")
@@ -742,7 +745,7 @@ fn build() -> Vec<Tool> {
             .run(a::step),
         Tool::new("play_test", "play-testing", "Scripted play-test: hold inputs for a time, step by step, with fixed time steps, then check the outcome. Returns the recorded path, the console output and pass/fail for every check.")
             .param(obj("start", "Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is."))
-            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
+            .param(arr("steps", "List of {seconds, forward?, right?, up?, run?, jump?, crouch?, sprint?, walk?, aim?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only.").req())
             .param(arr("checks", "Checks to run at the end (same format as assert_state)."))
             .param(num("dt", "Step length in seconds (default 1/60).").range(0.001, 0.1))
             .param(num("sample_hz", "Path samples per simulated second (default 4).").range(0.1, 60.0))
@@ -974,6 +977,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::character::tools());
     v
 }
 
