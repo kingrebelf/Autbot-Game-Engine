@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 251 tools. They are available three ways, with the same names and
+You control a running game engine through 261 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -255,7 +255,23 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **NPCs:** `spawn_npc {count, profile, wander | goto | patrol | schedule | follow}` or `npc_behave {id | tag, ...}`
   on any entity; `npc_state` shows progress; events `npc_arrived`, `npc_failed`. Scripts: `npc_goto`,
   `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
+- NPCs step aside early for each other, for the player and for vehicles (predictive avoidance).
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
+## Population (residents of towns and cities)
+- `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
+  friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
+  days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
+- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
+  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
+- `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
+  by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.
+  `reputation` is what they think of the player, per district; friends gossip.
+- City events: `city_events`, `trigger_event {kind}` (argument, performance, match, celebration, fireworks, closure,
+  construction, accident, fire); emergencies bring on-duty police, paramedics and firefighters. Events
+  `crowd_reaction`, `witness_report`, `emergency_response`, `city_event_started`, `city_event_ended`.
+- Details: [docs/POPULATION.md](docs/POPULATION.md).
 
 ## Destruction (trees you can chop)
 - What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),

@@ -1024,6 +1024,7 @@ fn build() -> Vec<Tool> {
             .run(a::scene_diff),
     ];
     v.extend(crate::navmap_api::tools());
+    v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());
     v.extend(crate::vehicle::world::tools());
     v.extend(crate::roadnet::tools::tools());

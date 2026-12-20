@@ -30,6 +30,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+### Living population: residents, daily life, reactions and city events
+- `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
+  households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
+  coworkers, personalities, likes, money, needs, moods, memories and an opinion of the player.
+- Residents live by themselves: each picks the next activity (sleep, work, school, meals, shopping, friends, bars,
+  parks, worship, errands) by weighing needs, character, hours, money and what is open; trips take real walking or
+  driving time. Rain keeps them out of parks.
+- Four levels of detail by distance: entities with pathfinding and perception near the player, simple walkers in
+  the neighbourhood, schedules only further away, bulk updates beyond 4 km. Saved with scenes and save games.
+- They see (field of view, shorter at night) and hear (by kind, muffled indoors) gunfire, explosions, fights,
+  crashes, the player's reckless driving and anything a game reports (`population_stimulus`, or `emit` from
+  scripts), and react through a behaviour tree: flee, watch, help or enjoy; serious things are reported.
+- `reputation`: what people think of the player, per district; friends pass it on.
+- City events: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the
+  day, building work, rain emptying the streets, rush-hour accidents, and emergency responses by the nearest
+  on-duty police, paramedics and firefighters. `city_events`, `trigger_event`.
+- NPCs step aside early for each other, the player, vehicles and moving objects (predictive avoidance).
+- Guide: docs/POPULATION.md.
 ### Autbot Studio fixes from the first real-window test
 - A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
 - The inspector's transform fields follow a gizmo drag live.
