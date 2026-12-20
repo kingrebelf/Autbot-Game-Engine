@@ -140,7 +140,7 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
         return Err("entity budget full".into());
     }
     let body = body_name(e);
-    let mut pt = Painter { e, tags: vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: b.region.clone(), era: b.era.clone() };
+    let mut pt = Painter { e, tags: vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region: b.region.clone(), era: b.era.clone(), interior: String::new(), shell: false };
     // the plan's own footprint, centred on the building's
     let o = Obb { c: b.obb.c, half: Vec2::new(fp.width * 0.5, fp.depth * 0.5), angle: b.obb.angle };
     draw_interior(&mut pt, &fp, o, b.floor_y, true);
