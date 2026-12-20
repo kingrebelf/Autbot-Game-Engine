@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 322 tools. They are available three ways, with the same names and
+You control a running game engine through 325 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -102,7 +102,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   Textured models keep their colours. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
-  sun at 1 m. Fires and explosions light their surroundings. Up to 64 per frame, no shadows. `list_lights`,
+  sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered), no shadows. `list_lights`,
   `light_presets`. Scripts: `light_on`, `set_light`, `set_light_color`. See [docs/LIGHTS.md](docs/LIGHTS.md).
 - **Particles:** `spawn_particles {preset, position | entity, style?}` starts smoke, fire, campfire, sparks, dust, steam,
   splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
