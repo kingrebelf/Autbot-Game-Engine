@@ -215,6 +215,8 @@ pub fn any(name: &'static str, doc: &'static str) -> Param {
 
 pub type RunFn = fn(&mut Engine, &Value) -> Result<Value, String>;
 pub type DeferFn = fn(&mut Engine, &Value, Reply);
+/// A handler shared by many tools: it gets the tool's name (the gameplay systems' operations).
+pub type NamedFn = fn(&mut Engine, &str, &Value) -> Result<Value, String>;
 
 #[derive(Clone, Copy)]
 pub enum Handler {
@@ -223,6 +225,7 @@ pub enum Handler {
     Run(RunFn),
     /// Replies later (wait, long-poll). Not allowed inside `batch`.
     Deferred(DeferFn),
+    Named(NamedFn),
 }
 
 #[derive(Clone)]
@@ -271,6 +274,10 @@ impl Tool {
     }
     pub fn returns(mut self, r: &'static str) -> Self {
         self.returns = r;
+        self
+    }
+    pub fn run_named(mut self, f: NamedFn) -> Self {
+        self.handler = Handler::Named(f);
         self
     }
     /// Journal this tool's changes (undo, history), whatever its name.
@@ -418,6 +425,7 @@ pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcEr
     let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
         Handler::Core => e.api(tool.core_method(), params),
         Handler::Run(f) => f(e, params),
+        Handler::Named(f) => f(e, tool.name, params),
         Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
     });
     if let Ok(v) = &r {
@@ -1041,6 +1049,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::anim::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
+    v.extend(crate::gameplay_api::tools());
     v.extend(crate::editor::tools());
     v.extend(crate::sceneedit::tools());
     v.extend(crate::placement::tools());

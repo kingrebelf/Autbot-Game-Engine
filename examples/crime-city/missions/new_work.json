@@ -1,0 +1,32 @@
+{
+  "id": "new_work",
+  "title": "New Work",
+  "description": "You turned Ruth down. June at the docks pays for hands that don't ask questions.",
+  "category": "story",
+  "giver": "June",
+  "locked": true,
+  "requires": {"mission": "meet_the_contact", "state": "done", "outcome": "walked"},
+  "start_when": {"near": [-56, 0, -150], "radius": 10},
+  "start": "find",
+  "nodes": {
+    "find": {"type": "objective", "text": "Find June at the docks", "goals": [{"reach": [-56, 0, -150], "radius": 8}], "next": "talk"},
+    "talk": {"type": "dialogue",
+      "lines": [
+        {"speaker": "June", "text": "Ruth's stray. She called ahead.", "mood": "dry"},
+        {"speaker": "June", "text": "One crate, pawn shop, fast. Or you can keep asking about my aunt's friends."}
+      ],
+      "choices": [
+        {"text": "Do the delivery", "next": "run", "actions": [{"do": "start_activity", "activity": "docks_delivery"}]},
+        {"text": "Ask about the triads", "next": "info", "if": {"var": "ruth_trust", "op": "<", "value": 0}}
+      ]},
+    "info": {"type": "dialogue",
+      "lines": [{"speaker": "June", "text": "They want the east garage. Marco's in the way. Ruth's the reason he's still breathing."}],
+      "next": "run_after_info"},
+    "run_after_info": {"type": "action", "actions": [{"do": "set", "var": "knows_triad_plan", "value": true}, {"do": "start_activity", "activity": "docks_delivery"}], "next": "run"},
+    "run": {"type": "objective", "text": "Deliver the crate to the pawn shop", "goals": [{"event": "activity_completed", "where": {"id": "docks_delivery"}, "text": "Finish the dock run"}],
+      "time_limit": 180, "on_timeout": "late", "next": "done"},
+    "late": {"type": "dialogue", "lines": [{"speaker": "June", "text": "Late is the same as never, stray. Try again tomorrow."}], "next": "fail_late"},
+    "fail_late": {"type": "fail", "reason": "Too slow for June"},
+    "done": {"type": "end", "outcome": "freelancer", "actions": [{"do": "money", "amount": 300}, {"do": "xp", "amount": 80}, {"do": "add", "var": "ruth_trust", "amount": 5}]}
+  }
+}
