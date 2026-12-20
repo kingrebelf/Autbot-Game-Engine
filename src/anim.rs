@@ -47,6 +47,8 @@ enum Path {
     T,
     R,
     S,
+    /// morph target weights of the node's mesh
+    W,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,10 @@ struct Channel {
     times: Vec<f32>,
     /// xyz for T and S, xyzw for R
     values: Vec<[f32; 4]>,
+    /// W: `wn` weights per key, for the model's morph targets from `wbase` on
+    weights: Vec<f32>,
+    wbase: usize,
+    wn: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +78,15 @@ struct Influence {
     weights: [f32; 4],
 }
 
+/// How one morph target (blend shape) moves one vertex, in bind space.
+#[derive(Clone, Copy, Debug)]
+struct Morph {
+    vertex: u32,
+    target: u32,
+    dp: [f32; 3],
+    dn: [f32; 3],
+}
+
 pub struct Model {
     /// vertices in bind space (positions and normals before any bone moves them)
     pub rest: Mesh,
@@ -85,9 +100,37 @@ pub struct Model {
     pub clips: Vec<Clip>,
     /// farthest a rest-pose vertex is from the origin (culling of animated entities)
     pub reach: f32,
+    /// morph targets (blend shapes) of all the model's meshes, one weight each
+    pub morph_names: Vec<String>,
+    morph_default: Vec<f32>,
+    /// sorted by vertex; `morph_ofs[v]..morph_ofs[v + 1]` are vertex v's (empty without morph targets)
+    morphs: Vec<Morph>,
+    morph_ofs: Vec<u32>,
 }
 
 impl Channel {
+    /// Morph weights at time t into `out` (the model's weights).
+    fn sample_weights(&self, t: f32, out: &mut [f32]) {
+        let (n, wn) = (self.times.len(), self.wn);
+        if n == 0 || wn == 0 || self.weights.len() < n * wn || self.wbase + wn > out.len() {
+            return;
+        }
+        let key = |i: usize| &self.weights[i * wn..(i + 1) * wn];
+        let (a, b, w) = if t <= self.times[0] {
+            (key(0), key(0), 0.0)
+        } else if t >= self.times[n - 1] {
+            (key(n - 1), key(n - 1), 0.0)
+        } else {
+            let i = self.times.partition_point(|x| *x <= t).clamp(1, n - 1);
+            let (t0, t1) = (self.times[i - 1], self.times[i]);
+            let w = if self.step || t1 <= t0 { 0.0 } else { (t - t0) / (t1 - t0) };
+            (key(i - 1), key(i), w)
+        };
+        for k in 0..wn {
+            out[self.wbase + k] = a[k] + (b[k] - a[k]) * w;
+        }
+    }
+
     fn sample(&self, t: f32) -> [f32; 4] {
         let n = self.times.len();
         if n == 0 || self.values.len() < n {
@@ -127,17 +170,38 @@ impl Model {
     pub fn pose(&self, clip: Option<usize>, t: f32) -> Vec<Trs> {
         let mut p = self.rest_pose.clone();
         if let Some(c) = clip.and_then(|c| self.clips.get(c)) {
-            for ch in &c.channels {
+            for ch in c.channels.iter().filter(|ch| ch.path != Path::W) {
                 let v = ch.sample(t);
                 let n = &mut p[ch.node];
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
                     Path::R => n.r = Quat::from_array(v).normalize(),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
+                    Path::W => {}
                 }
             }
         }
         p
+    }
+
+    /// Morph target weights at time `t` of a clip (None: the meshes' default weights).
+    pub fn morph_weights(&self, clip: Option<usize>, t: f32) -> Vec<f32> {
+        let mut w = self.morph_default.clone();
+        if let Some(c) = clip.and_then(|c| self.clips.get(c)) {
+            for ch in c.channels.iter().filter(|ch| ch.path == Path::W) {
+                ch.sample_weights(t, &mut w);
+            }
+        }
+        w
+    }
+
+    /// Indices of the morph targets a name or index picks ("smile", or "3"); several meshes may share a name.
+    pub fn morph_targets(&self, key: &str) -> Vec<usize> {
+        let by_name: Vec<usize> = self.morph_names.iter().enumerate().filter(|(_, n)| *n == key).map(|(i, _)| i).collect();
+        if !by_name.is_empty() {
+            return by_name;
+        }
+        key.parse::<usize>().ok().filter(|i| *i < self.morph_names.len()).into_iter().collect()
     }
 
     pub fn blend(a: &[Trs], b: &[Trs], w: f32) -> Vec<Trs> {
@@ -163,34 +227,50 @@ impl Model {
         out.extend(self.bones.iter().map(|(n, ib)| world[*n] * *ib));
     }
 
-    /// The vertices moved by a pose (on the CPU).
+    /// The vertices moved by a pose (on the CPU), with the morph targets at their default weights.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn skin(&self, pose: &[Trs], out: &mut Vec<Vertex>) {
         let mut mats = vec![];
         self.palette(pose, &mut mats);
-        self.skin_palette(&mats, out);
+        self.skin_palette(&mats, &self.morph_default, out);
     }
 
-    /// The vertices moved by a bone palette, on the CPU: the reference for shaders/skin.wgsl.
-    pub fn skin_palette(&self, mats: &[Mat4], out: &mut Vec<Vertex>) {
+    /// The vertices moved by morph target weights (`morph`, one per target; empty: none) and then a bone
+    /// palette, on the CPU: the reference for shaders/skin.wgsl.
+    pub fn skin_palette(&self, mats: &[Mat4], morph: &[f32], out: &mut Vec<Vertex>) {
         out.clear();
         out.extend_from_slice(&self.rest.vertices);
-        for (v, inf) in out.iter_mut().zip(&self.influences) {
+        let morphed = !morph.is_empty() && !self.morphs.is_empty();
+        for (vi, (v, inf)) in out.iter_mut().zip(&self.influences).enumerate() {
+            let (mut p0, mut n0) = (Vec3::from(v.pos), unpack_snorm(v.normal));
+            if morphed {
+                for d in &self.morphs[self.morph_ofs[vi] as usize..self.morph_ofs[vi + 1] as usize] {
+                    let w = morph.get(d.target as usize).copied().unwrap_or(0.0);
+                    p0 += Vec3::from(d.dp) * w;
+                    n0 += Vec3::from(d.dn) * w;
+                }
+            }
             let mut m = Mat4::ZERO;
             for k in 0..4 {
                 if inf.weights[k] > 0.0 {
                     m += mats[inf.bones[k] as usize] * inf.weights[k];
                 }
             }
-            let p = m.transform_point3(Vec3::from(v.pos));
-            let n = skin_normal(&m, unpack_snorm(v.normal));
+            let p = m.transform_point3(p0);
+            let n = skin_normal(&m, n0);
             v.pos = p.to_array();
             v.normal = pack_snorm(n) | (v.normal & 0xff00_0000);
         }
     }
 
-    /// The bind-space vertices and influences as the skinning shader reads them.
-    pub fn gpu_source(&self) -> Vec<crate::skin::SrcVert> {
-        self.rest.vertices.iter().zip(&self.influences).map(|(v, inf)| crate::skin::SrcVert::new(v.pos, v.normal, inf.bones, inf.weights)).collect()
+    /// The bind-space vertices, influences and morph targets as the skinning shader reads them.
+    pub fn gpu_source(&self) -> crate::skin::Source {
+        crate::skin::Source {
+            verts: self.rest.vertices.iter().zip(&self.influences).map(|(v, inf)| crate::skin::SrcVert::new(v.pos, v.normal, inf.bones, inf.weights)).collect(),
+            morph_ofs: if self.morphs.is_empty() { vec![] } else { self.morph_ofs.clone() },
+            morphs: self.morphs.iter().map(|d| crate::skin::MorphGpu { target: d.target, dp: d.dp, dn: d.dn, pad: 0 }).collect(),
+            targets: self.morph_names.len() as u32,
+        }
     }
 }
 
@@ -245,6 +325,12 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
 
     let mut rest = Mesh::default();
     let mut influences = vec![];
+    // morph targets: each mesh's take a run of the model's weights
+    let names_in_file = target_names(path);
+    let mut mesh_targets: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut morph_names: Vec<String> = vec![];
+    let mut morph_default: Vec<f32> = vec![];
+    let mut morphs: Vec<Morph> = vec![];
     let mut bones: Vec<(usize, Mat4)> = vec![];
     let mut bone_of: HashMap<(usize, [u32; 16]), u16> = HashMap::new();
     let mut bone = |node: usize, ib: Mat4, bones: &mut Vec<(usize, Mat4)>| -> u16 {
@@ -256,6 +342,16 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
     };
     for node in &nodes {
         let Some(m) = node.mesh() else { continue };
+        let (tbase, _) = *mesh_targets.entry(m.index()).or_insert_with(|| {
+            let n = m.primitives().map(|p| p.morph_targets().len()).max().unwrap_or(0).max(m.weights().map_or(0, |w| w.len()));
+            let base = morph_names.len();
+            for k in 0..n {
+                let name = names_in_file.get(&m.index()).and_then(|v| v.get(k)).cloned().unwrap_or(format!("target{}", base + k));
+                morph_names.push(name);
+                morph_default.push(m.weights().and_then(|w| w.get(k)).copied().unwrap_or(0.0));
+            }
+            (base, n)
+        });
         let skin = node.skin();
         let (joints, ibms): (Vec<usize>, Vec<Mat4>) = match &skin {
             Some(s) => {
@@ -313,6 +409,17 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
                 }
                 influences.push(inf);
             }
+            for (k, (dps, dns, _)) in reader.read_morph_targets().enumerate() {
+                let dps: Vec<[f32; 3]> = dps.map(|i| i.collect()).unwrap_or_default();
+                let dns: Vec<[f32; 3]> = dns.map(|i| i.collect()).unwrap_or_default();
+                for i in 0..positions.len() {
+                    let dp = dps.get(i).copied().unwrap_or([0.0; 3]);
+                    let dn = dns.get(i).copied().unwrap_or([0.0; 3]);
+                    if dp.iter().chain(&dn).any(|x| *x != 0.0 && x.is_finite()) && dp.iter().chain(&dn).all(|x| x.is_finite()) {
+                        morphs.push(Morph { vertex: start + i as u32, target: (tbase + k) as u32, dp, dn });
+                    }
+                }
+            }
             rest.indices.extend(indices.into_iter().map(|i| i + start));
         }
     }
@@ -329,34 +436,91 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
                 gltf::animation::Property::Translation => Path::T,
                 gltf::animation::Property::Rotation => Path::R,
                 gltf::animation::Property::Scale => Path::S,
-                _ => continue,
+                gltf::animation::Property::MorphTargetWeights => Path::W,
             };
             let r = ch.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
             let Some(times) = r.read_inputs() else { continue };
             let times: Vec<f32> = times.collect();
             let Some(out) = r.read_outputs() else { continue };
             use gltf::animation::util::ReadOutputs;
+            let interp = ch.sampler().interpolation();
+            let cubic = interp == gltf::animation::Interpolation::CubicSpline;
+            if let ReadOutputs::MorphTargetWeights(it) = out {
+                let Some(&(wbase, wn)) = ch.target().node().mesh().and_then(|m| mesh_targets.get(&m.index())) else { continue };
+                let mut weights: Vec<f32> = it.into_f32().collect();
+                if wn == 0 || times.is_empty() || times.iter().any(|t| !t.is_finite()) {
+                    continue;
+                }
+                // cubic splines store in-tangents, values, out-tangents per key: keep the values
+                if cubic && weights.len() == times.len() * wn * 3 {
+                    weights = weights.chunks(wn * 3).flat_map(|c| c[wn..2 * wn].to_vec()).collect();
+                }
+                if weights.len() < times.len() * wn {
+                    continue;
+                }
+                duration = duration.max(*times.last().unwrap());
+                channels.push(Channel { node: ch.target().node().index(), path, step: interp == gltf::animation::Interpolation::Step, times, values: vec![], weights, wbase, wn });
+                continue;
+            }
             let mut values: Vec<[f32; 4]> = match out {
                 ReadOutputs::Translations(it) | ReadOutputs::Scales(it) => it.map(|v| [v[0], v[1], v[2], 0.0]).collect(),
                 ReadOutputs::Rotations(it) => it.into_f32().collect(),
                 _ => continue,
             };
-            let interp = ch.sampler().interpolation();
             // cubic splines store in-tangent, value, out-tangent: keep the values
-            if interp == gltf::animation::Interpolation::CubicSpline && values.len() == times.len() * 3 {
+            if cubic && values.len() == times.len() * 3 {
                 values = values.chunks(3).map(|c| c[1]).collect();
             }
             if times.is_empty() || values.len() < times.len() || times.iter().any(|t| !t.is_finite()) {
                 continue;
             }
             duration = duration.max(*times.last().unwrap());
-            channels.push(Channel { node: ch.target().node().index(), path, step: interp == gltf::animation::Interpolation::Step, times, values });
+            channels.push(Channel { node: ch.target().node().index(), path, step: interp == gltf::animation::Interpolation::Step, times, values, weights: vec![], wbase: 0, wn: 0 });
         }
         let name = a.name().map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or(format!("clip{ai}"));
         clips.push(Clip { name, duration, channels });
     }
-    let reach = rest.vertices.iter().map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach })
+    // (a morph can reach further than the rest pose)
+    let mut far = vec![0.0f32; rest.vertices.len()];
+    for d in &morphs {
+        far[d.vertex as usize] += Vec3::from(d.dp).length();
+    }
+    let reach = rest.vertices.iter().zip(&far).map(|(v, f)| Vec3::from(v.pos).length() + f).fold(0.0, f32::max);
+    let morph_ofs = morph_offsets(&mut morphs, rest.vertices.len());
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs })
+}
+
+/// Sort morphs by vertex and give each vertex's first (n + 1 offsets).
+fn morph_offsets(morphs: &mut [Morph], n: usize) -> Vec<u32> {
+    morphs.sort_by_key(|d| (d.vertex, d.target));
+    let mut ofs = vec![0u32; n + 1];
+    for d in morphs.iter() {
+        ofs[d.vertex as usize + 1] += 1;
+    }
+    for i in 0..n {
+        ofs[i + 1] += ofs[i];
+    }
+    ofs
+}
+
+/// Morph target names by mesh index (`mesh.extras.targetNames`, the usual place exporters put them), read from the
+/// file's JSON (the .gltf itself, or a .glb's JSON chunk).
+fn target_names(path: &str) -> HashMap<usize, Vec<String>> {
+    let Ok(bytes) = std::fs::read(path) else { return HashMap::new() };
+    let json: &[u8] = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
+        let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        bytes.get(20..20 + len).unwrap_or(&[])
+    } else {
+        &bytes
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(json) else { return HashMap::new() };
+    let mut out = HashMap::new();
+    for (i, m) in v["meshes"].as_array().into_iter().flatten().enumerate() {
+        if let Some(names) = m["extras"]["targetNames"].as_array() {
+            out.insert(i, names.iter().map(|n| n.as_str().unwrap_or("").to_string()).collect());
+        }
+    }
+    out
 }
 
 /// One animated entity.
@@ -370,6 +534,8 @@ pub struct Inst {
     finished: bool,
     /// the rest pose has been uploaded and nothing plays: no new pose is needed
     rested: bool,
+    /// morph target weights set by hand (set_morph_weights), over what the clip says
+    pub morph_set: Vec<(usize, f32)>,
 }
 
 /// Every animated entity and the models they use.
@@ -387,6 +553,8 @@ pub struct Anims {
     pub posed: usize,
     /// vertices of all animated entities
     pub total_vertices: usize,
+    /// entities to animate although they play no clip (their morph weights were set)
+    pub wanted: std::collections::HashSet<u32>,
 }
 
 impl Anims {
@@ -403,7 +571,7 @@ impl Anims {
     }
 
     pub fn add(&mut self, id: u32, mesh: &str, range: crate::renderer::MeshRange) {
-        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false });
+        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false, morph_set: vec![] });
     }
 
     /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.
@@ -472,10 +640,45 @@ impl Anims {
         })
     }
 
+    /// An entity's morph target weights now: its clip's (blended from the old one like the pose), then those set
+    /// by hand. Empty for a model without morph targets.
+    pub fn morph(&self, id: u32, model: &Model) -> Vec<f32> {
+        let Some(i) = self.inst.get(&id) else { return vec![] };
+        if model.morph_names.is_empty() {
+            return vec![];
+        }
+        let mut w = model.morph_weights(i.clip, i.time);
+        if let Some((c, t, b)) = i.from {
+            let old = model.morph_weights(c, t);
+            let b = b.clamp(0.0, 1.0);
+            w.iter_mut().zip(&old).for_each(|(x, o)| *x += (o - *x) * b);
+        }
+        for (k, v) in &i.morph_set {
+            if let Some(x) = w.get_mut(*k) {
+                *x = *v;
+            }
+        }
+        w
+    }
+
+    /// Set morph target weights by hand (None removes the override); the next tick poses the entity again.
+    pub fn set_morph(&mut self, id: u32, target: usize, w: Option<f32>) {
+        let Some(i) = self.inst.get_mut(&id) else { return };
+        i.morph_set.retain(|(k, _)| *k != target);
+        if let Some(w) = w {
+            i.morph_set.push((target, w));
+        }
+        i.rested = false;
+    }
+
     /// Skin one entity's vertices for its current pose on the CPU.
+    #[cfg(test)]
     pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
         let pose = self.pose(id, model)?;
-        model.skin(&pose, &mut self.scratch);
+        let morph = self.morph(id, model);
+        let mut mats = vec![];
+        model.palette(&pose, &mut mats);
+        model.skin_palette(&mats, &morph, &mut self.scratch);
         Some((self.inst.get(&id)?.range, &self.scratch))
     }
 
@@ -487,10 +690,20 @@ impl Anims {
                 "seconds": i.clip.and_then(|c| model.clips.get(c)).map(|c| c.duration),
                 "finished": i.finished,
                 "blending": i.from.is_some(),
+                "morph_weights": if model.morph_names.is_empty() { Value::Null } else { morph_json(model, &self.morph(id, model)) },
             }),
             None => Value::Null,
         }
     }
+}
+
+fn morph_json(m: &Model, w: &[f32]) -> Value {
+    let mut o = serde_json::Map::new();
+    for (k, n) in m.morph_names.iter().enumerate() {
+        let key = if n.is_empty() || o.contains_key(n) { k.to_string() } else { n.clone() };
+        o.insert(key, json!(w.get(k).copied().unwrap_or(0.0)));
+    }
+    Value::Object(o)
 }
 
 fn is_model(mesh: &str) -> bool {
@@ -528,17 +741,20 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
     (e.anims.frame + id as u64).is_multiple_of(every)
 }
 
-/// Skin entity `id` in a pose (local transforms, one per node of its model, as from [`Anims::pose`]): on the GPU,
-/// only its bone palette is uploaded; on the CPU fallback, its skinned vertices.
-pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs]) {
+/// Skin entity `id` in a pose (local transforms, one per node of its model, as from [`Anims::pose`]) with morph
+/// target weights (`morph`, one per target as from [`Anims::morph`]; empty: none): on the GPU, only its bone
+/// palette and weights are uploaded; on the CPU fallback, its skinned vertices.
+pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs], morph: &[f32]) {
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
     i.rested = i.clip.is_none() && i.from.is_none();
     let range = i.range;
     if e.renderer.skin.has(id) {
         model.palette(pose, &mut e.anims.palette);
         e.renderer.skin.set_palette(id, &e.anims.palette);
+        e.renderer.skin.set_morph(id, morph);
     } else {
-        model.skin(pose, &mut e.anims.scratch);
+        model.palette(pose, &mut e.anims.palette);
+        model.skin_palette(&e.anims.palette, morph, &mut e.anims.scratch);
         e.renderer.write_entity_vertices(range, &e.anims.scratch);
     }
     e.anims.posed += 1;
@@ -552,7 +768,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         .borrow()
         .entities
         .iter()
-        .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || e.anims.inst.contains_key(&x.id)))
+        .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || e.anims.inst.contains_key(&x.id) || e.anims.wanted.contains(&x.id)))
         .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once))
         .collect();
     // entities that went away, or changed model, give their vertices back
@@ -560,6 +776,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| ids.get(*id) != Some(&i.mesh.as_str())).map(|(id, _)| *id).collect();
     for id in gone {
         e.anims.remove(id);
+        e.anims.wanted.remove(&id);
         e.renderer.skin.unregister(id);
     }
     // GPU skinning, unless it is turned off or the entity vertex buffer is too big to bind
@@ -615,7 +832,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         }
         if due(e, id)
             && let Some(pose) = e.anims.pose(id, &model) {
-                upload_pose(e, id, &model, &pose);
+                let morph = e.anims.morph(id, &model);
+                upload_pose(e, id, &model, &pose, &morph);
             }
     }
     // which ranges the renderer should watch for the level of detail
@@ -646,15 +864,58 @@ fn model_of(e: &mut crate::engine::Engine, p: &Value) -> Result<(Option<u32>, St
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{boolean, int, num, string, Tool};
+    use crate::tools::{boolean, int, num, obj, string, Tool};
     vec![
         Tool::new("list_animations", "animation", "The clips of a glTF model (by entity id or by file): name and length in seconds.")
             .param(int("id", "An entity whose mesh is a .gltf/.glb model."))
             .param(string("mesh", "Or the model file itself."))
-            .returns("{mesh, clips: [{name, seconds}]}")
+            .returns("{mesh, clips: [{name, seconds}], morph_targets: [names]}")
             .run(|e, p| {
                 let (_, mesh, m) = model_of(e, p)?;
-                Ok(json!({"mesh": mesh, "clips": m.clips_json()}))
+                Ok(json!({"mesh": mesh, "clips": m.clips_json(), "morph_targets": m.morph_names}))
+            }),
+        Tool::new("set_morph_weights", "animation", "Set morph target (blend shape) weights of an animated glTF entity, such as facial expressions: they override what its clip says until set to null. Targets by name (list_animations) or index.")
+            .param(int("id", "The entity.").req())
+            .param(obj("weights", "{target: weight}: a name or index, and a weight (0 none, 1 full; null gives the target back to the clip), e.g. {\"smile\": 1, \"blink\": 0.5}.").req())
+            .param(boolean("clear", "First give every target back to the clip."))
+            .returns("{id, morph_weights: {name: weight}}")
+            .run(|e, p| {
+                let (id, mesh, m) = model_of(e, p)?;
+                let id = id.unwrap();
+                if m.morph_names.is_empty() {
+                    return Err(format!("{mesh} has no morph targets"));
+                }
+                let Some(ws) = p["weights"].as_object() else { return Err("weights must be an object {target: weight}".into()) };
+                let mut set = vec![];
+                for (k, v) in ws {
+                    let targets = m.morph_targets(k);
+                    if targets.is_empty() {
+                        let hint = crate::settings::suggest(k, m.morph_names.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
+                        return Err(format!("{mesh} has no morph target '{k}'{hint}; it has: {}", m.morph_names.join(", ")));
+                    }
+                    let w = match v {
+                        Value::Null => None,
+                        _ => Some(v.as_f64().filter(|x| x.is_finite() && x.abs() <= 10.0).ok_or(format!("weight of '{k}' must be a number from -10 to 10, or null"))? as f32),
+                    };
+                    set.extend(targets.into_iter().map(|t| (t, w)));
+                }
+                // (an entity starts being animated in the next tick: make sure it is, so the weights have somewhere to go)
+                if !e.anims.inst.contains_key(&id) {
+                    e.anims.wanted.insert(id);
+                    tick(e, 0.0);
+                }
+                if !e.anims.inst.contains_key(&id) {
+                    return Err(format!("entity {id} is not animated (animated_vertex_budget reached?)"));
+                }
+                if p["clear"].as_bool() == Some(true) {
+                    for t in 0..m.morph_names.len() {
+                        e.anims.set_morph(id, t, None);
+                    }
+                }
+                for (t, w) in set {
+                    e.anims.set_morph(id, t, w);
+                }
+                Ok(json!({"id": id, "morph_weights": morph_json(&m, &e.anims.morph(id, &m))}))
             }),
         Tool::new("play_animation", "animation", "Play a clip on an entity with a glTF model (changing clip blends over 0.25 s). An empty clip stops and returns to the rest pose. Same as setting the entity's animation fields.")
             .param(int("id", "The entity.").req())
@@ -684,7 +945,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             }),
         Tool::new("animation_state", "animation", "What an animated entity is playing: clip, time in it, length, whether it finished or is blending.")
             .param(int("id", "The entity.").req())
-            .returns("{clip, time, seconds, finished, blending} or null when it has not been animated")
+            .returns("{clip, time, seconds, finished, blending, morph_weights?} or null when it has not been animated")
             .run(|e, p| {
                 let (id, _, m) = model_of(e, p)?;
                 Ok(e.anims.state(id.unwrap(), &m))
@@ -808,6 +1069,84 @@ pub mod tests {
         assert!(a.take_free("bar").is_some() && a.take_free("bar").is_none());
     }
 
+    /// A quad with two named morph targets ("raise" lifts vertex 2 by 1 m, "shift" moves every vertex 1 m along
+    /// +X) and a clip "talk" that takes "raise" from 0 to 1 over a second. Default weights [0, 0.25].
+    pub fn write_morph_quad(dir: &std::path::Path) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut bin: Vec<u8> = vec![];
+        let put = |bin: &mut Vec<u8>, v: &[f32]| bin.extend(v.iter().flat_map(|x| x.to_le_bytes()));
+        put(&mut bin, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]); // positions 0..48
+        put(&mut bin, &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]); // normals 48..96
+        put(&mut bin, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]); // raise 96..144
+        put(&mut bin, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]); // shift 144..192
+        bin.extend([0u16, 1, 2, 0, 2, 3].iter().flat_map(|x| x.to_le_bytes())); // 192..204
+        put(&mut bin, &[0.0]); // pad to 208
+        put(&mut bin, &[0.0, 1.0]); // times 208..216
+        put(&mut bin, &[0.0, 0.25, 1.0, 0.25]); // weights per key 216..232
+        std::fs::write(dir.join("quad.bin"), &bin).unwrap();
+        let view = |o: usize, l: usize| json!({"buffer": 0, "byteOffset": o, "byteLength": l});
+        let gltf = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0, "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "face", "mesh": 0}],
+            "meshes": [{
+                "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 4, "targets": [{"POSITION": 2}, {"POSITION": 3}]}],
+                "weights": [0.0, 0.25],
+                "extras": {"targetNames": ["raise", "shift"]}
+            }],
+            "animations": [{"name": "talk", "samplers": [{"input": 5, "output": 6}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}]}],
+            "buffers": [{"uri": "quad.bin", "byteLength": bin.len()}],
+            "bufferViews": [view(0, 48), view(48, 48), view(96, 48), view(144, 48), view(192, 12), view(208, 8), view(216, 16)],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]},
+                {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [0.0, 1.0, 0.0]},
+                {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC3", "min": [1.0, 0.0, 0.0], "max": [1.0, 0.0, 0.0]},
+                {"bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR"},
+                {"bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+                {"bufferView": 6, "componentType": 5126, "count": 4, "type": "SCALAR"}
+            ]
+        });
+        let p = dir.join("quad.gltf");
+        std::fs::write(&p, serde_json::to_string(&gltf).unwrap()).unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn morph_targets_load_play_and_can_be_set() {
+        let dir = std::env::temp_dir().join(format!("autbot_morph_{}", std::process::id()));
+        let m = load(&write_morph_quad(&dir)).unwrap();
+        assert_eq!(m.morph_names, vec!["raise", "shift"]);
+        assert_eq!(m.morph_targets("shift"), vec![1]);
+        assert_eq!(m.morph_targets("0"), vec![0]);
+        assert!(m.morph_targets("frown").is_empty());
+        assert_eq!(m.morph_weights(None, 0.0), vec![0.0, 0.25]);
+        let w = m.morph_weights(Some(0), 0.5);
+        assert!((w[0] - 0.5).abs() < 1e-6 && (w[1] - 0.25).abs() < 1e-6, "{w:?}");
+        // default weights: everything 0.25 m along +X
+        let mut out = vec![];
+        m.skin(&m.pose(None, 0.0), &mut out);
+        assert!(Vec3::from(out[0].pos).abs_diff_eq(Vec3::new(0.25, 0.0, 0.0), 1e-5), "{:?}", out[0].pos);
+        // the clip's end: vertex 2 lifted a metre
+        let mut a = Anims::default();
+        a.add(1, "quad", crate::renderer::MeshRange { first_index: 0, index_count: 6, base_vertex: 0 });
+        a.advance(1, &m, "talk", 1.0, true, 1.0);
+        let (_, v) = a.skin(1, &m).unwrap();
+        assert!(Vec3::from(v[2].pos).abs_diff_eq(Vec3::new(1.25, 2.0, 0.0), 1e-5), "{:?}", v[2].pos);
+        // set by hand: overrides the clip until given back
+        a.set_morph(1, 0, Some(0.0));
+        a.set_morph(1, 1, Some(1.0));
+        assert_eq!(a.morph(1, &m), vec![0.0, 1.0]);
+        let (_, v) = a.skin(1, &m).unwrap();
+        assert!(Vec3::from(v[2].pos).abs_diff_eq(Vec3::new(2.0, 1.0, 0.0), 1e-5), "{:?}", v[2].pos);
+        a.set_morph(1, 0, None);
+        assert_eq!(a.morph(1, &m), vec![1.0, 1.0]);
+        assert_eq!(a.state(1, &m)["morph_weights"], json!({"raise": 1.0, "shift": 1.0}));
+        // and the GPU source carries them
+        let src = m.gpu_source();
+        assert_eq!((src.targets, src.morphs.len(), src.morph_ofs.len()), (2, 5, 5));
+    }
+
     /// A made-up model: a chain of `bones` nodes (each a child of the last, moved and turned a little), `n`
     /// vertices scattered round them with four random weights each and random normals, and a pose with turns,
     /// moves and non-uniform scales. Deterministic from `seed`.
@@ -840,6 +1179,16 @@ pub mod tests {
             rest.tri(k * 3, k * 3 + 1, k * 3 + 2);
         }
         let reach = rest.vertices.iter().map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
+        // three morph targets moving about a third of the vertices each
+        let mut morphs = vec![];
+        for v in 0..n as u32 {
+            for t in 0..3 {
+                if rnd() < 0.33 {
+                    morphs.push(Morph { vertex: v, target: t, dp: [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5], dn: [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5] });
+                }
+            }
+        }
+        let morph_ofs = morph_offsets(&mut morphs, n);
         let order: Vec<usize> = (0..bones).collect();
         let pose: Vec<Trs> = (0..bones)
             .map(|i| Trs {
@@ -848,7 +1197,8 @@ pub mod tests {
                 s: Vec3::new(0.8 + rnd() * 0.4, 0.8 + rnd() * 0.4, 0.8 + rnd() * 0.4),
             })
             .collect();
-        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach }, pose)
+        let morph_names = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach, morph_names, morph_default: vec![0.5, 0.0, 0.2], morphs, morph_ofs }, pose)
     }
 
     #[test]
@@ -909,7 +1259,9 @@ pub mod tests {
         assert_eq!(v.normal, 0xAB12_3456);
         assert_eq!(std::mem::size_of::<crate::skin::SrcVert>(), 32);
         let (m, _) = random_model(50, 4, 1);
-        assert_eq!(m.gpu_source().len(), 50);
+        let src = m.gpu_source();
+        assert_eq!((src.verts.len(), src.morph_ofs.len(), src.targets), (50, 51, 3));
+        assert_eq!(*src.morph_ofs.last().unwrap() as usize, src.morphs.len());
     }
 
     #[test]
@@ -971,11 +1323,13 @@ pub mod tests {
                 let p = Model::blend(pose, &m.pose(None, 0.0), copy as f32 * 0.3);
                 let mut pal = vec![];
                 m.palette(&p, &mut pal);
+                let morph: Vec<f32> = (0..m.morph_names.len()).map(|t| (copy as f32 * 0.4 + t as f32 * 0.3).sin()).collect();
                 let range = crate::renderer::MeshRange { first_index: id * 1000, index_count: 0, base_vertex: base as i32 };
                 skinner.register(id, name, m.bone_count() as u32, || m.gpu_source(), range);
                 skinner.set_palette(id, &pal);
+                skinner.set_morph(id, &morph);
                 let mut out = vec![];
-                m.skin_palette(&pal, &mut out);
+                m.skin_palette(&pal, &morph, &mut out);
                 want.push((base, out));
                 id += 1;
             }

@@ -6,6 +6,7 @@
 //! ([`Skinner::set_palette`]); one compute dispatch at the start of the frame then writes their skinned positions
 //! and normals into their vertex ranges. When the entity vertex buffer is rebuilt (a mesh was added or removed)
 //! every registered entity is skinned again from its last palette, so none falls back to its rest pose.
+//! Morph targets (blend shapes) are applied in the same pass, in bind space before the bones move the vertex.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -36,6 +37,28 @@ impl SrcVert {
     }
 }
 
+/// How one morph target moves one vertex in bind space (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
+pub struct MorphGpu {
+    pub target: u32,
+    pub dp: [f32; 3],
+    pub dn: [f32; 3],
+    pub pad: u32,
+}
+
+/// What a model gives the skinner once: its bind-space vertices, and its morph targets (blend shapes): for vertex
+/// v the morphs `morph_ofs[v]..morph_ofs[v + 1]` (empty `morph_ofs`: none), `targets` weights per entity.
+#[derive(Default)]
+pub struct Source {
+    pub verts: Vec<SrcVert>,
+    pub morph_ofs: Vec<u32>,
+    pub morphs: Vec<MorphGpu>,
+    pub targets: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 struct Job {
@@ -44,7 +67,11 @@ struct Job {
     count: u32,
     pal: u32,
     wg0: u32,
-    pad: [u32; 3],
+    /// first of the model's morph offsets, or NONE
+    mofs: u32,
+    /// first of the entity's morph weights
+    mw: u32,
+    pad: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +83,19 @@ struct Slot {
     count: u32,
     pal: u32,
     bones: u32,
+    mofs: u32,
+    mw: u32,
+    targets: u32,
+}
+
+/// A model's place in the source buffers.
+#[derive(Clone, Copy)]
+struct ModelSlot {
+    src: u32,
+    count: u32,
+    bones: u32,
+    mofs: u32,
+    targets: u32,
 }
 
 const WG: u32 = 64;
@@ -67,9 +107,17 @@ pub struct Skinner {
     params: wgpu::Buffer,
     src_buf: wgpu::Buffer,
     src_cpu: Vec<SrcVert>,
-    /// model key -> (first source vertex, vertices, bones)
-    models: HashMap<String, (u32, u32, u32)>,
+    models: HashMap<String, ModelSlot>,
     src_dirty: bool,
+    mofs_buf: wgpu::Buffer,
+    mofs_cpu: Vec<u32>,
+    morph_buf: wgpu::Buffer,
+    morph_cpu: Vec<MorphGpu>,
+    mw_buf: wgpu::Buffer,
+    mw_cpu: Vec<f32>,
+    mw_free: HashMap<u32, Vec<u32>>,
+    mw_dirty: Option<(usize, usize)>,
+    mw_grown: bool,
     pal_buf: wgpu::Buffer,
     pal_cpu: Vec<[[f32; 4]; 4]>,
     /// free palette slots by bone count
@@ -106,6 +154,15 @@ impl Skinner {
             src_cpu: vec![],
             models: HashMap::new(),
             src_dirty: false,
+            mofs_buf: storage(device, "skin morph offsets", 0),
+            mofs_cpu: vec![],
+            morph_buf: storage(device, "skin morphs", 0),
+            morph_cpu: vec![],
+            mw_buf: storage(device, "skin morph weights", 0),
+            mw_cpu: vec![],
+            mw_free: HashMap::new(),
+            mw_dirty: None,
+            mw_grown: false,
             pal_buf: storage(device, "skin palette", 0),
             pal_cpu: vec![],
             pal_free: HashMap::new(),
@@ -141,15 +198,38 @@ impl Skinner {
 
     /// Start skinning an entity: `model` names the model (its source vertices are uploaded the first time),
     /// `src` makes them, `range` is the entity's own range of the entity vertex buffer.
-    pub fn register(&mut self, id: u32, model: &str, bones: u32, src: impl FnOnce() -> Vec<SrcVert>, range: crate::renderer::MeshRange) {
+    pub fn register(&mut self, id: u32, model: &str, bones: u32, src: impl FnOnce() -> Source, range: crate::renderer::MeshRange) {
         self.unregister(id);
-        let (sbase, count, bones) = *self.models.entry(model.to_string()).or_insert_with(|| {
+        let m = *self.models.entry(model.to_string()).or_insert_with(|| {
             let v = src();
             let base = self.src_cpu.len() as u32;
-            self.src_cpu.extend_from_slice(&v);
+            self.src_cpu.extend_from_slice(&v.verts);
             self.src_dirty = true;
-            (base, v.len() as u32, bones)
+            let mofs = if v.morph_ofs.len() == v.verts.len() + 1 && !v.morphs.is_empty() {
+                let at = self.mofs_cpu.len() as u32;
+                let first = self.morph_cpu.len() as u32;
+                self.mofs_cpu.extend(v.morph_ofs.iter().map(|o| o + first));
+                self.morph_cpu.extend_from_slice(&v.morphs);
+                at
+            } else {
+                NONE
+            };
+            ModelSlot { src: base, count: v.verts.len() as u32, bones, mofs, targets: if mofs == NONE { 0 } else { v.targets } }
         });
+        let (sbase, count, bones) = (m.src, m.count, m.bones);
+        let mw = if m.targets == 0 {
+            0
+        } else {
+            match self.mw_free.get_mut(&m.targets).and_then(|v| v.pop()) {
+                Some(p) => p,
+                None => {
+                    let p = self.mw_cpu.len() as u32;
+                    self.mw_cpu.resize(self.mw_cpu.len() + m.targets as usize, 0.0);
+                    self.mw_grown = true;
+                    p
+                }
+            }
+        };
         let pal = match self.pal_free.get_mut(&bones).and_then(|v| v.pop()) {
             Some(p) => p,
             None => {
@@ -159,12 +239,15 @@ impl Skinner {
                 p
             }
         };
-        self.slots.insert(id, Slot { dst: range.base_vertex.max(0) as u32, first_index: range.first_index, src: sbase, count, pal, bones });
+        self.slots.insert(id, Slot { dst: range.base_vertex.max(0) as u32, first_index: range.first_index, src: sbase, count, pal, bones, mofs: m.mofs, mw, targets: m.targets });
     }
 
     pub fn unregister(&mut self, id: u32) {
         if let Some(s) = self.slots.remove(&id) {
             self.pal_free.entry(s.bones).or_default().push(s.pal);
+            if s.targets > 0 {
+                self.mw_free.entry(s.targets).or_default().push(s.mw);
+            }
             self.pending.retain(|p| *p != id);
         }
     }
@@ -195,6 +278,23 @@ impl Skinner {
         }
     }
 
+    /// An entity's morph target weights (one per target of its model); it is skinned at the next dispatch.
+    pub fn set_morph(&mut self, id: u32, weights: &[f32]) {
+        let Some(s) = self.slots.get(&id) else { return };
+        let (a, n) = (s.mw as usize, (s.targets as usize).min(weights.len()));
+        if n == 0 {
+            return;
+        }
+        self.mw_cpu[a..a + n].copy_from_slice(&weights[..n]);
+        self.mw_dirty = Some(match self.mw_dirty {
+            Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
+            None => (a, a + n),
+        });
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+        }
+    }
+
     /// Skin every entity with a new palette (or all of them when the vertex buffer is new: `vbuf_gen` changed).
     /// `vbuf` is the entity vertex buffer, which needs STORAGE usage.
     pub fn dispatch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, vbuf: &wgpu::Buffer, vbuf_gen: u64) {
@@ -216,6 +316,28 @@ impl Skinner {
                 rebind = true;
             }
             queue.write_buffer(&self.src_buf, 0, bytemuck::cast_slice(&self.src_cpu));
+            for (buf, data, label) in [(&mut self.mofs_buf, bytemuck::cast_slice::<u32, u8>(&self.mofs_cpu), "skin morph offsets"), (&mut self.morph_buf, bytemuck::cast_slice::<MorphGpu, u8>(&self.morph_cpu), "skin morphs")] {
+                if data.is_empty() {
+                    continue;
+                }
+                if buf.size() < data.len() as u64 {
+                    *buf = storage(device, label, data.len() as u64 * 2);
+                    rebind = true;
+                }
+                queue.write_buffer(buf, 0, data);
+            }
+        }
+        if self.mw_grown {
+            self.mw_grown = false;
+            let bytes = std::mem::size_of_val(&self.mw_cpu[..]) as u64;
+            if self.mw_buf.size() < bytes {
+                self.mw_buf = storage(device, "skin morph weights", bytes * 2);
+                rebind = true;
+                self.mw_dirty = Some((0, self.mw_cpu.len()));
+            }
+        }
+        if let Some((lo, hi)) = self.mw_dirty.take() {
+            queue.write_buffer(&self.mw_buf, (lo * 4) as u64, bytemuck::cast_slice(&self.mw_cpu[lo..hi]));
         }
         if self.pal_grown {
             self.pal_grown = false;
@@ -240,7 +362,7 @@ impl Skinner {
             if s.count == 0 || s.dst + s.count > vcount {
                 continue;
             }
-            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, pad: [0; 3] });
+            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, mofs: s.mofs, mw: s.mw, pad: 0 });
             total += s.count.div_ceil(WG);
             self.last_vertices += s.count as usize;
         }
@@ -267,6 +389,9 @@ impl Skinner {
                     wgpu::BindGroupEntry { binding: 2, resource: self.job_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: vbuf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: self.params.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: self.mofs_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: self.morph_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: self.mw_buf.as_entire_binding() },
                 ],
             });
             self.bind = Some((bg, vb_key));
@@ -293,5 +418,22 @@ impl Skinner {
             let inside = planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r);
             self.seen.insert(base, (inside, c.length()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The skinning shader parses and validates on the CPU (the same front end the renderer uses at start-up), and
+    /// its structs are laid out like the Rust ones.
+    #[test]
+    fn skin_shader_validates() {
+        use wgpu::naga;
+        let src = include_str!("../shaders/skin.wgsl");
+        let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("skin.wgsl: {}", e.emit_to_string(src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("skin.wgsl: {}", e.emit_to_string(src)));
+        let size = |name: &str| module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).map(|(_, t)| t.inner.size(module.to_ctx())).unwrap();
+        assert_eq!(size("Src") as usize, std::mem::size_of::<super::SrcVert>());
+        assert_eq!(size("Job") as usize, std::mem::size_of::<super::Job>());
+        assert_eq!(size("Morph") as usize, std::mem::size_of::<super::MorphGpu>());
     }
 }

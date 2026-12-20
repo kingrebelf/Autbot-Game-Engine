@@ -18,9 +18,20 @@ struct Job {
     count: u32, // vertices
     pal: u32,   // first palette matrix of the instance
     wg0: u32,   // first workgroup of this job (jobs are sorted by it)
+    mofs: u32,  // first of the model's morph offsets (one per vertex and one more), or 0xffffffff: no morphs
+    mw: u32,    // first of the instance's morph weights
     p0: u32,
-    p1: u32,
-    p2: u32,
+}
+
+struct Morph {
+    tgt: u32,
+    dpx: f32,
+    dpy: f32,
+    dpz: f32,
+    dnx: f32,
+    dny: f32,
+    dnz: f32,
+    p0: u32,
 }
 
 struct Params {
@@ -36,6 +47,9 @@ struct Params {
 // the entity vertex buffer as words: 8 per vertex (pos.xyz, normal, colour, uv.xy, flags)
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 @group(0) @binding(4) var<uniform> prm: Params;
+@group(0) @binding(5) var<storage, read> mofs: array<u32>;
+@group(0) @binding(6) var<storage, read> morphs: array<Morph>;
+@group(0) @binding(7) var<storage, read> mw: array<f32>;
 
 fn snorm8(x: u32) -> f32 {
     let b = i32(x & 0xffu);
@@ -81,13 +95,25 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
             m += pal[j.pal + b[k]] * wt[k];
         }
     }
-    let p = (m * vec4<f32>(s.px, s.py, s.pz, 1.0)).xyz;
+    // morph targets (blend shapes) first, in bind space
+    var p0 = vec3<f32>(s.px, s.py, s.pz);
+    var n0 = vec3<f32>(snorm8(s.normal), snorm8(s.normal >> 8u), snorm8(s.normal >> 16u));
+    if (j.mofs != 0xffffffffu) {
+        let a = mofs[j.mofs + i];
+        let e = mofs[j.mofs + i + 1u];
+        for (var k = a; k < e; k++) {
+            let d = morphs[k];
+            let w = mw[j.mw + d.tgt];
+            p0 += vec3<f32>(d.dpx, d.dpy, d.dpz) * w;
+            n0 += vec3<f32>(d.dnx, d.dny, d.dnz) * w;
+        }
+    }
+    let p = (m * vec4<f32>(p0, 1.0)).xyz;
     // normals by the inverse transpose (the cofactor matrix, signed by the determinant), so that non-uniform
     // scale keeps them perpendicular to the surface
     let c0 = m[0].xyz;
     let c1 = m[1].xyz;
     let c2 = m[2].xyz;
-    let n0 = vec3<f32>(snorm8(s.normal), snorm8(s.normal >> 8u), snorm8(s.normal >> 16u));
     let cof = mat3x3<f32>(cross(c1, c2), cross(c2, c0), cross(c0, c1));
     let det = dot(c0, cross(c1, c2));
     var n = cof * n0 * select(1.0, -1.0, det < 0.0);
