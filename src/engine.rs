@@ -759,6 +759,12 @@ impl Engine {
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        // model textures: size limit, budget, compression and streaming (pbr.rs; here as well as when a frame is
+        // drawn, so textures registered before the first frame load at the right size)
+        {
+            let s = &self.settings;
+            crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
+        }
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
         if !self.ui.windowed {
@@ -1893,7 +1899,7 @@ impl Engine {
         };
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
-        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32);
+        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];

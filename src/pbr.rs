@@ -3,20 +3,23 @@
 //! sampled once per vertex.
 //!
 //! Loaders register materials and their textures here while they build a mesh (`material`, `texture`); the
-//! mesh's vertices carry material `M_PBR` and the material's index (layer byte + LOD nibble, 12 bits). Textures
-//! are decoded on a background thread at no more than `texture_size` pixels across, with their mip chains, and
-//! kept within `texture_budget` (MB): when a new one would not fit it is loaded at half the size, and again,
-//! until it does. The renderer (`PbrGpu`) uploads what is ready a slice per frame. Until a texture is on the GPU
-//! the vertex colours, which loaders still bake, stand in for it, so a model is never drawn blank: it sharpens
-//! as its textures stream in.
+//! mesh's vertices carry material `M_PBR` and the material's index (layer byte + LOD nibble, 12 bits).
+//! Textures are loaded on the background "textures" thread (texcodec.rs has the formats, the encoder, the
+//! disk cache and the plan): block-compressed where the GPU takes BC formats (DDS files as they are), their
+//! levels of 256 px and below first, then larger levels a level at a time by the size on screen of the models
+//! using them, within `texture_budget` (MB, compressed sizes). The renderer (`PbrGpu`) uploads what is ready
+//! each frame. Until a texture is on the GPU the vertex colours, which loaders still bake, stand in for it, so
+//! a model is never drawn blank: it sharpens as its levels stream in.
 //!
 //! On GPUs without texture binding arrays (`supported` false) everything is drawn from the vertex colours as
 //! before.
 
 use bytemuck::{Pod, Zeroable};
-use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::texcodec::{self, Chain, Fmt};
+pub use crate::texcodec::Role;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 /// Engine material id for textured PBR (entity.wgsl).
 pub const M_PBR: u32 = 63;
@@ -69,61 +72,188 @@ pub enum Source {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
+    /// waiting for its first (small) levels
     Loading,
-    Ready,
+    /// its smallest levels are on the GPU or on their way; larger ones stream in
     Resident,
     Failed,
 }
 
+/// Where the levels of a texture's chain are kept between uploads, so larger levels can be fetched again
+/// after they were dropped for the budget.
+#[derive(Clone)]
+enum Store {
+    /// in memory (the disk cache is off)
+    Mem(Arc<Vec<Vec<u8>>>),
+    /// in the disk cache (texcodec::cache_write)
+    File { path: Arc<std::path::PathBuf>, offsets: Arc<texcodec::Offsets> },
+    /// slices of a DDS file's own bytes (its BC data goes up as it is)
+    Dds { bytes: Arc<Vec<u8>>, ranges: Arc<Vec<std::ops::Range<usize>>> },
+}
+
+impl Store {
+    fn read(&self, l: u32) -> Option<Vec<u8>> {
+        match self {
+            Store::Mem(v) => v.get(l as usize).cloned(),
+            Store::File { path, offsets } => texcodec::cache_read(path, *offsets.get(l as usize)?),
+            Store::Dds { bytes, ranges } => bytes.get(ranges.get(l as usize)?.clone()).map(|s| s.to_vec()),
+        }
+    }
+}
+
 struct TexEntry {
     source: Source,
-    srgb: bool,
+    role: Role,
     state: State,
-    /// bytes on the GPU (with mips) once loaded
-    bytes: u64,
-    /// size it was loaded at
-    size: (u32, u32),
-    /// load generation: a reload (texture_size changed) makes older results stale
+    /// the whole mip chain it has (known once its first levels are loaded)
+    chain: Option<Chain>,
+    /// where its levels are (None while the larger levels are still being encoded)
+    store: Option<Store>,
+    /// the first level on the GPU (or handed to the renderer)
+    top: Option<u32>,
+    /// a fetch or an upload of it is on its way: nothing else is planned for it meanwhile
+    inflight: bool,
+    /// its largest size on screen lately (pixels) and when that was (seconds since start)
+    want: f32,
+    seen: f64,
+    seen_round: u64,
+    /// load generation: a reload (texture_size or compression changed) makes older results stale
     generation: u32,
+    registered: f64,
 }
 
-/// A texture decoded and mip-mapped, waiting for the renderer.
-pub struct Ready {
+/// Levels of a texture for the renderer: `data` holds levels `top..top + data.len()` of `chain`; the levels
+/// after those are copied from the texture already on the GPU. No data at all drops the levels above `top`.
+pub struct Upload {
     pub id: u32,
-    pub srgb: bool,
-    pub w: u32,
-    pub h: u32,
-    /// RGBA8 per mip level
-    pub mips: Vec<Vec<u8>>,
+    pub chain: Chain,
+    pub top: u32,
+    pub data: Vec<Vec<u8>>,
 }
 
-struct Job {
-    id: u32,
-    generation: u32,
-    source: Source,
-    max: u32,
+impl Upload {
+    fn bytes(&self) -> u64 {
+        self.data.iter().map(|d| d.len() as u64).sum()
+    }
+}
+
+/// What the loader thread does, most urgent first: a new texture's smallest levels, larger levels of one
+/// already loaded, the full encode of a new texture.
+enum Job {
+    Load { id: u32, generation: u32, source: Source, role: Role, max: u32, bc: bool },
+    Fetch { id: u32, generation: u32, store: Store, chain: Chain, from: u32, to: u32 },
+    Encode { id: u32, generation: u32, source: Source, role: Role, max: u32, bc: bool, key: u64, chain: Chain },
+}
+
+#[derive(Default)]
+struct Jobs {
+    loads: VecDeque<Job>,
+    fetches: VecDeque<Job>,
+    encodes: VecDeque<Job>,
+}
+
+struct Queue {
+    jobs: Mutex<Jobs>,
+    cv: Condvar,
+}
+
+static QUEUE: OnceLock<Queue> = OnceLock::new();
+
+fn queue() -> &'static Queue {
+    QUEUE.get_or_init(|| {
+        std::thread::Builder::new().name("textures".into()).spawn(worker).ok();
+        Queue { jobs: Mutex::new(Jobs::default()), cv: Condvar::new() }
+    })
+}
+
+fn push(job: Job) {
+    let q = queue();
+    {
+        let mut j = q.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        match job {
+            Job::Load { .. } => j.loads.push_back(job),
+            Job::Fetch { .. } => j.fetches.push_back(job),
+            Job::Encode { .. } => j.encodes.push_back(job),
+        }
+    }
+    q.cv.notify_one();
+}
+
+/// How the textures stream (`get_state` render.texture_stream).
+#[derive(Default, Clone, Debug, serde::Serialize)]
+pub struct StreamStats {
+    /// textures are block-compressed (the GPU has BC formats and `texture_compression` is on)
+    pub compression: bool,
+    /// small levels first, larger ones by priority (`texture_streaming`)
+    pub streaming: bool,
+    /// MB on the GPU, and what the same levels would take as RGBA8
+    pub mb: f64,
+    pub mb_uncompressed: f64,
+    /// textures on the GPU by format
+    pub formats: BTreeMap<String, u32>,
+    /// textures at the largest size the plan allows them
+    pub at_target: usize,
+    /// textures whose larger levels are still to come or being encoded
+    pub streaming_in: usize,
+    pub encoding: usize,
+    /// first levels read from the disk cache, DDS files uploaded as they are, textures encoded (and the
+    /// seconds the encoder took in all)
+    pub cache_hits: u32,
+    pub dds_direct: u32,
+    pub encoded: u32,
+    pub encode_seconds: f64,
+    /// seconds from the first texture's registration until the first texture, then every texture, had its
+    /// first levels handed to the GPU; and until the last level so far went up
+    pub first_textured_s: Option<f64>,
+    pub all_textured_s: Option<f64>,
+    pub last_upload_s: Option<f64>,
+    /// the same, on the loader's side (with no frames drawn, as in a headless engine, nothing is handed over
+    /// until a screenshot): first levels of the first and of every texture ready, and every full chain ready
+    pub first_ready_s: Option<f64>,
+    pub all_ready_s: Option<f64>,
+    pub full_ready_s: Option<f64>,
 }
 
 pub struct Lib {
     mats: Vec<GpuMaterial>,
     mat_keys: HashMap<String, u32>,
     texs: Vec<TexEntry>,
-    tex_keys: HashMap<(String, bool), u32>,
-    ready: Vec<Ready>,
+    tex_keys: HashMap<(String, Role), u32>,
+    uploads: VecDeque<Upload>,
     /// bumped when a material is added
     pub mat_version: u64,
     max_size: u32,
     budget: u64,
-    used: u64,
-    tx: Option<Sender<Job>>,
+    compress: bool,
+    streaming: bool,
+    round: u64,
+    start: std::time::Instant,
+    first_reg: Option<f64>,
+    stats: StreamStats,
 }
 
 static LIB: OnceLock<Mutex<Lib>> = OnceLock::new();
-static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SUPPORTED: AtomicBool = AtomicBool::new(false);
+static BC: AtomicBool = AtomicBool::new(false);
 
 pub fn lib() -> std::sync::MutexGuard<'static, Lib> {
     LIB.get_or_init(|| {
-        Mutex::new(Lib { mats: vec![], mat_keys: HashMap::new(), texs: vec![], tex_keys: HashMap::new(), ready: vec![], mat_version: 0, max_size: 4096, budget: 2048 << 20, used: 0, tx: None })
+        Mutex::new(Lib {
+            mats: vec![],
+            mat_keys: HashMap::new(),
+            texs: vec![],
+            tex_keys: HashMap::new(),
+            uploads: VecDeque::new(),
+            mat_version: 0,
+            max_size: 4096,
+            budget: 2048 << 20,
+            compress: true,
+            streaming: true,
+            round: 0,
+            start: std::time::Instant::now(),
+            first_reg: None,
+            stats: StreamStats::default(),
+        })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -132,18 +262,27 @@ pub fn lib() -> std::sync::MutexGuard<'static, Lib> {
 /// Whether the GPU draws textured materials (set by the renderer at start-up). Loaders skip registering
 /// textures where it does not.
 pub fn supported() -> bool {
-    SUPPORTED.load(std::sync::atomic::Ordering::Relaxed)
+    SUPPORTED.load(Ordering::Relaxed)
 }
 
 pub fn set_supported(on: bool) {
-    SUPPORTED.store(on, std::sync::atomic::Ordering::Relaxed);
+    SUPPORTED.store(on, Ordering::Relaxed);
 }
 
-/// The features texture arrays need.
+/// Whether the GPU takes BC (block-compressed) textures (set by the renderer at start-up).
+pub fn bc_supported() -> bool {
+    BC.load(Ordering::Relaxed)
+}
+
+pub fn set_bc(on: bool) {
+    BC.store(on, Ordering::Relaxed);
+}
+
+/// The features texture arrays need, and BC compression where the adapter has it.
 pub fn device_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     let want = wgpu::Features::TEXTURE_BINDING_ARRAY | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING;
     if adapter.features().contains(want) && adapter.limits().max_binding_array_elements_per_shader_stage >= MAX_TEXTURES && std::env::var("AUTBOT_PBR").map_or(true, |v| v != "0" && v != "off") {
-        want
+        want | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC)
     } else {
         wgpu::Features::empty()
     }
@@ -165,7 +304,20 @@ pub fn pbr_source(full: &str) -> String {
     format!("{}{}{}", &full[..a], include_str!("../shaders/pbr.wgsl"), &full[b..])
 }
 
+/// Seconds a texture counts as seen after its model was last on screen.
+const SEEN_FOR: f64 = 3.0;
+/// Fetches of larger levels on their way at once.
+const MAX_FETCHES: usize = 4;
+
 impl Lib {
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn bc(&self) -> bool {
+        self.compress && bc_supported()
+    }
+
     /// Register a material (deduplicated by `key`); its index for the vertex flags, or None when the table is
     /// full or the GPU cannot draw textures.
     pub fn material(&mut self, key: &str, m: GpuMaterial) -> Option<u32> {
@@ -187,13 +339,13 @@ impl Lib {
         Some(i)
     }
 
-    /// Register a texture (deduplicated by `key` and colour space) and start loading it; its slot, or NO_TEX
-    /// when the array is full or textures are not supported.
-    pub fn texture(&mut self, key: &str, srgb: bool, source: impl FnOnce() -> Option<Source>) -> u32 {
+    /// Register a texture (deduplicated by `key` and role) and start loading it; its slot, or NO_TEX when the
+    /// array is full or textures are not supported.
+    pub fn texture(&mut self, key: &str, role: Role, source: impl FnOnce() -> Option<Source>) -> u32 {
         if !supported() {
             return NO_TEX;
         }
-        if let Some(&i) = self.tex_keys.get(&(key.to_string(), srgb)) {
+        if let Some(&i) = self.tex_keys.get(&(key.to_string(), role)) {
             return i;
         }
         if self.texs.len() as u32 >= MAX_TEXTURES {
@@ -201,38 +353,43 @@ impl Lib {
         }
         let Some(source) = source() else { return NO_TEX };
         let id = self.texs.len() as u32;
-        self.texs.push(TexEntry { source: source.clone(), srgb, state: State::Loading, bytes: 0, size: (0, 0), generation: 0 });
-        self.tex_keys.insert((key.to_string(), srgb), id);
-        self.send(Job { id, generation: 0, source, max: self.max_size });
+        let now = self.now();
+        if self.first_reg.is_none() || self.texs.iter().all(|t| t.top.is_some() || t.state == State::Failed) && self.uploads.is_empty() {
+            // a new batch (a model loading): the times count from here
+            self.first_reg = Some(now);
+            self.stats.first_textured_s = None;
+            self.stats.all_textured_s = None;
+            self.stats.first_ready_s = None;
+            self.stats.all_ready_s = None;
+            self.stats.full_ready_s = None;
+        }
+        self.texs.push(TexEntry { source: source.clone(), role, state: State::Loading, chain: None, store: None, top: None, inflight: false, want: 0.0, seen: f64::NEG_INFINITY, seen_round: 0, generation: 0, registered: now });
+        self.tex_keys.insert((key.to_string(), role), id);
+        push(Job::Load { id, generation: 0, source, role, max: self.max_size, bc: self.bc() });
         id
     }
 
-    fn send(&mut self, job: Job) {
-        if self.tx.is_none() {
-            let (tx, rx) = std::sync::mpsc::channel::<Job>();
-            std::thread::Builder::new().name("textures".into()).spawn(move || worker(rx)).ok();
-            self.tx = Some(tx);
-        }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(job);
-        }
-    }
-
-    /// Settings: largest texture side and the memory budget (MB). A new size reloads every texture.
-    pub fn configure(&mut self, max_size: u32, budget_mb: u32) {
+    /// Settings: largest texture side, the memory budget (MB), block compression and mip streaming. A new size
+    /// or compression reloads every texture.
+    pub fn configure(&mut self, max_size: u32, budget_mb: u32, compress: bool, streaming: bool) {
         let max_size = max_size.clamp(256, 8192).next_power_of_two().min(8192);
         self.budget = (budget_mb.max(64) as u64) << 20;
-        if max_size != self.max_size {
+        self.streaming = streaming;
+        if max_size != self.max_size || compress != self.compress {
             self.max_size = max_size;
-            self.used = 0;
-            self.ready.clear();
+            self.compress = compress;
+            self.uploads.clear();
+            let bc = self.bc();
             for id in 0..self.texs.len() {
                 let t = &mut self.texs[id];
                 t.generation += 1;
                 t.state = State::Loading;
-                t.bytes = 0;
-                let job = Job { id: id as u32, generation: t.generation, source: t.source.clone(), max: max_size };
-                self.send(job);
+                // (the renderer keeps drawing the old texture until the new one's first levels replace it)
+                t.top = None;
+                t.chain = None;
+                t.store = None;
+                t.inflight = false;
+                push(Job::Load { id: id as u32, generation: t.generation, source: t.source.clone(), role: t.role, max: max_size, bc });
             }
         }
     }
@@ -241,72 +398,424 @@ impl Lib {
         &self.mats
     }
 
-    /// Textures decoded and waiting for upload (the renderer takes them).
-    pub fn take_ready(&mut self, max_bytes: u64) -> Vec<Ready> {
+    /// The renderer's note of what is on screen: (material, its model's size on screen in pixels).
+    pub fn note_views(&mut self, seen: &[(u32, f32)]) {
+        let now = self.now();
+        self.round += 1;
+        for &(mi, px) in seen {
+            let Some(m) = self.mats.get(mi as usize) else { continue };
+            for t in [m.tex[0], m.tex[1], m.tex[2], m.tex[3], m.tex2[0], m.tex2[2]] {
+                if let Some(e) = self.texs.get_mut(t as usize) {
+                    if e.seen_round != self.round {
+                        e.seen_round = self.round;
+                        e.want = 0.0;
+                    }
+                    e.want = e.want.max(px);
+                    e.seen = now;
+                }
+            }
+        }
+    }
+
+    /// Once a frame: plan each texture's level within the budget, ask the loader for larger levels where
+    /// there is room, and drop the top levels of textures that must make room.
+    pub fn stream(&mut self) {
+        let now = self.now();
+        let idx: Vec<usize> = (0..self.texs.len()).filter(|&i| self.texs[i].chain.is_some() && self.texs[i].top.is_some()).collect();
+        if idx.is_empty() {
+            return;
+        }
+        let plans: Vec<texcodec::PlanTex> = idx
+            .iter()
+            .map(|&i| {
+                let t = &self.texs[i];
+                let c = t.chain.unwrap();
+                let cap = c.top_for(self.max_size);
+                let seen = now - t.seen < SEEN_FOR && t.want > 0.0;
+                // the texture's texels per screen pixel are unknown: twice the model's size is a fair guess
+                let need = if !self.streaming { cap } else if seen { c.top_at_least(t.want * 2.0, cap) } else { c.tail() };
+                texcodec::PlanTex { chain: c, cap, need, priority: if seen { t.want } else { 0.0 } }
+            })
+            .collect();
+        let targets = texcodec::plan_targets(&plans, self.budget);
+        let mut fetching = self.texs.iter().filter(|t| t.inflight).count();
+        let mut order: Vec<usize> = (0..idx.len()).collect();
+        order.sort_by(|&a, &b| plans[b].priority.total_cmp(&plans[a].priority).then(a.cmp(&b)));
+        for k in order {
+            let i = idx[k];
+            let target = targets[k];
+            let t = &mut self.texs[i];
+            let (c, top) = (t.chain.unwrap(), t.top.unwrap());
+            if t.inflight || target == top {
+                continue;
+            }
+            if target > top {
+                // over the budget: drop the levels above the target (the renderer keeps the rest)
+                t.inflight = true;
+                self.uploads.push_back(Upload { id: i as u32, chain: c, top: target, data: vec![] });
+            } else if let Some(store) = t.store.clone() {
+                if fetching >= MAX_FETCHES {
+                    continue;
+                }
+                // a level at a time (the largest comes last), or all at once without streaming
+                let from = if self.streaming { c.up(top, target).unwrap_or(target) } else { target };
+                t.inflight = true;
+                fetching += 1;
+                push(Job::Fetch { id: i as u32, generation: t.generation, store, chain: c, from, to: top });
+            }
+        }
+    }
+
+    /// Levels ready for the GPU, up to `max_bytes` of data (at least one upload).
+    pub fn take_uploads(&mut self, max_bytes: u64) -> Vec<Upload> {
         let mut out = vec![];
         let mut sum = 0u64;
-        while let Some(r) = self.ready.last() {
-            let b: u64 = r.mips.iter().map(|m| m.len() as u64).sum();
+        let now = self.now();
+        while let Some(u) = self.uploads.front() {
+            let b = u.bytes();
             if !out.is_empty() && sum + b > max_bytes {
                 break;
             }
             sum += b;
-            let r = self.ready.pop().unwrap();
-            if let Some(t) = self.texs.get_mut(r.id as usize) {
-                t.state = State::Resident;
+            let u = self.uploads.pop_front().unwrap();
+            if let Some(t) = self.texs.get_mut(u.id as usize) {
+                t.top = Some(u.top);
+                t.inflight = false;
             }
-            out.push(r);
+            if b > 0 {
+                let since = now - self.first_reg.unwrap_or(0.0);
+                self.stats.first_textured_s.get_or_insert(since);
+                self.stats.last_upload_s = Some(since);
+            }
+            out.push(u);
+        }
+        if !out.is_empty() && self.stats.all_textured_s.is_none() && self.texs.iter().all(|t| t.top.is_some() || t.state == State::Failed) {
+            self.stats.all_textured_s = Some(now - self.first_reg.unwrap_or(0.0));
         }
         out
     }
 
-    /// Textures registered, textures on the GPU, bytes they take and the largest side loaded (the shot's report).
+    /// Textures registered, textures on the GPU, bytes they take and the largest side on the GPU.
     pub fn report(&self) -> (usize, usize, u64, u32) {
-        let resident = self.texs.iter().filter(|t| t.state == State::Resident).count();
-        (self.texs.len(), resident, self.used, self.texs.iter().map(|t| t.size.0.max(t.size.1)).max().unwrap_or(0))
+        let mut resident = 0;
+        let mut used = 0;
+        let mut largest = 0;
+        for t in &self.texs {
+            if let (Some(c), Some(top)) = (t.chain, t.top) {
+                resident += 1;
+                used += c.bytes_from(top);
+                largest = largest.max(c.dim(top).0.max(c.dim(top).1));
+            }
+        }
+        (self.texs.len(), resident, used, largest)
     }
 
-    fn finish(&mut self, job: &Job, decoded: Option<image::RgbaImage>) {
-        let Some(t) = self.texs.get(job.id as usize) else { return };
-        if t.generation != job.generation {
+    pub fn stream_stats(&self) -> StreamStats {
+        let mut s = self.stats.clone();
+        s.compression = self.bc();
+        s.streaming = self.streaming;
+        let (mut b, mut raw) = (0u64, 0u64);
+        for t in &self.texs {
+            if let (Some(c), Some(top)) = (t.chain, t.top) {
+                b += c.bytes_from(top);
+                raw += c.rgba_bytes_from(top);
+                *s.formats.entry(format!("{:?}", c.fmt).to_lowercase()).or_default() += 1;
+                if top == c.top_for(self.max_size) {
+                    s.at_target += 1;
+                } else {
+                    s.streaming_in += 1;
+                }
+            }
+            if t.state == State::Resident && t.store.is_none() {
+                s.encoding += 1;
+            }
+        }
+        s.mb = b as f64 / (1 << 20) as f64;
+        s.mb_uncompressed = raw as f64 / (1 << 20) as f64;
+        s
+    }
+
+    fn current(&self, id: u32, generation: u32) -> bool {
+        self.texs.get(id as usize).is_some_and(|t| t.generation == generation)
+    }
+
+    fn finish_load(&mut self, id: u32, generation: u32, out: Option<Loaded>) {
+        if !self.current(id, generation) {
             return; // reloaded meanwhile
         }
-        let srgb = t.srgb;
-        let Some(mut img) = decoded else {
-            self.texs[job.id as usize].state = State::Failed;
+        let Some(out) = out else {
+            self.texs[id as usize].state = State::Failed;
             return;
         };
-        // within the budget: half the size until it fits (no smaller than 256)
-        let bytes_of = |w: u32, h: u32| (w as u64 * h as u64 * 4) * 4 / 3;
-        while self.used + bytes_of(img.width(), img.height()) > self.budget && img.width().max(img.height()) > 256 {
-            img = image::imageops::resize(&img, (img.width() / 2).max(1), (img.height() / 2).max(1), image::imageops::FilterType::Triangle);
+        match out.how {
+            How::Cache => self.stats.cache_hits += 1,
+            How::Dds => self.stats.dds_direct += 1,
+            How::Encoded => {}
         }
-        let (w, h) = (img.width(), img.height());
-        let b = bytes_of(w, h);
-        self.used += b;
-        let e = &mut self.texs[job.id as usize];
-        e.bytes = b;
-        e.size = (w, h);
-        e.state = State::Ready;
-        let mips = mip_chain(img, srgb);
-        self.ready.push(Ready { id: job.id, srgb, w, h, mips });
+        let t = &mut self.texs[id as usize];
+        t.state = State::Resident;
+        t.chain = Some(out.chain);
+        t.store = out.store;
+        t.inflight = true;
+        let (role, source) = (t.role, t.source.clone());
+        let since = self.now() - self.first_reg.unwrap_or(0.0);
+        self.stats.first_ready_s.get_or_insert(since);
+        if self.texs.iter().all(|t| t.chain.is_some() || t.state == State::Failed) {
+            self.stats.all_ready_s = Some(since);
+        }
+        if self.texs.iter().all(|t| t.store.is_some() || t.state == State::Failed) {
+            self.stats.full_ready_s = Some(since);
+        }
+        self.uploads.push_back(Upload { id, chain: out.chain, top: out.top, data: out.data });
+        if let Some(key) = out.encode {
+            push(Job::Encode { id, generation, source, role, max: self.max_size, bc: out.chain.fmt.compressed(), key, chain: out.chain });
+        }
+    }
+
+    fn finish_encode(&mut self, id: u32, generation: u32, store: Option<Store>, secs: f64) {
+        self.stats.encoded += 1;
+        self.stats.encode_seconds += secs;
+        if self.current(id, generation) {
+            let t = &mut self.texs[id as usize];
+            match store {
+                Some(s) => t.store = Some(s),
+                None => t.state = State::Failed,
+            }
+            if self.texs.iter().all(|t| t.store.is_some() || t.state == State::Failed) {
+                self.stats.full_ready_s = Some(self.now() - self.first_reg.unwrap_or(0.0));
+            }
+        }
+    }
+
+    fn finish_fetch(&mut self, id: u32, generation: u32, chain: Chain, from: u32, data: Option<Vec<Vec<u8>>>) {
+        if !self.current(id, generation) {
+            return;
+        }
+        match data {
+            Some(data) => self.uploads.push_back(Upload { id, chain, top: from, data }),
+            None => {
+                // the cache file went away: load it again from the source
+                let t = &mut self.texs[id as usize];
+                t.inflight = false;
+                t.store = None;
+                t.state = State::Loading;
+                t.top = None;
+                t.generation += 1;
+                push(Job::Load { id, generation: t.generation, source: t.source.clone(), role: t.role, max: self.max_size, bc: self.bc() });
+            }
+        }
     }
 }
 
-fn worker(rx: Receiver<Job>) {
-    while let Ok(job) = rx.recv() {
-        let img = match &job.source {
-            Source::Encoded { bytes, name } => decode(bytes, name, job.max),
-            Source::Rgba { w, h, px } => image::RgbaImage::from_raw(*w, *h, px.as_ref().clone()),
+enum How {
+    Cache,
+    Dds,
+    Encoded,
+}
+
+/// A texture's first levels, from the loader.
+struct Loaded {
+    chain: Chain,
+    store: Option<Store>,
+    top: u32,
+    data: Vec<Vec<u8>>,
+    /// the larger levels still have to be encoded (the cache key)
+    encode: Option<u64>,
+    how: How,
+}
+
+fn worker() {
+    let q = queue();
+    loop {
+        let job = {
+            let mut j = q.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(x) = j.loads.pop_front().or_else(|| j.fetches.pop_front()).or_else(|| j.encodes.pop_front()) {
+                    break x;
+                }
+                j = q.cv.wait(j).unwrap_or_else(|e| e.into_inner());
+            }
         };
-        let img = img.map(|i| fit(i, job.max));
-        lib().finish(&job, img);
+        match job {
+            Job::Load { id, generation, source, role, max, bc } => {
+                let out = load(&source, role, max, bc);
+                lib().finish_load(id, generation, out);
+            }
+            Job::Fetch { id, generation, store, chain, from, to } => {
+                let data: Option<Vec<Vec<u8>>> = (from..to).map(|l| store.read(l).filter(|d| d.len() as u64 == chain.level_bytes(l))).collect();
+                lib().finish_fetch(id, generation, chain, from, data);
+            }
+            Job::Encode { id, generation, source, role, max, bc, key, chain } => {
+                let t = std::time::Instant::now();
+                let store = encode_all(&source, role, max, bc, key, chain);
+                lib().finish_encode(id, generation, store, t.elapsed().as_secs_f64());
+            }
+        }
     }
+}
+
+fn source_bytes(source: &Source) -> (&[u8], u64) {
+    match source {
+        Source::Encoded { bytes, .. } => (bytes, 0),
+        Source::Rgba { w, h, px } => (px, (*w as u64) << 32 | *h as u64),
+    }
+}
+
+fn is_dds(bytes: &[u8], name: &str) -> bool {
+    name.to_lowercase().ends_with(".dds") || bytes.starts_with(b"DDS ")
+}
+
+/// A DDS file whose BC data the GPU can take as it is: its chain from the first level no wider than `max`,
+/// and where each level is in the file.
+fn dds_chain(bytes: &[u8], role: Role, max: u32) -> Option<(Chain, Vec<std::ops::Range<usize>>)> {
+    let dds = image_dds::ddsfile::Dds::read(std::io::Cursor::new(bytes)).ok()?;
+    let surf = image_dds::Surface::from_dds(&dds).ok()?;
+    let fmt = Fmt::from_dds(surf.image_format)?;
+    if !texcodec::dds_direct(fmt, role) || surf.layers != 1 || surf.depth != 1 {
+        return None;
+    }
+    let mut m = 0;
+    while m + 1 < surf.mipmaps && (surf.width >> m).max(surf.height >> m) > max {
+        m += 1;
+    }
+    let chain = Chain { fmt, srgb: role.srgb(), w: (surf.width >> m).max(1), h: (surf.height >> m).max(1), levels: surf.mipmaps - m };
+    // the GPU needs whole blocks, and a chain down to a block or less (else the decoded path makes one)
+    let (lw, lh) = chain.dim(chain.levels - 1);
+    if !chain.valid_top(0) || lw.max(lh) > 4 {
+        return None;
+    }
+    // the data follows the header: each level's place in the file
+    let head = bytes.len().checked_sub(dds.data.len())?;
+    let base = dds.data.as_ptr() as usize;
+    let mut ranges = vec![];
+    for l in 0..chain.levels {
+        let s = surf.get(0, 0, m + l)?;
+        if s.len() as u64 != chain.level_bytes(l) {
+            return None;
+        }
+        let at = head + (s.as_ptr() as usize - base);
+        if bytes.get(at..at + s.len())? != s {
+            return None;
+        }
+        ranges.push(at..at + s.len());
+    }
+    Some((chain, ranges))
+}
+
+/// Decode a source to RGBA8 at no more than `max` across; for block compression, sides that are not whole
+/// blocks become powers of two.
+fn decoded(source: &Source, max: u32, bc: bool) -> Option<image::RgbaImage> {
+    let img = match source {
+        Source::Encoded { bytes, name } => decode(bytes, name, max),
+        Source::Rgba { w, h, px } => image::RgbaImage::from_raw(*w, *h, px.as_ref().clone()),
+    }?;
+    let img = fit(img, max);
+    if bc && (img.width() % 4 != 0 || img.height() % 4 != 0) {
+        let p2 = |x: u32| {
+            let up = x.next_power_of_two();
+            (if up - x <= x - up / 2 { up } else { up / 2 }).clamp(4, max)
+        };
+        let (w, h) = (p2(img.width()), p2(img.height()));
+        return Some(image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle));
+    }
+    Some(img)
+}
+
+fn has_alpha(img: &image::RgbaImage) -> bool {
+    img.as_raw().chunks_exact(4).any(|p| p[3] < 255)
+}
+
+/// Encode RGBA8 mip levels into the chain's format.
+fn encode_levels(chain: &Chain, mips: Vec<Vec<u8>>, from: u32, alpha: bool) -> Vec<Vec<u8>> {
+    let threads = texcodec::encoder_threads();
+    mips.into_iter()
+        .enumerate()
+        .map(|(i, px)| {
+            let (w, h) = chain.dim(from + i as u32);
+            texcodec::encode_level(chain.fmt, &px, w, h, alpha, threads)
+        })
+        .collect()
+}
+
+/// A new texture's first levels: from the DDS file as they are, from the disk cache, or decoded and
+/// encoded from a small copy (the larger levels are then encoded by an `Encode` job).
+fn load(source: &Source, role: Role, max: u32, bc: bool) -> Option<Loaded> {
+    let (bytes, extra) = source_bytes(source);
+    if bc
+        && let Source::Encoded { bytes, name } = source
+        && is_dds(bytes, name)
+        && let Some((chain, ranges)) = dds_chain(bytes, role, max)
+    {
+        let store = Store::Dds { bytes: bytes.clone(), ranges: Arc::new(ranges) };
+        let top = chain.tail();
+        let data = (top..chain.levels).map(|l| store.read(l)).collect::<Option<Vec<_>>>()?;
+        return Some(Loaded { chain, store: Some(store), top, data, encode: None, how: How::Dds });
+    }
+    let key = texcodec::cache_key(bytes, role, max, bc) ^ extra.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    if let Some(dir) = texcodec::cache_dir() {
+        let path = texcodec::cache_path(&dir, key);
+        if let Some((chain, offsets)) = texcodec::cache_header(&path)
+            && chain.fmt.compressed() == bc
+            && chain.srgb == role.srgb()
+        {
+            let store = Store::File { path: Arc::new(path), offsets: Arc::new(offsets) };
+            let top = chain.tail();
+            if let Some(data) = (top..chain.levels).map(|l| store.read(l)).collect::<Option<Vec<_>>>() {
+                return Some(Loaded { chain, store: Some(store), top, data, encode: None, how: How::Cache });
+            }
+        }
+    }
+    let img = decoded(source, max, bc)?;
+    let alpha = matches!(role, Role::Color | Role::Data) && has_alpha(&img);
+    let (w, h) = (img.width(), img.height());
+    let chain = Chain { fmt: texcodec::choose_format(role, bc, w, h, alpha), srgb: role.srgb(), w, h, levels: texcodec::full_levels(w, h) };
+    let top = chain.tail();
+    if top == 0 {
+        // small: the whole chain now
+        let levels = encode_levels(&chain, mip_chain(img, role.srgb()), 0, alpha);
+        let store = keep(&chain, key, levels.clone());
+        return Some(Loaded { chain, store: Some(store), top: 0, data: levels, encode: None, how: How::Encoded });
+    }
+    let (tw, th) = chain.dim(top);
+    let small = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle);
+    drop(img);
+    let data = encode_levels(&chain, mip_chain(small, role.srgb()), top, alpha);
+    Some(Loaded { chain, store: None, top, data, encode: Some(key), how: How::Encoded })
+}
+
+/// The whole chain encoded (the `Encode` job), kept in the cache or in memory.
+fn encode_all(source: &Source, role: Role, max: u32, bc: bool, key: u64, chain: Chain) -> Option<Store> {
+    let img = decoded(source, max, bc)?;
+    if (img.width(), img.height()) != (chain.w, chain.h) {
+        return None;
+    }
+    let alpha = matches!(role, Role::Color | Role::Data) && has_alpha(&img);
+    let levels = encode_levels(&chain, mip_chain(img, role.srgb()), 0, alpha);
+    Some(keep(&chain, key, levels))
+}
+
+/// Cache size kept on disk (MB; `AUTBOT_TEXTURE_CACHE_MB`).
+fn cache_limit() -> u64 {
+    std::env::var("AUTBOT_TEXTURE_CACHE_MB").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(8192) << 20
+}
+
+fn keep(chain: &Chain, key: u64, levels: Vec<Vec<u8>>) -> Store {
+    if let Some(dir) = texcodec::cache_dir() {
+        let path = texcodec::cache_path(&dir, key);
+        match texcodec::cache_write(&path, chain, &levels) {
+            Ok(offsets) => {
+                texcodec::cache_prune(&dir, cache_limit());
+                return Store::File { path: Arc::new(path), offsets: Arc::new(offsets) };
+            }
+            Err(e) => log::warn!("texture cache: cannot write {}: {e}", path.display()),
+        }
+    }
+    Store::Mem(Arc::new(levels))
 }
 
 /// Decode a PNG, JPG, DDS (any BC format; the first mip level no wider than `max`) or other image.
 pub fn decode(bytes: &[u8], name: &str, max: u32) -> Option<image::RgbaImage> {
-    if name.to_lowercase().ends_with(".dds") || bytes.starts_with(b"DDS ") {
+    if is_dds(bytes, name) {
         let dds = image_dds::ddsfile::Dds::read(std::io::Cursor::new(bytes)).ok()?;
         let (w, levels) = (dds.get_width().max(1), dds.get_num_mipmap_levels().max(1));
         let mut mip = 0;
@@ -331,10 +840,19 @@ fn fit(img: image::RgbaImage, max: u32) -> image::RgbaImage {
 /// Every mip level down to 1x1, box-filtered (in linear light for colour textures).
 pub fn mip_chain(img: image::RgbaImage, srgb: bool) -> Vec<Vec<u8>> {
     let lut: Vec<f32> = (0..256).map(|i| if srgb { crate::vehicle::materials::srgb_to_linear(i as f32 / 255.0) } else { i as f32 / 255.0 }).collect();
+    // linear to 8-bit through a table (4096 steps) instead of a power per pixel
+    let enc_lut: Vec<u8> = (0..4096)
+        .map(|i| {
+            let x = i as f32 / 4095.0;
+            let v = if srgb { if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 } } else { x };
+            (v * 255.0 + 0.5) as u8
+        })
+        .collect();
     let enc = |x: f32| -> u8 {
-        let x = x.clamp(0.0, 1.0);
-        let v = if srgb { if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 } } else { x };
-        (v * 255.0 + 0.5) as u8
+        if !srgb {
+            return (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+        enc_lut[(x.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize]
     };
     let (mut w, mut h) = (img.width() as usize, img.height() as usize);
     let mut levels = vec![img.into_raw()];
@@ -364,6 +882,13 @@ pub fn mip_chain(img: image::RgbaImage, srgb: bool) -> Vec<Vec<u8>> {
     levels
 }
 
+/// One texture on the GPU: the levels from `top` of its chain.
+struct GpuTex {
+    tex: wgpu::Texture,
+    chain: Chain,
+    top: u32,
+}
+
 /// The renderer's side: textures, material table and the bind group the entity pipelines read (group 3).
 pub struct PbrGpu {
     pub bgl: wgpu::BindGroupLayout,
@@ -373,6 +898,7 @@ pub struct PbrGpu {
     sampler: wgpu::Sampler,
     dummy: wgpu::TextureView,
     views: Vec<Option<wgpu::TextureView>>,
+    texs: Vec<Option<GpuTex>>,
     mat_version: u64,
 }
 
@@ -420,7 +946,8 @@ impl PbrGpu {
             .create_view(&Default::default());
         let views = vec![None; MAX_TEXTURES as usize];
         let bg = Self::make_bg(device, &bgl, &mat_buf, &resident_buf, &sampler, &dummy, &views);
-        PbrGpu { bgl, bg, mat_buf, resident_buf, sampler, dummy, views, mat_version: u64::MAX }
+        let texs = (0..MAX_TEXTURES).map(|_| None).collect();
+        PbrGpu { bgl, bg, mat_buf, resident_buf, sampler, dummy, views, texs, mat_version: u64::MAX }
     }
 
     fn make_bg(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, mats: &wgpu::Buffer, res: &wgpu::Buffer, samp: &wgpu::Sampler, dummy: &wgpu::TextureView, views: &[Option<wgpu::TextureView>]) -> wgpu::BindGroup {
@@ -437,9 +964,11 @@ impl PbrGpu {
         })
     }
 
-    /// Once a frame: new materials to the table, and up to `max_bytes` of decoded textures to the GPU.
+    /// Once a frame: new materials to the table, the streaming plan, and up to `max_bytes` of texture levels
+    /// to the GPU. A texture that gains or loses levels is made again at its new size, the levels it keeps
+    /// copied over on the GPU, and its view swapped in the bind group.
     pub fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, max_bytes: u64) {
-        let (mats, ready) = {
+        let (mats, ups) = {
             let mut l = lib();
             let mats = if l.mat_version != self.mat_version {
                 self.mat_version = l.mat_version;
@@ -447,41 +976,56 @@ impl PbrGpu {
             } else {
                 None
             };
-            (mats, l.take_ready(max_bytes))
+            l.stream();
+            (mats, l.take_uploads(max_bytes))
         };
         if let Some(m) = mats
             && !m.is_empty()
         {
             queue.write_buffer(&self.mat_buf, 0, bytemuck::cast_slice(&m));
         }
-        if ready.is_empty() {
+        if ups.is_empty() {
             return;
         }
-        for r in ready {
-            let levels = r.mips.len() as u32;
+        let mut enc: Option<wgpu::CommandEncoder> = None;
+        for u in ups {
+            let id = u.id as usize;
+            let c = u.chain;
+            let fresh = u.top + u.data.len() as u32 >= c.levels;
+            let old = self.texs.get_mut(id).and_then(|t| t.take()).filter(|o| o.chain == c);
+            if !fresh && old.as_ref().is_none_or(|o| o.top > u.top + u.data.len() as u32) {
+                log::warn!("textures: levels of texture {id} arrived without the ones below them");
+                continue;
+            }
+            let (w, h) = c.dim(u.top);
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("pbr texture"),
-                size: wgpu::Extent3d { width: r.w, height: r.h, depth_or_array_layers: 1 },
-                mip_level_count: levels,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: c.levels - u.top,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: if r.srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                format: c.fmt.wgpu(c.srgb),
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
-            for (lv, data) in r.mips.iter().enumerate() {
-                let (w, h) = ((r.w >> lv).max(1), (r.h >> lv).max(1));
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: lv as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                    data,
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                );
+            let b = c.fmt.block();
+            for l in u.top..c.levels {
+                let (pw, ph) = c.physical(l);
+                let extent = wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 };
+                let dst = wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: l - u.top, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All };
+                if let Some(data) = u.data.get((l - u.top) as usize) {
+                    queue.write_texture(dst, data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pw / b * c.fmt.block_bytes()), rows_per_image: Some(ph / b) }, extent);
+                } else if let Some(o) = &old {
+                    let e = enc.get_or_insert_with(|| device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pbr mips") }));
+                    e.copy_texture_to_texture(wgpu::TexelCopyTextureInfo { texture: &o.tex, mip_level: l - o.top, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, dst, extent);
+                }
             }
-            if let Some(v) = self.views.get_mut(r.id as usize) {
-                *v = Some(tex.create_view(&Default::default()));
-            }
-            queue.write_buffer(&self.resident_buf, r.id as u64 * 4, bytemuck::bytes_of(&1u32));
+            self.views[id] = Some(tex.create_view(&Default::default()));
+            self.texs[id] = Some(GpuTex { tex, chain: c, top: u.top });
+            queue.write_buffer(&self.resident_buf, u.id as u64 * 4, bytemuck::bytes_of(&1u32));
+        }
+        if let Some(e) = enc {
+            queue.submit([e.finish()]);
         }
         self.bg = Self::make_bg(device, &self.bgl, &self.mat_buf, &self.resident_buf, &self.sampler, &self.dummy, &self.views);
     }
@@ -566,14 +1110,69 @@ mod tests {
         let m = lib().materials()[mi as usize];
         assert_ne!(m.tex[0], NO_TEX);
         assert!((m.pbr[1] - 0.4).abs() < 1e-6);
-        // the texture decodes and gets its mips on the loader thread
-        for _ in 0..200 {
-            if lib().report().1 > 0 || lib().ready.iter().any(|r| r.id == m.tex[0]) {
+        // the texture decodes and gets its mips on the loader thread (2x2: the whole chain at once)
+        for _ in 0..300 {
+            if lib().uploads.iter().any(|r| r.id == m.tex[0]) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(lib().ready.iter().any(|r| r.id == m.tex[0] && r.mips.len() == 2));
+        assert!(lib().uploads.iter().any(|r| r.id == m.tex[0] && r.data.len() == 2 && r.top == 0));
+    }
+
+    fn test_png(side: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(side, side, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8, 255]));
+        let mut png = vec![];
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// A new PNG: its levels of 256 px and below come first, BC7, and the full chain is encoded after.
+    #[test]
+    fn small_levels_first_then_the_full_chain() {
+        let src = Source::Encoded { bytes: Arc::new(test_png(1024)), name: "t.png".into() };
+        let out = load(&src, Role::Color, 4096, true).unwrap();
+        assert_eq!(out.chain.fmt, Fmt::Bc7);
+        assert!(out.chain.srgb);
+        assert_eq!((out.chain.w, out.chain.levels), (1024, 11));
+        assert_eq!(out.top, 2);
+        assert_eq!(out.data.len(), 9);
+        assert_eq!(out.data[0].len() as u64, out.chain.level_bytes(2));
+        let key = out.encode.expect("the large levels are encoded later");
+        let store = encode_all(&src, Role::Color, 4096, true, key, out.chain).unwrap();
+        for l in 0..11 {
+            assert_eq!(store.read(l).unwrap().len() as u64, out.chain.level_bytes(l));
+        }
+        // a normal map is BC5, a mask BC4, and without BC everything is RGBA8 with its whole chain at once
+        assert_eq!(load(&src, Role::Normal, 4096, true).unwrap().chain.fmt, Fmt::Bc5);
+        assert_eq!(load(&src, Role::Mask, 4096, true).unwrap().chain.fmt, Fmt::Bc4);
+        let raw = load(&src, Role::Color, 4096, false).unwrap();
+        assert_eq!(raw.chain.fmt, Fmt::Rgba8);
+        assert_eq!(raw.data[0].len(), 256 * 256 * 4);
+        // texture_size caps the chain
+        assert_eq!(load(&src, Role::Color, 512, true).unwrap().chain.w, 512);
+    }
+
+    /// A DDS in BC5 goes to the GPU as it is: its own levels, sliced from the file, from the first one no
+    /// wider than texture_size.
+    #[test]
+    fn dds_goes_up_as_it_is() {
+        use image_dds::ddsfile::{AlphaMode, D3D10ResourceDimension, Dds, DxgiFormat, NewDxgiParams};
+        let chain = Chain { fmt: Fmt::Bc5, srgb: false, w: 512, h: 512, levels: 10 };
+        let mut dds = Dds::new_dxgi(NewDxgiParams { height: 512, width: 512, depth: None, format: DxgiFormat::BC5_UNorm, mipmap_levels: Some(10), array_layers: None, caps2: None, is_cubemap: false, resource_dimension: D3D10ResourceDimension::Texture2D, alpha_mode: AlphaMode::Unknown }).unwrap();
+        dds.data = (0..10).flat_map(|l| vec![l as u8 + 1; chain.level_bytes(l) as usize]).collect();
+        let mut bytes = vec![];
+        dds.write(&mut bytes).unwrap();
+        let (c, ranges) = dds_chain(&bytes, Role::Normal, 256).unwrap();
+        assert_eq!((c.fmt, c.w, c.levels), (Fmt::Bc5, 256, 9));
+        assert!(bytes[ranges[0].clone()].iter().all(|&b| b == 2));
+        assert!(bytes[ranges[8].clone()].iter().all(|&b| b == 10));
+        // a BC5 file is not a colour map: decoded and encoded again instead
+        assert!(dds_chain(&bytes, Role::Color, 4096).is_none());
+        let src = Source::Encoded { bytes: Arc::new(bytes), name: "n.dds".into() };
+        let out = load(&src, Role::Normal, 4096, true).unwrap();
+        assert!(matches!(out.how, How::Dds));
+        assert_eq!((out.top, out.data.len()), (1, 9));
     }
 
     #[test]
