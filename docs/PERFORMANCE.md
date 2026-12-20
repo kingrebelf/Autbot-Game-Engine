@@ -207,6 +207,11 @@ one glTF mesh took 170 ms before and 0.03 ms after.
 such as a ray-tracing TLAS, takes `ent_draw::largest_first(entity_bounds, n)`.
 
 
+100,000 one-metre cubes on a 2 km grid plus twelve 40 m towers: on the old renderer (left) the nearest 16,384 cubes
+end at a hard edge and the far towers are missing; now (right) the cubes thin out by size and every tower is drawn.
+
+![before](images/entities_before_100k.jpg) ![after](images/entities_after_100k.jpg)
+
 **Ray tracing.** The TLAS takes the entities that cast a cascade shadow or stand within `rt_distance`, the largest on
 screen first, at most 65,536 (`raytrace::RT_ENTITY_BUDGET`), so a dense city cannot crowd plants and terrain out of
 its 262,144 instances. The mesh arena keeps CPU copies of the meshes only when ray tracing is on (the BLAS builder
