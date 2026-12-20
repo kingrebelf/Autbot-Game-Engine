@@ -210,7 +210,7 @@ pub fn scan_node_names(b: &[u8]) -> std::collections::HashSet<String> {
         }
         let end = find(&b[start..], b">").map(|e| start + e).unwrap_or(b.len());
         let tag = &b[start..end];
-        let mut get = |attr: &[u8]| -> Option<String> {
+        let get = |attr: &[u8]| -> Option<String> {
             let mut j = 0;
             while let Some(o) = find(&tag[j..], attr) {
                 let a = j + o;

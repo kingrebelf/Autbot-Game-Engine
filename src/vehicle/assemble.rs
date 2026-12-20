@@ -514,6 +514,49 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
             d.beams.push(beam_from(r, a, bn));
         }
     }
+    // latches: BeamNG holds doors, bonnets and boots shut with couplers (an `advancedCouplerControl`
+    // controller naming a section with `couplerNodes`), which auto-couple when the two nodes meet. Built
+    // closed, they start coupled: a stiff link of no length that breaks at `autoCouplingStrength` with its
+    // `breakGroup` (BeamNG's "pop open" support beams then swing the door once it lets go).
+    for (_, v, _) in &resolved {
+        let mut names: Vec<String> = vec![];
+        let mut cst = Map::new();
+        let mut crow = vec![];
+        table(&v["controller"], &mut cst, &mut crow);
+        for r in &crow {
+            if s(r, "fileName") == "advancedCouplerControl" {
+                let n = s(r, "name");
+                if !n.is_empty() && !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+        for n in names {
+            let sec = &v[n.as_str()];
+            let mut st = Map::new();
+            let mut rows = vec![];
+            table(&sec["couplerNodes"], &mut st, &mut rows);
+            for r in &rows {
+                let mut miss = HashSet::new();
+                let (Some(a), Some(bn)) = (lookup(&s(r, "cid1"), &mut miss), lookup(&s(r, "cid2"), &mut miss)) else { continue };
+                let reach = f(r, "couplingStartRadius", 0.1).max(f(r, "autoCouplingRadius", 0.01)).max(0.02);
+                if a == bn || d.nodes[a].pos.distance(d.nodes[bn].pos) > reach {
+                    continue;
+                }
+                let mut row = Map::new();
+                row.insert("beamSpring".into(), Value::from(1_600_800.0));
+                row.insert("beamDamp".into(), Value::from(100.0));
+                row.insert("beamDeform".into(), Value::from(f64::MAX));
+                row.insert("beamStrength".into(), Value::from(f(r, "autoCouplingStrength", 35_000.0)));
+                if let Some(g) = r.get("breakGroup") {
+                    row.insert("breakGroup".into(), g.clone());
+                }
+                row.insert("name".into(), Value::from(format!("{n}:latch")));
+                d.beams.push(beam_from(&row, a, bn));
+                d.latches += 1;
+            }
+        }
+    }
     let mut st = Map::new();
     let mut hrows = vec![];
     for (_, v, _) in &resolved {

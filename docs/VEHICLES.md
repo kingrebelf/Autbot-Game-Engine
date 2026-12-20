@@ -74,6 +74,11 @@ are read after the model's own. A Collada material binds to the definition whose
 `version` first (stock cars keep an old version 0 entry beside the version 1.5 one); the JSON key is only a
 fallback.
 
+Doors, bonnets and boots in newer BeamNG cars are held shut by couplers (an `advancedCouplerControl`
+controller naming a section with `couplerNodes`) rather than latch beams. A coupler whose two nodes meet when
+the car is built starts latched: a stiff link that breaks at `autoCouplingStrength` with its `breakGroup`, after
+which the car's own "pop open" beams swing the panel. `vehicle_spawn` reports how many as `latches`.
+
 ### Where flexbody meshes are put
 
 BeamNG reads a flexbody's vertices as they are in the Collada file, without the transform of the node that
