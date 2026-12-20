@@ -485,7 +485,10 @@ pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
     let plans = PLANS.lock().unwrap();
     match p.get("name").and_then(|v| v.as_str()) {
         None => Ok(json!({"plans": plans.iter().map(|(k, s)| json!({"name": k, "label": s.plan.label, "buildings": s.plan.buildings.len(), "entities": s.entities.len()})).collect::<Vec<_>>(), "cities": CITIES.lock().unwrap().keys().cloned().collect::<Vec<_>>()})),
-        Some(n) if !plans.contains_key(n) && CITIES.lock().unwrap().contains_key(n) => Ok(CITIES.lock().unwrap()[n].summary.clone()),
+        Some(n) if !plans.contains_key(n) && CITIES.lock().unwrap().contains_key(n) => {
+            let summary = CITIES.lock().unwrap().get(n).map(|c| c.summary.clone()).unwrap_or(Value::Null);
+            Ok(summary)
+        }
         Some(n) => {
             let st = plans.get(n).ok_or_else(|| format!("no plan named '{n}'"))?;
             let mut v = serde_json::to_value(&st.plan).map_err(|e| e.to_string())?;
@@ -2249,7 +2252,9 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
 /// Remove a city: every district plan, the arterials, their entities, clearings and felled trees.
 pub fn clear_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("city");
-    let rec = CITIES.lock().unwrap().remove(name).ok_or_else(|| {
+    // (one lock at a time: the guard of a `lock().remove()` lives to the end of the statement)
+    let rec = CITIES.lock().unwrap().remove(name);
+    let rec = rec.ok_or_else(|| {
         let names: Vec<String> = CITIES.lock().unwrap().keys().cloned().collect();
         format!("no city named '{name}'; cities: [{}]", names.join(", "))
     })?;
