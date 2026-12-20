@@ -16,6 +16,7 @@ Whether vehicles can be damaged, and how they handle, is a per-game choice: see 
 - [How the simulation works](#how-the-simulation-works)
 - [Driving](#driving)
 - [Tools, console commands and events](#tools-console-commands-and-events)
+- [Editing and tuning](#editing-and-tuning)
 - [Saving](#saving)
 - [Limits and what comes next](#limits-and-what-comes-next)
 - [Testing](#testing)
@@ -124,23 +125,54 @@ handbrake); trigger pedals are not mapped yet. Actions `vehicle` (key V, d-pad u
 | `vehicle_remove {id \| all}` | remove |
 | `set_vehicle_physics`, `describe_vehicle_physics` | profiles |
 
-Console: `cars`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`.
+Tuning, lights, dashboard and seats have their own tools (`vehicle_tune`, `vehicle_tuning`, `save_tuning`,
+`list_tunings`, `delete_tuning`, `tuning_options`, `vehicle_lights`, `vehicle_seats`): see
+[Editing and tuning](#editing-and-tuning). `vehicle_spawn` takes `tuning` and `lights`; `vehicle_control` takes
+the light switches and, for the aircraft profile, `pitch`, `roll` and `yaw`; `vehicle_state` adds `dashboard`,
+`lights` and `animated_props`.
+
+Console: `cars`, `car [model] [config]`, `drive`, `exitcar`, `carreset`, `carphysics <profile>`, `carlights`,
+`carleft`, `carright`, `carhazards`, `tune <name>`.
 
 Events: `vehicle_spawned`, `vehicle_damage` (energy absorbed, beams bent and broken, speed), `vehicle_part_broken`
 (`broke:<group>`, `puncture:<wheel>`, `axle:<wheel>`).
 
+## Editing and tuning
+
+Every spawned vehicle can be edited while it runs, through the agent API (a visual editor will use the same
+tools). The full guide is [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md); in short:
+
+- `vehicle_tune {id, ...}` changes engine (torque curve or scale, idle, redline, rev limiter, inertia), gearbox
+  (ratios, final drive, shift points, auto or manual), suspension per axle (spring rate, bump and rebound damping,
+  ride height, anti-roll, mapped onto the mod's `spring_*` / `shock_*` beams and torsion bars), tyre compound and
+  pressure, brake torque, bias and ABS, aero (Cd, frontal area, downforce), ballast, damage-zone strength (front,
+  rear, left, right, roof, underbody), paint (per slot colour, metallic, roughness, clear coat, presets), engine
+  sound curves, boat and aircraft profiles, and jbeam variables. Everything applies live, except jbeam variables
+  (the vehicle is assembled again in place) and paint (redrawn).
+- `vehicle_tuning {id}` gives the tuning, the mod's values beside it and derived numbers: power and torque peaks,
+  top speed per gear, 0-100 km/h estimate, weight distribution, centre of mass.
+- Named tunings live in `tunings/` (`save_tuning`, `list_tunings`, `vehicle_spawn {tuning: name}`); scenes keep
+  each vehicle's tuning.
+- Lights work: headlights (L), indicators (, and .), hazards (/), brake and reverse lights; lamp meshes glow and
+  headlights and brake lights cast real light (`vehicle_lights`, or the same fields in `vehicle_control`).
+- The steering wheel, rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
+- `vehicle_seats {id}` gives every seat's hip, head, feet, steering wheel and pedals and every door's hinge and
+  handle, with where to stand to get in, in the car frame and the world.
+- The driven car has a procedural engine voice from the tuning's sound curves.
+
 ## Saving
 
 Scenes and save games keep the physics profile, mounted folders and every vehicle (model, configuration, paint,
-place). Damage is not saved yet: a loaded car is whole.
+place, tuning, light switches). Damage is not saved yet: a loaded car is whole.
 
 ## Limits and what comes next
 
 - Vehicles do not collide with each other yet.
-- Steering wheels, gauges and other animated props do not move yet; lamps do not light up.
+- Steering wheels, rev counters and speedometers move and lamps light up (see [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md));
+  pedals, gear levers, fuel and temperature gauges do not move yet.
 - Meshes only in BeamNG's compiled `.cdae` format cannot be read (BeamNG itself writes these for its stock
   vehicles; mods ship `.dae`). `vehicle_info` lists meshes that could not be found.
-- Sound is not hooked up to the engine and tyres yet.
+- The driven car's engine has a procedural voice; tyres, crashes and other cars are silent.
 - The R34 (684 nodes, 4,111 beams) simulates about six times faster than real time on one desktop CPU core, so
   a car costs roughly 3 ms per 16 ms frame; a handful at once is the practical limit for now.
 - Gamepad triggers are not mapped to the pedals yet.
@@ -153,4 +185,5 @@ The engine's tests include parsers and a small built-in car. Tests against a rea
 
 `assemble_real_mod` builds and drives the first configuration, `load_real_meshes` reads its Collada files,
 `build_real_visual` binds the meshes to the nodes, `crash_real_mod` drives it into a wall
-(`AUTBOT_TEST_SPEED`, default 20 m/s).
+(`AUTBOT_TEST_SPEED`, default 20 m/s), `editor_real_mod` reports the tuning's derived numbers, 0-100 km/h
+stock and tuned, lamps, animated props and seats.

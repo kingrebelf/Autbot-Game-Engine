@@ -1279,6 +1279,8 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `tuning` | any | no | A saved tuning's name (tunings/<name>.json) or a tuning object (see vehicle_tune). |
+| `lights` | object | no | Light switches to start with: {headlights, indicator, hazards, fog}. |
 
 Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}`
 
@@ -1311,6 +1313,14 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off. |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `pitch` | number | no | Aircraft profile: elevator, -1 (nose down) to 1 (nose up). Range -1 to 1. |
+| `roll` | number | no | Aircraft profile: ailerons, -1 (roll left) to 1 (roll right). Range -1 to 1. |
+| `yaw` | number | no | Aircraft profile: rudder, -1 (left) to 1 (right). Range -1 to 1. |
 
 Returns: `{id, controls}`
 
@@ -1365,6 +1375,104 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 The active vehicle physics profile and every profile with its settings.
 
 No parameters.
+
+### `vehicle_tune`
+
+Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redline, rev limiter, inertia, tcs), gearbox (ratios, reverse, final drive, shift points, auto/manual), suspension per axle (spring rate, bump and rebound damping, ride height, anti-roll), tyres (compound, grip, pressures), brakes (torque, front bias, parking, ABS), aero (Cd, frontal area, downforce front/rear), ballast, damage zones, paint, engine sound curves, boat and aircraft profiles, and jbeam vars. Fields merge into the vehicle's current tuning (null clears one); everything applies live except vars, which assemble the vehicle again in place, and paint, which redraws it. See docs/VEHICLE_EDITOR.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
+| `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
+| `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |
+| `brakes` | object | no | {torque_nm (all wheels together), bias_front 0..1, parking_torque_nm, abs} |
+| `aero` | object | no | {drag_coefficient, frontal_area m2, downforce_front, downforce_rear (N at 100 km/h), body_aero_scale} |
+| `ballast` | array | no | [{mass_kg, position: [x, y, z] car frame (x right, y up, z back), name}] |
+| `damage` | object | no | {zones: {front\|rear\|left\|right\|roof\|underbody: {deform, strength}}} multipliers |
+| `paint` | object | no | {preset (tuning_options lists them), slots: [{color '#rrggbb', metallic, roughness, clearcoat}]} |
+| `sound` | object | no | Engine sound curves: {cylinders, volume, pitch, layers: [{name, order, gain: [[rpm, gain]], load, roughness}], exhaust, crackle, intake} |
+| `water` | object | no | Boat profile: {buoyancy, hull_drag, lateral_drag, propeller_thrust, rudder}; null removes it |
+| `aircraft` | object | no | Aircraft profile: {wing_area, lift_slope, cl0, cl_max, cd0, induced, thrust, pitch_authority, roll_authority, yaw_authority}; null removes it |
+| `vars` | object | no | jbeam variables, e.g. {"$spring_F": 90000}: the vehicle is assembled again in place |
+| `description` | string | no | A note kept with the tuning. |
+| `load` | string | no | Start from this saved tuning (tunings/<name>.json) instead of the current one. |
+| `replace` | boolean | no | Start from nothing (the mod's values) instead of the current tuning. |
+| `rebuild` | boolean | no | Assemble again now when vars changed (default true). |
+
+Returns: `{id, applied, warnings, rebuilt?, needs_rebuild?, repaint_ms?, tuning, derived}`
+
+### `vehicle_tuning`
+
+A vehicle's tuning: the overlay it has, the effective values, the mod's imported values alongside, derived numbers (power and torque peaks, top speed per gear, 0-100 km/h estimate, mass, weight distribution, centre of mass), what was found (axles, springs, dampers, anti-roll bars, damage-zone beams, lamps, animated props) and the jbeam variables with their ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{tuning, effective, imported, derived, found, variables}`
+
+### `save_tuning`
+
+Save a vehicle's tuning (or a given tuning object) as tunings/<name>.json, to load onto any vehicle with vehicle_tune {load} or vehicle_spawn {tuning: name}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | 1-64 letters, digits, '-' or '_'. |
+| `id` | integer | no | Vehicle whose tuning to save (default: the one driven, or the only one). |
+| `tuning` | object | no | A tuning object to save instead. |
+| `description` | string | no | A note kept with it. |
+
+Returns: `{name, path, tuning}`
+
+### `list_tunings`
+
+The saved tunings in the tunings folder, with the sections each sets.
+
+No parameters.
+
+Returns: `{dir, tunings: [{name, description, sections}]}`
+
+### `delete_tuning`
+
+Delete a saved tuning.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Tuning name. |
+
+### `tuning_options`
+
+What a tuning can hold: sections, tyre compounds, paint presets, damage zones, light functions, the car frame, and the default sound, boat and aircraft profiles.
+
+No parameters.
+
+### `vehicle_lights`
+
+Switch a vehicle's lights: headlights (off, parking, low, high), high beam, indicators (left, right, off; they blink and cancel themselves after the turn), hazards, fog lights. Brake and reverse lights follow the car. Lit lamps glow and cast real light. The same fields work in vehicle_control.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `headlights` | any | no | off, parking, low, high, or true/false. |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off (or -1, 0, 1). |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `auto_cancel` | boolean | no | Indicators switch off when the steering comes back (default true). |
+
+Returns: `{id, lights, lamps}`
+
+### `vehicle_seats`
+
+Seats and the ways in, for animating characters getting in and out: per seat the hip point, head, feet, pedals and steering wheel (driver), its door (hinge, handle, back edge, swing), where to stand outside and an approach point clear of the door, in the car frame (x right, y up, z back from the reference node) and the world (site) frame. Found from the mod's seat and door node groups and props, with fallbacks from the body's size; notes say which.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{driver_side, ground_y, seats, doors, notes, world: {forward, up, heading, seats, doors}, car_frame}`
 
 ## saves
 

@@ -26,6 +26,8 @@ pub mod repair;
 pub mod seats;
 pub mod sim;
 pub mod sound;
+#[cfg(test)]
+mod testcar;
 pub mod tuning;
 pub mod vfs;
 pub mod wheels;
