@@ -134,7 +134,8 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         let p = dir * t;
         let sigma = mist_density(p.y + G.cam_pos.y);
         if (sigma <= 1e-7) { continue; }
-        let vis = shadow_tap(p, t);
+        // (the clouds' shadows too: shafts fall through the gaps between them)
+        let vis = shadow_tap(p, t) * cloud_shadow_map_at(p);
         let step_t = exp(-sigma * ds);
         let light = sun * phase * vis + amb;
         scat += trans * (1.0 - step_t) * light;
@@ -720,5 +721,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let n = fract(sin(dot(i.clip.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
     c = clamp(c + n / 255.0, vec3f(0.0), vec3f(1.0));
     if (G.post.w > 0.5) { c = pow(c, vec3f(2.2)); }
+    // an HDR window: the curve goes on above paper white to the display's peak (hdr.wgsl)
+    if (G.hdr.x > 0.5) { c = hdr_from_display(c, G.hdr.x, G.hdr.y, G.hdr.z); }
     return vec4f(c, 1.0);
 }

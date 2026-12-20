@@ -109,6 +109,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   `rt total`, `render finish`, `render submit`. `bench` prints the ray tracing counts.
 - Ray tracing now needs a GPU that binds at least two acceleration structures per shader stage (Vulkan and
   DirectX 12 ray query drivers allow many more).
+### HDR output and cloud shadows
+- **HDR output** (`hdr_output` auto/on/off, `hdr_peak_nits` 1000, `hdr_paper_white` 200): on an HDR display the
+  window is presented as scRGB (Rgba16Float, extended linear sRGB) or else HDR10 (Rgb10a2Unorm, BT.2100 PQ), using
+  wgpu 30's surface colour spaces. The tone curve continues above paper white to the display's peak (the SDR picture
+  is kept below a knee), and menus and HUD text sit at paper white. `auto` turns it on only when the surface offers
+  an HDR format and the display reports HDR mode (re-checked every 2 s); 0 for peak or paper white takes the
+  display's own figures (Windows). Screenshots, the splash and Autbot Studio stay SDR. `get_state` reports
+  `display`. Not yet seen on a real HDR display (see RENDERING.md).
+- **Cloud shadows** (`cloud_shadows`, on; `cloud_shadow_resolution` 512): the clouds cast moving shadows on the
+  ground, plants, entities and water, from a shadow map baked each frame by marching the sky's own clouds towards
+  the sun over 24 km round the camera. The volumetric mist reads it too, so its sun shafts fall through the gaps
+  between clouds. `get_state` reports `cloud_shadows`.
 
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
