@@ -55,6 +55,11 @@ pub struct Settings {
     pub snow_cover: f32,
     /// How much lightning a storm carries: 0 none, 1 natural, 2 holds one flash on (for photographs).
     pub lightning: f32,
+    /// How wet surfaces are: -1 follows the rain (they wet while it rains and dry slowly after, `Engine::wetness`),
+    /// 0..1 holds that wetness whatever the weather.
+    pub wetness: f32,
+    /// Puddles form in the low spots of flat ground, roads and paving while surfaces are wet.
+    pub puddles: bool,
     pub exposure: f32,
     pub saturation: f32,
     pub wind: f32,
@@ -102,10 +107,22 @@ pub struct Settings {
     pub gi_probes: f32,
     /// How strong the bounced light of the GI is (1 = as traced).
     pub gi_bounce: f32,
+    /// Most local lights (lamps, fires, headlights) shading a frame, nearest first; up to 4096.
+    pub max_lights: f32,
+    /// Bin the local lights into a grid of view clusters on the GPU so each pixel shades only the lights that reach
+    /// it (lights.rs, light_clusters.wgsl). Off: every pixel loops over the 64 nearest.
+    pub clustered_lights: bool,
     /// Largest side of a model's textures (pbr.rs), 256 to 8192.
     pub texture_size: f32,
     /// Memory for models' textures (MB); textures that would not fit load at a smaller size.
     pub texture_budget: f32,
+    /// Block-compress model textures (BC7/BC5/BC4) where the GPU takes BC formats (pbr.rs, texcodec.rs).
+    pub texture_compression: bool,
+    /// Stream model textures' mip levels: small ones first, larger ones by size on screen (pbr.rs).
+    pub texture_streaming: bool,
+    /// See-through glass with refraction (car windows, bus shelters, glTF BLEND materials) in a pass after the
+    /// opaque scene; off draws them as before (dark mirrors).
+    pub glass_refraction: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -131,6 +148,12 @@ pub struct Settings {
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
+    /// How a frame rendered below the window's resolution reaches it: one of `UPSCALERS`.
+    /// "taau" resolves the temporal history at the window's size, "dlss" hands the frame to NVIDIA DLSS
+    /// (builds with the `dlss` feature on Vulkan; otherwise TAAU), "off" stretches the picture.
+    pub upscaler: String,
+    /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
+    pub rt_denoise: bool,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -177,6 +200,8 @@ impl Default for Settings {
             snow: 0.0,
             snow_cover: 0.0,
             lightning: 1.0,
+            wetness: -1.0,
+            puddles: true,
             exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
@@ -204,8 +229,13 @@ impl Default for Settings {
             gi: true,
             gi_probes: 2048.0,
             gi_bounce: 2.0,
+            max_lights: 2048.0,
+            clustered_lights: true,
             texture_size: 4096.0,
             texture_budget: 2048.0,
+            texture_compression: true,
+            texture_streaming: true,
+            glass_refraction: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -219,6 +249,8 @@ impl Default for Settings {
             tree_thin_min_keep: 0.08,
             depth_prepass_lods: 3,
             render_scale: 1.0,
+            upscaler: "taau".into(),
+            rt_denoise: true,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -271,6 +303,12 @@ impl Settings {
             "high" => 2048.0,
             "ultra" => 4096.0,
             _ => 8192.0,
+        };
+        self.max_lights = match name {
+            "low" => 512.0,
+            "medium" => 1024.0,
+            "high" => 2048.0,
+            _ => 4096.0,
         };
         (self.texture_size, self.texture_budget) = match name {
             "low" => (1024.0, 512.0),
@@ -395,6 +433,9 @@ impl Settings {
         if !VIEWS.contains(&t.view.as_str()) {
             return Err(format!("no view called '{}' (choices: {})", t.view, VIEWS.join(", ")));
         }
+        if !UPSCALERS.contains(&t.upscaler.as_str()) {
+            return Err(format!("no upscaler called '{}' (choices: {})", t.upscaler, UPSCALERS.join(", ")));
+        }
         *self = t;
         Ok(())
     }
@@ -473,6 +514,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
     info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
+    info("wetness", -1.0, 1.0, "", Scope::World, "How wet surfaces are. -1 (default) follows the rain: open surfaces wet over a minute or two of rain (sooner in a downpour) and dry over a quarter of an hour or more after it stops, faster in sun and wind. Porous stone, brick and soil darken most; smooth surfaces get a glossy film of water. 0..1 holds that wetness whatever the weather (1 = soaked, with puddles)."),
+    info("puddles", 0.0, 1.0, "", Scope::World, "Puddles in the low spots of flat ground, roads, cobbles and paving while surfaces are wet (wetness above about a third): near-mirror water reflecting the sky and the scene (ray traced near the camera where the GPU can), with rings from raindrops while it rains."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
     info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength: vegetation sway and gusts, the sea's chop and whitecaps, the height of the swell and of the surf."),
@@ -498,9 +541,14 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("rt_distance", 0.0, 2000.0, "m", Scope::Quality, "How far plants and props cast ray-traced shadows; beyond, the shadow cascades take over (terrain is traced at any distance). The presets set it."),
     info("gi", 0.0, 1.0, "", Scope::Quality, "Global illumination on GPUs that can ray trace: the light of the sky and the sun bounced off the ground, the leaves and everything else, from 49,152 ray-traced light probes in three nested grids around the camera (2.5 m, 10 m and 40 m apart). Shade under trees turns green, sunlit ground lights what stands on it, overhangs and the undersides of things go dark. Needs raytracing; other GPUs keep the estimated sky light."),
     info("gi_probes", 64.0, 49152.0, "", Scope::Quality, "Light probes refreshed each frame. More reacts faster to moving light and moving fast; the presets set it (high 2048: every probe every 24 frames)."),
+    info("max_lights", 0.0, 4096.0, "", Scope::Quality, "Most local lights (lamps, street lights, signs, fires, headlights) that shade a frame, those whose reach comes nearest the view first. With clustered_lights each pixel shades only the lights that reach it, so thousands cost little more than dozens. The presets set it (low 512, medium 1024, high 2048, ultra and extreme 4096)."),
+    info("clustered_lights", 0.0, 1.0, "", Scope::Quality, "Sort the local lights into a grid of 16 x 9 screen tiles and 24 depth slices on the GPU each frame, so every pixel loops over only the lights that can reach it. Off: every pixel loops over the 64 nearest lights (the old way)."),
     info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("texture_size", 256.0, 8192.0, "px", Scope::Quality, "Largest side of the textures of models and vehicles (base colour, normal, roughness, metal, occlusion, emissive maps), drawn per pixel with mip maps on GPUs with texture arrays. Up to 8192 (8K). Textures stream in after a model loads; until then its baked vertex colours stand in. Changing it reloads them. The presets set it (low 1K, medium 2K, high 4K, ultra and extreme 8K)."),
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
+    info("texture_compression", 0.0, 1.0, "", Scope::Quality, "Block-compress the textures of models and vehicles where the GPU takes BC formats (desktop GPUs): colour maps to BC7, normal maps to BC5, one-channel maps to BC4, a quarter to an eighth of the memory of RGBA8 (an 8K map with its mips is about 85 MB instead of 341 MB). DDS files in a BC format go up as they are. Encoded textures are kept in cache/pbr/ so the next load is instant. Changing it reloads them."),
+    info("texture_streaming", 0.0, 1.0, "", Scope::Quality, "Stream the mip levels of model textures: every texture gets its small levels (256 px and below) first, then larger levels a level at a time, the models largest on screen first; within texture_budget the top levels of textures not seen for a while are dropped first. false = each texture's levels go up all at once."),
+    info("glass_refraction", 0.0, 1.0, "", Scope::Quality, "See-through glass: car windows (showing the car's interior and the world behind), bus shelters, lantern glass and glTF materials with alphaMode BLEND are drawn in a pass after the opaque scene, bending what lies behind them by refraction, tinted by the glass's thickness and mirroring the sky by Fresnel. Building windows keep their rooms. Off draws that glass as dark mirrors as before."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
     info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),
@@ -514,7 +562,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
-    info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples."),
+    info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
+    info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
+    info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
@@ -663,6 +713,12 @@ pub fn weather_at(days: f64, seed: u32) -> (f32, f32, f32, f32) {
 pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
 
 /// Art styles, in the order of the id the shaders see (`G.style.x`).
+/// Ways to bring a frame rendered at `render_scale` up to the window (`Settings::upscaler`).
+pub const UPSCALERS: &[&str] = &["taau", "dlss", "off"];
+
+/// Named render scales (`set_settings {"render_scale": "balanced"}`), the usual upscaler quality modes.
+pub const RENDER_SCALE_PRESETS: &[(&str, f32)] = &[("native", 1.0), ("ultra_quality", 0.77), ("quality", 0.67), ("balanced", 0.58), ("performance", 0.5), ("ultra_performance", 0.33)];
+
 pub const STYLES: &[&str] = &["photoreal", "toon", "lowpoly", "pixel", "sketch", "painterly"];
 /// Shader id of a style name (0 = photoreal, also for unknown names).
 pub fn style_id(name: &str) -> u32 {
@@ -723,6 +779,12 @@ impl Settings {
             let hint = suggest(key, keys.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
             return Err(format!("unknown setting '{key}'{hint}. Call describe_settings for the list."));
         };
+        // render_scale by name: "quality", "performance", ...
+        if key == "render_scale"
+            && let Some(name) = value.as_str()
+            && let Some(&(_, x)) = RENDER_SCALE_PRESETS.iter().find(|(n, _)| *n == name) {
+                value = serde_json::json!(x);
+            }
         // accept "true"/"12" strings from the console and --set
         if let (Some(s), false) = (value.as_str(), cur.is_string()) {
             value = serde_json::from_str(s).map_err(|_| format!("{key} expects a {}, got \"{s}\"", if cur.is_boolean() { "boolean (true/false)" } else { "number" }))?;

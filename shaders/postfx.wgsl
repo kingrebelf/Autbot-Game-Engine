@@ -188,18 +188,63 @@ fn history_sample(uv: vec2f) -> vec3f {
     return max(r / wsum, vec3f(0.0));
 }
 
+// Where this frame's samples sit relative to the pixel grid, in input pixels (+y down): a point of the scene
+// at unjittered screen position uv was drawn at pixel coordinate uv * dims + taa_jitter_px(dims).
+fn taa_jitter_px(dims: vec2f) -> vec2f { return vec2f(G.jitter.x, -G.jitter.y) * 0.5 * dims; }
+
+// Camera-relative position of what is seen at unjittered screen position `uv` with depth `d`.
+fn rel_at_unjittered(uv: vec2f, d: f32) -> vec3f {
+    let p = G.inv_view_proj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, max(d, 1e-7), 1.0);
+    return p.xyz / p.w;
+}
+
+// Temporal resolve. t_a = this frame (internal size), t_b = the history (the size of this pass's target),
+// t_depth = this frame's depth. When the target is larger than the frame (render_scale below 1, upscaler
+// "taau") this is a temporal upscaler: each output pixel takes the frame's samples nearest to its centre,
+// weighted by how near they fell this frame (the jitter moves them around over a cycle of frames, so every
+// output pixel is hit squarely now and then), and the reprojected history fills in the rest.
 @fragment
 fn fs_taa(i: VOut) -> @location(0) vec4f {
-    let px = vec2i(i.clip.xy);
-    let dims = vec2i(textureDimensions(t_a));
-    let cur = textureLoad(t_a, px, 0).rgb;
+    let in_dims = vec2f(textureDimensions(t_a));
+    let out_dims = vec2f(textureDimensions(t_b));
+    let dims = vec2i(in_dims);
+    let up = any(abs(in_dims - out_dims) > vec2f(0.5));
+    var cur: vec3f;
+    var conf = 1.0;
+    var base: vec2i;
+    var sp = vec2f(0.0);
+    if (up) {
+        sp = i.uv * in_dims + taa_jitter_px(in_dims);
+        base = vec2i(floor(sp));
+        let ratio = out_dims / in_dims;
+        var acc = vec3f(0.0);
+        var wsum = 0.0;
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
+                let c = textureLoad(t_a, q, 0).rgb;
+                // distance from the sample to this output pixel's centre, in output pixels
+                let dd = (vec2f(base + vec2i(x, y)) + 0.5 - sp) * ratio;
+                // (Gaussian fit of Blackman-Harris; bright samples count for less so a lone highlight cannot flicker)
+                let w = exp(-2.29 * dot(dd, dd)) / (1.0 + luma(c));
+                acc += c * w;
+                wsum += w;
+            }
+        }
+        cur = acc / max(wsum, 1e-6);
+        let dn = (floor(sp) + 0.5 - sp) * ratio;
+        conf = exp(-2.29 * dot(dn, dn));
+    } else {
+        base = vec2i(i.clip.xy);
+        cur = textureLoad(t_a, base, 0).rgb;
+    }
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(cur, 1.0); }
     var dmax = 0.0;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            let q = clamp(px + vec2i(x, y), vec2i(0), dims - 1);
+            let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
             dmax = max(dmax, textureLoad(t_depth, q, 0));
             let c = to_ycocg(textureLoad(t_a, q, 0).rgb);
             m1 += c;
@@ -208,17 +253,19 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     m1 /= 9.0;
     let sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
+    var rel: vec3f;
+    if (up) { rel = rel_at_unjittered(i.uv, max(dmax, 1e-6)); } else { rel = rel_at(i.uv, max(dmax, 1e-6)); }
     var pc: vec4f;
     if (dmax > 0.0) {
-        pc = G.prev_view_proj * vec4f(rel_at(i.uv, dmax) + G.cam_delta.xyz, 1.0);
+        pc = G.prev_view_proj * vec4f(rel + G.cam_delta.xyz, 1.0);
     } else {
-        pc = G.prev_view_proj * vec4f(normalize(rel_at(i.uv, 1e-6)), 0.0);
+        pc = G.prev_view_proj * vec4f(normalize(rel), 0.0);
     }
     let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
     if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(cur, 1.0); }
     var hist = to_ycocg(history_sample(puv));
     // variance clipping towards the neighbourhood mean
-    let gamma = 1.1;
+    let gamma = select(1.1, 1.25, up);
     let lo = m1 - sigma * gamma;
     let hi = m1 + sigma * gamma;
     let centre = 0.5 * (lo + hi);
@@ -228,10 +275,30 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     let k = max(unit.x, max(unit.y, unit.z));
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
-    let blend = 0.08;
+    // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
+    let blend = select(0.08, 0.02 + 0.2 * conf, up);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max((cur * wc + h * wh) / (wc + wh), vec3f(0.0)), 1.0);
+}
+
+// Camera motion for an external upscaler (DLSS, dlss.rs): this pixel's unjittered screen position minus where
+// the same point was last frame, in uv units (the upscaler scales them to pixels). Static world only: there
+// is no per-object motion (entities and swaying plants move without vectors).
+@fragment
+fn fs_motion(i: VOut) -> @location(0) vec4f {
+    let d = textureLoad(t_depth, vec2i(i.clip.xy), 0);
+    let rel = rel_at(i.uv, max(d, 1e-6));
+    var pc: vec4f;
+    if (d > 0.0) {
+        pc = G.prev_view_proj * vec4f(rel + G.cam_delta.xyz, 1.0);
+    } else {
+        pc = G.prev_view_proj * vec4f(normalize(rel), 0.0);
+    }
+    if (pc.w <= 0.0) { return vec4f(0.0); }
+    let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    let cur = i.uv - G.jitter.xy * vec2f(0.5, -0.5);
+    return vec4f(cur - puv, 0.0, 0.0);
 }
 
 // ------------------------------------------- screen-space AO + bounce light
@@ -288,7 +355,8 @@ fn fs_gi(i: VOut) -> GiOut {
         let fall = clamp(1.0 - l2 / (radius * radius), 0.0, 1.0);
         let w = max(nv - 0.08, 0.0) * fall;
         occ += w;
-        bounce += textureLoad(t_a, spx, 0).rgb * w;
+        // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
+        bounce += textureSampleLevel(t_a, s_clamp, (vec2f(spx) + 0.5) * inv, 0.0).rgb * w;
     }
     var ao = clamp(1.0 - occ / f32(N) * 3.2, 0.0, 1.0);
     ao = ao * ao;
@@ -504,13 +572,15 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let style = i32(G.style.x + 0.5);
     var uv = i.uv;
     var ipx = vec2i(i.clip.xy);
+    // (the depth is at the internal resolution, which differs from the output's when render_scale is not 1)
+    let ddims = vec2f(textureDimensions(t_depth));
     // pixel art: the picture is made of big square pixels (about 240 rows)
     let cell = max(floor(dims.y / 180.0), 1.0);
     if (style == 3) {
         let cpx = (floor(i.clip.xy / cell) + 0.5) * cell;
         uv = cpx * px;
-        ipx = vec2i(cpx);
     }
+    ipx = vec2i(uv * ddims);
     let bloom = textureSampleLevel(t_b, s_clamp, uv, 0.0).rgb;
     let k = G.light2.x;
     let centre = mix(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb, bloom, k);
@@ -608,7 +678,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         }
         c = mix(c, vec3f(0.92, 0.94, 0.98) * (0.25 + 0.75 * (1.0 - dk)), min(acc, 1.0) * 0.85);
     }
-    let line_r = i32(max(round(dims.y / 1080.0), 1.0));
+    let line_r = i32(max(round(ddims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines
         let lt = luma(c);

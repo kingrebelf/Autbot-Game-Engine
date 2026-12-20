@@ -309,15 +309,23 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
         return None;
     }
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
-    let uv: Vec<[f32; 2]> = reader.read_tex_coords(0)?.into_f32().collect();
     let mat = prim.material();
+    let blend = mat.alpha_mode() == gltf::material::AlphaMode::Blend;
+    // (without uvs only a see-through material is worth registering, untextured)
+    let uv: Vec<[f32; 2]> = match reader.read_tex_coords(0) {
+        Some(t) => t.into_f32().collect(),
+        None if blend => vec![],
+        None => return None,
+    };
+    let textured = !uv.is_empty();
     let pbr = mat.pbr_metallic_roughness();
+    use crate::pbr::Role;
     let mut lib = crate::pbr::lib();
-    let mut tex = |t: Option<gltf::texture::Texture>, srgb: bool| -> u32 {
-        let Some(t) = t else { return crate::pbr::NO_TEX };
+    let mut tex = |t: Option<gltf::texture::Texture>, role: crate::pbr::Role| -> u32 {
+        let Some(t) = t.filter(|_| textured) else { return crate::pbr::NO_TEX };
         let idx = t.source().index();
         let Some(img) = images.get(idx) else { return crate::pbr::NO_TEX };
-        lib.texture(&format!("{file}#image{idx}"), srgb, || {
+        lib.texture(&format!("{file}#image{idx}"), role, || {
             let (w, h) = (img.width, img.height);
             let n = (w * h) as usize;
             let px: Vec<u8> = match img.format {
@@ -345,8 +353,8 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
             [e[0] * k, e[1] * k, e[2] * k, if mat.alpha_mode() == gltf::material::AlphaMode::Mask { mat.alpha_cutoff().unwrap_or(0.5) } else { 0.0 }]
         },
         pbr: [pbr.metallic_factor(), pbr.roughness_factor(), normal.as_ref().map_or(1.0, |n| n.scale()), occ.as_ref().map_or(1.0, |o| o.strength())],
-        tex: [tex(base_t, true), tex(normal.map(|n| n.texture()), false), tex(mr_t, false), tex(occ.map(|o| o.texture()), false)],
-        tex2: [tex(emis_t, true), 0, crate::pbr::NO_TEX, 0],
+        tex: [tex(base_t, Role::Color), tex(normal.map(|n| n.texture()), Role::Normal), tex(mr_t, Role::Data), tex(occ.map(|o| o.texture()), Role::Mask)],
+        tex2: [tex(emis_t, Role::Color), if blend { crate::pbr::F_BLEND } else { 0 }, crate::pbr::NO_TEX, 0],
     };
     let mi = lib.material(&format!("{file}#material{}", mat.index().map_or(-1, |i| i as i64)), m)?;
     Some((mi, uv))
