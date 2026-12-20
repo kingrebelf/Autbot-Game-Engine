@@ -140,6 +140,11 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `entity_min_pixels` | 1.5 px | 0 to 32 | Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all. |
 | `entity_budget` | 131,072 | 1,024 to 1,048,576 | Most entity instances drawn per frame; past it the largest on screen are kept. |
 | `entity_shadow_pixels` | 3 px | 0 to 64 | Entities smaller than this on screen cast no shadow (casters must also cover `shadow_min_texels` in their cascade). |
+| `cloud_shadows` | true | true / false | The clouds cast shadows that drift with them over the ground, plants, entities and water, and shape the mist's sun shafts. A compute pass marches the clouds towards the sun over 24 km round the camera each frame. Weaker as the sky closes over (overcast already dims the sun). See [RENDERING.md](RENDERING.md#cloud-shadows-and-light-shafts). |
+| `cloud_shadow_resolution` | 512 px | 64 to 2,048 | Texels on a side of the cloud shadow map (512: 47 m a texel). Presets: low 256, medium and high 512, ultra and extreme 1024. |
+| `skin_sss` | true | | Skin shading for materials marked as skin (glTF name *skin*, `KHR_materials_diffuse_transmission`, or entity `data.shading: "skin"`): pre-integrated subsurface scattering reddens terminators and shadow edges on curved parts, two specular lobes, and thin parts (ears) glow red against the sun. Off: plain shading. See [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials). |
+| `hair_shading` | true | | Hair shading for materials marked as hair or fur (glTF name *hair*, *fur*, *beard*, `KHR_materials_anisotropy` on a non-metal, or `data.shading: "hair"`): two shifted highlights along the strands, light through the hair against the sun, and dithered cut-outs that TAA smooths. Off: plain shading and hard cut-outs. |
+| `material_layers` | true | | Clear coat (`KHR_materials_clearcoat`, car paint) and sheen (`KHR_materials_sheen`, velvet and cloth) layers, and an entity's dirt (`data.dirt` 0..1), all reacting to wetness. Off: plain shading. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
@@ -165,6 +170,9 @@ These are personal taste. The player's choice is remembered.
 | `vignette` | 0.25 | 0 to 1 | Darkening towards the corners. |
 | `white_balance` | 0.15 | -1 to 1 | Colour temperature: -1 cool, +1 warm. |
 | `exposure_speed` | 1.5 /s | 0.05 to 20 | How fast the automatic exposure adapts. |
+| `hdr_output` | auto | auto, on, off | HDR output on an HDR display. `auto`: on when the window's surface offers an HDR format (scRGB, else HDR10) and the display is in HDR mode (Windows HDR on); `on`: whenever the surface offers one; `off`: SDR. Screenshots stay SDR. See [RENDERING.md](RENDERING.md#hdr-output). |
+| `hdr_peak_nits` | 1000 | 0 to 10,000 | The brightest the picture gets on an HDR display (sun, glints, sunlit cloud). 0 = the peak the display reports (Windows), else 1000. |
+| `hdr_paper_white` | 200 | 0 to 1,000 | Brightness of white (paper, menus, HUD text) on an HDR display; the picture below it is as in SDR. 0 = the system's SDR content brightness (Windows), else 200. |
 | `vsync` | false | | Sync to the display refresh rate. **Takes effect after a restart.** |
 | `hud` | true | | Show the stats HUD (`F3`). |
 | `volume` | 0.8 | 0 to 1 | Master volume. 0 is silent. |

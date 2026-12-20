@@ -111,6 +111,44 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
   furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
   walk in.
+### Ray tracing costs less CPU time per frame
+- The plants now have their own top-level acceleration structure, built only when they are laid again (a tile
+  within `rt_distance` streams in or out, or the camera has moved 400 m), instead of every frame with the terrain.
+  The terrain and entities' structure, rebuilt nearly every frame in flight, holds a few hundred instances, and is
+  not rebuilt at all when nothing changed. Both are sized to what they hold (wgpu walks every slot on the CPU at
+  each build). Tiles that change out of reach no longer lay the plants again. The picture is unchanged.
+- New CPU timers in `profile` / `bench`: `rt prepare` (`rt blas setup`, `rt instances`, `rt build record`),
+  `rt total`, `render finish`, `render submit`. `bench` prints the ray tracing counts.
+- Ray tracing now needs a GPU that binds at least two acceleration structures per shader stage (Vulkan and
+  DirectX 12 ray query drivers allow many more).
+### HDR output and cloud shadows
+- **HDR output** (`hdr_output` auto/on/off, `hdr_peak_nits` 1000, `hdr_paper_white` 200): on an HDR display the
+  window is presented as scRGB (Rgba16Float, extended linear sRGB) or else HDR10 (Rgb10a2Unorm, BT.2100 PQ), using
+  wgpu 30's surface colour spaces. The tone curve continues above paper white to the display's peak (the SDR picture
+  is kept below a knee), and menus and HUD text sit at paper white. `auto` turns it on only when the surface offers
+  an HDR format and the display reports HDR mode (re-checked every 2 s); 0 for peak or paper white takes the
+  display's own figures (Windows). Screenshots, the splash and Autbot Studio stay SDR. `get_state` reports
+  `display`. Not yet seen on a real HDR display (see RENDERING.md).
+- **Cloud shadows** (`cloud_shadows`, on; `cloud_shadow_resolution` 512): the clouds cast moving shadows on the
+  ground, plants, entities and water, from a shadow map baked each frame by marching the sky's own clouds towards
+  the sun over 24 km round the camera. The volumetric mist reads it too, so its sun shafts fall through the gaps
+  between clouds. `get_state` reports `cloud_shadows`.
+### Skin, hair and layered materials
+- Skin shading (`skin_sss`, on): pre-integrated subsurface scattering from the surface's curvature (red
+  terminators and shadow edges on noses, ears and lips), two specular lobes, and light through thin parts read from
+  the shadow map's depth, so ears glow red against the sun. For glTF materials with
+  `KHR_materials_diffuse_transmission` (and `KHR_materials_volume`'s attenuation colour) or "skin" in their name.
+- Hair shading (`hair_shading`, on): Kajiya-Kay with Marschner's two shifted highlights along the strands, light
+  through hair against the sun, and alpha cut-outs dithered per frame for TAA (hair `BLEND` materials are drawn
+  opaque that way instead of sorted). For "hair", "fur", "beard" materials and `KHR_materials_anisotropy` on non-metals.
+- Layered materials (`material_layers`, on): `KHR_materials_clearcoat` (a second smooth lobe with its own sky
+  reflection; BeamNG car paint gets one too), `KHR_materials_sheen` (Charlie sheen for velvet and cloth), and an
+  entity dirt layer, all reacting to wetness: dirt turns to mud, wet cloth loses its sheen.
+- Any entity, primitives included, can opt in through its data: `{"shading": "skin" | "hair" | "cloth" |
+  "clearcoat", "shading_strength", "dirt"}`.
+- Test models in `assets/shading/` (a head with ears, hair cards, car paint, velvet), written by
+  `tools/make_shading_assets.py`. See docs/RENDERING.md, "Skin, hair and layered materials".
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,

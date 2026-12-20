@@ -34,6 +34,17 @@ pub const F_NORMAL_DX: u32 = 2; // normal map with green pointing down (DirectX,
 pub const F_ROUGH_RED: u32 = 4; // the roughness map is one channel in red (BeamNG), not glTF's green
 pub const F_BLEND: u32 = 8; // glTF alphaMode BLEND: see-through by its alpha, drawn in the glass pass (entity.wgsl fs_glass)
 
+/// Shading models (GpuMaterial::tex2[3], lighting.wgsl Surface::shade): bits 0-3 the model, then layers on top.
+pub const SHADE_SKIN: u32 = 1;
+pub const SHADE_HAIR: u32 = 2;
+pub const SHADE_COAT: u32 = 16;
+pub const SHADE_SHEEN: u32 = 32;
+/// The scattering lengths of skin (cm, red green blue: red goes furthest) and the strength.
+pub const SKIN_SSS: [f32; 4] = [1.0, 0.37, 0.18, 1.0];
+/// Hair: the primary and secondary highlights' shifts along the normal, their strength, the strand direction's
+/// angle from the texture's v axis (radians; glTF anisotropy's direction is u: -pi/2).
+pub const HAIR_SPEC: [f32; 4] = [-0.08, 0.12, 1.0, 0.0];
+
 /// One material as the shader reads it (pbr.wgsl PbrMat).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
@@ -46,13 +57,19 @@ pub struct GpuMaterial {
     pub pbr: [f32; 4],
     /// textures: base colour, normal, roughness (and metal, glTF), occlusion
     pub tex: [u32; 4],
-    /// emissive texture, flags, metal texture (BeamNG), 0
+    /// emissive texture, flags, metal texture (BeamNG), shading model (SHADE_*)
     pub tex2: [u32; 4],
+    /// the shading model's parameters: skin SKIN_SSS, hair HAIR_SPEC
+    pub ext: [f32; 4],
+    /// clear coat amount, clear coat roughness, sheen roughness, 0
+    pub layer: [f32; 4],
+    /// sheen colour (linear rgb), 0
+    pub sheen: [f32; 4],
 }
 
 impl Default for GpuMaterial {
     fn default() -> Self {
-        GpuMaterial { base: [1.0; 4], emissive: [0.0; 4], pbr: [0.0, 1.0, 1.0, 1.0], tex: [NO_TEX; 4], tex2: [NO_TEX, 0, NO_TEX, 0] }
+        GpuMaterial { base: [1.0; 4], emissive: [0.0; 4], pbr: [0.0, 1.0, 1.0, 1.0], tex: [NO_TEX; 4], tex2: [NO_TEX, 0, NO_TEX, 0], ext: [0.0; 4], layer: [0.0; 4], sheen: [0.0; 4] }
     }
 }
 
@@ -322,8 +339,9 @@ impl Lib {
     /// Register a material (deduplicated by `key`); its index for the vertex flags, or None when the table is
     /// full or the GPU cannot draw textures.
     pub fn material(&mut self, key: &str, m: GpuMaterial) -> Option<u32> {
-        // (a see-through material is registered without textures too: the glass pass needs to know it)
-        if !supported() || !m.has_textures() && m.tex2[1] & F_BLEND == 0 {
+        // (a see-through material is registered without textures too: the glass pass needs to know it; so is one
+        // with a shading model of its own, skin, hair, a clear coat or a sheen)
+        if !supported() || !m.has_textures() && m.tex2[1] & F_BLEND == 0 && m.tex2[3] == 0 {
             return None;
         }
         if let Some(&i) = self.mat_keys.get(key) {
@@ -1266,5 +1284,111 @@ mod tests {
         assert_eq!(split_index(4095), (255, 15));
         assert_eq!(split_index(300), (44, 1));
         assert!(MAX_MATERIALS <= 4096);
+    }
+
+    /// The entity shader with the skin, hair, clear coat, sheen and dirt code, with and without the textured material
+    /// code and ray tracing (the stub path is what GPUs without texture arrays compile).
+    #[test]
+    fn shading_models_validate() {
+        use wgpu::naga;
+        let ent = include_str!("../shaders/entity.wgsl");
+        assert!(ent.contains("strand_dir") && ent.contains("dirt_layer"));
+        let light = include_str!("../shaders/lighting.wgsl");
+        assert!(light.contains("fn skin_diffuse") && light.contains("fn hair_spec") && light.contains("fn lit_layers") && light.contains("fn shadow_gap"));
+        for src in [ent.to_string(), pbr_source(ent)] {
+            let base = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), light, src);
+            let plain = if src.contains("pbr_tex") { with_enable(base.clone()) } else { base.clone() };
+            for full in [plain, with_enable(crate::raytrace::rt_source(&base))] {
+                let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+                let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+                v.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+            }
+        }
+    }
+
+    /// The material struct the shader reads keeps the layout of pbr.wgsl's PbrMat (8 vec4s).
+    #[test]
+    fn material_layout_matches_the_shader() {
+        assert_eq!(std::mem::size_of::<GpuMaterial>(), 8 * 16);
+        let w = include_str!("../shaders/pbr.wgsl");
+        for f in ["ext: vec4f", "layer: vec4f", "sheen: vec4f"] {
+            assert!(w.contains(f), "{f}");
+        }
+    }
+
+    fn shading_of(file: &str) -> Vec<GpuMaterial> {
+        set_supported(true);
+        let path = format!("{}/assets/shading/{file}", env!("CARGO_MANIFEST_DIR"));
+        let mesh = crate::scene::load_gltf(&path).unwrap();
+        let mut mis: Vec<u32> = mesh.vertices.iter().filter(|v| v.flags & 255 == M_PBR).map(|v| ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8)).collect();
+        mis.sort();
+        mis.dedup();
+        assert!(!mis.is_empty(), "{file}: no material with a shading model was registered");
+        let l = lib();
+        mis.iter().map(|&i| l.materials()[i as usize]).collect()
+    }
+
+    /// The demonstration models (tools/make_shading_assets.py) import with their shading models.
+    #[test]
+    fn gltf_shading_models_import() {
+        // skin from KHR_materials_diffuse_transmission (and the name), untextured: still registered
+        let head = shading_of("head.gltf");
+        assert_eq!(head[0].tex2[3], SHADE_SKIN);
+        assert!(head[0].ext[0] > head[0].ext[1] && head[0].ext[1] > head[0].ext[2], "red scatters furthest: {:?}", head[0].ext);
+        assert!((head[0].ext[3] - 1.0).abs() < 1e-6);
+        // hair: the untextured cap and the alpha-tested cards
+        let hair = shading_of("hair.gltf");
+        assert_eq!(hair.len(), 2);
+        assert!(hair.iter().all(|m| m.tex2[3] == SHADE_HAIR && m.ext == HAIR_SPEC));
+        assert!(hair.iter().any(|m| m.tex[0] != NO_TEX && (m.emissive[3] - 0.4).abs() < 1e-6 && m.tex2[1] & F_BLEND == 0));
+        // a clear coat from KHR_materials_clearcoat
+        let paint = shading_of("carpaint.gltf");
+        assert_eq!(paint[0].tex2[3], SHADE_COAT);
+        assert_eq!(paint[0].layer[0], 1.0);
+        assert!((paint[0].layer[1] - 0.03).abs() < 1e-6);
+        // a sheen from KHR_materials_sheen
+        let cloth = shading_of("cloth.gltf");
+        assert_eq!(cloth[0].tex2[3], SHADE_SHEEN);
+        assert!((cloth[0].sheen[0] - 0.95).abs() < 1e-6 && (cloth[0].layer[2] - 0.4).abs() < 1e-6);
+    }
+
+    /// Shading models from names and extensions, without a file: a BLEND hair material is cut out by a dither, not
+    /// sorted; brushed metal with anisotropy keeps the standard model; volume sets skin's scattering lengths.
+    #[test]
+    fn gltf_shading_rules() {
+        let doc = |mats: &str| gltf::Gltf::from_slice(format!(r#"{{"asset":{{"version":"2.0"}},"materials":[{mats}]}}"#).as_bytes()).unwrap();
+        let g = doc(r#"{"name":"Beard_mat","alphaMode":"BLEND"},
+            {"name":"Steel","pbrMetallicRoughness":{"metallicFactor":1.0},"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.8}}},
+            {"name":"Strands","pbrMetallicRoughness":{"metallicFactor":0.0},"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyRotation":1.0}}},
+            {"name":"face_skin","extensions":{"KHR_materials_volume":{"attenuationColor":[0.9,0.4,0.2]}}},
+            {"name":"jacket_FABRIC","pbrMetallicRoughness":{"baseColorFactor":[0.2,0.4,0.6,1]}},
+            {"name":"body_carpaint"},
+            {"name":"plain"}"#);
+        let m: Vec<_> = g.materials().map(|m| crate::scene::gltf_shading(&m)).collect();
+        assert_eq!(m[0].shade, SHADE_HAIR);
+        assert_eq!(m[1].shade, 0, "brushed metal is not hair");
+        assert_eq!(m[2].shade, SHADE_HAIR);
+        assert!((m[2].ext[3] - (1.0 - std::f32::consts::FRAC_PI_2)).abs() < 1e-6 && (m[2].ext[2] - 0.5).abs() < 1e-6);
+        assert_eq!(m[3].shade, SHADE_SKIN);
+        assert!((m[3].ext[0] - 1.0).abs() < 1e-6 && m[3].ext[0] > m[3].ext[1] && m[3].ext[1] > m[3].ext[2]);
+        assert_eq!(m[4].shade, SHADE_SHEEN);
+        assert!((m[4].sheen[2] - 0.55).abs() < 1e-6);
+        assert_eq!(m[5].shade, SHADE_COAT);
+        assert_eq!(m[6], crate::scene::Shading::default());
+    }
+
+    /// An entity's data picks the shading of its plain materials and its dirt.
+    #[test]
+    fn entity_data_shading() {
+        let mut e = crate::scene::Entity::default();
+        assert_eq!(e.shade(), [0.0, 0.0, 1.0, 0.0]);
+        e.data = serde_json::json!({"shading": "Skin", "dirt": 2.0});
+        assert_eq!(e.shade(), [1.0, 1.0, 1.0, 0.0]);
+        e.data = serde_json::json!({"shading": "car_paint", "shading_strength": 0.5});
+        assert_eq!(e.shade(), [4.0, 0.0, 0.5, 0.0]);
+        e.data = serde_json::json!({"shading": "fur"});
+        assert_eq!(e.shade()[0], 2.0);
+        e.data = serde_json::json!({"shading": "velvet", "dirt": "lots"});
+        assert_eq!(e.shade(), [3.0, 0.0, 1.0, 0.0]);
     }
 }

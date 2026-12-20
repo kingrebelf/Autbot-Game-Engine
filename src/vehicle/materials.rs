@@ -335,13 +335,20 @@ impl MatLib {
         }
         let metallic = get_f("metallicFactor").unwrap_or(if m.kind == Kind::Metal { 1.0 } else { 0.0 });
         let r = if painted { 0.12 } else { m.rough };
-        let gm = crate::pbr::GpuMaterial {
+        let mut gm = crate::pbr::GpuMaterial {
             base: [m.base[0], m.base[1], m.base[2], 1.0],
             emissive: [0.0; 4],
             pbr: [metallic, r, get_f("normalMapStrength").unwrap_or(1.0), 1.0],
             tex: [base, normal, rough, crate::pbr::NO_TEX],
             tex2: [crate::pbr::NO_TEX, flags, metal, 0],
+            ..Default::default()
         };
+        // car paint has a clear coat over it (Settings::material_layers); only on a material that has maps, so
+        // which parts are textured stays as it was
+        if painted && gm.has_textures() {
+            gm.tex2[3] = crate::pbr::SHADE_COAT;
+            gm.layer = [1.0, 0.04, 0.0, 0.0];
+        }
         lib.material(&format!("beamng:{model}:{lname}"), gm)
     }
 }

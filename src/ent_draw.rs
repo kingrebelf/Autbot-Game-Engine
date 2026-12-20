@@ -31,7 +31,7 @@ use crate::renderer::{EntityDraw, MeshRange};
 use crate::treegen::{Mesh, Vertex};
 use std::collections::HashMap;
 
-/// Most instances the entity buffer may ever hold, whatever `entity_budget` says (1,048,576 x 96 bytes = 96 MiB),
+/// Most instances the entity buffer may ever hold, whatever `entity_budget` says (1,048,576 x 112 bytes = 112 MiB),
 /// lowered on GPUs whose storage bindings are smaller.
 pub const MAX_INSTANCES: usize = 1 << 20;
 /// The instance buffer starts at this many and doubles when a frame needs more.
@@ -433,7 +433,7 @@ mod tests {
 
     fn ent(mesh: u32, radius: f32, pos: [f32; 3], scale: f32) -> EntityDraw {
         let model = glam::Mat4::from_scale_rotation_translation(glam::Vec3::splat(scale), glam::Quat::IDENTITY, glam::Vec3::from(pos));
-        EntityDraw { mesh: MeshRange { first_index: mesh * 36, index_count: 36, base_vertex: mesh as i32 * 24, radius }, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0; 4], params: [mesh as f32, 0.0, 0.0, 0.0] } }
+        EntityDraw { mesh: MeshRange { first_index: mesh * 36, index_count: 36, base_vertex: mesh as i32 * 24, radius }, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0; 4], params: [mesh as f32, 0.0, 0.0, 0.0], shade: [0.0; 4] } }
     }
 
     fn sel(min_pixels: f32, budget: usize) -> Select {
