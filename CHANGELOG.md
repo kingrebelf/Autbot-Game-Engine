@@ -23,6 +23,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 
 
+
+### Meshlets off by default
+- `meshlets` now defaults to off. Measured on an RTX 4090 at 2560 x 1440 in a downtown street: 8.1 ms a frame with it
+  on against 7.6 ms off (the main entity pass 0.96 against 0.77 ms GPU, p99 11.3 against 8.6 ms), although it
+  cuts draw calls from 1,022 to 632 and camera triangles from 1.4 M to 0.4 M. Turn it on with `set_settings {"meshlets": true}`.
+
+### Cities: buildings and props culled cluster by cluster on the GPU
+- Entity meshes are cut into clusters of up to 124 triangles (meshoptimizer) when they are added. A compute pass
+  culls the clusters against the view (frustum, normal cone, last frame's depth pyramid, too small to cover a
+  pixel) for the camera and shadow cascades 0 to 2, and the survivors are drawn in one indirect call per list.
+  Setting `meshlets` (on by default; off draws each mesh with its own instanced call). Skinned and soft-body meshes
+  and the glass pass stay instanced.
+- Lavapipe, a downtown of 896 buildings from street level: the same picture, frame 1,297 to 1,247 ms, entity draw
+  calls 316 to 4, camera triangles 1.86 M to 1.12 M, shadow cascade 0 triangles 957 k to 26 k (GPU 28.5 to 12.7 ms).
+- The depth pyramid for occlusion culling is built before the glass pass instead of after it.
 ### Rag dolls, and characters that use the world
 - `ragdoll {id, mode: "full"|"powered"|"off"}` turns any humanoid glTF character, or the player's body (the
   mannequin too), into a rag doll built from its skeleton: twelve capsules with human joint limits (knees and elbows

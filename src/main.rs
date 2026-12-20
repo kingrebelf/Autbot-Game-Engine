@@ -19,6 +19,7 @@ mod api;
 mod culling;
 mod engine;
 mod ent_draw;
+mod meshlets;
 mod fauna;
 mod forest;
 mod hiz;

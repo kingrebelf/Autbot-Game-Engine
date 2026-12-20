@@ -1045,6 +1045,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         if gpu && !e.renderer.skin.has(id) {
             let range = e.anims.inst[&id].range;
             e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || model.gpu_source(), range);
+            e.renderer.entity_mesh_deforms(range);
             e.anims.inst.get_mut(&id).unwrap().rested = false;
         }
         // clips from another model, retargeted onto this one (retarget.rs); the graph and IK use it too
