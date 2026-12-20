@@ -9,7 +9,10 @@ recompiling, and it is saved with the entity in scenes and save games.
 An entity with a graph (`anim_graph`) is driven by it; its `animation` clip field is ignored until the
 graph is removed. Entities without one play their clip exactly as before ([ANIMATION.md](ANIMATION.md)).
 
-![A fox in an animation graph, blending between its walk and run clips](images/anim_graph_fox.jpg)
+![Three foxes driven by one graph: speed 0 (Survey), speed 2 (half walk, half run, in step) and speed 3 (run)](images/anim_graph_fox.jpg)
+
+*One graph on three foxes (Khronos sample model): `speed` 0 plays Survey, 2 blends Walk and Run half and half with
+their feet in step, 3 runs.*
 
 ## Agents
 

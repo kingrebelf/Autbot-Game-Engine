@@ -244,7 +244,7 @@ pub fn finish(e: &mut crate::engine::Engine, mut out: FrameOut) {
     {
         let mut c = e.scripts.ctx.borrow_mut();
         let mut index: HashMap<u32, usize> = HashMap::new();
-        let ids: Vec<u32> = out.motion.iter().map(|m| m.0).chain(out.consumed.iter().map(|m| m.0)).chain(out.inline.iter().map(|m| m.0)).collect();
+        let ids: std::collections::HashSet<u32> = out.motion.iter().map(|m| m.0).chain(out.consumed.iter().map(|m| m.0)).chain(out.inline.iter().map(|m| m.0)).collect();
         if !ids.is_empty() {
             for (k, x) in c.entities.iter().enumerate() {
                 if ids.contains(&x.id) {

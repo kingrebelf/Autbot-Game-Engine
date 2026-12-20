@@ -384,6 +384,10 @@ impl Entity {
             }
             self.animation.truncate(n);
         }
+        if self.anim_params.len() > 256 {
+            let keep: Vec<String> = self.anim_params.keys().take(256).cloned().collect();
+            self.anim_params.retain(|k, _| keep.contains(k));
+        }
         fix(&mut self.velocity, 0.0, 1.0e5);
         self.density = if self.density.is_finite() { self.density.clamp(0.0, 1.0e6) } else { 0.0 };
         self.mass = if self.mass.is_finite() { self.mass.clamp(0.0, 1.0e15) } else { 0.0 };
