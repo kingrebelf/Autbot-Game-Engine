@@ -1471,29 +1471,35 @@ Returns: `{action, bindings, warnings}`
 
 ### `play_sound`
 
-Play a sound: a procedural one (footstep, thud, chop, creak, crash, splash, tone) or a .wav file. With position it is placed in the world (panned and quieter with distance from the player).
+Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak, crash, splash, tone) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
-| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player (not placed). |
+| `entity` | integer | no | Entity that carries the sound (it follows the entity; a footstep uses the entity's data.shoe). Minimum 0. |
 | `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
 | `pitch` | number | no | Playback speed / pitch, 0.25..4. Range 0.25 to 4. |
-| `pan` | number | no | -1 left .. 1 right (overrides the position's). Range -1 to 1. |
-| `bus` | string | no | effects (default), ambience, music or ui. One of: effects, ambience, music, ui. |
-| `surface` | string | no | For footstep: grass, dirt, rock, sand, snow, wood or water. Default: the ground under the player. One of: grass, dirt, rock, sand, snow, wood, water. |
+| `pan` | number | no | -1 left .. 1 right, for sounds that are not placed. Range -1 to 1. |
+| `bus` | string | no | effects (default), ambience, music, ui, dialogue or vehicles. One of: ambience, effects, music, ui, dialogue, vehicles. |
+| `surface` | string | no | For footstep: the ground. Default: the ground under the player. One of: grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
+| `shoe` | string | no | For footstep: barefoot, sneaker, boot, heel or dress_shoe. Default: the entity's data.shoe, else the player's shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
+| `loop` | boolean | no | Keep playing until stopped (stop_sounds {id}); a looping sound on an entity stops when the entity goes. |
+| `min_distance` | number | no | Full volume up to this distance, metres (default 4; footsteps 1.5). Range 0.1 to 1000. |
+| `max_distance` | number | no | Silent beyond this distance, metres (default 400; footsteps 50). Range 0.2 to 20000. |
+| `rolloff` | number | no | How fast it fades past min_distance: 1 = inverse distance, higher is faster. Range 0 to 10. |
 | `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
 | `seconds` | number | no | For tone: length. Range 0.02 to 10. |
 
-Returns: `{playing, gain, pan}`
+Returns: `{playing, id, gain, pan, lowpass?, rate?}`
 
 ### `audio_state`
 
-What is being heard: output device, volumes, level meters (peak and RMS) per bus and for the mix, sounds playing, and the ambience the world drives (wind, forest, water, birds, insects, under water). Use it to check sound without listening.
+What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
 
 No parameters.
 
-Returns: `{output, device, sample_rate, volume, master: {peak, rms}, buses, voices, playing, ambience, listener}`
+Returns: `{output, device, sample_rate, volume, master, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
 
 ### `record_audio`
 
@@ -1508,11 +1514,178 @@ Returns: `{recording, seconds}`
 
 ### `stop_sounds`
 
-Stop every sound effect that is playing (the ambience goes on).
+Stop one sound by its id (from play_sound, play_dialogue or vehicle_sound), or every sound effect and dialogue line (the ambience and music go on).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | The sound to stop. Default: all of them. Minimum 0. |
+
+Returns: `{stopped}`
+
+### `set_footsteps`
+
+The player's footsteps: the shoe they wear, and optionally a surface that overrides the ground (auto follows the ground: biome, slope, snow, wading, or the entity stood on via its data.surface or material).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shoe` | string | no | barefoot, sneaker (default), boot, heel or dress_shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
+| `surface` | string | no | A surface name, or auto. One of: auto, grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
+
+Returns: `{shoe, surface, ground}`
+
+### `set_anim_sounds`
+
+Sounds timed to an animation: markers at clip times (foot contacts, a sword swing, a door latch). When the playing clip passes a marker the sound plays at the entity. For one entity (id) or every entity playing a clip (clip). An empty list removes them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity whose clip carries the markers. Minimum 0. |
+| `clip` | string | no | Clip name: the markers apply to every entity playing it (unless the entity has its own). |
+| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is footstep, thud, chop, creak, crash, splash, tone or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
+
+Returns: `{id, clip, markers}`
+
+### `define_acoustic_zone`
+
+Define (or replace) an acoustic zone: a box or sphere with its own reverb (a preset or params) and doors (portals). Inside it the reverb crossfades to the zone's; sounds from other zones are heard through the nearest open portal, and muffled through closed ones. Zones are saved with scenes.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Zone name. |
+| `preset` | string | no | outdoor_open, forest, street_canyon, small_room, bathroom, hall, cathedral, cave, tunnel, garage, car_interior or underwater. One of: outdoor_open, forest, street_canyon, small_room, bathroom, hall, cathedral, cave, tunnel, garage, car_interior, underwater. |
+| `params` | object | no | Reverb override: {decay (RT60 s), size (0.2..2), damping (0..1), wet (0..1), predelay (s)}; missing fields come from the preset. |
+| `box` | object | no | {min: [x, y, z], max: [x, y, z]} in the site frame. |
+| `center` | [number, number, number] | no | Centre of a spherical zone (with radius). |
+| `radius` | number | no | Radius of a spherical zone, metres. Range 0.1 to 100000. |
+| `portals` | array | no | Doors: [{position: [x, y, z], open: true, name?}]. |
+| `blend` | number | no | Metres inside the edge over which the zone's reverb fades in (default 1.5). Range 0 to 50. |
+
+Returns: `the zone`
+
+### `set_portal`
+
+Open or close a door (portal) of an acoustic zone: open doors let sound through (from the door's direction), closed doors muffle it strongly.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `zone` | string | yes | Zone name. |
+| `portal` | any | no | Portal name or index (optional when the zone has one). |
+| `open` | boolean | yes | true to open, false to close. |
+
+Returns: `{zone, portal, open}`
+
+### `list_acoustic_zones`
+
+Every acoustic zone (shape, reverb, portals) and the one the listener is in.
 
 No parameters.
 
-Returns: `{stopped}`
+Returns: `{zones, listener_zone, presets}`
+
+### `remove_acoustic_zone`
+
+Remove an acoustic zone (or all of them with name "*").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Zone name, or * for all. |
+
+Returns: `{removed}`
+
+### `set_mix`
+
+The game's mix, on top of the player's volume settings: per bus (ambience, effects, music, ui, dialogue, vehicles) a volume, mute, solo, low-pass and which buses it ducks (sidechain, in dB) while it has voices playing; plus the ducking attack and release and how many dialogue lines play at once. By default dialogue ducks music 9 dB, ambience 6, effects 4, vehicles 5.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `bus` | string | no | The bus to change. One of: ambience, effects, music, ui, dialogue, vehicles. |
+| `volume` | number | no | Game volume of the bus, 0..2 (multiplies the player's volume_<bus> setting). Range 0 to 2. |
+| `mute` | boolean | no | Mute the bus. |
+| `solo` | boolean | no | Hear only soloed buses. |
+| `lowpass` | number | no | Low-pass cutoff of the bus in Hz (20000 = off). Range 50 to 20000. |
+| `duck` | object | no | Buses this bus ducks while it plays: {music: 9, ambience: 6} in dB (0 removes). |
+| `attack` | number | no | Seconds for ducking to come in. Range 0.005 to 5. |
+| `release` | number | no | Seconds for ducking to let go. Range 0.005 to 10. |
+| `max_dialogue` | integer | no | Dialogue lines that may play at once, 1..8. Range 1 to 8. |
+| `reset` | boolean | no | Back to the default mix. |
+
+Returns: `{buses, attack, release, max_dialogue, master_volume}`
+
+### `get_mix`
+
+The mix: every bus with the player's volume, the game's volume, mute, solo, low-pass, what it ducks, how much it is ducked now and its meter; the reverb return.
+
+No parameters.
+
+Returns: `{buses, attack, release, max_dialogue, master_volume}`
+
+### `play_dialogue`
+
+Play a line of dialogue on the dialogue bus. Music, ambience, effects and vehicles duck while it plays. Each line has a speaker (one line per speaker at a time) and a priority 0..10: a higher line interrupts a lower one, or waits, by policy. Pass a .wav path, or sound "babble" for a synthesised stand-in voice. Returns an id; audio_state.dialogue shows its status.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sound` | string | no | A .wav path, or babble (a synthesised voice, with seconds). |
+| `path` | string | no | A .wav file (same as sound). |
+| `speaker` | string | yes | Who says it. |
+| `priority` | integer | no | 0..10, higher wins (default 5). Range 0 to 10. |
+| `position` | [number, number, number] | no | Site-frame [x, y, z] the voice comes from. Default: not placed (a narrator). |
+| `entity` | integer | no | Entity that speaks (the voice follows it). Minimum 0. |
+| `policy` | string | no | When it cannot play at once: interrupt (default: cut a lower line, else wait), queue (wait, never cut) or drop (cut a lower line, else give up). One of: interrupt, queue, drop. |
+| `volume` | number | no | Loudness, 0..4. Range 0 to 4. |
+| `seconds` | number | no | For babble: length of the line. Range 0.1 to 60. |
+
+Returns: `{id, speaker, priority, seconds}`
+
+### `set_music`
+
+Adaptive music (off until a game turns it on): a state (explore, tension, combat, chase, stealth, victory, calm, mission_fail; off stops) sets the mode, chord progression, tempo and grooves; intensity 0..1 brings in the layers (pad, then bass, percussion, arpeggio). State, tempo and key changes land on the next bar line. Any layer can be a looping .wav stem.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `state` | string | no | explore, tension, combat, chase, stealth, victory, calm, mission_fail, or off. One of: explore, tension, combat, chase, stealth, victory, calm, mission_fail, off. |
+| `intensity` | number | no | 0..1: how many layers play and how bright. Range 0 to 1. |
+| `stems` | object | no | Looping .wav stems replacing procedural layers: {pad, bass, percussion, arp: path} ("" removes one). |
+| `tempo` | number | no | Beats per minute, 40..220 (0 = the state's own tempo). Range 0 to 220. |
+| `key` | string | no | Tonic as a note name: C, C#, D, Eb, ... B (default A). |
+| `volume` | number | no | Music level inside the music bus, 0..2 (default 0.8). Range 0 to 2. |
+
+Returns: `music state (as music_state)`
+
+### `music_stinger`
+
+Play a short musical stinger on the next beat, in the music's key: hit, success, fail, discover or danger.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | hit, success, fail, discover or danger. One of: hit, success, fail, discover, danger. |
+
+Returns: `{stinger}`
+
+### `music_state`
+
+The music now: on, state (and the one playing until the next bar), intensity, key, mode, tempo, bar and beat, layer levels, stems and level.
+
+No parameters.
+
+Returns: `{on, state, playing_state, intensity, key, mode, tempo, bar, beat, layers, stems, level}`
+
+### `vehicle_sound`
+
+Engine sound. With id: choose a vehicle's engine (inline4, v6, v8, flat6, v12, electric; default guessed from its name) and optionally hold its rpm/throttle (auto: true gives them back to the simulation); every vehicle near the listener has a synthesised, placed engine voice on the vehicles bus. Without id: a test engine in front of the player (profile off stops it).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (vehicle_list / vehicle_spawn). Minimum 0. |
+| `profile` | string | no | inline4, v6, v8, flat6, v12, electric, or off. One of: inline4, v6, v8, flat6, v12, electric, off. |
+| `rpm` | number | no | Engine speed. Range 0 to 20000. |
+| `throttle` | number | no | Load / throttle, 0..1. Range 0 to 1. |
+| `shift` | boolean | no | Test engine: a gear change (a dip in the sound). |
+| `auto` | boolean | no | With id: rpm and throttle follow the simulation again. |
+| `position` | [number, number, number] | no | Test engine: where it is (default 6 m in front of the player). |
+| `volume` | number | no | Test engine: loudness, 0..4. Range 0 to 4. |
+
+Returns: `{id, profile, rpm, throttle, fundamental_hz} or {vehicle, profile, manual}`
 
 ## games
 
