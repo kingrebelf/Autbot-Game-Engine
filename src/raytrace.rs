@@ -259,6 +259,8 @@ pub struct Rt {
     plants_end: usize,
     n_total: usize,
     rebases: u64,
+    /// plants being laid again on the frame threads (see `PendingLay`)
+    pending: Option<PendingLay>,
     /// how many times the plants were laid again, and the main TLAS built (since start; bench)
     pub plant_lays: u64,
     pub main_builds: u64,
@@ -326,6 +328,42 @@ impl LaidTiles {
                 a.slot == b.slot && a.ver == b.ver && (a.pos - b.pos).abs().max_element() <= LAID_POS_TOL && a.rot.iter().zip(&b.rot).all(|(x, y)| (x - y).abs() <= LAID_ROT_TOL)
             })
     }
+}
+
+/// The plants laid again in the background (on `engine::frame_pool`, never rayon's global pool) while the frames
+/// go on with the plants TLAS as it is: laying them walks every instance of every tile in reach, which took up to
+/// 30 ms in one frame. When it is done (`Rt::prepare` looks each frame) the TLAS frame moves to `anchor`, the
+/// plants TLAS is filled from `insts` and built, and the main TLAS is built again in the same new frame.
+struct PendingLay {
+    rx: std::sync::mpsc::Receiver<Vec<(u16, [f32; 12])>>,
+    /// the camera (Globals::cam_pos) when the lay began: the TLAS frame of the new plants
+    anchor: Vec3,
+    /// what the plants are laid from, in that frame
+    laid: LaidTiles,
+    key: (u64, u32),
+}
+
+/// Lay the plants of `laid` (tiles whose transforms are `xf`, in the same order, and whose instances are `lists`),
+/// all tiles one after another as (archetype, TLAS transform) pairs, on the frame threads.
+fn lay_all(xf: &[TileXf], lists: &[Arc<Vec<Instance>>], kinds: &[Option<(bool, bool)>], plant_reach: f32, off: Vec3) -> Vec<(u16, [f32; 12])> {
+    use rayon::prelude::*;
+    let per_tile: Vec<Vec<(u16, [f32; 12])>> = crate::engine::frame_pool().install(|| xf.par_iter().zip(lists.par_iter()).map(|(x, l)| lay_tile(x, l, kinds, plant_reach, off)).collect());
+    let mut out = Vec::with_capacity(per_tile.iter().map(|l| l.len()).sum());
+    for l in per_tile {
+        out.extend(l);
+    }
+    out
+}
+
+/// What `lay_all` needs of the tiles of `laid`: their transforms and their instances.
+fn lay_inputs(tiles: &[Option<Arc<Vec<Instance>>>], tile_xf: &[TileXf], laid: &LaidTiles) -> (Vec<TileXf>, Vec<Arc<Vec<Instance>>>) {
+    let empty = Arc::new(vec![]);
+    laid.0.iter().map(|lt| (tile_xf[lt.slot as usize], tiles.get(lt.slot as usize).and_then(|t| t.clone()).unwrap_or_else(|| empty.clone()))).unzip()
+}
+
+/// Per archetype: (lies, varies its build), or None when it is not traced.
+fn plant_kinds(plants: &[Option<PlantAs>]) -> Vec<Option<(bool, bool)>> {
+    plants.iter().map(|p| p.as_ref().map(|p| (p.lies, p.build))).collect()
 }
 
 /// Which BLAS a main TLAS instance uses.
@@ -562,6 +600,7 @@ impl Rt {
             plants_end: 1,
             n_total: 0,
             rebases: 0,
+            pending: None,
             plant_lays: 0,
             main_builds: 0,
             stats: RtStats::default(),
@@ -683,7 +722,37 @@ impl Rt {
             }
         }
         let key = (self.rebases, plant_reach.to_bits());
-        let mut relay = !self.laid || key != self.laid_key || !laid.same_as(&self.laid_tiles) || off_now.length() > RELAY_DIST;
+        // plants laid in the background are put in when they are done, unless the render frame was re-anchored or
+        // the reach changed meanwhile (then they are laid again at once, below)
+        let mut ready: Option<Vec<(u16, [f32; 12])>> = None;
+        if let Some(p) = self.pending.as_ref() {
+            match p.rx.try_recv() {
+                Ok(list) if p.key == key && self.laid => ready = Some(list),
+                Err(std::sync::mpsc::TryRecvError::Empty) if p.key == key && self.laid => {}
+                _ => self.pending = None,
+            }
+        }
+        let off_now = match (ready.is_some(), self.pending.take()) {
+            (true, Some(p)) => {
+                // the TLAS frame moves to where the camera was when the lay began
+                self.anchor = p.anchor;
+                self.laid_tiles = p.laid;
+                self.laid_key = p.key;
+                for t in &mut laid.0 {
+                    t.pos -= p.anchor - (cam - off_now);
+                }
+                cam - self.anchor
+            }
+            (_, p) => {
+                self.pending = p;
+                off_now
+            }
+        };
+        let changed = !laid.same_as(&self.laid_tiles) || off_now.length() > RELAY_DIST;
+        // laid at once: the first time, after a re-anchoring or a change of reach (the TLAS as it is no longer
+        // fits the frame); otherwise in the background, the frames tracing the plants TLAS as it is meanwhile
+        let mut relay = !self.laid || key != self.laid_key;
+        let lay_later = !relay && changed && self.pending.is_none() && ready.is_none();
 
         // --- bottom level: what must be (re)built this frame
         let mut builds: Vec<Which> = vec![];
@@ -761,6 +830,10 @@ impl Rt {
         st.blas_builds = builds.len() as u32;
         // (a TLAS must be built after every BLAS it uses: the plants' after a plant BLAS, the main one after any other)
         relay |= builds.iter().any(|b| matches!(b, Which::Plant(_) | Which::Dummy));
+        if relay {
+            self.pending = None;
+            ready = None;
+        }
         let main_blas_built = builds.iter().any(|b| !matches!(b, Which::Plant(_)));
 
         // --- top level
@@ -815,18 +888,36 @@ impl Rt {
             self.main_builds += 1;
         }
         // the plants TLAS: [dummy, plants], laid again only when the tiles in reach changed
-        if relay {
+        if lay_later && !relay {
+            // in the frame of the camera now (offset 0), put in when done
             for t in &mut laid.0 {
                 t.pos -= off_now;
             }
-            let kinds: Vec<Option<(bool, bool)>> = self.plants.iter().map(|p| p.as_ref().map(|p| (p.lies, p.build))).collect();
-            let tiles = &self.tiles;
+            let (xf, lists) = lay_inputs(&self.tiles, tile_xf, &laid);
+            let kinds = plant_kinds(&self.plants);
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::engine::frame_pool().spawn(move || {
+                let _ = tx.send(lay_all(&xf, &lists, &kinds, plant_reach, Vec3::ZERO));
+            });
+            self.pending = Some(PendingLay { rx, anchor: cam, laid: std::mem::take(&mut laid), key });
+        }
+        let fill = if relay {
+            for t in &mut laid.0 {
+                t.pos -= off_now;
+            }
+            let (xf, lists) = lay_inputs(&self.tiles, tile_xf, &laid);
             // (on the frame's own threads: a few microseconds a plant, ~15,000 plants)
-            let per_tile: Vec<Vec<(u16, [f32; 12])>> = {
-                use rayon::prelude::*;
-                crate::engine::frame_pool().install(|| laid.0.par_iter().map(|lt| lay_tile(&tile_xf[lt.slot as usize], tiles.get(lt.slot as usize).and_then(|t| t.as_deref()).map_or(&[][..], |v| &v[..]), &kinds, plant_reach, off)).collect())
-            };
-            let need = 1 + per_tile.iter().map(|l| l.len()).sum::<usize>();
+            let list = lay_all(&xf, &lists, &plant_kinds(&self.plants), plant_reach, off);
+            self.laid = true;
+            self.laid_key = key;
+            self.laid_tiles = laid;
+            Some(list)
+        } else {
+            ready
+        };
+        if let Some(list) = fill {
+            relay = true;
+            let need = 1 + list.len();
             if let Some(c) = tlas_cap(need.min(self.max_plants), self.tlas_plants.get().len(), MIN_PLANTS, self.max_plants) {
                 self.tlas_plants = make_tlas(device, "rt tlas plants", c);
                 self.plants_end = 1;
@@ -835,24 +926,19 @@ impl Rt {
             let cap = self.tlas_plants.get().len();
             self.tlas_plants[0] = Some(wgpu::TlasInstance::new(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN));
             let mut n = 1usize;
-            'fill: for list in &per_tile {
-                for &(ai, xf) in list {
-                    if n >= cap {
-                        break 'fill;
-                    }
-                    let Some(Some(p)) = self.plants.get(ai as usize) else { continue };
-                    self.tlas_plants[n] = Some(wgpu::TlasInstance::new(&p.blas, xf, KIND_PLANT << 22 | p.leaf_base, MASK_PLANT));
-                    n += 1;
+            for &(ai, xf) in &list {
+                if n >= cap {
+                    break;
                 }
+                let Some(Some(p)) = self.plants.get(ai as usize) else { continue };
+                self.tlas_plants[n] = Some(wgpu::TlasInstance::new(&p.blas, xf, KIND_PLANT << 22 | p.leaf_base, MASK_PLANT));
+                n += 1;
             }
             for i in n..self.plants_end {
                 self.tlas_plants[i] = None;
             }
             self.plants_end = n;
-            log::debug!("ray tracing: plants laid again: {} in {} tiles", n - 1, laid.0.len());
-            self.laid = true;
-            self.laid_key = key;
-            self.laid_tiles = laid;
+            log::debug!("ray tracing: plants laid again: {} in {} tiles", n - 1, self.laid_tiles.0.len());
             self.plant_lays += 1;
         }
         st.plants = (self.plants_end - 1) as u32;

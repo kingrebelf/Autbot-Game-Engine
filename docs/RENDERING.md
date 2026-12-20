@@ -124,14 +124,25 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
   the ground cache works out new patches as the camera moves; the plants' one only when the plants are laid again
   (a tile within reach streams in or out or moves, or the camera has gone 400 m). Each is made only as large as it
   needs (a power of two; slots cost CPU time whether used or not) and made again when it outgrows that. Laying the
-  plants runs on the frame's own threads. A ray is traced through the main structure first and then through the
+  plants again walks every instance of every tile in reach (up to 30 ms in one frame on a 4090 at high), so it runs
+  in the background on the frame thread pool while the frames keep tracing the plants' structure as it is; when
+  the new list is ready, the structures' frame moves to where the camera was when the lay began and both are
+  built in it (a frame or two later; a tile that just streamed in casts its traced shadow that much later). The
+  first lay, a re-anchoring of the render frame and a change of `rt_distance` lay them at once. A ray is traced through the main structure first and then through the
   plants' up to what it hit there, so the picture is the same as with one structure. `profile` / `bench` show
   `rt prepare` (and its parts `rt blas setup`, `rt instances`, `rt build record`), `render finish` and
-  `render submit` among the CPU timers. On lavapipe (cruise bench, ~6,900 instances) `rt prepare` went from 7.0 to 0.3 ms and
-  `render finish` from 3.9 to 1.1 ms. What is left is in `render submit` (3.4 ms there, 0.1 ms with ray tracing
-  off): at each submit wgpu 30 checks every instance's BLAS of a TLAS once for every time a bind group holding the
-  TLAS was bound in the frame, keeping one entry per instance rather than per BLAS. A two-line change in wgpu-core
-  (sort and dedup that list when the TLAS is built) brought it to 0.36 ms in a test build; it is not applied here.
+  `render submit` among the CPU timers (`bench` also prints their median and p99). On lavapipe (cruise bench, ~6,900 instances) `rt prepare` went from 7.0 to 0.3 ms and
+  `render finish` from 3.9 to 1.1 ms.
+- **Binding the structures only where rays are shot.** At each submit wgpu 30 checks every instance's BLAS of a
+  TLAS once for every time a bind group holding the TLAS was bound in the frame (one entry per instance, not per
+  BLAS), which cost 6.3 ms of `render submit` a frame on a 4090. The globals therefore come in two layouts: the
+  full one (bindings 14 and 20 hold the TLASes) for the passes that trace (the main pass, glass, the shadow
+  denoiser, the light probe refresh), and one without them (`bgl_globals_lite`, `GLOBALS_TLAS_BINDINGS` in
+  renderer.rs) for every other pass: culling, the sky, cloud, shape, gully and ground cache bakes, grass prep, the
+  shadow maps and post-processing. A pass that starts tracing must use the full layout and a `bg_main`, `bg_glass`,
+  `bg_denoise` or `bg_trace` bind group (pipeline creation fails otherwise). On lavapipe (cruise bench, 320x180,
+  `rt_distance` 600, ~27,000 instances) `render submit` went from 11.8 to 1.7 ms. A two-line change in wgpu-core
+  (sort and dedup that list when the TLAS is built) would take most of the rest; it is not applied.
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
   real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance. The
   [shadow denoiser](#shadow-denoiser) turns the one ray a pixel into a smooth penumbra; without it

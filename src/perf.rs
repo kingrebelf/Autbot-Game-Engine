@@ -40,6 +40,8 @@ struct Stat {
     max: f32,
     n: u32,
     seen: u32,
+    /// every sample since the last reset, when the table keeps them (`Perf::keep_samples`)
+    samples: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ struct Table {
     stats: Vec<Stat>,
     frame: u32,
     frames_reported: u32,
+    keep: bool,
 }
 
 impl Table {
@@ -64,6 +67,9 @@ impl Table {
         s.max = s.max.max(ms);
         s.n += 1;
         s.seen = frame;
+        if self.keep {
+            s.samples.push(ms);
+        }
     }
     fn smoothed(&self) -> Vec<(&'static str, f32)> {
         // stages that stopped reporting (e.g. a pass that was switched off) drop out
@@ -75,6 +81,7 @@ impl Table {
             s.sum = 0.0;
             s.max = 0.0;
             s.n = 0;
+            s.samples.clear();
         }
     }
 }
@@ -218,6 +225,19 @@ impl Perf {
     pub fn reset(&mut self) {
         self.gpu_t.reset();
         self.cpu_t.reset();
+    }
+
+    /// Keep every CPU sample from now on (bench), for `cpu_percentile`.
+    pub fn keep_samples(&mut self) {
+        self.cpu_t.keep = true;
+    }
+
+    /// The `p`th percentile (0-100) of a CPU timer's samples since the last reset (needs `keep_samples`).
+    pub fn cpu_percentile(&self, label: &str, p: f32) -> Option<f32> {
+        let s = self.cpu_t.stats.iter().find(|s| s.label == label && !s.samples.is_empty())?;
+        let mut v = s.samples.clone();
+        v.sort_by(|a, b| a.total_cmp(b));
+        Some(v[(((v.len() - 1) as f32) * p / 100.0).round() as usize])
     }
 
     /// (label, average ms per frame, worst ms) since the last `reset`, GPU then CPU.

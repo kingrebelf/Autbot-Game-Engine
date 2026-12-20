@@ -115,7 +115,67 @@ pub struct Visual {
     pub missing_textures: Vec<String>,
     pub materials: usize,
     pub triangles: usize,
+    /// flexbodies whose vertices did not sit among their nodes as BeamNG reads them (see [`place_flexbody`])
+    pub placement: Vec<Placement>,
 }
+
+/// A flexbody that did not fit its nodes as read: how far off it was, and what was done about it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Placement {
+    pub mesh: String,
+    pub part: String,
+    /// the Collada file the mesh was read from
+    pub file: String,
+    /// how the vertices were read in the end (see [`place_flexbody`])
+    pub used: String,
+    /// share of vertices outside the box of the flexbody's nodes (with a margin), as BeamNG reads them and as used
+    pub outside_as_read: f32,
+    pub outside_used: f32,
+    /// how far (metres) the middle of the vertices was from the middle of the nodes, as read
+    pub offset_as_read_m: f32,
+    /// the flexbody's jbeam placement, and the Collada node transform's translation
+    pub jbeam_pos: [f32; 3],
+    pub jbeam_rot: [f32; 3],
+    pub jbeam_scale: [f32; 3],
+    pub node_translation: [f32; 3],
+    pub up_axis_or_unit_fix: bool,
+    /// vertices drawn, and how many of them were bound to the nearest nodes of the whole car because the
+    /// flexbody's own groups' nodes were far from it (see [`far_from_groups`])
+    pub vertices: usize,
+    pub rebound: usize,
+    /// the largest bind coefficient: how many times a movement of the nodes a vertex hangs on is magnified at the
+    /// vertex (about 1 to 4 for a well bound mesh)
+    pub max_coefficient: f32,
+}
+
+impl Placement {
+    /// A note for a flexbody that fitted as read (kept only if binding finds something, see `needs_note`).
+    fn fitting(m: &DaeMesh, f: &super::def::FlexDef) -> Placement {
+        Placement {
+            mesh: f.mesh.clone(),
+            part: f.part.clone(),
+            file: String::new(),
+            used: "raw vertices (as BeamNG)".into(),
+            outside_as_read: 0.0,
+            outside_used: 0.0,
+            offset_as_read_m: 0.0,
+            jbeam_pos: f.pos.as_vec3().to_array(),
+            jbeam_rot: f.rot.as_vec3().to_array(),
+            jbeam_scale: f.scale.as_vec3().to_array(),
+            node_translation: (m.fix.inverse() * m.world).w_axis.truncate().as_vec3().to_array(),
+            up_axis_or_unit_fix: !m.fix.abs_diff_eq(DMat4::IDENTITY, 1e-9),
+            vertices: 0,
+            rebound: 0,
+            max_coefficient: 0.0,
+        }
+    }
+    fn needs_note(&self) -> bool {
+        self.outside_as_read > 0.25 || self.used != "raw vertices (as BeamNG)" || self.rebound > 0 || self.max_coefficient > MAX_COEFFICIENT
+    }
+}
+
+/// A bind coefficient above this means the vertex hangs far from the nodes it is bound to (noted in vehicle_info).
+const MAX_COEFFICIENT: f32 = 20.0;
 
 #[inline]
 fn frame(p0: DVec3, p1: DVec3, p2: DVec3) -> DMat3 {
@@ -179,9 +239,147 @@ pub(crate) fn bind(rest: &[DVec3], cand: &[u32], p: DVec3, n: DVec3) -> Option<B
     Some(Bind { n: [n0, a, b], c: c.as_vec3().to_array(), nc: nc.as_vec3().to_array() })
 }
 
+/// Whether a flexbody hangs far from the nodes of its own groups: most of its vertices (a sample) more than a
+/// metre from every one of them, with a node of the car at least three times nearer. A vertex bound to far nodes
+/// is placed right at rest but magnifies every movement of them (the frame's coefficients grow with the
+/// distance), so such a panel flies off as soon as the car settles. BeamNG's own groups never do that, so it
+/// means the groups did not come through as meant; the whole flexbody is then bound to the car's nearest nodes
+/// (all of it, so it does not tear; an engine or dashboard with a few vertices far from its nodes keeps them).
+pub(crate) fn far_from_groups(parts: &[dae::Part], rest: &[DVec3], cand: &[u32], all: &[u32]) -> bool {
+    if cand.len() >= all.len() {
+        return false;
+    }
+    let pts: Vec<DVec3> = parts.iter().flat_map(|p| p.pos.iter().map(|v| v.as_dvec3())).collect();
+    if pts.is_empty() {
+        return false;
+    }
+    let stride = (pts.len() / 500).max(1);
+    let near = |set: &[u32], p: DVec3| set.iter().map(|&i| rest[i as usize].distance_squared(p)).fold(f64::MAX, f64::min).sqrt();
+    let (mut n, mut far) = (0usize, 0usize);
+    for p in pts.iter().step_by(stride) {
+        n += 1;
+        let dc = near(cand, *p);
+        if dc > 1.0 && near(all, *p) * 3.0 < dc {
+            far += 1;
+        }
+    }
+    far * 2 > n
+}
+
 fn rot_matrix(rot_deg: DVec3) -> DMat4 {
     let r = rot_deg * (std::f64::consts::PI / 180.0);
     DMat4::from_rotation_z(r.z) * DMat4::from_rotation_y(r.y) * DMat4::from_rotation_x(r.x)
+}
+
+/// Share of `pts` outside the box (with a margin) of the nodes `cand`, and the distance between the middles.
+fn fit(pts: &[DVec3], rest: &[DVec3], cand: &[u32]) -> (f32, f32) {
+    let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+    for &i in cand {
+        lo = lo.min(rest[i as usize]);
+        hi = hi.max(rest[i as usize]);
+    }
+    if pts.is_empty() || lo.x > hi.x {
+        return (0.0, 0.0);
+    }
+    // panels stand a little proud of their nodes: a margin of 0.3 m or a tenth of the box
+    let m = DVec3::splat((0.1 * (hi - lo).length()).max(0.3));
+    let (lo2, hi2) = (lo - m, hi + m);
+    let out = pts.iter().filter(|p| p.cmplt(lo2).any() || p.cmpgt(hi2).any()).count();
+    let (mut plo, mut phi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+    for p in pts {
+        plo = plo.min(*p);
+        phi = phi.max(*p);
+    }
+    (out as f32 / pts.len() as f32, ((plo + phi) * 0.5).distance((lo + hi) * 0.5) as f32)
+}
+
+/// A flexbody's mesh parts in vehicle space, and a note when they did not fit their nodes as read.
+///
+/// BeamNG reads a flexbody's vertices as they are in the mesh, without its Collada node's transform (a hood
+/// whose node sits at its hinge is still modelled in place), with the document's unit and up axis, and the
+/// jbeam's `pos`, `rot` and `scale` on top. Stock and modded content does not always agree with that reading
+/// (vertices modelled about the node's origin, an up axis or unit the game ignores, a placement option that
+/// carried over from another part), and a panel read the wrong way is drawn metres away from its nodes, bound
+/// to them as it is. So the vertices are checked against the box of the nodes they bind to: when more than a
+/// quarter lie outside it and another reading fits at least twice as well, that one is used and noted.
+/// `AUTBOT_FLEX_PLACE=raw` turns the check off (BeamNG's reading only); `=node` prefers the node transform.
+pub(crate) fn place_flexbody(m: &DaeMesh, f: &super::def::FlexDef, rest: &[DVec3], cand: &[u32]) -> (Vec<dae::Part>, Option<Placement>) {
+    let placed = f.pos != DVec3::ZERO || f.rot != DVec3::ZERO || f.scale != DVec3::ONE;
+    let place = if placed { DMat4::from_translation(f.pos) * rot_matrix(f.rot) * DMat4::from_scale(f.scale) } else { DMat4::IDENTITY };
+    // the parts as loaded are `world * raw`, world = fix * node
+    let winv = m.world.inverse();
+    let has_fix = !m.fix.abs_diff_eq(DMat4::IDENTITY, 1e-9);
+    let has_node = !(m.fix.inverse() * m.world).abs_diff_eq(DMat4::IDENTITY, 1e-9);
+    let mut readings: Vec<(&str, DMat4)> = vec![("raw vertices (as BeamNG)", place * m.fix * winv)];
+    if placed {
+        readings.push(("raw vertices, jbeam pos/rot/scale left out", m.fix * winv));
+    }
+    if has_node {
+        readings.push(("with the Collada node transform", place));
+        if placed {
+            readings.push(("with the Collada node transform, jbeam pos/rot/scale left out", DMat4::IDENTITY));
+        }
+    }
+    if has_fix {
+        readings.push(("raw vertices, no unit or up-axis fix", place * winv));
+        if has_node {
+            readings.push(("with the node transform, no unit or up-axis fix", place * m.fix.inverse()));
+        }
+    }
+    let mode = std::env::var("AUTBOT_FLEX_PLACE").unwrap_or_default();
+    if mode == "node" && has_node {
+        readings.swap(0, if placed { 2 } else { 1 });
+    }
+    // a sample of the vertices is enough to judge
+    let all_pts: Vec<DVec3> = m.parts.iter().flat_map(|p| p.pos.iter().map(|v| v.as_dvec3())).collect();
+    let stride = (all_pts.len() / 4000).max(1);
+    let sample: Vec<DVec3> = all_pts.iter().step_by(stride).copied().collect();
+    let score = |t: &DMat4| fit(&sample.iter().map(|p| t.transform_point3(*p)).collect::<Vec<_>>(), rest, cand);
+    let first = score(&readings[0].1);
+    let mut pick = 0;
+    let mut best = first;
+    if mode != "raw" && first.0 > 0.25 {
+        for (k, (_, t)) in readings.iter().enumerate().skip(1) {
+            let s = score(t);
+            if s.0 < best.0 {
+                best = s;
+                pick = k;
+            }
+        }
+        if best.0 > first.0 * 0.5 {
+            pick = 0;
+            best = first;
+        }
+    }
+    let t = readings[pick].1;
+    let nt = DMat3::from_mat4(t).inverse().transpose();
+    let mut parts = m.parts.clone();
+    for p in parts.iter_mut() {
+        for v in p.pos.iter_mut() {
+            *v = t.transform_point3(v.as_dvec3()).as_vec3();
+        }
+        for n in p.nrm.iter_mut() {
+            *n = (nt * n.as_dvec3()).normalize_or_zero().as_vec3();
+        }
+    }
+    let note = (first.0 > 0.25 || pick != 0).then(|| Placement {
+        mesh: f.mesh.clone(),
+        part: f.part.clone(),
+        file: String::new(),
+        used: readings[pick].0.to_string(),
+        outside_as_read: first.0,
+        outside_used: best.0,
+        offset_as_read_m: first.1,
+        jbeam_pos: f.pos.as_vec3().to_array(),
+        jbeam_rot: f.rot.as_vec3().to_array(),
+        jbeam_scale: f.scale.as_vec3().to_array(),
+        node_translation: (m.fix.inverse() * m.world).w_axis.truncate().as_vec3().to_array(),
+        up_axis_or_unit_fix: has_fix,
+        vertices: 0,
+        rebound: 0,
+        max_coefficient: 0.0,
+    });
+    (parts, note)
 }
 
 /// Build the drawable vehicle. `paints` are the configuration's paints (linear RGBA).
@@ -196,6 +394,7 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
     // which meshes are wanted, and from which files
     let wanted: HashSet<String> = d.flexbodies.iter().map(|f| f.mesh.clone()).chain(d.props.iter().map(|p| p.mesh.clone())).filter(|m| !m.is_empty() && m != "SPOTLIGHT" && m != "POINTLIGHT").collect();
     let mut meshes: HashMap<String, DaeMesh> = HashMap::new();
+    let mut source: HashMap<String, String> = HashMap::new();
     // the model's main file first (named after the model), then the rest
     let mut files = d.mesh_files.clone();
     files.sort_by_key(|f| (!f.rsplit('/').next().unwrap_or("").starts_with(&d.model.to_lowercase()), f.len()));
@@ -207,13 +406,14 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
         let Ok(text) = vfs.read_text(f) else { continue };
         if let Ok(list) = dae::load(&text, Some(&still)) {
             for m in list {
+                source.entry(m.name.clone()).or_insert_with(|| f.clone());
                 meshes.entry(m.name.clone()).or_insert(m);
             }
         }
     }
     let mut mats = MatLib::load(vfs, &d.material_files);
     let mut vm_cache: HashMap<String, super::materials::VMat> = HashMap::new();
-    let mut vis = Visual { mesh: Mesh::default(), chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: mats.len(), triangles: 0 };
+    let mut vis = Visual { mesh: Mesh::default(), chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: mats.len(), triangles: 0, placement: vec![] };
 
     // node candidates by group
     let mut by_group: HashMap<&str, Vec<u32>> = HashMap::new();
@@ -229,7 +429,7 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
         Groups(Vec<u32>),
         Frame([u32; 3]),
     }
-    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor, Option<(usize, Vec3)>)> = vec![];
+    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor, Option<(usize, Vec3)>, Option<Placement>)> = vec![];
     for f in &d.flexbodies {
         let Some(m) = meshes.get(&f.mesh) else {
             if wanted.contains(&f.mesh) {
@@ -237,32 +437,25 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
             }
             continue;
         };
-        let mut parts = m.parts.clone();
-        let placed = f.pos != DVec3::ZERO || f.rot != DVec3::ZERO || f.scale != DVec3::ONE;
-        {
-            // BeamNG reads a flexbody's vertices as they are in the mesh, without its node's transform (a hood
-            // whose node sits at its hinge is still modelled in place); placed by the jbeam, pos, rot and scale
-            // apply on top
-            let back = m.fix * (m.fix.inverse() * m.world).inverse();
-            let place = if placed { DMat4::from_translation(f.pos) * rot_matrix(f.rot) * DMat4::from_scale(f.scale) } else { DMat4::IDENTITY };
-            let t = place * back;
-            let nt = DMat3::from_mat4(t).inverse().transpose();
-            for p in parts.iter_mut() {
-                for v in p.pos.iter_mut() {
-                    *v = t.transform_point3(v.as_dvec3()).as_vec3();
-                }
-                for n in p.nrm.iter_mut() {
-                    *n = (nt * n.as_dvec3()).normalize_or_zero().as_vec3();
-                }
-            }
-        }
         let mut cand: Vec<u32> = f.groups.iter().flat_map(|g| by_group.get(g.as_str()).cloned().unwrap_or_default()).collect();
         cand.sort_unstable();
         cand.dedup();
         if cand.len() < 3 {
             cand = all.clone();
         }
-        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand), None));
+        let (parts, note) = place_flexbody(m, f, &rest, &cand);
+        let mut note = note.or_else(|| Some(Placement::fitting(m, f)));
+        if let Some(n) = note.as_mut() {
+            n.file = source.get(&f.mesh).cloned().unwrap_or_default();
+        }
+        if far_from_groups(&parts, &rest, &cand, &all) {
+            // its groups' nodes are not where the mesh is: bound to the car's nearest nodes instead
+            cand = all.clone();
+            if let Some(n) = note.as_mut() {
+                n.rebound = parts.iter().map(|p| p.pos.len()).sum();
+            }
+        }
+        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand), None, note));
     }
     for (pi, p) in d.props.iter().enumerate() {
         let Some(m) = meshes.get(&p.mesh) else { continue };
@@ -279,10 +472,10 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                 }
             }
         }
-        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32]), Some((pi, origin))));
+        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32]), Some((pi, origin)), None));
     }
 
-    for (name, parts, anchor, prop) in jobs {
+    for (name, parts, anchor, prop, mut note) in jobs {
         let mut verts: Vec<Vertex> = vec![];
         let mut binds: Vec<Bind> = vec![];
         let mut idx: Vec<u32> = vec![];
@@ -298,7 +491,14 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
             });
             let lamp_fn = if vm.kind == Kind::Lamp || glow_lamp { Some(super::lights::material_function(&part.material, &d.glow_map).unwrap_or(super::lights::F_GENERIC)) } else { None };
             let b: Vec<Option<Bind>> = match &anchor {
-                Anchor::Groups(cand) => part.pos.par_iter().zip(part.nrm.par_iter()).map(|(p, n)| bind(&rest, cand, p.as_dvec3(), n.as_dvec3())).collect(),
+                Anchor::Groups(cand) => {
+                    let out: Vec<Option<Bind>> = part.pos.par_iter().zip(part.nrm.par_iter()).map(|(p, n)| bind(&rest, cand, p.as_dvec3(), n.as_dvec3())).collect();
+                    if let Some(nt) = note.as_mut() {
+                        nt.vertices += out.len();
+                        nt.max_coefficient = out.iter().flatten().flat_map(|b| b.c).fold(nt.max_coefficient, |m, c| m.max(c.abs()));
+                    }
+                    out
+                }
                 Anchor::Frame(f) => {
                     let m = frame(rest[f[0] as usize], rest[f[1] as usize], rest[f[2] as usize]);
                     if m.determinant().abs() < 1e-14 {
@@ -360,6 +560,13 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
             }),
             _ => None,
         };
+        if let Some(n) = note.filter(|n| n.needs_note()) {
+            log::warn!(
+                "{} flexbody '{}' ({}): {:.0}% of its vertices outside its nodes (centre {:.2} m off) as read; drawn as '{}' ({:.0}% outside); {} of {} vertices bound to the nearest nodes of the car (none of its own groups' nodes near), largest bind coefficient {:.1}",
+                d.model, n.mesh, n.part, n.outside_as_read * 100.0, n.offset_as_read_m, n.used, n.outside_used * 100.0, n.rebound, n.vertices, n.max_coefficient
+            );
+            vis.placement.push(n);
+        }
         push_chunk(&mut vis, name, verts, binds, idx);
         if let Some(r) = rig {
             if let Some(c) = vis.chunks.last_mut() {
@@ -547,4 +754,113 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
         out.push((ch.first, verts));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicle::def::FlexDef;
+
+    /// A box of nodes 1.4 m wide round (0, -1.5, 0.8) (a hood), and a mesh of a slab filling it.
+    fn hood() -> (Vec<DVec3>, Vec<u32>, Vec<Vec3>) {
+        let c = DVec3::new(0.0, -1.5, 0.8);
+        let mut rest = vec![];
+        for x in [-0.7, 0.7] {
+            for y in [-0.5, 0.5] {
+                for z in [-0.05, 0.05] {
+                    rest.push(c + DVec3::new(x, y, z));
+                }
+            }
+        }
+        let cand = (0..rest.len() as u32).collect();
+        let mut pts = vec![];
+        for i in 0..=10 {
+            for j in 0..=10 {
+                pts.push(Vec3::new(-0.7 + 0.14 * i as f32, -1.5 - 0.5 + 0.1 * j as f32, 0.82));
+            }
+        }
+        (rest, cand, pts)
+    }
+
+    fn mesh(raw: &[Vec3], fix: DMat4, node: DMat4) -> DaeMesh {
+        let world = fix * node;
+        let pos: Vec<Vec3> = raw.iter().map(|p| world.transform_point3(p.as_dvec3()).as_vec3()).collect();
+        let n = pos.len();
+        DaeMesh { name: "hood".into(), world, fix, parts: vec![dae::Part { material: "m".into(), pos, nrm: vec![Vec3::Z; n], uv: vec![Vec2::ZERO; n], idx: vec![0, 1, 2] }] }
+    }
+
+    fn flex() -> FlexDef {
+        FlexDef { mesh: "hood".into(), groups: vec![], pos: DVec3::ZERO, rot: DVec3::ZERO, scale: DVec3::ONE, non_flex: vec![], deform_group: String::new(), part: "p".into() }
+    }
+
+    fn centre(parts: &[dae::Part]) -> Vec3 {
+        let p = &parts[0].pos;
+        p.iter().copied().sum::<Vec3>() / p.len() as f32
+    }
+
+    #[test]
+    fn flexbody_modelled_in_place_ignores_its_node() {
+        // vertices in place, the node at the hinge (BeamNG's reading: the node transform is ignored)
+        let (rest, cand, pts) = hood();
+        let m = mesh(&pts, DMat4::IDENTITY, DMat4::from_translation(DVec3::new(0.0, -1.0, 0.9)));
+        let (parts, note) = place_flexbody(&m, &flex(), &rest, &cand);
+        assert!(note.is_none());
+        assert!(centre(&parts).distance(Vec3::new(0.0, -1.5, 0.82)) < 0.01);
+    }
+
+    #[test]
+    fn flexbody_modelled_about_its_node_is_put_back() {
+        // vertices about the node's origin: as BeamNG reads them they would sit 1.7 m off, so the node
+        // transform is used and noted
+        let (rest, cand, pts) = hood();
+        let at = DVec3::new(0.0, -1.5, 0.8);
+        let local: Vec<Vec3> = pts.iter().map(|p| *p - at.as_vec3()).collect();
+        let m = mesh(&local, DMat4::IDENTITY, DMat4::from_translation(at));
+        let (parts, note) = place_flexbody(&m, &flex(), &rest, &cand);
+        let note = note.expect("a note");
+        assert!(note.outside_as_read > 0.9 && note.outside_used < 0.05, "{note:?}");
+        assert!(note.used.contains("node transform"), "{note:?}");
+        assert!(centre(&parts).distance(Vec3::new(0.0, -1.5, 0.82)) < 0.01);
+    }
+
+    #[test]
+    fn y_up_document_with_a_node_is_read_raw() {
+        // a Y-up document: raw vertices are corrected to Z up once (it used to be twice with a node offset)
+        let (rest, cand, pts) = hood();
+        let fix = DMat4::from_cols_array(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        // the vertices as written in the file (Y up)
+        let yup: Vec<Vec3> = pts.iter().map(|p| fix.inverse().transform_point3(p.as_dvec3()).as_vec3()).collect();
+        let m = mesh(&yup, fix, DMat4::from_translation(DVec3::new(0.3, 0.2, -0.4)));
+        let (parts, note) = place_flexbody(&m, &flex(), &rest, &cand);
+        assert!(note.is_none(), "{note:?}");
+        assert!(centre(&parts).distance(Vec3::new(0.0, -1.5, 0.82)) < 0.01, "{:?}", centre(&parts));
+    }
+
+    #[test]
+    fn leaked_jbeam_offset_is_left_out() {
+        // a pos that does not belong to this flexbody (carried over from another part's options)
+        let (rest, cand, pts) = hood();
+        let m = mesh(&pts, DMat4::IDENTITY, DMat4::IDENTITY);
+        let mut f = flex();
+        f.pos = DVec3::new(0.0, 0.0, 6.0);
+        let (parts, note) = place_flexbody(&m, &f, &rest, &cand);
+        assert!(note.is_some_and(|n| n.used.contains("left out")));
+        assert!(centre(&parts).distance(Vec3::new(0.0, -1.5, 0.82)) < 0.01);
+    }
+
+    #[test]
+    fn panel_far_from_its_groups_is_bound_to_the_nearest_nodes() {
+        // the hood's own nodes, plus four far away (2.5 m up) that a wrong group named
+        let (mut rest, _, pts) = hood();
+        let own: Vec<u32> = (0..rest.len() as u32).collect();
+        for k in 0..4 {
+            rest.push(DVec3::new(k as f64 * 0.3, -1.5, 3.3));
+        }
+        let all: Vec<u32> = (0..rest.len() as u32).collect();
+        let far: Vec<u32> = (8..12).collect();
+        let n = pts.len();
+        let parts = vec![dae::Part { material: "m".into(), pos: pts, nrm: vec![Vec3::Z; n], uv: vec![Vec2::ZERO; n], idx: vec![] }];
+        assert!(far_from_groups(&parts, &rest, &far, &all));
+        assert!(!far_from_groups(&parts, &rest, &own, &all));
+    }
 }

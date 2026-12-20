@@ -31,7 +31,7 @@ pub const DAY_SHAPE: [f32; 24] = [0.08, 0.05, 0.04, 0.04, 0.06, 0.15, 0.4, 0.8, 
 impl Default for DensityProfile {
     fn default() -> Self {
         let mut classes = BTreeMap::new();
-        for (c, peak) in [("motorway", 1500.0), ("highway", 1100.0), ("main", 650.0), ("street", 220.0), ("lane", 50.0), ("track", 8.0), ("path", 0.0)] {
+        for (c, peak) in [("motorway", 1500.0), ("highway", 1100.0), ("main", 900.0), ("street", 320.0), ("lane", 80.0), ("track", 8.0), ("path", 0.0)] {
             classes.insert(c.to_string(), DAY_SHAPE.iter().map(|s| s * peak).collect());
         }
         DensityProfile { classes, areas: vec![], scale: 1.0 }

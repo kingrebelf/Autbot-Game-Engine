@@ -1,6 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
 mod raytrace;
+mod pipecache;
 mod pbr;
 mod texcodec;
 mod agent;
@@ -686,6 +687,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
     }
     e.renderer.perf.reset();
+    e.renderer.perf.keep_samples();
     let mut times = vec![];
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
@@ -787,6 +789,13 @@ fn run_bench(o: Opts) -> Result<(), String> {
     );
     if e.renderer.stats.rt_available {
         println!("  ray tracing (last frame): {:?}; plants laid {:?} times, main TLAS built {:?} times (since start)", e.renderer.stats.rt, e.renderer.rt_counts().map(|c| c.0), e.renderer.rt_counts().map(|c| c.1));
+    }
+    let pct: Vec<String> = ["rt prepare", "rt instances", "rt build record", "render submit", "render encode"]
+        .iter()
+        .filter_map(|k| Some(format!("{k} p99 {:.3} median {:.3}", e.renderer.perf.cpu_percentile(k, 99.0)?, e.renderer.perf.cpu_percentile(k, 50.0)?)))
+        .collect();
+    if !pct.is_empty() {
+        println!("  cpu ms percentiles: {}", pct.join(" | "));
     }
     let (gpu, cpu) = e.renderer.perf.report();
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {

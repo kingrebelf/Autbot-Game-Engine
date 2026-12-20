@@ -153,6 +153,15 @@ Three things keep the start short:
 - **Shader pipelines are made when first used.** A world draws with under half of the terrain and water
   pipelines (with or without the shape field, from the ground cache or without it). The ones a frame needs are
   made together on all cores, the rest of the set in use on a background thread.
+- **Compiled pipelines are kept on disk** where wgpu can (Vulkan): `cache/pipelines-<gpu>-<build>.bin` beside the
+  executable, read back into a wgpu `PipelineCache` that every renderer pipeline is made through, and written
+  again when new pipelines were made (after the first frame's set, when the background set is done, at exit).
+  Drivers keep caches of their own, but how much and when is up to them; the start-up log says
+  `pipeline cache: ... (N KB from an earlier run)` and `made N pipeline(s) in Xs (pipeline cache on)`. A new build
+  starts a new file and removes the old one. `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
+  DirectX 12 has no such cache in wgpu: there only the driver's own applies. The shader texts themselves are the
+  same from run to run (test `module_sources_are_the_same_every_time`); `AUTBOT_DUMP_SHADERS=<folder>` writes
+  every scene module as `<label>-<fingerprint>.wgsl`, so two runs can be compared file by file.
 - **Towns are built on all cores.** Clearing the trees from a town's ground and reading its height grid were most
   of the time a scene's `build` list took.
 
