@@ -6,6 +6,8 @@ friends and coworkers, a personality, things they like, money, needs, a mood, me
 player. They live their days by themselves whether or not the player is near, see and hear what happens around
 them, react in character, tell their friends, and are saved with scenes and save games.
 
+![Residents leaving an office tower downtown for breakfast, in the headless engine (stand-in figures)](images/residents_street.jpg)
+
 ## Quick start
 
     plan_city {name: "metro", population: 3000, build: true}      # or plan_settlement {...}
