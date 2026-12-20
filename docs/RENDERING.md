@@ -103,7 +103,9 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
     them, so the flecks of sun under a tree have the shape of its leaves. Their cut-outs are slid about a little
     with the wind, so the flecks flicker as the crown moves;
   - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
-    vertices.
+    vertices. GPU-skinned characters are rebuilt right after the skinning dispatch in the same frame, so their
+    shadows follow the pose (fast-build structures, at most 600,000 vertices of rebuilds a frame, the rest the
+    next frame; see [ANIMATION.md](ANIMATION.md#crowds-gpu-skinning-and-level-of-detail)).
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
   real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance; TAA averages
   the rays over frames.

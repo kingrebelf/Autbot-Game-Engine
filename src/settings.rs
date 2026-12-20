@@ -131,6 +131,13 @@ pub struct Settings {
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
+    // animation
+    /// Most vertices all animated glTF entities may have together (each holds its own copy on the GPU).
+    pub animated_vertex_budget: u32,
+    /// Skin animated entities with a compute shader (off: on the CPU, the old way).
+    pub gpu_skinning: bool,
+    /// Animated entities farther than this (metres) get a new pose less often; 0 = every frame.
+    pub anim_lod_distance: f32,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -217,6 +224,9 @@ impl Default for Settings {
             tree_thin_min_keep: 0.08,
             depth_prepass_lods: 3,
             render_scale: 1.0,
+            animated_vertex_budget: 4_000_000,
+            gpu_skinning: true,
+            anim_lod_distance: 60.0,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -511,6 +521,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples."),
+    info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),
+    info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
+    info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },

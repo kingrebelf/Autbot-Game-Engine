@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Crowds of animated characters: GPU skinning
+- Animated glTF characters are skinned by a compute shader instead of on the CPU. The CPU only works out each
+  pose's bone matrices: with 200 CesiumMan characters the animation step fell from 36 ms to about 0.5 ms of CPU a frame.
+- The fixed limit of 400,000 animated vertices is now the setting `animated_vertex_budget` (4 million by default).
+- Animation level of detail: characters beyond `anim_lod_distance` (60 m) or out of view get a new pose every 2nd
+  to 16th frame; clips still advance every frame, so `step` and `animation_state` stay exact.
+- `gpu_skinning: false` goes back to CPU skinning. The HUD shows how many characters are animated and posed.
+- Normals of skinned vertices stay correct under non-uniform bone scale.
+- With ray tracing on, skinned characters cast ray-traced shadows in their current pose: their ray tracing
+  structures are rebuilt right after each skinning dispatch (within a per-frame budget).
+- Blend shapes (glTF morph targets): clips that animate them play, and `set_morph_weights {id, weights:
+  {"smile": 1}}` sets them by hand (facial expressions); `list_animations` and `animation_state` list them.
+
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
   metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,
