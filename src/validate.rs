@@ -772,7 +772,7 @@ pub fn validate_world(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let c = counts(&list);
     let sum = summary(&list, checked);
     e.agent.emit(e.time, "world_validated", json!({"checked": checked, "issues": list.len(), "counts": c.clone()}));
-    Ok(json!({
+    let out = json!({
         "ok": list.iter().all(|i| i.severity != "error"),
         "summary": sum,
         "checked": checked,
@@ -781,7 +781,10 @@ pub fn validate_world(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "issues": list.iter().take(max).map(|i| i.json()).collect::<Vec<_>>(),
         "truncated": list.len() > max,
         "ms": (ms * 10.0).round() / 10.0,
-    }))
+    });
+    // the Studio's Validation tab shows the latest run, whoever asked for it (an agent or the Studio)
+    crate::studio::note_validation(e, &out);
+    Ok(out)
 }
 
 fn issue_from_json(v: &Value) -> Result<Issue, String> {
