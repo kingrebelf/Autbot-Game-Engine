@@ -195,6 +195,7 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
             }
         }
         let mut inner = std::collections::HashMap::new();
+        let mut strip_n: std::collections::HashMap<u32, Vec3> = std::collections::HashMap::new();
         for t in &local {
             for k in 0..3 {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
@@ -208,8 +209,10 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
                         let d = (sp - skin.pos[v]).dot(skin.nrm[v]);
                         p.pos.push(sp - skin.nrm[v] * (d - below[x as usize] - 0.0006));
                         p.nrm.push(p.nrm[x as usize]);
+                        // (the rolled edge is the garment's own cloth, a little shaded: it was 0.6 and drew a dark
+                        // line round every neckline and cuff)
                         let c = p.col[x as usize];
-                        p.col.push([c[0] * 0.6, c[1] * 0.6, c[2] * 0.6, c[3]]);
+                        p.col.push([c[0] * 0.88, c[1] * 0.88, c[2] * 0.88, c[3]]);
                         p.uv.push([0.0, 0.0]);
                         p.weights.push(skin.w[v]);
                         p.source.push(v as u32);
@@ -219,7 +222,22 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
                 let (ia, ib) = (fold(a, &mut p), fold(b, &mut p));
                 p.tris.push([b, a, ia]);
                 p.tris.push([b, ia, ib]);
+                // the strip faces out of the opening (away from the shell's third vertex), not along the shell's
+                // outer normal: lit that way its inner face read as a dark band at necklines
+                let (pa, pb, pc) = (p.pos[a as usize], p.pos[b as usize], p.pos[t[(k + 2) % 3] as usize]);
+                let out = ((pa + pb) * 0.5 - pc).normalize_or_zero();
+                let mut f = (pa - pb).cross(p.pos[ia as usize] - pb).normalize_or_zero();
+                if f.dot(out) < 0.0 {
+                    f = -f;
+                }
+                for v in [ia, ib] {
+                    *strip_n.entry(v).or_insert(Vec3::ZERO) += f;
+                }
             }
+        }
+        for (v, f) in strip_n {
+            let o = p.nrm[v as usize];
+            p.nrm[v as usize] = (f.normalize_or_zero() * 0.8 + o * 0.2).normalize_or(o);
         }
     }
     for (i, c) in cov.iter().enumerate() {
@@ -257,16 +275,33 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
         _ => 6,
     };
     order.sort_by_key(|g| rank(&g.kind));
+    // A neckline: open round the neck (a ring a little wider than the neck), and in front a V (`vneck` > 0: its
+    // depth below the neck in heights) or a scoop (`vneck` < 0). The V is widest at the collar and closes to a
+    // point at its depth, as a V-neck does; the scoop is half an ellipse. Soft by a few millimetres, so the shell's
+    // edge, which follows coverage 0.5, is a smooth line. (The V used to widen downwards from a pinch under the
+    // ring, which made a deep teardrop.)
     let neck_hole = |i: usize, extra: f32, vneck: f32| -> f32 {
-        // open around the neck: distance from the neck's axis, and a V at the front
         let p = pn(i);
         let d = Vec3::new(p.x - neck.x, 0.0, p.z - neck.z).length();
         let ring = sstep(m.neck_r * (1.15 + extra), m.neck_r * (1.4 + extra), d).max(sstep(neck.y - 0.005 * h, neck.y - 0.03 * h, p.y));
+        if vneck == 0.0 || p.z < neck.z {
+            return ring;
+        }
         let depth = neck.y - p.y;
-        // (a shirt's open collar is short; a jacket's front opens further down)
-        let deepest = if vneck > 0.35 { 0.11 } else { 0.055 };
-        let v = if vneck > 0.0 && p.z > neck.z && depth < deepest * h && (p.x).abs() < (depth + 0.008 * h) * vneck { 0.0 } else { 1.0 };
-        ring * v
+        let soft = 0.004 * h;
+        let open = if vneck > 0.0 {
+            // half width at the collar (the ring's), closing linearly to nothing at the V's depth
+            let deep = vneck * h;
+            let w0 = m.neck_r * (1.45 + extra);
+            let w = w0 * (1.0 - depth / deep);
+            if depth < -0.01 * h { -1.0 } else { w - p.x.abs() }
+        } else {
+            let deep = -vneck * h;
+            let w0 = m.neck_r * (1.5 + extra);
+            let e = (p.x / w0).powi(2) + (depth.max(0.0) / deep).powi(2);
+            if depth < -0.01 * h { -1.0 } else { (1.0 - e) * w0 * 0.5 }
+        };
+        ring.min(sstep(soft, -soft, open))
     };
     for g in order {
         let kind = g.kind.as_str();
@@ -324,7 +359,7 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                     let p = pn(i);
                     let bottom = sstep(m.hip_y - 0.03 * h, m.hip_y - 0.015 * h, p.y);
                     match g {
-                        G_TORSO => bottom * neck_hole(i, if long { 0.0 } else { 0.1 }, if long { 0.25 } else { 0.0 }),
+                        G_TORSO => bottom * neck_hole(i, if long { 0.0 } else { 0.1 }, if long { 0.06 } else { 0.0 }),
                         G_HEAD => 0.0,
                         G_ARM_L | G_ARM_R => {
                             let end = if long { 1.93 } else { 0.42 };
@@ -340,7 +375,7 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                 let cover = |i: usize| -> f32 {
                     let p = pn(i);
                     match grp(i) {
-                        G_TORSO => sstep(m.crotch_y + 0.01 * h, m.crotch_y + 0.03 * h, p.y) * neck_hole(i, 0.05, 0.45),
+                        G_TORSO => sstep(m.crotch_y + 0.01 * h, m.crotch_y + 0.03 * h, p.y) * neck_hole(i, 0.15, 0.13),
                         G_ARM_L | G_ARM_R => 1.0 - sstep(1.88, 1.95, tt(i)),
                         _ => 0.0,
                     }
@@ -371,7 +406,11 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                                 1.0 - sstep(0.012 * h, 0.018 * h, (p.x - sx).abs())
                             });
                             let top = 1.0 - sstep(m.chest_y + 0.035 * h, m.chest_y + 0.05 * h, p.y);
-                            top.max(strap.fold(0.0, f32::max) * neck_hole(i, 0.3, 0.0))
+                            // in front, between the straps, the bodice rises to a scoop neckline (a straight edge
+                            // across the bust read as a dark band under an open cardigan)
+                            let sx = m.neck_r * 2.0;
+                            let bodice = (1.0 - sstep(sx - 0.004 * h, sx + 0.004 * h, p.x.abs())) * sstep(neck.z - 0.02 * h, neck.z + 0.01 * h, p.z);
+                            top.max(strap.fold(0.0, f32::max).max(bodice) * neck_hole(i, 0.3, -0.1))
                         }
                         G_LEG_L | G_LEG_R => 1.0 - sstep(0.05, 0.15, tt(i)),
                         _ => 0.0,
