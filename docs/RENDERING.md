@@ -12,6 +12,9 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [The frame](#the-frame)
 - [One lighting model](#one-lighting-model)
 - [Shadows](#shadows)
+- [Ray-traced shadows](#ray-traced-shadows)
+- [Global illumination](#global-illumination)
+- [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -76,12 +79,89 @@ for several frames.
 - The nearest cascade is rendered every frame. The second, third and fourth are re-rendered every
   `shadow_update_near`, `shadow_update_mid` and `shadow_update_far` frames (2, 2 and 4 by default) and
   re-positioned relative to the moving camera in between.
-- Sampling uses 8 rotated Poisson taps with a penumbra of constant width in world space, so shadows are equally
-  soft in every cascade. The rotation changes per frame and TAA averages it.
+- Sampling is contact-hardening (PCSS): 8 rotated taps find how far above the point the caster is, and 8 more
+  blur over the penumbra the sun's disc (`sun_angle`) gives at that distance: sharp where a trunk meets the
+  ground, wide under a high crown. The rotation changes per frame and TAA averages it.
 - Shadow casters use lower levels of detail than the visible trees (`shadow_lod_bias`,
   `shadow_far_lod_bias`), and casters smaller than `shadow_min_texels` in the shadow map are skipped.
 - `shadow_resolution` is the size of each cascade, `shadow_distance` how far shadows reach, `shadow_strength`
   fades them out.
+
+## Ray-traced shadows
+
+On a GPU that can ray trace (wgpu ray queries on Vulkan or DirectX 12: NVIDIA RTX, AMD Radeon RX 6000 and newer,
+Intel Arc, and Mesa's lavapipe), sun shadows are traced instead (`src/raytrace.rs`, `shaders/rt.wgsl`). The log
+says `ray tracing: available` at start-up and `get_state` has `render.rt_available` and what the structure holds
+(`render.rt`).
+
+- **What is in it.** One top-level acceleration structure is rebuilt every frame from:
+  - the **terrain**: one bottom-level structure per patch of the ground cache, built from the very vertices that
+    are drawn, rebuilt when a patch is worked out again. Every patch the camera or the cascades use is in it, up
+    to 40 km away;
+  - the **plants** of the tiles within `rt_distance`: one structure per species and size class from its finest
+    mesh. Bark, stones and caps are opaque; leaf cards are cut out by the leaf texture as the rays pass through
+    them, so the flecks of sun under a tree have the shape of its leaves. Their cut-outs are slid about a little
+    with the wind, so the flecks flicker as the crown moves;
+  - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
+    vertices.
+- **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
+  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance; TAA averages
+  the rays over frames.
+- **Distance.** Within `rt_distance` everything casts traced shadows. Beyond, the plants' shadows come from the
+  cascades and the terrain's still from rays, so mountains shade valleys at any distance, not only within
+  `shadow_distance`. The hand-over is dithered.
+- **Left out.** Grass, animals and particles are not in the structure (grass and animals did not cast shadows
+  before either). Plants are placed as the vertex shader places them, without wind; the per-stone shapes of loose
+  boulders are approximated by their archetype's mesh.
+- **Off.** `raytracing: false` uses the cascades with the same contact-hardening blur. `AUTBOT_RAYTRACING=0` at
+  start-up keeps ray queries off the GPU entirely (for a driver that misbehaves). The cascades are still drawn
+  with ray tracing on: the volumetric mist reads them for its sun shafts.
+
+## Global illumination
+
+With ray tracing available and `gi` on (the default), the diffuse light that does not come straight from the sun
+is traced too (`shaders/gi_update.wgsl`, the end of `shaders/rt.wgsl`): sky light, the shade under trees, light
+bounced off sunlit ground, leaves, trunks, rocks and entities, and the dark under overhangs.
+
+- **Light probes.** Three nested grids of 32 x 16 x 32 probes follow the camera, 2.5 m, 10 m and 40 m apart
+  (80 m, 320 m and 1.3 km across; the floor of each grid sits a little under the ground below the camera). A
+  probe holds the light arriving from every direction as a linear spherical harmonic per colour. The grids scroll
+  with the camera and every lattice point keeps its slot, so moving only fills in the probes that came into view.
+- **Refreshing.** Each frame `gi_probes` probes (2048 on `high`, every probe every 24 frames) cast 64 rays each.
+  A ray that escapes brings back the sky; one that hits finds the colour of what it hit (the ground's own recipe
+  from the ground cache, the leaf texture, bark, entities), lights it with the sun through a shadow ray and with
+  the probes' own light there, so the light bounces again every refresh. Leaves are lit from both sides: light
+  falling on a crown diffuses down through it. New samples are blended into the old (85 %), so the light settles
+  over a few refreshes. A probe that sees the underside of the ground on many rays is buried and gives no light.
+- **Shading.** `lit()` takes the probe light at every pixel from the finest grid that covers it (trilinear, with
+  probes behind the surface weighted down), in place of the estimated sky, canopy and ground light and of the
+  screen-space bounce. Beyond the grids, the estimate stays. SSAO still darkens small creases.
+- **Settings.** `gi` switches it, `gi_probes` sets the refresh rate, `gi_bounce` (2) scales the bounced light: at
+  1 the shade of dense woods is very dark, as only part of the light that scatters about inside the crowns is
+  traced. `AUTBOT_GI_DEBUG=1` shows the probe light alone (red where none reaches), `=2` the estimate it replaces.
+
+## Textured materials (PBR, up to 8K)
+
+glTF models (static and animated) and BeamNG vehicles are drawn with their full material textures, per pixel
+with mip maps and 16x anisotropic filtering (`src/pbr.rs`, `shaders/pbr.wgsl`), on GPUs with texture binding
+arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `textured materials: available`;
+`get_state` has `render.textures_available` and `render.textures` (registered, on the GPU, MB, largest side).
+
+- **Maps.** glTF: base colour, normal (scale), metallic-roughness, occlusion (strength), emissive, alpha cut-out
+  (`alphaMode: MASK`), all on the first uv set. BeamNG (first stage of a material): `normalMap` (DirectX
+  convention), `roughnessMap`, `metallicMap` and, where no paint layer covers the material, the colour map; painted
+  panels keep the paint worked out from the palette, mask and configuration, now with the panel's normal map.
+  Normal maps need no stored tangents: the tangent frame comes from screen derivatives of position and uv.
+- **Size and budget.** Textures load at their own size up to `texture_size` (256 to 8192, so 8K where the source
+  is 8K), within `texture_budget` MB of GPU memory: one that would not fit loads at half the size, and again,
+  until it does. DDS files load from their own mip level of the right size. The presets set both (high 4K and
+  2 GB, ultra 8K and 4 GB). Changing `texture_size` reloads every texture.
+- **Streaming.** Decoding and mip generation run on a background thread; finished textures go up to the GPU at
+  most 96 MB a frame. Until a texture is there, the model is drawn with the colours baked into its vertices (as
+  every model was before), so nothing is ever blank: it sharpens as its textures arrive.
+- **Limits.** 1024 textures and 4096 materials in all. Metals keep the engine's grey reflection (their colour
+  goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
+  The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
 
 ## Sky occlusion map
 

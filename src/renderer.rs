@@ -27,8 +27,8 @@ const MAX_NODES: usize = 8192;
 const GULLY_SLOTS: usize = 1536;
 /// The ground cache (terrain.wgsl): nodes kept at most, vertices a node, bytes a vertex (9 vec4f).
 const VC_SLOTS: usize = 2048;
-const VC_VERTS: usize = 33 * 33;
-const VC_VERT_BYTES: usize = 9 * 16;
+pub(crate) const VC_VERTS: usize = 33 * 33;
+pub(crate) const VC_VERT_BYTES: usize = 9 * 16;
 /// places in the water's bed cache, and the bytes of a vertex there (4 vec4f)
 const WC_SLOTS: usize = 1024;
 const WC_VERT_BYTES: usize = 64;
@@ -107,9 +107,10 @@ pub struct Globals {
     pub swell: [f32; 4],
     /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
     pub swell2: [f32; 4],
-    /// Where the player has walked lately, for the large animals' memory of being scared off (veg.wgsl fauna_vs):
-    /// xyz the place relative to the camera in the render frame, w seconds since (1e9 = unused). The renderer fills
-    /// it (`Renderer::scare`).
+    /// Where the player has walked lately, oldest first, with the player's place now last while on foot, for the
+    /// large animals' flight from the player (veg.wgsl gz_flight): xyz the place relative to the camera in the render
+    /// frame, w seconds since (1e9 = unused, and so is every entry after it). The renderer fills it
+    /// (`Renderer::scare`).
     pub scare: [[f32; 4]; SCARE_POINTS],
     /// Sky effects: x wet air, the rain now or lately (0..1: it fades over some minutes once the rain stops; the
     /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
@@ -121,15 +122,55 @@ pub struct Globals {
     /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its
     /// radius there; xyz the way out to sea (0 for none), w its height (0 ends the list).
     pub stacks: [[f32; 4]; 2 * STACK_SLOTS],
+    /// Ray tracing (raytrace.rs, rt.wgsl): x 1 = sun shadows traced, y how far plants cast traced shadows (m),
+    /// z tan of the sun's angular radius, w longest shadow ray (m). Filled in by the renderer.
+    pub rt: [f32; 4],
+    /// xyz: add to a render-frame point to get it in the acceleration structure's frame. Filled in by the renderer.
+    pub rt_off: [f32; 4],
+    /// Global illumination (rt.wgsl gi_ambient): x 1 = on, y bounce strength, z the finest probe spacing (m), w the
+    /// first probe to refresh (filled in by the renderer). (rt_off w carries the probes to refresh a frame to the
+    /// renderer, which puts the debug view there.)
+    pub gi: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
 pub const STACK_SLOTS: usize = 12;
 
-/// How many places of the player's recent path the animals remember, how far apart (m) and for how long (s).
-pub const SCARE_POINTS: usize = 16;
+/// Slots in Globals::scare (common.wgsl SCARE_N): the places of the player's recent path the animals remember, the
+/// player's place now, and a sphere round them all. The places are a few steps apart (m); one is forgotten once it
+/// is both old (s) and well behind the player (m), or when the record is full. (An animal works out its flight from
+/// the record alone, so forgetting where it was startled while it is still off would send it home in one frame:
+/// the places near the player are kept however old.)
+pub const SCARE_POINTS: usize = 64;
+const SCARE_PATH: usize = SCARE_POINTS - 2;
 const SCARE_STEP: f32 = 10.0;
 const SCARE_KEEP: f32 = 150.0;
+const SCARE_NEAR: f32 = 150.0;
+
+/// Globals::scare from the record of the player's path: oldest first, then `now` (the player's place this frame, if
+/// on foot), relative to `cam`, the rest unused; the last slot a sphere holding them all (xyz its centre, w its
+/// radius; w -1 when there are none), so animals well away from all of it skip the record.
+fn fill_scare(out: &mut [[f32; 4]; SCARE_POINTS], path: &[(Vec3, f32)], now: Option<Vec3>, cam: Vec3, t: f32) {
+    let pts: Vec<(Vec3, f32)> = path.iter().copied().chain(now.map(|p| (p, t))).take(SCARE_POINTS - 1).collect();
+    *out = [[0.0, 0.0, 0.0, 1e9]; SCARE_POINTS];
+    for (s, (p, t0)) in out.iter_mut().zip(&pts) {
+        *s = [p.x - cam.x, p.y - cam.y, p.z - cam.z, (t - t0).max(0.0)];
+    }
+    out[SCARE_POINTS - 1] = if pts.is_empty() {
+        [0.0, 0.0, 0.0, -1.0]
+    } else {
+        let (lo, hi) = pts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
+        let c = (lo + hi) * 0.5;
+        let r = pts.iter().map(|(p, _)| p.distance(c)).fold(0.0, f32::max);
+        [c.x - cam.x, c.y - cam.y, c.z - cam.z, r]
+    };
+}
+
+/// Forgets the places of the player's path (oldest first) that are both old and far behind, or that overflow it.
+fn trim_scare(path: &mut Vec<(Vec3, f32)>, cam: Vec3, t: f32) {
+    let drop = path.iter().take_while(|(p, t0)| t < *t0 || (t - t0 >= SCARE_KEEP && p.distance(cam) > SCARE_NEAR)).count();
+    path.drain(..drop.max(path.len().saturating_sub(SCARE_PATH)));
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -441,6 +482,9 @@ pub struct Renderer {
     p_vbake: Vec<[Lazy<wgpu::ComputePipeline>; 2]>,
     p_terrain_vc: Vec<[Lazy<wgpu::RenderPipeline>; 2]>,
     p_terrain_shadow_vc: Lazy<wgpu::RenderPipeline>,
+    /// global illumination: the light probe refresh (gi_update.wgsl) and its buffers, on GPUs that ray trace
+    p_gi: Option<Lazy<wgpu::ComputePipeline>>,
+    bg_gi: Option<wgpu::BindGroup>,
     /// bit per set of lazy pipelines whose rest is being made in the background (see `warm_pipelines`)
     warmed: std::cell::Cell<u8>,
     /// The threads that make the pipelines not needed yet, and the word that stops them: they are waited for when
@@ -468,6 +512,12 @@ pub struct Renderer {
     // entities
     ent_vbuf: wgpu::Buffer,
     ent_ibuf: wgpu::Buffer,
+    /// hardware ray tracing (raytrace.rs), when the GPU has ray queries
+    rt: Option<crate::raytrace::Rt>,
+    /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
+    rt_leaf_view: wgpu::TextureView,
+    /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
+    rt_usage: wgpu::BufferUsages,
     ent_mesh_cpu: Mesh,
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
@@ -519,6 +569,8 @@ pub struct Renderer {
     p_water_pre_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
+    /// textured PBR materials (pbr.rs), where the GPU can draw them
+    pbr: Option<crate::pbr::PbrGpu>,
     p_ent_shadow: wgpu::RenderPipeline,
     p_text: wgpu::RenderPipeline,
     pub stats: RenderStats,
@@ -551,6 +603,14 @@ pub struct RenderStats {
     pub veg_triangles: [u64; NUM_VIEWS],
     /// Camera-view tree instances per LOD.
     pub tree_lod_instances: [u32; 4],
+    /// What the ray tracing structure holds this frame (all zero without ray tracing).
+    pub rt: crate::raytrace::RtStats,
+    /// The GPU can ray trace (raytrace.rs).
+    pub rt_available: bool,
+    /// textured materials (pbr.rs): whether the GPU draws them, and the textures (registered, on the GPU,
+    /// MB, largest side loaded)
+    pub textures_available: bool,
+    pub textures: (usize, usize, u64, u32),
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -609,10 +669,10 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = if with_common { format!("{}
+    let full = crate::pbr::with_enable(if with_common { crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src) } else { src.to_string() };
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() });
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -639,17 +699,17 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
         planet = planet.replace(KARST_OFF, KARST_ON);
     }
     if !shaped {
-        let full = format!("{}
+        let full = crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
         return device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) });
     }
     assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
-    let full = format!("{}
+    let full = crate::raytrace::with_rt(device, format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src);
+{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src));
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -698,7 +758,8 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
             apply_limit_buckets: false,
         })
         .await?;
-    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES);
+    let rt = crate::raytrace::device_features(&adapter);
+    let features = adapter.features() & (wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH_CLIP_CONTROL | crate::perf::GPU_FEATURES) | rt.unwrap_or(wgpu::Features::empty());
     if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
         anyhow::bail!("GPU does not support INDIRECT_FIRST_INSTANCE (needed for GPU-driven rendering)");
     }
@@ -708,12 +769,24 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     limits.max_buffer_size = al.max_buffer_size;
     limits.max_storage_buffers_per_shader_stage = al.max_storage_buffers_per_shader_stage.min(16);
     limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
+    if rt.is_some() {
+        crate::raytrace::raise_limits(&mut limits, &al);
+    }
+    log::info!("ray tracing: {}", if rt.is_some() { "available (ray queries)" } else { "not available on this GPU or turned off" });
+    let pbr = crate::pbr::device_features(&adapter);
+    if !pbr.is_empty() {
+        crate::pbr::raise_limits(&mut limits, &al);
+    }
+    let features = features | pbr;
+    log::info!("textured materials: {}", if pbr.is_empty() { "not available (vertex colours)" } else { "available" });
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("autbot"),
             required_features: features,
             required_limits: limits,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
+            // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
+            experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
         })
@@ -808,9 +881,11 @@ impl Renderer {
             ..Default::default()
         });
 
-        let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("globals"),
-            entries: &[
+        let rt_on = device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        // textured PBR materials (pbr.rs): where the GPU has texture binding arrays
+        let pbr_on = device.features().contains(wgpu::Features::TEXTURE_BINDING_ARRAY | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
+        crate::pbr::set_supported(pbr_on);
+        let mut globals_entries = vec![
                 uniform_entry(0, false, ALL),
                 storage_entry(1, true, ALL),
                 wgpu::BindGroupLayoutEntry {
@@ -864,8 +939,11 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
-            ],
-        });
+        ];
+        if rt_on {
+            globals_entries.extend(crate::raytrace::layout_entries());
+        }
+        let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let m_postfx = module(&device, "postfx", include_str!("../shaders/postfx.wgsl"), true);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
@@ -886,8 +964,13 @@ impl Renderer {
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
         let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
+        // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
+        let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
+        let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view)
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view)))
         };
         let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -950,10 +1033,8 @@ impl Renderer {
         }
         let lod_cutout_lp: Vec<Vec<bool>> = lod_cutout.iter().map(|c| vec![false; c.len()]).collect();
         let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
-        // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
-        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex) = crate::vegtex_gpu::build(&device, &queue, archs);
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
-        let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX });
+        let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX | rt_usage });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
         let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
 
@@ -1073,7 +1154,7 @@ impl Renderer {
                 }
             }
         }
-        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX });
+        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX | rt_usage | if rt_on { wgpu::BufferUsages::STORAGE } else { wgpu::BufferUsages::empty() } });
         let nodes_buf = buf(&device, "nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let shadow_nodes_buf = buf(&device, "shadow nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let water_nodes_buf = buf(&device, "water nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1084,7 +1165,7 @@ impl Renderer {
         let bgl_nodes = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("nodes"), entries: &[storage_entry(0, true, vf), storage_entry(1, true, wgpu::ShaderStages::VERTEX), storage_entry(2, true, wgpu::ShaderStages::VERTEX)] });
         // the ground cache: as many places as one binding may hold (a software renderer allows 128 MB)
         let vc_n = VC_SLOTS.min((device.limits().max_storage_buffer_binding_size as usize / (VC_VERTS * VC_VERT_BYTES)).saturating_sub(1));
-        let vc_buf = buf(&device, "ground cache", (vc_n.max(1) * VC_VERTS * VC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE);
+        let vc_buf = buf(&device, "ground cache", (vc_n.max(1) * VC_VERTS * VC_VERT_BYTES) as u64, wgpu::BufferUsages::STORAGE | rt_usage);
         let vc_index_buf = buf(&device, "ground cache index", (2 * MAX_NODES * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let vc_jobs_buf = buf(&device, "ground cache jobs", ((VC_SLOTS + 1) * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let vc_job_nodes_buf = buf(&device, "ground cache job nodes", ((VC_SLOTS + 1) * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1132,8 +1213,8 @@ impl Renderer {
             ent_mesh_cpu.vertices.extend_from_slice(&m.vertices);
             ent_mesh_cpu.indices.extend_from_slice(&m.indices);
         }
-        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | rt_usage });
+        let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | rt_usage });
 
         // --- text
         let fs = wgpu::ShaderStages::FRAGMENT;
@@ -1196,6 +1277,7 @@ impl Renderer {
         let terrain_lp = terrain_src.replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
         let dev = &device;
         let cull_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl"));
+        let ent_src = if pbr_on { crate::pbr::pbr_source(include_str!("../shaders/entity.wgsl")) } else { include_str!("../shaders/entity.wgsl").to_string() };
         let cull_tiles_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl"));
         type ModJob<'a> = Box<dyn Fn() -> wgpu::ShaderModule + Send + Sync + 'a>;
         let mods: Vec<wgpu::ShaderModule> = {
@@ -1219,7 +1301,7 @@ impl Renderer {
             Box::new(|| module_shaped(dev, "terrain low-poly shaped", &terrain_lp)),
             Box::new(|| module_shaped(dev, "grass shaped", include_str!("../shaders/grass.wgsl"))),
             Box::new(|| module_shaped(dev, "water shaped", include_str!("../shaders/water.wgsl"))),
-            Box::new(|| module(dev, "entity", include_str!("../shaders/entity.wgsl"), true)),
+            Box::new(|| module(dev, "entity", &ent_src, true)),
             Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
             Box::new(|| module(dev, "text", include_str!("../shaders/text.wgsl"), false)),
             Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
@@ -1247,7 +1329,7 @@ impl Renderer {
         let p_skybake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_sky_out)]), &m_sky, "bake");
         let m_shape_bake = {
             let planet = include_str!("../shaders/planet.wgsl").replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
-            let full = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl"));
+            let full = crate::raytrace::with_rt(&device, format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl")));
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
         };
         let p_shape_bake = compute(&layout(&[Some(&bgl_globals), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
@@ -1366,6 +1448,23 @@ impl Renderer {
             })
             .collect();
         let p_terrain_vc: Vec<_> = vc_kinds.iter().map(|(_, ms, c)| ms.map(|m| lazy("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect();
+        let (p_gi, bg_gi) = match rt.as_ref() {
+            Some(rt) => {
+                let bgl_gi = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gi update"), entries: &[storage_entry(3, true, cs), storage_entry(9, true, cs), storage_entry(10, false, cs)] });
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gi update bg"),
+                    layout: &bgl_gi,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 3, resource: vc_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 9, resource: grid_ibuf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 10, resource: rt.gi_out.as_entire_binding() },
+                    ],
+                });
+                let l_gi = layout(&[Some(&bgl_globals), None, Some(&bgl_gi)]);
+                (Some(lazy_compute(&l_gi, &m_terrain, "gi_update", &[])), Some(bg))
+            }
+            None => (None, None),
+        };
         let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
@@ -1392,7 +1491,12 @@ impl Renderer {
         let p_grass = render("grass", &l_storage, &m_grass, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_grass_card = render("grass card", &l_storage, &m_grass, "vs_card", Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
-        let p_ent = render("entity", &l_storage, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        let pbr = pbr_on.then(|| crate::pbr::PbrGpu::new(&device));
+        let l_ent = match pbr.as_ref() {
+            Some(p) => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&p.bgl)]),
+            None => l_storage.clone(),
+        };
+        let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
@@ -1403,7 +1507,7 @@ impl Renderer {
 
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
-        let r = Renderer {
+        let mut r = Renderer {
             perf,
             args_peek,
             hiz,
@@ -1524,6 +1628,8 @@ impl Renderer {
             p_vbake,
             p_terrain_vc,
             p_terrain_shadow_vc,
+            p_gi,
+            bg_gi,
             warmed: std::cell::Cell::new(0),
             warm_threads: Default::default(),
             warm_stop: Default::default(),
@@ -1542,6 +1648,9 @@ impl Renderer {
             bgl_storage_w,
             ent_vbuf,
             ent_ibuf,
+            rt,
+            rt_leaf_view: leaf_view,
+            rt_usage,
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
             ent_meshes,
@@ -1578,11 +1687,15 @@ impl Renderer {
             p_water_pre_lean,
             p_water_lean,
             p_ent,
+            pbr,
             p_ent_shadow,
             p_text,
             stats: RenderStats::default(),
         };
         r.write_zero_counts();
+        if let Some(rt) = r.rt.as_mut() {
+            rt.init(&r.device, &r.queue);
+        }
         r
     }
 
@@ -1667,11 +1780,9 @@ impl Renderer {
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
+        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals bg"),
-            layout,
-            entries: &[
+        let mut entries = vec![
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: stamps.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow) },
@@ -1686,8 +1797,14 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
-            ],
-        })
+        ];
+        if let Some((rt, leaf)) = rt {
+            entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
+            entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
     }
 
     fn vbake_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer, vc: &wgpu::Buffer, jobs: &wgpu::Buffer) -> wgpu::BindGroup {
@@ -1765,7 +1882,7 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view);
+        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view)));
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
@@ -1831,12 +1948,18 @@ impl Renderer {
         self.write_zero_counts();
     }
 
-    fn write_zero_counts(&self) {
+    fn write_zero_counts(&mut self) {
         let zeros = vec![0u32; self.total_slots as usize];
         self.queue.write_buffer(&self.counts_buf, 0, bytemuck::cast_slice(&zeros));
+        if let Some(rt) = self.rt.as_mut() {
+            rt.clear_tiles();
+        }
     }
 
-    pub fn upload_tiles(&self, uploads: &[Upload], cleared: &[u32]) {
+    pub fn upload_tiles(&mut self, uploads: &[Upload], cleared: &[u32]) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.upload_tiles(uploads, cleared);
+        }
         for &slot in cleared {
             if slot < self.total_slots {
                 self.queue.write_buffer(&self.counts_buf, slot as u64 * 4, bytemuck::bytes_of(&0u32));
@@ -1886,8 +2009,7 @@ impl Renderer {
         let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
         self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
         self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        self.upload_entity_meshes();
         self.ent_meshes.insert(name.to_string(), r);
         r
     }
@@ -1911,8 +2033,11 @@ impl Renderer {
     }
 
     fn upload_entity_meshes(&mut self) {
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | self.rt_usage });
+        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | self.rt_usage });
+        if let Some(rt) = self.rt.as_mut() {
+            rt.entity_buffers_changed();
+        }
     }
 
     /// Drop the named meshes and close the gaps they leave. Returns how every surviving range moved
@@ -1962,6 +2087,9 @@ impl Renderer {
         self.ent_reach.insert((r.first_index, r.base_vertex), f32::INFINITY);
         let size = std::mem::size_of::<crate::treegen::Vertex>();
         self.queue.write_buffer(&self.ent_vbuf, (start * size) as u64, bytemuck::cast_slice(verts));
+        if let Some(rt) = self.rt.as_mut() {
+            rt.entity_vertices_changed(r.first_index, r.base_vertex);
+        }
         // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
         // the parts that moved, so a rebuild must not bring back their first pose)
         self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
@@ -2054,6 +2182,13 @@ impl Renderer {
     }
 
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        // textures that finished loading go up, a slice a frame (pbr.rs)
+        if let Some(p) = self.pbr.as_mut() {
+            p.sync(&self.device, &self.queue, 96 << 20);
+            let (n, res, b, big) = crate::pbr::lib().report();
+            self.stats.textures_available = true;
+            self.stats.textures = (n, res, b >> 20, big);
+        }
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
         // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
@@ -2090,16 +2225,13 @@ impl Renderer {
         let delta = cam - self.prev_cam;
         // the player's path on foot, a place every few steps, for the animals to remember (Globals::scare)
         let t = globals.cam_pos[3];
-        self.scare.retain(|(_, t0)| t >= *t0 && t - *t0 < SCARE_KEEP);
-        if cam.y - globals.light3[0] < 8.0 && self.scare.last().is_none_or(|(p, t0)| p.distance(cam) > SCARE_STEP || (t - t0 > 6.0 && p.distance(cam) > 2.0)) {
+        trim_scare(&mut self.scare, cam, t);
+        let on_foot = cam.y - globals.light3[0] < 8.0;
+        if on_foot && self.scare.last().is_none_or(|(p, t0)| p.distance(cam) > SCARE_STEP || (t - t0 > 6.0 && p.distance(cam) > 2.0)) {
             self.scare.push((cam, t));
-            if self.scare.len() > SCARE_POINTS {
-                self.scare.remove(0);
-            }
+            trim_scare(&mut self.scare, cam, t);
         }
-        for (k, s) in globals.scare.iter_mut().enumerate() {
-            *s = self.scare.get(k).map_or([0.0, 0.0, 0.0, 1e9], |(p, t0)| [p.x - cam.x, p.y - cam.y, p.z - cam.z, t - t0]);
-        }
+        fill_scare(&mut globals.scare, &self.scare, on_foot.then_some(cam), cam, t);
         let valid = frame > 0 && delta.length() < 60.0;
         globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
@@ -2325,6 +2457,8 @@ impl Renderer {
         let mut vc_on = f.cull.ground_cache && !self.lowpoly && !self.vc_meta.is_empty() && f.planets.len() as u64 == PLANETS_SIZE;
         let mut vc_jobs: Vec<[u32; 4]> = vec![];
         let mut vc_kinds = 0u32;
+        // (ray tracing: every node with a place, once, for the terrain's acceleration structures)
+        let mut rt_nodes: Vec<(u32, Node)> = vec![];
         if vc_on {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
@@ -2372,6 +2506,7 @@ impl Renderer {
                     }
                     // (kept as "seen this frame"; 0 means never baked)
                     m.1 = frame;
+                    rt_nodes.push((slot, *n));
                 }
             }
             if vc_on {
@@ -2657,6 +2792,60 @@ impl Renderer {
                 }
             }
         }
+        // ray tracing: build what changed, lay out the instances, and tell the shaders where the structure is
+        if let Some(rt) = self.rt.as_mut() {
+            let on = f.globals.rt[0] > 0.5 && vc_on;
+            let terrain: Vec<crate::raytrace::TerrainInst> = if on {
+                rt_nodes
+                    .iter()
+                    .filter(|(_, n)| Vec3::from(n.center_rel).length() < crate::raytrace::TERRAIN_REACH)
+                    .map(|(slot, n)| {
+                        let b = ((n.info >> 4) & 7) as usize;
+                        let fl = |o: usize| f32::from_le_bytes(f.planets[o..o + 4].try_into().unwrap());
+                        let at = b * 272;
+                        let col = |k: usize| Vec3::new(fl(at + 16 * k), fl(at + 16 * k + 4), fl(at + 16 * k + 8));
+                        crate::raytrace::TerrainInst { slot: *slot, body: b as u32, center_rel: Vec3::from(n.center_rel), rot: glam::Mat3::from_cols(col(1), col(2), col(3)) }
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            let baked: std::collections::HashSet<u32> = vc_jobs.iter().map(|j| j[0]).collect();
+            let ents: Vec<crate::raytrace::EntInst> = if on {
+                f.entities.iter().map(|e| crate::raytrace::EntInst { first_index: e.mesh.first_index, index_count: e.mesh.index_count, base_vertex: e.mesh.base_vertex, model: Mat4::from_cols_array_2d(&e.gpu.model) }).collect()
+            } else {
+                vec![]
+            };
+            if f.rebase.is_some() {
+                rt.rebase();
+            }
+            let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_vbuf, ent_vertices: &self.ent_mesh_cpu.vertices, ent_indices: &self.ent_mesh_cpu.indices };
+            rt.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
+            let off = rt.offset(cam);
+            // global illumination: refresh a share of the light probes, then hand the result to the shaders
+            let gi_on = on && f.globals.gi[0] > 0.5;
+            let gi_n = (f.globals.gi[3] as u32).clamp(64, crate::raytrace::GI_PROBES);
+            let first = rt.gi_frame(&mut enc, gi_on, gi_n);
+            let g = [
+                [if on && f.globals.misc[2] > 0.0 { 1.0 } else { 0.0 }, f.globals.rt[1], f.globals.rt[2], f.globals.rt[3]],
+                [off.x, off.y, off.z, std::env::var("AUTBOT_GI_DEBUG").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0)],
+                [if gi_on { 1.0 } else { 0.0 }, f.globals.gi[1], f.globals.gi[2], first as f32],
+            ];
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, rt) as u64, bytemuck::cast_slice(&g));
+            if gi_on && let (Some(p), Some(bg)) = (self.p_gi.as_ref(), self.bg_gi.as_ref()) {
+                self.perf.gpu_mark(&mut enc, "gi probes");
+                {
+                    let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gi probes"), timestamp_writes: None });
+                    cpass.set_pipeline(p.get());
+                    cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                    cpass.set_bind_group(2, bg, &[]);
+                    cpass.dispatch_workgroups(gi_n, 1, 1);
+                }
+                enc.copy_buffer_to_buffer(&rt.gi_out, 0, &rt.gi_probes, 0, None);
+            }
+            self.stats.rt = rt.stats;
+            self.stats.rt_available = true;
+        }
         // shadow cascades
         for c in 0..4 {
             if !f.cull.views[c + 1].active {
@@ -2830,6 +3019,9 @@ impl Renderer {
             if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
+                if let Some(p) = self.pbr.as_ref() {
+                    pass.set_bind_group(3, &p.bg, &[]);
+                }
                 pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
                 pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0]);
@@ -3162,5 +3354,45 @@ impl Drop for Renderer {
         for h in self.warm_threads.borrow_mut().drain(..) {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod scare_tests {
+    use super::*;
+
+    /// The record keeps where the player was near, however old, and drops what is both old and far behind.
+    #[test]
+    fn the_path_keeps_near_places_and_forgets_far_old_ones() {
+        let mut path: Vec<(Vec3, f32)> = (0..10).map(|k| (Vec3::new(k as f32 * 10.0, 0.0, 0.0), k as f32)).collect();
+        // standing still at the end of it, long after: all within reach, all kept
+        trim_scare(&mut path, Vec3::new(90.0, 0.0, 0.0), 1000.0);
+        assert_eq!(path.len(), 10);
+        // walked on 200 m: the old places now behind by more than SCARE_NEAR go
+        trim_scare(&mut path, Vec3::new(290.0, 0.0, 0.0), 1000.0);
+        assert!(path.iter().all(|(p, _)| p.x >= 290.0 - SCARE_NEAR), "{path:?}");
+        // never over its size
+        let mut long: Vec<(Vec3, f32)> = (0..200).map(|k| (Vec3::X * k as f32, k as f32)).collect();
+        trim_scare(&mut long, Vec3::ZERO, 200.0);
+        assert_eq!(long.len(), SCARE_PATH);
+        assert_eq!(long.last().unwrap().1, 199.0);
+    }
+
+    /// The uniform holds the places oldest first, the player's place now after them, then the bounding sphere.
+    #[test]
+    fn the_uniform_lists_the_path_then_now_then_a_sphere() {
+        let mut out = [[0.0; 4]; SCARE_POINTS];
+        let cam = Vec3::new(5.0, 1.0, 0.0);
+        fill_scare(&mut out, &[(Vec3::ZERO, 10.0), (Vec3::new(10.0, 0.0, 0.0), 12.0)], Some(cam), cam, 15.0);
+        assert_eq!(out[0], [-5.0, -1.0, 0.0, 5.0]);
+        assert_eq!(out[1], [5.0, -1.0, 0.0, 3.0]);
+        assert_eq!(out[2], [0.0, 0.0, 0.0, 0.0]);
+        assert!(out[3][3] > 1e5);
+        let ball = out[SCARE_POINTS - 1];
+        assert!((ball[3] - 5.0).abs() < 0.2, "{ball:?}");
+        // flying: no place now, and nothing at all is a sphere of radius -1
+        fill_scare(&mut out, &[], None, cam, 15.0);
+        assert!(out[0][3] > 1e5);
+        assert_eq!(out[SCARE_POINTS - 1][3], -1.0);
     }
 }

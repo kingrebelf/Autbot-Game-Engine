@@ -40,9 +40,10 @@ For example a fox that walks until the player comes close, then stops to look:
 
 ## Colours
 
-The engine draws vertex colours. A model's base colour texture is sampled at each vertex when it loads, so
-textured models keep their colours (detail smaller than the triangles is lost). This applies to every glTF
-model, animated or not. The entity's `color` multiplies it: use `[1, 1, 1]` for the model's own colours.
+On GPUs with texture arrays a model's textures (base colour, normal, metallic-roughness, occlusion, emissive)
+are drawn per pixel, up to `texture_size` (see [RENDERING.md](RENDERING.md#textured-materials-pbr-up-to-8k)).
+Elsewhere, and while the textures stream in, the base colour texture sampled at each vertex stands in. This
+applies to every glTF model, animated or not. The entity's `color` multiplies it: use `[1, 1, 1]` for the model's own colours.
 
 ## Limits
 

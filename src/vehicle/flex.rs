@@ -237,7 +237,8 @@ pub fn build(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
                     normal: pack_snorm(part.nrm[i]),
                     color: pack_rgba([s.color[0], s.color[1], s.color[2], 0.0]),
                     uv: part.uv[i].to_array(),
-                    flags: s.material | (((s.ao * 255.0) as u32).min(255) << 8) | (s.layer.min(255) << 20),
+                    // (a textured material's index is 12 bits: layer byte and LOD nibble, see pbr::split_index)
+                    flags: s.material | (((s.ao * 255.0) as u32).min(255) << 8) | ((s.layer & 255) << 20) | (((s.layer >> 8) & 15) << 16),
                 });
                 binds.push(bb);
             }

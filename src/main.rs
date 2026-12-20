@@ -1,5 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
+mod raytrace;
+mod pbr;
 mod agent;
 mod uikit;
 mod arches;
@@ -583,6 +585,13 @@ fn run_shot(o: Opts) -> Result<(), String> {
     let t = Instant::now();
     let img = e.screenshot(w, h, o.hud);
     println!("rendered in {:.2}s on {}", t.elapsed().as_secs_f32(), e.renderer.adapter_name);
+    if e.renderer.stats.rt_available {
+        println!("ray tracing: {:?}", e.renderer.stats.rt);
+    }
+    if crate::pbr::supported() {
+        let (n, on_gpu, bytes, largest) = crate::pbr::lib().report();
+        println!("textures: {n} registered, {on_gpu} on the GPU, {} MB, largest {largest} px", bytes >> 20);
+    }
     if let Some(parent) = std::path::Path::new(&o.out).parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
     }
