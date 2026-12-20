@@ -154,13 +154,26 @@ fn clothes_stay_outside_the_body_and_in_their_layers() {
         if !matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) {
             continue;
         }
-        for (i, v) in p.pos.iter().enumerate().step_by(5) {
+        for (i, v) in p.pos.iter().enumerate() {
             let d = human::body_distance(&c.body, *v);
             assert!(d > -0.003, "{} vertex {i} is {:.1} mm inside the body", p.name, -d * 1000.0);
             checked += 1;
         }
     }
-    assert!(checked > 500, "only {checked} clothing vertices checked");
+    assert!(checked > 2500, "only {checked} clothing vertices checked");
+    // other bodies too: a heavy woman in a dress and jacket, a thin boy in shorts and a t-shirt
+    for prof in [
+        json!({"seed": 3, "sex": "female", "age": 55, "weight": 0.9, "detail": "crowd", "clothing": [{"garment": "dress"}, {"garment": "jacket"}, {"garment": "boots"}]}),
+        json!({"seed": 17, "sex": "male", "age": 15, "weight": 0.15, "detail": "crowd", "clothing": [{"garment": "tshirt"}, {"garment": "shorts"}, {"garment": "shoes"}, {"garment": "hat"}]}),
+    ] {
+        let o = human::generate(&resolve(prof));
+        for p in o.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_))) {
+            for (i, v) in p.pos.iter().enumerate() {
+                let d = human::body_distance(&o.body, *v);
+                assert!(d > -0.003, "{} vertex {i} is {:.1} mm inside the body", p.name, -d * 1000.0);
+            }
+        }
+    }
     // the jacket lies over the shirt wherever both cover the same skin
     let by = |n: &str| c.pieces.iter().find(|p| p.name == n).unwrap();
     let (shirt, jacket) = (by("shirt"), by("jacket"));

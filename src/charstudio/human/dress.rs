@@ -559,6 +559,32 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
         }
     }
     layers.covered = cloth_cover;
+    // the last word on poking through: where smoothing has pulled cloth into another part of the body (an
+    // armpit, between the legs), it is pushed back out along the field's gradient; each layer keeps a little
+    // more room than the one beneath, so the order holds
+    let mut layer = 0;
+    for p in out.iter_mut() {
+        if !matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) {
+            continue;
+        }
+        let clear = 0.0012 + 0.0015 * layer as f32;
+        layer += 1;
+        use rayon::prelude::*;
+        p.pos.par_iter_mut().for_each(|v| {
+            let d = body.dist_with(*v, None);
+            if d >= clear {
+                return;
+            }
+            let e = 0.0005;
+            let g = Vec3::new(
+                body.dist_with(*v + Vec3::X * e, None) - body.dist_with(*v - Vec3::X * e, None),
+                body.dist_with(*v + Vec3::Y * e, None) - body.dist_with(*v - Vec3::Y * e, None),
+                body.dist_with(*v + Vec3::Z * e, None) - body.dist_with(*v - Vec3::Z * e, None),
+            )
+            .normalize_or_zero();
+            *v += g * (clear - d);
+        });
+    }
     (out, layers)
 }
 
