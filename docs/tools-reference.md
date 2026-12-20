@@ -1366,6 +1366,234 @@ The active vehicle physics profile and every profile with its settings.
 
 No parameters.
 
+## roads
+
+### `road_network_build`
+
+Build the lane-level road network from an architect settlement plan, road polylines and/or the navigation roads: junctions where roads meet or cross, lanes by direction, connectors for every allowed turn, conflicts, control (signals, stop/yield signs, roundabouts, interchange ramps), sidewalks, crossings and parking. Replaces this body's network, draws markings and signal heads, and gives navigation the roads and sidewalks. See docs/ROADS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
+| `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
+| `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
+| `left_hand` | boolean | no | Left-hand traffic (default false). |
+| `signals` | boolean | no | Allow traffic signals and stop signs (default true; false for pre-modern settlements). |
+| `parking` | boolean | no | Kerbside and lot parking (default true). |
+| `yellow_centre` | boolean | no | North American double yellow centre lines. |
+| `draw` | boolean | no | Draw markings and signal heads (default true). |
+| `nav` | boolean | no | Send roads, sidewalks and crossings to navigation (default true). |
+
+Returns: `{from, stats: {roads, junctions, intersections, lanes, lane_km, connectors, conflicts, signals, crossings, parking_spaces, ...}, build_ms, report, check, nav, drawn}`
+
+### `road_network_info`
+
+The road network: counts, or one junction (legs, connectors with their signal state, banned turns, crossings, signal plan), one road (profile, lanes), one lane (with its polyline), the lane nearest a point, or lists of junctions and roads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `near` | [number, number] | no | [x, z]: the nearest lane. |
+| `list` | boolean | no | List junctions (not continuations) and roads. |
+
+### `create_intersection`
+
+Make a junction at a point on a road (or where two roads cross): the road is split there and the junction gets lanes, connectors and control. An existing junction within 4 m is reused (and its control set).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | X of the point. |
+| `z` | number | yes | Z of the point. |
+| `control` | string | no | Force the control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+
+Returns: `{junction, rebuilt, drawn, nav, check_ok}`
+
+### `move_intersection`
+
+Move a junction. The roads meeting there bend to follow and are rebuilt with their lanes, connectors, signals, crossings, parking, markings and navigation; only the junction, its neighbours and their roads are rebuilt.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `x` | number | no | New X. |
+| `z` | number | no | New Z. |
+| `by` | [number, number] | no | Move by [dx, dz] instead. |
+| `drape` | boolean | no | Re-drape the moved stretches on the ground (default true). |
+
+Returns: `{junction, moved_to, rebuilt: {junctions, roads, of_junctions, of_roads, ms}, drawn, nav, check_ok}`
+
+### `add_road`
+
+Add a road between two junctions or points (a point on a road splits it into a junction; elsewhere a dead end), with the class and cross-section given. Rebuilds the ends incrementally.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | any | yes | Junction id or [x, z]. |
+| `to` | any | yes | Junction id or [x, z]. |
+| `via` | array | no | Points [[x, z], ...] in between. |
+| `class` | string | no | motorway, highway, main, avenue, street (default), lane, track or path. |
+| `lanes` | integer | no | Total traffic lanes. Range 0 to 16. |
+| `oneway` | boolean | no | One way from 'from' to 'to'. |
+| `speed_kmh` | number | no | Speed limit. Range 5 to 250. |
+| `sidewalk_m` | number | no | Sidewalk width each side. Range 0 to 10. |
+| `parking` | boolean | no | Kerbside parking. |
+| `name` | string | no | Name. |
+
+Returns: `{road, rebuilt, drawn, nav, check_ok}`
+
+### `remove_road`
+
+Remove a road from the network (junctions left with no road go too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | yes | Road id. Minimum 0. |
+
+### `set_signal`
+
+Set how a junction is controlled and its signal timing: control (signal, stop, yield, all_way_stop, roundabout, none), fixed or actuated mode, cycle, greens per phase, offset, yellow, all-red, protected turns, an exclusive pedestrian phase. Or coordinate a corridor with green_wave. Settings survive rebuilds and are saved.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `control` | string | no | Junction control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+| `mode` | string | no | fixed or actuated. One of: fixed, actuated. |
+| `cycle_s` | number | no | Cycle length; greens are scaled to fit. Range 10 to 300. |
+| `greens` | array | no | Green seconds per phase, in order (signal_timing lists the phases). |
+| `offset_s` | number | no | Offset of the cycle (green waves). Range 0 to 300. |
+| `yellow_s` | number | no | Yellow time. Range 2 to 8. |
+| `all_red_s` | number | no | All-red time. Range 0 to 6. |
+| `protected_turns` | boolean | no | Separate protected phases for turns across traffic. |
+| `pedestrian_phase` | boolean | no | An exclusive phase when only people cross. |
+| `min_green_s` | number | no | Actuated: shortest green. Range 1 to 120. |
+| `max_green_s` | number | no | Actuated: longest green. Range 1 to 300. |
+| `gap_s` | number | no | Actuated: a phase ends when nobody has called for this long. Range 0.5 to 30. |
+| `reset` | boolean | no | Back to the planned timing. |
+| `green_wave` | object | no | {junctions: [ids in order], speed_kmh}: one common cycle and offsets so platoons meet green. |
+
+Returns: `{rebuilt, signal: {mode, cycle_s, offset_s, phases}, control} | {green_wave}`
+
+### `signal_timing`
+
+A signalled junction's phases and what every connector and crossing shows now (or at time t), plus any conflicting greens (should be none).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `t` | number | no | Simulation time in seconds (default now). |
+
+### `close_road`
+
+Close a road, one lane or a junction, now or for a time window. Routing and the connectors offered to traffic respect it; emergency vehicles ignore closures that are not physical.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `from_s` | number | no | Window start, simulation seconds (default now when a window is given). |
+| `to_s` | number | no | Window end, simulation seconds. |
+| `seconds` | number | no | Window length from its start (default 3600 when from_s is given). Minimum 0. |
+| `physical` | boolean | no | Blocked for everyone, emergency vehicles too (a collapse or crash). |
+| `reason` | string | no | Why (roadworks, event, crash...). |
+
+Returns: `{closure, target, window, physical, now}`
+
+### `reopen_road`
+
+Lift a closure by id, every closure of a road, lane or junction, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Closure id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `all` | boolean | no | Every closure. |
+
+### `add_parking`
+
+Add a parking lot: bays (perpendicular, or angled at 60 degrees) along aisles, kept clear of lanes and kerbside bays, entered from the nearest lane.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | Centre X. |
+| `z` | number | yes | Centre Z. |
+| `width` | number | no | Size along the aisles, metres (default 40). Range 8 to 1000. |
+| `depth` | number | no | Size across the aisles (default 32). Range 8 to 1000. |
+| `angle_deg` | number | no | Direction of the aisles: they run along (cos a, -sin a), 0 = east, 90 = north. Range -360 to 360. |
+| `kind` | string | no | perpendicular (default) or angled. One of: perpendicular, angled. |
+| `name` | string | no | Name. |
+
+Returns: `{lot, spaces, entry_lane, entry, drawn}`
+
+### `list_parking`
+
+Parking spaces (kerbside and in lots) near a point or everywhere, with pose, size, the lane to leave and whether each is taken.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Near this X. |
+| `z` | number | no | Near this Z. |
+| `radius` | number | no | Search radius (default 150). Minimum 1. |
+| `free_only` | boolean | no | Only free spaces. |
+| `limit` | integer | no | Most spaces to list (default 50). Range 1 to 5000. |
+
+### `route_vehicle`
+
+Lane-level route for a vehicle: A* over lanes and connectors with turn costs, stop and give-way delays, waits at red lights (read at the times the car gets there), lane changes and closures. emergency: may pass red lights, ignores non-physical closures, uses the opposing lane past a physical lane closure.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | [number, number] | no | [x, z] start (default the player). |
+| `to` | [number, number] | yes | [x, z] destination. |
+| `heading_deg` | number | no | Heading at the start (picks the side of the road): 0 north, 90 east. |
+| `emergency` | boolean | no | Emergency vehicle rules. |
+| `depart` | number | no | Departure time, simulation seconds (default now). |
+| `show` | boolean | no | Mark the route with spheres. |
+
+Returns: `{length_m, time_s, red_lights_passed, signal_wait_s, lanes, steps, points}`
+
+### `set_traffic_density`
+
+Traffic density in vehicles per hour per lane: a class's 24 hourly values or its peak (scaled over a typical day), a scale for everything, or a multiplier for an area. Signal splits follow.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `class` | string | no | motorway, highway, main, street, lane, track. |
+| `hourly` | array | no | 24 values for hours 0-23. |
+| `peak` | number | no | Peak value; the day follows a typical two-peak shape. Minimum 0. |
+| `scale` | number | no | Multiplier for everything (or for the area). Minimum 0. |
+| `area` | object | no | {center: [x, z], radius, scale, class?}: a multiplier inside a circle. |
+| `reset` | boolean | no | Back to the defaults. |
+
+### `road_network_check`
+
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+
+No parameters.
+
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+
+### `set_turn_rule`
+
+Allow or ban every movement from one road to another at a junction (a turn restriction, or allowing a U-turn the defaults ban).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `from_road` | integer | yes | Road traffic comes from. Minimum 0. |
+| `to_road` | integer | yes | Road traffic goes to. Minimum 0. |
+| `allow` | boolean | no | true allows, false bans (default). |
+
+### `road_network_clear`
+
+Remove this body's road network, its markings and signal heads, and its roads and walkways from navigation.
+
+No parameters.
+
 ## saves
 
 ### `save_game`
