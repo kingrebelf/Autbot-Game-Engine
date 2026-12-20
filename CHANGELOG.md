@@ -4,6 +4,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Third person: a character and an over-the-shoulder camera
+- `Tab` (or `R3`, console `view 3p`, setting `view: "third"`) shows the player's character from behind the shoulder.
+  First person stays the default; a game picks third person in its scene, and the choice is saved with scenes and
+  save games (`view` is now a world setting).
+- The camera is a spring arm: it orbits with the mouse or right stick within pitch limits, settles with critically
+  damped springs (the same at any frame rate, no jitter at speed), pulls in at once when the ground, a tree trunk, a
+  rock or an entity gets between it and the character and eases back out, and never sits under the ground or astride
+  the water surface. Hold the right mouse button (`LT`) to aim: closer, over the shoulder, narrower view, the character
+  faces where you look. `Q` swaps shoulders, the mouse wheel zooms, sprinting widens the view slightly.
+- The character moves relative to the camera and turns to face its way: jog by default, `Shift` sprints, `Alt` walks,
+  `Ctrl`/`C` crouches; acceleration curves, jumps with coyote time and a jump buffer, a slope limit with sliding, and
+  ground snapping on the way down. Swimming, flying and vehicles work as before (getting out of a car puts the
+  character beside the driver's door).
+- The body is a mannequin built in code with procedural walk, run, crouch, jump, fall, land, swim and aim poses, or
+  a game's own glTF model: `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall, land,
+  crouch_idle, crouch_walk, swim, aim}}` with fallbacks for missing clips and playback matched to the ground speed.
+- New actions `sprint`, `walk`, `aim`, `toggle_view`, `shoulder_swap` (the left stick press moved from `run` to
+  `sprint`); new `cam_*` and `char_*` settings; new tools `set_player_character` and `character_state`; `get_state`
+  has `character`; `set_input` and `play_test` take `sprint`, `walk` and `aim`. See [docs/CHARACTER.md](docs/CHARACTER.md).
+
 ### Characters keep their feet on the ground: IK and retargeting
 - `foot_ik: true` on an animated humanoid plants its feet on the ground and on props under them: each foot follows
   the height and slope of the terrain or the entity collider below it, the pelvis comes down so the lower foot

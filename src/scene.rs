@@ -253,7 +253,7 @@ pub fn plane() -> Mesh {
 }
 
 /// Make every triangle wind counter-clockwise when seen from its normal side.
-fn fix_winding(m: &mut Mesh) {
+pub fn fix_winding(m: &mut Mesh) {
     for t in m.indices.chunks_mut(3) {
         let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));

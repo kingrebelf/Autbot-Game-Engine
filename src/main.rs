@@ -4,6 +4,8 @@ mod raytrace;
 mod pbr;
 mod texcodec;
 mod agent;
+mod camera3p;
+mod character;
 mod uikit;
 mod arches;
 mod caves;
@@ -889,7 +891,7 @@ impl WinState {
             el.exit();
         }
         let i = self.engine.input_map.player_input();
-        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump || i.crouch;
+        let active = i.forward != 0.0 || i.right != 0.0 || i.up != 0.0 || i.run || i.jump || i.crouch || i.sprint || i.walk || i.aim;
         // the engine's input is only overwritten while the player uses it, so set_input from an agent keeps working
         if active || self.kbd_active {
             self.engine.input = i;
@@ -1658,7 +1660,10 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                if d.is_finite() {
+                if d.is_finite() && st.engine.settings.view == "third" && st.engine.player.mode == Mode::Walk && st.engine.vehicles.driving.is_none() {
+                    // third person: the wheel zooms the camera in and out
+                    st.engine.settings.cam_distance = (st.engine.settings.cam_distance * 0.9f32.powf(d.clamp(-10.0, 10.0))).clamp(0.8, 12.0);
+                } else if d.is_finite() {
                     st.engine.player.fly_speed = (st.engine.player.fly_speed * 1.2f32.powf(d.clamp(-10.0, 10.0))).clamp(2.0, 20000.0);
                 }
             }

@@ -127,6 +127,8 @@ flowchart TB
 | `src/postfx.rs` | 270 | The post-processing chain and its history targets. |
 | `src/perf.rs` | 300 | GPU timestamp queries per stage and CPU timings. |
 | `src/player.rs` | 720 | First-person controller on a sphere: walking, wading, swimming and diving, flying, free fall and orbit under the bodies' gravity, air and water drag. |
+| `src/character/` | 1550 | Third-person character (docs/CHARACTER.md): the locomotion motor `player.rs` runs when the view is third person (curves, sprint, crouch, coyote time, jump buffer, slopes, ground snap), the procedural mannequin body, `drive_animation` (the one adapter to the animation system), the body entity, tools and scene save/load. |
+| `src/camera3p.rs` | 330 | Third-person spring-arm camera: critically damped springs, collision pull-in along the boom, aim mode. |
 | `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
 | `src/sceneedit/` | 2,100 | Scene editing tools (category `editor`): parent/child links that children follow (`xform.rs`), the shared selection, gizmo transforms, duplication, prefabs (`prefab.rs`), hot reload by polling file times (`hotreload.rs`). Runs each frame from `agent::tick`. See SCENE_EDITING.md. |
 

@@ -199,6 +199,8 @@ pub struct Engine {
     pub vehicles: crate::vehicle::world::Vehicles,
     /// Cutscenes and the voice director (cinematic/).
     pub cinematic: crate::cinematic::Cinematic,
+    /// The player's character in third person: body, facing, spring-arm camera (character/mod.rs)
+    pub character: crate::character::Character,
     /// Smoke, fire, sparks, dust and other particle effects.
     pub particles: crate::particles::Particles,
     /// the waterfalls near the player and the mist at their feet (swell::falls_tick)
@@ -379,6 +381,7 @@ impl Engine {
             anims: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
+            character: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
             lights_drawn: 0,
@@ -512,7 +515,8 @@ impl Engine {
     /// a sea or lake, negative above it, None where there is no water under the camera.
     pub fn camera_water_depth(&self) -> Option<f64> {
         let d = self.body();
-        let eye = self.player.eye();
+        // (in third person the camera stands behind the character)
+        let eye = crate::character::camera(self).map_or(self.player.eye(), |c| c.0);
         if !d.has_water || eye.length_squared() < 1.0 {
             return None;
         }
@@ -539,7 +543,7 @@ impl Engine {
         self.cosmos.find(name).ok_or_else(|| format!("no body called '{name}' (bodies: {})", self.cosmos.bodies.iter().map(|b| b.def.name.clone()).collect::<Vec<_>>().join(", ")))
     }
 
-    fn body_or_home(&self, name: &str) -> usize {
+    pub(crate) fn body_or_home(&self, name: &str) -> usize {
         self.body_index(name).unwrap_or(self.cosmos.home)
     }
 
@@ -878,6 +882,9 @@ impl Engine {
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
+        // third person: the motor, the stance and the camera's pitch limits (character/mod.rs)
+        let input = crate::character::merge_actions(self, input);
+        crate::character::pre_update(self, &input);
         let env_gm = universe::G_CONST * self.cosmos.bodies[fb].mass;
         let rot = self.cosmos.orientation(fb, t);
         let tide = rot.transpose() * self.cosmos.tide(&pos, fb, pos[fb] + rot * self.player.pos);
@@ -912,6 +919,8 @@ impl Engine {
         crate::vehicle::world::step(self, dt as f64);
         crate::roadnet::tools::step(self);
         crate::traffic::world::step(self, dt as f64);
+        // the character's facing, state, camera and body (after the chase camera, which moves the player)
+        crate::character::tick(self, dt, &input);
 
         // scripts
         {
@@ -1225,6 +1234,9 @@ impl Engine {
     /// from the player with a long lens, which is what gives 2.5D its flat look.
     fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
         if let Some(c) = crate::cinematic::camera_override(self) {
+            return c;
+        }
+        if let Some(c) = crate::character::camera(self) {
             return c;
         }
         let p = &self.player;
@@ -1856,17 +1868,10 @@ impl Engine {
                 draw(crate::seastacks::block_name(b.variant as usize), b.centre, rot, scale, b.tint, [splash, 0.0, b.temp], b.above);
             }
         }
-        // In the 2.5D views the player is seen from outside: a plain figure stands in for them.
-        if self.settings.view != "first"
-            && let Some(mesh) = self.mesh_for("cylinder")
-            && let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
-                let h = self.player.eye_height + 0.1;
-                let wp = self.player.pos + self.player.up * (h as f64 * 0.5);
-                let rel = (b2r * wp + center).as_vec3();
-                let (ex, eu, ez) = self.sites[fb].axes_at(wp);
-                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale(Vec3::new(0.5, h, 0.5));
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [0.75, 0.12, 0.08, 1.0], params: [0.0; 4] } });
+        // Seen from outside (third person and the 2.5D views) the player has a body: the built-in mannequin
+        // (a glTF body set with set_player_character is an entity, drawn with the others)
+        if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
+            crate::character::draw(self, b2r, center, &mut ents);
         }
         extra.truncate(crate::forest::TILE_CAP);
         let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
@@ -2388,7 +2393,7 @@ impl Engine {
     }
 
     /// Name to store on things placed on the body the player is on ("" for the home planet).
-    fn frame_body_name(&self) -> String {
+    pub(crate) fn frame_body_name(&self) -> String {
         if self.frame_body == self.cosmos.home {
             String::new()
         } else {
@@ -2698,6 +2703,16 @@ impl Engine {
                 Ok(format!("style {name}"))
             }
             "view" => {
+                // ("view toggle" is the toggle_view action: first <-> third person; from the 2.5D views back to first)
+                let toggled;
+                let args: Vec<&str> = match args.first().copied() {
+                    Some("toggle") => {
+                        toggled = if self.settings.view == "first" { "third" } else { "first" };
+                        vec![toggled]
+                    }
+                    Some(a) => std::iter::once(crate::settings::view_alias(a)).chain(args.iter().skip(1).copied()).collect(),
+                    None => vec![],
+                };
                 let Some(name) = args.first().copied() else {
                     return Ok(format!("view {} at {} m (choices: {})", self.settings.view, self.settings.view_distance, crate::settings::VIEWS.join(", ")));
                 };
@@ -2708,6 +2723,7 @@ impl Engine {
                     self.settings.view_distance = d.parse::<f32>().map_err(|_| "the distance must be a number of metres".to_string())?.clamp(5.0, 2000.0);
                 }
                 self.settings.view = name.to_string();
+                self.character.cam.reset();
                 Ok(format!("view {name}"))
             }
             "physics" => {
@@ -2864,6 +2880,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "shoulder" | "character" => crate::character::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
             "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
@@ -2928,8 +2945,9 @@ impl Engine {
             "terrain_edits": self.stamps,
             // every entity, live or unloaded in the world store, by id (the architect's distance-tier proxies and
             // streamed interiors, and the population's resident bodies, are rebuilt at run time, not saved)
-            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
+            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG)).collect::<Vec<_>>(),
             "world": crate::world::save_json(self),
+            "character": crate::character::save(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),
@@ -3169,6 +3187,12 @@ impl Engine {
             }
         // a new world store for the scene's entities (the far ones go to it now), and the cells' last visits
         crate::world::after_load(self, v.get("world"), entities_replaced);
+        if let Some(d) = v.get("character") {
+            if let Err(e) = crate::character::load(self, d) {
+                warnings.push(format!("character: {e}"));
+            }
+        }
+        self.character.cam.reset();
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -3296,7 +3320,8 @@ impl Engine {
             "forest_density_here": data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up)),
             "body": {"name": data.name, "radius": data.radius, "gravity": self.gravity_vec(fb, self.player.pos).length(), "sea_level": if data.has_water { json!(data.sea_level) } else { Value::Null },
                      "air_density": crate::physics::air_density(crate::physics::AIR_DENSITY * self.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f64, self.player.pos.length() - data.radius)},
-            "camera": {"underwater": self.camera_underwater(), "water_depth": self.camera_water_depth()},
+            "camera": {"underwater": self.camera_underwater(), "water_depth": self.camera_water_depth(), "view": self.settings.view},
+            "character": crate::character::state_json(self)["character"],
             "sun": {"elevation_deg": sky.sun_dir.dot(dir).clamp(-1.0, 1.0).asin().to_degrees(), "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
             "clock": {"universe_time": self.utime(), "rate": self.clock_rate(), "running": self.clock_rate() != 0.0 && !self.agent.paused,
                       "day_length_s": self.cosmos.clock_day(), "year_s": self.cosmos.year(self.cosmos.home)},
@@ -3970,6 +3995,9 @@ impl Engine {
                 self.input.run = p["run"].as_bool().unwrap_or(false);
                 self.input.jump = p["jump"].as_bool().unwrap_or(false);
                 self.input.crouch = p["crouch"].as_bool().unwrap_or(false);
+                self.input.sprint = p["sprint"].as_bool().unwrap_or(false);
+                self.input.walk = p["walk"].as_bool().unwrap_or(false);
+                self.input.aim = p["aim"].as_bool().unwrap_or(false);
                 let mut held = std::collections::HashSet::new();
                 if let Some(list) = p["actions"].as_array() {
                     for a in list {
