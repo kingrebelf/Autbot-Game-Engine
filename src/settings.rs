@@ -140,6 +140,14 @@ pub struct Settings {
     /// See-through glass with refraction (car windows, bus shelters, glTF BLEND materials) in a pass after the
     /// opaque scene; off draws them as before (dark mirrors).
     pub glass_refraction: bool,
+    /// Skin shading model (lighting.wgsl skin_diffuse): pre-integrated subsurface scattering and light through thin
+    /// parts against the sun, for materials marked as skin.
+    pub skin_sss: bool,
+    /// Hair shading model (lighting.wgsl hair_spec): two shifted highlights along the strands and dithered cut-outs,
+    /// for materials marked as hair or fur.
+    pub hair_shading: bool,
+    /// Clear coat (car paint) and sheen (cloth) layers of materials that have them (lighting.wgsl lit_layers).
+    pub material_layers: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -284,6 +292,9 @@ impl Default for Settings {
             texture_compression: true,
             texture_streaming: true,
             glass_refraction: true,
+            skin_sss: true,
+            hair_shading: true,
+            material_layers: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -623,6 +634,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
     info("texture_compression", 0.0, 1.0, "", Scope::Quality, "Block-compress the textures of models and vehicles where the GPU takes BC formats (desktop GPUs): colour maps to BC7, normal maps to BC5, one-channel maps to BC4, a quarter to an eighth of the memory of RGBA8 (an 8K map with its mips is about 85 MB instead of 341 MB). DDS files in a BC format go up as they are. Encoded textures are kept in cache/pbr/ so the next load is instant. Changing it reloads them."),
     info("texture_streaming", 0.0, 1.0, "", Scope::Quality, "Stream the mip levels of model textures: every texture gets its small levels (256 px and below) first, then larger levels a level at a time, the models largest on screen first; within texture_budget the top levels of textures not seen for a while are dropped first. false = each texture's levels go up all at once."),
+    info("skin_sss", 0.0, 1.0, "", Scope::Quality, "Skin shading for materials marked as skin (glTF material named *skin*, KHR_materials_diffuse_transmission, or an entity with data {\"shading\": \"skin\"}): light scatters under the skin, so the terminator and shadow edges glow red on curved parts (nose, ears, lips), with two specular lobes, and thin parts (ears, fingers) glow red when the sun is behind them. Off: plain shading."),
+    info("hair_shading", 0.0, 1.0, "", Scope::Quality, "Hair shading for materials marked as hair or fur (glTF material named *hair*, *fur* or *beard*, KHR_materials_anisotropy, or data {\"shading\": \"hair\"}): two highlights along the strands (a white one shifted to the tip, a coloured broader one to the root), light through the hair against the sun, and dithered cut-out edges that TAA smooths. Off: plain shading and hard cut-outs."),
+    info("material_layers", 0.0, 1.0, "", Scope::Quality, "Layered materials: a clear coat (KHR_materials_clearcoat, car paint, data {\"shading\": \"clearcoat\"}) with its own sharp reflection over the base, a sheen (KHR_materials_sheen, velvet and cloth, data {\"shading\": \"cloth\"}) that lights the rim, and an entity's dirt layer (data {\"dirt\": 0..1}), all reacting to wetness. Off: plain shading."),
     info("glass_refraction", 0.0, 1.0, "", Scope::Quality, "See-through glass: car windows (showing the car's interior and the world behind), bus shelters, lantern glass and glTF materials with alphaMode BLEND are drawn in a pass after the opaque scene, bending what lies behind them by refraction, tinted by the glass's thickness and mirroring the sky by Fresnel. Building windows keep their rooms. Off draws that glass as dark mirrors as before."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),

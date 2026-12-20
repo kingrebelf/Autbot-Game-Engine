@@ -19,6 +19,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Local lights (clustered)](#local-lights-clustered)
 - [Wet weather and puddles](#wet-weather-and-puddles)
 - [Glass and refraction](#glass-and-refraction)
+- [Skin, hair and layered materials](#skin-hair-and-layered-materials)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -377,6 +378,85 @@ interior-mapped rooms and are not affected.
   texture arrays (elsewhere it stays opaque, as before), and `KHR_materials_transmission` and `volume` are not
   read. With `glass_refraction` off this glass is drawn as before, as a dark mirror.
 
+## Skin, hair and layered materials
+
+![A head and hair against the sun with the shading models off (left) and on (right)](images/skin_hair_backlit.jpg)
+
+Characters and props can have their own shading models, chosen per material, inside the one `lit()`
+(`shaders/lighting.wgsl`: `Surface::shade` says which, `skin_diffuse`, `hair_spec` and `lit_layers` do the work).
+Each has a setting, all on by default; off, such materials are shaded as before.
+
+**Which materials.** A glTF material (`gltf_shading` in `src/scene.rs`; the `gltf` crate's `extensions` feature
+keeps the extensions it does not parse, and they are read from the material's JSON):
+
+| Model | From the extension | Or a name containing |
+| --- | --- | --- |
+| Skin | `KHR_materials_diffuse_transmission` (factor above 0: the colour tints how far each channel scatters, the factor is the strength); `KHR_materials_volume`'s `attenuationColor` sets the scattering lengths of a skin material | `skin` |
+| Hair | `KHR_materials_anisotropy` on a material that is not a metal (brushed metal keeps the standard model): strength, and the rotation turns the strand direction | `hair`, `fur`, `beard`, `eyebrow`, `lash` |
+| Clear coat | `KHR_materials_clearcoat` (`clearcoatFactor`, `clearcoatRoughnessFactor`) | `car_paint`, `carpaint`, `clearcoat` |
+| Sheen | `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor`) | `velvet`, `fabric`, `cloth` |
+
+Skin and hair are exclusive; a clear coat and a sheen can go on any material. The models travel in the textured
+material table (`pbr.rs` `GpuMaterial`: `tex2.w` the model, `ext`, `layer`, `sheen`), so a material with a model is
+registered even without textures or uvs. BeamNG car paint that has maps gets a clear coat too, and vehicles'
+glossy paint drawn from vertex colours (material 59) as well.
+
+Any entity, primitives included, can be given a model for its plain materials through its `data`:
+`{"shading": "skin" | "hair" | "fur" | "cloth" | "velvet" | "clearcoat" | "car_paint", "shading_strength": 1,
+"dirt": 0..1}` (`Entity::shade`, the `Ent.shade` of `entity.wgsl`). A glTF material's own model wins over it.
+
+- **Skin** (`skin_sss`). Pre-integrated subsurface scattering in the forward pass (after Penner): the diffuse term
+  is the light scattered under the skin over a sphere of the surface's curvature, fitted per channel as a wrapped
+  Lambert whose wrap grows with the curvature (from the screen derivatives of the normal) and the channel's
+  scattering length (red 1, green 0.37, blue 0.18). Small, curved parts (nose, ears, lips, the neck's edge) get a
+  red terminator; a broad cheek hardly changes. Shadow edges are reddened the same way. Two specular lobes (the
+  skin's own and a sharper oily one, f0 0.028). **Transmission:** where the point is in the sun's shadow, the
+  shadow map's depth says how much of the body lies between it and the sun (`shadow_gap`, metres past the first
+  surface the sun meets); light that crosses it is attenuated per channel by Beer-Lambert over a quarter of the
+  scattering lengths, so an ear (6-7 mm) against the sun glows red and a head (15 cm) stays dark. Lamps wrap a
+  little further round skin.
+- **Hair** (`hair_shading`). Kajiya-Kay with Marschner's two shifted highlights along the strand direction: a white
+  primary (R) shifted to the tip and a broader secondary (TRT) coloured by the hair, shifted to the root; the
+  diffuse wraps a quarter round; light through the hair against the sun (TT) by the same shadow-map gap. The
+  strand direction is the texture's v axis (hair cards run root to tip along v), turned by the anisotropy rotation;
+  without usable uvs it is down the entity's up axis. Hair cards are cut out by a **dither of their alpha** that
+  changes every frame (interleaved gradient noise), which TAA averages into soft strands: an alpha-tested (`MASK`)
+  card dithers round its cut-off, and a hair material with `alphaMode: BLEND` is drawn opaque with a stochastic
+  cut-out instead of in the glass pass (no sorting).
+- **Clear coat** (`material_layers`). A second, smooth GGX lobe over the base with its own reflection of the sky;
+  the base underneath loses what the coat's Fresnel reflects.
+- **Sheen** (`material_layers`). Estevez and Kulla's "Charlie" distribution with Neubelt's visibility, plus a share
+  of the ambient light at grazing angles: velvet and cloth light up at the rim. The base loses up to a fifth.
+- **Dirt and wet** (`material_layers`). An entity's `dirt` lays dust and grime in patches from noise in its own
+  frame, gathering low down; it hides the clear coat and the sheen. Wetness (`Globals.wet`, see
+  [Wet weather](#wet-weather-and-puddles)) then works on the layers as on everything else: the rough, porous dirt
+  darkens to mud and takes a film of water, a wet cloth loses its sheen (by 85 % when soaked), skin and hair get
+  the glossy film, and a clear coat keeps its gloss.
+
+**Test models.** `tools/make_shading_assets.py` writes four small self-contained glTF files into
+`assets/shading/`: `head.gltf` (a 23 cm head with a nose and 7 mm thick ears, `KHR_materials_diffuse_transmission`),
+`hair.gltf` (an untextured scalp cap and 40-odd alpha-tested hair cards with a strand texture), `carpaint.gltf`
+(red metallic paint under `KHR_materials_clearcoat`) and `cloth.gltf` (a folded velvet sheet,
+`KHR_materials_sheen`). The import tests load them, and `tools/shading_demo_shots.py` takes the before/after
+shots (a bust against the sun and from the side, an ear against the sun, the props dry and wet) from an engine
+running headless.
+
+**Cost.** Nothing for other surfaces beyond a few uniform branches in `lit()`. Skin and hair in shadow read four
+shadow-map texels for the transmission; hair adds two specular lobes and skips GGX; layers add one GGX lobe
+(coat) or one sheen lobe. The entity shader works out the curvature from screen derivatives for every pixel (two
+`fwidth`s).
+
+**Limits.** The glTF models need texture arrays (`pbr.rs` `supported`); on GPUs without them glTF materials are
+shaded as before (entity `data` shading works everywhere). The extensions' textures (clear coat, sheen, thickness,
+anisotropy direction maps) are not read: their factors hold across the material. The clear coat shares the base's
+normal. The skin's scattering is pre-integrated, not screen-space: it cannot carry light across a shadow edge
+from a lit neighbour further than the curvature fit allows. Transmission is limited to thin, strongly curved parts (from about 18/m), and a shaded point is taken to lie at
+least 5 mm into the skin. It uses the shadow map, whose texels (a few
+centimetres in the nearest cascade at low quality) are coarser than an ear, and counts air between two parts of
+a body as matter; it is absent beyond the cascades. The dithered hair needs TAA (`taa` on) to look soft; without it
+the cut-outs are noisy (and a screenshot taken a few frames after a change still shows some grain). Hair cards are culled on their back faces like other entities, so cards need both faces
+modelled. Cut-outs do not shape shadows (the entity shadow pass draws whole triangles).
+
 ## Sky occlusion map
 
 Under trees, most of the sky is hidden, so the forest floor should be darker than a clearing even where no
@@ -676,6 +756,7 @@ and the feedback effects have settled.
 | Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
 | Wet weather | `rain`, `wetness`, `puddles` |
 | Glass | `glass_refraction` |
+| Characters and props | `skin_sss`, `hair_shading`, `material_layers` |
 | Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
 | HDR display | `hdr_output`, `hdr_peak_nits`, `hdr_paper_white` |

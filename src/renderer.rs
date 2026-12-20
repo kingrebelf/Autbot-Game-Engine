@@ -141,6 +141,9 @@ pub struct Globals {
     pub hdr: [f32; 4],
     /// Cloud shadows (cloudshadow.rs `uniform`): x half the map's side (m), y how dark (0 = off), z texels, w 0.
     pub cshadow: [f32; 4],
+    /// Shading models of characters and props (lighting.wgsl): x 1 = skin subsurface scattering (`skin_sss`), y 1 =
+    /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`), w 0.
+    pub shade: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -225,6 +228,9 @@ pub struct EntGpu {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub params: [f32; 4],
+    /// x the shading model of the entity's plain materials (0 standard, 1 skin, 2 hair, 3 cloth, 4 clear coat), y its
+    /// dirt 0..1, z the model's strength, w 0 (`Entity::shade`; entity.wgsl Ent.shade)
+    pub shade: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug)]

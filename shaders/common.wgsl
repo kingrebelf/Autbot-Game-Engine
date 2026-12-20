@@ -72,6 +72,9 @@ struct Globals {
     // cloud shadows (lighting.wgsl cloud_shadow_map_at, src/cloudshadow.rs): x half the side of the map (m), y how
     // dark they may get (0 = off), z texels on a side, w unused
     cshadow: vec4f,
+    // shading models of characters and props (lighting.wgsl lit): x 1 = skin scatters light (skin_sss), y 1 = hair
+    // has its strand highlights (hair_shading), z 1 = clear coat and sheen layers (material_layers), w unused
+    shade: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)

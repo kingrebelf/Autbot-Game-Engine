@@ -5,7 +5,9 @@
 struct PassU { view_proj: mat4x4f, params: vec4u };
 // model[0].w: how far into its dissolve band the instance is (src/ent_draw.rs: 0 solid, towards 1 gone; an affine
 // transform never uses the matrix's w row)
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
+// shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
+// 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -1067,7 +1069,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
 // ------------------------------------------------------------------ fragment
 
 // Textured PBR materials (material 63): shaders/pbr.wgsl replaces this stub where the GPU has texture arrays.
-struct PbrOut { valid: bool, albedo: vec3f, n: vec3f, rough: f32, f0: f32, ao: f32, emit: vec3f, alpha: f32, cut: f32 };
+struct PbrOut { valid: bool, albedo: vec3f, n: vec3f, rough: f32, f0: f32, ao: f32, emit: vec3f, alpha: f32, cut: f32, shade: u32, ext: vec4f, layer: vec4f, sheen: vec3f };
 // PBR_STUB_BEGIN
 fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
     var o: PbrOut;
@@ -1106,8 +1108,15 @@ fn shade(i: VOut) -> vec4f {
     let duy = dpdy(uv);
     let mid = i.flags & 255u;
     let layer = (i.flags >> 20u) & 255u;
+    // how curved the surface is (1/m), for skin: the turn of the normal over the distance between pixels
+    let curv = length(fwidth(normalize(i.normal))) / max(length(fwidth(i.rel)), 1e-5);
     let base = i.color;
     var m = mt(base, 0.0, 0.65);
+    // the shading model (lighting.wgsl Surface::shade) and its parameters, from a textured material or the entity
+    var shade = 0u;
+    var sh_ext = vec4f(0.0);
+    var sh_layer = vec4f(0.0);
+    var sh_sheen = vec3f(0.0);
     var wall = false;
     // sea rock: in the entity's own frame, metres
     let fwm = max(length(fwidth(i.rel)), 1e-4);
@@ -1229,7 +1238,17 @@ fn shade(i: VOut) -> vec4f {
         s.rough = 0.6;
         s.ao = i.ao;
         if (p.valid) {
-            if (p.cut > 0.0 && p.alpha < p.cut) { discard; }
+            if ((p.shade & 15u) == SHADE_HAIR && G.shade.y > 0.5 && p.cut != 0.0) {
+                // hair cards: cut out by a dither of their alpha that changes every frame, which TAA averages into
+                // soft strands (a material that was see-through: by its alpha alone)
+                let d = ign(i.clip.xy);
+                let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
+                if (p.alpha < t) { discard; }
+            } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
+            shade = p.shade;
+            sh_ext = p.ext;
+            sh_layer = p.layer;
+            sh_sheen = p.sheen;
             // (a see-through material is drawn in the glass pass)
             if (G.wet.w > 0.5 && pbr_blend(i.flags)) { discard; }
             s.albedo = clamp(p.albedo, vec3f(0.0), vec3f(1.0));
@@ -1280,9 +1299,107 @@ fn shade(i: VOut) -> vec4f {
             puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
         }
     }
+    // car paint (vehicles' material 59, glossy): a clear coat over it
+    if (mid == 59u && layer < 51u) {
+        shade = SHADE_COAT;
+        sh_layer = vec4f(1.0, 0.04, 0.0, 0.0);
+    }
+    // the entity's own shading model (its data's "shading") for its plain and textured materials that have none
+    let plain = (mid < 32u && !sea_rk && !cave_rk) || mid == 63u;
+    let em = u32(e.shade.x + 0.5);
+    if (plain && shade == 0u && em != 0u) {
+        let k = e.shade.z;
+        switch em {
+            case 1u: {
+                shade = SHADE_SKIN;
+                sh_ext = vec4f(1.0, 0.37, 0.18, k);
+                if (mid != 63u) { s.rough = 0.5; }
+            }
+            case 2u: {
+                shade = SHADE_HAIR;
+                sh_ext = vec4f(-0.08, 0.12, k, 0.0);
+                if (mid != 63u) { s.rough = 0.45; }
+            }
+            case 3u: {
+                shade = SHADE_SHEEN;
+                sh_sheen = (s.albedo * 0.5 + 0.25) * k;
+                sh_layer = vec4f(0.0, 0.0, 0.5, 0.0);
+                if (mid != 63u) { s.rough = 0.85; }
+            }
+            case 4u: {
+                shade = SHADE_COAT;
+                sh_layer = vec4f(k, 0.03, 0.0, 0.0);
+                if (mid != 63u) { s.rough = 0.35; }
+            }
+            default: {}
+        }
+    }
+    if (plain || mid == 59u) {
+        s.shade = shade;
+        s.sss = sh_ext;
+        s.coat = vec4f(sh_layer.xyz, curv);
+        s.sheen = sh_sheen;
+        if ((shade & 15u) == SHADE_SKIN) {
+            s.f0 = 0.028;
+        }
+        if ((shade & 15u) == SHADE_HAIR) {
+            s.tangent = strand_dir(s.n, dpx, dpy, dux, duy, normalize(e.model[1].xyz), sh_ext.w);
+            s.f0 = 0.046;
+        }
+        // the entity's dirt: dust and grime in patches, most on its lower part, over every layer (rain turns it
+        // to mud: lit() darkens and glosses rough, porous things as they get wet)
+        if (e.shade.y > 0.0 && G.shade.z > 0.5) {
+            dirt_layer(&s, e, i.rel, fwm);
+        }
+    }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);
+}
+
+// The direction of the hair strands at a point: along the texture's v axis turned by `angle` (hair cards run root
+// to tip along v), from the screen derivatives of position and uv; without usable uvs, down the entity's up axis.
+fn strand_dir(n: vec3f, dpx: vec3f, dpy: vec3f, dux: vec2f, duy: vec2f, up: vec3f, angle: f32) -> vec3f {
+    let r1 = cross(dpy, n);
+    let r2 = cross(n, dpx);
+    let det = dot(dpx, r1);
+    var t = -(up - n * dot(n, up));
+    if (abs(det) > 1e-14) {
+        let tv = (r1 * dux.y + r2 * duy.y) / det;
+        let tv_p = tv - n * dot(n, tv);
+        if (dot(tv_p, tv_p) > 1e-12 * dot(tv, tv) && dot(tv, tv) > 1e-20) {
+            let v = normalize(tv_p);
+            t = v * cos(angle) + cross(n, v) * sin(angle);
+        }
+    }
+    if (dot(t, t) < 1e-8) {
+        t = cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9));
+    }
+    return normalize(t);
+}
+
+// Dirt over an entity (Ent shade.y, 0..1): patches from noise in the entity's own frame (metres), gathering low
+// down; dull brown, rough, and over the clear coat and the sheen, which it hides.
+fn dirt_layer(s: ptr<function, Surface>, e: Ent, rel: vec3f, fwm: f32) {
+    let ax = e.model[0].xyz;
+    let ay = e.model[1].xyz;
+    let az = e.model[2].xyz;
+    let q = rel - e.model[3].xyz;
+    let p = vec3f(dot(q, normalize(ax)), dot(q, normalize(ay)), dot(q, normalize(az)));
+    // (how high up the model the point is, in its own units: primitives span -0.5..0.5)
+    let ly = dot(q, ay) / max(dot(ay, ay), 1e-8);
+    let fw = fwm * 4.0;
+    let nz = fbm_aa(p.xz * 4.0 + vec2f(p.y * 2.3, -p.y * 1.7), 4u, 611u, 4.0, fw) * 0.5 + 0.5;
+    let fine = vn(p.xy * 23.0 + p.z * 7.0, 613u) * 0.5 + 0.5;
+    let low = clamp(0.5 - ly, 0.0, 1.5) * 0.35;
+    let amount = e.shade.y;
+    let mask = smoothstep(0.62, 0.8, nz * 0.75 + fine * 0.25 + low + amount * 0.85 - 0.55) * min(amount * 3.0, 1.0);
+    let dirt = vec3f(0.24, 0.2, 0.16) * (0.75 + 0.4 * fine);
+    (*s).albedo = mix((*s).albedo, dirt, mask);
+    (*s).rough = mix((*s).rough, 0.92, mask);
+    (*s).f0 = mix((*s).f0, 0.04, mask);
+    (*s).coat.x *= 1.0 - mask;
+    (*s).sheen *= 1.0 - mask;
 }
 
 @fragment

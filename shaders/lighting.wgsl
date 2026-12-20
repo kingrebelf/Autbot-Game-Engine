@@ -21,7 +21,21 @@ struct Surface {
     sun_occ: f32,      // sunlight left after the surface's own relief has shadowed it (1 = none hidden)
     lift: f32,         // metres the surface really lies above its drawn position (a far terrain triangle's sag)
     foliage: f32,      // 1 for leaves and needles at any distance (meshes, impostors, the far canopy layer): snow by tree_snow
+    // Shading models of characters and props (entity.wgsl, pbr.wgsl; see lit_skin, lit_hair, lit_layers):
+    // bits 0-3 the model (0 standard, SHADE_SKIN, SHADE_HAIR), SHADE_COAT a clear coat on top, SHADE_SHEEN a cloth sheen
+    shade: u32,
+    // skin: how far light scatters under the surface per channel (rgb, cm) and w the strength 0..1;
+    // hair: x the primary highlight's shift along the normal, y the secondary's, z how strong the highlights are
+    sss: vec4f,
+    tangent: vec3f,    // hair: the strand direction (unit, world)
+    coat: vec4f,       // x clear coat amount, y its roughness, z sheen roughness, w the surface's curvature (1/m, skin)
+    sheen: vec3f,      // sheen colour (cloth)
 };
+
+const SHADE_SKIN: u32 = 1u;
+const SHADE_HAIR: u32 = 2u;
+const SHADE_COAT: u32 = 16u;
+const SHADE_SHEEN: u32 = 32u;
 
 fn surface_default() -> Surface {
     var s: Surface;
@@ -38,6 +52,11 @@ fn surface_default() -> Surface {
     s.sun_occ = 1.0;
     s.lift = 0.0;
     s.foliage = 0.0;
+    s.shade = 0u;
+    s.sss = vec4f(0.0);
+    s.tangent = vec3f(1.0, 0.0, 0.0);
+    s.coat = vec4f(0.0);
+    s.sheen = vec3f(0.0);
     return s;
 }
 
@@ -345,9 +364,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     } else {
         shv = shadow_soft(rel, n, dist, frag);
     }
-    var sh = mix(s.leak, 1.0, shv) * smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ;
-    // and the shadows of the clouds, seen from above them
-    sh *= cloud_shadow(rel, s.up);
+    // (sun_open: the sun above the surface's horizon and not behind a cloud, whatever casts shadows near by)
+    let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
+    var sh = mix(s.leak, 1.0, shv) * sun_open;
     // the sky functions expect +Y up: express directions in the surface's own frame
     let nu = align_to_y(n, s.up);
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
@@ -377,18 +396,62 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
 
+    // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)
+    let model = s.shade & 15u;
+    let skin = model == SHADE_SKIN && G.shade.x > 0.5;
+    let hair = model == SHADE_HAIR && G.shade.y > 0.5;
+    let coat = select(0.0, clamp(s.coat.x, 0.0, 1.0), (s.shade & SHADE_COAT) != 0u && G.shade.z > 0.5);
+    // (wet cloth loses its sheen: the water fills the pile)
+    let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
+    // what reaches the layers under a clear coat (Fresnel at the view angle) and under a sheen
+    let base_keep = (1.0 - coat * fresnel(0.04, nov)) * (1.0 - 0.2 * max(sheen.r, max(sheen.g, sheen.b)));
+
     // direct diffuse
     var col = albedo * sun * ndl * sh;
+    if (skin) {
+        col = albedo * sun * skin_diffuse(ndl_raw, sh, s.sss, s.coat.w);
+    } else if (hair) {
+        // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round
+        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * sh;
+    }
 
     // direct specular (GGX)
     let ndl_s = max(ndl_raw, 0.0);
-    if (ndl_s > 0.0) {
+    if (ndl_s > 0.0 && !hair) {
         let h = normalize(v + L);
         let a = max(rough * rough, 0.02);
         // rough surfaces never reach a mirror-like grazing reflection: cap the Fresnel rise by smoothness
         let fr = s.f0 + (max(1.0 - rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-        let spec = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_s, a) * fr;
+        let noh = max(dot(n, h), 0.0);
+        var spec = d_ggx(noh, a) * v_smith(nov, ndl_s, a) * fr;
+        if (skin) {
+            // skin's two lobes: the oily film's sharp sheen over the broad one of the skin's own relief
+            let a2 = max(a * 0.35, 0.02);
+            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov, ndl_s, a2) * fr, 0.2);
+        }
         col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
+    }
+    if (hair) {
+        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s.ao;
+    }
+    // light through thin skin (ears, nostrils, fingers against the sun) and through hair: how much of the body
+    // lies between the point and the sun is read from the shadow map (the depth of the first surface the sun
+    // meets there), and the light that crosses it is reddened by the skin's scattering lengths
+    if ((skin || hair) && ndl_raw < 0.3) {
+        let gap = shadow_gap(rel, n, dist);
+        if (gap >= 0.0) {
+            // (skin: a quarter of the scattering lengths, so an ear's 6 mm lets through a little red and a cheek's
+            // chord of centimetres nothing; hair: a centimetre of strands)
+            let mfp = select(vec3f(1.0), max(s.sss.rgb * 0.25, vec3f(0.01)), skin);
+            // (a point in the shade lies at least 5 mm into skin: the map's texels, a few centimetres, cannot tell an
+            // ear's thickness from nothing at its edges)
+            let through = exp(-max(gap, select(0.0, 0.005, skin)) * 100.0 / mfp);
+            // (skin: only thin parts, which are the curved ones: an ear's faces curve at 30/m and more, a head at 10;
+            // a chord past the terminator of anything broader is the body's own shadow)
+            let k = select(pow(max(dot(-v, L), 0.0), 4.0) * 0.3 * s.sss.z, clamp(0.3 - ndl_raw, 0.0, 1.0) * s.sss.w * smoothstep(18.0, 35.0, s.coat.w), skin);
+            // (only where the point is in shadow: a lit face is the first surface itself)
+            col += albedo * through * sun * sun_open * k * (1.0 - clamp(shv, 0.0, 1.0));
+        }
     }
 
     // light transmitted through thin leaves, strongest looking towards the sun
@@ -431,8 +494,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
 
-    // lamps, torches and fires
-    col += local_lights(albedo, n, v, rel, rough, s.f0, s.wrap) * s.ao;
+    // lamps, torches and fires (skin and hair wrap their light a little further round)
+    let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
+    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
@@ -446,7 +510,99 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
+        col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env * sky_vis * sd, amb * occ, nov, occ);
+    }
     return col;
+}
+
+// The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)
+// over a surface: the coat a second, smooth GGX lobe with its own reflection of the sky; the sheen Estevez and
+// Kulla's "Charlie" lobe with Neubelt's visibility, which lights the rim of cloth. `sun_in` is the sun reaching
+// the surface, `env` the sky in the mirror direction, `amb` the ambient light.
+fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec3f, v: vec3f, L: vec3f, sun_in: vec3f, env: vec3f, amb: vec3f, nov: f32, occ: f32) -> vec3f {
+    var col = vec3f(0.0);
+    let ndl = max(dot(n, L), 0.0);
+    let h = normalize(v + L);
+    let noh = max(dot(n, h), 0.0);
+    if (coat > 0.0) {
+        let rc = clamp(coat_rough, 0.03, 1.0);
+        let a = max(rc * rc, 0.0009);
+        if (ndl > 0.0) {
+            let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
+            col += sun_in * PI * min(spec, 16.0) * ndl * coat;
+        }
+        col += env * occ * env_brdf(0.04, rc, nov) * coat;
+    }
+    if (dot(sheen, sheen) > 0.0) {
+        let a = max(sheen_rough * sheen_rough, 0.01);
+        let sin2 = max(1.0 - noh * noh, 0.0);
+        let d = (2.0 + 1.0 / a) * pow(sin2, 0.5 / a) / (2.0 * PI);
+        let vis = 1.0 / (4.0 * (ndl + nov - ndl * nov) + 1e-4);
+        col += sheen * sun_in * PI * min(d * vis, 8.0) * ndl;
+        // (the sky's share: strongest at the silhouette, where the fibres stand across the view)
+        col += sheen * amb * mix(0.1, 1.0, pow(1.0 - nov, 2.0));
+    }
+    return col;
+}
+
+// Pre-integrated skin (after Penner): light scattered under the skin over a sphere of the surface's curvature,
+// fitted per channel as wrapped Lambert. Red scatters furthest, so the terminator glows red on small, curved
+// parts (nose, ears, lips) and hardly at all on a broad cheek; the shadow's edge is reddened the same way.
+// `sss` rgb: scattering lengths (cm, relative), w strength; `curv`: 1/m.
+fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
+    let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));
+    let d = pow(clamp((vec3f(ndl) + w) / (1.0 + w), vec3f(0.0), vec3f(1.0)), 1.0 + w);
+    let shc = pow(vec3f(clamp(sh, 0.0, 1.0)), 1.0 / (1.0 + 3.0 * w));
+    return d * shc;
+}
+
+// Hair (Kajiya-Kay with Marschner's two shifted highlights): light reflects off a strand as a cone round its
+// direction `t`. The primary highlight (R, white) is shifted towards the tip by the cuticle's tilt, the secondary
+// (TRT, coloured by the hair, broader) towards the root. `sss` x and y: the shifts, z: the strength.
+fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, albedo: vec3f) -> vec3f {
+    let h = normalize(v + l);
+    let r2 = rough * rough;
+    let e1 = clamp(2.0 / max(r2 * r2, 1e-3), 8.0, 1500.0);
+    let e2 = e1 * 0.3;
+    let t1 = normalize(t + n * sss.x);
+    let t2 = normalize(t + n * sss.y);
+    let th1 = dot(t1, h);
+    let th2 = dot(t2, h);
+    let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), e1) * (e1 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th1);
+    let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), e2) * (e2 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th2);
+    // (Fresnel kept below grazing values: against the light the transmitted lobe takes over)
+    let f = min(fresnel(0.046, max(dot(v, h), 0.0)), 0.25);
+    return min(vec3f(s1 * f) + albedo * (s2 * 0.12), vec3f(8.0)) * (sss.z * 0.6);
+}
+
+// How far the sun's light has come through matter to reach a point (m): the depth past the first surface the
+// sun meets along its ray, from the shadow map's nearest cascade that holds the point; -1 where none does.
+fn shadow_gap(rel: vec3f, n: vec3f, view_dist: f32) -> f32 {
+    if (view_dist > G.cascade_splits.w) { return -1.0; }
+    var c = 0u;
+    if (view_dist > G.cascade_splits.x) { c = 1u; }
+    if (view_dist > G.cascade_splits.y) { c = 2u; }
+    if (view_dist > G.cascade_splits.z) { c = 3u; }
+    let m = G.cascade_vp[c];
+    // (a millimetre or two inside, so a lit face reads no gap)
+    let lp = m * vec4f(rel - n * 0.002, 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return -1.0; }
+    let dims = vec2f(textureDimensions(shadow_map));
+    let m_per_z = 1.0 / max(length(vec3f(m[0].z, m[1].z, m[2].z)), 1e-9);
+    // (the depths of the four texels round the point, blended bilinearly: the map's texels are coarser than an
+    // ear, and nearest texels would show as blocks)
+    let f = uv * dims - 0.5;
+    let i0 = floor(f);
+    let w = f - i0;
+    var z: array<f32, 4>;
+    for (var i = 0; i < 4; i++) {
+        let o = vec2f(f32(i & 1), f32(i >> 1u));
+        z[i] = textureLoad(shadow_map, vec2i(clamp(i0 + o, vec2f(0.0), dims - 1.0)), c, 0);
+    }
+    let zb = mix(mix(z[0], z[1], w.x), mix(z[2], z[3], w.x), w.y);
+    return max(lp.z - zb, 0.0) * m_per_z;
 }
 
 // Standing water at the place being lit, 0..1: a material sets it where a puddle or pool lies (puddle_surface,
