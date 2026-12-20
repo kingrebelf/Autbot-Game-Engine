@@ -87,7 +87,7 @@ That flow is `examples/crime-city/missions/` (`meet_the_contact` leads to `the_c
 | `action` | `actions`, `next` | does things at once |
 | `wait` | `seconds`, `next` | a pause |
 | `checkpoint` | `name`, `save`, `next` | a retry point: the game state (money, items, variables, wanted level...) is kept, and `retry` comes back here. `save: true` also writes the save slot `checkpoint`. |
-| `cinematic` | `name`, `seconds`, `actions`, `skippable`, `next` | raises `cinematic_started` {name, seconds} (for the cinematic sequencer or a script), then waits `seconds` or until a `cinematic_finished` event with that name |
+| `cinematic` | `name`, `seconds`, `actions`, `skippable`, `next` | raises `cinematic_started` {name, seconds} and plays the cutscene of that name if there is one (`cinematics/<name>.json`, see [CINEMATICS.md](CINEMATICS.md)), then waits `seconds` or until the cutscene ends (`cutscene_finished`, or a `cinematic_finished` event with that name); give `seconds` at least the cutscene's length |
 | `random` | `options` (`weight`, `next`) | a weighted random pick (the simulator follows every option) |
 | `fail` | `reason` | fails the mission |
 | `end` | `outcome`, `actions` | completes the mission with this ending; alternate endings are several `end` nodes |

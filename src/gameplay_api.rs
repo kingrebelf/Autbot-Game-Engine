@@ -222,6 +222,11 @@ fn frame(e: &mut Engine) -> Frame {
                     events.push(GameEvent::new(n, data.get("data").cloned().unwrap_or(Value::Null)));
                 }
             }
+            // a cutscene that ends finishes the mission's cinematic node of the same name
+            "cutscene_finished" => {
+                events.push(GameEvent::new("cinematic_finished", json!({"name": data.get("name").cloned().unwrap_or(Value::Null)})));
+                events.push(GameEvent::new(&kind, data));
+            }
             "console" | "settings_changed" | "screenshot" => {}
             _ => events.push(GameEvent::new(&kind, data)),
         }
@@ -378,6 +383,12 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
                 let from = ev.data.get("from").and_then(|r| r.as_str()).unwrap_or("");
                 out.effect(Effect::Toast { text: format!("New message from {from}"), seconds: 3.0 });
             }
+            // a mission cinematic node plays the cutscene of the same name, when there is one
+            "cinematic_started" => {
+                if let Some(name) = ev.data.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
+                    out.effect(Effect::Call { method: "cutscene_play".into(), params: json!({"name": name, "if_exists": true}) });
+                }
+            }
             "actor_killed" => {
                 if let Some(id) = ev.data.get("id").and_then(|i| i.as_u64()) {
                     // the body falls over and stops walking
@@ -415,7 +426,14 @@ fn apply(e: &mut Engine, out: Out) {
                 Ok(())
             }
             Effect::Call { method, params } => {
-                if method.starts_with("mission") || method == "batch" {
+                if method == "cutscene_play" && params.get("if_exists").is_some() {
+                    let name = params["name"].as_str().unwrap_or("");
+                    if e.cinematic.list().iter().any(|n| n == name) {
+                        crate::tools::call(e, "cutscene_play", &json!({"name": name})).map(|_| ()).map_err(|x| format!("cutscene_play: {x}"))
+                    } else {
+                        Ok(())
+                    }
+                } else if method.starts_with("mission") || method == "batch" {
                     Err(format!("'{method}' cannot be called from a gameplay action"))
                 } else {
                     crate::tools::call(e, &method, &params).map(|_| ()).map_err(|x| format!("{method}: {x}"))

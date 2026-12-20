@@ -1,0 +1,28 @@
+{
+  "name": "June",
+  "apparent_age": 27.0,
+  "timbre": "feminine",
+  "pitch_base": 0.0,
+  "pitch_range": 5.0,
+  "personality": "earnest, quick, anxious about the boats; loyal",
+  "texture": {
+    "breathiness": 0.18,
+    "roughness": 0.03,
+    "nasality": 0.12
+  },
+  "pace_wpm": 172.0,
+  "emotional_baseline": "warm",
+  "baseline_intensity": 0.4,
+  "stress_response": {
+    "description": "faster and higher, words tumbling",
+    "pace": 1.2,
+    "pitch": 2.5,
+    "range": 1.2,
+    "energy": 1.1,
+    "roughness": 0.0
+  },
+  "relationships": {
+    "Ruth": "her great-aunt; adores her and worries about her; argues, then does what she says"
+  },
+  "pronunciations": {}
+}
