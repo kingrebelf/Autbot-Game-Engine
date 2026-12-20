@@ -15,6 +15,7 @@ stored; they are regenerated from the recipes and seeds.
 - [`entities`](#entities)
 - [`scripts`](#scripts)
 - [`player`](#player)
+- [`acoustics`](#acoustics)
 - [Writing a scene by hand](#writing-a-scene-by-hand)
 - [Scenes in this repository](#scenes-in-this-repository)
 
@@ -187,6 +188,12 @@ The list replaces all installed global scripts. See [SCRIPTING.md](SCRIPTING.md)
 | `mode` | `"walk"`, `"fly"`, `"noclip"` or `"orbit"`. |
 
 Each field is optional. Movement speeds are not saved.
+
+## `acoustics`
+
+`{"zones": [...]}`: the acoustic zones (rooms, halls, caves with their reverb and doors), each as
+`define_acoustic_zone` takes it and `list_acoustic_zones` returns it: `name`, `preset`, `params`, `box` or `center`
+and `radius`, `portals` and `blend`. Loading a scene with this section replaces the zones. See [AUDIO.md](AUDIO.md).
 
 ## Writing a scene by hand
 

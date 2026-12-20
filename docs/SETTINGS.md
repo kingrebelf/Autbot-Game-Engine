@@ -154,6 +154,8 @@ These are personal taste. The player's choice is remembered.
 | `volume_effects` | 1 | 0 to 1 | Footsteps, chopping, falling trees, splashes. |
 | `volume_music` | 0.7 | 0 to 1 | Music played by games. |
 | `volume_ui` | 0.6 | 0 to 1 | Interface sounds. See [AUDIO.md](AUDIO.md). |
+| `volume_dialogue` | 1 | 0 to 1 | Characters speaking and narration. |
+| `volume_vehicles` | 0.9 | 0 to 1 | Vehicle engines. |
 
 What the rendering settings do is explained in [RENDERING.md](RENDERING.md).
 

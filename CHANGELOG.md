@@ -47,6 +47,57 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Blend shapes (glTF morph targets): clips that animate them play, and `set_morph_weights {id, weights:
   {"smile": 1}}` sets them by hand (facial expressions); `list_animations` and `animation_state` list them.
 
+### Cinematics and a voice director
+- Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
+  field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
+  following and aiming at entities; a cut track with cuts, dissolves, fades to black and whip pans; actors with
+  movement, animation clips, look-at, expression and viseme curves; dialogue with timed, wrapped subtitles;
+  light, environment (time of day, fog, cloud, rain, snow, wind, weather), music, sound and event tracks; markers.
+- Playback takes the camera and gives it back, with pause, scrubbing, frame steps, rate, loop, letterbox and
+  an editor timeline strip; Esc, Enter or pad east skips (new action `skip_cutscene`). Events
+  `cutscene_started`, `cutscene_line`, `cutscene_cut`, `cutscene_marker`, `cutscene_finished`. Scripts:
+  `play_cutscene(name)`, `cutscene_playing()`. Console: `cutscene play|stop|pause|skip|list`. Scenes carry
+  their cutscenes.
+- `create_cutscene` builds a cutscene from a shot list with standard framings.
+- Voice director: voice profiles (`voices/<name>.json`), performance direction and seeded takes, English
+  text to phonemes, timing from pace, stress, punctuation, emphasis and emotion, visemes with coarticulation,
+  a procedural formant voice, alignment of recorded takes, an optional external TTS (`AUTBOT_TTS_COMMAND`).
+  Changing a line re-times it and ripples the rest of the sequence.
+- 26 new tools (`cutscene_*`, `create_cutscene`, `voice_profile_*`, `dialogue_line_set`, `direct_performance`,
+  `select_take`, `dialogue_preview`, `generate_facial_animation`, `export_dialogue_wav`). A demo scene,
+  `cinematics/lighthouse.json`, with the voices of Ruth and June. See docs/CINEMATICS.md.
+
+### Audio engine: 3D sound, rooms, dialogue, music, engines, footsteps
+- **3D voices:** sounds placed at a position or carried by an entity follow it every frame: distance attenuation
+  with per-sound `min_distance`, `max_distance` and `rolloff`, equal-power panning, Doppler from the relative
+  velocity (the voice is read at a fractional rate), air absorption, and occlusion by terrain and walls (a low-pass
+  and a dip in level).
+- **Rooms and doors:** `define_acoustic_zone` (box or sphere, a reverb preset or parameters, doors), `set_portal`,
+  `list_acoustic_zones`, `remove_acoustic_zone`. Sounds from another zone come through the nearest open door and
+  are muffled by closed ones. Zones are saved with scenes (`acoustics`).
+- **Reverb that follows you:** a Freeverb-style reverb on a send bus glides between 12 presets (`outdoor_open`,
+  `forest`, `street_canyon`, `small_room`, `bathroom`, `hall`, `cathedral`, `cave`, `tunnel`, `garage`,
+  `car_interior`, `underwater`); outdoors it picks forest, street canyon or open from the surroundings.
+- **Mixing:** new `dialogue` and `vehicles` buses and a reverb return; `set_mix` / `get_mix` with per-bus volume,
+  mute, solo, low-pass and a sidechain ducking matrix (dialogue ducks music 9 dB, ambience 6, effects 4, vehicles 5
+  by default). New settings `volume_dialogue` and `volume_vehicles`.
+- **Dialogue:** `play_dialogue` with speaker, priority 0..10 and a policy (interrupt, queue, drop), at most N lines
+  at once, placed or not; a synthesised `babble` voice for tests. Rust API for cinematics: `play_dialogue`,
+  `dialogue_playing`, `dialogue_status`, `stop_dialogue`.
+- **Adaptive music:** `set_music`, `music_stinger`, `music_state`. A procedural score in a key with pad, bass,
+  percussion and arpeggio layers brought in by intensity, eight states with their own progressions and tempos,
+  changes on the bar line, stingers on the beat, optional `.wav` stems. Off unless a game turns it on.
+- **Vehicle engines:** every vehicle near the listener has a synthesised engine (inline-4, V6, V8, flat-six, V12 or
+  electric) following its rpm, throttle and gear changes, with exhaust pops, turbo whistle and blow-off;
+  `vehicle_sound`, and `set_engine_sound` for code.
+- **Footsteps:** 15 surfaces (grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow,
+  mud, water, leaves) and 5 shoes (barefoot, sneaker, boot, heel, dress shoe). The player's follow the ground,
+  snow cover and the entity stood on; `set_footsteps`; entities use `data.shoe`; `set_anim_sounds` plays sounds at
+  animation clip times (foot contacts).
+- `audio_state` reports all of it in numbers (per-bus meters and ducking, placed voices with Doppler, low-pass and
+  doors, reverb, dialogue lines, music bar and beat, engines). Console: `music`, `mix`, `shoe`.
+- Figures in `docs/images/audio/`, rendered by `cargo test audio_figures -- --ignored`.
+
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
   metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,
@@ -69,6 +120,80 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+
+### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
+- Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player
+  at the console): the tool, its author (`_agent`, accepted by every tool), its workspace (`_workspace`), its
+  transaction and each changed thing before and after (entities by id, terrain edits, global scripts, settings,
+  and the star system and felled trees for the tools that change them). `history` lists it; the event `changed`
+  reports each new change.
+- `undo` / `redo`, also Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) in the game window and `undo` / `redo` / `history` at
+  the console. A batch is one step; deleted entities come back with their ids; a loaded scene can be undone.
+- Transactions: `begin_transaction`, `commit_transaction` (undoes as one step), `abort_transaction`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's; conflicts with later edits by others are listed (`partial`, `force`).
+- Workspaces: `workspace_create`, `workspace_claim`, `workspace_release`, `workspace_list`, `workspace_merge`. A
+  claimed region refuses edits by other authors. `journal_config` sets the limits (500 changes, 256 MB).
+  Guide: [docs/EDITING.md](docs/EDITING.md).
+
+### Scene editing: hierarchy, selection, prefabs, hot reload
+- Entities can have a parent (`set_parent`); children follow wherever the parent moves, whether a tool, a script
+  or physics moves it. `hierarchy` shows the tree compactly even for 16,000 entities. Deleting a parent hands its
+  children to the grandparent, or deletes them with `children: "delete"`.
+- A selection shared by the Studio UI and agents (`select`, `get_selection`, event `selection_changed`), and
+  `transform_entities`: move, turn and scale like a gizmo, around the centre, each origin or a point, in world or
+  local space, with snapping. `duplicate_entities` copies with children.
+- Prefabs: `create_prefab` saves entities to `prefabs/<name>.json`, `spawn_prefab` places them (turned, scaled,
+  on the ground), `list_prefabs`, and `update_prefab` pushes changes to every instance while keeping what an
+  instance changed itself.
+- Hot reload: glTF models (and their textures), `.rhai` script files, prefab files and a watched scene reload when
+  they change on disk, without a restart (`hot_reload`, event `hot_reloaded`). See docs/SCENE_EDITING.md.
+
+### Physically correct placement and a world validator
+- `place_on_surface` puts an object where it physically belongs, by a rule for its kind: a cup on the table top under
+  the point, a chair on the floor turned to face open space, a vending machine with 1 m free in front, a hanging
+  lamp under the ceiling, a telephone flat on a wall, a car with all four tyres on the ground and its body fitted to
+  the slope. It can spawn and place in one call and reports what holds the object up.
+- The rules are data (`rules/placement.json`, `placement_rules`): supports (floor, horizontal surface, wall,
+  ceiling, terrain, pavement, wheels), clearances, tilt and sink limits, chosen by name, mesh, tags or
+  `data.placement`. `entity_bounds` gives world boxes from primitive and glTF / building-kit mesh bounds.
+- `validate_world` finds floating, buried and intersecting objects, unsupported ones (centre of mass off the
+  support), the wrong kind of support, tilted upright things, blocked clearances, unreachable doors, buildings and
+  walls without foundations, things under water, broken transforms and lights hanging from nothing, including in
+  architect towns. 16,000 entities take well under a second. `fix_world` drops, lifts, nudges apart, turns, adds
+  plinths and lists what it could not fix. See [docs/PLACEMENT.md](docs/PLACEMENT.md).
+
+### Build captures and regression checks
+- `capture_build` renders fixed views of the scene and profiles them into `builds/<label>/` with the git commit,
+  settings and entity counts; `compare_builds` reports per-view SSIM, RMSE, changed pixels, a diff heatmap and
+  frame-time changes and flags regressions; `list_builds`. See [docs/BUILDS.md](docs/BUILDS.md).
+
+### Asset Manager: index, search and import your asset library
+- `asset_roots` adds library folders, including mapped drives and `\\server\share` paths (allowed only inside roots
+  you configure). `index_assets` indexes them in a background thread, incrementally (size and modified time), with
+  content hashes, mesh statistics (triangles, bounds, detected units and up axis, bones, clips), texture resolution
+  and PBR role, WAV duration, tags and licences. 100,000 assets load in about 0.2 s.
+- `search_assets` searches by meaning offline: stemming, a concept table of synonyms, era, condition and region
+  words, BM25 ranking, grouped results for comma-separated shopping lists, `why` for every hit, `like` for similar
+  assets and filters (triangles, skeleton, licence, size). Optional embeddings from an OpenAI-compatible endpoint
+  such as llama-server.
+- `import_asset` copies glTF/GLB, converts OBJ, and converts FBX, USD and .blend through Blender when installed;
+  fixes centimetres and Z-up, describes materials neutrally, can compress textures to BC7/BC5 DDS with mipmaps,
+  and writes an `.asset.json` sidecar. `generate_lods` (meshoptimizer), `generate_collision` (box, convex hull,
+  V-HACD decomposition, trimesh), `asset_thumbnail` (software-rendered PNG), `find_duplicates`, `check_skeleton`
+  (Mixamo, UE5/Quaternius, Rigify) and `asset_license` complete it. See docs/ASSETS.md.
+- New dependencies: `meshopt` (meshoptimizer), `xxhash-rust`; `image_dds` gains its `encode` feature.
+
+### Autbot Studio, the visual editor
+- F1 in the game window (or `autbot studio`, `--studio`, the console command `studio`) opens Autbot Studio over the
+  live world: a scene tree with search and drag to re-parent, an inspector for every entity field (with the Rhai
+  script linted as you type), move/rotate/scale gizmos with world/local axes and snapping, click and box selection,
+  an asset browser to drag models into the view, a terrain brush, time and weather sliders, console, history and
+  validation tabs, play-in-editor, a physics preview that puts things back, collider and bounds overlays, and a
+  top-down second view. Every edit is an ordinary tool call, so it is journaled like an agent's.
+- New agent tools `studio` and `studio_state` open, drive and read the editor (131 tools).
+- The controls screen moved to H only; F1 now opens the editor.
+- Panels are drawn with egui 0.38 (`egui`, `egui-wgpu`, `egui-winit`). See docs/STUDIO.md.
 
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the

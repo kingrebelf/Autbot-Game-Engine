@@ -63,7 +63,8 @@ those choices instead of fullscreen and `auto`. Delete the file to start fresh. 
 | Mouse wheel | flying speed |
 | `F` | fly on / off |
 | `N` | noclip on / off |
-| `F1` or `H` | the controls screen |
+| `F1` | Autbot Studio, the visual editor (see [STUDIO.md](STUDIO.md)) |
+| `H` | the controls screen |
 | `Esc` | menu: quality, resolution, fullscreen, time of day, field of view, quit |
 | `F2` | screenshot into the `screenshots` folder |
 | `F3` | statistics display (HUD) on / off |

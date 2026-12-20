@@ -78,6 +78,14 @@ pub struct Entity {
     /// A lamp, torch or other light carried by the entity (see lights.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<crate::lights::EntityLight>,
+    /// Id of the parent entity (0 = none). Position, rotation and scale stay world values; the child keeps its
+    /// offset from the parent and follows it (see sceneedit/xform.rs).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub parent: u32,
+}
+
+fn is_zero_u32(x: &u32) -> bool {
+    *x == 0
 }
 
 fn is_one(x: &f32) -> bool {
@@ -127,6 +135,7 @@ impl Default for Entity {
             foot_ik: false,
             animation_source: String::new(),
             light: None,
+            parent: 0,
         }
     }
 }
@@ -501,7 +510,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()) };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()), parent: 4 };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

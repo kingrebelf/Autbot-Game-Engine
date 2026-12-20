@@ -98,13 +98,17 @@ flowchart TB
 | `src/main.rs` | 1,310 | Command line, run modes, the window and input handling, settings file. |
 | `src/engine.rs` | 2,310 | `Engine`: owns everything, runs `update`, builds the per-frame data, implements the console commands and the core tools. |
 | `src/tools.rs` | 930 | The tool registry: names, parameters, validation, descriptions. Everything an agent can call is listed here once. |
+| `src/studio/` | 3811 | Autbot Studio, the visual editor: egui panels over the engine view, picking, gizmos, inspector; every edit is a tool call (docs/STUDIO.md). |
 | `src/agent.rs` | 1,820 | Agent tools built on the core: queries and bulk edits, batch, raycast, site search, camera paths, stepping and play-tests, recording, events, profiling, linting, scene diff. |
+| `src/editor/` | 2,300 | Change journal: every mutating tool call recorded with author, workspace and before/after; undo/redo, transactions, rollback, workspaces with region claims. Hooked into `tools::call`. See [EDITING.md](EDITING.md). |
 | `src/api.rs` | 480 | HTTP server threads, request envelope and error codes, the blocking client used by `call` and `mcp`. |
 | `src/mcp.rs` | 440 | MCP server on stdio. |
 | `src/ui.rs` | 420 | The controls screen and the `Esc` menu. |
 | `src/universe.rs` | 1,200 | Universe > Galaxy > StarSystem > Body; the simulation clock's geometry: Kepler orbits, rotations, frames, spheres of influence, bulk properties from any two values, gravity and tide, sun direction, phases and eclipses. |
 | `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
 | `src/animgraph/` | 2,400 | Animation graphs: the JSON definition and its checks (`def.rs`), the runtime of state machines, blend spaces, layers, root motion and events (`eval.rs`), the tools and script functions (`mod.rs`). Each frame it writes an animated entity's local pose to `anim::Inst::pose`, which skinning reads. See [ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md). |
+| `src/placement.rs`, `src/validate.rs` | 2,800 | Entity bounds (oriented boxes from primitives and mesh bounds), the placement rule table (`rules/placement.json`), a spatial grid of entity boxes with ray casts, the resting-pose solver (`place_on_surface`), the world validator and its fixes (`validate_world`, `fix_world`). Pure over a `Ground` trait, so unit-tested without the engine. See [PLACEMENT.md](PLACEMENT.md). |
+| `src/builds.rs` | 560 | Build captures (views and frame times in `builds/<label>/`) and comparisons: RMSE, SSIM, diff heatmaps, frame-time regressions. See [BUILDS.md](BUILDS.md). |
 | `src/destruction.rs` | 1,220 | Destruction profiles, the wood toughness model, per-tree change records applied to generated tiles (`Forest::edits`), felling physics, loose slots for falling trees, the destruction tools, console commands and saves. See [DESTRUCTION.md](DESTRUCTION.md). |
 | `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
 | `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |
@@ -121,6 +125,9 @@ flowchart TB
 | `src/perf.rs` | 300 | GPU timestamp queries per stage and CPU timings. |
 | `src/player.rs` | 720 | First-person controller on a sphere: walking, wading, swimming and diving, flying, free fall and orbit under the bodies' gravity, air and water drag. |
 | `src/scene.rs` | 410 | `Entity`, primitive meshes, glTF loader. |
+| `src/sceneedit/` | 2,100 | Scene editing tools (category `editor`): parent/child links that children follow (`xform.rs`), the shared selection, gizmo transforms, duplication, prefabs (`prefab.rs`), hot reload by polling file times (`hotreload.rs`). Runs each frame from `agent::tick`. See SCENE_EDITING.md. |
+
+| `src/assets/` | 4,900 | Asset Manager: library roots, the background index (`index.rs`), offline search (`search.rs`), import and licences (`import.rs`), LODs, collision, thumbnails, skeleton checks, glTF/OBJ/GLB helpers (`geom.rs`). See [ASSETS.md](ASSETS.md). |
 | `src/script.rs` | 870 | Rhai engine, script functions, the shared entity list. |
 | `src/settings.rs` | 660 | Settings with ranges and documentation, presets. |
 
@@ -277,6 +284,12 @@ shape and handler. Five things read it, so they cannot drift apart:
 
 The player's console (`Engine::exec`) is a separate, smaller command language; the `command` tool runs a
 console line.
+
+Every call goes through `tools::call`, which takes off the optional `_agent` and `_workspace` parameters,
+validates, and runs the tool through `editor::run_tool`. For a tool that changes the world (its `edits` flag, or
+its name: `spawn_*`, `set_*`, `edit_*`, `batch`...) the editor captures entity fingerprints, terrain edits,
+scripts and settings before and after the outermost call and records only what changed in the journal
+([EDITING.md](EDITING.md)). Nested calls (inside `batch`) belong to the outer call.
 
 ## Tests
 
