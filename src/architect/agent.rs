@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-const ENTITY_LIMIT: usize = crate::renderer::MAX_ENTS;
+/// Most entities a build may bring the world to: the world's own limit (a memory one; the renderer draws what is
+/// big enough on screen within `entity_budget`, so a big town no longer loses its far half).
+const ENTITY_LIMIT: usize = crate::script::MAX_SCRIPT_ENTITIES;
 
 struct EngineGround<'a>(&'a Engine);
 

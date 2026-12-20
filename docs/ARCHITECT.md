@@ -165,8 +165,8 @@ plan, with procedural materials in the entity shader, no texture files.
 Kit buildings are unit meshes scaled to the building's box, so colliders, navigation and mass read the entity's scale
 as before. Each kit entity keeps its recipe in `data.kit`; a saved scene rebuilds the meshes from it when it loads.
 Interiors (`plan_building`) are drawn as floors, walls with door and window openings, stairs tread by tread,
-railings, furniture and lights. The engine draws the nearest 16384 entities and builds at most that many; landmarks
-are drawn first and anything left out is listed under `built.skipped`.
+railings, furniture and lights. A build stops at the world's limit of 262,144 entities (or `max_entities`); landmarks
+are built first and anything left out is listed under `built.skipped`. The renderer draws what is big enough on screen.
 
 Building a settlement also makes room for it, as builders do: the forest is cleared over the built-up area and over
 groups of fields (terrain `clear` edits, keeping 32 of the 128 free for you), and the trees along roads and on

@@ -50,7 +50,7 @@ HTTP and over MCP stdio (about 190 calls per transport, 0 failures).
 | More than 128 terrain edits: the GPU used the first 128 and the CPU used all of them, so collision and visuals disagreed. | Edits stop at 128 with a clear error. (Since then the spatial edit grid lets the CPU and GPU both use every edit, up to 65,536: see TERRAIN_EDITS.md.) |
 | glTF: a short accessor or an index past the end panicked; node transforms were ignored so multi-part models collapsed to the origin. | Bounds are checked, node hierarchy is applied, file size and vertex count are capped, only triangle lists are accepted. |
 | Scripts: `spawn(...)` from the docs never worked because `spawn` is a reserved word in Rhai. | Works now (custom syntax), and `spawn_entity(...)` is an ordinary alias. |
-| Scripts could loop forever, spawn without limit or flood the console. | Operation, call-depth and size limits; 20,000 entities; log lines per frame capped. |
+| Scripts could loop forever, spawn without limit or flood the console. | Operation, call-depth and size limits; 262,144 entities; log lines per frame capped. |
 | Compiled-script cache and error table grew for the life of the process; a fixed script kept its old error. | Pruned as entities and scripts go away; errors clear on recompile. |
 | Console history and log grew without bound. | Capped. |
 | `tp nan`, `set fov inf` and similar were accepted. | Refused. |
@@ -71,7 +71,7 @@ HTTP and over MCP stdio (about 190 calls per transport, 0 failures).
 
 | Where | Problem |
 |---|---|
-| `src/renderer.rs:20`, `:993` | `MAX_ENTS` is 4096 and extra entities are silently not drawn. The API allows 20,000. Either grow the buffer or report the limit so `spawn_entity` can refuse. |
+| `src/renderer.rs:20`, `:993` | (Fixed: the instance buffer grows, entities are chosen by projected size within `entity_budget`, and `render.entities` reports what was left out; see PERFORMANCE.md.) `MAX_ENTS` was 4096 and extra entities were silently not drawn. |
 | `src/renderer.rs:18-19`, `:987-998` | Terrain nodes (8192) and HUD glyphs (16384) are also truncated silently. |
 | `src/renderer.rs:1203-1205` | Screenshot readback ignores the `map_async` result and then `.expect("map readback")`. A lost device during a screenshot panics the engine. Should return an error. |
 | `src/renderer.rs:918` | `add_entity_mesh` rebuilds the whole entity vertex and index buffers for every new mesh. Loading many glTF files is quadratic and the old data is never freed when meshes go away. |

@@ -274,9 +274,10 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
 ## Tips
 - Screenshots at 1280x720 are a good balance. Use `hud: true` to see FPS and statistics.
 - Trees stream in around the camera. `census` only counts tiles that are currently loaded.
-- Keep entity counts near the camera under about 16,000 (the renderer draws the nearest 16384, one instanced draw
-  per mesh); far away, world streaming keeps them in the store, so the whole world can hold far more. Vegetation is the instanced path that
-  scales to millions.
+- A world holds up to 262,144 entities. The renderer draws those big enough on screen (`entity_min_pixels`, 1.5 px;
+  small far props dissolve out), the largest first within `entity_budget` (131,072 a frame), one instanced draw per
+  mesh; `get_state` `render.entities` says what was kept and drawn. Far away, world streaming keeps entities in the
+  store, so only the cells near the camera count. Vegetation is the instanced path that scales to millions.
 - After moving the camera a long way, the view needs a moment to stream in. `screenshot` waits for you;
   `get_state` shows `streaming.pending_tiles`.
 - Paths: scenes must end in `.json`, images in `.png` or `.jpg`; network paths are refused. Folders are created.

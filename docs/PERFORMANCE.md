@@ -94,7 +94,8 @@ first second after start is not representative.
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
 | Water bed cache | The water's vertices read the ground under them (depth, river level and flow) in both of the water's passes. That is kept per water patch like the ground's vertices; the swell and surf, which move, are still worked out every frame. | `ground_cache` |
-| Entity culling | Entities (a town is thousands of building parts) are tested against the main view and each shadow cascade on the CPU; only those a view can see are drawn in it. | |
+| Entity selection | Entities smaller than a pixel and a half on screen are not drawn (they dissolve out just above that); past the budget the largest on screen are kept. | `entity_min_pixels`, `entity_budget` |
+| Entity culling | Entities (a town is thousands of building parts) are tested against the main view and each shadow cascade on the CPU; only those a view can see are drawn in it, and only casters big enough in a cascade go into it. | `entity_shadow_pixels`, `shadow_min_texels` |
 | Grass prep on the move only | The grass's tufts are stored against the world, so they are worked out again only when the camera enters another cell of the grass lattice. | `ground_cache` |
 | Terrain level of detail | Six quadtrees on the cube-sphere; patch size grows with distance. | |
 | Ground cache | The ground's shape is worked out in the vertex shader from the planet's recipe, which costs far more than drawing it. Each ground patch's finished vertices are kept on the GPU between frames; only new patches, and those the camera has moved against by a few percent of their distance, are worked out again. The main view and all four shadow maps read the same kept vertices. On a Tesla V100S at 2560x1440 `high` this took a cruise from 67 ms to 30 ms a frame with the same picture. | `ground_cache` |
@@ -154,3 +155,45 @@ Three things keep the start short:
   made together on all cores, the rest of the set in use on a background thread.
 - **Towns are built on all cores.** Clearing the trees from a town's ground and reading its height grid were most
   of the time a scene's `build` list took.
+
+## Entities at city scale
+
+The target is a city district: hundreds of buildings made of tens of thousands of kit parts, props and residents.
+`src/ent_draw.rs` holds the two pieces that make that drawable.
+
+**Selection by projected size.** The renderer used to draw the 16,384 entities nearest the camera, which spent the
+budget on the kerb stones beside you and dropped the tower across the river. Each instance now gets its projected
+diameter in pixels (its mesh's bounding radius, worked out when the mesh is added, times its largest scale, over its
+distance, against the camera's pixel size). Instances under `entity_min_pixels` (default 1.5) are left out. Between
+that and twice it they dissolve: `model[0].w` of the instance (unused by an affine matrix) carries how far, and
+`shaders/entity.wgsl` `fs_fade` leaves out that share of pixels with a dither that moves every frame, which TAA turns
+into a fade. The dissolving instances are drawn last with their own pipeline, so the discard does not cost the solid
+ones early depth testing. If more than `entity_budget` (default 131,072) are left, the largest are kept. The
+selection ignores view direction, so a building behind the camera still casts its shadow into view; each view then
+culls against its frustum. Skinned and soft-body meshes have no bound and are always drawn.
+
+**Shadow casters.** An entity goes into shadow cascade c only if it covers `shadow_min_texels` of that cascade's
+texels (the vegetation's rule; the far cascades' large texels make it stricter) and is at least
+`entity_shadow_pixels` (default 3) across on screen. Casters do not dissolve in the shadow pass (it has no fragment
+shader); a small caster's shadow appears or goes at once, at a size where it covers a texel or two.
+
+**Growable instance buffer.** The instance buffer starts at 16,384 and doubles (new buffer and bind group) when a
+frame hands over more, up to 1,048,576 instances (96 MiB) or less where the GPU's storage bindings are smaller.
+
+**Mesh arena.** All entity meshes share one vertex and one index buffer. Adding a mesh used to rebuild both from a
+CPU copy of everything (170 ms for one glTF with a 3,200-entity town loaded, on lavapipe; about a third of a second
+in the field), so meshes could not be added while playing. Now ranges are sub-allocated: a new mesh is written on its
+own, and a full buffer doubles with one GPU-side copy of its contents. Removed meshes return their ranges to free
+lists (best fit, neighbours merged, the top lowered); nothing moves, so ranges stay valid and there is no
+compaction. CPU skinning (`write_entity_vertices`) writes into its range on the GPU only; the GPU copy on growth keeps
+the latest pose. `render.entities.arena_bytes` gives bytes used and allocated.
+
+**Reading it.** `get_state` and `profile` report `render.entities`: `submitted`, `too_small`, `over_budget`,
+`selected`, `fading`, `shadow_casters`, `drawn` and `draws` (camera view), `drawn_shadow`, `draws_shadow`,
+`instance_capacity`, `instance_ceiling`, `arena_bytes`, `arena_grows`; `render.mesh_add_ms` and `mesh_add_max_ms`
+time mesh additions. The HUD shows an `entities` line.
+
+**For other passes.** The frame's list (`FrameData::entities`, solid then dissolving, grouped by mesh) comes with
+`entity_bounds` (radius, projected pixels, shadow cascades) in the same order. A pass with its own smaller budget,
+such as a ray-tracing TLAS, takes `ent_draw::largest_first(entity_bounds, n)`.
+

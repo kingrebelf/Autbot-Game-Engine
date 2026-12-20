@@ -1578,7 +1578,7 @@ impl Engine {
                     if rel.length() > 400_000.0 {
                         // (too far to draw; its light still counts, as before)
                         return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0 }, gpu: EntGpu::zeroed() }),
+                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
                             None => Quick::Skip,
                         };
                     }
@@ -1924,6 +1924,16 @@ impl Engine {
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
+        let cull = crate::culling::CullFrame::new(s, &shadow_plan);
+        // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
+        let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
+            mpp: globals.screen[3],
+            min_pixels: s.entity_min_pixels,
+            budget: s.entity_budget as usize,
+            shadow_texel: [cull.views[1].mpp_const, cull.views[2].mpp_const, cull.views[3].mpp_const],
+            shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
+            shadow_min_pixels: s.entity_shadow_pixels,
+        });
         FrameOwned {
             globals,
             main_vp: vp,
@@ -1939,7 +1949,9 @@ impl Engine {
             earth,
             tile_xf,
             tile_aux,
-            entities: renderer::order_entities(ents),
+            entities: entities.ents,
+            entity_bounds: entities.bounds,
+            entity_stats: entities.stats,
             particles,
             lights,
             glyphs,
@@ -1948,7 +1960,7 @@ impl Engine {
             grass_radius,
             lod_d: [s.lod0, s.lod1, s.lod2, tree_max],
             ground_d: self.forest.layer_radius(1),
-            cull: crate::culling::CullFrame::new(&self.settings, &shadow_plan),
+            cull,
             shadow_node_counts,
             shadow_node_first,
             rebase,
@@ -2167,6 +2179,10 @@ impl Engine {
         let st = &self.renderer.stats;
         lines.push(format!("drawn {}k inst {:.1}M tris  lods {:?}", st.veg_instances[0] / 1000, st.veg_triangles[0] as f32 / 1e6, st.tree_lod_instances.map(|n| n / 1000)));
         lines.push(format!("shadows {:?}k inst {:?}k tris", [1, 2, 3, 4].map(|v| st.veg_instances[v] / 1000), [1, 2, 3, 4].map(|v| st.veg_triangles[v] / 1000)));
+        let es = &st.entities;
+        if es.select.submitted > 0 {
+            lines.push(format!("entities {} of {} kept ({} small, {} over budget)  drawn {} in {} draws  shadows {:?}", es.select.selected, es.select.submitted, es.select.too_small, es.select.over_budget, es.drawn, es.draws, es.drawn_shadow));
+        }
         // per-stage timings, wrapped to the panel width
         for (tag, list) in [("gpu", self.renderer.perf.gpu_ms()), ("cpu", self.renderer.perf.cpu_ms())] {
             let mut line = String::from(tag);
@@ -4160,6 +4176,8 @@ pub struct FrameOwned {
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
+    pub entity_bounds: Vec<crate::ent_draw::EntBound>,
+    pub entity_stats: crate::ent_draw::SelectStats,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub glyphs: Vec<Glyph>,
@@ -4192,6 +4210,8 @@ impl FrameOwned {
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
+            entity_bounds: &self.entity_bounds,
+            entity_stats: self.entity_stats,
             particles: &self.particles,
             lights: &self.lights,
             glyphs: &self.glyphs,
@@ -4271,8 +4291,8 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
-Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),

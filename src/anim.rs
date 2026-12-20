@@ -665,7 +665,7 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("autbot_anim2_{}", std::process::id()));
         let m = load(&write_bar(&dir)).unwrap();
         let mut a = Anims::default();
-        let r = crate::renderer::MeshRange { first_index: 0, index_count: 12, base_vertex: 0 };
+        let r = crate::renderer::MeshRange { first_index: 0, index_count: 12, base_vertex: 0, radius: 1.0 };
         a.add(1, "bar", r);
         assert!(!a.advance(1, &m, "bend", 1.0, false, 0.6));
         assert!(!a.advance(1, &m, "bend", 1.0, false, 0.6));

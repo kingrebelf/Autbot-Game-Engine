@@ -903,7 +903,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
             .param(boolean("field_planes", "When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground)."))
             .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
-            .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
+            .param(int("max_entities", "Most entities to spawn when building (default: up to the world's limit of 262144).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
             .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}")
             .run(ar::plan_settlement),
@@ -922,7 +922,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("roof", "Put a flat roof on when building."))
             .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
             .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
-            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 16384.0))
+            .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
             .returns("{building, width, depth, floors, levels, stairs, validation, built?}")
             .run(ar::plan_building),
@@ -935,7 +935,7 @@ fn build() -> Vec<Tool> {
             .param(int("seed", "Variation seed (default 1).").min(0.0))
             .param(boolean("build", "Draw it in the world."))
             .param(string("name", "Tag suffix (default 'road')."))
-            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 16384.0))
+            .param(int("max_entities", "Most entities to spawn (default 2000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every centreline point).").choices(&["summary", "full"]))
             .returns("{class, alignment, length_m, steepest_pct, structures, bends, built?}")
             .run(ar::plan_road),

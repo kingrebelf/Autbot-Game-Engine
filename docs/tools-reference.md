@@ -830,7 +830,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
 | `field_planes` | boolean | no | When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground). |
 | `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
-| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
+| `max_entities` | integer | no | Most entities to spawn when building (default: up to the world's limit of 262144). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |
 
 Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}`
@@ -860,7 +860,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `roof` | boolean | no | Put a flat roof on when building. |
 | `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
-| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 16384. |
+| `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
 
 Returns: `{building, width, depth, floors, levels, stairs, validation, built?}`
@@ -884,7 +884,7 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
 | `build` | boolean | no | Draw it in the world. |
 | `name` | string | no | Tag suffix (default 'road'). |
-| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 16384. |
+| `max_entities` | integer | no | Most entities to spawn (default 2000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every centreline point). One of: summary, full. |
 
 Returns: `{class, alignment, length_m, steepest_pct, structures, bends, built?}`
