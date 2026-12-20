@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 170 tools. They are available three ways, with the same names and
+You control a running game engine through 231 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -57,6 +57,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
   copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
   `delete_entities` work on filters.
+- **Editing like an editor (Autbot Studio uses the same tools):** `set_parent {ids, parent}` makes children
+  that follow their parent wherever it moves (positions stay world values); `hierarchy {filter?, depth?}` shows
+  the tree. `select {ids | filter | add | remove | clear}` sets the selection shared with the Studio UI;
+  `get_selection` gives bounds and pivot. `transform_entities {translate?, rotate?, scale?, pivot, space, snap}`
+  acts on the selection (or `ids`) like a gizmo; `duplicate_entities {offset}` copies with children.
+  `create_prefab {name}` saves the selection to `prefabs/<name>.json`, `spawn_prefab {name, position, rotation?,
+  scale?, snap_to_ground?}` places it, `update_prefab {name, from?}` pushes changes to every instance (instance
+  overrides kept), `list_prefabs`. Models, `.rhai` files named by `data.script_file` and prefab files reload
+  when they change on disk (`hot_reload`, event `hot_reloaded`). `delete_entity {id, children: "delete"}` removes
+  a subtree. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
 - **Check your work:** `multi_view` photographs a spot from several sides. `scene_snapshot` then `scene_diff`
   shows exactly what changed.
 - **Behaviour:** Rhai scripts. An entity's `script` can define `fn init()` and `fn update(dt)`; the constant `ID`
@@ -99,7 +109,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   Textured models keep their colours. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
-  sun at 1 m. Fires and explosions light their surroundings. Up to 64 per frame, no shadows. `list_lights`,
+  sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered), no shadows. `list_lights`,
   `light_presets`. Scripts: `light_on`, `set_light`, `set_light_color`. See [docs/LIGHTS.md](docs/LIGHTS.md).
 - **Particles:** `spawn_particles {preset, position | entity, style?}` starts smoke, fire, campfire, sparks, dust, steam,
   splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
@@ -121,6 +131,47 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
   game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
+
+## Undo, transactions and working beside other agents
+- Every tool call that changes the world is journaled. Pass `_agent: "your-name"` on every call (any tool accepts
+  it, and `_workspace`) so your changes carry your name. `history {limit?, author?, seq?}` lists changes.
+- `undo {steps?}` / `redo {steps?}` take back the last call, a whole `batch` or a whole committed transaction
+  (deleted entities return with their ids; terrain edits, scripts, settings and loaded scenes too).
+  `undo {author}` undoes only your last step and refuses if someone else changed the same things since.
+- `begin_transaction {name}` ... `commit_transaction` makes many calls one undo step; `abort_transaction`
+  reverts them all. One open transaction per `_agent`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's. On conflicts (someone later edited the same entity, terrain edit, script or setting) nothing
+  changes and the conflicts are listed: retry with `partial: true` or `force: true`.
+- `workspace_create {name, region: {x, z, radius} | {min, max}, claim: true}` claims an area: edits there by other
+  authors are refused unless they pass `_workspace: name`. `workspace_list`, `workspace_claim`,
+  `workspace_release`, `workspace_merge` (accept the work). Event `changed` reports each journal change.
+- Not journaled: camera, input, UI widgets, sounds, particles, vehicles, nav data. Guide: [docs/EDITING.md](docs/EDITING.md).
+
+## Asset library (Asset Manager)
+- `asset_roots {add, name?, licence?}` adds a library folder: local, a mapped drive or a `\\server\share` (network
+  paths are allowed only inside roots the person configured). `index_assets {}` indexes them in the background
+  (incremental; `asset_info {}` shows progress). Nothing here changes the world.
+- `search_assets {query}` finds assets by meaning offline (stemming, synonyms such as shop = store, cooler = fridge,
+  car = sedan, era and condition words, BM25). Split a shopping list with commas: each clause gets its own `groups`
+  entry and shares style words such as "weathered American". Every result has `why`. `like: path` finds similar ones;
+  `filters: {max_tris, has_skeleton, licence, max_size...}` narrows. `find_duplicates` lists exact and near copies.
+- `import_asset {path, generate: {lods: true, collision: "convex", thumbnail: true}}` copies or converts (OBJ to GLB;
+  FBX/USD/.blend through Blender) into `assets/imported/<name>/`, fixes centimetres and Z-up, writes an
+  `.asset.json` sidecar, and returns a `mesh` path for `spawn_entity`. Check `units_reason`; pass `scale`, `units`
+  or `up_axis` if the guess is wrong.
+- Also: `generate_lods`, `generate_collision {kind: box|convex|convex_decomp|trimesh}`, `asset_thumbnail` (an image),
+  `asset_info {path}`, `asset_license {path, set?}` (check before shipping), `check_skeleton {a, b}` (Mixamo, UE5/Quaternius,
+  Rigify bone mapping for retargeting). See [docs/ASSETS.md](docs/ASSETS.md).
+
+## The visual editor (Autbot Studio)
+- A person may be editing in **Autbot Studio** (F1 in the game window; `autbot studio`). Its every edit is an ordinary
+  tool call, so your changes and theirs go through the same tools and the editor shows yours live.
+- `studio {open?, play?, select?, frame?, gizmo?, space?, snap?, grid?, colliders?, bounds?, top_view?, physics_preview?,
+  panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
+  the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
+  overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
@@ -163,8 +214,32 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   words; `rules` overrides any rule field. Every plan is validated and anything that breaks a rule is dropped.
 - `plan_building {building, build: true}` plans one interior to the era's codes (doors, stairs with landings and
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
+- `plan_city {build: true}` (or `districts: [{kind, wealth?, population?}]`, `describe`) builds a city of districts
+  with their own identities (downtown, residential by wealth, shopping, industrial, waterfront, parks, construction,
+  rural, airport) joined by arterials; each district is the plan `<city>/<district>`, `clear_city` removes it all.
+  Every building site has `district` and `jobs`. `city_lod` sets the distance tiers: block proxies far away,
+  furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+
+## Placement, validation and build checks
+- **Put things where they belong:** `place_on_surface {id | mesh + spawn, near: [x,y,z] | on: id | ray: {origin, dir}}`
+  rests an object by its placement rule: cups on a table top, chairs on the floor turned to open space, vending
+  machines with 1 m free in front, lamps hanging under a ceiling, telephones on a wall, vehicles with all four tyres
+  down and the body on the slope. `near` is a point at or a little above the surface wanted. It moves the entity
+  (snap_to_ground off) and reports the support, contacts and clearances. Prefer it to hand-computing heights.
+- **Rules:** `placement_rules` lists the table (support kinds floor, horizontal_surface, wall, ceiling, terrain,
+  pavement, wheels; clearances; tilt and sink limits; keywords). An entity's rule comes from `data.placement`
+  (`"telephone"` or `{rule, cord_length, allow_overlap, underwater, ignore}`), a `placement:<rule>` tag, or keywords in
+  its name, mesh file and tags. `placement_rules {set: {...}}` adds one. `entity_bounds {ids}` gives world boxes.
+- **Check the world:** `validate_world {region?: {x, z, radius}, ids?, checks?}` lists issues (floating, buried,
+  in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation,
+  under_water, bad_transform, light_unattached) with a message and a suggestion; `fix_world {issues | region | ids |
+  all, kinds?, dry_run?}` drops, lifts, nudges, turns and adds plinths, and lists what it could not fix. Run it after
+  building something. Architect towns are checked too (their plan doors).
+- **Builds:** `capture_build {label}` saves views and frame times in `builds/<label>/`; capture the next one with
+  `views_from` and run `compare_builds {a, b}` for SSIM, RMSE, heatmaps and slowdowns; `list_builds`.
+  See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
 
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),
@@ -180,7 +255,23 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **NPCs:** `spawn_npc {count, profile, wander | goto | patrol | schedule | follow}` or `npc_behave {id | tag, ...}`
   on any entity; `npc_state` shows progress; events `npc_arrived`, `npc_failed`. Scripts: `npc_goto`,
   `npc_goto_place`, `npc_wander`, `npc_follow`, `npc_patrol`, `npc_stop`, `npc_state`, `find_path`.
+- NPCs step aside early for each other, for the player and for vehicles (predictive avoidance).
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
+
+## Population (residents of towns and cities)
+- `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
+  friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
+  days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
+- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
+  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
+- `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
+  by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.
+  `reputation` is what they think of the player, per district; friends gossip.
+- City events: `city_events`, `trigger_event {kind}` (argument, performance, match, celebration, fireworks, closure,
+  construction, accident, fire); emergencies bring on-duty police, paramedics and firefighters. Events
+  `crowd_reaction`, `witness_report`, `emergency_response`, `city_event_started`, `city_event_ended`.
+- Details: [docs/POPULATION.md](docs/POPULATION.md).
 
 ## Destruction (trees you can chop)
 - What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),

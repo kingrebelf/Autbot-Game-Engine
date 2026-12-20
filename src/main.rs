@@ -2,6 +2,7 @@
 
 mod raytrace;
 mod pbr;
+mod texcodec;
 mod agent;
 mod uikit;
 mod arches;
@@ -24,12 +25,15 @@ mod perf;
 mod physics;
 mod player;
 mod postfx;
+mod denoise;
+mod dlss;
 mod biomes;
 mod procgen;
 mod stamp_grid;
 mod shape;
 mod renderer;
 mod scene;
+mod sceneedit;
 mod script;
 mod settings;
 mod splash;
@@ -52,7 +56,9 @@ mod universe;
 mod nav;
 mod maps;
 mod navmap_api;
+mod population;
 mod destruction;
+mod editor;
 mod earth;
 mod savegame;
 mod input;
@@ -69,10 +75,15 @@ mod package;
 mod game_ui;
 mod rigid;
 mod anim;
+mod assets;
 mod vehicle;
 mod particles;
 mod lights;
 mod prompts;
+mod placement;
+mod validate;
+mod builds;
+mod studio;
 mod cinematic;
 
 use engine::Engine;
@@ -100,11 +111,12 @@ PLAY
   Without a terminal: double-click \"Play Autbot.bat\" (Windows) or
   \"Play Autbot.command\" (macOS), or run ./play.sh (Linux and macOS).
 
-  In the game: WASD + mouse to move and look, F1 or H for all controls,
-  Esc for the menu (quality, resolution, time of day, quit), ` or T for the console.
+  In the game: WASD + mouse to move and look, H for all controls, F1 for Autbot Studio
+  (the visual editor), Esc for the menu (quality, resolution, time of day, quit), ` or T for the console.
 
 COMMANDS
   play                 window + agent API (default when no command is given)
+  studio               the same with Autbot Studio, the visual editor, open (or: --studio)
   headless             no window; agents render on demand through the API
   mcp [--headless]     MCP server on stdio for Claude Code, Codex and other MCP clients
                        (starts an engine if none is running; other flags are passed to it)
@@ -131,6 +143,7 @@ OPTIONS
                            at this second, for frame sequences of things that move
   --settings <file.json>   settings file (default autbot_settings.json)
   --no-help                do not show the controls screen at startup
+  --studio                 open Autbot Studio (the visual editor) when the window opens
   --no-audio               no sound (headless engines compute sound without playing it)
   --game <dir>             run the game in this folder (its game.json); a packaged game
                            runs by itself because game.json sits beside the executable
@@ -195,8 +208,8 @@ pub struct Opts {
     pub speed: Option<f32>,
 }
 
-pub const COMMANDS: &[&str] = &["play", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
+pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -289,6 +302,11 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--windowed" => o.windowed = true,
             "--no-api" => o.no_api = true,
             "--no-help" => o.no_help = true,
+            "--studio" => {
+                if o.command == "play" {
+                    o.command = "studio".into();
+                }
+            }
             "--no-audio" => o.no_audio = true,
             "--game" => o.game = Some(value(args, &mut i, a)?),
             "--exe" => {
@@ -455,7 +473,9 @@ fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Re
 }
 
 fn new_instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+    let desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    // (with the `dlss` feature, on Vulkan: an instance carrying the extensions DLSS needs)
+    dlss::new_instance(&desc).unwrap_or_else(|| wgpu::Instance::new(desc))
 }
 
 struct Boot {
@@ -601,6 +621,7 @@ fn run_shot(o: Opts) -> Result<(), String> {
     if crate::pbr::supported() {
         let (n, on_gpu, bytes, largest) = crate::pbr::lib().report();
         println!("textures: {n} registered, {on_gpu} on the GPU, {} MB, largest {largest} px", bytes >> 20);
+        println!("texture streaming: {:?}", crate::pbr::lib().stream_stats());
     }
     if let Some(parent) = std::path::Path::new(&o.out).parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
@@ -781,6 +802,10 @@ struct WinState {
     /// Until the world has fully loaded (towns built, vegetation streamed in, frames steady), the splash
     /// holds its logo and shows a progress bar.
     loading: Option<splash::LoadProgress>,
+    /// Autbot Studio's egui layer, made when the editor first opens.
+    studio: Option<studio::host::Host>,
+    /// (open, playing in the editor) last frame, to grab or free the cursor when it changes.
+    studio_was: (bool, bool),
 }
 
 struct App {
@@ -814,7 +839,7 @@ impl WinState {
     /// Read the gamepads, work out the input actions and act on the ones just pressed.
     fn update_input(&mut self, el: &ActiveEventLoop) {
         self.poll_gamepads();
-        let playing = self.splash.is_none() && !self.engine.console.open && !self.engine.ui.captures_input();
+        let playing = self.splash.is_none() && !self.engine.console.open && !self.engine.ui.captures_input() && !studio::active(&self.engine);
         if !playing {
             self.engine.input_raw.clear();
         }
@@ -1042,7 +1067,7 @@ impl WinState {
             self.surface.configure(&self.engine.renderer.device, &self.config);
         }
         // overlays need the cursor; playing needs it captured
-        let overlay = self.engine.ui.captures_input();
+        let overlay = self.engine.ui.captures_input() || studio::active(&self.engine);
         if overlay && self.captured {
             self.set_capture(false);
         }
@@ -1054,7 +1079,7 @@ impl WinState {
     /// Run a console command typed or triggered by the player; remember setting changes.
     fn player_command(&mut self, line: &str) {
         let before = self.engine.settings.user_subset();
-        match self.engine.exec(line) {
+        match crate::editor::player_command(&mut self.engine, line) {
             Ok(s) if !s.is_empty() => self.engine.console.print(s),
             Err(e) => self.engine.console.print(format!("error: {e}")),
             _ => {}
@@ -1076,6 +1101,34 @@ impl WinState {
         self.last = now;
         self.engine.update(dt);
         self.run_ui_actions();
+    }
+
+    /// Autbot Studio for this frame: follow it opening, closing and play-in-editor (the cursor), and run its panels.
+    fn studio_frame(&mut self) {
+        let now = (self.engine.studio.open, self.engine.studio.play);
+        if now != self.studio_was {
+            let active = now.0 && !now.1;
+            if let Some(h) = self.studio.as_mut() {
+                h.release(&self.window);
+            }
+            if active {
+                self.engine.console.open = false;
+                self.engine.ui.help_open = false;
+                self.set_capture(false);
+            } else if self.splash.is_none() && !self.engine.ui.captures_input() {
+                self.set_capture(true);
+            }
+            self.studio_was = now;
+        }
+        if !studio::active(&self.engine) || self.splash.is_some() {
+            return;
+        }
+        if self.studio.is_none() {
+            self.studio = Some(studio::host::Host::new(&self.window, &self.engine.renderer.device, self.config.format));
+        }
+        if let Some(h) = self.studio.as_mut() {
+            h.run(&mut self.engine, &self.window);
+        }
     }
 
     fn close_overlays_and_play(&mut self) {
@@ -1203,7 +1256,14 @@ impl App {
             port,
             splash: Some(splash),
             loading: Some(loading),
+            studio: None,
+            studio_was: (false, false),
         };
+        st.engine.studio.window = true;
+        if o.command == "studio" {
+            studio::set_open(&mut st.engine, true);
+            st.engine.ui.help_open = false;
+        }
         // the controls screen needs the cursor free; otherwise start playing right away
         let play = !st.engine.ui.help_open;
         st.set_capture(play);
@@ -1314,6 +1374,21 @@ impl App {
             }
             return;
         }
+        // --- Autbot Studio: F1 opens it; while playing in the editor, Esc or F1 goes back to the editor
+        if st.engine.studio.play && matches!(code, KeyCode::Escape | KeyCode::F1) {
+            if pressed && !repeat {
+                st.engine.input_raw.clear();
+                studio::set_play(&mut st.engine, false);
+            }
+            return;
+        }
+        if code == KeyCode::F1 {
+            if pressed && !repeat {
+                st.engine.input_raw.clear();
+                studio::set_open(&mut st.engine, true);
+            }
+            return;
+        }
         // --- playing: Esc always opens the menu; every other key is a source for the input map
         if code == KeyCode::Escape {
             // a cutscene takes Esc first: it skips the cutscene instead of opening the menu
@@ -1326,6 +1401,13 @@ impl App {
                 st.engine.input_raw.clear();
                 st.set_capture(false);
             }
+            return;
+        }
+        // Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo (the change journal, editor/mod.rs)
+        let held = |k: &str| st.engine.input_raw.held.contains_key(k);
+        if pressed && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && (held("key:controlleft") || held("key:controlright")) {
+            let shift = held("key:shiftleft") || held("key:shiftright");
+            crate::editor::keyboard(&mut st.engine, code == KeyCode::KeyY || shift);
             return;
         }
         let src = format!("key:{}", format!("{code:?}").to_ascii_lowercase());
@@ -1353,6 +1435,7 @@ impl App {
         if yaw != 0.0 || pitch != 0.0 {
             st.engine.player.turn(yaw, pitch);
         }
+        st.studio_frame();
         st.engine.update(dt);
         if let Some(load) = st.loading.as_mut() {
             // nobody sees the world yet: stream it in faster than during play
@@ -1407,6 +1490,11 @@ impl App {
         }
         // the world renders (and streams in) under the splash, which then fades off it
         st.engine.render_to(&view, w, h);
+        if studio::active(&st.engine)
+            && let Some(host) = st.studio.as_mut()
+        {
+            host.paint(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h);
+        }
         if let Some(s) = &st.splash {
             s.draw(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h, true);
         }
@@ -1438,6 +1526,13 @@ impl ApplicationHandler for App {
             st.engine.input_map.note_mouse(delta.0, delta.1);
         }
         if let DeviceEvent::MouseMotion { delta } = event
+            && studio::active(&st.engine)
+            && let Some(h) = st.studio.as_mut()
+        {
+            h.on_mouse_motion(delta);
+            return;
+        }
+        if let DeviceEvent::MouseMotion { delta } = event
             && st.splash.is_none()
             && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let m = &st.engine.input_map.cfg;
@@ -1449,6 +1544,24 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(st) = self.state.as_mut() else { return };
+        // Autbot Studio takes the mouse and keyboard while it is open (not while playing in the editor)
+        if st.splash.is_none() && studio::active(&st.engine) && !st.engine.console.open {
+            if let Some(h) = st.studio.as_mut() {
+                h.on_window_event(&st.window, &event);
+            }
+            match &event {
+                WindowEvent::KeyboardInput { event: k, .. } => {
+                    // F1 closes the editor (unless a text field has the keyboard)
+                    let typing = st.studio.as_ref().is_some_and(|h| h.typing());
+                    if k.state == ElementState::Pressed && !k.repeat && k.physical_key == PhysicalKey::Code(KeyCode::F1) && !typing {
+                        studio::set_open(&mut st.engine, false);
+                    }
+                    return;
+                }
+                WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. } => return,
+                _ => {}
+            }
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => st.resize(size.width, size.height),
@@ -1604,7 +1717,7 @@ fn install_panic_hook() {
 }
 
 fn run(mut o: Opts) -> Result<(), String> {
-    if matches!(o.command.as_str(), "play" | "headless")
+    if matches!(o.command.as_str(), "play" | "studio" | "headless")
         && let Some(note) = package::resolve(o.game.clone().as_deref(), &mut o)? {
             log::info!("game: {note}");
         }

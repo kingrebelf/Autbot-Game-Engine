@@ -83,7 +83,7 @@ pub fn rt_source(full: &str) -> String {
 }
 
 /// The bind group layout entries rt.wgsl adds to group 0.
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
     let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     [
         wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
@@ -95,6 +95,13 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
             count: None,
         },
         wgpu::BindGroupLayoutEntry { binding: 17, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+        // last frame's denoised sun visibility (denoise.rs)
+        wgpu::BindGroupLayoutEntry {
+            binding: 18,
+            visibility: vis,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        },
     ]
 }
 
@@ -541,6 +548,8 @@ impl Rt {
             }
         }
         // entities: a BLAS per mesh, built when new, after the buffers were rebuilt or when its vertices moved
+        // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
+        let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
             if !self.ents.contains_key(&k) {
@@ -548,7 +557,8 @@ impl Rt {
                 let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
                 let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
                 let base = e.base_vertex.max(0) as usize;
-                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3)))).flatten().copied().collect();
+                let mats = mats.get_or_insert_with(|| crate::pbr::lib().materials().to_vec());
+                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats)))).flatten().copied().collect();
                 if idx.is_empty() {
                     continue;
                 }
@@ -702,6 +712,7 @@ mod tests {
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", include_str!("../shaders/postfx.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {
             let planet = include_str!("../shaders/planet.wgsl");
             let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="400" viewBox="0 0 880 400" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="880" height="400" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+  </defs>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">How a tool call is journaled</text>
+
+  <!-- callers -->
+  <g fill="#eef3fb" stroke="#5a7bb5">
+    <rect x="20" y="60" width="150" height="38" rx="6"/>
+    <rect x="20" y="108" width="150" height="38" rx="6"/>
+    <rect x="20" y="156" width="150" height="38" rx="6"/>
+  </g>
+  <g fill="#1d3557" text-anchor="middle">
+    <text x="95" y="84">Agent (MCP, HTTP)</text>
+    <text x="95" y="132">Studio UI</text>
+    <text x="95" y="180" font-size="12">Player, console, Ctrl+Z</text>
+  </g>
+  <path d="M170,79 L230,120 M170,127 L230,127 M170,175 L230,134" stroke="#555" fill="none" marker-end="url(#a)"/>
+
+  <!-- tools::call -->
+  <rect x="232" y="92" width="170" height="70" rx="6" fill="#fff6e5" stroke="#c98a1a"/>
+  <text x="317" y="116" text-anchor="middle" font-weight="600" fill="#6b4300">tools::call</text>
+  <text x="317" y="134" text-anchor="middle" fill="#6b4300">strip _agent, _workspace</text>
+  <text x="317" y="151" text-anchor="middle" fill="#6b4300">validate params</text>
+  <path d="M402,127 L452,127" stroke="#555" marker-end="url(#a)"/>
+
+  <!-- capture / run / diff -->
+  <rect x="454" y="60" width="200" height="134" rx="6" fill="#edf7ee" stroke="#3c8d4a"/>
+  <text x="554" y="82" text-anchor="middle" font-weight="600" fill="#1f5b2a">editor::run_tool</text>
+  <text x="470" y="104" fill="#1f5b2a">1. capture fingerprints of</text>
+  <text x="486" y="120" fill="#1f5b2a">entities, terrain, scripts</text>
+  <text x="470" y="140" fill="#1f5b2a">2. run the tool once</text>
+  <text x="470" y="160" fill="#1f5b2a">3. diff: only what changed</text>
+  <text x="470" y="180" fill="#1f5b2a">4. check region claims</text>
+  <path d="M654,127 L704,127" stroke="#555" marker-end="url(#a)"/>
+
+  <!-- journal -->
+  <rect x="706" y="60" width="154" height="134" rx="6" fill="#f4effa" stroke="#7a4fb0"/>
+  <text x="783" y="82" text-anchor="middle" font-weight="600" fill="#4a2a73">Journal</text>
+  <text x="718" y="104" fill="#4a2a73">Change #seq</text>
+  <text x="718" y="122" fill="#4a2a73">tool, author,</text>
+  <text x="718" y="140" fill="#4a2a73">workspace, txn,</text>
+  <text x="718" y="158" fill="#4a2a73">before / after</text>
+  <text x="718" y="180" fill="#4a2a73">event: changed</text>
+
+  <!-- consumers -->
+  <text x="20" y="245" font-size="15" font-weight="600" fill="#222">What reads the journal</text>
+  <g fill="#f7f7f7" stroke="#999">
+    <rect x="20" y="262" width="200" height="110" rx="6"/>
+    <rect x="236" y="262" width="200" height="110" rx="6"/>
+    <rect x="452" y="262" width="200" height="110" rx="6"/>
+    <rect x="668" y="262" width="192" height="110" rx="6"/>
+  </g>
+  <g fill="#333">
+    <text x="32" y="284" font-weight="600">undo / redo</text>
+    <text x="32" y="304">last step; a batch or a</text>
+    <text x="32" y="322">committed transaction is</text>
+    <text x="32" y="340">one step. Ctrl+Z, Ctrl+Y.</text>
+    <text x="32" y="358">Deleted ids come back.</text>
+    <text x="248" y="284" font-weight="600">transactions</text>
+    <text x="248" y="304">begin, commit, abort,</text>
+    <text x="248" y="322">one open per author.</text>
+    <text x="248" y="340">abort reverts all of it.</text>
+    <text x="464" y="284" font-weight="600">rollback_changes</text>
+    <text x="464" y="304">by author, workspace,</text>
+    <text x="464" y="322">transaction or since_seq.</text>
+    <text x="464" y="340">Conflicts are listed;</text>
+    <text x="464" y="358">partial or force.</text>
+    <text x="680" y="284" font-weight="600">workspaces</text>
+    <text x="680" y="304">claim a region: others'</text>
+    <text x="680" y="322">edits there are refused.</text>
+    <text x="680" y="340">list, release, merge.</text>
+    <text x="680" y="358">history for the UI.</text>
+  </g>
+  <path d="M783,194 L783,226 L120,226 L120,258 M336,226 L336,258 M552,226 L552,258 M764,226 L764,258" stroke="#7a4fb0" fill="none"/>
+</svg>

@@ -70,6 +70,18 @@ pub struct Entity {
     /// true = streams even with a script or while moving.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<bool>,
+    /// Not drawn this frame (runtime only, never saved): the architect's distance tiers swap far buildings for
+    /// merged block proxies and open a building's shell when the player walks in.
+    #[serde(skip)]
+    pub hidden: bool,
+    /// Id of the parent entity (0 = none). Position, rotation and scale stay world values; the child keeps its
+    /// offset from the parent and follows it (see sceneedit/xform.rs).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub parent: u32,
+}
+
+fn is_zero_u32(x: &u32) -> bool {
+    *x == 0
 }
 
 fn is_one(x: &f32) -> bool {
@@ -116,6 +128,8 @@ impl Default for Entity {
             animation_once: false,
             light: None,
             stream: None,
+            hidden: false,
+            parent: 0,
         }
     }
 }
@@ -301,15 +315,23 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
         return None;
     }
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
-    let uv: Vec<[f32; 2]> = reader.read_tex_coords(0)?.into_f32().collect();
     let mat = prim.material();
+    let blend = mat.alpha_mode() == gltf::material::AlphaMode::Blend;
+    // (without uvs only a see-through material is worth registering, untextured)
+    let uv: Vec<[f32; 2]> = match reader.read_tex_coords(0) {
+        Some(t) => t.into_f32().collect(),
+        None if blend => vec![],
+        None => return None,
+    };
+    let textured = !uv.is_empty();
     let pbr = mat.pbr_metallic_roughness();
+    use crate::pbr::Role;
     let mut lib = crate::pbr::lib();
-    let mut tex = |t: Option<gltf::texture::Texture>, srgb: bool| -> u32 {
-        let Some(t) = t else { return crate::pbr::NO_TEX };
+    let mut tex = |t: Option<gltf::texture::Texture>, role: crate::pbr::Role| -> u32 {
+        let Some(t) = t.filter(|_| textured) else { return crate::pbr::NO_TEX };
         let idx = t.source().index();
         let Some(img) = images.get(idx) else { return crate::pbr::NO_TEX };
-        lib.texture(&format!("{file}#image{idx}"), srgb, || {
+        lib.texture(&format!("{file}#image{idx}"), role, || {
             let (w, h) = (img.width, img.height);
             let n = (w * h) as usize;
             let px: Vec<u8> = match img.format {
@@ -337,8 +359,8 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
             [e[0] * k, e[1] * k, e[2] * k, if mat.alpha_mode() == gltf::material::AlphaMode::Mask { mat.alpha_cutoff().unwrap_or(0.5) } else { 0.0 }]
         },
         pbr: [pbr.metallic_factor(), pbr.roughness_factor(), normal.as_ref().map_or(1.0, |n| n.scale()), occ.as_ref().map_or(1.0, |o| o.strength())],
-        tex: [tex(base_t, true), tex(normal.map(|n| n.texture()), false), tex(mr_t, false), tex(occ.map(|o| o.texture()), false)],
-        tex2: [tex(emis_t, true), 0, crate::pbr::NO_TEX, 0],
+        tex: [tex(base_t, Role::Color), tex(normal.map(|n| n.texture()), Role::Normal), tex(mr_t, Role::Data), tex(occ.map(|o| o.texture()), Role::Mask)],
+        tex2: [tex(emis_t, Role::Color), if blend { crate::pbr::F_BLEND } else { 0 }, crate::pbr::NO_TEX, 0],
     };
     let mi = lib.material(&format!("{file}#material{}", mat.index().map_or(-1, |i| i as i64)), m)?;
     Some((mi, uv))
@@ -483,7 +505,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, light: Some(Default::default()), stream: Some(false) };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, light: Some(Default::default()), parent: 4, hidden: false, stream: Some(false) };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

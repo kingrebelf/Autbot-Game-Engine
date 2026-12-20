@@ -66,7 +66,7 @@ fn frame_f(p0: Vec3, p1: Vec3, p2: Vec3) -> (Vec3, Vec3, Vec3) {
 }
 
 /// Bind a point (and its normal) to three of the candidate nodes.
-fn bind(rest: &[DVec3], cand: &[u32], p: DVec3, n: DVec3) -> Option<Bind> {
+pub(crate) fn bind(rest: &[DVec3], cand: &[u32], p: DVec3, n: DVec3) -> Option<Bind> {
     if cand.len() < 3 {
         return None;
     }

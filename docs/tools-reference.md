@@ -257,7 +257,6 @@ Also accepted as `spawn`.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
-| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 | `lat` | number | no | Latitude in degrees: place it on the ground there instead of at 'position'. Range -90 to 90. |
 | `lon` | number | no | Longitude in degrees (with lat). Range -360 to 360. |
 | `height` | number | no | With lat/lon: metres above the ground (default 0). Range -10000 to 10000000. |
@@ -295,7 +294,6 @@ Change fields of one entity. Only the fields you pass change.
 | `animation` | string | no | Clip of the entity's glTF model to loop (list_animations); "" for the rest pose. |
 | `animation_speed` | number | no | Playback speed of the clip, 1 as authored; negative plays backwards. Range -100 to 100. |
 | `animation_once` | boolean | no | Play the clip once and hold its last pose (event animation_finished). |
-| `stream` | boolean | no | World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream). |
 
 Returns: `{id}`
 
@@ -321,17 +319,18 @@ Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}
 
 ### `delete_entity`
 
-Delete one entity.
+Delete one entity. Its children go to its parent (keeping their place) unless children is "delete".
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Entity id. Minimum 0. |
+| `children` | string | no | reparent (default) or delete (the whole subtree). One of: reparent, delete. |
 
 Returns: `string`
 
 ### `get_entity`
 
-Full JSON of one entity, also one unloaded by world streaming (then unloaded: true and its cell).
+Full JSON of one entity.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -341,7 +340,7 @@ Returns: `entity`
 
 ### `list_entities`
 
-Short list of live entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters, and its include_unloaded for entities world streaming has put away.
+Short list of entities (id, name, mesh, position, tags), optionally with one tag. Use query_entities for more filters.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -366,7 +365,6 @@ Find entities by id, tag, name, mesh, distance or script. All filters must match
 | `limit` | integer | no | Most entities to return (default 200). Range 1 to 10000. |
 | `offset` | integer | no | Skip this many matches first (default 0). Minimum 0. |
 | `full` | boolean | no | Return every field instead of the short form. |
-| `include_unloaded` | boolean | no | Also search the entities of far cells that world streaming has unloaded into the world store (default false: only live entities; slower, as stored cells are read). Those are marked unloaded: true. |
 
 Returns: `{total, entities: [...]}`
 
@@ -380,7 +378,6 @@ Change the same fields on every entity that matches a filter, and/or move them a
 | `set` | object | no | Fields to set (same fields as spawn_entity). |
 | `translate` | [number, number, number] | no | Move each entity by [dx,dy,dz]. |
 | `all` | boolean | no | Required to be true when the filter is empty. |
-| `include_unloaded` | boolean | no | Also change entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
 
 Returns: `{updated: [ids]}`
 
@@ -392,7 +389,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
-| `include_unloaded` | boolean | no | Also delete entities of far cells unloaded by world streaming (default: only when the filter is by ids). |
+| `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
 
@@ -560,7 +557,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -921,6 +918,60 @@ Forget a stored plan and delete the entities it spawned.
 
 Returns: `{name, removed_entities}`
 
+### `plan_city`
+
+Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near). |
+| `x` | number | no | Centre X (default: the player). |
+| `z` | number | no | Centre Z (default: the player). |
+| `population` | integer | no | Total people; scales the districts' default sizes (districts given a population keep it). Range 1 to 50000000. |
+| `seed` | integer | no | Variation seed (default 1). Same seed and knobs give the same city. Minimum 0. |
+| `max_buildings` | integer | no | Most buildings in any one district (default 1500); a bigger district is planned as its core. Range 10 to 20000. |
+| `airport` | boolean | no | Include an airport in the default set (default true; never before the industrial era). |
+| `essentials_only` | boolean | no | Leave out street furniture (fields stay on the rural fringe). |
+| `name` | string | no | Name to keep the city under (default 'city'). Planning again with the same name replaces it. |
+| `build` | boolean | no | Spawn it in the world. |
+| `clear_vegetation` | boolean | no | When building: clear the forest from the districts and fell trees along the roads (default true). |
+| `field_planes` | boolean | no | When building: draw fields as flat coloured planes. |
+| `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
+| `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
+
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}`
+
+### `clear_city`
+
+Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | City name (default 'city'). |
+
+Returns: `{name, removed_plans, removed_entities}`
+
+### `city_lod`
+
+Building distance tiers for every built settlement and city. Beyond cluster_m each 200 m block is drawn as one merged proxy; facade_m..cluster_m the exterior kit meshes; near_m..facade_m the same with window interiors (rooms behind the glass, lamps at night); within near_m of a door the furnished interior is spawned (nearest first, at most max_interiors); within enter_m of the door the shell opens so the player walks in. Pass any setting to change it; returns the settings and what is loaded now.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `near_m` | number | no | Interiors within this distance of a front door (default 100). Range 0 to 2000. |
+| `facade_m` | number | no | Detailed facades within this distance (default 500). Range 0 to 20000. |
+| `cluster_m` | number | no | Blocks beyond this distance become merged proxies (default 2000). Range 0 to 100000. |
+| `enter_m` | number | no | The shell opens within this distance of the door, or inside the footprint (default 6). Range 0 to 50. |
+| `max_interiors` | integer | no | Most interiors loaded at once (default 3). Range 0 to 16. |
+| `enabled` | boolean | no | Turn the tiers off (everything drawn as built, no interiors) or on. |
+
+Returns: `{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}`
+
 ## scenes
 
 ### `save_scene`
@@ -1147,6 +1198,132 @@ Where NPCs are and what they are doing: state (idle, planning, moving, waiting, 
 
 Returns: `{npcs: [{id, state, behaviour, profile, goal, position, remaining_m, waypoints_left, reason}]}`
 
+## population
+
+### `populate_district`
+
+Give a town, city or district built by the architect its people: residents with names, ages, homes (from the buildings' households), jobs (from the buildings' workplace capacity), working hours, family, friends and coworkers, personalities, likes, money and needs. They then live their days by themselves: sleep, work, school, meals, shopping, friends, bars, parks, worship. Calling it again for the same plan replaces its residents.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | A plan name (plan_settlement) or a city name (plan_city: all its districts). Default: every stored plan. |
+| `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
+| `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
+
+Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+
+### `population_info`
+
+What the population is doing now: counts by simulation tier (full, near, district, remote), activity, mood and district; average needs, mood and opinion of the player; money; how many residents have entities near the player; the settings.
+
+No parameters.
+
+Returns: `{residents, tiers, activities, moods, districts, average, money, entities, settings}`
+
+### `query_residents`
+
+Find residents by occupation, district, activity, mood, name, tier or place: who they are, what they are doing, where and in which tier.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occupation` | string | no | Part of an occupation, e.g. nurse, police, shop. |
+| `district` | string | no | Part of a district name. |
+| `activity` | string | no | sleep, home, work, school, eat, shopping, socialise, leisure, worship, errand, react. |
+| `mood` | string | no | calm, happy, excited, sad, stressed, scared, angry. |
+| `name` | string | no | Part of a name. |
+| `tier` | string | no | full, near, district or remote. |
+| `near` | array | no | [x, z]: only people within radius of here. |
+| `radius` | number | no | Metres around near (default 100). Range 0 to 1000000. |
+| `limit` | integer | no | Most to list (default 50). Range 1 to 1000. |
+
+Returns: `{count, residents: [{id, name, age, occupation, activity, mood, place, travelling, district, pos, tier, entity}]}`
+
+### `get_resident`
+
+Everything about one resident: identity, occupation and hours, home and workplace, relationships (named), personality, likes, money, needs, mood, memories, opinion of the player, what they are doing now and where.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Resident id. Minimum 0. |
+| `entity` | integer | no | Or the id of the entity standing for them. Minimum 0. |
+| `name` | string | no | Or their name (or part of it). |
+
+Returns: `resident`
+
+### `set_population`
+
+Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Simulate at all. |
+| `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
+| `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
+| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
+| `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
+| `idle_clip` | string | no | Standing clip (default idle). |
+| `events` | boolean | no | Dynamic city events on or off (default on). |
+| `event_rate` | number | no | How often events happen (default 1). Range 0 to 20. |
+
+Returns: `{settings}`
+
+### `population_stimulus`
+
+Tell the population something happened (gunshot, explosion, fight, accident, crash, fire, scream, theft, siren, argument, music, performance, celebration, gift, help or your own word). Residents who can see or hear it feel it, remember it, may change their opinion of whoever did it, and react: flee, watch, help or enjoy; some report it (witness_report events). Crashes and hard hits are noticed by themselves; scripts can also emit("gunshot", "x,z").
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What happened. |
+| `position` | array | no | [x, z] or [x, y, z] (default: the player). |
+| `intensity` | number | no | 0-1, how strong (default 0.8). Range 0 to 1. |
+| `radius` | number | no | Heard up to this far in metres (default by kind). Range 1 to 5000. |
+| `by` | string | no | Who did it: "player" (changes the player's reputation), a resident id, or nothing. |
+
+Returns: `{queued, threat, someone_hurt, feeling}`
+
+### `reputation`
+
+What residents think of the player, overall and per district: average opinion (-1 to 1), standing (feared, distrusted, unknown, liked, admired), how many remember something the player did, how many are hostile, and what crowds did recently. Opinions change with what people see and with gossip between friends.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `district` | string | no | Only districts whose name contains this. |
+
+Returns: `{opinion, standing, know_of_player, residents, districts, recent}`
+
+### `city_events`
+
+Dynamic city events going on now and the last ones that ended: arguments, street performers, weekend matches, holiday parades and fireworks, shops closed for the day, building work, rain clearing the streets, traffic accidents and emergency responses. Events also come as city_event_started / city_event_ended / emergency_response from poll_events.
+
+No parameters.
+
+Returns: `{active, recent, holiday_today, enabled, rate}`
+
+### `trigger_event`
+
+Start a city event now, at the nearest fitting place to a position (default: the player): argument, performance, match, celebration (a parade), fireworks, closure, construction, accident or fire. Accidents and fires bring the nearest on-duty police, paramedics and firefighters.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What kind of event. |
+| `position` | array | no | [x, z] (default: the player). |
+| `hours` | number | no | How long it lasts (default by kind). Range 0.05 to 48. |
+
+Returns: `{id, kind, label, at, people, hours}`
+
+### `clear_population`
+
+Remove residents: those of one plan or city, or everyone.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `plan` | string | no | Plan or city name (default: everyone). |
+
+Returns: `{removed, residents}`
+
 ## destruction
 
 ### `set_destruction`
@@ -1277,15 +1454,19 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. |
-| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only). |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
 | `name` | string | no | A name for it. |
 | `drive` | boolean | no | Put the player in the driver's seat. |
+| `tuning` | any | no | A saved tuning's name (tunings/<name>.json) or a tuning object (see vehicle_tune). |
+| `lights` | object | no | Light switches to start with: {headlights, indicator, hazards, fog}. |
+| `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
+| `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
-Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures}`
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, level}`
 
 ### `vehicle_info`
 
@@ -1297,7 +1478,7 @@ What a spawned vehicle is made of: nodes, beams, wheels, powertrain, parts, whic
 
 ### `vehicle_state`
 
-Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation and damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres).
+Speed, gear, rpm, controls, wheels (load, slip, on the ground), orientation, damage (energy absorbed, beams bent and broken, parts fallen off, flat tyres), simulation level (and why) and path progress.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1316,6 +1497,14 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off. |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `pitch` | number | no | Aircraft profile: elevator, -1 (nose down) to 1 (nose up). Range -1 to 1. |
+| `roll` | number | no | Aircraft profile: ailerons, -1 (roll left) to 1 (roll right). Range -1 to 1. |
+| `yaw` | number | no | Aircraft profile: rudder, -1 (left) to 1 (right). Range -1 to 1. |
 
 Returns: `{id, controls}`
 
@@ -1370,6 +1559,478 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 The active vehicle physics profile and every profile with its settings.
 
 No parameters.
+
+### `vehicle_tune`
+
+Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redline, rev limiter, inertia, tcs), gearbox (ratios, reverse, final drive, shift points, auto/manual), suspension per axle (spring rate, bump and rebound damping, ride height, anti-roll), tyres (compound, grip, pressures), brakes (torque, front bias, parking, ABS), aero (Cd, frontal area, downforce front/rear), ballast, damage zones, paint, engine sound curves, boat and aircraft profiles, and jbeam vars. Fields merge into the vehicle's current tuning (null clears one); everything applies live except vars, which assemble the vehicle again in place, and paint, which redraws it. See docs/VEHICLE_EDITOR.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
+| `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
+| `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |
+| `brakes` | object | no | {torque_nm (all wheels together), bias_front 0..1, parking_torque_nm, abs} |
+| `aero` | object | no | {drag_coefficient, frontal_area m2, downforce_front, downforce_rear (N at 100 km/h), body_aero_scale} |
+| `ballast` | array | no | [{mass_kg, position: [x, y, z] car frame (x right, y up, z back), name}] |
+| `damage` | object | no | {zones: {front\|rear\|left\|right\|roof\|underbody: {deform, strength}}} multipliers |
+| `paint` | object | no | {preset (tuning_options lists them), slots: [{color '#rrggbb', metallic, roughness, clearcoat}]} |
+| `sound` | object | no | Engine sound curves: {cylinders, volume, pitch, layers: [{name, order, gain: [[rpm, gain]], load, roughness}], exhaust, crackle, intake} |
+| `water` | object | no | Boat profile: {buoyancy, hull_drag, lateral_drag, propeller_thrust, rudder}; null removes it |
+| `aircraft` | object | no | Aircraft profile: {wing_area, lift_slope, cl0, cl_max, cd0, induced, thrust, pitch_authority, roll_authority, yaw_authority}; null removes it |
+| `vars` | object | no | jbeam variables, e.g. {"$spring_F": 90000}: the vehicle is assembled again in place |
+| `description` | string | no | A note kept with the tuning. |
+| `load` | string | no | Start from this saved tuning (tunings/<name>.json) instead of the current one. |
+| `replace` | boolean | no | Start from nothing (the mod's values) instead of the current tuning. |
+| `rebuild` | boolean | no | Assemble again now when vars changed (default true). |
+
+Returns: `{id, applied, warnings, rebuilt?, needs_rebuild?, repaint_ms?, tuning, derived}`
+
+### `vehicle_tuning`
+
+A vehicle's tuning: the overlay it has, the effective values, the mod's imported values alongside, derived numbers (power and torque peaks, top speed per gear, 0-100 km/h estimate, mass, weight distribution, centre of mass), what was found (axles, springs, dampers, anti-roll bars, damage-zone beams, lamps, animated props) and the jbeam variables with their ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{tuning, effective, imported, derived, found, variables}`
+
+### `save_tuning`
+
+Save a vehicle's tuning (or a given tuning object) as tunings/<name>.json, to load onto any vehicle with vehicle_tune {load} or vehicle_spawn {tuning: name}.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | 1-64 letters, digits, '-' or '_'. |
+| `id` | integer | no | Vehicle whose tuning to save (default: the one driven, or the only one). |
+| `tuning` | object | no | A tuning object to save instead. |
+| `description` | string | no | A note kept with it. |
+
+Returns: `{name, path, tuning}`
+
+### `list_tunings`
+
+The saved tunings in the tunings folder, with the sections each sets.
+
+No parameters.
+
+Returns: `{dir, tunings: [{name, description, sections}]}`
+
+### `delete_tuning`
+
+Delete a saved tuning.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Tuning name. |
+
+### `tuning_options`
+
+What a tuning can hold: sections, tyre compounds, paint presets, damage zones, light functions, the car frame, and the default sound, boat and aircraft profiles.
+
+No parameters.
+
+### `vehicle_lights`
+
+Switch a vehicle's lights: headlights (off, parking, low, high), high beam, indicators (left, right, off; they blink and cancel themselves after the turn), hazards, fog lights. Brake and reverse lights follow the car. Lit lamps glow and cast real light. The same fields work in vehicle_control.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `headlights` | any | no | off, parking, low, high, or true/false. |
+| `high_beam` | boolean | no | High beam on or off. |
+| `indicator` | any | no | left, right or off (or -1, 0, 1). |
+| `hazards` | boolean | no | Hazard lights. |
+| `fog_lights` | boolean | no | Fog lights. |
+| `auto_cancel` | boolean | no | Indicators switch off when the steering comes back (default true). |
+
+Returns: `{id, lights, lamps}`
+
+### `vehicle_seats`
+
+Seats and the ways in, for animating characters getting in and out: per seat the hip point, head, feet, pedals and steering wheel (driver), its door (hinge, handle, back edge, swing), where to stand outside and an approach point clear of the door, in the car frame (x right, y up, z back from the reference node) and the world (site) frame. Found from the mod's seat and door node groups and props, with fallbacks from the body's size; notes say which.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+
+Returns: `{driver_side, ground_y, seats, doors, notes, world: {forward, up, heading, seats, doors}, car_frame}`
+
+### `vehicle_levels`
+
+Vehicle simulation levels: full (soft body), rigid (one rigid body with suspension, tyres and drivetrain), light (kinematic car on a path) and abstract (route position only, not drawn). Shows how many vehicles are at each level, why, the CPU cost per level and per car, and recent car-to-car collisions; any parameter changes the level policy (saved with scenes as part of the vehicle physics).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `auto` | boolean | no | Let the policy pick levels by distance and budget (false: vehicles keep their level; the driven car and cars in a crash still go full). |
+| `full_budget` | integer | no | Soft-body cars allowed besides the driven car and cars in or near a crash (default 3). |
+| `rigid_budget` | integer | no | Rigid-body cars allowed (default 12). |
+| `full_radius` | number | no | Within this distance of the viewer (m) a car may be full (default 60). Range 0 to 100000. |
+| `rigid_radius` | number | no | ... rigid (default 150). Range 0 to 100000. |
+| `light_radius` | number | no | ... light (default 600); beyond it, cars with a path go abstract. Range 0 to 100000. |
+| `hysteresis` | number | no | A car keeps its level until this fraction beyond the radius (default 0.15). Range 0 to 2. |
+| `min_dwell` | number | no | Seconds at a level before a car may be demoted again (default 1). Range 0 to 60. |
+| `collision_hold` | number | no | Seconds a car stays full after touching another (default 5). Range 0 to 600. |
+| `near_time` | number | no | Look-ahead in seconds: cars about to collide go full (default 1). Range 0 to 5. |
+| `collisions` | boolean | no | Vehicle-to-vehicle collisions on (default true). |
+| `contact_radius` | number | no | Half thickness of the collision shell round each car triangle, m (default 0.05). Range 0.01 to 0.2. |
+| `contact_friction` | number | no | Friction between cars (default 0.5). Range 0 to 2. |
+
+Returns: `{settings, counts: {full, rigid, light, abstract}, timings_ms: {frame, policy, collisions, full, rigid, light, abstract, per_car_average, solver_steps, islands, candidate_pairs}, vehicles: [{id, name, level, reason, pinned, max_level, distance_m, speed_ms, has_path, cost_ms}], recent_collisions}`
+
+### `set_vehicle_level`
+
+Put a vehicle at a simulation level now: full, rigid, light or abstract (abstract needs a path), or 'auto' to hand it back to the policy. The change keeps its shape (dents survive), pose and speed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `level` | string | yes | full, rigid, light, abstract or auto. One of: full, rigid, light, abstract, auto. |
+| `pin` | boolean | no | Keep it there (default true); false lets the policy change it again. |
+
+Returns: `{id, level, pinned}`
+
+### `vehicle_path`
+
+Give a vehicle a route to drive: a polyline with speed limits and a cruising speed. Light and abstract cars follow it kinematically; rigid and full cars drive it with pedals and steering (autopilot). Cars slow for bends, for the car ahead and stop at the end.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Vehicle id. |
+| `points` | array | no | [[x, z], ...] or [[x, y, z], ...] in the site frame, at least two. |
+| `speed_limits` | any | no | m/s: one number for the whole path, or one per point (applies to the segment that starts there). |
+| `target_speed` | number | no | Cruising speed, m/s (default 13.9, 50 km/h). Range 0 to 100. |
+| `loop` | boolean | no | Join the last point back to the first. |
+| `autopilot` | boolean | no | Rigid and full cars drive the path themselves (default true). |
+| `clear` | boolean | no | Remove the path. |
+
+Returns: `{id, length_m, progress_m, target_speed_ms, level, autopilot}`
+
+## roads
+
+### `road_network_build`
+
+Build the lane-level road network from an architect settlement plan, road polylines and/or the navigation roads: junctions where roads meet or cross, lanes by direction, connectors for every allowed turn, conflicts, control (signals, stop/yield signs, roundabouts, interchange ramps), sidewalks, crossings and parking. Replaces this body's network, draws markings and signal heads, and gives navigation the roads and sidewalks. See docs/ROADS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
+| `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
+| `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
+| `left_hand` | boolean | no | Left-hand traffic (default false). |
+| `signals` | boolean | no | Allow traffic signals and stop signs (default true; false for pre-modern settlements). |
+| `parking` | boolean | no | Kerbside and lot parking (default true). |
+| `yellow_centre` | boolean | no | North American double yellow centre lines. |
+| `draw` | boolean | no | Draw markings and signal heads (default true). |
+| `nav` | boolean | no | Send roads, sidewalks and crossings to navigation (default true). |
+
+Returns: `{from, stats: {roads, junctions, intersections, lanes, lane_km, connectors, conflicts, signals, crossings, parking_spaces, ...}, build_ms, report, check, nav, drawn}`
+
+### `road_network_info`
+
+The road network: counts, or one junction (legs, connectors with their signal state, banned turns, crossings, signal plan), one road (profile, lanes), one lane (with its polyline), the lane nearest a point, or lists of junctions and roads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `near` | [number, number] | no | [x, z]: the nearest lane. |
+| `list` | boolean | no | List junctions (not continuations) and roads. |
+
+### `create_intersection`
+
+Make a junction at a point on a road (or where two roads cross): the road is split there and the junction gets lanes, connectors and control. An existing junction within 4 m is reused (and its control set).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | X of the point. |
+| `z` | number | yes | Z of the point. |
+| `control` | string | no | Force the control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+
+Returns: `{junction, rebuilt, drawn, nav, check_ok}`
+
+### `move_intersection`
+
+Move a junction. The roads meeting there bend to follow and are rebuilt with their lanes, connectors, signals, crossings, parking, markings and navigation; only the junction, its neighbours and their roads are rebuilt.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `x` | number | no | New X. |
+| `z` | number | no | New Z. |
+| `by` | [number, number] | no | Move by [dx, dz] instead. |
+| `drape` | boolean | no | Re-drape the moved stretches on the ground (default true). |
+
+Returns: `{junction, moved_to, rebuilt: {junctions, roads, of_junctions, of_roads, ms}, drawn, nav, check_ok}`
+
+### `add_road`
+
+Add a road between two junctions or points (a point on a road splits it into a junction; elsewhere a dead end), with the class and cross-section given. Rebuilds the ends incrementally.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | any | yes | Junction id or [x, z]. |
+| `to` | any | yes | Junction id or [x, z]. |
+| `via` | array | no | Points [[x, z], ...] in between. |
+| `class` | string | no | motorway, highway, main, avenue, street (default), lane, track or path. |
+| `lanes` | integer | no | Total traffic lanes. Range 0 to 16. |
+| `oneway` | boolean | no | One way from 'from' to 'to'. |
+| `speed_kmh` | number | no | Speed limit. Range 5 to 250. |
+| `sidewalk_m` | number | no | Sidewalk width each side. Range 0 to 10. |
+| `parking` | boolean | no | Kerbside parking. |
+| `name` | string | no | Name. |
+
+Returns: `{road, rebuilt, drawn, nav, check_ok}`
+
+### `remove_road`
+
+Remove a road from the network (junctions left with no road go too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | yes | Road id. Minimum 0. |
+
+### `set_signal`
+
+Set how a junction is controlled and its signal timing: control (signal, stop, yield, all_way_stop, roundabout, none), fixed or actuated mode, cycle, greens per phase, offset, yellow, all-red, protected turns, an exclusive pedestrian phase. Or coordinate a corridor with green_wave. Settings survive rebuilds and are saved.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `control` | string | no | Junction control. One of: none, yield, stop, all_way_stop, signal, roundabout. |
+| `mode` | string | no | fixed or actuated. One of: fixed, actuated. |
+| `cycle_s` | number | no | Cycle length; greens are scaled to fit. Range 10 to 300. |
+| `greens` | array | no | Green seconds per phase, in order (signal_timing lists the phases). |
+| `offset_s` | number | no | Offset of the cycle (green waves). Range 0 to 300. |
+| `yellow_s` | number | no | Yellow time. Range 2 to 8. |
+| `all_red_s` | number | no | All-red time. Range 0 to 6. |
+| `protected_turns` | boolean | no | Separate protected phases for turns across traffic. |
+| `pedestrian_phase` | boolean | no | An exclusive phase when only people cross. |
+| `min_green_s` | number | no | Actuated: shortest green. Range 1 to 120. |
+| `max_green_s` | number | no | Actuated: longest green. Range 1 to 300. |
+| `gap_s` | number | no | Actuated: a phase ends when nobody has called for this long. Range 0.5 to 30. |
+| `reset` | boolean | no | Back to the planned timing. |
+| `green_wave` | object | no | {junctions: [ids in order], speed_kmh}: one common cycle and offsets so platoons meet green. |
+
+Returns: `{rebuilt, signal: {mode, cycle_s, offset_s, phases}, control} | {green_wave}`
+
+### `signal_timing`
+
+A signalled junction's phases and what every connector and crossing shows now (or at time t), plus any conflicting greens (should be none).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `t` | number | no | Simulation time in seconds (default now). |
+
+### `close_road`
+
+Close a road, one lane or a junction, now or for a time window. Routing and the connectors offered to traffic respect it; emergency vehicles ignore closures that are not physical.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `from_s` | number | no | Window start, simulation seconds (default now when a window is given). |
+| `to_s` | number | no | Window end, simulation seconds. |
+| `seconds` | number | no | Window length from its start (default 3600 when from_s is given). Minimum 0. |
+| `physical` | boolean | no | Blocked for everyone, emergency vehicles too (a collapse or crash). |
+| `reason` | string | no | Why (roadworks, event, crash...). |
+
+Returns: `{closure, target, window, physical, now}`
+
+### `reopen_road`
+
+Lift a closure by id, every closure of a road, lane or junction, or all of them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Closure id. Minimum 0. |
+| `road` | integer | no | Road id. Minimum 0. |
+| `lane` | object | no | Lane id {road, lane}. |
+| `junction` | integer | no | Junction id. Minimum 0. |
+| `all` | boolean | no | Every closure. |
+
+### `add_parking`
+
+Add a parking lot: bays (perpendicular, or angled at 60 degrees) along aisles, kept clear of lanes and kerbside bays, entered from the nearest lane.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | yes | Centre X. |
+| `z` | number | yes | Centre Z. |
+| `width` | number | no | Size along the aisles, metres (default 40). Range 8 to 1000. |
+| `depth` | number | no | Size across the aisles (default 32). Range 8 to 1000. |
+| `angle_deg` | number | no | Direction of the aisles: they run along (cos a, -sin a), 0 = east, 90 = north. Range -360 to 360. |
+| `kind` | string | no | perpendicular (default) or angled. One of: perpendicular, angled. |
+| `name` | string | no | Name. |
+
+Returns: `{lot, spaces, entry_lane, entry, drawn}`
+
+### `list_parking`
+
+Parking spaces (kerbside and in lots) near a point or everywhere, with pose, size, the lane to leave and whether each is taken.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `x` | number | no | Near this X. |
+| `z` | number | no | Near this Z. |
+| `radius` | number | no | Search radius (default 150). Minimum 1. |
+| `free_only` | boolean | no | Only free spaces. |
+| `limit` | integer | no | Most spaces to list (default 50). Range 1 to 5000. |
+
+### `route_vehicle`
+
+Lane-level route for a vehicle: A* over lanes and connectors with turn costs, stop and give-way delays, waits at red lights (read at the times the car gets there), lane changes and closures. emergency: may pass red lights, ignores non-physical closures, uses the opposing lane past a physical lane closure.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | [number, number] | no | [x, z] start (default the player). |
+| `to` | [number, number] | yes | [x, z] destination. |
+| `heading_deg` | number | no | Heading at the start (picks the side of the road): 0 north, 90 east. |
+| `emergency` | boolean | no | Emergency vehicle rules. |
+| `depart` | number | no | Departure time, simulation seconds (default now). |
+| `show` | boolean | no | Mark the route with spheres. |
+
+Returns: `{length_m, time_s, red_lights_passed, signal_wait_s, lanes, steps, points}`
+
+### `set_traffic_density`
+
+Traffic density in vehicles per hour per lane: a class's 24 hourly values or its peak (scaled over a typical day), a scale for everything, or a multiplier for an area. Signal splits follow.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `class` | string | no | motorway, highway, main, street, lane, track. |
+| `hourly` | array | no | 24 values for hours 0-23. |
+| `peak` | number | no | Peak value; the day follows a typical two-peak shape. Minimum 0. |
+| `scale` | number | no | Multiplier for everything (or for the area). Minimum 0. |
+| `area` | object | no | {center: [x, z], radius, scale, class?}: a multiplier inside a circle. |
+| `reset` | boolean | no | Back to the defaults. |
+
+### `road_network_check`
+
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+
+No parameters.
+
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+
+### `set_turn_rule`
+
+Allow or ban every movement from one road to another at a junction (a turn restriction, or allowing a U-turn the defaults ban).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `junction` | integer | yes | Junction id. Minimum 0. |
+| `from_road` | integer | yes | Road traffic comes from. Minimum 0. |
+| `to_road` | integer | yes | Road traffic goes to. Minimum 0. |
+| `allow` | boolean | no | true allows, false bans (default). |
+
+### `road_network_clear`
+
+Remove this body's road network, its markings and signal heads, and its roads and walkways from navigation.
+
+No parameters.
+
+## traffic
+
+### `traffic_start`
+
+Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `center` | array | no | Centre of the area [x, z] (default: the whole network, or round the player when only radius is given). |
+| `radius` | number | no | Radius of the area, m (default 500 with center). Range 10 to 100000. |
+| `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
+| `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `{started, cars, target_on_road, spawned, state}`
+
+### `traffic_stop`
+
+Stop the traffic on this body: every traffic car is removed and its parking spaces are freed.
+
+No parameters.
+
+Returns: `{stopped, cars_removed}`
+
+### `traffic_state`
+
+How traffic is doing: cars per simulation level (full, rigid, light, abstract), driving, parked, crashed, pulled over, mean speed, trips done, junction entries, lane changes, overtakes, the most congested roads, violations (red lights, speeding, wrong way, collisions) and CPU ms per frame.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roads` | integer | no | How many of the most congested roads to list (default 10). |
+| `violations` | integer | no | How many recent violations to list (default 20). |
+
+Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}`
+
+### `set_traffic`
+
+Change the running traffic's settings: density, car limits, personality mix, parking, hour, level radii. Cars come and go over the next seconds to meet a new density.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
+| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
+| `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
+| `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
+| `max_materialized` | integer | no | Most cars with a body at once (default 40). |
+| `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
+| `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+
+Returns: `same as traffic_state`
+
+### `dispatch_emergency`
+
+Send an emergency vehicle (a white van with flashing hazards) along the emergency route to a place. The cars ahead pull over to the kerb and stop until it has passed; it passes red lights slowly once cross traffic has stopped. It stays a minute at the destination.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `to` | array | no | Destination [x, z] (default: the player). |
+| `from` | array | no | Where it starts [x, z] (default: a road about 300 m from the destination). |
+
+Returns: `{id, from, to}`
+
+### `traffic_car`
+
+One traffic car's driver state: personality and its parameters, simulation level, where it is (lane or connector, distance, lateral offset), speed and desired speed, the car ahead and the gap, what it is doing and why (decision), its next turn and the light, the roads still to take, destination, lights, violations.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id (default: the one nearest the player). |
+
+Returns: `{id, body, personality, emergency, state, level, fleet_vehicle, position, on, s, lateral, speed_ms, desired_ms, accel, leader, gap_m, decision, next_turn, granted, route_roads, destination, indicator, brake_lights, hazards, pulling_over_for, overtaking, params, waiting_s, violations}`
+
+### `traffic_incident`
+
+Make a traffic car break down or crash where it is: it stops with its hazards on for a while and the traffic behind queues, changes lane or overtakes round it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Traffic car id. |
+| `at` | array | no | Or: the driving car nearest this point [x, z]. |
+| `seconds` | number | no | How long it stays (default 180). Range 1 to 36000. |
+
+Returns: `{crashed, seconds}`
 
 ## saves
 
@@ -1912,7 +2573,7 @@ Returns: `{presets: [{name, about, light}]}`
 
 ### `set_light`
 
-Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to 64 lights shade a frame (those nearest the view); they cast no shadows.
+Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it; they cast no shadows.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1945,11 +2606,603 @@ Returns: `{id}`
 
 ### `list_lights`
 
-Every entity with a light, and how many lights shade the current frame.
+Every entity with a light, how many lights shade the current frame (fires and explosions included), the most that may (max_lights) and whether they are clustered.
 
 No parameters.
 
-Returns: `{lights: [{id, name, position, light}], drawn}`
+Returns: `{lights: [{id, name, position, light}], drawn, max, clustered}`
+
+## editing
+
+### `undo`
+
+Undo the last change (a tool call that changed the world, a whole batch, or a whole committed transaction), or the last `steps` steps. With `author`, only that author's changes are undone, and it refuses when a later change by someone else touched the same things (unless `force`). Ctrl+Z in the game window and the console command `undo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to undo (default 1). Range 1 to 1000. |
+| `author` | string | no | Only undo changes made by this author (an `_agent` name, or "player"). |
+| `force` | boolean | no | With author: undo even if later changes by others touched the same things (their edits to those things are lost). |
+
+Returns: `{undone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `redo`
+
+Redo what undo took back, most recent first. Any new change clears what can be redone. Ctrl+Y (or Ctrl+Shift+Z) and the console command `redo` do the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | integer | no | How many steps to redo (default 1). Range 1 to 1000. |
+
+Returns: `{redone: [{seq, tool, author}], can_undo, can_redo}`
+
+### `history`
+
+The change journal, newest first: every tool call that changed the world, with its author, workspace, transaction and what it changed. With `seq`, one change in full (its parameters and each thing before and after).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `limit` | integer | no | Most changes to list (default 50). Range 1 to 10000. |
+| `author` | string | no | Only changes by this author. |
+| `workspace` | string | no | Only changes in this workspace. |
+| `seq` | integer | no | Return this one change in full. Minimum 1. |
+
+Returns: `{changes: [{seq, tool, author, workspace?, transaction?, time, status, summary, keys}], can_undo, can_redo, last_seq, bytes, evicted, open_transactions} or {change}`
+
+### `journal_config`
+
+Settings of the change journal: turn it off or on, change how many changes and how much memory it keeps (oldest changes are dropped first), or clear it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Record changes (default true). |
+| `max_changes` | integer | no | Most changes kept, undone ones included (default 500). Range 1 to 100000. |
+| `max_mb` | integer | no | Most memory the journal may use, estimated, in MB (default 256). Range 1 to 16384. |
+| `clear` | boolean | no | Forget every change (nothing can be undone afterwards). |
+
+Returns: `{enabled, max_changes, max_mb, changes, bytes}`
+
+### `begin_transaction`
+
+Start a transaction for the calling author (`_agent`): the changes they make until commit_transaction undo as one step, and abort_transaction reverts them all. One open transaction per author.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | What the transaction does, e.g. 'build the harbour'. |
+
+Returns: `{transaction, name, author}`
+
+### `commit_transaction`
+
+Close the calling author's open transaction. Its changes stay and undo as one step.
+
+No parameters.
+
+Returns: `{transaction, name, changes}`
+
+### `abort_transaction`
+
+Revert everything the calling author's open transaction changed and close it. Refuses when later changes by others touched the same things, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `force` | boolean | no | Abort even if others changed the same things since (their edits to those things are lost). |
+
+Returns: `{transaction, name, reverted}`
+
+### `rollback_changes`
+
+Revert just some changes out of order: everything by one author, in one workspace, in one transaction, or since a seq (filters combine). Changes by others are kept. If a later change by someone else touched the same entity, terrain edit, script or setting, nothing is reverted and the conflicts are listed; pass partial to revert the rest, or force to revert anyway. The rollback is itself a change, so undo takes it back.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `author` | string | no | Changes by this author. |
+| `workspace` | string | no | Changes in this workspace. |
+| `transaction` | integer | no | Changes in this transaction (its id from begin_transaction or history). Minimum 1. |
+| `since_seq` | integer | no | Changes with this seq or later. Minimum 1. |
+| `force` | boolean | no | Revert conflicting things too (later edits by others to them are lost). |
+| `partial` | boolean | no | Leave conflicting things as they are and revert the rest. |
+
+Returns: `{ok, reverted: [seq], change?, conflicts: [{key, change, later, later_author}]}`
+
+### `workspace_create`
+
+Create a workspace: a named branch of one agent's work. Changes by its owner are tagged with it (the owner's newest open workspace is used when a call passes no `_workspace`). With a region and claim: true, edits inside the region by other authors are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `owner` | string | no | Owner (default: the calling `_agent`). |
+| `region` | object | no | Area of the world: {x, z, radius} or {min: [x, z], max: [x, z]} in the site frame. |
+| `claim` | boolean | no | Claim the region at once (needs region). |
+| `description` | string | no | What the workspace is for. |
+
+Returns: `{workspace}`
+
+### `workspace_list`
+
+Every workspace with its owner, region and claim, its changes (active, accepted, reverted), who made them, and conflicts: things its changes touched that later changes outside it touched too.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open_only` | boolean | no | Leave out merged workspaces. |
+
+Returns: `{workspaces: [{name, owner, region, claimed, status, changes, authors, conflicts}]}`
+
+### `workspace_claim`
+
+Claim a workspace's region (optionally giving a new region): edits inside it by other authors are refused unless they pass `_workspace` with its name. Only the owner can claim, unless force.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `region` | object | no | New region: {x, z, radius} or {min: [x, z], max: [x, z]}. |
+| `force` | boolean | no | Claim although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_release`
+
+Release a workspace's claim: others may edit its region again. The workspace and its changes stay.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Release although you are not the owner. |
+
+Returns: `{workspace}`
+
+### `workspace_merge`
+
+Accept a workspace's work: its changes are marked accepted (rollback_changes {workspace} no longer reverts them; undo still can), its claim is released and it is closed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Workspace name. |
+| `force` | boolean | no | Merge although you are not the owner. |
+
+Returns: `{workspace, accepted}`
+
+## editor
+
+### `hierarchy`
+
+The entity tree: id, name, mesh, tags and children. Compact for big worlds: limit the depth (deeper levels collapse to a descendant count), start at one root, or filter by text in name, mesh or tag (matches are shown with their ancestors).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | integer | no | Start at this entity (default: every top-level entity). Minimum 0. |
+| `depth` | integer | no | Levels to show (1 = only the roots, with descendant counts). Range 1 to 1000. |
+| `filter` | string | no | Only entities whose name, mesh or a tag contains this text (case-insensitive), with their ancestors. |
+| `limit` | integer | no | Most nodes to return (default 2000). Range 1 to 100000. |
+
+Returns: `{total, parented, returned, truncated, tree: [{id, name, mesh, tags?, children?, descendants?}]}`
+
+### `set_parent`
+
+Make entities children of another entity (parent 0 makes them top-level again). Children follow their parent wherever it moves (tools, scripts, physics). Loops are refused.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | yes | The entities to re-parent. |
+| `parent` | integer | yes | The new parent's id, or 0 for none. Minimum 0. |
+| `keep_world` | boolean | no | true (default): they stay where they are. false: their position/rotation/scale are read as relative to the parent. |
+
+Returns: `{ids, parent, keep_world}`
+
+### `select`
+
+Set the editor selection that the Studio UI and agents share (event selection_changed). ids or filter replace it; add and remove change it; clear empties it first; children adds every descendant.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Select exactly these entities. |
+| `filter` | object | no | Select what query_entities would find: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
+| `add` | array | no | Add these ids to the selection. |
+| `remove` | array | no | Take these ids out of the selection. |
+| `clear` | boolean | no | Empty the selection first. |
+| `children` | boolean | no | Also select every descendant of the selected entities. |
+
+Returns: `same as get_selection`
+
+### `get_selection`
+
+The selected entities: ids (last is the active one), their combined bounds (approximate: each entity's unit box through its transform) and the pivot transform_entities uses for "center".
+
+No parameters.
+
+Returns: `{ids, count, active, bounds: {min, max, center, size}, pivot, entities}`
+
+### `transform_entities`
+
+Move, rotate and scale entities like a gizmo does (default: the selection). Children follow. Rotation is Euler degrees [yaw, pitch, roll]; scale is a factor (number or [x,y,z]).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to transform (default: the selection). Children of listed entities move with them. |
+| `translate` | [number, number, number] | no | Offset in metres [x, y, z]. |
+| `rotate` | [number, number, number] | no | Rotation [yaw, pitch, roll] in degrees. |
+| `scale` | any | no | Scale factor: a number or [x, y, z]. Entities also spread from the pivot. |
+| `pivot` | any | no | "center" (default: centre of the entities' positions), "each" (every entity around its own origin) or a point [x, y, z]. |
+| `space` | string | no | world (default): along the world axes. local: along each entity's own axes. One of: world, local. |
+| `snap` | object | no | {move: metres, angle: degrees, scale: step, absolute?: bool}. Rounds the deltas; with absolute: true rounds the resulting positions, angles and scales to the grid instead. |
+
+Returns: `{count, children_moved, entities: [{id, position, rotation, scale}]}`
+
+### `duplicate_entities`
+
+Copy entities with everything below them (default: the selection). Copies keep the hierarchy; copied roots stay siblings of the originals. The copies become the selection.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | no | Entities to copy (default: the selection). |
+| `offset` | [number, number, number] | no | Move the copies by [x, y, z] metres (default none). |
+| `select` | boolean | no | Select the copies (default true). |
+
+Returns: `{ids, roots, map: {old: new}}`
+
+### `create_prefab`
+
+Save entities (default: the selection) with their children, scripts, data, lights and materials as a reusable prefab in prefabs/<name>.json, relative to the first root's position. With several roots the first becomes the prefab's root.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes | Prefab name (letters, digits, _ - . and spaces). |
+| `ids` | array | no | Entities (default: the selection). |
+| `path` | string | no | Write here instead of prefabs/<name>.json (.json). |
+| `overwrite` | boolean | no | Replace an existing file (default true). |
+
+Returns: `{name, path, entities}`
+
+### `spawn_prefab`
+
+Place a copy of a prefab: root entity plus children, all tagged prefab:<name> and linked through data.prefab (for update_prefab). Without a position it lands on the ground in front of the player.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name (prefabs/<name>.json). |
+| `path` | string | no | Or the prefab file. |
+| `position` | [number, number, number] | no | Where the prefab's root goes [x, y, z]. |
+| `rotation` | [number, number, number] | no | Turn the whole prefab [yaw, pitch, roll] degrees. |
+| `scale` | any | no | Scale the whole prefab: a number or [x, y, z]. |
+| `snap_to_ground` | boolean | no | Put the root on the terrain; position[1] is then the height above it. |
+| `select` | boolean | no | Select the new root. |
+
+Returns: `{name, path, root, ids, position}`
+
+### `list_prefabs`
+
+The prefabs in prefabs/ (or another folder) with their entity count, root mesh and how many instances are in the world.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | no | Folder (default prefabs). |
+
+Returns: `{dir, prefabs: [{name, path, entities, root_mesh, instances}]}`
+
+### `update_prefab`
+
+Push a prefab to every instance in the world. With from, first save that edited instance back to the prefab file. Fields an instance changed itself (overrides) are kept; nodes added to or removed from the prefab are added and removed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name. |
+| `path` | string | no | Or the prefab file. |
+| `from` | integer | no | Root id of an edited instance to save into the prefab first. Minimum 0. |
+
+Returns: `{path, instances, updated, added, removed, overrides_kept}`
+
+### `hot_reload`
+
+Reload files the world uses when they change on disk, without a restart: glTF/GLB models of entities (and their .bin and textures), .rhai files named by an entity's data.script_file, prefab files of instances, a scene file if given, and extra paths. Polled once a second; on by default. Event hot_reloaded.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Turn watching on or off. |
+| `paths` | array | no | Extra files to watch (replaces the previous list). With force: reload exactly these. |
+| `scene` | string | no | Watch this scene file and load it again when it changes ("" stops). |
+| `now` | boolean | no | Check the files now instead of waiting for the next poll. |
+| `force` | boolean | no | Reload every watched file (or the given paths) now, changed or not. |
+
+Returns: `{enabled, watching, files, scene, reloaded: [{kind, path, ...}], last}`
+
+## placement and validation
+
+### `entity_bounds`
+
+World-space bounds of entities: the axis-aligned box, the oriented box (centre, half sizes, axes) and the mesh's own bounds, from the primitive or the glTF / building-kit mesh, its rotation and scale. Also names the placement rule each entity falls under.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ids` | array | yes | Entity ids. |
+
+Returns: `{entities: [{id, name, mesh, rule, aabb: {min, max}, obb: {center, half_size, axes}, size, bottom, top, mesh_bounds}], missing}`
+
+### `place_on_surface`
+
+Put an entity where it physically belongs: resting on its lowest point on a floor, table top, pavement or the terrain; hanging under a ceiling; flat against a wall; or a vehicle with every tyre on the ground, the body fitted to the slope. Upright objects stay upright, others can follow the surface normal; objects that need room in front (vending machines, chairs) turn to face open space. The rule comes from the entity (see placement_rules) or 'rule'. Give id, or mesh (+ spawn fields) to spawn and place in one go. Moves the entity (sets snap_to_ground false) and reports what holds it up.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | Entity to place. Minimum 0. |
+| `mesh` | string | no | Spawn this mesh first instead of placing an existing entity. |
+| `spawn` | object | no | With mesh: any spawn_entity fields (name, scale, rotation, color, tags, data...). |
+| `near` | [number, number, number] | no | A point at (or a little above) the surface wanted; the search starts 0.5 m above it and goes down. For ceiling rules it goes up, for wall rules sideways. Default: where the entity is. |
+| `on` | integer | no | Place it on (or under, or against) this entity. Minimum 0. |
+| `ray` | object | no | {origin: [x,y,z], dir: [x,y,z]}: the first surface the ray meets; an upward face means resting on it, a downward face hanging under it, a side a wall. |
+| `rule` | string | no | Placement rule to use instead of the entity's own (see placement_rules). |
+| `align_to_normal` | boolean | no | Tilt to the support's slope (default: the rule's; upright rules stay upright). |
+| `clearance` | number | no | Free space needed in front, metres (default: the rule's). Range 0 to 50. |
+| `keep_yaw` | boolean | no | Keep the heading even when the front is blocked (default false: turn to open space). |
+
+Returns: `{id, rule, position, rotation, bounds: {min, max}, mode: below|wheels|ceiling|wall, support: {on: {kind, id?}, kinds, normal, height, slope_deg}, contacts, clearance: [{zone, metres, ok, blocked_by, terrain}], wheels?, turned_to_open_space, ok, spawned}`
+
+### `placement_rules`
+
+The placement rule table: for each kind of object (cup, chair, vending machine, telephone, vehicle, hanging light, streetlight, building, ...) the supports it needs, clearances, tilt and sink limits, and the keywords that select it. Add or replace rules with set (they last until the engine stops; put them in rules/placement.json to keep them).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Only this rule. |
+| `set` | any | no | A rule object or a list: {name, keywords, support: [floor\|horizontal_surface\|wall\|ceiling\|terrain\|pavement\|wheels\|any], upright, align_to_normal, max_tilt_deg, gap_tolerance, max_sink, clearance: {front, seat, around, above}, foundation, door, allow_overlap, light, provides}. |
+| `reload` | boolean | no | Re-read rules/placement.json from the working directory. |
+
+Returns: `{rules: [...], changed, support_kinds}`
+
+### `validate_world`
+
+Check the world for physically implausible placement: floating objects, things buried in or sunk into the ground, intersections, unsupported objects (centre of mass outside the support), the wrong kind of support (a vending machine on a table, a streetlight on a roof), tilted upright things, blocked clearances (vending machine fronts, chair seats), doors and entrances that cannot be reached, buildings and walls without foundations, things under water, broken transforms and lights hanging from nothing. Each object is judged by its placement rule (placement_rules). Covers architect-generated settlements too. Emits world_validated.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `region` | object | no | {x, z, radius}: only entities whose centre is inside (default: everything on this body). |
+| `ids` | array | no | Only these entities. |
+| `tag` | string | no | Only entities with this tag. |
+| `checks` | array | no | Only these issue kinds: bad_transform, floating, buried, in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation, under_water, light_unattached. |
+| `tolerance` | number | no | Intersections deeper than this count, metres (default 0.05). Range 0 to 10. |
+| `door_radius` | number | no | How far from a door open ground must be reachable, metres (default 25). Range 3 to 200. |
+| `max_issues` | integer | no | Most issues to return (default 500). Range 1 to 100000. |
+
+Returns: `{ok, summary, checked, total, counts: {kind: n}, issues: [{id, kind, severity: error|warning, message, suggestion, position, ...}], truncated, ms}`
+
+### `fix_world`
+
+Apply automatic fixes for validation issues: drop floating things onto their support, lift buried things out of the ground, nudge intersecting things apart (the smaller one moves), turn blocked objects to face open space, slide unsupported things back onto their support, stand tilted things upright, add a plinth under buildings without a foundation and repair broken transforms. Issues it cannot fix (doors, wrong support, water) are listed as skipped with the reason. Emits world_fixed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issues` | array | no | Issues from validate_world (each needs id and kind; the rest is kept). |
+| `region` | object | no | {x, z, radius}: validate this area and fix what is found. |
+| `ids` | array | no | Validate these entities and fix what is found. |
+| `all` | boolean | no | Validate and fix the whole body (required when nothing else selects). |
+| `kinds` | array | no | Only fix these issue kinds. |
+| `dry_run` | boolean | no | Work out the fixes without applying them. |
+
+Returns: `{changed: [{id, kind, action, from, to}], skipped: [{id, kind, reason}], added: [plinth ids], remaining, summary}`
+
+## builds and regressions
+
+### `capture_build`
+
+Record a build for regression checks: render a fixed set of camera views through the screenshot path and profile each, then write builds/<label>/ with the PNGs and build.json (git commit, engine version, settings, entity counts, frame times). Default views: the current camera, four sides and a top view of the scene's centre; capture later builds with views_from so compare_builds lines them up. The camera and time of day are put back afterwards.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `label` | string | yes | Name of the build (folder name: letters, digits, _ - .). |
+| `views` | array | no | List of {name, camera: {x, y, z, yaw, pitch, look_at, body, lat, lon, alt}} (the screenshot camera fields). Default: made from the current scene. |
+| `views_from` | string | no | Reuse the views of this earlier build (for comparable captures). |
+| `bench_seconds` | number | no | Seconds of profiling spread over the views (default 2; 0 skips frame timing). Range 0 to 600. |
+| `time_of_day` | number | no | Hour for every view (default 12, so captures compare). Range 0 to 24. |
+| `width` | integer | no | Image width (default 1280). Range 64 to 7680. |
+| `height` | integer | no | Image height (default 720). Range 64 to 4320. |
+| `overwrite` | boolean | no | Replace an existing build with this label. |
+
+Returns: `{label, dir, views, perf: {mean_avg_ms}, git: {commit, branch, dirty}, entities, images: [{view, path}]}`
+
+### `compare_builds`
+
+Compare two captured builds view by view: image RMSE and SSIM, the share of changed pixels, a diff heatmap PNG per view (in builds/<b>/diff_vs_<a>/), and frame times. Flags regressions over the thresholds; passed is true when there are none.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | The reference build's label. |
+| `b` | string | yes | The build to check against it. |
+| `thresholds` | object | no | {ssim_min: 0.97, rmse_max: 8 (0-255), perf_pct: 10, perf_min_ms: 0.5}: limits beyond which a view counts as a regression. |
+| `heatmaps` | boolean | no | Write diff heatmap PNGs (default true). |
+
+Returns: `{passed, regressions: [{view, kind: image|perf, message}], views: [{view, rmse, ssim, changed_pixels, heatmap, perf: {a_ms, b_ms, change_pct}}], perf, notes, images}`
+
+### `list_builds`
+
+Captured builds in builds/, oldest first, with commit, view count and mean frame time.
+
+No parameters.
+
+Returns: `{builds: [{label, unix_time, commit, dirty, views, mean_avg_ms, entities, gpu}]}`
+
+## assets
+
+### `asset_roots`
+
+List, add or remove the folders of the asset library (local folders, mapped drives such as Z:\Assets, or UNC shares such as \\server\share\assets; network roots are allowed because you configure them). Also sets the optional embeddings endpoint and the Blender path. Stored in assets/asset_roots.json. Changes no world state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `add` | string | no | Folder to add as a root. |
+| `remove` | string | no | Root path or name to remove. |
+| `name` | string | no | With add: a short name for the root. |
+| `licence` | string | no | With add: licence for everything under the root unless a file says otherwise (e.g. CC0, 'Synty EULA'). |
+| `origin` | string | no | With add: where the assets came from (store, author, marketplace). |
+| `embeddings_url` | string | no | OpenAI-compatible embeddings endpoint, e.g. http://max-ai:8080/v1/embeddings (llama-server). "" turns it off (the default). |
+| `embeddings_model` | string | no | Model name sent to the embeddings endpoint. |
+| `blender` | string | no | Path to the Blender executable used to convert FBX, USD and .blend files. Default: found on PATH. |
+
+Returns: `{roots: [{path, name, licence, origin, reachable, indexed}], embeddings_url, blender}`
+
+### `index_assets`
+
+Index the asset library in a background thread (frames keep running): kind, format, size, content hash, mesh stats (vertices, triangles, materials, bounds, units, up axis, bones, clips), texture stats (resolution, channels, PBR role), audio stats, tags and licence. Incremental: unchanged files (same size and modified time) are kept. Returns a job id at once; asset_info {} or index_assets {status: true} shows progress.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | string | no | Only this root (path or name). Default: every root. |
+| `full` | boolean | no | Re-read every file, not only new and changed ones. |
+| `wait` | boolean | no | Run to the end before replying (for scripts and small libraries). |
+| `status` | boolean | no | Only report the current job's progress. |
+| `cancel` | boolean | no | Stop the running job (what it finished is kept). |
+
+Returns: `{job, state, files_found, processed, reused, analysed, removed, errors, assets}`
+
+### `search_assets`
+
+Search the asset index by meaning, offline: words in names, folders and tags with stemming and a built-in concept table (store = shop = market, fridge = refrigerator = cooler, car = vehicle = sedan, era and condition words), BM25 ranking, plus optional embeddings. A query with commas or 'and' is split into groups that share their style words ('weathered American convenience stores, refrigerated displays and period vehicles'). like: path finds similar assets. Each result says why it matched.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string | no | What to find, in words. |
+| `like` | string | no | Path or id of an asset: find similar ones instead. |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Results to return (default 20, per group for split queries). Range 1 to 500. |
+| `filters` | object | no | {min_tris, max_tris, has_skeleton, has_animation, licence, origin, format, root, pbr_role, min_size, max_size (largest dimension in metres)}. |
+
+Returns: `{results: [{id, path, name, kind, score, why, ...}], groups?: [{clause, results}]}`
+
+### `asset_info`
+
+Everything known about one asset (index record, licence, import sidecar, cached thumbnail), read fresh from the file. Without path or id: the index summary (assets per kind, roots) and the progress of a running index job.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | no | Asset file path. |
+| `id` | string | no | Asset id from search_assets. |
+
+Returns: `{asset, licence, sidecar?, thumbnail?} or {assets, kinds, roots, job}`
+
+### `import_asset`
+
+Copy or convert an asset into the project (assets/imported/<name>/): glTF/GLB are copied (with their buffers and images), OBJ is converted to GLB, FBX/USD/.blend/DAE are converted through Blender when it is installed. Fixes units to metres (from metadata, or from the size: a 180 m chair is in centimetres) and the up axis to +Y, writes a neutral PBR material description and an .asset.json sidecar (source, licence, scale, LODs, collision). Returns a mesh path that spawn_entity accepts.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Source file (inside a root or local). |
+| `dest` | string | no | Destination folder (default assets/imported/<name>). |
+| `name` | string | no | Name of the imported asset (default: the file name). |
+| `scale` | number | no | Scale to metres, e.g. 0.01 for centimetres. Default: detected. Range 0.000001 to 1000000. |
+| `units` | string | no | Source units instead of a scale. auto (default) detects them. One of: auto, m, cm, mm, in, ft. |
+| `up_axis` | string | no | Source up axis. Default: detected (glTF is +Y). One of: y, z, -y, -z, x, -x. |
+| `generate` | object | no | {lods: true\|[ratios], collision: box\|convex\|convex_decomp\|trimesh, thumbnail: true\|size}. |
+| `compress_textures` | boolean | no | Also write BC7 (colour) / BC5 (normal maps) DDS files with mipmaps next to the textures. |
+| `overwrite` | boolean | no | Replace an earlier import of the same name. |
+
+Returns: `{mesh, dir, sidecar, scale, up_axis, materials, lods?, collision?, thumbnail?}`
+
+### `generate_lods`
+
+Make levels of detail for a glTF/GLB/OBJ mesh with meshoptimizer: one GLB per level (<name>_lod1.glb ...) with triangle counts, error and the screen size (fraction of screen height) below which to switch.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `levels` | integer | no | Number of reduced levels (default 3). Range 1 to 8. |
+| `ratios` | array | no | Triangle ratios per level, e.g. [0.5, 0.25, 0.1]. Overrides levels. |
+| `out` | string | no | Output folder (default: next to the mesh). |
+
+Returns: `{lods: [{level, path, triangles, ratio, error, screen_size}]}`
+
+### `generate_collision`
+
+Make a collision shape for a mesh: box (bounds), convex (one hull), convex_decomp (V-HACD, several hulls for concave things) or trimesh (welded triangles, for static scenery). Written as <name>.collision.json.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Mesh file. |
+| `kind` | string | no | Shape kind (default convex). One of: box, convex, convex_decomp, trimesh. |
+| `max_hulls` | integer | no | convex_decomp: most hulls (default 16). Range 1 to 256. |
+| `resolution` | integer | no | convex_decomp: voxel resolution (default 64). Range 16 to 256. |
+| `out` | string | no | Output .json path (default next to the mesh). |
+
+Returns: `{kind, path, hulls|half_extents|triangles, ...}`
+
+### `asset_thumbnail`
+
+A PNG preview of a model (software-rendered 3/4 view with vertex and base colours) or a texture, cached in assets/thumbs/. Returned as an image over MCP.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (model or image). |
+| `size` | integer | no | Square size in pixels (default 256). Range 32 to 1024. |
+| `refresh` | boolean | no | Render again even if cached. |
+
+Returns: `{path, cached, width, height}`
+
+### `find_duplicates`
+
+Find duplicate assets in the index: exact (same content hash and size) and near (same geometry counts and bounds, or the same name with a copy/version suffix and similar size).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | string | no | Only this root (path or name). |
+| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
+| `limit` | integer | no | Most groups to return (default 100). Range 1 to 10000. |
+
+Returns: `{exact: [{hash, files, bytes_wasted}], near: [{reason, files}], wasted_bytes}`
+
+### `asset_license`
+
+Read or record where an asset came from and its licence. Reads licence files beside the asset, the root's licence and known stores (Kenney, Quaternius, Poly Haven, ambientCG: CC0; Mixamo; Synty; Megascans...). set writes a record to assets/licences.json (the library itself is never written).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | string | yes | Asset file (or a folder: applies to everything under it). |
+| `set` | object | no | {licence, origin, author, source (URL), notes, confirmed} to record. |
+
+Returns: `{path, licence, origin, author, source, notes, confirmed, from}`
+
+### `check_skeleton`
+
+Compare two skeletons (glTF/GLB files, or bone lists) for animation retargeting: rig type (Mixamo, UE5/Quaternius, Rigify, Unity humanoid...), bones mapped to a common humanoid set, missing and extra bones, hierarchy differences, and whether clips from one will play on the other.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | First file (path or id), e.g. the character. |
+| `b` | string | yes | Second file (path or id), e.g. the animation source. |
+
+Returns: `{compatible, rig_a, rig_b, exact_matches, mapped, missing_in_a, missing_in_b, hierarchy_mismatches, mapping}`
+
+## studio
+
+### `studio`
+
+Open or close Autbot Studio, the visual editor in the game window (F1), and set its options. Every edit the Studio makes is an ordinary tool call, so agents and people edit the same way. Returns the same as studio_state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open` | boolean | no | Open (true) or close (false) the editor. Closing puts the camera back where the player was. |
+| `play` | boolean | no | Play in the editor: hide the panels and let the player walk from the editor camera's spot (Esc returns). |
+| `select` | array | no | Entity ids to select (empty to clear). |
+| `frame` | boolean | no | Move the editor camera to frame the selection. |
+| `gizmo` | string | no | Gizmo tool. One of: translate, rotate, scale. |
+| `space` | string | no | Gizmo axes. One of: world, local. |
+| `snap` | boolean | no | Snap gizmo moves, turns and scales. |
+| `snap_move` | number | no | Move snap step in metres. Range 0.001 to 1000. |
+| `snap_angle` | number | no | Rotation snap step in degrees. Range 0.1 to 180. |
+| `grid` | boolean | no | Draw the ground grid. |
+| `colliders` | boolean | no | Draw collider boxes (green static, orange dynamic). |
+| `bounds` | boolean | no | Draw every entity's bounding box. |
+| `top_view` | boolean | no | Show the second, top-down view. |
+| `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
+| `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+### `studio_state`
+
+What Autbot Studio shows: whether it is open (and in a window), play-in-editor, the selection, gizmo and snapping, panels, overlays and the editor camera.
+
+No parameters.
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
 
 ## cinematics
 
@@ -2266,29 +3519,4 @@ Write a line's audio (mono, 48 kHz, 16-bit) to a .wav file.
 | `path` | string | yes | File ending in .wav. |
 
 Returns: `{path, seconds, samples}`
-
-## world streaming
-
-### `world_stats`
-
-World streaming in numbers: live and stored entities and cells, RAM and disk used by unloaded cells, loads in flight, the live radius in use (and whether the live entity budget limits it), camera speed and look-ahead. The same as get_state's world section.
-
-No parameters.
-
-Returns: `{enabled, live_entities, stored_entities, live_cells, stored_cells, ram_bytes, disk_bytes, pending_loads, effective_radius, budget_limited, ...}`
-
-### `world_cells`
-
-The world cells (about cell_size metres across) around a point, nearest first, with their state (live, loading, ram, disk...), live and stored entity counts, bytes and last visit.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `x` | number | no | Centre X (default: the camera). |
-| `z` | number | no | Centre Z (default: the camera). |
-| `radius` | number | no | Metres around the centre (default 1.25 x the live radius, at most 20000). Range 0 to 20000. |
-| `state` | string | no | Only cells in this state. One of: live, loading, ready, unloading, ram, disk, empty. |
-| `all` | boolean | no | Also list cells with nothing in them. |
-| `limit` | integer | no | Most cells to return (default 200). Range 1 to 10000. |
-
-Returns: `{center, radius, cell_size, total, cells: [{cell, center, distance, state, live_entities, stored_entities, ram_bytes, disk_bytes, last_visit, wanted}]}`
 
