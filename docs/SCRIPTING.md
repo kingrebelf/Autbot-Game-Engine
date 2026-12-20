@@ -150,8 +150,14 @@ See [LIGHTS.md](LIGHTS.md).
 | `stop_anim(id)` | Back to the rest pose. |
 | `set_anim_speed(id, speed)` | 1 as authored, negative plays backwards. |
 | `get_anim(id)` | The clip playing, or `""`. |
+| `set_anim_param(id, name, value)` | Set a parameter of the entity's animation graph (a number or `true`/`false`). |
+| `anim_trigger(id, name)` | Fire a trigger parameter; the transition it fires uses it up. |
+| `get_anim_param(id, name)` | The parameter's value, or `()` when it was never set. |
+| `anim_state(id)` | The graph's current state, `"air/fall"` in a nested machine, or `""`. |
+| `anim_events(id)` | Names of the animation events of the last frame, for example `["foot_l"]`. |
+| `anim_root_motion(id)` | `[dx, dy, dz, yaw_deg]`: the graph's root motion of the last frame, in the site frame. |
 
-See [ANIMATION.md](ANIMATION.md).
+See [ANIMATION.md](ANIMATION.md) and [ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md).
 
 ### Game UI
 
