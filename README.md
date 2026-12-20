@@ -129,6 +129,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -151,7 +152,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 142 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -160,6 +161,7 @@ Two things set it apart:
 | Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
 | Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
 | Vegetation | 24 kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Cities and people | The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
 | Wildlife | Insects, fish, birds, waterfowl, deer, herds of every biome and the wolves and big cats that hunt them, placed by rule and animated in the vertex shader with nothing simulated. Large animals notice you, freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
@@ -301,6 +303,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
+    src/architect/      towns, cities of districts, roads, buildings and interiors by rule; building distance tiers
+    src/population/     residents: generation, daily life, perception and reactions, city events
+    src/nav/            pathfinding, NPC agents and avoidance
     src/script.rs       Rhai scripting API
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
