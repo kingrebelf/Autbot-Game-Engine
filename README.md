@@ -130,6 +130,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| plant characters' feet on slopes, reach for things, play one character's clips on another | [docs/IK.md](docs/IK.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
@@ -151,7 +152,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 134 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 
@@ -164,6 +165,7 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Characters | glTF skeletal animation with blending; inverse kinematics after the clips (two-bone with pole and soft limit, FABRIK, look-at): feet planted on slopes and props with the pelvis lowered and no foot sliding, hands reaching for points and objects. Humanoid bone maps are detected from Mixamo, Unreal/Quaternius, Rigify, VRM and other names, and clips are retargeted between skeletons. |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in

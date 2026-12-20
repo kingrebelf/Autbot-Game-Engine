@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Characters keep their feet on the ground: IK and retargeting
+- `foot_ik: true` on an animated humanoid plants its feet on the ground and on props under them: each foot follows
+  the height and slope of the terrain or the entity collider below it, the pelvis comes down so the lower foot
+  reaches, feet lock in place while the clip has them down (no foot sliding), and it all blends smoothly. The
+  setting `foot_ik` turns it off everywhere.
+- `set_ik_target {id, chain, target | entity + offset, weight, blend_time, pole?}` puts a hand, a foot or any bone
+  chain on a point or an entity (followed every frame), or makes the head look at it, turning spine, neck, head and
+  eyes within limits; `clear_ik_target` lets go; `ik_state` shows contacts, locks, pelvis offset and reach errors.
+- Solvers: analytic two-bone IK with a pole vector and a soft limit near full extension, FABRIK for chains of any
+  length with joint limits, look-at with weight spread over the spine.
+- `humanoid_map {id | mesh}` shows which bone plays hips, spine, neck, head, arms, legs, feet, toes and eyes, detected
+  from Mixamo, Unreal/Quaternius, Blender/Rigify, VRM and numbered (CesiumMan) names; override with
+  `data.humanoid_map` or a `<model>.humanoid.json` file.
+- Retargeting: `animation_source: "other.glb"` plays another humanoid model's clips on an entity, and
+  `retarget_animation {from, to, clips?, out?}` writes them into a copy of the target model. Rotations carry over
+  relative to each rest pose (different bind orientations and T- or A-poses work), the hips' movement is scaled by
+  hip height, and the target keeps its own bone lengths. See [docs/IK.md](docs/IK.md).
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

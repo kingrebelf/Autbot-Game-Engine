@@ -38,6 +38,14 @@ For example a fox that walks until the player comes close, then stops to look:
         if !near && get_anim(ID) != "Walk" { play_anim(ID, "Walk"); }
     }
 
+## Feet on the ground, reaching, other models' clips
+
+`foot_ik: true` plants a humanoid's feet on the ground and props under it (turned to the slope, hips lowered,
+no sliding); `set_ik_target {id, chain: "hand_r", target | entity}` reaches for a point or an object and
+`chain: "head"` looks at it; `animation_source: "other.glb"` plays another humanoid model's clips on this one,
+and `retarget_animation` writes them into a new file. `humanoid_map` shows which bone is which. All of it is
+described in [IK.md](IK.md).
+
 ## Colours
 
 The engine draws vertex colours. A model's base colour texture is sampled at each vertex when it loads, so
@@ -48,6 +56,7 @@ model, animated or not. The entity's `color` multiplies it: use `[1, 1, 1]` for 
 
 - Skinning runs on the CPU every frame; all animated entities together may have up to 400,000 vertices.
 - Morph targets (blend shapes) and cubic spline tangents are not used (cubic spline keys are played linearly).
-- No layered or additive clips, root motion or inverse kinematics yet: the entity moves where you put it, and
-  the clip moves its limbs.
+- No layered or additive clips or root motion yet: the entity moves where you put it, and the clip moves its
+  limbs. Inverse kinematics (feet planted on the ground, hands reaching, looking at things) and playing one
+  model's clips on another are in [IK.md](IK.md).
 - Each animated entity holds its own copy of the model's vertices on the GPU.
