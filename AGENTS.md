@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 170 tools. They are available three ways, with the same names and
+You control a running game engine through 174 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -71,6 +71,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   goes straight to the store (no live limit). `get_entity`/`update_entity`/`delete_entity` work on unloaded
   entities by id; `query_entities {include_unloaded: true}` searches them. `world_stats`, `world_cells`,
   `get_state.world`. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md).
+- **What happens while nobody looks:** an entity's `lifecycle` is a state plus rules over game days
+  (`set_lifecycle {id, preset: "storefront"}`; presets in `lifecycle_presets`: storefront, house, vehicle_wreck,
+  litter, debris, crop; games add their own in `rules/lifecycle.json`). `damage_entity {id}` puts it in its damaged
+  state; it is boarded up, repaired, towed or swept up on the clock, the same whether you watched or came back days
+  later (cells catch up as they load, `get_entity` computes it on read). `skip_time {days}` moves the clock on.
+  Events `lifecycle_changed`, `cell_caught_up`. Entities with `interior: "<building>"` (plan_building's rooms and
+  furniture) are live only within `interior_radius` (80 m) of their building.
 - **Persistence:** `save_scene {path}` and `load_scene {path}` write and read plain JSON (settings, universe,
   terrain edits, entities, scripts, player). You can also edit that JSON directly, or pass `load_scene {scene: {...}}`.
 - **Save games:** `save_game {slot}`, `load_game {slot}`, `list_saves`, `delete_save`, `set_autosave {minutes}`. Slots live in

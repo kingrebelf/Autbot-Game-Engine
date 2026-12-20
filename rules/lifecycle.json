@@ -11,9 +11,9 @@
         {"from": "repairing", "to": "intact", "after_days": 3}
       ],
       "states": {
-        "damaged": {"color": [0.16, 0.14, 0.13], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
-        "boarded": {"color": [0.42, 0.3, 0.17], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
-        "repairing": {"color": [0.85, 0.68, 0.2], "tags_add": ["scaffolding"], "tags_remove": ["boarded"], "data": {"condition": "repairing"}},
+        "damaged": {"color": [0.04, 0.035, 0.03], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
+        "boarded": {"color": [0.2, 0.1, 0.04], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
+        "repairing": {"color": [0.8, 0.5, 0.03], "tags_add": ["scaffolding"], "tags_remove": ["boarded"], "data": {"condition": "repairing"}},
         "intact": {"restore": true, "tags_remove": ["damaged", "boarded", "scaffolding"], "data": {"condition": "intact"}}
       }
     },
@@ -28,9 +28,9 @@
         {"from": "repairing", "to": "intact", "after_days": 2}
       ],
       "states": {
-        "damaged": {"color": [0.18, 0.16, 0.15], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
-        "boarded": {"color": [0.42, 0.3, 0.17], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
-        "repairing": {"color": [0.85, 0.68, 0.2], "tags_add": ["scaffolding"], "tags_remove": ["damaged", "boarded"], "data": {"condition": "repairing"}},
+        "damaged": {"color": [0.04, 0.035, 0.03], "tags_add": ["damaged"], "data": {"condition": "damaged"}},
+        "boarded": {"color": [0.2, 0.1, 0.04], "tags_add": ["boarded"], "tags_remove": ["damaged"], "data": {"condition": "boarded"}},
+        "repairing": {"color": [0.8, 0.5, 0.03], "tags_add": ["scaffolding"], "tags_remove": ["damaged", "boarded"], "data": {"condition": "repairing"}},
         "intact": {"restore": true, "tags_remove": ["damaged", "boarded", "scaffolding"], "data": {"condition": "intact"}}
       }
     },

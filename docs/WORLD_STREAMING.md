@@ -19,7 +19,7 @@ cells, of which only those holding something take memory). The cube is mapped wi
 face edges are not stretched (the largest is about 1.4 times the area of the smallest).
 
 A cell is named by `CellKey {body, layer, face, i, j}`, shown as `body:layer:face:i:j`. `layer` 0 is the
-surface; layer 1 holds interiors (see Interiors). An entity belongs to the cell under its site position (`x`, `z`);
+surface; layers 1 to 255 hold interiors (see Interiors). An entity belongs to the cell under its site position (`x`, `z`);
 its height does not matter.
 
 ## What streams
@@ -144,13 +144,22 @@ a `rules/lifecycle.json` in its working directory or next to the executable.
 exactly `since + after_days`, and each roll is a hash of (seed, id, the time the state was entered, rule). So it
 makes no difference whether you watched or came back later. The same function is applied three ways:
 
-- **Live entities**, a few times a second and at once when the clock jumps (`catchup::tick_live`, about 0.02 ms for
-  60,000 live entities of which none have a lifecycle). Each transition raises `lifecycle_changed {id, from, to,
+- **Live entities**, a few times a second and at once when the clock jumps (`catchup::tick_live`: one pass over the
+  live list skipping entities without a lifecycle). Each transition raises `lifecycle_changed {id, from, to,
   at_day, removed}`.
 - **A cell coming back** is caught up before its entities join the live list (below), with one `cell_caught_up
   {cell, elapsed_days, changed, removed, transitions}` event.
 - **Reading an unloaded entity**: `get_entity` reports the state it is in now, computed on a copy
   (`lifecycle_caught_up` lists what happened since it was last seen); the store is not touched.
+
+![A storefront just damaged (day 0.5)](images/persistence_damaged.jpg)
+![The same storefront when the camera comes back from 3 km away three days later: repairs under way (yellow, tagged scaffolding), the litter beside it swept up](images/persistence_3_days_later.jpg)
+
+Measured headless on lavapipe: a storefront damaged at day 0.5, the camera flown 3 km away (its cell unloaded),
+`skip_time {days: 3}`. While away, `get_entity` reported `repairing` since day 3.0 (boarded at 1.0) computed on
+read; on return the cell came back with `cell_caught_up {elapsed_days: 3.0, changed: 2, removed: [the litter]}` and
+the storefront was `repairing`; three more days, watched, and it was `intact` again at day 6.0 in its own colour.
+Saved while away at day 8 after a visit at 6.5, loaded, and visited: the cell reported `elapsed_days: 1.5`.
 
 Tools: `set_lifecycle {id | ids | filter, preset | rules, states?, state?, since?, seed?, clear?}`,
 `lifecycle_presets`, `damage_entity {id | ids | filter, state?, preset?, cause?}` (puts entities in their damaged
@@ -180,11 +189,14 @@ every sweep, so a felled tree grows back on time whether its cell is live or not
 
 ## Interiors
 
-An entity with `interior` set (the name or id of its building) belongs to the **interior layer**: the cell with the
-face, i and j of the surface cell it stands in, layer 1 (`body:1:face:i:j`). Interior cells are live only when the
-camera is within `interior_radius` (80 m) of the interiors in them, measured to a box round the interior parts
-seen in the cell (so it is the building that counts, not the whole 256 m cell), whatever the surface radius; they
-unload at 1.25 times it. Inside the building the distance is 0.
+An entity with `interior` set (the name or id of its building) belongs to an **interior layer**: the cell with the
+face, i and j of the surface cell it stands in and a layer from 1 to 255 picked from the building's name (a stable
+hash), so each building's interior is, nearly always, a cell of its own (`body:<layer>:face:i:j`); two buildings
+whose names share a layer in one surface cell simply load together. Interior cells are live only when the camera is
+within `interior_radius` (80 m) of a box round the interior parts seen in the cell (so it is the building that
+counts, not the 256 m cell), whatever the surface radius; they unload at 1.25 times it. Inside the building the
+distance is 0. Which interiors are wanted is one box test per known interior each time the wanted set is worked
+out (about every 20 m of camera travel), microseconds for thousands.
 
 `plan_building {build: true}` gives the rooms, inner walls, floors, furniture, lights and stairs `interior: <name>`;
 the exterior walls, their windows and the roof stay on the surface, so the building is seen from afar
@@ -192,7 +204,19 @@ the exterior walls, their windows and the roof stay on the surface, so the build
 `update_entity`. Towns from `plan_settlement` draw each building as one kit mesh with no interior, so their live
 count does not change.
 
-Measured on lavapipe (`interior_radius` 80, stream radius 600 m): see the numbers under Measured.
+![The clinic next to the camera has its rooms and furniture; the one 80 m away is a shell (interior_radius 30 here)](images/persistence_interiors.jpg)
+
+Measured headless on lavapipe (stream radius 600 m, `interior_radius` 80 m): five two-storey clinics from
+`plan_building {build: true}` 150 m apart, 335 entities each (256 interior parts, 79 for the shell).
+
+| camera | `stream_interior: false` | `stream_interior: true` |
+| --- | --- | --- |
+| at the first clinic | 1,675 live | 651 live (5 shells + 1 interior), 1,024 stored |
+| at the middle clinic | 1,675 live | 651 live |
+| 3 km away | 0 live, 1,675 stored | 0 live, 1,675 stored |
+
+Towns from `plan_settlement` draw each building as one kit mesh without an interior, so their live count is the
+same before and after.
 
 ## Settings## Settings
 

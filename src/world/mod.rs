@@ -22,7 +22,10 @@
 //!
 //! Tools reach unloaded entities by id (get/update/delete_entity, and `include_unloaded` on the filter tools);
 //! saves list every entity, live or stored, and a `world` section with each cell's last visit (the hook
-//! `on_cell_load` gets the days since, for the catch-up simulation of phase 4).
+//! `on_cell_load` gets the days since and runs the catch-up hooks of `catchup.rs`: lifecycles, `lifecycle.rs`).
+//!
+//! Interiors (entities with `interior` set) are kept in cells of their own, layers 1 to 255 under the surface cell
+//! (one per building by name), live only within `interior_radius` of their building.
 
 pub mod catchup;
 pub mod cells;
@@ -145,9 +148,18 @@ fn body_of(e: &Engine, name: &str) -> usize {
     if name.is_empty() { e.cosmos.home } else { e.cosmos.find(name).unwrap_or(e.cosmos.home) }
 }
 
-/// The layer of interiors: an entity with `interior` set (part of a building's inside) is kept in the layer-1 cell
-/// with the face, i and j of the surface cell it stands in.
-pub const INTERIOR_LAYER: u8 = 1;
+/// The layer of an interior: an entity with `interior` set (part of a building's inside) is kept in a cell with the
+/// face, i and j of the surface cell it stands in and a layer from 1 to 255 picked by its building's name. So each
+/// building's interior is (nearly always) a cell of its own, loaded when the camera nears that building, not when
+/// it nears another building in the same 256 m cell; two names that share a layer in one cell just load together.
+pub fn interior_layer(name: &str) -> u8 {
+    // FNV-1a: stable across builds and machines (saves name cells by layer)
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    1 + (h % 255) as u8
+}
 
 /// The cell an entity belongs to: the surface cell it stands in, or that cell's interior layer.
 fn key_of(grids: &[CellGrid], sites: &[crate::universe::Site], b: usize, ent: &Entity) -> Option<CellKey> {
@@ -155,7 +167,7 @@ fn key_of(grids: &[CellGrid], sites: &[crate::universe::Site], b: usize, ent: &E
     let dir = sites.get(b)?.dir(ent.position[0] as f64, ent.position[2] as f64);
     let mut k = g.key_of(dir);
     if !ent.interior.is_empty() {
-        k.layer = INTERIOR_LAYER;
+        k.layer = interior_layer(&ent.interior);
     }
     Some(k)
 }
@@ -178,30 +190,18 @@ fn grow_box(bounds: &mut HashMap<CellKey, [f64; 4]>, k: CellKey, ent: &Entity) {
     b[3] = b[3].max(z + r);
 }
 
-/// The interior cells that should be live: those whose interiors come within `r` of the camera at (cx, cz) in the
-/// site frame. Pure, for tests.
-pub fn interior_desired(grid: &CellGrid, eye: DVec3, cx: f64, cz: f64, r: f64, bounds: &HashMap<CellKey, [f64; 4]>) -> Vec<(CellKey, f64)> {
-    let mut out = vec![];
-    if bounds.is_empty() {
-        return out;
-    }
-    for (k, _) in grid.within(eye, r) {
-        let k1 = CellKey { layer: INTERIOR_LAYER, ..k };
-        if let Some(b) = bounds.get(&k1) {
-            let d = box_distance(b, cx, cz);
-            if d <= r {
-                out.push((k1, d));
-            }
-        }
-    }
-    out
+/// The interior cells that should be live: those of the camera's body whose interiors come within `r` of the
+/// camera at (cx, cz) in the site frame. One box test per known interior (a city's thousands cost microseconds).
+/// Pure, for tests.
+pub fn interior_desired(body: u16, cx: f64, cz: f64, r: f64, bounds: &HashMap<CellKey, [f64; 4]>) -> Vec<(CellKey, f64)> {
+    bounds.iter().filter(|(k, _)| k.body == body).map(|(k, b)| (*k, box_distance(b, cx, cz))).filter(|(_, d)| *d <= r).collect()
 }
 
 /// Is a cell far enough to unload? Surface cells by the live radius; interior cells by `interior_radius`, measured
 /// to the nearest of the entity itself and the interiors' box. Both with the same 1.25 hysteresis.
 #[allow(clippy::too_many_arguments)]
 fn far(grid: &CellGrid, eye: DVec3, k: CellKey, r: f64, r_int: f64, cam: (f64, f64), ent: &Entity, bounds: &HashMap<CellKey, [f64; 4]>, desired: &HashMap<CellKey, f64>) -> bool {
-    if k.layer != INTERIOR_LAYER {
+    if k.layer == 0 {
         return stream::should_unload(grid, eye, k, r, HYSTERESIS, desired);
     }
     if desired.contains_key(&k) {
@@ -335,7 +335,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
         w.desired = stream::desired(&grid, eye, w.velocity, r, e.settings.stream_lookahead_s as f64);
         // interiors: only near their buildings, whatever the surface radius
         let l = e.sites[fb].to_local(e.player.pos);
-        for (k, d) in interior_desired(&grid, eye, l.x, l.z, r_int, &w.interior_bounds) {
+        for (k, d) in interior_desired(grid.body, l.x, l.z, r_int, &w.interior_bounds) {
             w.desired.insert(k, d);
         }
         w.desired_at = (eye, r, w.frame);
@@ -518,7 +518,7 @@ pub fn would_store(e: &Engine, ent: &Entity) -> bool {
 pub fn place(e: &mut Engine, ent: Entity) {
     if would_store(e, &ent)
         && let Some(k) = entity_key(e, &ent) {
-            if k.layer == INTERIOR_LAYER {
+            if k.layer != 0 {
                 grow_box(&mut e.world.interior_bounds, k, &ent);
             }
             e.world.store.add(k, ent);
@@ -748,8 +748,16 @@ pub fn cells_json(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut out = vec![];
     let mut total = 0;
     let near = grid.within(centre, radius);
-    let both = near.iter().map(|(k, d)| (*k, *d)).chain(near.iter().map(|(k, d)| (CellKey { layer: INTERIOR_LAYER, ..*k }, *d)).filter(|(k, _)| e.world.interior_bounds.contains_key(k) || e.world.store.cells.contains_key(k)));
-    for (k, d) in both.collect::<Vec<_>>() {
+    // (the interior layers of those cells too: one per building, see interior_layer)
+    let mut by_place: HashMap<(u16, u8, u32, u32), Vec<CellKey>> = HashMap::new();
+    for k in e.world.interior_bounds.keys().chain(e.world.store.cells.keys()).filter(|k| k.layer != 0) {
+        let v = by_place.entry((k.body, k.face, k.i, k.j)).or_default();
+        if !v.contains(k) {
+            v.push(*k);
+        }
+    }
+    let both: Vec<(CellKey, f64)> = near.iter().flat_map(|(k, d)| std::iter::once((*k, *d)).chain(by_place.get(&(k.body, k.face, k.i, k.j)).into_iter().flatten().map(|k1| (*k1, *d)))).collect();
+    for (k, d) in both {
         let rec = e.world.store.cells.get(&k);
         let st = rec.map(|c| c.state()).unwrap_or("live");
         let n_live = live.get(&k).copied().unwrap_or(0);
@@ -863,8 +871,13 @@ mod tests {
         let chair = Entity { interior: "inn".into(), ..wall.clone() };
         let (kw, kc) = (key_of(&[grid], &[site], 0, &wall).unwrap(), key_of(&[grid], &[site], 0, &chair).unwrap());
         assert_eq!(kw.layer, 0);
-        assert_eq!(kc.layer, INTERIOR_LAYER);
+        assert_eq!(kc.layer, interior_layer("inn"));
+        assert!(kc.layer >= 1);
         assert_eq!((kc.face, kc.i, kc.j), (kw.face, kw.i, kw.j), "same place, other layer");
+        // one layer per building (nearly always): 200 names spread over the 255 layers
+        let layers: HashSet<u8> = (0..200).map(|i| interior_layer(&format!("b{i}"))).collect();
+        assert!(layers.len() > 120 && !layers.contains(&0), "{}", layers.len());
+        assert_eq!(interior_layer("b7"), interior_layer("b7"));
         assert_ne!(kc.to_string(), kw.to_string());
         // the field is left out of saves unless set, and survives a store round trip
         assert!(serde_json::to_value(&wall).unwrap().get("interior").is_none());
@@ -883,12 +896,17 @@ mod tests {
         }
         let b = bounds[&k];
         assert!(b[0] <= 99.6 && b[2] >= 119.4, "{b:?}");
-        let at = |x: f64, z: f64| (site.dir(x, z) * grid.radius, x, z);
-        // 50 m from the building: wanted; 150 m away (same surface cell or not): not
-        let (eye, x, z) = at(60.0, 70.0);
-        assert!(interior_desired(&grid, eye, x, z, 80.0, &bounds).iter().any(|(kk, _)| *kk == k));
-        let (eye, x, z) = at(110.0, -60.0);
-        assert!(interior_desired(&grid, eye, x, z, 80.0, &bounds).is_empty());
+        // 50 m from the building: wanted; 150 m away (same surface cell or not): not; on another body: not
+        assert!(interior_desired(0, 60.0, 70.0, 80.0, &bounds).iter().any(|(kk, _)| *kk == k));
+        assert!(interior_desired(0, 110.0, -60.0, 80.0, &bounds).is_empty());
+        assert!(interior_desired(1, 100.0, 100.0, 80.0, &bounds).is_empty());
+        // another building's interior in the same surface cell, 100 m on, is a cell of its own
+        let other = Entity { interior: "smithy".into(), position: [200.0, 1.0, 100.0], ..Default::default() };
+        let ko = key_of(&[grid], &[site], 0, &other).unwrap();
+        grow_box(&mut bounds, ko, &other);
+        assert_ne!(ko, k);
+        let near_inn: Vec<CellKey> = interior_desired(0, 60.0, 70.0, 80.0, &bounds).into_iter().map(|x| x.0).collect();
+        assert_eq!(near_inn, vec![k], "only the inn's interior");
         // unload with hysteresis: kept at 90 m, put away past 100 m
         let d = HashMap::new();
         let cam = |x: f64, z: f64| (site.dir(x, z) * grid.radius, (x, z));

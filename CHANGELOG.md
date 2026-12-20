@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### World persistence: lifecycles, catch-up simulation, interior streaming
+
+- Entities can carry a `lifecycle`: a state, when it was entered on the simulation clock, and rules (inline or a
+  preset from the new `rules/lifecycle.json`: storefront, house, vehicle_wreck, litter, debris, crop; a game's own
+  file adds presets). Transitions are a pure function of (lifecycle, id, time), with seeded chances, so a damaged
+  storefront left for three days is in exactly the state it would be in had you watched: live entities are ticked a
+  few times a second, cells are caught up as they load, `get_entity` computes an unloaded entity's state on read.
+  `set` changes colour, mesh, scale, tags and data, restores the original look or removes the entity.
+- Catch-up hook registry (`world::catchup::register`): systems get each loading cell's entities and the days since
+  it was last live. Lifecycles are the built-in hook. A save's cell visits are now kept through loading (they were
+  overwritten by the load time when far cells were put away).
+- Interiors: entities with `interior` set live in their own cell layer (one per building by name) and are live only
+  within `interior_radius` (80 m) of their building. `plan_building {build: true}` marks its rooms, inner walls,
+  furniture and stairs (`stream_interior: false` to keep them on the surface). Five two-storey clinics: 651 live
+  entities instead of 1,675 with the camera at one of them.
+- New tools `set_lifecycle`, `lifecycle_presets`, `damage_entity` (obeys the destruction profile's causes) and
+  `skip_time`; events `lifecycle_changed`, `cell_caught_up`, `time_skipped`; setting `interior_radius`.
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
