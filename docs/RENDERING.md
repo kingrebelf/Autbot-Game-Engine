@@ -15,6 +15,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Ray-traced shadows](#ray-traced-shadows)
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
+- [Local lights (clustered)](#local-lights-clustered)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -163,6 +164,32 @@ arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `te
   goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
   The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
 
+## Local lights (clustered)
+
+Lamps, street lights, signs, torches, fires, explosions and the lamps of entities are point and spot lights
+(`src/lights.rs`, [LIGHTS.md](LIGHTS.md)). Up to `max_lights` of them shade a frame (4096 at most; the presets set
+512 to 4096), those whose reach comes nearest the camera first, so a city at night can have thousands lit at once.
+
+- **Clusters.** Each frame a compute pass (`shaders/light_clusters.wgsl`, one workgroup per screen tile) cuts the
+  view into 16 x 9 screen tiles by 24 depth slices (slice 0 up to 2 m, then each about 1.39 times deeper than the
+  last, the last from 3 km to infinity): 3456 clusters. It gathers the lights whose sphere of reach touches each
+  tile, keeping their order (nearest first, at most 2048 a tile), and then for each slice those that reach into it,
+  and writes per cluster an offset and a count into one list of light indices (262,144 entries for the frame).
+- **Shading.** `local_lights` in `shaders/lighting.wgsl` projects the point being lit with the same view-projection,
+  finds its cluster and loops over that cluster's lights only. Every pass that calls `lit()` (terrain, plants, grass,
+  entities, particles) finds the cluster from the point's position, not from its pixel, so passes drawn at another
+  size agree. A point outside the view, or every point with `clustered_lights` off, loops over the 64 nearest
+  lights as before.
+- **Buffer.** One read-only storage buffer at group 0 binding 11 holds the counts, the view-projection, the lights,
+  the cluster grid and the index list (about 1.3 MB); the compute pass has its own writable binding of it.
+  `lights::bin` is the same binning on the CPU; the tests check that no light that reaches a point is missing from
+  its cluster and that the GPU's clusters match the CPU's.
+- **Cost.** A pixel loops over the lights of its cluster: in a town of 3000 scattered lights (2 to 27 m reach),
+  the tests measure 8 to 9 per point on average instead of 3000. The binning pass is one dispatch of 144
+  workgroups (about 1 ms on lavapipe, the CPU rasteriser).
+- **Limits.** Local lights cast no shadows. Lights do not cross bodies. A cluster holding thousands of large
+  lights (a few hundred overlapping at one spot) is still slow to shade.
+
 ## Sky occlusion map
 
 Under trees, most of the sky is hidden, so the forest floor should be darker than a clearing even where no
@@ -276,6 +303,7 @@ and the feedback effects have settled.
 | --- | --- |
 | Shadows | `shadow_resolution`, `shadow_distance`, `shadow_strength`, `shadow_update_near/mid/far`, `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Ambient light | `sky_occlusion`, `ao`, `bounce` |
+| Local lights | `max_lights`, `clustered_lights` |
 | Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
 | Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
@@ -284,7 +312,7 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
 ## Limits
 
-- One light source, the star. No lamps: emissive entities glow and bloom but do not light their surroundings.
+- Local lights (lamps, fires) cast no shadows; only the star does. Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
 - Indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame.
 - No reflections of the scene in water.
 - Clouds are not volumes and cast no shadows.

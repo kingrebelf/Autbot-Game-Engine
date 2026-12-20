@@ -1660,7 +1660,7 @@ impl Engine {
             }
             _ => vec![],
         };
-        let lights = crate::lights::pick(lights);
+        let lights = crate::lights::pick(lights, self.settings.max_lights as usize);
         self.lights_drawn = lights.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
@@ -1904,6 +1904,7 @@ impl Engine {
             entities: renderer::order_entities(ents),
             particles,
             lights,
+            lights_clustered: self.settings.clustered_lights,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -4047,6 +4048,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
+    pub lights_clustered: bool,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>, [f32; 4])>,
     pub post: [f32; 4],
@@ -4079,6 +4081,7 @@ impl FrameOwned {
             entities: &self.entities,
             particles: &self.particles,
             lights: &self.lights,
+            lights_clustered: self.lights_clustered,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px, view)| (*v, *n, px.as_slice(), *view)),
             post: self.post,
