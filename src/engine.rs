@@ -2691,7 +2691,7 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
-            "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
+            "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
             _ => Err(format!("unknown command '{cmd}' (try 'help')")),
         }
@@ -2744,6 +2744,7 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "acoustics": crate::audio::save(self),
         })
     }
 
@@ -2942,6 +2943,11 @@ impl Engine {
             if let Err(e) = crate::vehicle::world::load(self, d) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = v.get("acoustics")
+            && let Err(e) = crate::audio::load(self, d)
+        {
+            warnings.push(e);
         }
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
@@ -4133,7 +4139,8 @@ script <rhai code>             evaluate a script
 save <file.json> | load <file.json>   write or read a scene file
 quicksave | quickload          F5 / F9: the quicksave slot
 savegame [slot] [note] | loadgame [slot] | saves | autosave [minutes|off]   save slots in saves/ (loadgame alone loads the newest)
-volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> | audio   sound
+volume [0-1] | mute | sound <chop|thud|creak|crash|splash|tone|footstep|file.wav> [surface] [shoe] | audio   sound
+music [state|off] [intensity] | mix [bus volume|mute|solo] | shoe <barefoot|sneaker|boot|heel|dress_shoe>   music, the mix, the player's shoes
 bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetbinds [action] | sensitivity <x> | invert   controls, e.g. bind jump key:space pad:south
 prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)

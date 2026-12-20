@@ -56,6 +56,13 @@ mod savegame;
 mod input;
 mod audio;
 mod audio_dsp;
+mod audio_engine_synth;
+#[cfg(test)]
+mod audio_figures;
+mod audio_foley;
+mod audio_music;
+mod audio_reverb;
+mod audio_spatial;
 mod package;
 mod game_ui;
 mod rigid;
