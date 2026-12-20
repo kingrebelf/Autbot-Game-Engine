@@ -4,13 +4,20 @@
 //! A save file is `saves/<slot>.json`:
 //!
 //! ```json
-//! {"autbot_save": 1, "slot": "quicksave", "note": "", "saved_at": 1765000000,
+//! {"autbot_save": 2, "slot": "quicksave", "note": "", "saved_at": 1765000000,
 //!  "engine_version": "0.1.0", "play_seconds": 512.3, "body": "Terra",
 //!  "position": [x, y, z], "day": 3, "time_of_day": 14.2, "scene": { ...get_scene... }}
 //! ```
 //!
 //! The scene part is exactly what `save_scene` writes, minus the player's quality
 //! and display settings: loading a save keeps the machine's own quality choices.
+//!
+//! Format 2 (world streaming): the scene lists every entity, the live ones and those kept in the world
+//! store for far cells (RAM or disk), and has a `world` section with each cell's last visit on the simulation
+//! clock (`{cell_size, cells: [{body, layer, face, i, j, last_visit: {day, time}}]}`), which the catch-up
+//! simulation of distant districts reads. Terrain edits and destruction records were already in the scene.
+//! Everything stays in the one JSON file (written compactly past 5,000 entities): one atomic write, and agents
+//! and `scene_diff` read saves as they always did. Format 1 saves load unchanged (no visits recorded).
 
 use crate::engine::Engine;
 use crate::settings::{Scope, SETTING_INFO};
@@ -19,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 /// Format version written into every save. Bump it and add a migration in
 /// `migrate` when the layout changes.
-pub const SAVE_FORMAT: u64 = 1;
+pub const SAVE_FORMAT: u64 = 2;
 pub const QUICKSAVE: &str = "quicksave";
 pub const AUTOSAVE: &str = "autosave";
 /// Largest save file `load_game` reads.
@@ -97,9 +104,15 @@ pub fn migrate(mut v: Value) -> Result<Value, String> {
     if fmt > SAVE_FORMAT {
         return Err(format!("this save was written by a newer engine (save format {fmt}, this engine reads up to {SAVE_FORMAT})"));
     }
-    // format 1 is current; future migrations go here, oldest first
     if !v.get("scene").is_some_and(|s| s.is_object()) {
         return Err("save file has no scene".into());
+    }
+    // migrations, oldest first
+    if fmt < 2 {
+        // 1 -> 2: the world section (cell visits) is new; a format 1 scene already lists all its entities
+        if v["scene"].get("world").is_none() {
+            v["scene"]["world"] = json!({"cells": []});
+        }
     }
     v["autbot_save"] = json!(SAVE_FORMAT);
     Ok(v)
@@ -109,7 +122,7 @@ fn write_atomic(path: &Path, v: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
     }
-    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    let text = crate::world::file_text(v)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
@@ -340,6 +353,26 @@ mod tests {
         assert!(migrate(json!({"autbot_save": 99, "scene": {}})).unwrap_err().contains("newer engine"));
         assert!(migrate(json!({"autbot_save": 1})).unwrap_err().contains("no scene"));
         assert!(migrate(json!({"autbot_save": 1, "scene": {"entities": []}})).is_ok());
+    }
+
+    #[test]
+    fn format_1_saves_migrate_to_2() {
+        let v = migrate(json!({"autbot_save": 1, "scene": {"entities": [{"id": 3}]}})).unwrap();
+        assert_eq!(v["autbot_save"], 2);
+        assert_eq!(v["scene"]["world"]["cells"], json!([]));
+        assert_eq!(v["scene"]["entities"][0]["id"], 3, "entities untouched");
+        // a format 2 world section is kept as it is
+        let w = json!({"cell_size": 256.0, "cells": [{"body": "", "face": 2, "i": 1, "j": 2, "last_visit": {"day": 1.0, "time": 6.0}}]});
+        let v = migrate(json!({"autbot_save": 2, "scene": {"entities": [], "world": w.clone()}})).unwrap();
+        assert_eq!(v["scene"]["world"], w);
+    }
+
+    #[test]
+    fn big_saves_are_written_compactly() {
+        let small = json!({"scene": {"entities": [{"id": 1}]}});
+        assert!(crate::world::file_text(&small).unwrap().contains('\n'));
+        let big = json!({"scene": {"entities": (0..6000).map(|i| json!({"id": i})).collect::<Vec<_>>()}});
+        assert!(!crate::world::file_text(&big).unwrap().contains('\n'));
     }
 
     #[test]

@@ -119,6 +119,13 @@ To see what a change does, run `bench` with `--set`, for example
 
 If the frame rate is capped at your monitor's refresh rate, VSync is on (`Esc` menu).
 
+### Entities: world streaming
+
+The entity list is walked every frame (colliders, physics, the draw list), so its length is a cost whatever is on
+screen. World streaming keeps it to the cells near the camera: with 50,000 cubes spread over 20 km the CPU per frame
+went from 27.0 ms (all live) to 1.8 ms (about 230 live), and stays flat as the camera flies across. See
+[WORLD_STREAMING.md](WORLD_STREAMING.md#measured).
+
 ## Memory
 
 Vegetation memory is reserved when `tree_distance` changes, and grows with its square. On the `high` preset the
