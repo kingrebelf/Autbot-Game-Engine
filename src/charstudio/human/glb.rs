@@ -80,7 +80,10 @@ impl Bin {
 }
 
 /// The glTF material for a piece: (name, json).
-fn material(m: &Mat, skin_rough: f32) -> (String, Value) {
+/// A material by name (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an explicit
+/// sheen of its own colour, dimmed: the renderer's default for a cloth name with no sheen is a bright one meant for
+/// white base colours, which washes dark vertex-coloured fabric out.
+fn material(m: &Mat, skin_rough: f32, mean: [f32; 3]) -> (String, Value) {
     let pbr = |rough: f32| json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough});
     match m {
         Mat::Skin => ("skin".into(), json!({"name": "skin", "pbrMetallicRoughness": pbr(skin_rough)})),
@@ -94,7 +97,8 @@ fn material(m: &Mat, skin_rough: f32) -> (String, Value) {
         Mat::Cloth(k) => {
             let n = format!("cloth_{k}");
             let rough = if k.contains("denim") { 0.9 } else { 0.85 };
-            (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(rough)}))
+            let sheen = mean.map(|c| (c * 0.6 + 0.015).min(1.0));
+            (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(rough), "extensions": {"KHR_materials_sheen": {"sheenColorFactor": sheen, "sheenRoughnessFactor": 0.6}}}))
         }
         Mat::Leather(k) => {
             let n = format!("leather_{k}");
@@ -134,8 +138,10 @@ pub fn write(c: &Character) -> Vec<u8> {
     // ---- materials
     let mut mats: Vec<Value> = vec![];
     let mut mat_names: Vec<String> = vec![];
-    let mut mat_of = |m: &Mat| -> usize {
-        let (n, v) = material(m, c.profile.skin_roughness * 0.5 + 0.3);
+    let mut mat_of = |p: &super::Piece| -> usize {
+        let n = p.col.len().max(1) as f32;
+        let mean = p.col.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]);
+        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean);
         if let Some(i) = mat_names.iter().position(|x| *x == n) {
             return i;
         }
@@ -178,7 +184,7 @@ pub fn write(c: &Character) -> Vec<u8> {
                 let view = bin.view(bytemuck::cast_slice(&idx), Some(34963));
                 bin.acc(json!({"bufferView": view, "componentType": 5125, "count": idx.len(), "type": "SCALAR"}))
             };
-            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "COLOR_0": a_col, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(&p.mat)});
+            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "COLOR_0": a_col, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(p)});
             if with_morphs {
                 let mut targets = vec![];
                 for m in &c.morphs {
@@ -233,6 +239,7 @@ pub fn write(c: &Character) -> Vec<u8> {
     bin.align();
     let doc = json!({
         "asset": {"version": "2.0", "generator": "Autbot Character Studio", "extras": {"autbot_character": c.profile.to_json(), "generator_version": super::GENERATOR_VERSION}},
+        "extensionsUsed": ["KHR_materials_sheen"],
         "scene": 0,
         "scenes": [{"nodes": roots}],
         "nodes": nodes,

@@ -103,7 +103,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-1";
+pub const GENERATOR_VERSION: &str = "charstudio-4";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -301,7 +301,8 @@ pub fn generate(r: &profile::Resolved) -> Character {
                             } else {
                                 (fields.delta(name, p.pos[i], p.surf.get(i).copied().unwrap_or(face::Surf::Skin)), Vec3::ZERO)
                             };
-                            if dp.length_squared() > 1e-12 {
+                            // (movements under a tenth of a millimetre are left out: the fields' tails would double the data)
+                            if dp.length_squared() > 1e-8 {
                                 out.push((i as u32, dp, dn));
                             }
                         }

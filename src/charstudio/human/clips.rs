@@ -120,7 +120,7 @@ pub fn make(b: &Body, posture: f32, age: f32) -> Vec<Clip> {
     // how far the arms come down from the A-pose to hang at the sides
     let arm = (b.at("lowerarm_l") - b.at("upperarm_l")).normalize();
     let from_vertical = arm.x.atan2(-arm.y);
-    let arm_down = from_vertical - 0.2;
+    let arm_down = from_vertical - 0.1;
     let elder = ((age - 60.0) / 30.0).clamp(0.0, 1.0);
     let k = 1.0 - 0.35 * elder.max(posture * 0.6);
     let walk = Gait { period: 1.08 + 0.25 * (1.0 - k), hip: 0.36 * k, knee_swing: 1.0 * k, knee_stance: 0.18, arm: 0.28 * k, elbow: 0.22, lean: 0.03 + 0.12 * posture, bob: 0.012 * k, twist: 0.07 * k };

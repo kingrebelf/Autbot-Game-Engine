@@ -263,7 +263,9 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
         let d = Vec3::new(p.x - neck.x, 0.0, p.z - neck.z).length();
         let ring = sstep(m.neck_r * (1.15 + extra), m.neck_r * (1.4 + extra), d).max(sstep(neck.y - 0.005 * h, neck.y - 0.03 * h, p.y));
         let depth = neck.y - p.y;
-        let v = if vneck > 0.0 && p.z > neck.z && depth < 0.11 * h && (p.x).abs() < (depth + 0.01 * h) * vneck { 0.0 } else { 1.0 };
+        // (a shirt's open collar is short; a jacket's front opens further down)
+        let deepest = if vneck > 0.35 { 0.11 } else { 0.055 };
+        let v = if vneck > 0.0 && p.z > neck.z && depth < deepest * h && (p.x).abs() < (depth + 0.008 * h) * vneck { 0.0 } else { 1.0 };
         ring * v
     };
     for g in order {
@@ -524,7 +526,13 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
             let front = sstep(-0.3, -0.18, qq.z);
             let mous = (1.0 - sstep(0.075, 0.095, dy)) * sstep(0.025, 0.04, dy) * (1.0 - sstep(mw * 1.1, mw * 1.35, qq.x.abs())) * sstep(0.0, 0.05, qq.z);
             let chin = (1.0 - sstep(0.1, 0.13, qq.x.abs())) * (1.0 - sstep(-0.05, -0.02, dy)) * sstep(-0.62, -0.55, qq.y);
-            let full = (1.0 - sstep(-0.15, -0.1, qq.y)) * front * sstep(-0.7, -0.6, qq.y) * (1.0 - sstep(0.31, 0.34, qq.x.abs()));
+            // a full beard: everything below the mouth, and the cheeks below a line rising from beside the
+            // nose to the sideburns (the nose and the upper cheeks stay bare)
+            let ax = qq.x.abs();
+            let below = 1.0 - sstep(-0.02, 0.0, dy);
+            let line = -0.25 + 0.5 * (ax - 0.1).max(0.0);
+            let cheek = (1.0 - sstep(line - 0.02, line + 0.01, qq.y)) * sstep(0.09, 0.13, ax);
+            let full = below.max(cheek) * front * sstep(-0.7, -0.6, qq.y) * (1.0 - sstep(0.31, 0.34, ax));
             let c = match fstyle {
                 "moustache" => mous,
                 "goatee" => mous.max(chin),
